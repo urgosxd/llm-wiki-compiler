@@ -108,7 +108,8 @@ used by ~103 files must not be touched inside another feature's branch.
 `turbo.json`'s `globalPassThroughEnv` named only the three `*_DATABASE_URL` variables, so turbo's
 strict env mode stripped `TESTCONTAINERS_REUSE_ENABLE` before `//#test` ran. `testcontainers` reads
 that variable (`generic-container.js:91`) to decide whether to reuse a container, and
-`test/fixtures/testcontainers-postgres.ts` calls `.withReuse()` unconditionally.
+`test/fixtures/testcontainers-postgres.ts` arms `.withReuse()` only when the run's own `env` enables
+reuse (at the time of this finding it was armed unconditionally).
 
 Measured consequence: a run that believed it had reuse disabled silently ADOPTED a seven-day-old
 container instead, and its numbers were worthless. A harness that cannot be told to own its database
@@ -120,9 +121,9 @@ Rule: the declaration must be pinned by a control test, not left to a `--env-mod
 ### S9 — The same class was only half closed: a reusable container is still a server this run did not create.
 
 `S4` closed the documented-`:5434` probe. The testcontainers reuse path did not: `containerBuilder()`
-calls `.withReuse()` unconditionally and `startOrAdoptContainer()` adopts any container carrying the
-label `llmwiki.role=shared-test-db`, reporting `reused: true`, while `prepareContainerDatabase` skips
-the schema replay on it.
+armed `.withReuse()` unconditionally (today it arms it only when the run's own `env` enables reuse) and
+`startOrAdoptContainer()` adopted any container carrying the label `llmwiki.role=shared-test-db`,
+reporting `reused: true`, while `prepareContainerDatabase` skipped the schema replay on it.
 
 Measured during acceptance: a gate-of-record run adopted a container **seven days old** whose
 default database still held a `public.stacks` row.
