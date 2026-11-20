@@ -81,7 +81,7 @@ Rejected candidates, with the reason:
 | T3 | S3 | worker: shared Node selection for all three hooks | fix(hooks): share one Node selection across every hook (f08207ad); test(hooks): copy the committed hook chain into the fixture (8384af72) |
 | T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses (cb364b6f); docs(odd): record the S4 decision and the T4 measurements (6274af5c) |
 | T5 | S5, S7, S8, S9 | verify: independent verification | none |
-| T6 | S1, S3, S5 | worker: repair the full-suite regressions | test(hooks): copy the whole committed hook chain into every hook fixture (5ee174f6) |
+| T6 | S1, S3, S5 | worker: repair the full-suite regressions | test(hooks): copy the whole committed hook chain into every hook fixture (5ee174f6); docs(odd): record the T6 regression repair and its full-suite evidence (0d3b071c) |
 
 ## Log
 
