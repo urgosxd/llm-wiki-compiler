@@ -81,6 +81,7 @@ Rejected candidates, with the reason:
 | T3 | S3 | worker: shared Node selection for all three hooks | fix(hooks): share one Node selection across every hook (f08207ad); test(hooks): copy the committed hook chain into the fixture (8384af72) |
 | T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses (cb364b6f); docs(odd): record the S4 decision and the T4 measurements (6274af5c) |
 | T5 | S5, S7, S8, S9 | verify: independent verification | none |
+| T6 | S1, S3, S5 | worker: repair the full-suite regressions | test(hooks): copy the whole committed hook chain into every hook fixture (5ee174f6) |
 
 ## Log
 
@@ -149,3 +150,7 @@ L12 — L11 measured, both states of the bite check: with `.husky/pre-commit` de
 L13 — S4 decision (implemented in T4): `engines` is the wrong side, not the gate. The gate of record is CI on a single node-version 24 and the commit gate requires exactly major 24; `">=24"` advertised 25+ which the chain refuses. Narrowed to `"^24"`, pinned by test/engines-node-range.test.ts against LLMWIKI_HOOK_NODE_MAJOR so the promise and the enforcement cannot drift apart silently. Widening the gate instead was rejected: it admits an untested runtime to the gate of record.
 
 L14 — T4 measured: the pin bites in both directions — mutation to `">=24"` and to `"^25"` each failed both cases with a message naming both values, and each restore passed; `corepack pnpm install --frozen-lockfile` exited 0 (`Already up to date`), so an engines edit needs no lockfile change; `.husky/_` (17 generated files plus its directory) was deleted with the tracked tree unchanged, `core.hooksPath` still `.husky`, and the T4 commits still gated and still naked.
+
+L15 — regression found by independent verification and repaired in T6: the full CI-equivalent run was RED with 7 change-caused failures. scripts/pnpm-invocation.test.ts pinned the literal pre-commit and pre-push bodies and its fixtures copied a single hook file, so the sourced helper was missing from them — the same fixture-divergence class as L11, one file over. Both fixtures now derive their copies from `git ls-files .husky`. test/package-selection-union.test.ts needed the three new test files attributed. Debt accepted by the parent: T3's allowed edit surfaces excluded scripts/pnpm-invocation.test.ts, so the worker could not have kept it green.
+
+L16 — T6 measured: the repair is green at FULL population — 962 files passed | 5 skipped (967), 6970 tests passed | 12 skipped (6982), `1 successful` task, exit 0 (`corepack pnpm exec turbo run test --filter=//`), and `gates:static` reports all 6 passed. Two assertions changed shape and neither was weakened: the pre-commit gate pin now asserts the runtime guard's SHAPE read from the real hook files plus the gate lines, and the foreign-runtime case asserts the refusal message the shared helper actually prints (the old message named the running version, which only the deleted private copy could do); `expectRefusedCommit` was tightened from "not zero" to exactly `EXIT_UNWIRED`.
