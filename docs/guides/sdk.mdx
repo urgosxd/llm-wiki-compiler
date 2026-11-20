@@ -144,7 +144,7 @@ Both methods return `IngestResult` with `filename`, `charCount`, `truncated`, `s
 <ParamField body="wiki.query(question, options?)">
   Generate a grounded answer from the compiled wiki. **Requires LLM credentials.**
 
-  - `options.save` - request publication in `wiki/queries/` after fresh citation validation and the direct-save profile gate. A saved answer is always written as a `wiki/queries/` page; there is no option that stages it as a review candidate instead.
+  - `options.save` - request a save after fresh citation validation and the direct-save profile gate. A saved answer is still written to the file `wiki/queries/<slug>.md`; there is no option that stages it as a review candidate instead. Where saved answers belong is undecided, and the wiki holds one page category, `concepts`: a file under `wiki/queries/` is not a wiki page - nothing collects, resolves, or exports it (see [the wiki model](/concepts/wiki-model)).
   - `options.debug` - include retrieval detail (selected chunks, scores) in the result.
 
   Returns `QueryResult` with `answer`, legacy display slugs in `selectedPages`, qualified grounding identities in `pageIds` and `refs`, `reasoning`, and `answerCitations` when collection succeeds. When requested, `debug` contains retrieval details. `saved` identifies a published query slug; `publicationRefusal` describes a refused save. These publication fields are mutually exclusive and absent when the query neither published nor was refused, such as a query without saving or without grounding.
@@ -165,7 +165,7 @@ if (!result.answerCitations) {
 }
 ```
 
-Resolved entries carry a retained concept/query `pageId`. Pending entries carry all eligible matching review-candidate IDs, deduplicated and sorted; they do not imply publication. Typed candidates, typed-only pages, and pending aliases do not extend bare-link resolution. Generated title/summary metadata is excluded from the report. An empty report is not a factual-support assessment.
+Resolved entries carry a retained `pageId`. Pending entries carry all eligible matching review-candidate IDs, deduplicated and sorted; they do not imply publication. Typed candidates, typed-only pages, and pending aliases do not extend bare-link resolution. Generated title/summary metadata is excluded from the report. An empty report is not a factual-support assessment.
 
 Reports are fresh, unlocked snapshots after generation, not publication permission. Requested saves validate the canonical body again under the project lock, using current retained state. The lock serializes cooperating writers, not arbitrary external edits or later changes. Validation adds no provider request. Without saving, page bytes stay unchanged while existing activity logging continues. Collection avoids retained body bytes for complete frontmatter, but small reads can cost more filesystem calls, and late/missing fences may require a whole-file read.
 

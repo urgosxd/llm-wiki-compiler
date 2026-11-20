@@ -12,7 +12,6 @@ When llmwiki compiles your sources, it writes everything into a predictable, fil
 log.md                  append-only activity journal
 wiki/
   concepts/             one .md file per compiled concept page
-  queries/              saved answers from query(..., { save: true })
   index.md              auto-generated table of contents
 .llmwiki/
   state.json            per-source content hashes and concept ownership
@@ -31,17 +30,23 @@ wiki/
 
 ## The `wiki/` Directory
 
-<CardGroup cols={3}>
+<CardGroup cols={2}>
   <Card title="wiki/concepts/" icon="file-lines">
     One Markdown file per compiled concept. Each file has YAML frontmatter with title, summary, kind, sources, timestamps, and optional epistemic metadata. The file body contains prose paragraphs with `^[source.md]` citation markers and `[[wikilinks]]` to related concepts - a bare slug (`[[knowledge-compilation]]`) or a qualified page id (`[[concepts/knowledge-compilation]]`), both of which resolve to the same page. A page's frontmatter title is not a link target; declare an extra `aliases` entry if you want to link by another name.
-  </Card>
-  <Card title="wiki/queries/" icon="magnifying-glass">
-    Saved answers from `query(..., { save: true })`. Query pages are full wiki pages and participate in retrieval - future queries use them as context, compounding the wiki's usefulness over time.
   </Card>
   <Card title="wiki/index.md" icon="list">
     An auto-generated table of contents rebuilt after every compile. Lists every concept page with its summary, grouped for navigation. The local viewer uses this as the primary entry point.
   </Card>
 </CardGroup>
+
+<Note>
+  The wiki holds one page category, `concepts`. The second category, `queries`, was
+  removed: an existing `queries` page is **deleted**, not reclassified, by
+  `packages/wiki/src/dimensions/wiki/migration_wiki_concepts_only.sql`, so apply that
+  migration before pointing this build at a database that holds them. A
+  `wiki/queries/*.md` file left in a project root afterwards is no longer a wiki page -
+  nothing collects, resolves, or exports it.
+</Note>
 
 ## The `.llmwiki/` Directory
 
@@ -329,6 +334,20 @@ analysis does and does not cover - is in
 [Row-Backed Wiring Reachability](/guides/row-backed-wiring-reachability). A database that
 still has the pre-parity shape needs one migration applied first; see
 [Wiki DB Parity Migration](/guides/wiki-db-parity-migration).
+
+### A page write naming `queries` is refused
+
+A row-backed write names a page category, and the wiki holds one. A write that names
+anything else raises `PageCategoryRefusedError`
+(`packages/wiki/src/dimensions/wiki/page-write-sink.ts`) before the row store is reached,
+so a refused write leaves no row and no half-open transaction behind. The message states
+the accepted value rather than only rejecting:
+
+> Page write refused: "queries" is not a wiki page category. The wiki holds one category, `concepts`, stored under wiki/concepts/; `queries` was removed with it. Name `concepts`, or do not name a directory at all.
+
+`queries` is the case this exists for: it was the second page category until it was
+removed, and a row filed under it would be one no reader in a concepts-only wiki is
+entitled to see.
 
 ## Imported OKF Provenance
 

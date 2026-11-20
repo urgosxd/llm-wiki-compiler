@@ -1,10 +1,10 @@
 ---
 title: "Lifecycle Profiles Are Fixed"
 sidebarTitle: "Profiles"
-description: "llmwiki ships one fixed profile: concepts in wiki/concepts and saved query answers in wiki/queries. No profile file is read and nothing is declarable per project."
+description: "llmwiki ships one fixed profile: concept pages in wiki/concepts. No profile file is read and nothing is declarable per project."
 ---
 
-llmwiki has one profile, and it is fixed. A run compiles sources into concept pages under `wiki/concepts/` and writes saved query answers to `wiki/queries/`. Those two directories are the whole shape of a wiki.
+llmwiki has one profile, and it is fixed. A run compiles sources into concept pages under `wiki/concepts/`. That one directory is the whole shape of a wiki.
 
 Nothing about that shape is declarable. No profile document is read: `.llmwiki/profile.json` has no reader. There are no built-in or local profile templates, and no lifecycle, workflow, artifact, or connector declarations exist to install. A project selects nothing, so two projects given the same sources compile the same way.
 

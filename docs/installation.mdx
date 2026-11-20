@@ -126,6 +126,25 @@ existing row becomes usable with no backfill. A fresh install needs nothing - th
 container's init script, `packages/llmwiki-kg/db/schema.sql`, already carries the
 column.
 
+### The wiki holds one page category: `queries` pages are deleted
+
+A build that removes the `queries` page category ships one migration with it:
+`packages/wiki/src/dimensions/wiki/migration_wiki_concepts_only.sql`. Apply it to every
+database whose `wiki.pages` rows may still hold a `queries` page, with the same runner:
+
+```bash
+./scripts/apply-schemas.sh postgresql://aks:aks@localhost:5434/aks
+```
+
+The migration **deletes** every `wiki.pages` row whose `page_directory` is `'queries'`
+and then narrows the `page_directory` CHECK to the single value `'concepts'`. Those rows
+are not reclassified, archived, or preserved behind a flag, and there is no recovery
+path: an existing saved answer in that category is gone. The order is not negotiable -
+the CHECK validates the rows already stored, so the delete has to come first, and a
+delete that silently removed nothing cannot end in a green apply. A file-backed project
+needs nothing here, but any `wiki/queries/*.md` left in its root is no longer a wiki page
+once this build reads the checkout.
+
 ## Provider Setup
 
 llmwiki calls an LLM during the compile and query phases. It does **not** require credentials for ingest, the viewer, lint, status, or any other read-only operation. Configure your provider by setting the environment variables below - or place them in a `.env` file in your project directory and llmwiki will load them automatically.

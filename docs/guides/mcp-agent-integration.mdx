@@ -72,7 +72,7 @@ This guide walks you through starting the server, wiring it into Claude Desktop 
 
     ```json
     {
-      "pages": { "concepts": 12, "queries": 3, "total": 15 },
+      "pages": { "concepts": 12, "total": 12 },
       "sources": 8,
       "lastCompiledAt": "2026-06-10T14:22:00Z",
       "stalePages": [],
@@ -100,7 +100,7 @@ The server exposes nineteen tools: the wiki's sixteen below, plus three that rea
 | `compile_wiki` | Run the incremental compile pipeline; returns page counts and slugs | Yes |
 | `query_wiki` | Answer with optional `save` to request a page after fresh citation validation and the profile gate; refusal returns the answer with `publicationRefusal` and no saved slug | Yes |
 | `search_pages` | Return full content of pages relevant to a question | Yes |
-| `read_page` | Read a single page by slug (checks `concepts/` then `queries/`) | No |
+| `read_page` | Read a single page by slug (resolved in `concepts/`, the wiki's only page category) | No |
 | `lint_wiki` | Run quality checks; returns structured diagnostics | No |
 | `wiki_status` | Page and source counts, stale/orphaned pages, `stateStatus`, `pendingCandidates` | No |
 | `ingest_job_status` | Read one async ingest job by id from the durable record the host writes: both halves (ingest and compile), their stages, the transaction attempts so far, and `dimensions` — one entry per dimension (`wiki`, `kg`) that succeeded, failed, or was skipped with its reason | No |
@@ -113,7 +113,7 @@ The server exposes nineteen tools: the wiki's sixteen below, plus three that rea
 | `export_okf` | Export the wiki as an Open Knowledge Format bundle under a project-confined output path | No |
 | `list_stacks` | List the Stacks this endpoint can reach, most recently updated first, marking the one you named with `stackId` as current; use it to discover a `stackId` before calling a Stack-scoped tool. This is the one tool whose `stackId` is optional - it only chooses which entry is marked current and never narrows the listing. There is no bound Stack to fall back to: on a run with a database configured, omitting the argument is refused by name | No |
 
-**Tools vs. resources:** a resource URI cannot carry a Stack. MCP resources are not tools and have no input schema, so there is no argument to attach a `stackId` to - and they no longer read one out of the server environment either. On a run with a database configured, a Stack-scoped resource read fails by name: `llmwiki://concept/{slug}`, `llmwiki://query/{slug}`, `llmwiki://state` and the template listings say which Stack they could not resolve, and the caller has to use a tool that takes a `stackId` instead (`read_page`, `wiki_status`). `llmwiki://index`, `llmwiki://sources`, `llmwiki://eval/report` and `llmwiki://eval/history` read this checkout's files rather than any Stack's rows, so they keep answering. On a run with no database configured nothing changes: every resource reads the files as before. Giving the Stack-scoped resources back is a contract change, not a gap - `llmwiki://pages/foo` would have to become `llmwiki://<stack>/pages/foo`.
+**Tools vs. resources:** a resource URI cannot carry a Stack. MCP resources are not tools and have no input schema, so there is no argument to attach a `stackId` to - and they no longer read one out of the server environment either. On a run with a database configured, a Stack-scoped resource read fails by name: `llmwiki://concept/{slug}`, `llmwiki://state` and the template listings say which Stack they could not resolve, and the caller has to use a tool that takes a `stackId` instead (`read_page`, `wiki_status`). `llmwiki://index`, `llmwiki://sources`, `llmwiki://eval/report` and `llmwiki://eval/history` read this checkout's files rather than any Stack's rows, so they keep answering. On a run with no database configured nothing changes: every resource reads the files as before. Giving the Stack-scoped resources back is a contract change, not a gap - `llmwiki://pages/foo` would have to become `llmwiki://<stack>/pages/foo`.
 
 **`get_context_pack` vs `query_wiki`:** these tools serve different purposes. `get_context_pack` *packages evidence* - it assembles a structured JSON envelope of relevant pages, semantic chunks, and citations that the agent uses for its own reasoning. `query_wiki` *generates an answer* - it calls the LLM and returns prose. Use `get_context_pack` when the agent needs grounded source material to reason over; use `query_wiki` when you want a finished answer.
 
@@ -149,7 +149,6 @@ Resources are passive read views of the wiki that agents can attach as context w
 |-----|---------|
 | `llmwiki://index` | Full `wiki/index.md` (auto-generated table of contents) |
 | `llmwiki://concept/{slug}` | A single concept page - frontmatter and body |
-| `llmwiki://query/{slug}` | A single saved query page |
 | `llmwiki://sources` | List of ingested source files with metadata |
 | `llmwiki://state` | Compilation state - per-source hashes and last compile times |
 | `llmwiki://eval/report` | The most recent eval report |

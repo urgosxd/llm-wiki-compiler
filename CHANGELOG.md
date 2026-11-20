@@ -25,8 +25,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the transaction rolls back). `/stacks` is where an operator looks after a bad
   upgrade, so a refusal there is the migration signal, not a broken route. See
   [Installation](https://llmwiki.atomicstrata.ai/installation#upgrading-an-existing-database).
+- **Apply `packages/wiki/src/dimensions/wiki/migration_wiki_concepts_only.sql` before this
+  build reads a database that may hold `queries` pages.** The wiki now has one page
+  category, `concepts`: the `queries` category is gone from the schema, the compiler, the
+  readers and every export. The migration DELETES every `wiki.pages` row whose
+  `page_directory` is `'queries'` and then narrows the `page_directory` CHECK to
+  `'concepts'`; those rows are not reclassified, archived, or kept behind a flag, and
+  there is no recovery path, so a saved answer stored in that category is gone. The
+  delete runs first because the CHECK validates the rows already stored, which also means
+  a delete that silently removed nothing cannot end in a green apply. In a file-backed
+  project a `wiki/queries/*.md` file is simply no longer a wiki page: nothing collects,
+  resolves, or exports it. A write naming `queries` is refused, an OKF import of a
+  document that targets `queries` is refused, and a reference to a deleted `queries/*`
+  page reports as a `broken` citation instead of disappearing from the report.
 
 ### Changed
+
+- **BREAKING — the wiki holds one page category: `concepts`.** `queries` was the second
+  page category, and it is removed rather than filtered: the SQL CHECK on
+  `wiki.pages.page_directory` and `wiki_candidates.target_directory` accepts only
+  `concepts`, `PageDirectory` and the directory constants carry one value, the write
+  sink refuses any other directory with `PageCategoryRefusedError`, and an OKF import of
+  a document that targets `queries` fails with `RemovedPageCategoryError` instead of
+  being silently re-filed under `concepts`. The producers stop minting the category (the
+  compile write sink, OKF import mapping), and the readers and exporters stop resolving
+  it (`read_page`, the citation index's bare-slug fallback, llms.txt, the OKF index and
+  `type`, GraphML, JSON-LD, viewer counts, `wiki_status`'s `pages` counts, retrieval
+  namespaces). A reference into the removed category is not dropped: the citation index
+  reports it as `broken`, retained and counted. What `query --save` should do instead is
+  still undecided, so it keeps writing `wiki/queries/<slug>.md`, a file the compiler no
+  longer collects as a page.
 
 - **BREAKING — anyone who imported `@atomicstrata/llmwiki-core` has to move: the
   scoped package is retired into `packages/wiki`, the distribution is one artefact,

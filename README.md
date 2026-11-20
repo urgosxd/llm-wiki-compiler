@@ -25,7 +25,7 @@ Recursive source folders, path exclusions, project-specific compile instructions
 
 ## What llmwiki does
 
-Compile raw sources into an interlinked, citation-traceable markdown wiki that agents and humans can browse, query, lint, export, and reuse. The default profile preserves the classic concepts-and-queries layout.
+Compile raw sources into an interlinked, citation-traceable markdown wiki that agents and humans can browse, query, lint, export, and reuse. The wiki holds one page category, `concepts`, under `wiki/concepts/`.
 
 llmwiki implements the [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) pattern: instead of re-discovering knowledge from raw files at query time, compile it once into durable pages that accumulate structure, provenance, review state, and retrieval metadata over time.
 
@@ -63,7 +63,7 @@ Andrej Karpathy described the LLM Wiki pattern as a way to turn raw material int
 
 The key shift is moving work from query time to compile time. Traditional RAG repeatedly retrieves raw chunks and asks the model to reconstruct relationships for each question. llmwiki first turns sources into typed, interlinked pages with citations, metadata, and review state. Queries, context packs, exports, and MCP tools then operate over that compiled artifact.
 
-That makes llmwiki useful when knowledge should compound: concepts shared across sources become one page, saved answers become future context, stale pages can be detected and repaired, and agents can consume a stable evidence pack instead of re-reading the same raw files from scratch.
+That makes llmwiki useful when knowledge should compound: concepts shared across sources become one page, stale pages can be detected and repaired, and agents can consume a stable evidence pack instead of re-reading the same raw files from scratch.
 
 See [`docs/concepts/karpathy-pattern.mdx`](docs/concepts/karpathy-pattern.mdx) for the deeper explanation.
 
@@ -80,7 +80,7 @@ If an agent is scanning this README, these are the high-signal entry points:
 | Compile or recompile changed sources | `wiki.compile()`, or MCP `compile_wiki` |
 | Add project-specific writing guidance | `wiki.compile({ systemPolicy })` |
 | Ask grounded questions | `wiki.query("question")`, or MCP `query_wiki` |
-| Save an answer back into the wiki | `wiki.query("question", { save: true })` |
+| Save an answer to `wiki/queries/<slug>.md` | `wiki.query("question", { save: true })` |
 | Build an evidence pack for another agent | `wiki.getContextPack({ prompt })` or MCP `get_context_pack` |
 | Browse the compiled knowledge base | the container's `host` mode (viewer and graph on one listener) |
 | Check broken links, citations, confidence, freshness, and quality | `wiki.lint()` and `wiki.runEval({ mode: "fast" })` |
@@ -153,7 +153,6 @@ sources/
   raw source files
 wiki/
   concepts/      compiled pages
-  queries/       saved answers
   index.md       generated TOC
 .llmwiki/
   config.json    source discovery settings

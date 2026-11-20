@@ -4,7 +4,7 @@ sidebarTitle: "How It Works"
 description: "Understand llmwiki's two-phase LLM pipeline: concept extraction, page generation, incremental change detection, and hybrid retrieval."
 ---
 
-Most knowledge management tools retrieve information at query time - every question re-discovers the same relationships from scratch, and the structure never accumulates. llmwiki takes the opposite approach: it compiles your sources into a persistent, interlinked wiki artifact **before** any query runs. Concepts get their own typed pages. Content shared across multiple sources is merged into one page rather than competing as duplicate chunks. Pages link to each other via `[[wikilinks]]`. When you query with `save: true`, the answer becomes a new page and future queries use it as context. Embeddings, BM25 reranking, and wikilink-graph expansion then run over this compiled artifact, narrowing hundreds of pages to a tight, citation-traceable evidence pack.
+Most knowledge management tools retrieve information at query time - every question re-discovers the same relationships from scratch, and the structure never accumulates. llmwiki takes the opposite approach: it compiles your sources into a persistent, interlinked wiki artifact **before** any query runs. Concepts get their own typed pages. Content shared across multiple sources is merged into one page rather than competing as duplicate chunks. Pages link to each other via `[[wikilinks]]`. Embeddings, BM25 reranking, and wikilink-graph expansion then run over this compiled artifact, narrowing hundreds of pages to a tight, citation-traceable evidence pack.
 
 ## The Compile Pipeline
 
@@ -90,7 +90,6 @@ A successful compile writes three output locations:
 log.md              append-only activity journal
 wiki/
   concepts/         one .md file per compiled concept page
-  queries/          saved answers from query(..., { save: true })
   index.md          auto-generated table of contents
 .llmwiki/
   schema.json       optional page-kind and cross-link policy
@@ -110,7 +109,7 @@ wiki/
 | **Concept merging** | Duplicate chunks compete at retrieval time | Multiple sources merge into one page at compile time |
 | **Structure** | Flat chunk store | Interlinked pages with `[[wikilinks]]` |
 | **Citation tracing** | Chunk-level source reference | Paragraph- and claim-level line-range citations |
-| **Compounding** | Query results are ephemeral | `save: true` adds answers back to the wiki as new pages |
+| **Compounding** | Query results are ephemeral | Newly ingested sources and recompiles enrich one durable artifact |
 | **Freshness tracking** | None | Stale/orphaned detection per page |
 | **Best for** | Ad-hoc retrieval over noisy, fast-changing corpora | Persistent, citation-traceable knowledge that compounds over time |
 

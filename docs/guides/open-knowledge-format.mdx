@@ -29,13 +29,12 @@ The bundle contains:
 knowledge-bundle/
   index.md
   concepts/<slug>.md
-  queries/<slug>.md
   <foreign/path>.md
   references/<source-file>.md
   log.md
 ```
 
-Native llmwiki pages export under `concepts/<slug>.md` or `queries/<slug>.md`. Imported foreign pages re-export to their original bundle-relative `.md` path when that path is safe, URL-safe, non-reserved, and uncontested. If the original path is unsafe or collides, llmwiki falls back to the slug path and returns a warning.
+Native llmwiki pages export under `concepts/<slug>.md`. Imported foreign pages re-export to their original bundle-relative `.md` path when that path is safe, URL-safe, non-reserved, and uncontested. If the original path is unsafe or collides, llmwiki falls back to the slug path and returns a warning.
 
 Each page document includes OKF standard frontmatter plus an `x-llmwiki` block with compiler metadata:
 
@@ -54,7 +53,7 @@ x-llmwiki:
   freshnessStatus: fresh
 ```
 
-`type` is the page's `kind` when it declares one, `query` for pages under `wiki/queries/`, and `concept` otherwise. `timestamp` is the page's `updatedAt`, falling back to its `createdAt`; a page that declares neither exports no `timestamp` at all, so the bundle never records a time the page did not have.
+`type` is the page's `kind` when it declares one, and `concept` otherwise. `timestamp` is the page's `updatedAt`, falling back to its `createdAt`; a page that declares neither exports no `timestamp` at all, so the bundle never records a time the page did not have.
 
 The body is markdown. llmwiki rewrites `[[wikilinks]]` to OKF-style links and appends a human-readable `# Citations` section. Structured citation data also lives under `x-llmwiki.citations`.
 
@@ -96,6 +95,23 @@ const written = await wiki.importOkf("./internal-bundle", { trusted: true });
   OKF import reads external markdown and frontmatter. There is no review queue to catch a bad page: `trusted: true` writes straight into the wiki. Preview an unfamiliar bundle with `dryRun` first.
 </Warning>
 
+### A document that targets the removed `queries` category is refused
+
+The wiki holds one page category, `concepts`. A bundle document that names `queries` -
+by its bundle-relative path (`queries/<slug>.md`) or through
+`x-llmwiki.pageDirectory: queries` - has nowhere to be written, and re-filing it as a
+concept would rewrite what the document says it is. It is refused with
+`RemovedPageCategoryError` (`packages/wiki/src/import/okf-map.ts`), on a dry run as well
+as on a trusted write, and the refusal names the document and what to do about it:
+
+> The OKF document "{okfPath}" targets the removed `queries` page category. The wiki holds one page category, `concepts`, so there is no wiki/queries/ to write it to. Move the document under concepts/ (or drop its x-llmwiki.pageDirectory) and import again.
+
+`{okfPath}` is the refused document's bundle-relative path.
+
+Only the document is refused: the rest of the bundle is unaffected. A `queries/` prefix is
+still stripped when the importer derives a slug, because that is what reverses the
+exporter's link rewriting - the prefix is a slug fact, not a category fact.
+
 ---
 
 ## Re-export behavior
@@ -113,7 +129,7 @@ When you import a foreign OKF bundle, llmwiki stores the original OKF frontmatte
 This keeps the bundle honest: foreign metadata is not discarded, but stale standard fields are not blindly replayed after local edits.
 
 <Note>
-  Path restoration is conservative. Non-`.md`, URL-unsafe, reserved, escaping, or colliding foreign paths fall back to `concepts/<slug>.md` or `queries/<slug>.md` with a warning.
+  Path restoration is conservative. Non-`.md`, URL-unsafe, reserved, escaping, or colliding foreign paths fall back to `concepts/<slug>.md` with a warning.
 </Note>
 
 ---

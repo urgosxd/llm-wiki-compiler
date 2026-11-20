@@ -41,13 +41,13 @@ normalized wikilink target — a bare slug, or a qualified `<namespace>/<slug>` 
 the body named one that way. That is the column's settled shape and it is
 AUTHORITATIVE: the value is a page reference, not a page name, and a bare slug cannot
 be one because `primary key (stack_id, page_directory, slug)`
-(`packages/wiki/src/dimensions/wiki/schema.sql:106`) lets `concepts/x` and `queries/x`
-coexist. `Page.links` is built from the body, so exposing labelled refs costs no extra
+(`packages/wiki/src/dimensions/wiki/schema.sql:106`) keys a page by its directory AND its
+slug rather than by the slug alone. `Page.links` is built from the body, so exposing labelled refs costs no extra
 query, and the export writers resolve every target against the `(page_directory, slug)`
 pair (`packages/wiki/src/export/link-targets.ts`) instead of against a set of slugs. The
 wire `links[].slug` of `read_page` carries that same normalized target — a bare slug, or
-a qualified page id — and `read_page` ACCEPTS BOTH: a bare slug keeps its
-concepts-then-queries search, a qualified id searches only the namespace it names. That
+a qualified page id — and `read_page` ACCEPTS BOTH: a bare slug resolves in `concepts`,
+the wiki's only page category, and a qualified id searches only the namespace it names. That
 is a contract EXTENSION, not a change: every bare-slug caller answers as it always did.
 
 `wiki.curated_links` is **not** that source and is the wrong one for a per-page

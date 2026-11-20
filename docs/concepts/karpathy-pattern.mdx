@@ -41,7 +41,7 @@ llmwiki makes the pattern operational with a two-phase compile pipeline:
 Compiling first creates leverage that raw retrieval does not naturally provide:
 
 - **Durability** - pages remain on disk, can be inspected, reviewed, edited, exported, and versioned.
-- **Accumulation** - saved query answers and newly ingested sources enrich the wiki over time.
+- **Accumulation** - newly ingested sources enrich the compiled wiki over time.
 - **Citation tracing** - paragraphs and claims point back to source files and line ranges.
 - **Reviewability** - risky pages can be held as candidates before they become live context.
 - **Freshness tracking** - source changes can mark compiled pages stale or orphaned.
@@ -63,7 +63,7 @@ It is less useful for throwaway questions over fast-changing data where there is
 |---|---|---|
 | Primary artifact | Raw chunks | Compiled wiki pages |
 | Query behavior | Reconstructs context each time | Reuses prior compiled structure |
-| Knowledge growth | Usually ephemeral | Compounds through pages and saved queries |
+| Knowledge growth | Usually ephemeral | Compounds through pages and fresh compiles |
 | Cross-source concepts | Often duplicate or compete | Merge into shared pages |
 | Agent interface | Retrieved snippets | Context packs, MCP tools, viewer, exports |
 | Provenance | Chunk references | Paragraph and claim citations |
