@@ -79,7 +79,7 @@ Rejected candidates, with the reason:
 | T1 | S1-S10 | worker: author this record | docs(odd): open the husky fail-closed record |
 | T2 | S1, S2, S5, S6 | worker: fail-closed wiring + RED test | fix(hooks): refuse to commit when the hook chain is not wired (64a43342); test(hooks): pin the remaining wiring refusals (718945d0) |
 | T3 | S3 | worker: shared Node selection for all three hooks | fix(hooks): share one Node selection across every hook (f08207ad); test(hooks): copy the committed hook chain into the fixture (8384af72) |
-| T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses (cb364b6f) |
+| T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses (cb364b6f); docs(odd): record the S4 decision and the T4 measurements (6274af5c) |
 | T5 | S5, S7, S8, S9 | verify: independent verification | none |
 
 ## Log
