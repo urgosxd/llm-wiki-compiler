@@ -1,7 +1,7 @@
 /**
  * Shared low-level wiki page collector.
  *
- * Walks `wiki/concepts/` and `wiki/queries/`, derives the slug from each
+ * Walks `wiki/concepts/` — the wiki's one page category — derives the slug from each
  * filename stem (NOT through `slugify()` — filename slugs are the canonical
  * filesystem-truth identifier; slugifying them would shift routes, exports,
  * and citation lookups), parses frontmatter via `parseFrontmatterStatus`,
@@ -16,7 +16,7 @@
  * their expected canonical directory. Specifically — a symlinked
  * `wiki/concepts/` directory (even pointing in-root) and a symlinked
  * `.md` file whose `realpath` resolves anywhere other than under the
- * expected concepts/queries directory — are silently excluded.
+ * expected `wiki/concepts/` directory — are silently excluded.
  *
  * Fault policy: an entry that cannot be READ (EACCES, EIO) is skipped by
  * default, because a viewer or an export that refused to render a corpus
@@ -39,7 +39,7 @@ import { readdir, readFile, lstat, open } from "fs/promises";
 import path from "path";
 import { parseFrontmatterStatus } from "../utils/markdown.js";
 import { normalizeWikilinkTarget } from "./wikilink-tokens.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import type { PageDirectory } from "../export/types.js";
 import { safeRealpath, isInsideDir } from "../utils/path-confine.js";
 
@@ -408,11 +408,20 @@ function scanToRawWikiPage(scan: RawEntityScan, pageDirectory: PageDirectory): R
 export type RawCollectOptions = ScanEntityDirOptions;
 
 /**
- * Collect all readable wiki pages from `wiki/concepts/` and `wiki/queries/`.
+ * Collect all readable wiki pages from `wiki/concepts/`.
+ *
+ * ONE category. This walked `wiki/concepts/` AND `wiki/queries/` and stamped each
+ * record with the directory it came from; `queries` was removed from the wiki
+ * dimension (`odd/tasks/wiki-concepts-only.md`, S2), so a `wiki/queries/x.md` file
+ * left in a project root is no longer a page and `RawWikiPage.pageDirectory` is
+ * always `concepts`. Nothing is silently reinterpreted: a saved answer that remains
+ * on disk is simply not part of the corpus, and the producers that used to create
+ * one now refuse the category.
+ *
  * Entries dropped for path-safety reasons (see `scanEntityDir`) are silently
  * excluded; an entry that cannot be READ is excluded only under the default
- * `onUnreadable: "skip"`. Pages are returned in filesystem order within each directory, with
- * concepts before queries; callers that need a stable total order should sort.
+ * `onUnreadable: "skip"`. Pages are returned in filesystem order; callers that need a
+ * stable total order should sort.
  *
  * Slug values are the raw filename stems VERBATIM — this path never calls
  * `entityId()` or `slugify()`.
@@ -421,14 +430,8 @@ export async function collectRawWikiPages(
   root: string,
   options: RawCollectOptions = {},
 ): Promise<RawWikiPage[]> {
-  const [concepts, queries] = await Promise.all([
-    scanEntityDir(root, CONCEPTS_DIR, options),
-    scanEntityDir(root, QUERIES_DIR, options),
-  ]);
+  const concepts = await scanEntityDir(root, CONCEPTS_DIR, options);
   // The default path ignores dirStatus: a missing OR invalid dir is treated as
   // empty, exactly as before the refactor (the parity golden proves this).
-  return [
-    ...concepts.scans.map((s) => scanToRawWikiPage(s, "concepts")),
-    ...queries.scans.map((s) => scanToRawWikiPage(s, "queries")),
-  ];
+  return concepts.scans.map((s) => scanToRawWikiPage(s, "concepts"));
 }

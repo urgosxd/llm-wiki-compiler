@@ -16,13 +16,13 @@ import { makeOutsideDir } from "./fixtures/outside-dir.js";
 import { collectRawWikiPages, scanEntityDir, extractWikilinkSlugs, extractWikilinkTargets } from "../packages/wiki/src/wiki/collect.js";
 
 describe("collectRawWikiPages", () => {
-  it("collects pages from concepts and queries directories", async () => {
+  it("collects the concept and leaves the queries page uncollected", async () => {
     const root = await makeTempRoot("wiki-collect");
     await writePage(path.join(root, "wiki/concepts"), "alpha", { title: "Alpha" }, "Body.");
     await writePage(path.join(root, "wiki/queries"), "qq", { title: "QQ" }, "Body.");
     const pages = await collectRawWikiPages(root);
     const dirs = pages.map((p) => p.pageDirectory).sort();
-    expect(dirs).toEqual(["concepts", "queries"]);
+    expect(dirs).toEqual(["concepts"]);
   });
 
   it("preserves filename stems as slugs (no slugify)", async () => {
@@ -123,10 +123,9 @@ describe("collectRawWikiPages", () => {
       path.join(root, "wiki/concepts/cross.md"),
     );
     const pages = await collectRawWikiPages(root);
-    // q1 must be present from wiki/queries; the symlinked cross-namespace
-    // concept entry must be dropped (resolves outside wiki/concepts/).
-    expect(pages.some((p) => p.pageDirectory === "queries" && p.slug === "q1")).toBe(true);
-    expect(pages.some((p) => p.pageDirectory === "concepts" && p.slug === "cross")).toBe(false);
+    // Neither entry is a page: the `cross` symlink resolves outside
+    // `wiki/concepts/`, and `wiki/queries/` is not a page category any more.
+    expect(pages).toEqual([]);
   });
 
   it("drops every entry when wiki/concepts itself is a symlink, even to an in-root directory", async () => {

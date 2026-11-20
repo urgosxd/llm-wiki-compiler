@@ -20,21 +20,28 @@ import { extractClaimCitations } from "../utils/markdown.js";
 import { flattenCitations } from "../context/provenance.js";
 import type { PageKind } from "../schema/types.js";
 import type { ProvenanceState, ContradictionRef } from "../utils/types.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import {
   hashPageBody,
   resolveSourceHashes,
   sourceHashLookupFromSnapshot,
   type SourceHashLookup,
 } from "./provenance.js";
-import type { ExportPage, PageDirectory, XOkfSnapshot } from "./types.js";
+import type { ExportPage, XOkfSnapshot } from "./types.js";
 
 export { extractWikilinkSlugs };
 
-/** Resolve the project-relative path for a wiki page (e.g. `wiki/concepts/retrieval.md`). */
-function buildPagePath(pageDirectory: PageDirectory, slug: string): string {
-  const dir = pageDirectory === "concepts" ? CONCEPTS_DIR : QUERIES_DIR;
-  return path.posix.join(dir, `${slug}.md`);
+/**
+ * Resolve the project-relative path for a wiki page: `wiki/concepts/<slug>.md`.
+ *
+ * ONE category. This branched on `pageDirectory` between `wiki/concepts` and
+ * `wiki/queries`, which encoded a two-category layout the compiler can no longer
+ * produce (`odd/tasks/wiki-concepts-only.md`, S2). With one category there is no
+ * destination to choose between, so the directory stops being a parameter: keeping
+ * the branch would claim a mapping to a directory that no longer exists.
+ */
+function buildPagePath(slug: string): string {
+  return path.posix.join(CONCEPTS_DIR, `${slug}.md`);
 }
 
 /** Pull a typed string array out of frontmatter or return `[]` for missing/malformed input. */
@@ -172,7 +179,7 @@ function toExportPage(
     title: raw.title as string,
     slug: raw.slug,
     pageDirectory: raw.pageDirectory,
-    path: buildPagePath(raw.pageDirectory, raw.slug),
+    path: buildPagePath(raw.slug),
     summary: typeof meta.summary === "string" ? meta.summary : "",
     sources,
     tags: readStringArray(meta, "tags"),
@@ -202,8 +209,8 @@ function toExportPage(
 }
 
 /**
- * Collect all exportable wiki pages from `wiki/concepts/` and `wiki/queries/`.
- * Drops untitled records, frontmatter-orphaned records, and computed-orphaned
+ * Collect all exportable wiki pages from `wiki/concepts/` — the wiki's one page
+ * category. Drops untitled records, frontmatter-orphaned records, and computed-orphaned
  * records (every owning source deleted) — those are diagnosed by lint/the
  * viewer, not exported. The freshness snapshot is built once and shared across
  * all pages. Returns the surviving pages sorted by title.

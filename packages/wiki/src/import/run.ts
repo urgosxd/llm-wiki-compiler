@@ -14,7 +14,7 @@ import { importOkfBundle } from "./okf-import.js";
 import { isWritable } from "../commands/import-core.js"; // leaf created in Task 4 Step 0
 import { withPageSeams, type PageSeams } from "../dimensions/wiki/page-source-seam.js";
 import { atomicWrite } from "../utils/markdown.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import { qualifiedPageId, type PageId } from "../utils/page-id.js";
 import { refreshAfterImport } from "./okf-refresh.js";
 import { releaseLock } from "../utils/lock.js";
@@ -85,15 +85,15 @@ function partition(pages: MappedOkfPage[], collisionSkips: OkfImportSkip[]): { v
 }
 
 async function writeAll(root: string, valid: MappedOkfPage[], env: NodeJS.ProcessEnv): Promise<void> {
-  // The namespace IS the targetDirectory basename ("concepts" / "queries"), so a
-  // concept `foo` and a query `foo` imported together invalidate independently.
+  // ONE namespace: `concepts`. An imported page can name no other — the mapper refuses
+  // a bundle document that does, before anything is written.
   const written: PageId[] = [];
-  // A STACK STORES THESE AS ROWS. `concepts` and `queries` are exactly the two
-  // namespaces `wiki.pages.page_directory` admits, so there IS a row to write here —
-  // unlike the entity paths, which have to refuse. `withPageSeams` resolves the sink
-  // for a Stack and yields all-undefined for a file project, whose branch is
-  // unchanged. It is handed `env` rather than `process.env` so a caller that named a
-  // Stack (the MCP tool) writes to THAT Stack instead of the bound one.
+  // A STACK STORES THESE AS ROWS. `concepts` is the namespace `wiki.pages.page_directory`
+  // holds for the wiki, so there IS a row to write here — unlike the entity paths, which
+  // have to refuse. `withPageSeams` resolves the sink for a Stack and yields all-undefined
+  // for a file project, whose branch is unchanged. It is handed `env` rather than
+  // `process.env` so a caller that named a Stack (the MCP tool) writes to THAT Stack
+  // instead of the bound one.
   await withPageSeams(env, async (seams) => {
     try {
       for (const page of valid) {
@@ -122,8 +122,9 @@ async function writeOneImportedPage(
     await seams.sink({ directory: page.targetDirectory, slug: page.slug, body: page.body });
     return;
   }
-  const dir = page.targetDirectory === "queries" ? QUERIES_DIR : CONCEPTS_DIR;
-  await atomicWrite(path.join(root, dir, `${page.slug}.md`), page.body);
+  // ONE page category: the mapper refuses a bundle document that names any other, so
+  // every imported page lands under `wiki/concepts/`.
+  await atomicWrite(path.join(root, CONCEPTS_DIR, `${page.slug}.md`), page.body);
 }
 
 /** Read→map→collision→validate→write/preview an OKF bundle; output-free; returns a report. `opts.env` selects the Stack the page seams write to; it defaults to the ambient environment, so the CLI's behaviour is unchanged. */

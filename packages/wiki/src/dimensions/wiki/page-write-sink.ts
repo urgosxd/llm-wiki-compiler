@@ -43,7 +43,7 @@ export type PageWriteSink = (mutation: PageWriteRequest) => Promise<void>;
 
 /** One page to store: its identity and the markdown it was rendered from. */
 export interface PageWriteRequest {
-  /** Wiki namespace, e.g. `concepts`. */
+  /** Wiki namespace. The ONLY accepted value is `concepts`; anything else is refused. */
   directory: string;
   /** Bare slug stem, no directory and no extension. */
   slug: string;
@@ -52,7 +52,35 @@ export interface PageWriteRequest {
 }
 
 /**
+ * The refusal a page write raises when it names a directory that is not a wiki page
+ * category.
+ *
+ * `queries` is the value this exists for: it was a second page category until
+ * `odd/tasks/wiki-concepts-only.md` S2 removed it, and reusing its name for a write
+ * would put a row into a category no reader in a concepts-only wiki is entitled to
+ * see. The message states the accepted value rather than only rejecting, because a
+ * caller that guessed wrong needs the answer, not the verdict.
+ */
+export class PageCategoryRefusedError extends Error {
+  /** The directory the refused request named. */
+  readonly directory: string;
+
+  constructor(directory: string) {
+    super(
+      `Page write refused: "${directory}" is not a wiki page category. The wiki holds one category, ` +
+        "`concepts`, stored under wiki/concepts/; `queries` was removed with it. Name `concepts`, or " +
+        "do not name a directory at all.",
+    );
+    this.name = "PageCategoryRefusedError";
+    this.directory = directory;
+  }
+}
+
+/**
  * Build a row-writing sink for one Stack.
+ *
+ * A request naming anything but `concepts` is REFUSED before the row store is reached,
+ * so a rejected write cannot leave a row (or a half-open transaction) behind.
  *
  * @param db - The database handle.
  * @param stackId - Stack that owns these pages.
@@ -60,6 +88,7 @@ export interface PageWriteRequest {
  */
 export function createPageWriteSink(db: DatabaseHandle, stackId: string): PageWriteSink {
   return async (request) => {
+    if (!isWikiPageDirectory(request.directory)) throw new PageCategoryRefusedError(request.directory);
     // Join the ambient batch transaction when one is open, so a page batch commits
     // as ONE unit. `undefined` means "no batch": open your own, which keeps every
     // single-page and coordinator-owned caller behaving exactly as before.
@@ -124,9 +153,12 @@ export function toPage(request: PageWriteRequest): Page {
 /**
  * Read pages back from the table, for the listing API to use instead of a directory.
  *
- * Only `concepts` and `queries` are wiki page directories; a row in any other
- * `page_directory` (a profile entity type, for instance) is not a wiki page and is
- * excluded here rather than surfacing as an unknown directory.
+ * Only `concepts` is a wiki page directory; a row in any other `page_directory` — the
+ * removed `queries` category, or a profile entity type — is not a wiki page of a
+ * concepts-only wiki and is excluded here rather than surfacing as an unknown
+ * directory. What happens to `queries` rows already stored in a live Stack is a data
+ * decision left open by S3 of `odd/tasks/wiki-concepts-only.md`; nothing in this file
+ * migrates them.
  *
  * @param db - The database handle.
  * @param stackId - Stack whose pages to read.
@@ -150,9 +182,14 @@ export function createPageListingSource(db: DatabaseHandle, stackId: string): Pa
 /**
  * Whether a directory names a wiki page namespace.
  *
- * @param directory - The row's `page_directory`.
- * @returns True for `concepts` and `queries`.
+ * ONE category: `concepts`. `queries` was a second one until
+ * `odd/tasks/wiki-concepts-only.md` S2 removed it. The predicate is shared by the two
+ * directions that have to agree on the answer — what the sink will write, and what the
+ * listing source will read back.
+ *
+ * @param directory - The candidate `page_directory`.
+ * @returns True for `concepts` only.
  */
-function isWikiPageDirectory(directory: string): boolean {
-  return directory === "concepts" || directory === "queries";
+export function isWikiPageDirectory(directory: string): boolean {
+  return directory === "concepts";
 }

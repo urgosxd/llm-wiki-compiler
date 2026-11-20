@@ -20,6 +20,9 @@ const KNOWN_KINDS = new Set<string>(PAGE_KINDS);
  * stripped so a native doc keeps its flat llmwiki slug (`concepts/rag.md` -> `rag`),
  * which matches both the original slug and `okfLinksToWikilinks`' bare-slug extraction;
  * genuinely-nested foreign paths (`tables/customers.md` -> `tables-customers`) stay distinct.
+ * The prefix is a SLUG fact, not a category fact: a `queries/` document is now refused
+ * as an import target ({@link RemovedPageCategoryError}) while its slug is still read
+ * the same way, because that is what reverses the exporter's link rewriting.
  * MUST be the only slug-derivation path (shared with the import title resolver).
  */
 export function slugFromRelPath(relPath: string): string {
@@ -32,10 +35,53 @@ function humanize(slug: string): string {
   return slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function resolveTargetDir(meta: Record<string, unknown>, relPath: string): "concepts" | "queries" {
+/**
+ * The refusal an OKF import raises when a bundle document names the removed page
+ * category.
+ *
+ * It TEACHES rather than merely blocks: it names the document, states that the wiki
+ * holds one category, says why there is nowhere to write it, and gives the two mover
+ * options (`concepts/`, or drop the frontmatter key). A bundle document under
+ * `queries/` — or one whose `x-llmwiki.pageDirectory` says `queries` — used to land in
+ * `wiki/queries/`; that category was removed (`odd/tasks/wiki-concepts-only.md`, S2),
+ * so the only honest fates are refusing it or silently re-filing it as a concept. It
+ * is REFUSED: re-filing would rewrite what the document says it is, and the export →
+ * import round-trip would never report the loss.
+ */
+export class RemovedPageCategoryError extends Error {
+  /** The bundle-relative path of the refused document. */
+  readonly okfPath: string;
+
+  constructor(okfPath: string) {
+    super(
+      `The OKF document "${okfPath}" targets the removed \`queries\` page category. ` +
+        "The wiki holds one page category, `concepts`, so there is no wiki/queries/ to write it to. " +
+        "Move the document under concepts/ (or drop its x-llmwiki.pageDirectory) and import again.",
+    );
+    this.name = "RemovedPageCategoryError";
+    this.okfPath = okfPath;
+  }
+}
+
+/**
+ * Resolve the page category an imported doc lands in: the one category, `concepts`.
+ *
+ * The directory-name derivation that used to live here read a category out of the
+ * bundle's LAYOUT (`queries/foo.md` → `queries`) and out of `x-llmwiki.pageDirectory`.
+ * With one category there is nothing to derive, and a document that names the removed
+ * one is refused rather than re-filed — see {@link RemovedPageCategoryError}.
+ *
+ * @param meta - The document's OKF frontmatter.
+ * @param relPath - The document's bundle-relative path.
+ * @returns The only page category there is.
+ * @throws {RemovedPageCategoryError} when the document names `queries`.
+ */
+function resolveTargetDir(meta: Record<string, unknown>, relPath: string): "concepts" {
   const x = meta["x-llmwiki"] as { pageDirectory?: unknown } | undefined;
-  if (x?.pageDirectory === "concepts" || x?.pageDirectory === "queries") return x.pageDirectory;
-  return relPath.startsWith("queries/") ? "queries" : "concepts";
+  if (x?.pageDirectory === "queries" || relPath.startsWith("queries/")) {
+    throw new RemovedPageCategoryError(relPath);
+  }
+  return "concepts";
 }
 
 function asStringArray(v: unknown): string[] {

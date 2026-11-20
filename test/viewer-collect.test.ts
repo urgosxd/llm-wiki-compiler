@@ -2,9 +2,9 @@
  * Tests for the viewer-facing page collector.
  *
  * Verifies the spec's Slice 1 acceptance criteria: Unicode slug round-trip,
- * malformed-but-readable retention with stable warning codes, duplicate
- * slug handling across concepts/queries, the bare-slug precedence rule,
- * and that `wiki/index.md` is intentionally excluded from the page list.
+ * malformed-but-readable retention with stable warning codes, that the removed
+ * `queries` category is not collected, the bare-slug precedence rule, and that
+ * `wiki/index.md` is intentionally excluded from the page list.
  */
 
 import { describe, it, expect } from "vitest";
@@ -15,13 +15,13 @@ import { writePage } from "./fixtures/write-page.js";
 import { collectViewerPages, resolveBareSlug } from "../packages/wiki/src/viewer/collect.js";
 
 describe("collectViewerPages — IDs and metadata", () => {
-  it("assigns namespaced IDs for concept and query pages", async () => {
+  it("assigns a namespaced ID for a concept and leaves a queries page out", async () => {
     const root = await makeTempRoot("viewer-collect-ids");
     await writePage(path.join(root, "wiki/concepts"), "attention", { title: "Attention" }, "B.");
     await writePage(path.join(root, "wiki/queries"), "q", { title: "Q" }, "B.");
     const pages = await collectViewerPages(root);
     const ids = pages.map((p) => p.id).sort();
-    expect(ids).toEqual(["concepts/attention", "queries/q"]);
+    expect(ids).toEqual(["concepts/attention"]);
   });
 
   it("supports Unicode slugs end-to-end", async () => {
@@ -40,15 +40,12 @@ describe("collectViewerPages — IDs and metadata", () => {
     expect(pages.map((p) => p.slug)).toEqual(["a"]);
   });
 
-  it("retains a duplicate slug across concepts and queries with distinct IDs", async () => {
+  it("keeps a stem in concepts when a queries page shares it, because queries is not a page", async () => {
     const root = await makeTempRoot("viewer-collect-dup");
     await writePage(path.join(root, "wiki/concepts"), "shared", { title: "Shared C" }, "B.");
     await writePage(path.join(root, "wiki/queries"), "shared", { title: "Shared Q" }, "B.");
     const pages = await collectViewerPages(root);
-    expect(pages.map((p) => p.id).sort()).toEqual([
-      "concepts/shared",
-      "queries/shared",
-    ]);
+    expect(pages.map((p) => p.id).sort()).toEqual(["concepts/shared"]);
   });
 });
 

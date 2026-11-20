@@ -14,15 +14,12 @@ afterEach(async () => { if (dir) await rm(dir, { recursive: true, force: true })
 
 async function seedWiki(root: string): Promise<void> {
   await mkdir(path.join(root, "wiki/concepts"), { recursive: true });
-  await mkdir(path.join(root, "wiki/queries"), { recursive: true });
   await writeFile(path.join(root, "wiki/concepts/rag.md"),
     "---\ntitle: RAG\nsummary: retrieval\nkind: concept\nconfidence: 0.9\nsources: [rag.md]\naliases: [rag]\n---\n\nText. ^[rag.md:1-2]\n");
-  await writeFile(path.join(root, "wiki/queries/trends.md"),
-    "---\ntitle: Trends\nsummary: q\nkind: overview\n---\n\nSee [[rag]].\n");
 }
 
 describe("OKF native round-trip (export -> import)", () => {
-  it("preserves canonical body (byte-equal), kind, sources, and query targetDirectory", async () => {
+  it("preserves canonical body (byte-equal), kind and sources", async () => {
     dir = await mkdtemp(path.join(tmpdir(), "okf-rt-"));
     await seedWiki(dir);
     const pages = await collectExportPages(dir);
@@ -38,7 +35,9 @@ describe("OKF native round-trip (export -> import)", () => {
     expect(meta.kind).toBe("concept");
     expect((meta.sources as string[]).filter((s) => !s.startsWith("okf:"))).toEqual(["rag.md"]);
     expect(body).toContain("^[rag.md:1-2]");
-    const trends = imported.find((p) => p.slug === "trends")!;
-    expect(trends.targetDirectory).toBe("queries");
+    // A saved answer used to round-trip as a `queries` page; that category was removed
+    // (`odd/tasks/wiki-concepts-only.md` S2), so the bundle carries one concept and no
+    // page names a target directory other than `concepts`.
+    expect(imported.map((p) => `${p.targetDirectory}/${p.slug}`)).toEqual(["concepts/rag"]);
   });
 });
