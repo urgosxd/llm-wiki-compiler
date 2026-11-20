@@ -78,7 +78,7 @@ Rejected candidates, with the reason:
 | --- | --- | --- | --- |
 | T1 | S1-S10 | worker: author this record | docs(odd): open the husky fail-closed record |
 | T2 | S1, S2, S5, S6 | worker: fail-closed wiring + RED test | fix(hooks): refuse to commit when the hook chain is not wired (64a43342); test(hooks): pin the remaining wiring refusals (718945d0) |
-| T3 | S3 | worker: shared Node selection for all three hooks | fix(hooks): share one Node selection across every hook (f08207ad) |
+| T3 | S3 | worker: shared Node selection for all three hooks | fix(hooks): share one Node selection across every hook (f08207ad); test(hooks): copy the committed hook chain into the fixture (8384af72) |
 | T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses |
 | T5 | S5, S7, S8, S9 | verify: independent verification | none |
 
@@ -138,4 +138,10 @@ L10 — T3 evidence and one open decision.
 
 - Candidate order, one deviation measured: `/usr/bin/node` on this host is `v24.22.2`, so an unconditional well-known-system-path slot makes the required "no Node 24 found" refusal unreachable — and therefore untestable — on any host that ships a distro Node 24. The slot is therefore consulted only when `PATH` carries no `node` at all, which is the broken-PATH case it exists for; `PATH`, `$NVM_BIN`, the `v24*` nvm glob and `LLMWIKI_HOOK_NODE` cover every configured host. Documented in the helper header.
 - Naked commit accepted: `git commit` with no `PATH=` prefix re-executed both `pre-commit` and `commit-msg` into `/home/urgosxd/.nvm/versions/node/v24.21.0/bin/node` (v24.21.0) on its own and landed `f08207ad`. S7's "commits no longer need the PATH prefix" holds with no bypass.
-- Open decision: `test/hooks-wiring.test.ts:143-148` copies `scripts/hooks-wiring.ts` and `.husky/commit-msg` only, so the new committed `.husky/lib/node-runtime.sh` is absent from its fixtures. `commit-msg` sourcing the helper there fails with dash's `. : cannot open .husky/lib/node-runtime.sh: No such file` and 3 of 8 wiring tests fail for that fixture reason. The helper's absence must either be copied into that fixture (2 lines, outside the T3 edit surface) or `commit-msg` must stop sourcing it.
+- Superseded by L11 (kept for the trail): the helper's absence had to be either copied into that fixture or dropped from `commit-msg`.
+
+L11 — fixture divergence found while landing T3: commit-msg now sources the committed .husky/lib/node-runtime.sh, and the wiring fixture copied a hard-coded subset of .husky, so 3 cases died on dash's `. x: cannot open`. Resolved by driving the fixture's copy list from the repository index instead of a hand-maintained list, so a future committed hook or helper cannot silently diverge from it. Rejected alternatives: a `[ -r ]` wrapper (skips the guard silently when the helper is deleted) and dropping the guard from commit-msg (runs a TypeScript gate through an unvalidated node).
+
+(The owner's reply labels this entry L10; it is L11 here because L10 had already been written and committed when that reply arrived. The paragraph above is the owner's text, verbatim.)
+
+L12 — L11 measured, both states of the bite check: with `.husky/pre-commit` deleted, the index-driven fixture now prints `hooks: .husky/pre-commit is missing, so git would skip it and the commit gate would not run.` (exit 1, no commit); the pre-fix fixture printed `.husky/commit-msg: 19: .: cannot open .husky/lib/node-runtime.sh: No such file` for the same state. `grep -c "cannot open"` over the combined wiring and selection run is 0.
