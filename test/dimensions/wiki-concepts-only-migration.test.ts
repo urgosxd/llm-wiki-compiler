@@ -1,8 +1,9 @@
 /**
  * @file test/dimensions/wiki-concepts-only-migration.test.ts
- * @description Prove the two things `migration_wiki_concepts_only.sql` claims: the
- * `queries` rows are really DELETED, and the narrowed `page_directory` CHECK really
- * REFUSES the category afterwards.
+ * @description Prove what `migration_wiki_concepts_only.sql` claims: the `queries` rows
+ * are really DELETED, the narrowed `page_directory` CHECK really REFUSES the category
+ * afterwards, an operator can run the file twice, and a failure raised inside the file
+ * leaves the database exactly as it was.
  *
  * ## The ruling this file pins
  *
@@ -66,6 +67,9 @@ const APP_ROLE = "llmwiki_app";
 
 /** The two directory values the pre-migration database accepted. */
 const OLD_DIRECTORIES = "('concepts', 'queries')";
+
+/** The statement that closes the category — the one a failure must never outlive the delete. */
+const CONSTRAINT_ADD = "add constraint pages_page_directory_check";
 
 /** This suite's own database; dropped in {@link afterAll}. */
 let scratch: SuiteDatabase;
@@ -150,6 +154,60 @@ async function counts(client: Sql): Promise<Record<string, number>> {
     from wiki.pages where stack_id = ${stackId} group by 1
   `;
   return Object.fromEntries(rows.map((row) => [row.directory, row.total]));
+}
+
+/**
+ * The migration file with its constraint step REPLACED by a statement that always fails.
+ *
+ * Everything the file runs before that point is kept verbatim, including its own
+ * `begin`/`commit`, so the question this asks is the one the file's own shape answers:
+ * does a failure raised by the statements AFTER the delete — the constraint swap being
+ * the first of them — undo that delete? A file that commits once, at its very end,
+ * rolls the delete back; a file that commits the delete and only then touches the
+ * constraint keeps it deleted. Nothing here is grepped: the assertion is on what the
+ * database holds afterwards.
+ */
+async function migrationFailingAtTheConstraintStep(): Promise<string> {
+  const body = await readFile(path.join(REPO_ROOT, MIGRATION), "utf-8");
+  // Cut at the WHOLE statement, not at the clause: the file writes `alter table
+  // wiki.pages` on one line and `add constraint ...` on the next, so a cut at the
+  // clause alone would leave a dangling `alter table` behind.
+  const clause = body.lastIndexOf(CONSTRAINT_ADD);
+  const at = clause < 0 ? -1 : body.lastIndexOf("alter table wiki.pages", clause);
+  if (clause < 0 || at < 0 || at > clause) {
+    throw new Error(
+      `${MIGRATION} no longer ends with a "${CONSTRAINT_ADD}" statement; this test cannot inject its failure`,
+    );
+  }
+  return `${body.slice(0, at)}select 1 / 0 as injected_failure_at_the_constraint_step;`;
+}
+
+/**
+ * Every definition of the `page_directory` CHECK Postgres records for `wiki.pages`.
+ *
+ * A list rather than a single value on purpose: an apply that stacked a second
+ * constraint under the same name would leave two copies of the closed set behind, and
+ * one slot would hide that.
+ */
+async function pageDirectoryConstraints(client: Sql): Promise<string[]> {
+  const rows = await client<{ def: string }[]>`
+    select pg_get_constraintdef(c.oid) as def
+    from pg_constraint c
+      join pg_class t on t.oid = c.conrelid
+      join pg_namespace n on n.oid = t.relnamespace
+    where n.nspname = 'wiki' and t.relname = 'pages'
+      and c.conname = 'pages_page_directory_check'
+  `;
+  return rows.map((row) => row.def);
+}
+
+/** Every page row for this suite's Stack, in a stable order. Bind the Stack before calling. */
+async function pageRows(client: Sql): Promise<{ directory: string; slug: string }[]> {
+  const rows = await client<{ directory: string; slug: string }[]>`
+    select page_directory as directory, slug from wiki.pages
+    where stack_id = ${stackId} order by page_directory, slug
+  `;
+  return rows.map((row) => ({ directory: row.directory, slug: row.slug }));
 }
 
 /** Every `wiki.pages` row in the database that still names the removed category. */
@@ -365,6 +423,119 @@ describe("the concepts-only migration", () => {
       // it ever stopped, `reopenQueriesCategory` would be re-creating a constraint no
       // database ever had and the pre-state above would be fiction.
       expect(await preMigrationFixtureCarriesQueries()).toBe(true);
+    });
+  });
+
+  describe("R7 — an operator can run the file twice", () => {
+    it("applies twice and leaves the same rows and the same constraint", async () => {
+      const observed = await withClient(async (client) => {
+        await resetPages(client);
+        await applyMigration(client);
+        await reopenQueriesCategory(client);
+        await seed(client);
+        await bindStack(client);
+        const seeded = {
+          rows: await pageRows(client),
+          constraints: await pageDirectoryConstraints(client),
+        };
+
+        // The apply under test, then the same apply again: the second one has to
+        // SUCCEED, not merely be tolerated, so neither call is wrapped in a rescue.
+        await applyMigration(client);
+        const first = {
+          rows: await pageRows(client),
+          constraints: await pageDirectoryConstraints(client),
+          forced: await pagesForcesRls(client),
+        };
+        await applyMigration(client);
+        const second = {
+          rows: await pageRows(client),
+          constraints: await pageDirectoryConstraints(client),
+          forced: await pagesForcesRls(client),
+        };
+        return { seeded, first, second };
+      });
+
+      // The pre-state really was the wide one, so "the same constraint" means something.
+      expect(observed.seeded.constraints).toHaveLength(1);
+      expect(observed.seeded.constraints[0]).toContain("'queries'");
+      expect(observed.seeded.rows).toEqual([
+        { directory: "concepts", slug: "alpha" },
+        { directory: "queries", slug: "what-is-alpha" },
+        { directory: "queries", slug: "what-is-beta" },
+      ]);
+
+      expect(observed.first.rows).toEqual([{ directory: "concepts", slug: "alpha" }]);
+      expect(observed.first.constraints).toHaveLength(1);
+      expect(observed.first.constraints[0]).toContain("'concepts'");
+      expect(observed.first.constraints[0]).not.toContain("'queries'");
+      expect(observed.first.forced).toBe(true);
+      // The second apply is a fixed point: same rows, same one constraint, still forced.
+      expect(observed.second).toEqual(observed.first);
+    });
+  });
+
+  describe("R8 — the delete commits with the constraint, or not at all", () => {
+    it("keeps the queries rows and the wide constraint when the constraint step fails", async () => {
+      const failing = await migrationFailingAtTheConstraintStep();
+
+      const observed = await withClient(async (client) => {
+        await resetPages(client);
+        await applyMigration(client);
+        await reopenQueriesCategory(client);
+        await seed(client);
+        await bindStack(client);
+        const before = {
+          rows: await pageRows(client),
+          constraints: await pageDirectoryConstraints(client),
+        };
+        const failure = await client.unsafe(failing).then(
+          () => undefined,
+          (error: unknown) => error as Error & { code?: string },
+        );
+        return { before, code: failure?.code, message: failure?.message ?? "" };
+      });
+
+      // Read from a FRESH session: an aborted transaction leaves the connection it ran
+      // on unusable, and "the rows survived" is a claim about the database, not about
+      // one session's view of it.
+      const after = await withClient(async (client) => {
+        await bindStack(client);
+        return {
+          rows: await pageRows(client),
+          constraints: await pageDirectoryConstraints(client),
+          forced: await pagesForcesRls(client),
+        };
+      });
+
+      // And the failure closed nothing: a clean apply still does the work it prevented.
+      const cleaned = await withClient(async (client) => {
+        await applyMigration(client);
+        await bindStack(client);
+        return {
+          rows: await pageRows(client),
+          constraints: await pageDirectoryConstraints(client),
+        };
+      });
+
+      expect(observed.code).toBe("22012");
+      expect(observed.message).toContain("division by zero");
+      expect(observed.before.rows).toHaveLength(3);
+      expect(observed.before.constraints[0]).toContain("'queries'");
+
+      // The whole point: the failure undid BOTH effects. The rows are still there and so
+      // is the wide CHECK — not "rows gone, constraint still wide", which is the state
+      // that cannot be repaired by re-running the file.
+      expect(after.rows).toEqual(observed.before.rows);
+      expect(after.constraints).toEqual(observed.before.constraints);
+      expect(after.constraints).toHaveLength(1);
+      expect(after.constraints[0]).toContain("'queries'");
+      // FORCE is lifted only inside the transaction, so an abort puts it back too.
+      expect(after.forced).toBe(true);
+
+      expect(cleaned.rows).toEqual([{ directory: "concepts", slug: "alpha" }]);
+      expect(cleaned.constraints).toHaveLength(1);
+      expect(cleaned.constraints[0]).not.toContain("'queries'");
     });
   });
 });

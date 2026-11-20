@@ -68,7 +68,10 @@ export interface ExportOptions {
   target?: string;
   /**
    * For the marp target: which page kinds to include.
-   * Accepts "concepts", "queries", or "all" (default when absent).
+   * Accepts "concepts" or "all" (default when absent) — the wiki holds one page
+   * category, so "all" and "concepts" select the same pages. Any other value,
+   * including the removed "queries", is refused with the accepted list rather than
+   * silently treated as "all".
    */
   source?: string;
   /**

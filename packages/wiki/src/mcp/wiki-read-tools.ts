@@ -83,7 +83,7 @@ function registerQueryTool(server: McpServer, root: string): void {
         save: z
           .boolean()
           .optional()
-          .describe("Request a wiki/queries/ page; publication requires fresh citation validation."),
+          .describe("Request that the answer be saved; publication requires fresh citation validation."),
         debug: z
           .boolean()
           .optional()
@@ -194,7 +194,7 @@ function registerSearchTool(server: McpServer, root: string): void {
  * What one `read_page` argument addresses: which directories to search, and under
  * which page part.
  *
- * A BARE slug keeps the documented concepts-then-queries order under itself. A
+ * A BARE slug is searched across the wiki's one page category, `concepts`. A
  * QUALIFIED id (`<namespace>/<page-part>`) addresses exactly one directory — an
  * explicit namespace is never second-guessed, and a namespace that is not one of the
  * wiki's directories addresses nothing, which is why the list comes back EMPTY rather
@@ -236,12 +236,16 @@ function lookupScope(slug: string): {
  *
  * ## The lookup order is the tool's contract, not the backend's
  *
- * `concepts` before `queries` for a BARE slug is the contract `read_page` has always
- * documented, and it is applied here — above the seam — so a slug that exists in both
- * resolves identically on both backends. A QUALIFIED id (`queries/x`) is a different
- * question: it addresses that one directory and never the other, because an explicit
- * namespace is what the caller used to disambiguate. A namespace that is not a wiki
- * directory addresses nothing, so the list comes back EMPTY and the answer is `null`.
+ * The wiki holds ONE page category, `concepts` (`odd/tasks/wiki-concepts-only.md`, S2),
+ * so a BARE slug is searched across that one directory and resolves identically on both
+ * backends. `queries` was a second category until it was removed; a qualified id naming
+ * it addresses nothing, which is why such a read answers "not found" rather than
+ * reaching across to `concepts`.
+ *
+ * A QUALIFIED id (`concepts/x`) addresses that one directory and never any other,
+ * because an explicit namespace is what the caller used to disambiguate. A namespace
+ * that is not a wiki directory addresses nothing, so the list comes back EMPTY and the
+ * answer is `null`.
  *
  * Orphaned pages are skipped, exactly as before: serving one would answer with a body no
  * compilation claims any more.
@@ -322,9 +326,9 @@ function registerReadTool(server: McpServer, root: string): void {
       description:
         "Read one compiled wiki page by `slug`, including its frontmatter and full " +
         "body. `slug` is either a bare page slug (`retrieval`) or a qualified page id " +
-        "(`concepts/retrieval`). A bare slug searches concepts/ then queries/; a " +
-        "qualified id searches ONLY the namespace it names, which is the only way to " +
-        "reach one of two pages that share a stem. Read-only. Returns the page plus " +
+        "(`concepts/retrieval`). A bare slug is searched across the wiki's one page " +
+        "category, concepts/; a qualified id searches ONLY the namespace it names. " +
+        "Read-only. Returns the page plus " +
         "`links`: an array of `{ slug, label }` describing the page's OUTGOING " +
         "wikilinks, where `slug` is the target page's bare slug or qualified page id " +
         "— the same form this tool accepts — so it can be passed straight back to " +
@@ -338,7 +342,7 @@ function registerReadTool(server: McpServer, root: string): void {
           .string()
           .describe(
             "Page slug without the .md extension (`retrieval`), or a qualified page id " +
-              "naming its directory (`concepts/retrieval`, `queries/retrieval`).",
+              "naming its directory (`concepts/retrieval`).",
           ),
         stackId: STACK_ID_SCHEMA,
       },

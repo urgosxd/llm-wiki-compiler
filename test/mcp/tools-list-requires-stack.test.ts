@@ -2,6 +2,12 @@
  * @file test/mcp/tools-list-requires-stack.test.ts
  * @description S1: `stackId` is REQUIRED in every Stack-scoped tool schema.
  *
+ * It also pins the descriptions of the two tools that used to document a second page
+ * category: `read_page`'s lookup order and `query_wiki`'s `save` parameter both named
+ * `wiki/queries/`, which the wiki no longer holds (`odd/tasks/wiki-concepts-only.md`,
+ * S2). A description is part of the contract a client reads before it calls, so it is
+ * asserted the same way the schema is: through the real `tools/list` handshake.
+ *
  * ## Why this goes through `tools/list` and not through the tool handlers
  *
  * The schema is the contract a client reads BEFORE it calls anything: an agent builds
@@ -229,5 +235,41 @@ describe("tools/list declares the Stack argument required", () => {
       expect(description, `${name} must record the no-fallback rule`).toContain("no fallback");
       expect(description, `${name} must record the resources asymmetry`).toContain("resources");
     }
+  });
+});
+
+/**
+ * The two tools that described a page category the wiki no longer holds.
+ *
+ * `read_page` told a client that a bare slug searches `concepts/` and then `queries/`,
+ * and that a qualified id could name `queries/retrieval`; `query_wiki`'s `save`
+ * argument promised "a wiki/queries/ page". None of that is reachable any more —
+ * `READ_DIRECTORIES` is `["concepts"]` and a `queries` row is refused by the schema —
+ * so the text sent a client looking for a category that does not exist.
+ *
+ * The pins are ABSENCE pins with one positive phrase each: deleting the sentence
+ * altogether would satisfy "no queries" while leaving the caller with no answer, so
+ * each case also asserts the true statement survives.
+ */
+describe("tools/list describes the single page category", () => {
+  it("documents a bare read_page slug as searching concepts only", async () => {
+    const readPage = await withListedTools((tools) => tools.get("read_page"));
+    const description = readPage?.description ?? "";
+    const slug = readPage?.inputSchema.properties?.slug?.description ?? "";
+
+    expect(description).toContain("bare slug");
+    expect(description).toContain("concepts/");
+    expect(description).not.toContain("queries");
+    expect(slug).toContain("concepts/retrieval");
+    expect(slug).not.toContain("queries");
+  });
+
+  it("documents query_wiki save without promising a queries page", async () => {
+    const save = await withListedTools(
+      (tools) => tools.get("query_wiki")?.inputSchema.properties?.save?.description ?? "",
+    );
+
+    expect(save).toContain("citation validation");
+    expect(save).not.toContain("queries");
   });
 });

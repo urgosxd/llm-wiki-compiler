@@ -158,4 +158,17 @@ describe("PRESERVE — the export --source option still accepts what it always d
     expect(result.written).toHaveLength(1);
     expect(result.pageCount).toBe(1);
   });
+
+  it("still refuses a removed source value loudly, naming the ones it accepts", async () => {
+    // `queries` left the accepted set with the category, and the refusal is the LOUD
+    // half of that: the message is where the option documents its own values now that
+    // the option is programmatic only, so a quiet fallback to "all" would hide the
+    // mistake and export the whole wiki instead of the deck that was asked for.
+    const root = await tempRoot("categories");
+    await page(root, "concepts", "alpha");
+
+    await expect(runExport(root, { target: "marp", source: "queries" })).rejects.toThrow(
+      'Unknown --source value "queries". Valid values: concepts, all',
+    );
+  });
 });

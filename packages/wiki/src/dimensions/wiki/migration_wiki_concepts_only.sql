@@ -14,6 +14,24 @@
 -- apply. The failure is loud, at migration time, instead of a page that lingers
 -- forever in a category no reader lists.
 --
+-- ## ONE transaction, and why that is part of the design rather than a detail
+--
+-- The delete is irreversible and the constraint swap is what makes it final, so the two
+-- must not be separable: a file that commits the delete and only then touches the
+-- constraint leaves, on ANY failure of the constraint step (a cancelled statement, a
+-- lock timeout, a lost connection, a DDL error), a database whose saved answers are
+-- gone while the WIDE constraint is still installed -- the one state the operator
+-- cannot repair by re-running the file, because the rows it would delete are already
+-- deleted and the category it would close is still open.
+--
+-- So the whole file is a single transaction with exactly ONE `commit`, at its end, and
+-- nothing after it. Either every statement below lands or none does, and the database a
+-- failed apply leaves behind is byte-for-byte the one it started from. `test/dimensions/
+-- wiki-concepts-only-migration.test.ts` proves that behaviourally instead of trusting
+-- this paragraph: it runs the file with its constraint step replaced by a statement that
+-- always fails, and asserts the `queries` rows and the wide CHECK are BOTH still there
+-- afterwards (R8), then that a clean apply still deletes them.
+--
 -- ## The ruling behind the destructive statement
 --
 -- Existing `queries` pages are DELETED -- not reclassified into `concepts`, not
@@ -40,9 +58,9 @@
 -- for the owner-level operator, who is the one it would otherwise fail silently for.
 -- `llmwiki_app` is not that operator: it owns nothing here and cannot run this file.
 --
--- `test/dimensions/wiki-concepts-only-migration.test.ts` proves both readings: the rows
--- are gone after an ordinary apply, and they are gone when the migration is run AS an
--- owner under FORCE with no bound Stack.
+-- The same suite proves the FORCE reading too: the rows are gone when the file is run AS
+-- an owner under FORCE with no bound Stack, and FORCE is back on after both a success
+-- and an abort.
 -- ============================================================
 
 begin;
@@ -52,8 +70,6 @@ alter table wiki.pages no force row level security;
 delete from wiki.pages where page_directory = 'queries';
 
 alter table wiki.pages force row level security;
-
-commit;
 
 -- ------------------------------------------------------------
 -- The closed set is one value
@@ -72,3 +88,5 @@ alter table wiki.pages drop constraint if exists pages_page_directory_check;
 
 alter table wiki.pages
     add constraint pages_page_directory_check check (page_directory in ('concepts'));
+
+commit;
