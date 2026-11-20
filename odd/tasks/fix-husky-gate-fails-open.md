@@ -175,7 +175,7 @@ S10 PASS — premises carry path:line, with the caveat that the husky shim claim
 Residual, bounded and not repairable in git: a fresh clone and a core.hooksPath naming a missing directory both commit silently ungated. Everything else refuses loudly or is impossible by construction.
 
 Named follow-ups, not part of this unit:
-1. Reconcile .husky/lib/node-runtime.sh with fix/pre-commit-node-resolution (a385107e), which carries its own precommit_major_of/precommit_offer on an unmerged branch. Mechanical, not semantic.
+1. .husky/lib/node-runtime.sh needs no reconciliation: fix/pre-commit-node-resolution (a385107e) is abandoned per L19(a) and this branch supersedes it, so there is nothing to reconcile and no action remains.
 2. The three new guards run only in the full suite; they are FROZEN_ORPHANS, so no affected/selective run selects them by package filter.
 3. core.hooksPath is clone-shared config: it was rewired from .husky/_ to .husky in the main clone, so every worktree of that clone (~459 listed) now resolves .husky against its own tree. Worktrees on branches predating this change are gated by their own older hooks.
 
