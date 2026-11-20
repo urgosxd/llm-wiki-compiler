@@ -168,7 +168,7 @@ S4 PASS — engines.node "^24", pinned to LLMWIKI_HOOK_NODE_MAJOR by test/engine
 S5 PARTIAL — every refusal asserts exit code, exact stderr and an unchanged repository; the ungated case is asserted as the documented residual SUCCEEDING, which is the opposite of the wording the brief used, and is stated as such.
 S6 PASS — no watcher, scheduler or observation side.
 S7 PARTIAL — Node 24 enforced for the whole chain and naked commits proven; whether any commit used --no-verify or HUSKY=0 is unverifiable, because git records no hook-execution evidence in commit objects, reflog or messages.
-S8 PASS — 16 commits, all Conventional, Risk: item 5 recorded; nothing pushed.
+S8 PASS — every commit on the branch against origin/main is Conventional and Risk: item 5 is recorded; nothing pushed.
 S9 PASS (as a report) — the suite still logs the reusable/adopted pgvector container lines with TESTCONTAINERS_REUSE_ENABLE=false; this branch touches no test-database file and did not attempt the repair.
 S10 PASS — premises carry path:line, with the caveat that the husky shim claim in ## Evidence is no longer re-checkable here because husky and .husky/_ were removed.
 
