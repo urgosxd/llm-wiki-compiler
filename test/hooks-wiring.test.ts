@@ -24,7 +24,7 @@
  * and the hooks' `node` is this runner's Node, not whatever PATH happens to hold.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,15 @@ const REQUIRED_HOOKS = ["pre-commit", "pre-push", "commit-msg"] as const;
 /** The unwired exit status the wiring script and the guard hook must produce. */
 const EXIT_UNWIRED = 1;
 
+/** The exit status a command line the script does not take must produce. */
+const EXIT_USAGE = 2;
+
+/** The value that IS the reported defect: husky's uncommitted shim directory. */
+const MISSING_DIRECTORY_VALUE = ".husky/_";
+
+/** The one line the script prints for an argument it does not take. */
+const USAGE_LINE = "usage: node scripts/hooks-wiring.ts [--install | --verify]";
+
 /** Machine-readable path the fixture's stub `pre-commit` writes when git runs it. */
 const MARKER_NAME = "hook-ran";
 
@@ -62,6 +71,16 @@ const MISSING_PRE_COMMIT_MESSAGE =
 const NOT_EXECUTABLE_PRE_COMMIT_MESSAGE =
   "hooks: .husky/pre-commit is not executable, so git would skip it.";
 
+/** The refusal for a configured value that names no directory, with the value quoted back. */
+function notADirectoryMessage(value: string): string {
+  return `hooks: core.hooksPath names "${value}", which is not a directory in this work tree, so git runs no commit gate.`;
+}
+
+/** The refusal for a configured value that resolves outside the work tree. */
+function outsideTreeMessage(value: string): string {
+  return `hooks: core.hooksPath names "${value}", which is outside the work tree; the gate must live in the repository.`;
+}
+
 /** One finished child process, reduced to what these assertions read. */
 interface RunResult {
   status: number | null;
@@ -77,6 +96,8 @@ interface Fixture {
   commit: (message: string) => RunResult;
   verify: () => RunResult;
   install: () => RunResult;
+  wiring: (args: readonly string[]) => RunResult;
+  setHooksPath: (value: string) => RunResult;
   state: () => { commits: string; porcelain: string };
 }
 
@@ -126,6 +147,7 @@ function createFixture(): Fixture {
   writeStubHook(dir, "pre-commit", marker);
   writeStubHook(dir, "pre-push", marker);
   const git = (args: readonly string[]): RunResult => run("git", args, dir);
+  const wiring = (args: readonly string[]): RunResult => run(process.execPath, [WIRING_SCRIPT, ...args], dir);
   git(["init", "-q", "."]);
   git(["config", "--local", "user.email", "fixture@example.test"]);
   git(["config", "--local", "user.name", "hooks-wiring fixture"]);
@@ -141,10 +163,29 @@ function createFixture(): Fixture {
     marker,
     git,
     commit: (message: string) => git(["commit", "--allow-empty", "-m", message]),
-    verify: () => run(process.execPath, [WIRING_SCRIPT, "--verify"], dir),
-    install: () => run(process.execPath, [WIRING_SCRIPT, "--install"], dir),
+    verify: () => wiring(["--verify"]),
+    install: () => wiring(["--install"]),
+    wiring,
+    setHooksPath: (value: string) => git(["config", "--local", "core.hooksPath", value]),
     state: () => ({ commits: commitCount(dir), porcelain: git(["status", "--porcelain"]).stdout }),
   };
+}
+
+/**
+ * A directory OUTSIDE any fixture, holding copies of the committed hooks.
+ *
+ * The hooks are present and executable there on purpose: the only thing wrong with that
+ * location is that it is not in the repository.
+ */
+function createOutsideHooks(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hooks-outside-"));
+  tempDirs.push(dir);
+  for (const hook of REQUIRED_HOOKS) {
+    const target = path.join(dir, hook);
+    copyFileSync(path.join(REPO_ROOT, HOOKS_DIR, hook), target);
+    chmodSync(target, 0o755);
+  }
+  return dir;
 }
 
 /** Attempt a commit that MUST be refused, and assert it left the repository untouched. */
@@ -206,6 +247,48 @@ it("refuses an unwired checkout, then gates it after install", () => {
   expect(verified.status).toBe(0);
   expect(fixture.commit("now gated").status).toBe(0);
   expect(readFileSync(fixture.marker, "utf8")).toBe("pre-commit\n");
+});
+
+it("refuses a core.hooksPath that names a missing directory", () => {
+  const fixture = createFixture();
+  fixture.setHooksPath(MISSING_DIRECTORY_VALUE);
+  const refused = fixture.verify();
+  expect(refused.status).toBe(EXIT_UNWIRED);
+  expect(refused.stderr).toBe(`${notADirectoryMessage(MISSING_DIRECTORY_VALUE)}\n`);
+  expect(refused.stdout).toBe("");
+  // THE RESIDUAL HOLE, asserted instead of assumed: in this exact state git finds no hooks
+  // directory, runs NOTHING — not even the commit-msg guard — and the commit lands ungated.
+  // No committed artifact can change that, which is why the config value must be `.husky`,
+  // a committed directory, and never husky's generated `.husky/_`.
+  expect(fixture.commit("ungated on purpose").status).toBe(0);
+  expect(existsSync(fixture.marker)).toBe(false);
+});
+
+it("refuses a core.hooksPath outside the work tree, directly and through a symlink", () => {
+  const fixture = createFixture();
+  const outside = createOutsideHooks();
+  fixture.setHooksPath(outside);
+  const direct = fixture.verify();
+  expect(direct.status).toBe(EXIT_UNWIRED);
+  expect(direct.stderr).toBe(`${outsideTreeMessage(outside)}\n`);
+  expect(direct.stdout).toBe("");
+  symlinkSync(outside, path.join(fixture.dir, "linked-hooks"));
+  fixture.setHooksPath("linked-hooks");
+  const linked = fixture.verify();
+  expect(linked.status).toBe(EXIT_UNWIRED);
+  expect(linked.stderr).toBe(`${outsideTreeMessage("linked-hooks")}\n`);
+  expect(linked.stdout).toBe("");
+});
+
+it("exits 2 on an unknown flag and leaves the wired config untouched", () => {
+  const fixture = createFixture();
+  const before = fixture.git(["config", "--get", "core.hooksPath"]).stdout.trim();
+  expect(before).toBe(HOOKS_DIR);
+  const refused = fixture.wiring(["--bogus"]);
+  expect(refused.status).toBe(EXIT_USAGE);
+  expect(refused.stderr).toBe(`${USAGE_LINE}\n`);
+  expect(refused.stdout).toBe("");
+  expect(fixture.git(["config", "--get", "core.hooksPath"]).stdout.trim()).toBe(before);
 });
 
 it("spawns nothing but git and stays a config write plus read-only checks", () => {
