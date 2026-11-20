@@ -465,7 +465,13 @@ export interface QueryResult {
   answerCitations?: AnswerCitationReport;
   /** Requested publication was refused; the generated answer remains available. */
   publicationRefusal?: {
-    code: "pending" | "broken" | "unavailable" | "profile-disabled";
+    /**
+     * Why the request was refused. `answers-not-persisted` is the only live one: the wiki
+     * stores concepts, and an answer is not one, so `query --save` is refused instead of
+     * redirected (`odd/tasks/wiki-concepts-only.md`, S6). The other four are retained for
+     * producers of older results.
+     */
+    code: "pending" | "broken" | "unavailable" | "profile-disabled" | "answers-not-persisted";
     targets: string[];
     message: string;
   };

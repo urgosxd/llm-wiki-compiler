@@ -1,15 +1,16 @@
 /**
- * Strict answer publication validation, independent of lock ownership and writes.
- * The caller supplies canonical document bytes and owns the mutation lock; every
- * invocation collects fresh retained/pending state. I/O failures remain errors,
- * never successful empty reports or permission derived from advisory reporting.
+ * Strict answer citation validation, independent of lock ownership and writes.
+ * The caller supplies canonical document bytes; every invocation collects fresh
+ * retained/pending state. I/O failures remain errors, never successful empty reports or
+ * permission derived from advisory reporting.
  *
- * Publication replaces `wiki/queries/<slug>.md`, so the answer is judged against
- * the index as it will be after the write: the target entry carries the proposed
- * document's aliases, not the page it replaces. Otherwise a link that resolved
- * only through the old page's aliases would pass and then break on write.
+ * IT PROJECTS NOTHING. This validator used to replace `wiki/queries/<slug>.md`'s entry with
+ * the proposed document's aliases, because publication wrote that page and had to judge the
+ * body against the index as it would be after the write. S6 refuses the save
+ * (`odd/tasks/wiki-concepts-only.md`), so there is no write to project and no
+ * `queries/<slug>` identity to mint: the document is judged against the pages that exist.
  */
-import type { AnswerCitationIndex, AnswerCitationReport, RetainedCitationTarget } from "./answer-types.js";
+import type { AnswerCitationReport } from "./answer-types.js";
 import { classifyAnswerCitations } from "./answer-report.js";
 import { collectAnswerCitationIndex, type AnswerCitationContent } from "./answer-index.js";
 import { parseFrontmatter } from "../utils/markdown.js";
@@ -43,39 +44,27 @@ export function assertCitationPublication(report: AnswerCitationReport, mode: Ci
   }
 }
 
-/** Replace (or add) the published query page's entry with the proposed document's metadata, keeping scan order. */
-function projectPublishedQuery(index: AnswerCitationIndex, slug: string, meta: Record<string, unknown>): AnswerCitationIndex {
-  const aliases = Array.isArray(meta.aliases) ? meta.aliases.filter((alias): alias is string => typeof alias === "string") : [];
-  const projected: RetainedCitationTarget = { id: `queries/${slug}`, pageDirectory: "queries", slug, aliases };
-  const position = index.retained.findIndex((entry) => entry.id === projected.id);
-  // Queries scan after concepts, so a new page is appended at the end of the list.
-  const retained = position < 0 ? [...index.retained, projected]
-    : index.retained.map((entry, i) => (i === position ? projected : entry));
-  return { ...index, retained };
-}
-
 /**
- * Validate the exact parsed body, freshly resolving inside the caller's lock,
- * against the index as it will be once `document` is written as `wiki/queries/<targetSlug>.md`.
+ * Validate the exact parsed body against the pages the index holds now.
  *
  * @param root - Project root, read for pending proposals and, on the file backend, pages.
- * @param document - The exact document the write would persist.
+ * @param document - The exact document whose links are being checked.
  * @param mode - Publication mode deciding whether pending targets are acceptable.
- * @param targetSlug - Slug the document will be written as.
  * @param content - The page content the caller's single `withPageContentSeam` call
  *   resolved, with the backend it resolved. A source it cannot read throws, which is the
- *   only honest answer: an empty index here would publish a document whose citations
- *   were never checkable.
+ *   only honest answer: an empty index here would accept a document whose citations were
+ *   never checkable.
  * @returns The fresh report the policy accepted.
  * @throws {CitationPublicationError} when policy refuses the report.
  */
 export async function validateCitationPublication(
-  root: string, document: string, mode: CitationPublicationMode, targetSlug: string,
+  root: string, document: string, mode: CitationPublicationMode,
   content?: AnswerCitationContent,
 ): Promise<AnswerCitationReport> {
-  const { meta, body } = parseFrontmatter(document);
-  const index = projectPublishedQuery(await collectAnswerCitationIndex(root, content), targetSlug, meta);
-  const report = classifyAnswerCitations(body, index);
+  // The body is the document after its frontmatter: classification reads links from the body
+  // only, and the index no longer carries a projected entry built from that frontmatter.
+  const { body } = parseFrontmatter(document);
+  const report = classifyAnswerCitations(body, await collectAnswerCitationIndex(root, content));
   assertCitationPublication(report, mode);
   return report;
 }

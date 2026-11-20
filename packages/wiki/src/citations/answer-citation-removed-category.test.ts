@@ -17,13 +17,14 @@
  *   - collection: `collectAnswerCitationIndex` (`answer-index.ts`), which walks
  *     `CONCEPTS_DIR` and nothing else.
  *
- * R11 — NO PHANTOM RETAINED TARGETS. A retained entry naming `queries/<slug>` still exists
- * in the type layer on purpose (`answer-types.ts:9-26`): a persisted answer manifest and
- * the publication projection (`answer-publication.ts:51`) both mint that identity while the
- * saved-answer destination is an open decision (S6). So the index CAN hold an id with no
- * page behind it, and resolution must be grounded in pages that exist NOW. The grounding is
- * the resolver's guard above — one shared decision, not a second filter in the collector —
- * and this file proves it on all three legs a citation can take (qualified, bare, alias).
+ * R11 — NO PHANTOM RETAINED TARGETS. A retained entry naming `queries/<slug>` can still exist
+ * at the TYPE layer (`answer-types.ts:9-26`) because a persisted answer manifest written before
+ * the category was removed mints that identity, and that manifest must keep parsing. So the
+ * index CAN hold an id with no page behind it, and resolution must be grounded in pages that
+ * exist NOW. The grounding is the resolver's guard above — one shared decision, not a second
+ * filter in the collector — and this file proves it on all three legs a citation can take
+ * (qualified, bare, alias). R16 removes the other source of such an id: publication projects
+ * nothing any more, so no id is minted beside a write that cannot happen.
  *
  * The count is asserted EXPLICITLY in every case below. A report that silently dropped the
  * target would satisfy `toEqual({ citations: [] })` and a length-blind match; asserting the
@@ -149,20 +150,25 @@ describe("R11 — a retained entry naming the removed directory resolves to no p
     ]);
   });
 
-  it("refuses to publish a document that cites the identity the write itself projects", async () => {
+  it("mints no queries/<slug> identity for the document it validates", async () => {
     const root = await makeRoot();
     await writePage(root, "concepts", "alpha");
-    const document = `---\ntitle: An answer\n---\n\nGrounded in [[queries/saved]].\n`;
+    const document = `---\ntitle: An answer\n---\n\nGrounded in [[queries/saved]] and [[alpha]].\n`;
 
-    // `validateCitationPublication` projects the entry it is about to write as
-    // `queries/<slug>` (`answer-publication.ts:51`) and judges the body against that
-    // index. The projection must not resolve a citation to itself: the page it names is
-    // not there yet, so the verdict is the same `broken` a stale manifest id gets.
-    const failure: unknown = await validateCitationPublication(root, document, "direct", "saved")
+    // R16: the projection that minted `queries/<slug>` for the page publication was about to
+    // write is DELETED with the destination. The index the body is judged against is the pages
+    // that exist, before and after — so the old identity the projection used to add is not
+    // there to resolve anything, and `queries/saved` stays one counted `broken` citation.
+    const retainedIds = async (): Promise<string[]> =>
+      (await collectAnswerCitationIndex(root)).retained.map((entry) => entry.id);
+    expect(await retainedIds()).toEqual(["concepts/alpha"]);
+
+    const failure: unknown = await validateCitationPublication(root, document, "direct")
       .then(() => null, (error: unknown) => error);
 
     expect(failure).toBeInstanceOf(CitationPublicationError);
     expect(failure).toMatchObject({ code: "broken", targets: ["queries/saved"] });
+    expect(await retainedIds()).toEqual(["concepts/alpha"]);
   });
 });
 

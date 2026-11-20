@@ -1,7 +1,19 @@
 /**
- * Query recovery witnesses use real unreadable unrelated pages and real saves.
+ * @file Query recovery witnesses use real unreadable unrelated pages and real saves.
  * Only the LLM provider is mocked: strict collection, retrieval, persistence,
  * activity logging, and SDK quiet scopes all exercise production code.
+ *
+ * The save half of this file was RE-POINTED by S6 (`odd/tasks/wiki-concepts-only.md`): a
+ * requested save is refused, with the answer preserved and nothing written, so the recovery
+ * claims that used to be phrased as "and then the save still succeeded" are now phrased as
+ * "and then the refusal is still the refusal". The citation-recovery claims are unchanged.
+ *
+ * One case is gone with its subject: "saves when advisory reporting fails but authoritative
+ * validation succeeds" existed because the save ran its OWN fresh validation, so an advisory
+ * failure could be recovered while publication still succeeded. There is no save-time
+ * validation any more (nothing is written, so nothing is authorized), which makes that case
+ * indistinguishable from the unreadable-collection case above it - and that case asserts
+ * everything it asserted: answer preserved, collection unavailable, log written, no page.
  */
 import "./fixtures/file-mode.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -12,13 +24,14 @@ import { generateAnswer } from "../packages/wiki/src/commands/query.js";
 import { reportAnswerCitations } from "../packages/wiki/src/citations/answer-report.js";
 import { callClaude } from "../packages/wiki/src/utils/llm.js";
 import * as activityLog from "../packages/wiki/src/utils/activity-log.js";
-import { setQuerySaveTestHookForTest } from "../packages/wiki/src/commands/query-publication.js";
+import type { QueryResult } from "../packages/wiki/src/utils/types.js";
 import { useTempRoot } from "./fixtures/temp-root.js";
 import { stageCitationWorkspace, citationWorkspaceBytes } from "./fixtures/query-answer-citations.js";
 
 vi.mock("../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
 const ctx = useTempRoot();
 const ANSWER = "The answer cites [[Alpha]].";
+const REFUSAL = "query --save refused: the wiki stores concepts, and an answer is not one.";
 beforeEach(async () => {
   vi.stubEnv("LLMWIKI_PROVIDER", "anthropic");
   vi.stubEnv("ANTHROPIC_API_KEY", "offline-test-key");
@@ -32,7 +45,6 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.unstubAllEnvs();
-  setQuerySaveTestHookForTest(undefined);
 });
 
 /** Prove a real permission failure before exercising the query boundary. */
@@ -44,7 +56,7 @@ async function unreadablePage(): Promise<string> {
   return file;
 }
 
-it("preserves the paid answer and log but refuses saving when authoritative collection is unavailable", async () => {
+it("preserves the paid answer and log but refuses the save when authoritative collection is unavailable", async () => {
   const file = await unreadablePage();
   await chmod(file, 0o644);
   const before = await citationWorkspaceBytes(ctx.dir);
@@ -61,7 +73,9 @@ it("preserves the paid answer and log but refuses saving when authoritative coll
   expect(result).not.toHaveProperty("answerCitations");
   expect(JSON.parse(JSON.stringify(result))).not.toHaveProperty("answerCitations");
   expect(result.saved).toBeUndefined();
-  expect(result.publicationRefusal).toMatchObject({ code: "unavailable", targets: [] });
+  // The refusal is the product rule, not the collection failure: an unavailable index used to
+  // become a `unavailable` refusal, and nothing is validated now, so it cannot.
+  expect(result.publicationRefusal).toEqual({ code: "answers-not-persisted", targets: [], message: REFUSAL });
   await expect(readFile(path.join(ctx.dir, "wiki/queries/explain-alpha.md"))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readFile(path.join(ctx.dir, "log.md"), "utf8")).toContain("query | Explain alpha\n- Pages: [[concepts/alpha]]");
   expect(callClaude).toHaveBeenCalledTimes(2);
@@ -71,18 +85,6 @@ it("preserves the paid answer and log but refuses saving when authoritative coll
   expect(await citationWorkspaceBytes(ctx.dir)).toEqual(before);
   expect(await readFile(path.join(ctx.dir, "wiki/index.md"))).toEqual(indexBefore);
   expect(await readFile(embeddings, "utf8")).toBe("sentinel embeddings");
-});
-
-it("saves when advisory reporting fails but authoritative validation succeeds", async () => {
-  const file = await unreadablePage();
-  setQuerySaveTestHookForTest(() => chmod(file, 0o644));
-  const result = await createWiki({ root: ctx.dir }).query("Explain alpha", { save: true });
-  expect(result.answer).toBe(ANSWER);
-  expect(result).not.toHaveProperty("answerCitations");
-  expect(result).not.toHaveProperty("publicationRefusal");
-  expect(result.saved).toBe("explain-alpha");
-  expect(await readFile(path.join(ctx.dir, "wiki/queries/explain-alpha.md"), "utf8")).toContain(ANSWER);
-  expect(callClaude).toHaveBeenCalledTimes(2);
 });
 
 it("returns unavailable quietly without saving or changing page/candidate bytes", async () => {
@@ -96,6 +98,8 @@ it("returns unavailable quietly without saving or changing page/candidate bytes"
   expect(result.answer).toBe(ANSWER);
   expect(result).not.toHaveProperty("answerCitations");
   expect(result.saved).toBeUndefined();
+  // A query that did not ask to save carries no publication fields at all.
+  expect(result).not.toHaveProperty("publicationRefusal");
   await chmod(file, 0o644);
   expect(await citationWorkspaceBytes(ctx.dir)).toEqual(before);
   expect(await readFile(path.join(ctx.dir, "log.md"), "utf8")).toContain("query | Explain alpha");
@@ -116,15 +120,20 @@ it("distinguishes successful no-link collection from unavailable no-link collect
   expect(callClaude).toHaveBeenCalledTimes(4);
 });
 
-it("propagates real save failures even after recovering a citation failure", async () => {
-  const file = await unreadablePage();
-  setQuerySaveTestHookForTest(() => chmod(file, 0o644));
+it("cannot be turned into a failure by a directory sitting at the page path", async () => {
+  await unreadablePage();
+  // The path the save used to occupy is a DIRECTORY, which is what made the old write path
+  // reject with `EISDIR`. Nothing is attempted now, so the request resolves with the refusal
+  // instead of rejecting - and the failure that used to be surfaced is gone with the write.
   const target = path.join(ctx.dir, "wiki/queries/explain-alpha.md");
   await mkdir(target);
-  await expect(createWiki({ root: ctx.dir }).query("Explain alpha", { save: true }))
-    .rejects.toMatchObject({ code: "EISDIR" });
+  const result: QueryResult = await createWiki({ root: ctx.dir }).query("Explain alpha", { save: true });
+  expect(result.publicationRefusal).toEqual({ code: "answers-not-persisted", targets: [], message: REFUSAL });
+  expect(result.answer).toBe(ANSWER);
+  expect(result.saved).toBeUndefined();
   expect(callClaude).toHaveBeenCalledTimes(2);
-  await expect(readFile(path.join(ctx.dir, "log.md"))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(path.join(ctx.dir, "log.md"), "utf8")).toContain("query | Explain alpha");
+  expect(await readFile(path.join(ctx.dir, "wiki/index.md"), "utf8")).toBe("# Wiki\n");
 });
 
 it("propagates generation failure before collection, saving, or logging", async () => {
@@ -145,7 +154,7 @@ it("preserves the existing warning-only behavior of real activity-log write fail
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
   const result = await generateAnswer(ctx.dir, "Explain alpha", { save: true });
   expect(result.answer).toBe(ANSWER);
-  expect(result.publicationRefusal?.code).toBe("unavailable");
+  expect(result.publicationRefusal?.code).toBe("answers-not-persisted");
   expect(log.mock.calls.flat().join(" ")).toContain("Skipped log.md update:");
   await expect(readFile(path.join(ctx.dir, "wiki/queries/explain-alpha.md"))).rejects.toMatchObject({ code: "ENOENT" });
 });

@@ -80,7 +80,7 @@ If an agent is scanning this README, these are the high-signal entry points:
 | Compile or recompile changed sources | `wiki.compile()`, or MCP `compile_wiki` |
 | Add project-specific writing guidance | `wiki.compile({ systemPolicy })` |
 | Ask grounded questions | `wiki.query("question")`, or MCP `query_wiki` |
-| Save an answer to `wiki/queries/<slug>.md` | `wiki.query("question", { save: true })` |
+| Request that an answer be saved | refused - `wiki.query("question", { save: true })` returns the answer with the reason the wiki stores concepts, and an answer is not one |
 | Build an evidence pack for another agent | `wiki.getContextPack({ prompt })` or MCP `get_context_pack` |
 | Browse the compiled knowledge base | the container's `host` mode (viewer and graph on one listener) |
 | Check broken links, citations, confidence, freshness, and quality | `wiki.lint()` and `wiki.runEval({ mode: "fast" })` |

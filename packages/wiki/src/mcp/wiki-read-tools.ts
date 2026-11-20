@@ -73,9 +73,9 @@ function registerQueryTool(server: McpServer, root: string): void {
       title: "Query Wiki",
       description:
         "Ask a natural-language question. Selects relevant pages with the LLM, " +
-        "loads them, and returns a grounded answer with citations. Set save=true " +
-        "to request publication as a wiki page; citation or profile refusals " +
-        "return the answer with publicationRefusal and no saved slug. Set debug=true to include the " +
+        "loads them, and returns a grounded answer with citations. save=true is " +
+        "REFUSED: the wiki stores concepts, and an answer is not one, so the answer " +
+        "comes back with publicationRefusal and no saved slug. Set debug=true to include the " +
         "selected chunks and their scores. Requires an LLM provider. " +
         STACK_ARG_REQUIRED_NOTE,
       inputSchema: {
@@ -83,7 +83,8 @@ function registerQueryTool(server: McpServer, root: string): void {
         save: z
           .boolean()
           .optional()
-          .describe("Request that the answer be saved; publication requires fresh citation validation."),
+          .describe("Request that the answer be saved. The request is refused with the reason: "
+            + "the wiki stores concepts, and an answer is not one."),
         debug: z
           .boolean()
           .optional()

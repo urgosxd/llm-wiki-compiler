@@ -37,7 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   project a `wiki/queries/*.md` file is simply no longer a wiki page: nothing collects,
   resolves, or exports it. A write naming `queries` is refused, an OKF import of a
   document that targets `queries` is refused, and a reference to a deleted `queries/*`
-  page reports as a `broken` citation instead of disappearing from the report.
+  page reports as a `broken` citation instead of disappearing from the report. A requested
+  `query --save` is refused too, with the answer preserved and nothing written, so no
+  `wiki/queries/*.md` file is produced by this build.
 
 ### Changed
 
@@ -52,9 +54,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it (`read_page`, the citation index's bare-slug fallback, llms.txt, the OKF index and
   `type`, GraphML, JSON-LD, viewer counts, `wiki_status`'s `pages` counts, retrieval
   namespaces). A reference into the removed category is not dropped: the citation index
-  reports it as `broken`, retained and counted. What `query --save` should do instead is
-  still undecided, so it keeps writing `wiki/queries/<slug>.md`, a file the compiler no
-  longer collects as a page.
+  reports it as `broken`, retained and counted. `query --save` is REFUSED rather than
+  redirected: an answer is derived and a concept is compiled source knowledge, so the wiki
+  stores concepts and an answer is not one.
+
+- **BREAKING — `query --save` is refused, and the saved-answer destination is gone.** The
+  request is understood and answered with a refusal that names the reason in one sentence:
+  `query --save refused: the wiki stores concepts, and an answer is not one.` The answer
+  itself is preserved - `wiki.query(question, { save: true })`, the CLI command and the MCP
+  `query_wiki` tool all return it with `publicationRefusal` (`code`
+  `answers-not-persisted`, empty `targets`) and no `saved` slug - and nothing is written: no
+  page, no index rebuild, no embedding refresh, no row. The destination the refusal replaced
+  is removed rather than orphaned, so nothing points at a directory that cannot exist: the
+  answer candidate admission no longer requires `targetDirectory === "queries"`, and
+  citation validation no longer projects `queries/<slug>` for a page it was about to write.
+  A persisted answer manifest or a review candidate written before this change still
+  PARSES - that is a tolerant reader for stored bytes, not a producer.
 
 - **BREAKING — anyone who imported `@atomicstrata/llmwiki-core` has to move: the
   scoped package is retired into `packages/wiki`, the distribution is one artefact,

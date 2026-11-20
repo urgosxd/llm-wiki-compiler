@@ -264,12 +264,15 @@ describe("tools/list describes the single page category", () => {
     expect(slug).not.toContain("queries");
   });
 
-  it("documents query_wiki save without promising a queries page", async () => {
+  it("documents query_wiki save as refused, without promising a queries page", async () => {
     const save = await withListedTools(
       (tools) => tools.get("query_wiki")?.inputSchema.properties?.save?.description ?? "",
     );
 
-    expect(save).toContain("citation validation");
+    // A positive phrase on purpose: losing the description entirely must FAIL here rather
+    // than pass by absence. The parameter says the request is refused, and why.
+    expect(save).toContain("refused");
+    expect(save).toContain("the wiki stores concepts, and an answer is not one");
     expect(save).not.toContain("queries");
   });
 });

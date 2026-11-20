@@ -17,6 +17,17 @@
  * write was routed. The third assertion — no `log.md` in the shared root — rules out
  * the file backend covering for a lost row.
  *
+ * ## A third case left with its subject
+ *
+ * "rebuilds the index from the Stack it names when the answer is saved" asserted that a
+ * SAVED answer rebuilt `index` as the named Stack's row. S6 refuses `query --save`, so no
+ * query rebuilds an index at all and the case's subject no longer exists; keeping it would
+ * mean asserting a rebuild that cannot happen. Its surface is covered by the two cases here
+ * (Stack-scoped addressing and journalling) and by
+ * `test/dimensions/regenerate-indices.test.ts`, whose "indexes a row-backed page" and
+ * "falls back to disk when no Stack is configured" pin that artifact's row content and the
+ * file's absence for the compile path, now its only producer.
+ *
  * ## Why the tool is driven through MCP
  *
  * The defect lived in the wiring between the registered tool and the journal writer.
@@ -24,10 +35,9 @@
  * so every case below calls the tool a caller actually calls.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { withDerivedSource } from "../../packages/wiki/src/dimensions/wiki/derived-artifact-source.js";
 import { journalDescriptions, rowOnlyProviderModule, seedConceptPage } from "../fixtures/mcp-stack-rows.js";
 import { buildServer, callTool } from "../fixtures/mcp-test-env.js";
 import { createProbeStack } from "../dimensions/harness-lifecycle.js";
@@ -106,29 +116,15 @@ describe("tool journal isolation", () => {
     expect(await journalDescriptions(ambient.harness.stackId)).toEqual([]);
   }, 60_000);
 
-  it("rebuilds the index from the Stack it names when the answer is saved", async () => {
-    await seedRowOnlyPage(named);
-    await seedAmbientFilePage(root);
-    const answered = await askViaTool(buildServer(root), named.harness.stackId, { save: true });
-
-    // A refusal would leave the index alone and make the assertions below pass for
-    // the wrong reason, so the save is required to have really happened.
-    expect(answered.saved).toBeTypeOf("string");
-    // The index belongs to the Stack the call NAMED, so it is that Stack's row. Read
-    // it through the production seam rather than the file: a Stack resolves the
-    // artifact destination to its own row, and the file is the NO-Stack fallback.
-    const index = await withDerivedSource(
-      { AKS_STACK_ID: named.harness.stackId, AKS_DATABASE_URL: named.harness.url } as NodeJS.ProcessEnv,
-      async (source) => source!.read("index"),
-    );
-    // Both sides: the index lists the named Stack's corpus...
-    expect(index).toContain("Journal Page");
-    // ...and not the deployment's pages, which is exactly what an ambient scan of
-    // `wiki/concepts` would have summarised instead.
-    expect(index).not.toContain("Ambient Page");
-    // The rows path answered, so the file backend must not be covering for it.
-    expect(existsSync(path.join(root, "wiki/index.md"))).toBe(false);
-  }, 60_000);
+  // A third case here used to assert that a saved answer rebuilt `index` as the NAMED
+  // Stack's row rather than the deployment's file. Its subject is gone with the save: S6
+  // refuses `query --save`, so no query rebuilds an index at all, and a case kept for it
+  // would be asserting a rebuild that cannot happen. The surface it observed is carried by
+  // the two cases above (Stack-scoped addressing and journalling) plus
+  // `test/dimensions/regenerate-indices.test.ts`, whose "indexes a row-backed page" and
+  // "falls back to disk when no Stack is configured" assert the index artifact's row
+  // CONTENT and the file's ABSENCE together for the compile path, which is now the only
+  // producer of that artifact.
 });
 
 /** Seed the page the stubbed selector picks, as a row inside `stack`. */
@@ -137,21 +133,6 @@ async function seedRowOnlyPage(stack: ProbeStack): Promise<void> {
     stack.harness,
     "journal-page",
     `---\ntitle: Journal Page\nsummary: lives in postgres\n---\n\nROW_ONLY_BODY\n`,
-  );
-}
-
-/**
- * Seed a page that exists ONLY as a file, so an ambient scan is visibly different.
- *
- * The save path rebuilds the index from whichever corpus its environment names. A
- * file page under `wiki/concepts` is what the ambient scan would summarise, so its
- * absence from the result is what proves the named Stack's rows were scanned.
- */
-async function seedAmbientFilePage(projectRoot: string): Promise<void> {
-  await mkdir(path.join(projectRoot, "wiki/concepts"), { recursive: true });
-  await writeFile(
-    path.join(projectRoot, "wiki/concepts/ambient-page.md"),
-    "---\ntitle: Ambient Page\nsummary: lives on disk\n---\n\nAMBIENT_BODY\n",
   );
 }
 

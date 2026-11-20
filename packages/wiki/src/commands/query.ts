@@ -1,8 +1,9 @@
 /**
  * The query core behind the `query_wiki` MCP tool and the in-process SDK.
  * Two-step LLM-powered wiki query that first selects relevant pages from the
- * wiki index, then streams an answer grounded in those pages. Optionally saves
- * the response as a new page in wiki/queries/.
+ * wiki index, then streams an answer grounded in those pages. `save` is REFUSED
+ * (`odd/tasks/wiki-concepts-only.md`, S6): an answer is derived, a concept is
+ * compiled source knowledge, so no answer is ever persisted as a page.
  *
  * Step 1 - Page Selection: lives in `query-selection.ts` — ranks pages via the
  * v3 embedding pipeline, falling back (when embeddings are absent/outdated/
@@ -149,9 +150,10 @@ interface GenerateAnswerOptions {
   /** Report/filter to hydrated grounding. Scoped queries always use this mode. */
   grounding?: "hydrated";
   /**
-   * Persist the answer as a `wiki/queries/` page when set. There is no staging
-   * alternative: a saved answer is always written as a page, never held as a
-   * review candidate for a later approval.
+   * Request persistence of the answer. The request is REFUSED with the reason and the
+   * answer preserved: the wiki stores concepts, and an answer is not one
+   * (`odd/tasks/wiki-concepts-only.md`, S6). The flag stays accepted so a caller can
+   * learn why instead of silently getting no refusal.
    */
   save?: boolean;
   /** Per-token callback for streaming. Omit for non-streaming usage. */
@@ -231,17 +233,17 @@ export async function generateAnswer(
   const { document, body } = buildQueryDocument(question, answer, new Date().toISOString());
   const citationFields = await withPageContentSeam(options.env ?? process.env,
     (seam, backend) => reportQueryAnswerCitations(root, body, { seam, backend }), { root });
-  const publication = await maybeSaveQueryPage({
+  const publication = maybeSaveQueryPage({
     root, question, answer, save: Boolean(options.save), document,
-    // The same environment retrieval and hydration above were opened with: the saved
-    // page and the indices regenerated for it belong to the Stack the CALLER named,
-    // not to the deployment this process happens to run in.
+    // Passed for shape, not for effect: this step writes nothing and resolves no index. The
+    // query pipeline hands one resolved environment to every step of one answer, and a
+    // special case here would be the drift the seam exists to prevent.
     env: options.env,
   });
 
   // Preserve the public activity log for ordinary CLI/MCP questions, even when
   // not saved as pages. Explicitly scoped reads retain their no-activity-log
-  // contract; a saved scoped answer is a write.
+  // contract; a save-requested scoped answer is still a request the journal records.
   // Log only after generation succeeds, using the selected grounding policy.
   const resultFields = buildResultFields(selection, hydratedGrounding ? hydratedPairs : undefined);
   if (options.save === true || options.pageScope === undefined) {
@@ -330,7 +332,7 @@ function warningsField(
  * Run a two-step LLM-powered query against the knowledge wiki.
  * @param root - Absolute path to the project root directory.
  * @param question - The natural language question to answer.
- * @param options - Command options (e.g. --save to persist the answer).
+ * @param options - Command options (e.g. --save, whose request is refused with a reason).
  */
 export default async function queryCommand(
   root: string,
@@ -380,21 +382,20 @@ export default async function queryCommand(
 
   if (result.answerCitations) printAnswerCitationReport(result.answerCitations);
 
-  printPublicationOutcome(result, Boolean(options.save));
+  printPublicationOutcome(result);
 }
 
-/** Distinguish a published page from an answer-preserving refusal. */
-function printPublicationOutcome(result: QueryResult, saveRequested: boolean): void {
-  if (result.publicationRefusal) {
-    if (result.publicationRefusal.code !== "profile-disabled") {
-      output.status("!", output.error(result.publicationRefusal.message));
-      process.exitCode = 1;
-    }
-  } else if (result.saved) {
-    output.status("→", output.dim("Saved. Future queries will use this answer as context."));
-  } else if (!saveRequested) {
-    output.status("→", output.dim("Tip: use --save to add this answer to your wiki"));
-  }
+/**
+ * Report a requested save that was refused.
+ *
+ * Only the refusal is printable. A save cannot succeed any more (S6), so the old `saved`
+ * branch is gone, and with it the `Tip: use --save` advert: pointing a user at a flag whose
+ * only outcome is a refusal is the dead advert this codebase deletes rather than softens.
+ */
+function printPublicationOutcome(result: QueryResult): void {
+  if (!result.publicationRefusal) return;
+  output.status("!", output.error(result.publicationRefusal.message));
+  process.exitCode = 1;
 }
 
 /** Render the retrieval debug snapshot to the terminal for human inspection. */

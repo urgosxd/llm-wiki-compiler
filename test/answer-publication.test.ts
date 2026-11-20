@@ -10,16 +10,14 @@ import type { AnswerCitationReport } from "../packages/wiki/src/citations/answer
 import { buildQueryDocument } from "../packages/wiki/src/commands/query-document.js";
 import { useTempRoot } from "./fixtures/temp-root.js";
 import { stageCitationWorkspace } from "./fixtures/query-answer-citations.js";
-import { slugify } from "../packages/wiki/src/utils/markdown.js";
 
 const ctx = useTempRoot();
 beforeEach(() => stageCitationWorkspace(ctx.dir));
 
-/** The query page the validated document would replace, as the save path derives it. */
+/** The question the document is built from; nothing is written under its slug any more. */
 const QUESTION = "[[title-only]]";
-const TARGET = slugify(QUESTION);
 
-/** Prepare exactly the document that the save path validates and writes. */
+/** Prepare exactly the kind of document a persisted answer used to carry. */
 function document(answer: string): string {
   return buildQueryDocument(QUESTION, answer, "2026-09-19T00:00:00Z").document;
 }
@@ -34,44 +32,44 @@ it.each(["direct", "proposal", "approval"] as const)("pure %s policy matrix", (m
 });
 
 it.each(["direct", "proposal", "approval"] as const)("%s accepts resolved and empty reports", async (mode) => {
-  expect((await validateCitationPublication(ctx.dir, document("[[Alpha]]"), mode, TARGET)).citations)
+  expect((await validateCitationPublication(ctx.dir, document("[[Alpha]]"), mode)).citations)
     .toEqual([{ target: "alpha", status: "resolved", pageId: "concepts/alpha" }]);
-  expect(await validateCitationPublication(ctx.dir, document("`[[code-only]]`"), mode, TARGET))
+  expect(await validateCitationPublication(ctx.dir, document("`[[code-only]]`"), mode))
     .toEqual({ version: 1, citations: [] });
 });
 
 it.each(["direct", "approval"] as const)("%s refuses pending targets", async (mode) => {
-  await expect(validateCitationPublication(ctx.dir, document("[[BETA]] [[beta]]"), mode, TARGET))
+  await expect(validateCitationPublication(ctx.dir, document("[[BETA]] [[beta]]"), mode))
     .rejects.toMatchObject({ code: "pending", targets: ["beta"], report: { version: 1 } });
 });
 
 it("proposal accepts pending observations without granting publication", async () => {
-  expect((await validateCitationPublication(ctx.dir, document("[[beta]]"), "proposal", TARGET)).citations)
+  expect((await validateCitationPublication(ctx.dir, document("[[beta]]"), "proposal")).citations)
     .toEqual([{ target: "beta", status: "pending", candidateIds: ["pending-beta"] }]);
 });
 
 it.each(["direct", "proposal", "approval"] as const)("%s refuses broken targets with exact diagnostics", async (mode) => {
-  await expect(validateCitationPublication(ctx.dir, document("[[BETA]] [[Gone]] [[GONE]]"), mode, TARGET))
+  await expect(validateCitationPublication(ctx.dir, document("[[BETA]] [[Gone]] [[GONE]]"), mode))
     .rejects.toMatchObject({ code: "broken", targets: ["gone"] });
 });
 
 it("keeps exact-slug precedence over aliases, and refuses a reference into the removed category", async () => {
   await writeFile(path.join(ctx.dir, "wiki/concepts/alpha.md"), "---\naliases: [Beta, Query Exact]\n---\nBody");
   await writeFile(path.join(ctx.dir, "wiki/concepts/query-exact.md"), "---\ntitle: Query\n---\nBody");
-  expect((await validateCitationPublication(ctx.dir, document("[[Beta]] [[Query Exact]]"), "direct", TARGET)).citations)
+  expect((await validateCitationPublication(ctx.dir, document("[[Beta]] [[Query Exact]]"), "direct")).citations)
     .toEqual([{ target: "beta", status: "resolved", pageId: "concepts/alpha" },
       { target: "query-exact", status: "resolved", pageId: "concepts/query-exact" }]);
   // S4: `wiki/queries/` is not a page category any more, so a file left in it backs no
   // retained target. The publication boundary therefore refuses the reference instead of
   // validating a document that cites a page nothing reads.
   await writeFile(path.join(ctx.dir, "wiki/queries/gone.md"), "---\ntitle: Gone\n---\nBody");
-  await expect(validateCitationPublication(ctx.dir, document("[[queries/gone]]"), "direct", TARGET))
+  await expect(validateCitationPublication(ctx.dir, document("[[queries/gone]]"), "direct"))
     .rejects.toMatchObject({ code: "broken", targets: ["queries/gone"] });
 });
 
 it("refuses a typed-only target rather than treating it as retained", async () => {
   await mkdir(path.join(ctx.dir, "wiki/papers"));
   await writeFile(path.join(ctx.dir, "wiki/papers/typed-only.md"), "---\ntitle: Typed\n---\nBody");
-  await expect(validateCitationPublication(ctx.dir, document("[[Typed Only]]"), "direct", TARGET))
+  await expect(validateCitationPublication(ctx.dir, document("[[Typed Only]]"), "direct"))
     .rejects.toMatchObject({ code: "broken", targets: ["typed-only"] });
 });

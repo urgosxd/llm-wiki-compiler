@@ -56,7 +56,6 @@ it.each([
   ["required manifest absent", { citationManifest: undefined }],
   ["orphan manifest", { candidateKind: undefined }],
   ["null kind", { candidateKind: null }],
-  ["invalid destination", { targetDirectory: "concepts" }],
   ["typed target", { targetEntityType: "papers" }],
   ["malformed typed target", { targetEntityType: null }],
   ["imported mode", { reviewMode: "imported" }],
@@ -77,6 +76,18 @@ it.each([
   await expect(targeted).rejects.toMatchObject({ name: "InvalidCandidateMetadataError", candidateId: created.id });
   expect(await listCandidatePage(root.dir, process.env, 10)).toEqual({ candidates: [], total: 0 });
   expect(note).toHaveBeenCalledWith(expect.stringContaining(`InvalidCandidateMetadata: ${created.id}`));
+  expect(await readFile(candidateFile(root.dir, created.id), "utf8")).toBe(raw);
+});
+
+it("admits an old validated-answer candidate that still names a destination", async () => {
+  // R16's TOLERANT-READER half, and its own case on purpose. The admission used to demand
+  // `targetDirectory === "queries"`; the save that produced such a record is refused now
+  // (S6), so the requirement is deleted rather than left pointing at a directory no producer
+  // fills. A record planted before that removal must keep loading byte-for-byte: this is a
+  // reader for stored bytes, never a producer.
+  const created = await seedAnswer();
+  const raw = await replaceCandidate(root.dir, created.id, { ...created, targetDirectory: "queries" });
+  expect((await readCandidate(root.dir, process.env, created.id))?.targetDirectory).toBe("queries");
   expect(await readFile(candidateFile(root.dir, created.id), "utf8")).toBe(raw);
 });
 

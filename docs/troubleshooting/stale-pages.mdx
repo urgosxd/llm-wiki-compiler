@@ -21,7 +21,7 @@ A page with multiple contributing sources is also marked stale when a subset of 
 A page is **orphaned** when every source that produced it has been deleted from `sources/`. The page exists on disk but has no living source to regenerate it from. Orphaned pages are flagged by the linter (`lint()` on the SDK, `lint_wiki` over MCP) and are candidates for cleanup.
 
 <Note>
-`wiki/queries/` is not a wiki page category, so a saved answer that `query(..., { save: true })` writes there is never classified as stale or orphaned. Only pages under `wiki/concepts/` carry a freshness status.
+`wiki/queries/` is not a wiki page category, and nothing writes there any more: a requested save is refused because the wiki stores concepts and an answer is not one. Only pages under `wiki/concepts/` carry a freshness status, so no answer can be classified as stale or orphaned.
 </Note>
 
 ## How llmwiki detects freshness

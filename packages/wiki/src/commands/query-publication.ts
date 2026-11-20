@@ -1,23 +1,25 @@
 /**
- * Query publication owns the existing mutation lock and the direct-save profile
- * gate. Only a fresh strict citation check can authorize writing the canonical
- * document, and the write is always a `wiki/queries/` page: there is no staging
- * destination, so a saved answer is published or refused, never held as a review
- * candidate. Refusals are answer-preserving results; actual persistence failures
- * propagate.
+ * Query publication owns exactly one outcome: the refusal of `query --save`.
+ *
+ * There is no staging destination and no saved destination. A validated answer used to
+ * publish into `wiki/queries/`, and S6 — the last ruling of `odd/tasks/wiki-concepts-only.md`
+ * — removed that category from the wiki: an answer is *derived*, a concept is *compiled
+ * source knowledge*, so the save is REFUSED rather than redirected into `concepts`.
+ *
+ * The refusal takes no mutation lock and runs no citation validation, on purpose. A lock
+ * orders writers and there is no write; a citation check decides whether a document may be
+ * written and no document will be. Either would be the debris a refusal must not leave, and
+ * a lock taken to refuse would also serialize a read the answer still needs.
  */
-import { CitationPublicationError, validateCitationPublication } from "../citations/answer-publication.js";
-import type { AnswerCitationReport } from "../citations/answer-types.js";
-import { withPageContentSeam } from "../dimensions/wiki/page-content-seam.js";
-import { loadNonDefaultProfile } from "../profile/block.js";
-import { acquireMutationLockBlocking } from "../utils/mutation-lock.js";
-import { releaseLock } from "../utils/lock.js";
 import type { QueryResult } from "../utils/types.js";
-import * as output from "../utils/output.js";
-import { buildQueryDocument } from "./query-document.js";
-import { slugify } from "../utils/markdown.js";
-import { saveQueryPageLocked } from "./query-save.js";
+import { SAVED_ANSWER_REFUSAL } from "./query-save.js";
 
+/** The refusal code every consumer can branch on, declared in `QueryResult`. */
+export const SAVED_ANSWER_REFUSAL_CODE = "answers-not-persisted";
+
+type PublicationResult = Pick<QueryResult, "publicationRefusal">;
+
+/** What the query pipeline asks for when a caller requested `--save`. */
 interface QueryPublicationOptions {
   root: string;
   question: string;
@@ -25,94 +27,27 @@ interface QueryPublicationOptions {
   save: boolean;
   document?: string;
   /**
-   * Environment naming the Stack this publication belongs to; `process.env` when
-   * omitted, which keeps the CLI caller (whose Stack IS the process) unchanged.
+   * Environment naming the Stack the query belongs to.
    *
-   * The save below regenerates Stack-scoped indices, so a caller publishing on
-   * behalf of a NAMED Stack must pass its own environment. Left out, the index is
-   * rebuilt from the DEPLOYMENT's corpus while the page was written for the tenant.
+   * No longer read: this path validates nothing and writes nothing, so there is no
+   * Stack-scoped index to regenerate and no row to address. It stays in the shape because
+   * the query pipeline passes one resolved environment to every step of one answer, and a
+   * caller that had to special-case this step is the drift this file exists to prevent.
    */
   env?: NodeJS.ProcessEnv;
 }
 
-type PublicationResult = Pick<QueryResult, "saved" | "publicationRefusal">;
-type PublicationRefusal = NonNullable<QueryResult["publicationRefusal"]>;
-let afterSaveGateForTest: (() => Promise<void>) | undefined;
-
-/** Test-only seam after the under-lock save gate, before fresh citation resolution. */
-export function setQuerySaveTestHookForTest(hook: (() => Promise<void>) | undefined): void {
-  afterSaveGateForTest = hook;
-}
-
 /**
- * Refuse the direct `query --save` write in a project with a non-default profile.
+ * Refuse the requested save, keeping the generated answer.
  *
- * That condition can no longer hold: there is one fixed profile, so
- * `loadNonDefaultProfile` returns `undefined` for every project and this refusal
- * is unreachable. The saved-query write path was ALREADY trusted for a plain
- * project — the guard existed because a profile-enabled project's write routing
- * had not caught up — so direct saves working everywhere is the correct outcome,
- * not a regression.
+ * The answer is already produced by the time this runs, and a refusal preserves it: the
+ * caller receives the answer with a refusal instead of a page. Nothing is locked, nothing
+ * is validated, nothing is written, and `saved` is never set. A query that did NOT ask to
+ * save is left untouched, so a plain query carries no refusal at all.
  *
- * Kept rather than deleted so the shape of the gate stays visible if a second
- * profile authority ever returns.
+ * @returns The refusal for a requested save, or no publication fields for any other query.
  */
-function profileRefusal(): PublicationResult {
-  const message = "query --save (direct write) is disabled in profile-enabled projects "
-    + "(the saved-query write path is not yet trust-routed there). Run without --save.";
-  output.status("!", output.warn(message));
-  return { publicationRefusal: { code: "profile-disabled", targets: [], message } };
-}
-
-/**
- * Recover only validation failure; page/index/embedding/log writes are outside.
- *
- * The index is read through the page-content seam, once, from the SAME environment the
- * save writes with, and the seam's own backend answer is handed to the validator rather
- * than resolved a second time: two resolutions in one command is how a run serves rows
- * to one reader and disk to another. A row-backed Stack keeps its pages in `wiki.pages`,
- * so a check that walked `wiki/` would find nothing, call every citation broken, and
- * refuse to publish a perfectly valid answer.
- *
- * @param root - Project root.
- * @param document - The exact document the save would write.
- * @param targetSlug - Slug the document will be written as.
- * @param env - Environment naming the Stack this publication belongs to.
- * @returns The fresh report, or the refusal to report.
- */
-async function checkCitations(root: string, document: string, targetSlug: string, env: NodeJS.ProcessEnv): Promise<
-  { report: AnswerCitationReport } | { publicationRefusal: PublicationRefusal }
-> {
-  try {
-    const report = await withPageContentSeam(env,
-      (seam, backend) => validateCitationPublication(root, document, "direct", targetSlug, { seam, backend }),
-      { root });
-    return { report };
-  } catch (error) {
-    if (error instanceof CitationPublicationError) {
-      return { publicationRefusal: { code: error.code, targets: error.targets, message: error.message } };
-    }
-    const detail = error instanceof Error ? error.message : String(error);
-    return { publicationRefusal: { code: "unavailable", targets: [], message: `Answer publication refused: citation validation unavailable (${detail})` } };
-  }
-}
-
-/** Publish on request only after the gates and fresh citations pass under one lock. */
-export async function maybeSaveQueryPage(options: QueryPublicationOptions): Promise<PublicationResult> {
-  const { root, question, answer, save } = options;
-  if (!save) return {};
-  await acquireMutationLockBlocking(root, "ordinary");
-  try {
-    // The profile gate is the only refusal left in front of the write. With one
-    // fixed profile it never fires, but it stays in front of the write rather than
-    // behind it: publication is the wrong place to discover a routing gap.
-    if (await loadNonDefaultProfile(root)) return profileRefusal();
-    await afterSaveGateForTest?.();
-    const document = options.document ?? buildQueryDocument(question, answer, new Date().toISOString()).document;
-    const validation = await checkCitations(root, document, slugify(question), options.env ?? process.env);
-    if ("publicationRefusal" in validation) return validation;
-    return { saved: await saveQueryPageLocked(root, question, document, options.env) };
-  } finally {
-    await releaseLock(root);
-  }
+export function maybeSaveQueryPage(options: QueryPublicationOptions): PublicationResult {
+  if (!options.save) return {};
+  return { publicationRefusal: { code: SAVED_ANSWER_REFUSAL_CODE, targets: [], message: SAVED_ANSWER_REFUSAL } };
 }

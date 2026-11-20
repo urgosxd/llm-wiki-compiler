@@ -1,7 +1,11 @@
 /**
- * SDK and registered MCP query handlers share real publication policy. Only the
- * provider boundary is stubbed; admission, profile, output scopes, and writes are
- * production code. The MCP schema remains save-only with no review option.
+ * SDK and registered MCP query handlers share the real publication outcome. Only the
+ * provider boundary is stubbed; admission, output scopes and the refusal are production
+ * code. The MCP schema remains save-only with no review option.
+ *
+ * `save` is REFUSED (`odd/tasks/wiki-concepts-only.md`, S6): the wiki stores concepts, and an
+ * answer is not one. So the cases here pin that the refusal - not a page - is what both
+ * surfaces return, quietly and with the answer preserved.
  *
  * The two surfaces read DIFFERENT backends, on purpose. `createWiki`/`queryCommand`
  * resolve their corpus from `process.env`, which is left unbound, so the SDK cases
@@ -13,11 +17,12 @@
  * pass its id, and they keep the database this file was seeded with.
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createWiki, ProviderUnavailableError, type QueryResult } from "../packages/wiki/src/index.js";
+import { createWiki, ProviderUnavailableError } from "../packages/wiki/src/index.js";
+import type { QueryResult } from "../packages/wiki/src/utils/types.js";
 import queryCommand, { generateAnswer } from "../packages/wiki/src/commands/query.js";
 import { saveStoredCandidate } from "../packages/wiki/src/dimensions/wiki/candidate-store.js";
 import { journalEntries, seedConceptPage } from "./fixtures/mcp-stack-rows.js";
@@ -36,6 +41,9 @@ usePerCaseFileMode();
 
 vi.mock("../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
 const ctx = useTempRoot();
+
+/** The refusal every save request receives, wherever it is made. */
+const REFUSAL = "query --save refused: the wiki stores concepts, and an answer is not one.";
 
 let stack: ProbeStack;
 
@@ -133,10 +141,10 @@ it("refuses the query command on a project with no compiled pages", async () => 
 });
 
 it.each([
-  { save: true, answer: "Retained [[alpha]].", field: "saved" },
+  { save: true, answer: "Retained [[alpha]].", field: "publicationRefusal" },
   { save: true, answer: "Pending [[beta]].", field: "publicationRefusal" },
   { save: false, answer: "Broken [[missing]].", field: undefined },
-])("returns distinct quiet SDK result $field", async ({ save, answer, field }) => {
+])("returns distinct quiet SDK result $field for $answer", async ({ save, answer, field }) => {
   answerWith(answer);
   await withFileMode(async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -162,25 +170,38 @@ it.each([
 });
 
 
-it("writes a saved answer as a queries page, never as a review candidate", async () => {
+it("refuses a save request and writes no page, never a review candidate", async () => {
   await writeFile(path.join(ctx.dir, ".llmwiki/profile.json"), JSON.stringify(SAMPLE_PROFILE));
   await withFileMode(async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const result = await createWiki({ root: ctx.dir }).query("Explain alpha", { save: true });
+    const result: QueryResult = await createWiki({ root: ctx.dir }).query("Explain alpha", { save: true });
     expect(result.answer).toBe("Retained [[alpha]].");
-    expect(result.saved).toBe("explain-alpha");
-    expect(result.publicationRefusal).toBeUndefined();
+    expect(result.saved).toBeUndefined();
+    expect(result.publicationRefusal).toEqual({
+      code: "answers-not-persisted",
+      targets: [],
+      message: REFUSAL,
+    });
     expect(result).not.toHaveProperty("candidateId");
-    expect(await readFile(path.join(ctx.dir, "wiki/queries/explain-alpha.md"), "utf8")).toContain("Retained [[alpha]]");
+    // Neither a page nor a review candidate: the request produced no persisted artefact at all.
+    await expect(readFile(path.join(ctx.dir, "wiki/queries/explain-alpha.md"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(log).not.toHaveBeenCalled();
     expect(callClaude).toHaveBeenCalledTimes(2);
   });
 });
 
-it("propagates an actual SDK save failure", async () => {
-  await mkdir(path.join(ctx.dir, "wiki/queries/explain-alpha.md"));
+it("surfaces the refusal for an unwritable page path instead of swallowing the request", async () => {
+  // The path the save used to occupy is a DIRECTORY, which is what made the old write path
+  // reject with `EISDIR`. A swallow would be the dangerous outcome: the caller asked for a
+  // page, and a quiet success would tell it the page exists. Nothing is written now, so the
+  // refusal is what comes back, and the directory is untouched.
+  const target = path.join(ctx.dir, "wiki/queries/explain-alpha.md");
+  await mkdir(target);
   await withFileMode(async () => {
-    await expect(createWiki({ root: ctx.dir }).query("Explain alpha", { save: true })).rejects.toMatchObject({ code: "EISDIR" });
+    const result: QueryResult = await createWiki({ root: ctx.dir }).query("Explain alpha", { save: true });
+    expect(result.publicationRefusal?.message).toBe(REFUSAL);
+    expect(result.saved).toBeUndefined();
+    expect(await readdir(target)).toEqual([]);
     expect(callClaude).toHaveBeenCalledTimes(2);
   });
 });
@@ -206,8 +227,7 @@ it.each([false, true])("real MCP query returns the answer with save=%s and obser
   expect(result.answer).toBe("Both [[beta]] [[missing]].");
   expect(result.saved).toBeUndefined();
   if (save) {
-    expect(result.publicationRefusal).toMatchObject({ code: "broken", targets: ["missing"] });
-    expect(result.publicationRefusal?.message).toContain("pending citation targets: beta");
+    expect(result.publicationRefusal).toEqual({ code: "answers-not-persisted", targets: [], message: REFUSAL });
   } else expect(result).not.toHaveProperty("publicationRefusal");
   const content = envelope.content as Array<{ type: string; text: string }>;
   expect(JSON.parse(content[0].text)).toEqual(result);

@@ -39,7 +39,11 @@ function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
 function isPageId(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const [directory, slug, ...rest] = value.split("/");
-  // Retained identities preserve raw filename stems, including spaces and case.
+  // `queries` stays PARSEABLE on purpose. A persisted citation manifest written before the
+  // category was removed holds `queries/<slug>` ids, and an old file must keep loading: this
+  // is the tolerant reader for a stored format, not a producer. Nothing mints such an id any
+  // more (`query --save` is refused), and resolution grounds the entry in pages that exist
+  // now, so keeping the parse cannot resurrect a page.
   return (directory === "concepts" || directory === "queries") && rest.length === 0
     && typeof slug === "string" && slug.length > 0 && !/[\\\0]/.test(slug) && slug !== "." && slug !== "..";
 }
@@ -80,9 +84,14 @@ export function assertAnswerCandidateMetadata(value: unknown, fileId: string): v
     || kind.name !== "validated-answer" || kind.version !== 1) refuse("unsupported candidate kind");
   if (!hasManifest || !isManifest(value.citationManifest)) refuse("missing or malformed citation manifest");
   if (typeof value.id !== "string" || !isSafeFilenameComponent(value.id) || value.id !== fileId) refuse("invalid candidate file identity");
-  if (value.targetDirectory !== "queries" || value.reviewMode !== "forced"
+  // NO DESTINATION REQUIREMENT. The admission used to demand `targetDirectory === "queries"`
+  // with `reviewMode === "forced"`, because a validated answer published into that directory.
+  // S6 removed the directory and refuses the save, so there is no destination to require and
+  // no producer that mints one — a requirement left in place would reject nothing while
+  // pointing at a directory that cannot exist.
+  if (value.reviewMode !== "forced"
     || !Array.isArray(value.sources) || value.sources.length !== 0
     || ["targetEntityType", "connectorProvenance", "sourceStates"].some(key => Object.hasOwn(value, key))) {
-    refuse("validated answers require exclusive queries destination, forced review and empty sources");
+    refuse("validated answers require forced review and empty sources");
   }
 }

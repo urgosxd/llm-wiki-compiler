@@ -1,6 +1,6 @@
 # wiki holds concepts only
 
-Branch `feat/wiki-concepts-only`. The wiki dimension declares two page categories — `concepts` and `queries` — and the target state has one. Phase 1 (evidence map) is complete; **no source write has happened**, and implementation is blocked on the two rulings recorded in S3 and S4.
+Branch `feat/wiki-concepts-only`. The wiki dimension declares two page categories — `concepts` and `queries` — and the target state has one. Phase 1 (evidence map) is complete, S3, S4 and S6 are all RESOLVED by human/Manager ruling, and the implementation is in its closing slice: the saved-answer destination.
 
 ## Specs
 
@@ -19,8 +19,19 @@ Deleting the category turns every reference that named a `queries/*` page into a
 
 **S5 — a contract S2 necessarily decides.** Validated answers currently publish *into* `queries`: the manifest requires `targetDirectory === "queries"` with `reviewMode === "forced"` (`packages/wiki/src/citations/answer-manifest.ts:83`), and the publication projection hardcodes `{ id: \`queries/\${slug}\`, pageDirectory: "queries" }` (`packages/wiki/src/citations/answer-publication.ts:50`). A `queries`-free wiki cannot keep publishing saved answers into `queries`; what `query --save` becomes is part of the ruling, not an implementation detail.
 
-**S6 — UNRESOLVED: the `query --save` destination (product decision).**
-Removal leaves the saved-answer publication path aimed at a category that no longer exists: `packages/wiki/src/commands/query-save.ts:48` writes `wiki/queries/<slug>.md`, `packages/wiki/src/citations/answer-manifest.ts:83` requires `targetDirectory === "queries"` with `reviewMode === "forced"`, and `packages/wiki/src/citations/answer-publication.ts:50` mints `queries/<slug>`. Either `query --save` refuses, or answers persist under `concepts`; both are product decisions and neither is assumed here. Leaving it untouched is not neutral: a saved answer would become a file the compiler no longer collects, which is exactly the silent outcome this feature forbids.
+**S6 — RESOLVED (Manager ruling): `query --save` is REFUSED. It is NOT redirected to `concepts`.**
+> "An answer is *derived*; a concept is *compiled source knowledge*."
+
+Persisting answers under `concepts` would make generated material indistinguishable from
+what a source actually said. So the save is refused, and **the refusal names why in one
+sentence**: `query --save refused: the wiki stores concepts, and an answer is not one.`
+The dead destination is REMOVED rather than orphaned — the `targetDirectory === "queries"`
+requirement (`packages/wiki/src/citations/answer-manifest.ts:83`) and the `queries/${slug}`
+identity minted by the publication projection (`packages/wiki/src/citations/answer-publication.ts:50`)
+are deleted, so nothing points at a directory no producer fills. A persisted answer manifest
+or review candidate written before the removal still PARSES: that is a tolerant reader for
+stored bytes, never a producer. A refusal leaves no debris — no page, no index rebuild, no
+embedding refresh, no row — which is what S6's proof asserts case by case.
 
 ## Tasks
 
@@ -37,7 +48,7 @@ Removal leaves the saved-answer publication path aimed at a category that no lon
 | T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | 0b1e6e19 + 6c04ef9d |
 | T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | 120a2e56 |
 | T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static FAIL (4/6 ok; typecheck:tests, lint fail); build PASS; test:affected exit 78 (full unit tier) |
-| T12 | S6 | worker | Saved-answer destination: refuse the save, or persist answers under `concepts`, per the S6 ruling | blocked: S6 |
+| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | implemented; sha recorded after the commit lands (a commit cannot contain its own sha) |
 
 ## Log
 
@@ -63,3 +74,20 @@ Removal leaves the saved-answer publication path aimed at a category that no lon
 > "no importan las páginas queries elimínalas"
 
 Constraints attached to that ruling by the Manager, verbatim in substance: existing `queries` pages are DELETED — no reclassification into `concepts`, no archive, no `deprecated` flag, no recovery requirement. Removing the category must happen where the category is **produced**, not by filtering at a read boundary. Ingest that derives the category from a source directory name loses that derivation as part of the change. `wiki ↔ kg` and `{wiki,kg} → api` stay forbidden — a consumer on the far side of that boundary stops the work and gets reported instead. Deleting the category makes every `queries/*` reference a broken link by decision, and the citation index must show it as `broken` rather than dropping it. `.env`, keys, provider spend, and an adopted test container (`TESTCONTAINERS_REUSE_ENABLE=false`) remain forbidden; nothing pushed, no PR, no merge. L1 is not rewritten.
+
+**L5 — the Manager's ruling on the saved-answer destination, verbatim.**
+> "An answer is *derived*; a concept is *compiled source knowledge*."
+
+> "So: the save is refused, and the refusal names why in one sentence — the wiki stores
+> concepts, and an answer is not one. Remove the destination requirement at
+> `packages/wiki/src/citations/answer-manifest.ts:83` and the id minting at
+> `packages/wiki/src/citations/answer-publication.ts:50` rather than leaving them pointing
+> at a directory nothing produces."
+
+Accepted field removals, verbatim: `WikiStatus.pages.queries` and `ProjectState.queryCount`
+stay gone; "a constant `0` would state 'zero queries' when the truth is 'this dimension has
+no query category'". The refusal's exact sentence is `query --save refused: the wiki stores
+concepts, and an answer is not one.`, and the refusal code is `answers-not-persisted`.
+
+The DEFERRED option: persisted answers, if wanted later, need their own category and their
+own decision — this feature does not reserve a place for them.

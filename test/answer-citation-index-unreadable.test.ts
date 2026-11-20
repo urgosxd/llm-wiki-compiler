@@ -51,9 +51,12 @@ it("reports an unreadable index as unavailable instead of printing verdicts", as
   expect(status).not.toHaveBeenCalled();
 });
 
-it("refuses publication validation rather than publishing an unverifiable document", async () => {
+it("refuses publication validation rather than validating an unverifiable document", async () => {
   const document = "---\ntitle: An answer\n---\n\nGrounded in [[alpha]].\n";
-  await expect(validateCitationPublication(unresolvable(), document, "direct", "an-answer")).rejects
+  // No target slug: the validator stopped taking one when the `queries/<slug>` projection
+  // was deleted with the saved-answer destination (S6, R16), so it judges the document
+  // against the pages that exist instead of against a page it was about to write.
+  await expect(validateCitationPublication(unresolvable(), document, "direct")).rejects
     .toBeInstanceOf(AnswerCitationIndexUnreadableError);
 });
 

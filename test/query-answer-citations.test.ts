@@ -1,16 +1,15 @@
 /**
  * Public SDK and query-pipeline tests keep provider traffic stubbed at the LLM
- * boundary while exercising real selection, admission, reports, and saving.
+ * boundary while exercising real selection, admission, reports, and the save refusal.
  */
 import "./fixtures/file-mode.js";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { createWiki } from "../packages/wiki/src/index.js";
 import type { QueryResult } from "../packages/wiki/src/index.js";
 import { generateAnswer } from "../packages/wiki/src/commands/query.js";
 import { callClaude } from "../packages/wiki/src/utils/llm.js";
-import { parseFrontmatter } from "../packages/wiki/src/utils/markdown.js";
 import { useTempRoot } from "./fixtures/temp-root.js";
 import { CITED_ANSWER, EXPECTED_REPORT, stageCitationWorkspace, citationWorkspaceBytes } from "./fixtures/query-answer-citations.js";
 
@@ -20,6 +19,9 @@ vi.mock("../packages/wiki/src/utils/embeddings.js", async (original) => ({
   updateEmbeddingsLockedCore: vi.fn().mockResolvedValue(undefined),
 }));
 const ctx = useTempRoot();
+
+/** The refusal every save request receives, wherever it is made. */
+const REFUSAL = "query --save refused: the wiki stores concepts, and an answer is not one.";
 beforeEach(async () => {
   vi.stubEnv("LLMWIKI_PROVIDER", "anthropic");
   vi.stubEnv("ANTHROPIC_API_KEY", "offline-test-key");
@@ -70,18 +72,23 @@ it("supplies an empty report when selection yields no grounding and makes no ans
   expect(callClaude).toHaveBeenCalledTimes(1);
 });
 
-it("reports the canonical leading-fence body while retaining streamed and saved bytes", async () => {
+it("reports the canonical leading-fence body while streaming it, and writes no page for it", async () => {
   const answer = "---\r\n[[Alpha]]\r\n---\r\n[[alpha|label]]";
   answerWith(answer);
   const streamed: string[] = [];
   const result = await generateAnswer(ctx.dir, "[[title-only]]", { save: true, onToken: (s) => streamed.push(s) });
   expect(streamed.join("")).toBe(answer);
   expect(result.answer).toBe(answer);
+  // The canonical body's fence handling is carried by the REPORT now: `[[Alpha]]` inside the
+  // leading fence is not a citation, and the one after it is.
   expect(result.answerCitations?.citations).toEqual([
     { target: "alpha", status: "resolved", pageId: "concepts/alpha" },
   ]);
-  const saved = await readFile(path.join(ctx.dir, `wiki/queries/${result.saved}.md`), "utf8");
-  expect(parseFrontmatter(saved).body).toBe(`\n${answer}\n`);
+  // S6 refuses the save, and a refusal must not swallow the answer: the report and the bytes
+  // above are exactly what an unsaved query produces, and no page appears for it.
+  expect(result.publicationRefusal).toEqual({ code: "answers-not-persisted", targets: [], message: REFUSAL });
+  expect(result.saved).toBeUndefined();
+  expect(await readdir(path.join(ctx.dir, "wiki/queries"))).toEqual([]);
 });
 
 it("keeps older QueryResult producers source-compatible", () => {

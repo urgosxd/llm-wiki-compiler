@@ -98,7 +98,7 @@ The server exposes nineteen tools: the wiki's sixteen below, plus three that rea
 |------|--------------|:--------------------:|
 | `ingest_source` | Fetch a URL or read a local file and record it as a source document for the Stack named by `stackId` (writes rows, not `sources/`) | No |
 | `compile_wiki` | Run the incremental compile pipeline; returns page counts and slugs | Yes |
-| `query_wiki` | Answer with optional `save` to request a page after fresh citation validation and the profile gate; refusal returns the answer with `publicationRefusal` and no saved slug | Yes |
+| `query_wiki` | Answer with optional `save`, whose request is refused with the reason - the wiki stores concepts, and an answer is not one - returning the answer with `publicationRefusal` and no saved slug | Yes |
 | `search_pages` | Return full content of pages relevant to a question | Yes |
 | `read_page` | Read a single page by slug (resolved in `concepts/`, the wiki's only page category) | No |
 | `lint_wiki` | Run quality checks; returns structured diagnostics | No |
