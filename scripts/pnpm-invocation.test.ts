@@ -31,9 +31,16 @@ import { buildPnpmCandidates, describeFailure } from "./pnpm-invocation.ts";
 /** Repository root, so a test can name the real resolver and the real hook. */
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RESOLVER = path.join(REPO_ROOT, "scripts", "pnpm-invocation.ts");
-const HOOK = path.join(REPO_ROOT, ".husky", "pre-commit");
-/** The push gate: the same defect class as the commit gate, on the other hook. */
-const PRE_PUSH = path.join(REPO_ROOT, ".husky", "pre-push");
+
+/**
+ * The runtime-guard prologue every hook carries before its gates.
+ *
+ * Four lines — `hook_dir=.`, the `case $0` that resolves a bare name, the source line and the
+ * helper call — pinned as a COUNT next to the shape assertion that describes them, because the
+ * gate assertions below compare only a SUFFIX: without a count, a command inserted earlier in
+ * the hook stays invisible. Re-verification bit-tested exactly that and it was green.
+ */
+const RUNTIME_GUARD_LINES = 4;
 /** The deterministic product gate's runner, the third bare-name instance. */
 const KEYLESS = path.join(REPO_ROOT, "scripts", "test-keyless.sh");
 
@@ -203,10 +210,10 @@ describe("pnpm-invocation — the failure message is the contract", () => {
 
 describe("pnpm-invocation — the push gate routes through the resolver", () => {
   it("keeps the push gate order and never invokes a bare pnpm program", () => {
-    const commands = hookCommands(readFileSync(PRE_PUSH, "utf8"));
     // The runtime guard belongs to the shared helper, so the gate line is this hook's own text.
-    expect(commands.slice(-1)).toEqual(["node scripts/pnpm-invocation.ts run build"]);
-    for (const line of commands) expect(line).not.toMatch(BARE_PNPM);
+    for (const line of expectGateTail("pre-push", ["node scripts/pnpm-invocation.ts run build"])) {
+      expect(line).not.toMatch(BARE_PNPM);
+    }
   });
 
   it("drives the push build gate through one resolved pnpm", () => {
@@ -256,13 +263,12 @@ describe("pnpm-invocation — the hook routes through the resolver", () => {
   });
 
   it("keeps the gate order and never invokes a bare pnpm program", () => {
-    const commands = hookCommands(readFileSync(HOOK, "utf8"));
-    // The runtime guard belongs to the shared helper, so the gates are this hook's own text.
-    expect(commands.slice(-2)).toEqual([
+    const gates = [
       "node scripts/pnpm-invocation.ts run fallow:ci",
       "node scripts/pnpm-invocation.ts exec tsc --noEmit",
-    ]);
-    for (const line of commands) expect(line).not.toMatch(/^(\.\/)?pnpm(\s|$)/u);
+    ];
+    // The runtime guard belongs to the shared helper, so the gates are this hook's own text.
+    for (const line of expectGateTail("pre-commit", gates)) expect(line).not.toMatch(/^(\.\/)?pnpm(\s|$)/u);
   });
 
   it("refuses a commit whose Node major the gates were not calibrated for", () => {
@@ -339,12 +345,36 @@ function hookCommands(text: string): string[] {
     .filter((line) => line !== "" && !line.startsWith("#"));
 }
 
+/** Absolute path of one committed hook, by name. */
+function hookFile(name: string): string {
+  return path.join(REPO_ROOT, ".husky", name);
+}
+
+/**
+ * Assert a hook is exactly its runtime-guard prologue followed by the given gate commands.
+ *
+ * The suffix comparison pins the gate ORDER; the count is what pins that nothing else was
+ * added — an extra command earlier in the hook passed the suffix assertion alone.
+ * @param name - Hook file name under `.husky`, which is also the name it must pass to the helper.
+ * @param gates - The gate commands, in order, expected at the end of the hook.
+ * @returns The hook's executable lines, for the callers that also assert on them.
+ */
+function expectGateTail(name: "pre-commit" | "pre-push", gates: readonly string[]): string[] {
+  const commands = hookCommands(readFileSync(hookFile(name), "utf8"));
+  expect(commands.slice(-gates.length), `${name} must end with its gate commands, in order`).toEqual(gates);
+  expect(
+    commands.length,
+    `${name} must be exactly ${RUNTIME_GUARD_LINES} runtime-guard lines plus ${gates.length} gate lines: the suffix assertion cannot see a command added earlier in the hook`,
+  ).toBe(RUNTIME_GUARD_LINES + gates.length);
+  return commands;
+}
+
 /**
  * Assert one committed hook carries the shared-helper shape and no runtime selection of its own.
  * @param name - Hook file name under `.husky`, which is also the name it must pass to the helper.
  */
 function expectSharedRuntimeGuard(name: "pre-commit" | "pre-push"): void {
-  const text = readFileSync(path.join(REPO_ROOT, ".husky", name), "utf8");
+  const text = readFileSync(hookFile(name), "utf8");
   const commands = hookCommands(text);
   expect(text.split("\n")[0], `${name} must keep its -e shebang`).toBe("#!/bin/sh -e");
   expect(commands, `${name} must derive its own directory`).toContain("hook_dir=.");
