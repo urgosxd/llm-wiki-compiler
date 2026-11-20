@@ -106,6 +106,14 @@ const FROZEN_ORPHANS: readonly string[] = [
   "test/ci/fallow-report-gate.test.ts",
   "test/config-prose-rot-guard.test.ts",
   "test/dimensions/kg-config-laziness.test.ts",
+  // LEGITIMATELY ORPHAN, investigated not pasted: test/engines-node-range.test.ts,
+  // test/hook-node-selection.test.ts and test/hooks-wiring.test.ts are the hook-chain and
+  // `engines` guards added by odd/tasks/fix-husky-gate-fails-open.md. Each imports no repo
+  // module — only `vitest` and node builtins — and reaches its subject as TEXT or as a
+  // spawned process (`.husky/*`, `package.json`), never through the import graph, so no
+  // `@repo/*` package filter can select them and they run in the full suite only. There is
+  // nothing to fix; a test written this way lands here by construction.
+  "test/engines-node-range.test.ts",
   // LEGITIMATELY ORPHAN, investigated not pasted: this file pins the env example
   // files `packages/llmwiki-kg/.env.example`, `docker/hub.env.example`,
   // `docker/env.example`, `.env.synthetic.example` and the `dotenv` cwd resolution in
@@ -115,6 +123,8 @@ const FROZEN_ORPHANS: readonly string[] = [
   // There is nothing to fix; a test written this way lands here by construction.
   "test/env-examples-and-dotenv-cwd.test.ts",
   "test/gate-zone-paths-exist.test.ts",
+  "test/hook-node-selection.test.ts",
+  "test/hooks-wiring.test.ts",
   "test/kg-test-program-coverage.test.ts",
   "test/no-executable-root-src-walks.test.ts",
   "test/no-removed-cli-adverts.test.ts",

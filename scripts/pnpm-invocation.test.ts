@@ -21,7 +21,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,27 +45,6 @@ const BARE_PNPM = /(^|[\s;&|(])pnpm(\s|$)/mu;
 
 /** Printed by the working fake, so a pass proves it was the program that ran. */
 const SENTINEL = "fake-pnpm-third-candidate";
-
-/**
- * The runtime assertion the commit gate runs BEFORE either expensive gate.
- *
- * It is listed line by line, like the gate commands below it, because the
- * property this file pins is the hook's own text: a check that is first, states
- * both majors, and refuses the commit instead of letting a misconfigured runtime
- * report a green gate. Kept as a constant so the assertion below still reads as
- * "these lines, in this order".
- */
-const NODE_MAJOR_ASSERTION = [
-  "REQUIRED_NODE_MAJOR=24",
-  'ACTUAL_NODE_VERSION=$(node --version 2>/dev/null || echo "node not on PATH")',
-  'ACTUAL_NODE_MAJOR=$(printf "%s\\n" "$ACTUAL_NODE_VERSION" | sed "s/^v//; s/\\..*$//")',
-  'if [ "$ACTUAL_NODE_MAJOR" != "$REQUIRED_NODE_MAJOR" ]; then',
-  'echo "pre-commit: Node $REQUIRED_NODE_MAJOR is required, but this hook is running under $ACTUAL_NODE_VERSION." >&2',
-  'echo "pre-commit: pnpm-lock.yaml and corepack resolve pnpm through the running Node, so a pass here would not mean what it claims." >&2',
-  'echo "pre-commit: put a Node $REQUIRED_NODE_MAJOR bin directory ahead of PATH and commit again. Do not bypass this with --no-verify or HUSKY=0." >&2',
-  "exit 1",
-  "fi",
-];
 
 /** Named by the failure message: one line per candidate that was tried. */
 const CANDIDATE_LABELS = ["npm_execpath", "corepack pnpm", "node_modules/.bin/pnpm", "pnpm"];
@@ -225,7 +204,8 @@ describe("pnpm-invocation — the failure message is the contract", () => {
 describe("pnpm-invocation — the push gate routes through the resolver", () => {
   it("keeps the push gate order and never invokes a bare pnpm program", () => {
     const commands = hookCommands(readFileSync(PRE_PUSH, "utf8"));
-    expect(commands).toEqual(["node scripts/pnpm-invocation.ts run build"]);
+    // The runtime guard belongs to the shared helper, so the gate line is this hook's own text.
+    expect(commands.slice(-1)).toEqual(["node scripts/pnpm-invocation.ts run build"]);
     for (const line of commands) expect(line).not.toMatch(BARE_PNPM);
   });
 
@@ -268,10 +248,17 @@ describe("pnpm-invocation — the keyless runner routes through the resolver", (
 });
 
 describe("pnpm-invocation — the hook routes through the resolver", () => {
+  it("takes its runtime guard from the one shared helper instead of carrying a copy", () => {
+    // Read from the real files: a hard-coded copy of the expected lines here is what broke
+    // when the hook bodies changed shape, so only the SHAPE is asserted, never the bytes.
+    expectSharedRuntimeGuard("pre-commit");
+    expectSharedRuntimeGuard("pre-push");
+  });
+
   it("keeps the gate order and never invokes a bare pnpm program", () => {
     const commands = hookCommands(readFileSync(HOOK, "utf8"));
-    expect(commands).toEqual([
-      ...NODE_MAJOR_ASSERTION,
+    // The runtime guard belongs to the shared helper, so the gates are this hook's own text.
+    expect(commands.slice(-2)).toEqual([
       "node scripts/pnpm-invocation.ts run fallow:ci",
       "node scripts/pnpm-invocation.ts exec tsc --noEmit",
     ]);
@@ -281,12 +268,12 @@ describe("pnpm-invocation — the hook routes through the resolver", () => {
   it("refuses a commit whose Node major the gates were not calibrated for", () => {
     const { root, env } = foreignNodeMajorRoot("v22.23.2");
 
-    const hook = spawnSync("sh", ["-e", ".husky/pre-commit"], { cwd: root, env, encoding: "utf8" });
+    const hook = spawnSync("/bin/sh", ["-e", ".husky/pre-commit"], { cwd: root, env, encoding: "utf8" });
 
     expect(hook.status).toBe(1);
-    // Both numbers, so the message is actionable on its own.
-    expect(hook.stderr).toContain("Node 24 is required");
-    expect(hook.stderr).toContain("v22.23.2");
+    // The requirement, what to do about it, and how many candidates were tried.
+    expect(hook.stderr).toContain("no Node 24 found");
+    expect(hook.stderr).toContain("LLMWIKI_HOOK_NODE");
     // Fast and loud: the runtime was refused, so no gate was started.
     expect(hook.stdout).not.toContain("fallow");
   });
@@ -311,19 +298,23 @@ describe("pnpm-invocation — the hook routes through the resolver", () => {
 });
 
 /**
- * A scratch root whose `node` REPORTS another version, so the gate's refusal is observable.
+ * A scratch root where the only reachable `node` REPORTS another version.
  *
- * The runtime itself is untouched: the substitution is a PATH shim in front of a
- * fake `node`, the same fake-a-program idiom the resolver cases below already use.
+ * Nothing compliant is reachable either: no version manager, no system `node`. That is the
+ * state the refusal exists for, because while a Node 24 is reachable the hook does not
+ * refuse a foreign major — it re-executes into the compliant one, which
+ * `test/hook-node-selection.test.ts` pins. What this file pins is the other half: with
+ * nothing to switch to, the gate must refuse rather than run on the foreign runtime.
  * @param reportedVersion - What the shimmed `node --version` answers.
  */
 function foreignNodeMajorRoot(reportedVersion: string): { root: string; env: NodeJS.ProcessEnv } {
   const root = makeRoot();
   const bin = path.join(root, "node-major-bin");
   writeFake(path.join(bin, "node"), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo ${reportedVersion}; exit 0; fi\nexit 0\n`);
-  mkdirSync(path.join(root, ".husky"), { recursive: true });
-  copyFileSync(HOOK, path.join(root, ".husky", "pre-commit"));
-  return { root, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}` } };
+  const home = path.join(root, "home");
+  mkdirSync(home, { recursive: true });
+  copyIntoRoot(root);
+  return { root, env: { HOME: home, PATH: bin } };
 }
 
 /**
@@ -335,7 +326,7 @@ function prePushRoot(pnpmBody: string): { root: string; env: NodeJS.ProcessEnv }
   const env = hostileEnv(root);
   // An inapplicable candidate is not tried, so candidate 1 is absent here.
   delete env.npm_execpath;
-  copyIntoRoot(root, { hook: PRE_PUSH, name: "pre-push" });
+  copyIntoRoot(root);
   writeFake(path.join(root, "node_modules", ".bin", "pnpm"), pnpmBody);
   return { root, env };
 }
@@ -349,16 +340,54 @@ function hookCommands(text: string): string[] {
 }
 
 /**
- * Reproduce the hook's working directory so the resolver it names really exists.
- *
- * The hook runs from the repository root and shells out to `scripts/`, so a
- * temporary root has to carry that tree for the failure path to be the
- * resolver's rather than the shell's "no such file".
- * @param root - Temporary root to populate.
- * @param target - Hook to install and the name to install it under; defaults to the commit gate.
+ * Assert one committed hook carries the shared-helper shape and no runtime selection of its own.
+ * @param name - Hook file name under `.husky`, which is also the name it must pass to the helper.
  */
-function copyIntoRoot(root: string, target: { hook: string; name: string } = { hook: HOOK, name: "pre-commit" }): void {
-  mkdirSync(path.join(root, ".husky"), { recursive: true });
-  copyFileSync(target.hook, path.join(root, ".husky", target.name));
+function expectSharedRuntimeGuard(name: "pre-commit" | "pre-push"): void {
+  const text = readFileSync(path.join(REPO_ROOT, ".husky", name), "utf8");
+  const commands = hookCommands(text);
+  expect(text.split("\n")[0], `${name} must keep its -e shebang`).toBe("#!/bin/sh -e");
+  expect(commands, `${name} must derive its own directory`).toContain("hook_dir=.");
+  expect(commands.some((line) => line.startsWith("case $0 in")), `${name} must resolve a bare $0`).toBe(true);
+  expect(commands, `${name} must source the shared helper`).toContain('. "$hook_dir/lib/node-runtime.sh"');
+  expect(commands, `${name} must call the helper with its own name`).toContain(`llmwiki_hook_use_node ${name} "$@"`);
+  // One definition only: a major or a version probe in the body is the copy this pins against.
+  expect(commands.join("\n"), `${name} must not carry its own runtime selection`).not.toMatch(
+    /REQUIRED_NODE_MAJOR|node --version|versions\/node/u,
+  );
+}
+
+/**
+ * Copy every committed entry under `.husky` into `root`, recreating parents and modes.
+ *
+ * The list comes from the repository INDEX, never from a list here: the hook chain is a set
+ * of committed files that grows, and a fixture that copied one hook by name is exactly how
+ * the sourced `.husky/lib/node-runtime.sh` went missing from these roots — the same
+ * fixture-divergence class as `test/hooks-wiring.test.ts`.
+ */
+function copyCommittedHooks(root: string): void {
+  const listed = spawnSync("git", ["ls-files", ".husky"], { cwd: REPO_ROOT, encoding: "utf8", timeout: 20_000 });
+  if (listed.status !== 0) {
+    throw new Error(`git ls-files .husky failed (${listed.status}): ${(listed.stderr ?? "").trim()}`);
+  }
+  for (const relPath of (listed.stdout ?? "").split("\n").filter((entry) => entry !== "")) {
+    const source = path.join(REPO_ROOT, relPath);
+    const target = path.join(root, relPath);
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(source, target);
+    chmodSync(target, statSync(source).mode);
+  }
+}
+
+/**
+ * Reproduce the hook's working directory so the resolver and helper it names really exist.
+ *
+ * The hook runs from the repository root and shells out to `scripts/` and to
+ * `.husky/lib/`, so a temporary root has to carry both trees for a failure path to be the
+ * resolver's rather than the shell's "no such file".
+ * @param root - Temporary root to populate with the whole committed hook chain and `scripts/`.
+ */
+function copyIntoRoot(root: string): void {
+  copyCommittedHooks(root);
   cpSync(path.join(REPO_ROOT, "scripts"), path.join(root, "scripts"), { recursive: true });
 }

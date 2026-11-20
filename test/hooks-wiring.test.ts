@@ -212,7 +212,7 @@ function expectRefusedCommit(fixture: Fixture, message: string): void {
   const before = fixture.state();
   const attempt = fixture.commit("must be refused");
   const after = fixture.state();
-  expect(attempt.status).not.toBe(0);
+  expect(attempt.status).toBe(EXIT_UNWIRED);
   expect(attempt.stderr).toBe(`${message}\n`);
   expect(before.commits).toBe("0");
   expect(after.commits).toBe(before.commits);
@@ -268,7 +268,7 @@ it("refuses an unwired checkout, then gates it after install", () => {
   expect(readFileSync(fixture.marker, "utf8")).toBe("pre-commit\n");
 });
 
-it("refuses a core.hooksPath that names a missing directory", () => {
+it("reports a missing hooks directory AND leaves the commit UNGATED — the residual no committed file can close", () => {
   const fixture = createFixture();
   fixture.setHooksPath(MISSING_DIRECTORY_VALUE);
   const refused = fixture.verify();
