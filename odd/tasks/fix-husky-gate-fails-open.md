@@ -1,0 +1,127 @@
+# fix-husky-gate-fails-open
+
+An absent husky shim must fail closed. Measured defect: `core.hooksPath=.husky/_` with `.husky/_` absent on disk, and `git commit --allow-empty` exits 0 with no hook executed. This document is the specification; read it down to `## Log` before writing anything.
+
+## Specs
+
+S1 — an absent shim must fail closed, not pass silently.
+> **Make an absent husky shim FAIL CLOSED.** Today a fresh worktree of this repository commits with zero hooks and nothing says so.
+> **Consequence observed: `git commit --allow-empty` succeeded with no hook executed.**
+> **This is the worst shape a control can take in this repository's own vocabulary: a gate that appears to exist and does not.**
+
+S2 — the fix must hold in the state that produced the defect.
+> **The fix must survive a fresh clone and a fresh worktree with no `node_modules`.** **That is the state that produced the defect.** **A fix that only works after `pnpm install` reproduces it.**
+
+S3 — pre-push carries the same Node exposure as pre-commit, and must reuse the mechanism, not copy it.
+> **`.husky/pre-push` carries the identical Node 22 exposure that `pre-commit` had until `a385107e`.** **Apply the same selection mechanism, reusing `pre-commit`'s helper rather than copying it — five private copies of `verdictClause` already taught this repository what copying costs.**
+
+S4 — engines versus the gate require one decided side, reported and pinned.
+> **`engines` declares `>=24` while the gate requires exactly 24.** **A host whose only Node is 25 is now re-exec'd to 25 and then refused.** **Do not silently align them: report which side is wrong and why, and pin whichever you choose with a test.**
+
+S5 — test-first, every observable effect, and the ungated case has its own test.
+> **One RED test per rule; every observable effect per rule asserted — exit code, exact stderr, and that a refused commit leaves the repository unchanged (no new commit, `git status --porcelain` identical).** **The ungated case needs its own test: a commit attempted where the hook shim is absent must fail, and the assertion is that the commit did not happen.** **Spawned-process tier; say which tier.**
+
+S6 — no observation side.
+> **Do not add a watcher, a scheduler, or an observation side — the property is "a commit cannot silently skip the gate".**
+
+S7 — no bypass, Node 24, no secrets.
+> **No `--no-verify`, no `HUSKY=0`, ever.** **If you cannot commit, report it.** **Node 24 for every command.** **No `.env`, no keys, no credentials, no provider spend, no adopted test containers (`TESTCONTAINERS_REUSE_ENABLE=false`).**
+
+S8 — delivery boundary.
+> **Nothing pushed, no PR, no merge.** **Work-unit commits, Conventional Commits, `Risk: item 5` — this rebuilds the gate every branch passes through.**
+
+S9 — known pre-existing defect carried as a report, not a repair.
+> **Known pre-existing defect you must not attempt to fix here: the suite reports `[test-database] adopted running pgvector container` even with that variable false. Name it in your report; another unit owns it.**
+
+S10 — evidence discipline.
+> **Report every premise with `path:line`; an absence claim needs the command whose output was empty.**
+
+## Evidence (measured in this worktree, branch fix/husky-gate-fails-open, HEAD 6b1144cc)
+
+Commands and their output, as measured by a read-only probe:
+
+- `git -C <repo> config --show-origin --get-all core.hooksPath` -> `file:/home/urgosxd/Desktop/ofk/llm-wiki-compiler/.git/config` `.husky/_`. The value lives in **uncommitted** clone config, written by husky's installer; `git rev-parse --git-common-dir` confirms it is shared by every worktree of the clone.
+- `ls -la <repo>/.husky/_` -> `No such file or directory`. The directory the config names is absent.
+- `git ls-files .husky` -> `.husky/pre-commit`, `.husky/pre-push` only. Two tracked files; the shim directory is not among them.
+- `prepare` is `husky` at `package.json:47`; husky is a devDependency at `package.json:121`. Neither has ever run in this worktree: `node_modules` is absent, so the config points at a directory only a future install would create.
+- Scratch worktree (`git worktree add --detach`, shared config, no `node_modules`): `git commit --allow-empty` -> `commit_exit=0`, `639e462e probe`, no hook output. **Ungated commit reproduced.**
+- Fresh clone (`git clone --no-hardlinks`, local config not inherited): `git config --get core.hooksPath` -> empty, exit 1; `.git/hooks` holds only `*.sample`; `git commit --allow-empty` -> exit 0, commit landed. **A fresh clone is ungated too.**
+- `.husky/_` is not in the root `.gitignore` (`git check-ignore -v .husky/_` -> no output, exit 1). It self-ignores only once generated, via `.husky/_/.gitignore` containing `*`.
+- husky's generated dispatcher fails open by design: a clone's `.husky/_/h:5` is `[ ! -f "$s" ] && exit 0`, and `h:14` is `[ "${HUSKY-}" = "0" ] && exit 0`.
+- `engines` at `package.json:120-122` declares `"node": ">=24"`; `.github/workflows/ci.yml:28` is `node-version: [24]`, a single value.
+- `test/control-gates.test.ts` parses `ci.yml` without spawning and has no hook-wiring assertion; a grep for hooksPath or husky there yields a comment only (`:205`).
+- Commit `a385107e` is **not an ancestor of this branch**: `git branch -a --contains a385107e` -> `fix/pre-commit-node-resolution` only; `git rev-list --left-right --count origin/main...HEAD` -> `0 0`; `git show HEAD:.husky/pre-commit | grep -c LLMWIKI_PRECOMMIT_REEXEC` -> `0`.
+
+## Design decision
+
+The property the brief asks for cannot be literal, and the record says so instead of pretending. Git runs hooks from exactly two places: `core.hooksPath` and `$GIT_DIR/hooks`. Both are local, per-clone, and uncommittable, so **no committed artifact can gate the first commit of a fresh clone**. What is achievable, and what this unit implements:
+
+1. **No checkout that shares this repository's config can point at a directory that does not exist.** The config will name a directory that is committed, so it is present in every worktree with zero install — the exact state that produced the defect.
+2. **The wiring is verified rather than assumed.** The install path refuses, with an exact message, when the effective `core.hooksPath` is unset, names a missing directory, or the hooks it names are not executable. A fresh clone is therefore loud at its first install and at its first gate run.
+3. **A repo-level check fails whenever the chain is not wired**, so an ungated checkout cannot pass the gate of record silently.
+
+Rejected candidates, with the reason:
+
+- **A guard inside a hook that refuses when `core.hooksPath` names a missing directory — structurally impossible.** The guard would have to run as a hook, and when the path is missing git executes nothing. A guard can only live in the install path, which is what item 2 is.
+- **Committing husky's generated `_` directory** — copies vendor internals that are rewritten on every husky bump, whose dispatcher fails open twice (`h:5`, `h:14`), and whose `_/.gitignore` containing `*` fights `git add`. It keeps the ephemeral indirection that is the defect.
+- **A verified `prepare` alone** — required, but insufficient: it only helps after `pnpm install`, which S2 rejects.
+- **A committed symlink `_` pointing at `.\`** — husky's installer creates `_` as a real directory and conflicts with it.
+
+## Premise corrections carried to the Manager
+
+- **`a385107e` is not on this branch.** The Node-selection helper it introduced (`precommit_major_of`, `precommit_offer`) does not exist here, so S3's "reuse `pre-commit`'s helper" has no referent on this base. Route chosen pending the Manager's sequencing decision: extract one shared shell helper in this unit and have both hooks source it. Reported, not silently assumed.
+- **A fresh clone is ungated too**, not only a fresh worktree, because `core.hooksPath` is never inherited by a clone.
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T1 | S1-S10 | worker: author this record | docs(odd): open the husky fail-closed record |
+| T2 | S1, S2, S5, S6 | worker: fail-closed wiring + RED test | fix(hooks): refuse to commit when the hook chain is not wired |
+| T3 | S3 | worker: shared Node selection for both hooks | fix(hooks): share one Node selection between pre-commit and pre-push |
+| T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses |
+| T5 | S5, S7, S8, S9 | verify: independent verification | none |
+
+## Log
+
+L1 — the human's assignment, verbatim:
+
+Project assignment for branch fix/husky-gate-fails-open:
+
+Make an absent husky shim FAIL CLOSED. Today a fresh worktree of this repository commits with zero hooks and nothing says so.
+
+## The measured defect, from a worktree created today
+**`core.hooksPath=.husky/_` while `.husky/_/` did not exist on disk.** **Consequence observed: `git commit --allow-empty` succeeded with no hook executed.** **The commit-time refusal only reproduced once a husky layer was present.** **This worktree is gated today only because a `pnpm exec` incidentally ran the workspace install.**
+
+**The reported mechanism: `.husky/_` is husky's generated shim directory, produced by `prepare: husky`, and it is not committed. `core.hooksPath` is repository config, shared by every worktree. So every fresh worktree, and every worktree whose install has not run, has the config pointing at a directory that does not exist — and git silently runs nothing.**
+
+**This is the worst shape a control can take in this repository's own vocabulary: a gate that appears to exist and does not.** **Every claim that "the commit passed the hook" from such a worktree was false.**
+
+## Your task
+**Make the absence loud.**
+
+1. **Establish the mechanism with `path:line` and commands.** **Where is `core.hooksPath` set (committed config, `prepare` script, husky's own installer)?** **What creates `.husky/_`, when, and is it gitignored?** **Reproduce the ungated commit in a scratch worktree or a `mktemp -d` clone and paste the output.**
+2. **Decide and implement the smallest change that makes an ungated commit impossible or loudly refused.** **Candidate shapes, and you must justify which:** **a guard that refuses when `core.hooksPath` names a missing directory; a committed shim; a `prepare` that is verified rather than assumed; a check in `test/control-gates.test.ts`'s family that fails when the hook chain is not wired.** **Do not add a watcher, a scheduler, or an observation side — the property is "a commit cannot silently skip the gate".**
+3. **The fix must survive a fresh clone and a fresh worktree with no `node_modules`.** **That is the state that produced the defect.** **A fix that only works after `pnpm install` reproduces it.**
+4. **Carry the two adjacent hook defects in the same unit, because they are the same file family and the same class:**
+   - **`.husky/pre-push` carries the identical Node 22 exposure that `pre-commit` had until `a385107e`.** **Apply the same selection mechanism, reusing `pre-commit`'s helper rather than copying it — five private copies of `verdictClause` already taught this repository what copying costs.**
+   - **`engines` declares `>=24` while the gate requires exactly 24.** **A host whose only Node is 25 is now re-exec'd to 25 and then refused.** **Do not silently align them: report which side is wrong and why, and pin whichever you choose with a test.**
+
+## Tests
+**One RED test per rule; every observable effect per rule asserted — exit code, exact stderr, and that a refused commit leaves the repository unchanged (no new commit, `git status --porcelain` identical).** **The ungated case needs its own test: a commit attempted where the hook shim is absent must fail, and the assertion is that the commit did not happen.** **Spawned-process tier; say which tier.**
+
+## Constraints
+- **Node 24 for every command.** **The pre-commit fix should mean commits no longer need the PATH prefix — if you still need it, that is itself a finding; report it.**
+- **No `--no-verify`, no `HUSKY=0`, ever.** **If you cannot commit, report it.**
+- **No `.env`, no keys, no credentials, no provider spend, no adopted test containers (`TESTCONTAINERS_REUSE_ENABLE=false`).** **Known pre-existing defect you must not attempt to fix here: the suite reports `[test-database] adopted running pgvector container` even with that variable false. Name it in your report; another unit owns it.**
+- **Feature document `odd/tasks/fix-husky-gate-fails-open.md`** with `S#` specs quoting the human's words, `## Tasks`, and `## Log` with L1 verbatim.
+- **Nothing pushed, no PR, no merge.** **Work-unit commits, Conventional Commits, `Risk: item 5` — this rebuilds the gate every branch passes through.**
+- **Report every premise with `path:line`; an absence claim needs the command whose output was empty.**
+
+L2 — evidence gathered before this record was written: the probe output summarised under `## Evidence`. Ungated commit reproduced in a scratch worktree (exit 0, no hook) and in a fresh clone (no `core.hooksPath` at all).
+
+L3 — decision: the literal property is unreachable because git runs hooks only from `core.hooksPath` or `$GIT_DIR/hooks`, both local and uncommittable. This unit therefore guarantees three things instead: a wired config that names a committed directory, a verified install path that refuses loudly, and a repo-level check that fails when the chain is unwired. Rejected shapes and reasons are recorded under `## Design decision`.
+
+L4 — premise correction: `a385107e` is not an ancestor of this branch, so S3's helper does not exist here. Route pending the Manager's sequencing decision; the fallback in this record is to extract one shared helper in this unit.
+
+L5 — premise correction: a fresh clone is ungated as well, because `core.hooksPath` is never inherited by a clone.
