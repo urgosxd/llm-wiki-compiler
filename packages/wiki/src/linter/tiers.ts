@@ -22,6 +22,12 @@
  * THIS ADDS NO FIELD TO {@link LintResult}. Several suites pin the default lint
  * output as byte-identical, so the tier is a VIEW over results grouped by the
  * rule that produced them, never a property stamped onto them.
+ *
+ * IT ADDS NO AGGREGATE COUNT EITHER. A `deterministicErrors` number used to sit on
+ * `TieredLintReportV1`, computed from the deterministic tier and read by no product
+ * code — a verdict nothing consumes, which is the same defect class as a check that
+ * guarantees nothing. It was removed rather than left standing; a caller that wants
+ * the number reads `deterministic` and counts what it finds there.
  */
 
 import type { LintResult } from "./types.js";
@@ -50,12 +56,6 @@ export interface TieredLintReportV1 {
   readonly deterministic: readonly LintResult[];
   readonly providerJudgement: readonly LintResult[];
   readonly derivedView: readonly LintResult[];
-  /**
-   * The count that answers "is my wiki broken?" — deterministic errors only.
-   * A provider's opinion and a stale index are deliberately excluded: neither
-   * is evidence that anything is wrong.
-   */
-  readonly deterministicErrors: number;
 }
 
 /** Collect one tier's findings, preserving rule-registry order. */
@@ -69,12 +69,10 @@ function ofTier(groups: readonly TieredResultGroupV1[], tier: LintTierV1): LintR
  * @param groups - Each rule's results paired with its registry-declared tier.
  */
 export function tieredReport(groups: readonly TieredResultGroupV1[]): TieredLintReportV1 {
-  const deterministic = ofTier(groups, "deterministic");
   return {
-    deterministic,
+    deterministic: ofTier(groups, "deterministic"),
     providerJudgement: ofTier(groups, "provider-judgement"),
     derivedView: ofTier(groups, "derived-view"),
-    deterministicErrors: deterministic.filter((result) => result.severity === "error").length,
   };
 }
 

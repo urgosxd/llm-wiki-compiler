@@ -221,11 +221,11 @@ Existing MCP `query_wiki` callers using `save: true` receive the same answer-pre
 </ParamField>
 
 <ParamField body="wiki.lintByTier()">
-  The same check as `lint()`, split by the kind of claim each finding makes. `deterministic` holds facts the checker can prove; `providerJudgement` holds a model's stored assessment, worth reading but never authoritative; `derivedView` holds regenerable artifacts that are out of date. `deterministicErrors` counts only deterministic errors, the number that means something is actually wrong. No credentials required, no provider request, and one collection pass.
+  The same check as `lint()`, split by the kind of claim each finding makes. `deterministic` holds facts the checker can prove; `providerJudgement` holds a model's stored assessment, worth reading but never authoritative; `derivedView` holds regenerable artifacts that are out of date. `deterministic` is the list to act on: an error filed in another tier is not evidence that anything is wrong. No credentials required, no provider request, and one collection pass.
 
   ```ts
   const report = await wiki.lintByTier();
-  console.log(report.deterministicErrors, report.deterministic);
+  console.log(report.deterministic);
   console.log(report.providerJudgement);
   ```
 

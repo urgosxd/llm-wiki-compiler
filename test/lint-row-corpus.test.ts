@@ -52,7 +52,7 @@ describe("lint against a row corpus", () => {
 
     // The point is not "always find something" — it is that the verdict is about
     // the pages that exist, not about a directory that does not.
-    expect(report.deterministicErrors).toBe(0);
+    expect(report.deterministic.filter((result) => result.severity === "error")).toEqual([]);
   });
 
   it("reconstructs frontmatter so metadata rules still see their fields", async () => {

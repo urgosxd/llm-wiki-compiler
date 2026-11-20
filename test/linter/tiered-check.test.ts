@@ -6,8 +6,11 @@
  * WHY A TIER IS NOT A SEVERITY. "37 issues" is useless if some of them are
  * broken links, some are a model's opinion about page quality, and some are an
  * index that needs regenerating. Only the first kind means something is wrong.
- * `deterministicErrors` is the number an operator can actually act on, and it
- * deliberately excludes the other two tiers.
+ * `deterministicErrors` used to be a count on this report — computed from the
+ * deterministic tier and read by no product code, so it was deleted rather than
+ * left as a verdict nobody consumes. The property it encoded is kept here: an error
+ * filed in another tier is not evidence that anything is wrong, so it must never
+ * appear in the deterministic list.
  *
  * THE INVARIANT THAT MATTERS MOST is that the tiered view and `lint` never
  * disagree. They are two groupings of one run, so every finding must appear in
@@ -54,7 +57,7 @@ describe("the tiered report is a faithful regrouping", () => {
     expect(report.derivedView.map((r) => r.rule)).toEqual(["stale-page"]);
   });
 
-  it("counts ONLY deterministic errors as things that are actually wrong", () => {
+  it("keeps another tier's error OUT of the deterministic list", () => {
     const report = tieredReport([
       { tier: "deterministic", results: [finding("broken-wikilink", "error")] },
       // Both of these are errors by severity, and neither is evidence of a
@@ -62,7 +65,10 @@ describe("the tiered report is a faithful regrouping", () => {
       { tier: "provider-judgement", results: [finding("contradicted-page", "error")] },
       { tier: "derived-view", results: [finding("stale-page", "error")] },
     ]);
-    expect(report.deterministicErrors).toBe(1);
+    // The deterministic tier is the only list an operator can act on, so an error
+    // filed elsewhere must not reach it — that exclusion is what the deleted
+    // `deterministicErrors` count was computing.
+    expect(report.deterministic.map((r) => r.rule)).toEqual(["broken-wikilink"]);
   });
 
   it("preserves rule-registry order within a tier", () => {
@@ -94,6 +100,19 @@ describe("the tiered view and lint agree", () => {
     expect(tiered.deterministic.length).toBeGreaterThan(0);
     expect(tiered.deterministic.some((r) => r.rule === "broken-wikilink")).toBe(true);
     expect(tiered.providerJudgement.some((r) => r.rule === "broken-wikilink")).toBe(false);
+  });
+});
+
+describe("no computed verdict nothing reads", () => {
+  it("reports the three tiers and no aggregate count beside them", async () => {
+    const report = await lintByTier(await wikiWithBrokenLink());
+
+    // `deterministicErrors` used to sit on this report: a count computed from the
+    // deterministic tier and read by no product code. The lists below are the
+    // surviving surface — a caller that wants that number counts the errors in
+    // `deterministic` itself, which is strictly more information.
+    expect(Object.keys(report)).not.toContain("deterministicErrors");
+    expect(Object.keys(report).sort()).toEqual(["derivedView", "deterministic", "providerJudgement"]);
   });
 });
 
