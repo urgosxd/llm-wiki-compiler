@@ -28,8 +28,7 @@ describe("mapPageToOkfFrontmatter", () => {
     });
     expect(fm["x-llmwiki"].contentHash).toBe(sha("Body.\n"));
   });
-  it("defaults type to concept when kind absent; queries marked via pageDirectory", () => {
+  it("defaults type to concept when kind is absent", () => {
     expect(mapPageToOkfFrontmatter(page({ kind: undefined })).type).toBe("concept");
-    expect(mapPageToOkfFrontmatter(page({ pageDirectory: "queries" }))["x-llmwiki"].pageDirectory).toBe("queries");
   });
 });

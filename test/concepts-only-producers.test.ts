@@ -170,7 +170,7 @@ describe("R2 — the export collector no longer maps a page to wiki/queries", ()
   });
 });
 
-describe("R3 — ingest loses the directory-name derivation", () => {
+describe("R3 — ingest refuses a document that names the removed category", () => {
   it("refuses a bundle document under queries/ and writes nothing at all", async () => {
     const { error, root, before } = await refusedImport(
       "r3-path",
@@ -201,7 +201,9 @@ describe("R3 — ingest loses the directory-name derivation", () => {
     expect(error).toBeInstanceOf(RemovedPageCategoryError);
     expect(await tree(root)).toEqual(before);
   });
+});
 
+describe("R3 — ingest refuses the preview too, and still imports a concepts-only bundle", () => {
   it("refuses the preview too, so a dry run cannot report a page it will never write", async () => {
     const { error, root, before } = await refusedImport(
       "r3-dry-run",

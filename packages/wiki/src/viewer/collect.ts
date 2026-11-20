@@ -144,7 +144,7 @@ function resolveUnqualifiedSlug(
  */
 function findPageInDirectory(
   pages: ReadonlyArray<PageIndexEntry>,
-  directory: "concepts" | "queries",
+  directory: PageDirectory,
   target: string,
 ): PageIndexEntry | undefined {
   const candidates = pages.filter((p) => p.pageDirectory === directory);

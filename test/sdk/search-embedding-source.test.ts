@@ -66,7 +66,6 @@ describe("SDK search over a file-backed corpus with no embeddings", () => {
   beforeEach(async () => {
     root = await seedFallbackProject("sdk-search-files", {
       concept: "alpha",
-      query: "q-one",
       typed: "p-one",
     });
     savedEnv = bindSearchEnvironment();

@@ -69,7 +69,7 @@ describe("applyCompilePageWritesLocked — allowed writes", () => {
   it("writes every page BYTE-IDENTICAL to a direct atomicWrite", async () => {
     const items = [
       { namespace: "concepts" as const, slug: "alpha", body: GOOD_BODY },
-      { namespace: "queries" as const, slug: "beta", body: "---\ntitle: B\n---\n\nb\n" },
+      { namespace: "concepts" as const, slug: "beta", body: "---\ntitle: B\n---\n\nb\n" },
     ];
     const { skipped } = await underLock(() => applyCompilePageWritesLocked(root, items));
     expect(skipped).toEqual([]);

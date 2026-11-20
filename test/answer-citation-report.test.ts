@@ -19,7 +19,7 @@ const retained: RetainedCitationTarget[] = [
   { id: "concepts/second", pageDirectory: "concepts", slug: "second", aliases: ["Alias Only"] },
 ];
 
-describe("classifyAnswerCitations", () => {
+describe("classifyAnswerCitations — retained resolution precedence", () => {
   it("prefers retained resolution over pending and deduplicates targets", () => {
     const index: AnswerCitationIndex = { retained, pending: [{ target: "alpha", candidateId: "pending-alpha" }] };
     expect(classifyAnswerCitations("[[Alpha]] [[Alpha|label]]", index)).toEqual({
@@ -49,7 +49,9 @@ describe("classifyAnswerCitations", () => {
       { target, status: "broken" },
     ]);
   });
+});
 
+describe("classifyAnswerCitations — occurrence order and empty reports", () => {
   it("keeps first occurrence order with sorted unique exact pending IDs", () => {
     const pending = [
       { target: "beta", candidateId: "z" }, { target: "beta", candidateId: "a" },

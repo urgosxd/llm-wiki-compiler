@@ -87,7 +87,7 @@ describe("R7 — the wiki offers one page category", () => {
   });
 });
 
-describe("R8 — category-specific output is absent, not empty", () => {
+describe("R8 — category-specific text output is absent, not empty", () => {
   it("renders no Saved Queries section in llms.txt", async () => {
     const root = await tempRoot("categories");
     await page(root, "concepts", "alpha");
@@ -114,7 +114,9 @@ describe("R8 — category-specific output is absent, not empty", () => {
     expect(index).toContain("## Concepts");
     expect(index).not.toContain("## Queries");
   });
+});
 
+describe("R8 — category-specific counts and resources are absent, not empty", () => {
   it("reports no queries count in the viewer snapshot", async () => {
     const root = await tempRoot("categories");
     await page(root, "concepts", "alpha");

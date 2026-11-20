@@ -228,6 +228,224 @@ async function pagesForcesRls(client: Sql): Promise<boolean> {
   return rows[0]?.forced ?? false;
 }
 
+/**
+ * Seed the pre-migration state every delete case starts from: the OLD CHECK reopened,
+ * then the mixture of `queries` and `concepts` rows the delete has to separate.
+ *
+ * The ORDER is the point, not an accident: {@link applyMigration} first so the database is
+ * on the TARGET schema, {@link reopenQueriesCategory} second so the row CAN be created, and
+ * {@link seed} last. Each case then asserts the row is really there before it migrates.
+ */
+async function seedPreMigrationState(client: Sql): Promise<void> {
+  await resetPages(client);
+  await applyMigration(client);
+  await reopenQueriesCategory(client);
+  await seed(client);
+}
+
+/** R5's first observation: the pre-state counts, then what one more apply leaves behind. */
+async function observeQueriesDelete() {
+  const before = await withClient(async (client) => {
+    await seedPreMigrationState(client);
+    const pre = await counts(client);
+    // The pre-state is ASSERTED, not assumed: a delete that removes nothing can only
+    // be told apart from a delete that works if the row was really there.
+    expect(pre).toEqual({ queries: 2, concepts: 1 });
+    return pre;
+  });
+  const after = await withClient(async (client) => {
+    await applyMigration(client);
+    return { counts: await counts(client), everywhere: await queriesRowsEverywhere(client) };
+  });
+  return { before, after };
+}
+
+/** R5's second observation: the concept row, as selected, after the delete ran. */
+function keptConceptRows() {
+  return withClient(async (client) => {
+    await seedPreMigrationState(client);
+    await applyMigration(client);
+    return client`
+      select title, summary, body, tags, links, orphaned, archived
+      from wiki.pages
+      where stack_id = ${stackId} and page_directory = 'concepts' and slug = 'alpha'
+    `;
+  });
+}
+
+/** R5's third observation: the delete under FORCE, where an unbound owner sees no row. */
+async function observeForcedDelete() {
+  return withClient(async (client) => {
+    await seedPreMigrationState(client);
+    expect((await counts(client)).queries).toBe(2);
+
+    // A migration binds NO Stack, so unbind it here: an empty `app.stack_id` is the
+    // session a runner really has.
+    await client`select set_config('app.stack_id', '', false)`;
+    // Hand the table to the application role: it is then the OWNER, and FORCE subjects
+    // an owner to the policy, so this session matches nothing at all.
+    await client.unsafe(`alter table wiki.pages owner to ${APP_ROLE}`);
+    let visibleAsUnboundOwner = -1;
+    try {
+      await client.unsafe(`set role ${APP_ROLE}`);
+      // The trap, measured rather than described: in this state the rows the migration
+      // must delete are INVISIBLE, so a plain `delete` would silently remove nothing.
+      const rows = await client<{ total: number }[]>`
+        select count(*)::int as total from wiki.pages where page_directory = 'queries'
+      `;
+      visibleAsUnboundOwner = rows[0]?.total ?? -1;
+      await applyMigration(client);
+    } finally {
+      await client.unsafe("reset role");
+      await client.unsafe("alter table wiki.pages owner to current_user");
+    }
+
+    return {
+      visibleAsUnboundOwner,
+      counts: await counts(client),
+      everywhere: await queriesRowsEverywhere(client),
+      forced: await pagesForcesRls(client),
+    };
+  });
+}
+
+/** R6's first observation: a direct insert naming the removed category. */
+async function observeQueriesInsert() {
+  return withClient(async (client) => {
+    await applyMigration(client);
+    const before = await counts(client);
+    const rejection = await client`
+      insert into wiki.pages (stack_id, page_directory, slug, title)
+      values (${stackId}, 'queries', 'what-is-gamma', 'What is gamma')
+    `.then(
+      () => undefined,
+      (error: unknown) => error as Error & { code?: string },
+    );
+    return { before, after: await counts(client), code: rejection?.code, message: rejection?.message ?? "" };
+  });
+}
+
+/** R6's second observation: an UPDATE moving a real page into the removed category. */
+async function observeMoveToQueries() {
+  return withClient(async (client) => {
+    await applyMigration(client);
+    await bindStack(client);
+    await client`
+      insert into wiki.pages (stack_id, page_directory, slug, title)
+      values (${stackId}, 'concepts', 'beta', 'Beta')
+      on conflict do nothing
+    `;
+    const rejection = await client`
+      update wiki.pages set page_directory = 'queries'
+      where stack_id = ${stackId} and page_directory = 'concepts' and slug = 'beta'
+    `.then(
+      () => undefined,
+      (error: unknown) => error as Error & { code?: string },
+    );
+    const rows = await client<{ directory: string }[]>`
+      select page_directory as directory from wiki.pages
+      where stack_id = ${stackId} and slug = 'beta'
+    `;
+    await client`
+      delete from wiki.pages
+      where stack_id = ${stackId} and page_directory = 'concepts' and slug = 'beta'
+    `;
+    return { code: rejection?.code, rows: [...rows] };
+  });
+}
+
+/** R6's third observation: the surviving category is still writable. */
+async function observeConceptInsert() {
+  return withClient(async (client) => {
+    await applyMigration(client);
+    await bindStack(client);
+    const before = (await counts(client)).concepts;
+    await client`
+      insert into wiki.pages (stack_id, page_directory, slug, title)
+      values (${stackId}, 'concepts', 'gamma', 'Gamma')
+    `;
+    const after = (await counts(client)).concepts;
+    await client`
+      delete from wiki.pages
+      where stack_id = ${stackId} and page_directory = 'concepts' and slug = 'gamma'
+    `;
+    return { before, after };
+  });
+}
+
+/** R7's observation: the seeded pre-state, then two consecutive applies, each measured. */
+function observeDoubleApply() {
+  return withClient(async (client) => {
+    await seedPreMigrationState(client);
+    await bindStack(client);
+    const seeded = {
+      rows: await pageRows(client),
+      constraints: await pageDirectoryConstraints(client),
+    };
+
+    // The apply under test, then the same apply again: the second one has to
+    // SUCCEED, not merely be tolerated, so neither call is wrapped in a rescue.
+    await applyMigration(client);
+    const first = {
+      rows: await pageRows(client),
+      constraints: await pageDirectoryConstraints(client),
+      forced: await pagesForcesRls(client),
+    };
+    await applyMigration(client);
+    const second = {
+      rows: await pageRows(client),
+      constraints: await pageDirectoryConstraints(client),
+      forced: await pagesForcesRls(client),
+    };
+    return { seeded, first, second };
+  });
+}
+
+/** R8's first observation: the file run with its constraint step replaced by a failure. */
+async function observeConstraintStepFailure() {
+  const failing = await migrationFailingAtTheConstraintStep();
+
+  return withClient(async (client) => {
+    await seedPreMigrationState(client);
+    await bindStack(client);
+    const before = {
+      rows: await pageRows(client),
+      constraints: await pageDirectoryConstraints(client),
+    };
+    const failure = await client.unsafe(failing).then(
+      () => undefined,
+      (error: unknown) => error as Error & { code?: string },
+    );
+    return { before, code: failure?.code, message: failure?.message ?? "" };
+  });
+}
+
+/**
+ * The database's own state, read from a FRESH session.
+ *
+ * An aborted transaction leaves the connection it ran on unusable, and "the rows
+ * survived" is a claim about the database, not about one session's view of it.
+ */
+function databaseState() {
+  return withClient(async (client) => {
+    await bindStack(client);
+    return {
+      rows: await pageRows(client),
+      constraints: await pageDirectoryConstraints(client),
+      forced: await pagesForcesRls(client),
+    };
+  });
+}
+
+/** R8's last observation: a clean apply after the failure, and what it changes. */
+function cleanApplyState() {
+  return withClient(async (client) => {
+    await applyMigration(client);
+    await bindStack(client);
+    return { rows: await pageRows(client), constraints: await pageDirectoryConstraints(client) };
+  });
+}
+
 beforeAll(async () => {
   scratch = await createSuiteDatabase("wiki-concepts-only-migration");
   await withClient(async (client) => {
@@ -241,301 +459,123 @@ afterAll(async () => {
   await scratch.drop();
 }, 60_000);
 
-describe("the concepts-only migration", () => {
-  describe("R5 — the delete actually deletes", () => {
-    it("removes exactly the queries rows and leaves the concepts rows untouched", async () => {
-      const before = await withClient(async (client) => {
-        // Pre-state: the OLD check, so the category can exist at all.
-        await resetPages(client);
-        await applyMigration(client);
-        await reopenQueriesCategory(client);
-        await seed(client);
-        const pre = await counts(client);
-        // The pre-state is ASSERTED, not assumed: a delete that removes nothing can only
-        // be told apart from a delete that works if the row was really there.
-        expect(pre).toEqual({ queries: 2, concepts: 1 });
-        return pre;
-      });
+describe("R5 — the delete actually deletes", () => {
+  it("removes exactly the queries rows and leaves the concepts rows untouched", async () => {
+    const { before, after } = await observeQueriesDelete();
 
-      const after = await withClient(async (client) => {
-        await applyMigration(client);
-        return { counts: await counts(client), everywhere: await queriesRowsEverywhere(client) };
-      });
-
-      const beforeTotal = Object.values(before).reduce((sum, value) => sum + value, 0);
-      const afterTotal = Object.values(after.counts).reduce((sum, value) => sum + value, 0);
-      expect(after.counts).toEqual({ concepts: 1 });
-      expect(beforeTotal - afterTotal).toBe(before.queries);
-      expect(after.everywhere).toBe(0);
-    });
-
-    it("leaves the surviving concept row byte-for-byte unchanged", async () => {
-      const kept = await withClient(async (client) => {
-        await resetPages(client);
-        await applyMigration(client);
-        await reopenQueriesCategory(client);
-        await seed(client);
-        await applyMigration(client);
-        return client`
-          select title, summary, body, tags, links, orphaned, archived
-          from wiki.pages
-          where stack_id = ${stackId} and page_directory = 'concepts' and slug = 'alpha'
-        `;
-      });
-
-      expect([...kept]).toEqual([
-        {
-          title: "Alpha",
-          summary: "The concept.",
-          body: "concept body",
-          tags: [],
-          links: [],
-          orphaned: false,
-          archived: false,
-        },
-      ]);
-    });
-
-    it("deletes under FORCE row-level security, where an unbound owner would see no row", async () => {
-      const result = await withClient(async (client) => {
-        await resetPages(client);
-        await applyMigration(client);
-        await reopenQueriesCategory(client);
-        await seed(client);
-        expect((await counts(client)).queries).toBe(2);
-
-        // A migration binds NO Stack, so unbind it here: an empty `app.stack_id` is the
-        // session a runner really has.
-        await client`select set_config('app.stack_id', '', false)`;
-        // Hand the table to the application role: it is then the OWNER, and FORCE subjects
-        // an owner to the policy, so this session matches nothing at all.
-        await client.unsafe(`alter table wiki.pages owner to ${APP_ROLE}`);
-        let visibleAsUnboundOwner = -1;
-        try {
-          await client.unsafe(`set role ${APP_ROLE}`);
-          // The trap, measured rather than described: in this state the rows the migration
-          // must delete are INVISIBLE, so a plain `delete` would silently remove nothing.
-          const rows = await client<{ total: number }[]>`
-            select count(*)::int as total from wiki.pages where page_directory = 'queries'
-          `;
-          visibleAsUnboundOwner = rows[0]?.total ?? -1;
-          await applyMigration(client);
-        } finally {
-          await client.unsafe("reset role");
-          await client.unsafe("alter table wiki.pages owner to current_user");
-        }
-
-        return {
-          visibleAsUnboundOwner,
-          counts: await counts(client),
-          everywhere: await queriesRowsEverywhere(client),
-          forced: await pagesForcesRls(client),
-        };
-      });
-
-      expect(result.visibleAsUnboundOwner).toBe(0);
-      expect(result.counts).toEqual({ concepts: 1 });
-      expect(result.everywhere).toBe(0);
-      // The lift is scoped to the delete: isolation ends exactly where it started.
-      expect(result.forced).toBe(true);
-    });
+    const beforeTotal = Object.values(before).reduce((sum, value) => sum + value, 0);
+    const afterTotal = Object.values(after.counts).reduce((sum, value) => sum + value, 0);
+    expect(after.counts).toEqual({ concepts: 1 });
+    expect(beforeTotal - afterTotal).toBe(before.queries);
+    expect(after.everywhere).toBe(0);
   });
 
-  describe("R6 — the schema refuses the category", () => {
-    it("rejects an insert naming queries and leaves the row count unchanged", async () => {
-      const observed = await withClient(async (client) => {
-        await applyMigration(client);
-        const before = await counts(client);
-        const rejection = await client`
-          insert into wiki.pages (stack_id, page_directory, slug, title)
-          values (${stackId}, 'queries', 'what-is-gamma', 'What is gamma')
-        `.then(
-          () => undefined,
-          (error: unknown) => error as Error & { code?: string },
-        );
-        return {
-          before,
-          after: await counts(client),
-          code: rejection?.code,
-          message: rejection?.message ?? "",
-        };
-      });
+  it("leaves the surviving concept row byte-for-byte unchanged", async () => {
+    const kept = await keptConceptRows();
 
-      expect(observed.code).toBe("23514");
-      expect(observed.message).toContain('violates check constraint "pages_page_directory_check"');
-      expect(observed.after).toEqual(observed.before);
-      expect(observed.after.queries).toBeUndefined();
-    });
+    expect([...kept]).toEqual([
+      {
+        title: "Alpha",
+        summary: "The concept.",
+        body: "concept body",
+        tags: [],
+        links: [],
+        orphaned: false,
+        archived: false,
+      },
+    ]);
+  });
+});
 
-    it("rejects moving an existing page into queries and keeps it where it was", async () => {
-      const observed = await withClient(async (client) => {
-        await applyMigration(client);
-        await bindStack(client);
-        await client`
-          insert into wiki.pages (stack_id, page_directory, slug, title)
-          values (${stackId}, 'concepts', 'beta', 'Beta')
-          on conflict do nothing
-        `;
-        const rejection = await client`
-          update wiki.pages set page_directory = 'queries'
-          where stack_id = ${stackId} and page_directory = 'concepts' and slug = 'beta'
-        `.then(
-          () => undefined,
-          (error: unknown) => error as Error & { code?: string },
-        );
-        const rows = await client<{ directory: string }[]>`
-          select page_directory as directory from wiki.pages
-          where stack_id = ${stackId} and slug = 'beta'
-        `;
-        await client`
-          delete from wiki.pages
-          where stack_id = ${stackId} and page_directory = 'concepts' and slug = 'beta'
-        `;
-        return { code: rejection?.code, rows: [...rows] };
-      });
+describe("R5 — the delete reaches the rows row-level security hides", () => {
+  it("deletes under FORCE row-level security, where an unbound owner would see no row", async () => {
+    const result = await observeForcedDelete();
 
-      expect(observed.code).toBe("23514");
-      expect(observed.rows).toEqual([{ directory: "concepts" }]);
-    });
+    expect(result.visibleAsUnboundOwner).toBe(0);
+    expect(result.counts).toEqual({ concepts: 1 });
+    expect(result.everywhere).toBe(0);
+    // The lift is scoped to the delete: isolation ends exactly where it started.
+    expect(result.forced).toBe(true);
+  });
+});
 
-    it("still accepts concepts, so the CHECK refuses the category and not every write", async () => {
-      const total = await withClient(async (client) => {
-        await applyMigration(client);
-        await bindStack(client);
-        const before = (await counts(client)).concepts;
-        await client`
-          insert into wiki.pages (stack_id, page_directory, slug, title)
-          values (${stackId}, 'concepts', 'gamma', 'Gamma')
-        `;
-        const after = (await counts(client)).concepts;
-        await client`
-          delete from wiki.pages
-          where stack_id = ${stackId} and page_directory = 'concepts' and slug = 'gamma'
-        `;
-        return { before, after };
-      });
+describe("R6 — the schema refuses the category", () => {
+  it("rejects an insert naming queries and leaves the row count unchanged", async () => {
+    const observed = await observeQueriesInsert();
 
-      expect(total.after).toBe(total.before + 1);
-    });
-
-    it("replaces a constraint that really did accept queries before it ran", async () => {
-      // The snapshot the parity suite migrates FROM still records the old closed set. If
-      // it ever stopped, `reopenQueriesCategory` would be re-creating a constraint no
-      // database ever had and the pre-state above would be fiction.
-      expect(await preMigrationFixtureCarriesQueries()).toBe(true);
-    });
+    expect(observed.code).toBe("23514");
+    expect(observed.message).toContain('violates check constraint "pages_page_directory_check"');
+    expect(observed.after).toEqual(observed.before);
+    expect(observed.after.queries).toBeUndefined();
   });
 
-  describe("R7 — an operator can run the file twice", () => {
-    it("applies twice and leaves the same rows and the same constraint", async () => {
-      const observed = await withClient(async (client) => {
-        await resetPages(client);
-        await applyMigration(client);
-        await reopenQueriesCategory(client);
-        await seed(client);
-        await bindStack(client);
-        const seeded = {
-          rows: await pageRows(client),
-          constraints: await pageDirectoryConstraints(client),
-        };
+  it("rejects moving an existing page into queries and keeps it where it was", async () => {
+    const observed = await observeMoveToQueries();
 
-        // The apply under test, then the same apply again: the second one has to
-        // SUCCEED, not merely be tolerated, so neither call is wrapped in a rescue.
-        await applyMigration(client);
-        const first = {
-          rows: await pageRows(client),
-          constraints: await pageDirectoryConstraints(client),
-          forced: await pagesForcesRls(client),
-        };
-        await applyMigration(client);
-        const second = {
-          rows: await pageRows(client),
-          constraints: await pageDirectoryConstraints(client),
-          forced: await pagesForcesRls(client),
-        };
-        return { seeded, first, second };
-      });
-
-      // The pre-state really was the wide one, so "the same constraint" means something.
-      expect(observed.seeded.constraints).toHaveLength(1);
-      expect(observed.seeded.constraints[0]).toContain("'queries'");
-      expect(observed.seeded.rows).toEqual([
-        { directory: "concepts", slug: "alpha" },
-        { directory: "queries", slug: "what-is-alpha" },
-        { directory: "queries", slug: "what-is-beta" },
-      ]);
-
-      expect(observed.first.rows).toEqual([{ directory: "concepts", slug: "alpha" }]);
-      expect(observed.first.constraints).toHaveLength(1);
-      expect(observed.first.constraints[0]).toContain("'concepts'");
-      expect(observed.first.constraints[0]).not.toContain("'queries'");
-      expect(observed.first.forced).toBe(true);
-      // The second apply is a fixed point: same rows, same one constraint, still forced.
-      expect(observed.second).toEqual(observed.first);
-    });
+    expect(observed.code).toBe("23514");
+    expect(observed.rows).toEqual([{ directory: "concepts" }]);
   });
 
-  describe("R8 — the delete commits with the constraint, or not at all", () => {
-    it("keeps the queries rows and the wide constraint when the constraint step fails", async () => {
-      const failing = await migrationFailingAtTheConstraintStep();
+  it("still accepts concepts, so the CHECK refuses the category and not every write", async () => {
+    const total = await observeConceptInsert();
 
-      const observed = await withClient(async (client) => {
-        await resetPages(client);
-        await applyMigration(client);
-        await reopenQueriesCategory(client);
-        await seed(client);
-        await bindStack(client);
-        const before = {
-          rows: await pageRows(client),
-          constraints: await pageDirectoryConstraints(client),
-        };
-        const failure = await client.unsafe(failing).then(
-          () => undefined,
-          (error: unknown) => error as Error & { code?: string },
-        );
-        return { before, code: failure?.code, message: failure?.message ?? "" };
-      });
+    expect(total.after).toBe(total.before + 1);
+  });
 
-      // Read from a FRESH session: an aborted transaction leaves the connection it ran
-      // on unusable, and "the rows survived" is a claim about the database, not about
-      // one session's view of it.
-      const after = await withClient(async (client) => {
-        await bindStack(client);
-        return {
-          rows: await pageRows(client),
-          constraints: await pageDirectoryConstraints(client),
-          forced: await pagesForcesRls(client),
-        };
-      });
+  it("replaces a constraint that really did accept queries before it ran", async () => {
+    // The snapshot the parity suite migrates FROM still records the old closed set. If
+    // it ever stopped, `reopenQueriesCategory` would be re-creating a constraint no
+    // database ever had and the pre-state above would be fiction.
+    expect(await preMigrationFixtureCarriesQueries()).toBe(true);
+  });
+});
 
-      // And the failure closed nothing: a clean apply still does the work it prevented.
-      const cleaned = await withClient(async (client) => {
-        await applyMigration(client);
-        await bindStack(client);
-        return {
-          rows: await pageRows(client),
-          constraints: await pageDirectoryConstraints(client),
-        };
-      });
+describe("R7 — an operator can run the file twice", () => {
+  it("applies twice and leaves the same rows and the same constraint", async () => {
+    const observed = await observeDoubleApply();
 
-      expect(observed.code).toBe("22012");
-      expect(observed.message).toContain("division by zero");
-      expect(observed.before.rows).toHaveLength(3);
-      expect(observed.before.constraints[0]).toContain("'queries'");
+    // The pre-state really was the wide one, so "the same constraint" means something.
+    expect(observed.seeded.constraints).toHaveLength(1);
+    expect(observed.seeded.constraints[0]).toContain("'queries'");
+    expect(observed.seeded.rows).toEqual([
+      { directory: "concepts", slug: "alpha" },
+      { directory: "queries", slug: "what-is-alpha" },
+      { directory: "queries", slug: "what-is-beta" },
+    ]);
 
-      // The whole point: the failure undid BOTH effects. The rows are still there and so
-      // is the wide CHECK — not "rows gone, constraint still wide", which is the state
-      // that cannot be repaired by re-running the file.
-      expect(after.rows).toEqual(observed.before.rows);
-      expect(after.constraints).toEqual(observed.before.constraints);
-      expect(after.constraints).toHaveLength(1);
-      expect(after.constraints[0]).toContain("'queries'");
-      // FORCE is lifted only inside the transaction, so an abort puts it back too.
-      expect(after.forced).toBe(true);
+    expect(observed.first.rows).toEqual([{ directory: "concepts", slug: "alpha" }]);
+    expect(observed.first.constraints).toHaveLength(1);
+    expect(observed.first.constraints[0]).toContain("'concepts'");
+    expect(observed.first.constraints[0]).not.toContain("'queries'");
+    expect(observed.first.forced).toBe(true);
+    // The second apply is a fixed point: same rows, same one constraint, still forced.
+    expect(observed.second).toEqual(observed.first);
+  });
+});
 
-      expect(cleaned.rows).toEqual([{ directory: "concepts", slug: "alpha" }]);
-      expect(cleaned.constraints).toHaveLength(1);
-      expect(cleaned.constraints[0]).not.toContain("'queries'");
-    });
+describe("R8 — the delete commits with the constraint, or not at all", () => {
+  it("keeps the queries rows and the wide constraint when the constraint step fails", async () => {
+    const { before, code, message } = await observeConstraintStepFailure();
+    const after = await databaseState();
+    const cleaned = await cleanApplyState();
+
+    expect(code).toBe("22012");
+    expect(message).toContain("division by zero");
+    expect(before.rows).toHaveLength(3);
+    expect(before.constraints[0]).toContain("'queries'");
+
+    // The whole point: the failure undid BOTH effects. The rows are still there and so
+    // is the wide CHECK — not "rows gone, constraint still wide", which is the state
+    // that cannot be repaired by re-running the file.
+    expect(after.rows).toEqual(before.rows);
+    expect(after.constraints).toEqual(before.constraints);
+    expect(after.constraints).toHaveLength(1);
+    expect(after.constraints[0]).toContain("'queries'");
+    // FORCE is lifted only inside the transaction, so an abort puts it back too.
+    expect(after.forced).toBe(true);
+
+    expect(cleaned.rows).toEqual([{ directory: "concepts", slug: "alpha" }]);
+    expect(cleaned.constraints).toHaveLength(1);
+    expect(cleaned.constraints[0]).not.toContain("'queries'");
   });
 });
