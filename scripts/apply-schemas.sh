@@ -114,6 +114,13 @@ readonly SCHEMA_FILES=(
   # `llmwiki_app` (created by the tenancy migration, earlier), so it needs both and
   # depends on nothing, which is why it is last.
   "packages/wiki/src/dimensions/wiki/migration_wiki_kg_extracted_chunks.sql"
+  # Deletes stored `queries` pages and narrows the `page_directory` CHECK to `concepts`.
+  # It alters `wiki.pages`, so it needs `wiki/schema.sql` above; it is last because
+  # nothing after it may re-open the category, and its `drop constraint if exists` makes
+  # the mirror in `wiki/schema.sql` a no-op on a fresh database instead of a conflict.
+  # DESTRUCTIVE on a database that still holds `queries` rows -- deliberately: the rows
+  # are deleted, on the human's ruling recorded in `odd/tasks/wiki-concepts-only.md` S3.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_concepts_only.sql"
 )
 
 # Tenant-isolated relations a complete database must expose. Used by --check to

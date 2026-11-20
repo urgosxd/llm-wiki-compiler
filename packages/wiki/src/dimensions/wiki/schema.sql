@@ -59,10 +59,15 @@ create schema if not exists wiki;
 -- directory collision as a different page. A surrogate id would allow duplicate
 -- pages to coexist, which is the one thing the write path must never permit.
 --
--- `page_directory` is constrained to the two directories `PageDirectory` declares
--- in code (`src/export/types.ts:49`). Encoding that closed set in the database
--- means a typo'd directory is rejected on write instead of becoming a page no
--- reader ever lists.
+-- `page_directory` is constrained to the ONE directory the wiki dimension still
+-- holds, `concepts`. Encoding that closed set in the database means a typo'd
+-- directory is rejected on write instead of becoming a page no reader ever lists.
+--
+-- `queries` used to be the second value and is now a REJECTED input, not an ignored
+-- one: the category was removed (its pages deleted, on the human's ruling -- see
+-- `migration_wiki_concepts_only.sql`, which carries the same narrowing for a database
+-- that already exists). A `'queries'` row can therefore no longer be written at all,
+-- which is what makes the removal a schema fact rather than a convention.
 --
 -- `body` is stored inline rather than in an object store: W3 keeps L2 (the
 -- compiled product) in the database and leaves L1 (raw source bytes) to Wave 4.
@@ -70,7 +75,7 @@ create schema if not exists wiki;
 -- table.
 create table if not exists wiki.pages (
     stack_id       uuid        not null references public.stacks(id) on delete cascade,
-    page_directory text        not null check (page_directory in ('concepts', 'queries')),
+    page_directory text        not null check (page_directory in ('concepts')),
     slug           text        not null,
     title          text        not null,
     -- Source identity (URL, path, or digest) this page was compiled from.
