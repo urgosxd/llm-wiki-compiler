@@ -77,7 +77,7 @@ Rejected candidates, with the reason:
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
 | T1 | S1-S10 | worker: author this record | docs(odd): open the husky fail-closed record |
-| T2 | S1, S2, S5, S6 | worker: fail-closed wiring + RED test | fix(hooks): refuse to commit when the hook chain is not wired |
+| T2 | S1, S2, S5, S6 | worker: fail-closed wiring + RED test | fix(hooks): refuse to commit when the hook chain is not wired (64a43342); test(hooks): pin the remaining wiring refusals (718945d0) |
 | T3 | S3 | worker: shared Node selection for both hooks | fix(hooks): share one Node selection between pre-commit and pre-push |
 | T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses |
 | T5 | S5, S7, S8, S9 | verify: independent verification | none |
@@ -125,3 +125,7 @@ L3 — decision: the literal property is unreachable because git runs hooks only
 L4 — premise correction: `a385107e` is not an ancestor of this branch, so S3's helper does not exist here. Route pending the Manager's sequencing decision; the fallback in this record is to extract one shared helper in this unit.
 
 L5 — premise correction: a fresh clone is ungated as well, because `core.hooksPath` is never inherited by a clone.
+
+L6 — accepted deviation (T2): neither .husky/pre-commit nor .husky/pre-push sourced husky's generated dispatcher; they were already plain hooks. Removing husky meant git runs them directly instead of under husky's `sh -e`, which would have made a failing gate line fail OPEN when followed by another line. `#!/bin/sh -e` was added as line 1 of both. Accepted: same file family, same fail-open class, gate commands unchanged.
+
+L7 — coverage gap found in review (T2): the missing-directory, outside-work-tree and usage refusal paths were implemented but unpinned; S5 requires every observable effect per rule asserted. Pinned in test/hooks-wiring.test.ts, including the plain statement that a commit in the missing-directory state is not gated, which is the residual hole git leaves uncommittable.
