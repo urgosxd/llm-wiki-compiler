@@ -120,8 +120,8 @@ function readNonEmptyString(meta: Record<string, unknown>, field: string): strin
  * The instants a page actually declares — never the export run's clock.
  *
  * Stamping `new Date()` on a page that declares no timestamp was reachable in
- * ordinary use (`query_wiki` with `save: true` writes `createdAt` and no
- * `updatedAt`), and it did two kinds of damage: two exports of an unchanged wiki differed,
+ * ordinary use — a producer could write a page with a `createdAt` and no
+ * `updatedAt` — and it did two kinds of damage: two exports of an unchanged wiki differed,
  * and `import_okf` mapped the invented instant back into real
  * frontmatter, where nothing distinguishes it from one the compiler recorded.
  * An undeclared field is therefore OMITTED — the key is absent, not empty —
@@ -129,11 +129,11 @@ function readNonEmptyString(meta: Record<string, unknown>, field: string): strin
  * would only move the invention downstream: every writer renders these fields,
  * and an empty date is a claim, not a silence.
  *
- * `updatedAt` falls back to `createdAt` — never the reverse. A saved query
- * stamps a fresh `createdAt` on every save and rewrites the whole file through
- * an overwriting `atomicWrite`, so on a saved query `createdAt` genuinely
- * records when the page was last written, which is exactly what `updatedAt`
- * means on a compiled concept. Same reasoning as `src/viewer/page-fields.ts`,
+ * `updatedAt` falls back to `createdAt` — never the reverse. A writer that stamps a
+ * fresh `createdAt` on every overwrite (the saved-query producer did exactly that,
+ * before `query --save` was refused) makes `createdAt` record when the page was last
+ * written, which is exactly what `updatedAt` means on a compiled concept. Same
+ * reasoning as `src/viewer/page-fields.ts`,
  * restated here rather than imported: the export path must not depend on the
  * viewer.
  */

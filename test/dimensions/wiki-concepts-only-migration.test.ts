@@ -41,23 +41,15 @@
  * whole file exists to catch. A superuser connection bypasses RLS and cannot see the
  * bug, so the second test runs the migration as `llmwiki_app` after making it the owner.
  */
-import { readFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-import postgres from "postgres";
 import type { Sql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { SuiteDatabase } from "../fixtures/per-run-database.js";
-import { createSuiteDatabase } from "../fixtures/per-run-database.js";
-
-/** Repository root, from this file, so the caller's cwd cannot matter. */
-const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
-
-/** The migration under test. */
-const MIGRATION = "packages/wiki/src/dimensions/wiki/migration_wiki_concepts_only.sql";
+import {
+  conceptsOnlySuite,
+  MIGRATION,
+  OLD_DIRECTORIES,
+  readRepoFile,
+} from "../fixtures/wiki-concepts-only-suite.js";
 
 /** The state check the migration replaces, and the snapshot file that still records it. */
 const PRE_MIGRATION_FIXTURE = "test/fixtures/wiki-schema-pre-db-parity.sql";
@@ -65,38 +57,17 @@ const PRE_MIGRATION_FIXTURE = "test/fixtures/wiki-schema-pre-db-parity.sql";
 /** The non-superuser role `migration_rls_tenancy.sql` creates; FORCE binds it as an owner. */
 const APP_ROLE = "llmwiki_app";
 
-/** The two directory values the pre-migration database accepted. */
-const OLD_DIRECTORIES = "('concepts', 'queries')";
-
 /** The statement that closes the category — the one a failure must never outlive the delete. */
 const CONSTRAINT_ADD = "add constraint pages_page_directory_check";
 
-/** This suite's own database; dropped in {@link afterAll}. */
-let scratch: SuiteDatabase;
+/** This suite's database, its Stack, and the scaffolding the candidate half shares with it. */
+const suite = conceptsOnlySuite({
+  database: "wiki-concepts-only-migration",
+  stack: "wiki-concepts-only",
+});
 
-/** The Stack every page row in this file belongs to. */
-const stackId = randomUUID();
-
-/** Open a single-connection client with server NOTICEs silenced. */
-function open(): Sql {
-  return postgres(scratch.url, { max: 1, onnotice: () => undefined });
-}
-
-/** Run `work` against a fresh client, always closing it. */
-async function withClient<T>(work: (client: Sql) => Promise<T>): Promise<T> {
-  const client = open();
-  try {
-    return await work(client);
-  } finally {
-    await client.end({ timeout: 10 });
-  }
-}
-
-/** Apply the migration exactly as a runner would: the whole file, one statement list. */
-async function applyMigration(client: Sql): Promise<void> {
-  const body = await readFile(path.join(REPO_ROOT, MIGRATION), "utf-8");
-  await client.unsafe(body);
-}
+/** The scaffolding, named locally so each case below reads as a claim about the pages. */
+const { stackId, withClient, applyMigration, bindStack, migrationText } = suite;
 
 /**
  * Put the pre-migration database back: the OLD two-value CHECK, so a `queries` row can exist.
@@ -115,13 +86,8 @@ async function reopenQueriesCategory(client: Sql): Promise<void> {
 
 /** The column-level CHECK a database built from the frozen snapshot still carries. */
 async function preMigrationFixtureCarriesQueries(): Promise<boolean> {
-  const body = await readFile(path.join(REPO_ROOT, PRE_MIGRATION_FIXTURE), "utf-8");
+  const body = await readRepoFile(PRE_MIGRATION_FIXTURE);
   return body.includes(`check (page_directory in ${OLD_DIRECTORIES})`);
-}
-
-/** Bind the tenant GUC the fixtures use, so writes are scoped exactly as the app scopes them. */
-async function bindStack(client: Sql): Promise<void> {
-  await client`select set_config('app.stack_id', ${stackId}, false)`;
 }
 
 /** Two saved-answer pages and one concept, the mixture the delete has to separate. */
@@ -168,7 +134,7 @@ async function counts(client: Sql): Promise<Record<string, number>> {
  * database holds afterwards.
  */
 async function migrationFailingAtTheConstraintStep(): Promise<string> {
-  const body = await readFile(path.join(REPO_ROOT, MIGRATION), "utf-8");
+  const body = await migrationText();
   // Cut at the WHOLE statement, not at the clause: the file writes `alter table
   // wiki.pages` on one line and `add constraint ...` on the next, so a cut at the
   // clause alone would leave a dangling `alter table` behind.
@@ -282,9 +248,13 @@ async function observeForcedDelete() {
     // A migration binds NO Stack, so unbind it here: an empty `app.stack_id` is the
     // session a runner really has.
     await client`select set_config('app.stack_id', '', false)`;
-    // Hand the table to the application role: it is then the OWNER, and FORCE subjects
-    // an owner to the policy, so this session matches nothing at all.
+    // Hand the tables to the application role: it is then the OWNER, and FORCE subjects
+    // an owner to the policy, so this session matches nothing at all. `review_candidates`
+    // is included because the migration alters BOTH tables now: an operator-level owner
+    // that could reach only one of them would fail the file on a privilege error, which
+    // is correct behaviour but is not the behaviour this case measures.
     await client.unsafe(`alter table wiki.pages owner to ${APP_ROLE}`);
+    await client.unsafe(`alter table wiki.review_candidates owner to ${APP_ROLE}`);
     let visibleAsUnboundOwner = -1;
     try {
       await client.unsafe(`set role ${APP_ROLE}`);
@@ -298,6 +268,7 @@ async function observeForcedDelete() {
     } finally {
       await client.unsafe("reset role");
       await client.unsafe("alter table wiki.pages owner to current_user");
+      await client.unsafe("alter table wiki.review_candidates owner to current_user");
     }
 
     return {
@@ -447,16 +418,11 @@ function cleanApplyState() {
 }
 
 beforeAll(async () => {
-  scratch = await createSuiteDatabase("wiki-concepts-only-migration");
-  await withClient(async (client) => {
-    await client`select set_config('app.stack_id', ${stackId}, false)`;
-    await client`insert into public.stacks (id, name, domain)
-      values (${stackId}, 'wiki-concepts-only', ${`wiki-concepts-only-${stackId.slice(0, 8)}`})`;
-  });
+  await suite.create();
 }, 120_000);
 
 afterAll(async () => {
-  await scratch.drop();
+  await suite.drop();
 }, 60_000);
 
 describe("R5 — the delete actually deletes", () => {
