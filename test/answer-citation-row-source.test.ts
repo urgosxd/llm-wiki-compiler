@@ -103,11 +103,37 @@ it("resolves a declared alias from rows, as the disk walk does", async () => {
 
 it("reaches the same verdicts through the query diagnostic boundary", async () => {
   requireDatabase();
-  await upsertStoredPage(harness.db, harness.stackId, pageOf("beta", { pageDirectory: "queries" }));
+  await upsertStoredPage(harness.db, harness.stackId, pageOf("beta"));
   const fields = await withPageContentSeam(ENV,
     (seam, backend) => reportQueryAnswerCitations(root, "See [[beta]].", { seam, backend }), { root });
   expect(fields.answerCitations?.citations).toEqual([
-    { target: "beta", status: "resolved", pageId: "queries/beta" },
+    { target: "beta", status: "resolved", pageId: "concepts/beta" },
+  ]);
+}, 30_000);
+
+it("reports a reference to a page no row backs as broken, on a root with no wiki/ directory", async () => {
+  requireDatabase();
+  await upsertStoredPage(harness.db, harness.stackId, pageOf("delta"));
+  // R10 at this backend: the removed category has no row and no directory, so the
+  // reference is one counted `broken` citation beside the page that DOES exist — never a
+  // dropped entry and never a throw.
+  expect(await report("Grounded in [[delta]] and in [[queries/gone]].")).toEqual({
+    version: 1,
+    citations: [
+      { target: "delta", status: "resolved", pageId: "concepts/delta" },
+      { target: "queries/gone", status: "broken" },
+    ],
+  });
+}, 30_000);
+
+it("never resolves a removed-category id through the concept row of the same slug", async () => {
+  requireDatabase();
+  await upsertStoredPage(harness.db, harness.stackId, pageOf("legacy"));
+  // R11 at this backend: resolution is grounded in the rows that exist NOW, and the
+  // qualified id names a category no row can hold, so the concept row of the same slug is
+  // not an answer.
+  expect((await report("Grounded in [[queries/legacy]].")).citations).toEqual([
+    { target: "queries/legacy", status: "broken" },
   ]);
 }, 30_000);
 

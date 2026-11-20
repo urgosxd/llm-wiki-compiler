@@ -15,12 +15,15 @@ describe("bare-slug precedence is unchanged and order-independent", () => {
     ["alias only", "polyglot", [page("concepts", "multilingual", ["Polyglot"])], "concepts/multilingual"],
     ["exact beats a sibling's alias", "polyglot",
       [page("concepts", "polyglot"), page("concepts", "other", ["Polyglot"])], "concepts/polyglot"],
-    ["concepts beat queries on the same slug", "dupe",
+    ["concepts beat a removed-category entry on the same slug", "dupe",
       [page("concepts", "dupe"), page("queries", "dupe")], "concepts/dupe"],
-    ["a title-shaped concept beats an exact query", "dupe",
+    ["a title-shaped concept beats a removed-category entry", "dupe",
       [page("concepts", "Dupe"), page("queries", "dupe")], "concepts/Dupe"],
-    ["an exact query beats a concept alias", "dupe",
-      [page("concepts", "other", ["Dupe"]), page("queries", "dupe")], "queries/dupe"],
+    // S4/R11: the entry in the removed category answers NOTHING, so a concept alias that
+    // used to lose to it now wins. The inputs are unchanged from when this row expected
+    // `queries/dupe`; the expected page is what the category removal decided.
+    ["a concept alias wins because the removed-category entry never answers", "dupe",
+      [page("concepts", "other", ["Dupe"]), page("queries", "dupe")], "concepts/other"],
   ] as const)("%s", (_label, target, pages, expected) => {
     expect(resolveBareSlug(target, pages)).toBe(expected);
     expect(resolveBareSlug(target, [...pages].reverse())).toBe(expected);

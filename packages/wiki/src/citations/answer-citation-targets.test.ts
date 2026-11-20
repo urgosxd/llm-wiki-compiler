@@ -50,9 +50,16 @@ afterEach(async () => {
   while (created.length > 0) await fs.rm(created.pop() as string, { recursive: true, force: true });
 });
 
-/** Write one or more pages under one `wiki/<directory>/` and return the shared root. */
+/**
+ * Write one or more pages under `wiki/concepts/` and return the shared root.
+ *
+ * `concepts` is the wiki's ONE page category (`odd/tasks/wiki-concepts-only.md`, S2), so
+ * there is no second directory to seed: a reference that names the removed category is
+ * reported `broken` by decision (S4), and pinned in
+ * `answer-citation-removed-category.test.ts`.
+ */
 async function stackWithPages(
-  directory: "concepts" | "queries",
+  directory: "concepts",
   pages: ReadonlyArray<{ stem: string; body?: string }>,
 ): Promise<string> {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "answer-citation-targets-")));
@@ -67,7 +74,7 @@ async function stackWithPages(
 
 /** Write `stem` under `wiki/<directory>/` as a real page and return the project root. */
 async function stackWithPage(
-  directory: "concepts" | "queries",
+  directory: "concepts",
   stem: string,
   body?: string,
 ): Promise<string> {
@@ -99,9 +106,8 @@ describe("a citation naming an existing page by its own qualified identity", () 
     ["concepts", "test2"],
     ["concepts", "rbac-por-oficina"],
     ["concepts", "7-subdominios-ddd"],
-    ["queries", "rbac-por-oficina"],
   ])("resolves %s/%s, which exists in the stack", async (directory, stem) => {
-    const root = await stackWithPage(directory as "concepts" | "queries", stem);
+    const root = await stackWithPage(directory as "concepts", stem);
     const page = await retainedIdentity(root, directory, stem);
     const report = await reportAnswerCitations(root, `Grounded in [[${page.id}]].`);
 
@@ -119,7 +125,7 @@ describe("a citation whose stored stem is not already a slug", () => {
     ["concepts", "7. Subdominios DDD"],
     ["concepts", "Raw Name"],
   ])("resolves %s/%s cited by its own title", async (directory, stem) => {
-    const root = await stackWithPage(directory as "concepts" | "queries", stem);
+    const root = await stackWithPage(directory as "concepts", stem);
     const page = await retainedIdentity(root, directory, stem);
     const report = await reportAnswerCitations(root, `Grounded in [[${stem}]].`);
 
@@ -244,9 +250,8 @@ describe("every citation form of an existing page resolves to that page", () => 
     ["concepts", "rbac-por-oficina"],
     ["concepts", "7-subdominios-ddd"],
     ["concepts", "7. Subdominios DDD"],
-    ["queries", "test2"],
   ])("%s/%s resolves as qualified id, bare stem and frontmatter title", async (directory, stem) => {
-    const root = await stackWithPage(directory as "concepts" | "queries", stem);
+    const root = await stackWithPage(directory as "concepts", stem);
     const page = await retainedIdentity(root, directory, stem);
     const viewerPage = (await collectViewerPages(root))
       .find((candidate) => candidate.pageDirectory === directory && candidate.slug === stem);

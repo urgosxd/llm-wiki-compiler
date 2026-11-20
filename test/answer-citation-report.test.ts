@@ -1,6 +1,11 @@
 /**
  * Answer classification witnesses pin viewer precedence and normalized occurrence
  * order. Pending proposals never override retained pages or contribute aliases.
+ *
+ * The fixture carries TWO retained entries in the removed `queries` category on purpose.
+ * A persisted answer manifest and the publication projection can still mint that identity
+ * (`answer-types.ts:9-26`), so it is a record a real report holds — and R11 of
+ * `odd/tasks/wiki-concepts-only.md` requires it to resolve to nothing.
  */
 import { describe, expect, it } from "vitest";
 import { classifyAnswerCitations } from "../packages/wiki/src/citations/answer-report.js";
@@ -23,12 +28,25 @@ describe("classifyAnswerCitations", () => {
   });
 
   it.each([
-    ["alpha", "concepts/alpha"], ["query-exact", "queries/query-exact"],
-    ["alias-only", "concepts/alpha"], ["query-alias", "queries/query-exact"],
+    ["alpha", "concepts/alpha"], ["alias-only", "concepts/alpha"],
   ])("preserves production precedence for %s", (target, pageId) => {
     expect(resolveBareSlug(target, retained)).toBe(pageId);
     expect(classifyAnswerCitations(`[[${target}]]`, { retained, pending: [] }).citations).toEqual([
       { target, status: "resolved", pageId },
+    ]);
+  });
+
+  // R11: the two `queries` entries above name no page in this Stack, so every leg that
+  // could reach one — qualified, bare exact, or declared alias — is `broken` and stays in
+  // the count. The grounding decision is the production resolver
+  // (`viewer/collect.ts:98`, `:110`, `:115`), not a filter inside the classifier.
+  it.each([
+    ["query-alias", "queries/query-exact"],
+    ["queries/alpha", "queries/alpha"],
+  ])("never resolves %s through the removed category", (target, phantomId) => {
+    expect(retained.some((entry) => entry.id === phantomId)).toBe(true);
+    expect(classifyAnswerCitations(`[[${target}]]`, { retained, pending: [] }).citations).toEqual([
+      { target, status: "broken" },
     ]);
   });
 

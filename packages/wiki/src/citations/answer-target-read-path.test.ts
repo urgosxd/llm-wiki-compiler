@@ -23,14 +23,17 @@
  *     (`packages/wiki/src/pages/read.ts:82`), whose page part `normalizeWikilinkTarget`
  *     (`packages/wiki/src/wiki/wikilink-tokens.ts:77`) slugifies.
  *
- * So of the 32 ids this file drives, the 8 `link from …` ids are the only ones that can
- * exercise the slugified qualified path, and 4 of those 8 actually differ from their raw
- * stem (`7. Subdominios DDD`, `2024 Recap`, `東京 Café`, `6. Query Titled`); the other 24
- * ids sit on the pre-existing exact-stem path. Measured the hard way: reverting the
- * read-path slugified pass fails ONLY the `link from …` entries — zero `index id`,
- * `viewer id` or `viewer out`. The last test in this file pins that leg on purpose, so
- * dropping the title-shaped pages from the seed cannot leave this file green while
- * covering nothing this branch fixed.
+ * So of the 24 ids this file drives, the 6 `link from …` ids are the only ones that can
+ * exercise the slugified qualified path, and 3 of those 6 actually differ from their raw
+ * stem (`7. Subdominios DDD`, `2024 Recap`, `東京 Café`); the other 18 ids sit on the
+ * pre-existing exact-stem path. Measured the hard way: reverting the read-path slugified
+ * pass fails ONLY the `link from …` entries — zero `index id`, `viewer id` or `viewer out`.
+ * The last test in this file pins that leg on purpose, so dropping the title-shaped pages
+ * from the seed cannot leave this file green while covering nothing this branch fixed.
+ *
+ * The seed holds `concepts` pages only, because the wiki declares one page category
+ * (`odd/tasks/wiki-concepts-only.md`, S2): a page in the removed category cannot be
+ * written any more, and a reference that names one is reported `broken` (S4).
  *
  * A page's stored `slug` is its RAW filename stem, so the round trip holds only because
  * `readPageRecord` resolves exact-stem-first, then slugified, inside the namespace. This
@@ -158,13 +161,8 @@ describe("read_page follows the identities query_wiki emits (S7)", () => {
 
   it("resolves every id the machinery emits back to the page it names", async () => {
     const concepts = ["attention", "test2", "rbac-por-oficina", "7. Subdominios DDD", "2024 Recap", "東京 Café"];
-    const queries = ["how-does-attention-work", "6. Query Titled"];
-    const seeded: Seeded[] = [
-      ...concepts.map((stem, i) => ({ directory: "concepts", stem, title: `Concept ${i}`,
-        body: `Concept ${i}, pointing at [[concepts/${concepts[(i + 1) % concepts.length]}]] .` })),
-      ...queries.map((stem, i) => ({ directory: "queries", stem, title: `Query ${i}`,
-        body: `Query ${i}, pointing at [[queries/${queries[(i + 1) % queries.length]}]] .` })),
-    ];
+    const seeded: Seeded[] = concepts.map((stem, i) => ({ directory: "concepts", stem, title: `Concept ${i}`,
+      body: `Concept ${i}, pointing at [[concepts/${concepts[(i + 1) % concepts.length]}]] .` }));
     const root = await makeStack(seeded);
 
     expect(await emittedIdFailures(root, seeded)).toEqual([]);
@@ -191,7 +189,6 @@ it("keeps the slugified leg under test: the link emitter slugifies, the read pat
     ["concepts", "7. Subdominios DDD", "concepts/7-subdominios-ddd"],
     ["concepts", "2024 Recap", "concepts/2024-recap"],
     ["concepts", "東京 Café", "concepts/東京-café"],
-    ["queries", "6. Query Titled", "queries/6-query-titled"],
   ] as const;
   const root = await makeStack(seeds.map(([directory, stem], i) => ({ directory, stem, title: `Slug ${i}` })));
   for (const [i, [directory, stem, id]] of seeds.entries()) {

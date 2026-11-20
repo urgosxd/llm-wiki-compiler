@@ -55,12 +55,18 @@ it.each(["direct", "proposal", "approval"] as const)("%s refuses broken targets 
     .rejects.toMatchObject({ code: "broken", targets: ["gone"] });
 });
 
-it("keeps exact-slug precedence over aliases and retained precedence over pending", async () => {
+it("keeps exact-slug precedence over aliases, and refuses a reference into the removed category", async () => {
   await writeFile(path.join(ctx.dir, "wiki/concepts/alpha.md"), "---\naliases: [Beta, Query Exact]\n---\nBody");
-  await writeFile(path.join(ctx.dir, "wiki/queries/query-exact.md"), "---\ntitle: Query\n---\nBody");
+  await writeFile(path.join(ctx.dir, "wiki/concepts/query-exact.md"), "---\ntitle: Query\n---\nBody");
   expect((await validateCitationPublication(ctx.dir, document("[[Beta]] [[Query Exact]]"), "direct", TARGET)).citations)
     .toEqual([{ target: "beta", status: "resolved", pageId: "concepts/alpha" },
-      { target: "query-exact", status: "resolved", pageId: "queries/query-exact" }]);
+      { target: "query-exact", status: "resolved", pageId: "concepts/query-exact" }]);
+  // S4: `wiki/queries/` is not a page category any more, so a file left in it backs no
+  // retained target. The publication boundary therefore refuses the reference instead of
+  // validating a document that cites a page nothing reads.
+  await writeFile(path.join(ctx.dir, "wiki/queries/gone.md"), "---\ntitle: Gone\n---\nBody");
+  await expect(validateCitationPublication(ctx.dir, document("[[queries/gone]]"), "direct", TARGET))
+    .rejects.toMatchObject({ code: "broken", targets: ["queries/gone"] });
 });
 
 it("refuses a typed-only target rather than treating it as retained", async () => {

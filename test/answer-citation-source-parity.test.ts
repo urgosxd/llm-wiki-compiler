@@ -76,21 +76,21 @@ interface FixturePage {
   readonly aliases: readonly string[];
 }
 
-/** Several pages across BOTH wiki directories, one of them carrying frontmatter aliases. */
+/** Several pages in the wiki's ONE page category, one of them carrying frontmatter aliases. */
 const PAGES: readonly FixturePage[] = [
   { pageDirectory: "concepts", slug: "alpha", title: "Alpha", summary: "About alpha.", aliases: [] },
   { pageDirectory: "concepts", slug: "vector-db", title: "Vector DB", summary: "About vectors.", aliases: ["Vector Database"] },
-  { pageDirectory: "queries", slug: "beta", title: "Beta", summary: "About beta.", aliases: [] },
+  { pageDirectory: "concepts", slug: "gamma", title: "Gamma", summary: "About gamma.", aliases: [] },
 ];
 
 /** The answer classified below: every fixture page, the alias, and one target neither source has. */
-const ANSWER = "Grounded in [[Alpha]], [[Vector Database]], [[beta]] and in [[Gone]].";
+const ANSWER = "Grounded in [[Alpha]], [[Vector Database]], [[gamma]] and in [[Gone]].";
 
 /** How the report must read when BOTH sources hold {@link PAGES} and nothing else exists. */
 const EXPECTED = [
   { target: "alpha", status: "resolved", pageId: "concepts/alpha" },
   { target: "vector-database", status: "resolved", pageId: "concepts/vector-db" },
-  { target: "beta", status: "resolved", pageId: "queries/beta" },
+  { target: "gamma", status: "resolved", pageId: "concepts/gamma" },
   { target: "gone", status: "broken" },
 ];
 

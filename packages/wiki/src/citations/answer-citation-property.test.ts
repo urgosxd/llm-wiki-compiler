@@ -27,14 +27,6 @@ const CONCEPT_STEMS = [
   "a", "two words here",
 ];
 
-/** Twelve query stems, disjoint from the concept names so precedence is never in play. */
-const QUERY_STEMS = [
-  "how-does-attention-work", "what-is-rbac", "explain-test2", "query-four", "Query Five",
-  "6. Query Titled", "¿Qué es esto?", "sub.domain.query", "QUESTION-case", "ö-query",
-  "q", "many words in a query",
-
-];
-
 const created: string[] = [];
 
 afterEach(async () => {
@@ -55,7 +47,6 @@ async function writeStack(): Promise<string> {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "answer-citation-property-")));
   created.push(root);
   await writeDirectory(root, "concepts", CONCEPT_STEMS);
-  await writeDirectory(root, "queries", QUERY_STEMS);
   return root;
 }
 
@@ -64,9 +55,10 @@ describe("every page of a corpus resolves to itself", () => {
     const root = await writeStack();
     const index = await collectAnswerCitationIndex(root);
 
-    // Both directories are collected, so a missing half would weaken every assertion
-    // below without failing them.
-    expect(index.retained).toHaveLength(CONCEPT_STEMS.length + QUERY_STEMS.length);
+    // The whole (single-category) stack is collected, so a partial scan would weaken every
+    // assertion below without failing them. There is one wiki page category — `concepts`
+    // (`odd/tasks/wiki-concepts-only.md`, S2) — so a second directory has no pages to add.
+    expect(index.retained).toHaveLength(CONCEPT_STEMS.length);
 
     for (const entry of index.retained) {
       const report = await reportAnswerCitations(root, `Grounded in [[${entry.id}]].`);
