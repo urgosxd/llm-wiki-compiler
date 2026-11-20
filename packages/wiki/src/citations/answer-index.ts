@@ -61,7 +61,7 @@ import type { AnswerCitationIndex, PendingCitationTarget, RetainedCitationTarget
 import type { PageDirectory } from "../export/types.js";
 import type { PageContentBackend, PageContentSeam } from "../dimensions/wiki/page-content-seam.js";
 import type { RawWikiPage } from "../wiki/collect.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import { isInsideDir, safeRealpath } from "../utils/path-confine.js";
 import { readConfinedPageWith } from "../utils/confined-read.js";
 import { listCandidates } from "../compiler/candidate-read.js";
@@ -211,7 +211,6 @@ export async function collectAnswerCitationIndex(
   }
   const canonicalRoot = await safeRealpath(root, STRICT_IO);
   if (canonicalRoot === null) throw new AnswerCitationIndexUnreadableError(root);
-  const concepts = await collectRetainedDirectory(canonicalRoot, CONCEPTS_DIR, "concepts");
-  const queries = await collectRetainedDirectory(canonicalRoot, QUERIES_DIR, "queries");
-  return { retained: [...concepts, ...queries], pending: await collectPendingTargets(canonicalRoot) };
+  const retained = await collectRetainedDirectory(canonicalRoot, CONCEPTS_DIR, "concepts");
+  return { retained, pending: await collectPendingTargets(canonicalRoot) };
 }

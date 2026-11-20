@@ -2,12 +2,11 @@
  * Qualified page-id grammar helpers.
  *
  * A `PageId` is a `<namespace>/<page-part>` string that uniquely addresses a
- * wiki page across all namespaces (concepts, queries, and any declared entity
- * type). The grammar splits on the FIRST `/` only.
+ * wiki page across all namespaces (concepts and any declared entity type). The grammar splits on the FIRST `/` only.
  *
  * ## Namespace rules
  * - Must be slug-safe: `^[a-z0-9][a-z0-9-]*$` (same as entity-type ids).
- * - Reserved namespaces are `concepts` and `queries` (the DEFAULT wiki dirs).
+ * - Reserved namespaces are `concepts` (the DEFAULT wiki dir).
  *
  * ## Page-part rules
  * - Non-empty and not `.` or `..`.
@@ -34,12 +33,11 @@ export type PageId = string;
 
 import path from "path";
 import { isSlugSafe } from "../profile/identity.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "./constants.js";
+import { CONCEPTS_DIR } from "./constants.js";
 
-/** Reserved namespace names derived from the DEFAULT wiki directory paths. */
+/** Reserved namespace names derived from the DEFAULT wiki directory path. */
 const RESERVED_NAMESPACES: ReadonlySet<string> = new Set([
   path.basename(CONCEPTS_DIR),
-  path.basename(QUERIES_DIR),
 ]);
 
 /** Characters that make a page-part path-dangerous. */
@@ -118,11 +116,11 @@ export function slugFromPageId(pageId: string): string {
 /**
  * Check whether a namespace is a reserved DEFAULT wiki namespace.
  *
- * The reserved set is `concepts` and `queries` — the basenames of
- * {@link CONCEPTS_DIR} and {@link QUERIES_DIR} from `constants.ts`.
+ * The reserved set is `concepts` — the basename of
+ * {@link CONCEPTS_DIR} from `constants.ts`.
  *
  * @param ns - The namespace string to test.
- * @returns `true` if `ns` is `"concepts"` or `"queries"`.
+ * @returns `true` if `ns` is `"concepts"`.
  */
 export function isReservedNamespace(ns: string): boolean {
   return RESERVED_NAMESPACES.has(ns);

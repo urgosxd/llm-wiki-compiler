@@ -19,7 +19,6 @@ import { realpath } from "fs/promises";
 import path from "path";
 import {
   CONCEPTS_DIR,
-  QUERIES_DIR,
   SOURCES_DIR,
   LAST_LINT_FILE,
 } from "../utils/constants.js";
@@ -110,7 +109,6 @@ export async function assertViewerSubtree(root: string, resolvedPath: string): P
   const allowlistDirs = await Promise.all([
     canonicalizeOrFallback(path.join(canonicalRoot, "wiki")),
     canonicalizeOrFallback(path.join(canonicalRoot, CONCEPTS_DIR)),
-    canonicalizeOrFallback(path.join(canonicalRoot, QUERIES_DIR)),
     canonicalizeOrFallback(path.join(canonicalRoot, SOURCES_DIR)),
   ]);
   const lintCachePath = await canonicalizeOrFallback(path.join(canonicalRoot, LAST_LINT_FILE));

@@ -47,16 +47,16 @@ import {
 import { COMPILE_ORIGIN } from "../trust/checks.js";
 
 /**
- * The two DEFAULT wiki page namespaces `compile` writes into. These are the BARE
- * namespace stems (`concepts`/`queries`) the raw planner expects — it builds the
- * full `wiki/<namespace>/<slug>.md` path itself, so the `wiki/` prefix is NOT
+ * The DEFAULT wiki page namespace `compile` writes into. This is the BARE namespace
+ * stem (`concepts`) the raw planner expects — it builds the full
+ * `wiki/<namespace>/<slug>.md` path itself, so the `wiki/` prefix is NOT
  * included here (passing the `CONCEPTS_DIR` constant would double the prefix).
  */
-export type CompilePageNamespace = "concepts" | "queries";
+export type CompilePageNamespace = "concepts";
 
 /** One compiled page to write: its namespace, slug stem, and full markdown body. */
 export interface CompilePageWrite {
-  /** The bare wiki namespace (`concepts` or `queries`). */
+  /** The bare wiki namespace (`concepts`). */
   namespace: CompilePageNamespace;
   /** The page's raw slug stem (no extension, no directory). */
   slug: string;

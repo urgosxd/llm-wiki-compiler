@@ -24,7 +24,7 @@ import { scanWikiPages } from "../compiler/indexgen.js";
 import { safeReadFile, parseFrontmatter } from "../utils/markdown.js";
 import { extractWikilinkSlugs } from "../wiki/collect.js";
 import { assertSafeSlug } from "../viewer/path-safety.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import { loadNonDefaultProfile } from "../profile/block.js";
 import { journalHealthWarning } from "../trust/journal-health-warning.js";
 import { toEntityPageView } from "../profile/types.js";
@@ -193,11 +193,10 @@ export interface ListPagesWarning {
 /** Maps each PageDirectory to its project-relative path. */
 const DIR_NAMES: Record<PageDirectory, string> = {
   concepts: CONCEPTS_DIR,
-  queries: QUERIES_DIR,
 };
 
-/** All page directories in listing order. */
-const PAGE_DIRECTORIES: PageDirectory[] = ["concepts", "queries"];
+/** All page directories in listing order — one, since the wiki holds concepts only. */
+const PAGE_DIRECTORIES: PageDirectory[] = ["concepts"];
 
 /**
  * Build a Page from its directory, slug, parsed frontmatter, and body text.
@@ -252,7 +251,7 @@ export interface PageListingSource {
   /**
    * One page by directory and slug.
    *
-   * @param pageDirectory - `concepts` or `queries`.
+   * @param pageDirectory - The page directory (`concepts`).
    * @param slug - The page's slug.
    * @returns The page with its body, or null when this source has no such page.
    */

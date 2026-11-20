@@ -13,7 +13,7 @@
 import { readdir, readFile } from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import { activeLintCorpus } from "./corpus.js";
 
 /** Pattern matching ^[filename.md] citation markers in markdown content. */
@@ -68,7 +68,7 @@ async function readMarkdownFiles(
  * The page set a rule family walks. TWO SCOPES, and which one a rule takes is a
  * jurisdiction decision, not a convenience:
  *
- * - `"generic"` — the generic compiler's `concepts/` and `queries/` pages. The
+ * - `"generic"` — the generic compiler's `concepts/` pages. The
  *   quality family (summaries, body length, staleness, orphans) stays here,
  *   because on a profile project those judgements belong to the PROFILE lint
  *   family, which knows each entity kind's required fields — the generic rules
@@ -114,9 +114,7 @@ export async function collectAllPages(
   root: string, scope: PageScope = "generic",
 ): Promise<Array<{ filePath: string; content: string }>> {
   if (scope === "generic") {
-    const conceptPages = await readMarkdownFiles(path.join(root, CONCEPTS_DIR));
-    const queryPages = await readMarkdownFiles(path.join(root, QUERIES_DIR));
-    return [...conceptPages, ...queryPages];
+    return await readMarkdownFiles(path.join(root, CONCEPTS_DIR));
   }
   const wikiRoot = path.join(root, "wiki");
   if (!existsSync(wikiRoot)) return [];

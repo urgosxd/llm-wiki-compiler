@@ -24,7 +24,7 @@
  *
  * - a QUALIFIED target resolves only inside its own namespace — an explicit
  *   namespace is never second-guessed;
- * - a BARE target keeps the concepts-then-queries precedence;
+ * - a BARE target is resolved in the one default namespace;
  * - inside a directory, an EXACT stem match wins over a slugified one, because a
  *   page's `slug` is its RAW filename stem (`wiki/collect.ts` keeps it verbatim) and
  *   a wikilink target is slugified, so both directions are compared. Without the
@@ -38,8 +38,8 @@ import { slugify } from "../utils/markdown.js";
 import { parseQualifiedPageId } from "../utils/page-id.js";
 import type { ExportPage, PageDirectory } from "./types.js";
 
-/** The two DEFAULT wiki directories a link target can name. */
-const LINK_NAMESPACES: readonly PageDirectory[] = ["concepts", "queries"];
+/** The one DEFAULT wiki directory a link target can name. */
+const LINK_NAMESPACES: readonly PageDirectory[] = ["concepts"];
 
 /**
  * The qualified page id of an export page: `<pageDirectory>/<slug>`.

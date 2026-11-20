@@ -21,7 +21,6 @@
  *
  * Namespace → directory resolution:
  *   - `concepts` → `CONCEPTS_DIR` (`wiki/concepts`)
- *   - `queries`  → `QUERIES_DIR`  (`wiki/queries`)
  *   - a typed entity namespace → `profile.entities[namespace].directory`
  *   - unknown namespace → dropped (never falls back to `wiki/<namespace>`)
  */
@@ -36,7 +35,7 @@ import { hashChunkText, splitIntoChunks } from "./retrieval.js";
 import { buildEmbeddingText } from "./embeddings-pages.js";
 import { pageEmbedSurfaces } from "./embed-eligibility.js";
 import { isSlugSafe } from "../profile/identity.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "./constants.js";
+import { CONCEPTS_DIR } from "./constants.js";
 import type { PageRecord } from "../pages/read.js";
 import type { ProfilePack, LoadedProfile, EntityTypeDef } from "../profile/types.js";
 
@@ -142,8 +141,8 @@ export interface LiveRegistryEntry {
 }
 
 /**
- * Build a namespace→project-relative-directory map from the reserved namespaces
- * (`concepts`/`queries`) and optionally from a profile's declared entity types.
+ * Build a namespace→project-relative-directory map from the reserved namespace
+ * (`concepts`) and optionally from a profile's declared entity types.
  * An unknown namespace (not reserved, not declared) has no entry and is dropped.
  *
  * @param profile - Optional profile pack; when present each entity type's
@@ -152,12 +151,11 @@ export interface LiveRegistryEntry {
 export function buildNamespaceDirs(_profile?: ProfilePack): Map<string, string> {
   const map = new Map<string, string>();
   map.set("concepts", CONCEPTS_DIR);
-  map.set("queries", QUERIES_DIR);
   return map;
 }
 
-/** Reserved namespace names that use the legacy concept/query eligibility gate. */
-export const RESERVED_NAMESPACES = new Set(["concepts", "queries"]);
+/** Reserved namespace names that use the legacy concept eligibility gate. */
+export const RESERVED_NAMESPACES = new Set(["concepts"]);
 
 /**
  * True when a concept/query scan passes the legacy eligibility gate: the page
@@ -217,7 +215,7 @@ function isTypedScanEligible(scan: RawEntityScan, _def: EntityTypeDef): boolean 
  * `includeBody:false` so large-body pages are never read just to build the id set.
  *
  * Applies the SAME eligibility predicate as the writer (`pageEmbedSurfaces`):
- * - concepts/queries: legacy gate — non-orphaned AND titled.
+ * - concepts: legacy gate — non-orphaned AND titled.
  * - typed pages: profile-valid (slug-safe, field-contract satisfied) AND embedded
  *   per the entity type's `RetrievalDef`.
  *
@@ -228,8 +226,8 @@ function isTypedScanEligible(scan: RawEntityScan, _def: EntityTypeDef): boolean 
  * An unknown namespace (not in `namespaceDirs`) is silently skipped.
  *
  * @param root - Project root path (raw; canonicalized internally).
- * @param namespaces - Namespace names to scan (e.g. `["concepts", "queries"]`).
- * @param namespaceDirs - Namespace→dir map; defaults to reserved concepts/queries.
+ * @param namespaces - Namespace names to scan (e.g. `["concepts"]` plus any entity type).
+ * @param namespaceDirs - Namespace→dir map; defaults to the reserved `concepts` directory.
  * @param profile - Active loaded profile; required for typed-namespace eligibility.
  * @returns Qualified page ids for all embed-eligible pages across the namespaces.
  */

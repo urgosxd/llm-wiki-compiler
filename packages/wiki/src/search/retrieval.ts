@@ -337,7 +337,7 @@ export async function selectFallbackRefs(
   pageScope?: readonly string[],
   source?: RegistryPageSource,
 ): Promise<{ refs: SelectedPageRef[]; reasoning: string }> {
-  const namespaces = ["concepts", "queries", ...Object.keys(profile.profile.entities)];
+  const namespaces = ["concepts", ...Object.keys(profile.profile.entities)];
   const dirs = buildNamespaceDirs(profile.profile);
   const eligible = await buildSurfaceEligibleCandidates(root, surface, namespaces, dirs, profile, source);
   // D-GROUNDING-SCOPE: a scoped caller may only be offered in-scope pages, here too.

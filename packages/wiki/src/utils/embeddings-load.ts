@@ -671,7 +671,7 @@ async function embedQuery(question: string, dimensions: number): Promise<number[
 
 /** The namespaces a load scans: reserved dirs plus any profile entity types. */
 async function activeNamespaces(_root: string, profile?: LoadedProfile): Promise<string[]> {
-  const base = ["concepts", "queries"];
+  const base = ["concepts"];
   if (!profile) return base;
   return [...base, ...Object.keys(profile.profile.entities)];
 }

@@ -146,7 +146,7 @@ export async function checkStalePages(root: string, snapshot: FreshnessSnapshot)
     const { meta } = parseFrontmatter(page.content);
     if (meta.orphaned === true) continue;
     const slug = path.basename(page.filePath, ".md");
-    const pageDirectory = path.basename(path.dirname(page.filePath)) === "queries" ? "queries" : "concepts";
+    const pageDirectory = "concepts";
     const { freshnessStatus } = computeFreshness({ slug, pageDirectory, frontmatter: meta }, snapshot);
     if (freshnessStatus === "stale") {
       results.push({

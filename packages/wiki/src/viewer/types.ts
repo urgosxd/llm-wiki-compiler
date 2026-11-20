@@ -21,9 +21,8 @@ import type { EntityId } from "../profile/types.js";
 import type { StateStatus } from "../utils/state.js";
 
 /**
- * Canonical page identifier: `concepts/<slug>` or `queries/<slug>`. Bare
- * slugs collide between the two directories, so every viewer surface uses
- * the namespaced form.
+ * Canonical page identifier: `concepts/<slug>`. A bare slug does not name a page,
+ * so every viewer surface uses the namespaced form.
  */
 export type PageId = `${PageDirectory}/${string}`;
 
@@ -36,7 +35,7 @@ export type PageId = `${PageDirectory}/${string}`;
  * type's on-disk `directory` (`wiki/articles`): the on-disk value is a
  * multi-segment project-relative path and can never be one route segment, while
  * an entity type id is slug-safe by `src/profile/identity.ts` and is guaranteed
- * disjoint from `concepts`/`queries` by `rejectReservedEntityTypeNames` in
+ * disjoint from `concepts` by `rejectReservedEntityTypeNames` in
  * `src/profile/validate.ts`. So `id === \`${pageDirectory}/${slug}\`` holds for
  * both kinds of page, and a typed page's id IS its {@link EntityId}.
  *
@@ -92,7 +91,7 @@ export const UNRESOLVED_CITATION_CODE = "unresolved_citation";
  * touching the disk again per request.
  */
 export interface ViewerPage {
-  /** Namespaced canonical ID — `concepts/<slug>`, `queries/<slug>`, or `<entityType>/<slug>`. */
+  /** Namespaced canonical ID — `concepts/<slug>` or `<entityType>/<slug>`. */
   id: ViewerPageId;
   /** Filename stem; the canonical filesystem-truth identifier. */
   slug: string;
@@ -100,7 +99,7 @@ export interface ViewerPage {
   pageDirectory: ViewerPageDirectory;
   /**
    * The profile entity type this page belongs to. ABSENT on default
-   * `concepts`/`queries` pages, so a default project's envelope, page payload,
+   * `concepts` pages, so a default project's envelope, page payload,
    * and search rows are byte-identical; present ONLY on a typed entity page,
    * where it always equals {@link pageDirectory} and is the discriminator every
    * surface branches on to tell the two kinds of page apart.
@@ -133,8 +132,8 @@ export interface ViewerPage {
 }
 
 /**
- * A viewer page collected from the DEFAULT `wiki/concepts` + `wiki/queries`
- * directories, narrowing {@link ViewerPage}'s widened id/directory back to the
+ * A viewer page collected from the DEFAULT `wiki/concepts`
+ * directory, narrowing {@link ViewerPage}'s widened id/directory back to the
  * concrete `PageId`/`PageDirectory` and pinning `entityType` absent.
  *
  * The wikilink graph, the concept/query counts, and bare-slug link resolution
@@ -167,7 +166,6 @@ export interface ViewerProject {
  */
 export interface ViewerCounts {
   concepts: number;
-  queries: number;
   sourceFiles: number;
   pendingReviews: number;
   compiledSources: number;
@@ -283,7 +281,7 @@ export interface ViewerSnapshot {
   /** Top-N most recently updated pages for the dashboard. */
   recentPages: ViewerRecentPage[];
   /**
-   * All readable pages: the default `concepts`-then-`queries` collector order
+   * All readable pages: the default `concepts` collector order
    * first, then the active profile's typed entity pages in collector order
    * (declared entity type, then directory order). Typed pages are absent for a
    * default project, so the default list is unchanged.

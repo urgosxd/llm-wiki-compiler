@@ -101,9 +101,9 @@ function hasLintErrors(state: ProjectState): boolean {
   return state.lint.entry !== null && state.lint.entry.errors > 0;
 }
 
-/** True when the wiki carries any concept or query page. */
+/** True when the wiki carries any concept page. */
 function hasWikiPages(state: ProjectState): boolean {
-  return state.conceptCount > 0 || state.queryCount > 0;
+  return state.conceptCount > 0;
 }
 
 /** Map a state kind to its primary recommended action. */

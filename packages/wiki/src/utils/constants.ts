@@ -327,7 +327,6 @@ export const EXPORT_DIR = "dist/exports";
 /** Directory names relative to the project root. */
 export const SOURCES_DIR = "sources";
 export const CONCEPTS_DIR = "wiki/concepts";
-export const QUERIES_DIR = "wiki/queries";
 
 /**
  * The DIRECTORY COMPONENT categories are written under, as the trust planner sees

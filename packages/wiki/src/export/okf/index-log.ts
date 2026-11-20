@@ -53,7 +53,7 @@ function renderIndexFrontmatter(bundleBlock: BundleBlock | undefined): string {
   return buildFrontmatter({ okf_version: OKF_VERSION, "x-llmwiki": bundleBlock });
 }
 
-/** Bundle-root index.md: okf_version (+ optional x-llmwiki) frontmatter + a TOC over concepts/, queries/, and each entity type. */
+/** Bundle-root index.md: okf_version (+ optional x-llmwiki) frontmatter + a TOC over concepts/ and each entity type. */
 export function buildOkfIndex(
   pages: ExportPage[],
   paths: Map<ExportPage, string>,
@@ -62,10 +62,8 @@ export function buildOkfIndex(
 ): string {
   const entry = (p: ExportPage) => `* [${p.title}](/${paths.get(p)}) - ${p.summary}`;
   const concepts = pages.filter((p) => p.pageDirectory === "concepts").map(entry);
-  const queries = pages.filter((p) => p.pageDirectory === "queries").map(entry);
   const sections: string[] = [];
   if (concepts.length) sections.push(`## Concepts\n\n${concepts.join("\n")}`);
-  if (queries.length) sections.push(`## Queries\n\n${queries.join("\n")}`);
   sections.push(...entityTocSections(entityDocs));
   return `${renderIndexFrontmatter(bundleBlock)}\n\n# Knowledge Bundle\n\n${sections.join("\n\n")}\n`;
 }

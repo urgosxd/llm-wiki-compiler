@@ -60,8 +60,8 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { toArrayLiteral } from "./sql-array.js";
 import { stringList } from "./page-string-list.js";
 
-/** The two page directories the schema's CHECK constraint allows. */
-const PAGE_DIRECTORIES: readonly PageDirectory[] = ["concepts", "queries"] as const;
+/** The page directory the schema's CHECK constraint allows. */
+const PAGE_DIRECTORIES: readonly PageDirectory[] = ["concepts"] as const;
 
 /**
  * One `wiki.pages` row as it comes back from Postgres.

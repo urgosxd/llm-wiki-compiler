@@ -22,7 +22,6 @@ import path from "path";
 import {
   SOURCES_DIR,
   CONCEPTS_DIR,
-  QUERIES_DIR,
   LLMWIKI_DIR,
   LAST_LINT_FILE,
   INDEX_FILE,
@@ -72,7 +71,6 @@ export interface ProjectState {
   hasInternalDir: boolean;
   sourceCount: number;
   conceptCount: number;
-  queryCount: number;
   pendingCandidates: number;
   hasIndex: boolean;
   lint: LintCacheStatus;
@@ -117,7 +115,6 @@ function brokenProjectState(root: string): ProjectState {
     hasInternalDir: false,
     sourceCount: 0,
     conceptCount: 0,
-    queryCount: 0,
     pendingCandidates: 0,
     hasIndex: false,
     lint: { present: false, entry: null },
@@ -143,7 +140,6 @@ interface DirPresence {
 interface PageCounts {
   sourceCount: number;
   conceptCount: number;
-  queryCount: number;
   pendingCandidates: number;
   hasIndex: boolean;
 }
@@ -170,14 +166,13 @@ async function collectPageCounts(
   dirs: DirPresence,
   env: NodeJS.ProcessEnv,
 ): Promise<PageCounts> {
-  const [sources, conceptCount, queryCount, pendingCandidates, hasIndex] = await Promise.all([
+  const [sources, conceptCount, pendingCandidates, hasIndex] = await Promise.all([
     listSelectedSourceFiles(root),
     dirs.hasWikiDir ? countMarkdownFiles(path.join(root, CONCEPTS_DIR)) : 0,
-    dirs.hasWikiDir ? countMarkdownFiles(path.join(root, QUERIES_DIR)) : 0,
     dirs.hasInternalDir ? safeCountCandidates(root, env) : 0,
     dirs.hasWikiDir ? isFile(path.join(root, INDEX_FILE)) : false,
   ]);
-  return { sourceCount: sources.length, conceptCount, queryCount, pendingCandidates, hasIndex };
+  return { sourceCount: sources.length, conceptCount, pendingCandidates, hasIndex };
 }
 
 /** Read directory mtimes only when the directories exist; absent dirs report null. */
@@ -310,7 +305,7 @@ function appendStructuralWarnings(
   dirs: DirPresence,
   counts: PageCounts,
 ): void {
-  const hasPages = counts.conceptCount > 0 || counts.queryCount > 0;
+  const hasPages = counts.conceptCount > 0;
   if (hasPages && !counts.hasIndex) {
     warnings.push({
       code: "index-missing",

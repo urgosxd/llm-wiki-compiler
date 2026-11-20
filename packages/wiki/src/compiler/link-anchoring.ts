@@ -78,7 +78,6 @@ import { readWikiPageFrom } from "./confined-wiki-read.js";
 import {
   CONCEPTS_DIR,
   MAX_CONTEXTUAL_LINKS_PER_PAGE,
-  QUERIES_DIR,
 } from "../utils/constants.js";
 import * as output from "../utils/output.js";
 import type { PageContentSource } from "../dimensions/wiki/page-scan-source.js";
@@ -253,10 +252,7 @@ export async function listLinkPageSet(
   root: string,
   source?: PageContentSource,
 ): Promise<LinkPageSet> {
-  const ids = [
-    ...await listPageIds(root, CONCEPTS_DIR, source),
-    ...await listPageIds(root, QUERIES_DIR, source),
-  ];
+  const ids = await listPageIds(root, CONCEPTS_DIR, source);
   const known = new Map<string, LinkTargetIdentity | null>();
   return {
     ids,
@@ -409,7 +405,7 @@ async function readTargetIdentity(
 ): Promise<LinkTargetIdentity | null> {
   const separator = id.indexOf(ID_SEPARATOR);
   const namespace = id.slice(0, separator);
-  const relDir = [CONCEPTS_DIR, QUERIES_DIR].find((dir) => path.posix.basename(dir) === namespace);
+  const relDir = path.posix.basename(CONCEPTS_DIR) === namespace ? CONCEPTS_DIR : undefined;
   if (relDir === undefined) return null;
   const content = await readWikiPageFrom(root, relDir, id.slice(separator + 1), source);
   if (content === "") return null;

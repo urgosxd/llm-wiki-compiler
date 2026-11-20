@@ -305,10 +305,7 @@ export function createRawPageSource(
           orphaned: page.orphaned,
         },
       });
-      const inDir = (dir: PageDirectory) =>
-        pages.filter((page) => page.pageDirectory === dir).map(toRaw);
-      // Concepts before queries, matching `collectRawWikiPages`.
-      return [...inDir("concepts"), ...inDir("queries")];
+      return pages.map(toRaw);
     },
   };
 }
@@ -403,7 +400,7 @@ export interface RawPageSource {
  *
  * @param db - Database handle.
  * @param stackId - Stack whose pages to read.
- * @returns Namespaced records for the two reserved directories.
+ * @returns Namespaced records for the wiki's page directory.
  */
 export function createEmbeddingPageSource(
   db: PageStoreHandle,
@@ -413,13 +410,12 @@ export function createEmbeddingPageSource(
     collectNamespaced: async () => {
       const pages = await listStoredPagesUnfiltered(db as never, stackId);
       const out: NamespacedPageRecord[] = [];
-      for (const namespace of ["concepts", "queries"] as const) {
-        for (const page of pages) {
-          if (page.pageDirectory !== namespace || page.orphaned) continue;
-          if (page.title === "") continue;
-          out.push({
-            namespace,
-            record: {
+      for (const page of pages) {
+        if (page.orphaned) continue;
+        if (page.title === "") continue;
+        out.push({
+          namespace: "concepts",
+          record: {
               slug: page.slug,
               title: page.title,
               summary: page.summary,
@@ -430,9 +426,8 @@ export function createEmbeddingPageSource(
               // it is the body text answer grounding renders: an untrimmed row would
               // show a page with leading blank lines the file path never had.
               body: (page.body ?? "").trim(),
-            },
-          });
-        }
+          },
+        });
       }
       return out;
     },
@@ -444,7 +439,7 @@ export function createEmbeddingPageSource(
       if (slash <= 0) return "unknown";
       const namespace = pageId.slice(0, slash);
       const slug = pageId.slice(slash + 1);
-      if (namespace !== "concepts" && namespace !== "queries") return "unknown";
+      if (namespace !== "concepts") return "unknown";
       const found = await getStoredPage(db as never, stackId, namespace, slug);
       return found === undefined ? "absent" : "present";
     },
@@ -454,9 +449,9 @@ export function createEmbeddingPageSource(
 /** Where embedding collection reads pages from. */
 export interface EmbeddingPageSource {
   /**
-   * Every embeddable page in the two reserved directories, orphaned ones excluded.
+   * Every embeddable page in the wiki's page directory, orphaned ones excluded.
    *
-   * @returns Namespaced records, concepts before queries.
+   * @returns Namespaced records.
    */
   collectNamespaced(): Promise<NamespacedPageRecord[]>;
 

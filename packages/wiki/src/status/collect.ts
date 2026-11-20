@@ -30,7 +30,7 @@ import { isPlainObject } from "../utils/state.js";
 import { readStateClassifiedFor } from "../dimensions/wiki/page-source-seam.js";
 import type { StateStatus } from "../utils/state.js";
 import { buildProjectFreshnessSnapshot, computeFreshness } from "../freshness/index.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import { journalHealthWarning } from "../trust/journal-health-warning.js";
 import type { ReadSurfaceWarning } from "../trust/journal-health-warning.js";
 import { pendingEmbeddingsWarning } from "../trust/pending-embeddings-warning.js";
@@ -47,7 +47,7 @@ export const MAX_STATUS_LIST = 100;
 
 /** Shape returned by `collectStatus` and surfaced by the `wiki_status` tool. */
 export interface WikiStatus {
-  pages: { concepts: number; queries: number; total: number };
+  pages: { concepts: number; total: number };
   /**
    * Sources this project has: always `listSources().sources.length`.
    *
@@ -264,15 +264,12 @@ export async function collectStatus(
   // they drifted when one side counted rows. A project without a Stack reuses it as
   // `filesFromDisk`, so `sources/` is still walked once.
   const selectedSourceListing = listSelectedSourceFiles(root);
-  const [conceptSummaries, queries, scannedConcepts, pendingCandidates, filesFromDisk] = await Promise.all([
+  const [conceptSummaries, scannedConcepts, pendingCandidates, filesFromDisk] = await Promise.all([
     // Summaries are DERIVED from the same scan the classification uses, so a row
     // listing cannot report a page count that disagrees with its own stale list.
     scan === undefined
       ? collectPageSummaries(path.join(root, CONCEPTS_DIR))
       : scan.scan("concepts").then(summarizeScanned),
-    scan === undefined
-      ? collectPageSummaries(path.join(root, QUERIES_DIR))
-      : scan.scan("queries").then(summarizeScanned),
     scan === undefined
       ? scanWikiPages(path.join(root, CONCEPTS_DIR))
       : scan.scan("concepts"),
@@ -315,7 +312,7 @@ export async function collectStatus(
   const usableSources = stateUnusable ? {} : classified.state.sources;
 
   return {
-    pages: { concepts: conceptSummaries.length, queries: queries.length, total: conceptSummaries.length + queries.length },
+    pages: { concepts: conceptSummaries.length, total: conceptSummaries.length },
     // The selected listing's length — never the compile state's keys, never the Stack's
     // rows. State keys only appear once a compile records them, so counting them reported
     // 0 beside a one-item `listSources()`; counting ROWS fixed that one case and broke the

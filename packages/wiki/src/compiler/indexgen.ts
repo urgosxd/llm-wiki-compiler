@@ -13,7 +13,7 @@ import { withDerivedSource } from "../dimensions/wiki/derived-artifact-source.js
 import { readWikiPageInDirOrWarn, readConfinedWikiPage } from "./confined-wiki-read.js";
 import { toPosixPath } from "../utils/path-confine.js";
 import { projectSummaries } from "../dimensions/wiki/page-scan-source.js";
-import { CONCEPTS_DIR, QUERIES_DIR, INDEX_FILE } from "../utils/constants.js";
+import { CONCEPTS_DIR, INDEX_FILE } from "../utils/constants.js";
 import {
   summarizeScanned,
   type PageScanSource,
@@ -46,23 +46,16 @@ export async function generateIndex(
 ): Promise<void> {
   output.status("*", output.info("Generating index..."));
 
-  const [concepts, queries] = scanSource === undefined
-    ? await Promise.all([
-      collectPageSummaries(path.join(root, CONCEPTS_DIR)),
-      collectPageSummaries(path.join(root, QUERIES_DIR)),
-    ])
+  const concepts = scanSource === undefined
+    ? await collectPageSummaries(path.join(root, CONCEPTS_DIR))
     // Rows when they are the corpus: the file path would summarize an empty
     // directory and write an index listing nothing.
-    : await Promise.all([
-      scanSource.scan("concepts").then(summarizeScanned),
-      scanSource.scan("queries").then(summarizeScanned),
-    ]);
+    : summarizeScanned(await scanSource.scan("concepts"));
 
   concepts.sort((a, b) => a.title.localeCompare(b.title));
-  queries.sort((a, b) => a.title.localeCompare(b.title));
 
   const entityPages = await collectTypedPages(root);
-  const indexContent = buildIndexContent(concepts, queries, entityPages);
+  const indexContent = buildIndexContent(concepts, entityPages);
   // A Stack stores the render; the file is what a project without one gets, byte for
   // byte as before. `index.md` is DERIVED -- nothing reads it back -- so there is no
   // reader to keep in sync, only the write to redirect.
@@ -80,9 +73,8 @@ export async function generateIndex(
     await atomicWrite(path.join(root, INDEX_FILE), indexContent, { confineRoot: root });
   }
 
-  // Typed pages are rendered in the index, so the count must include them too
-  // (empty for a DEFAULT project → unchanged "concepts + queries" total).
-  const total = concepts.length + queries.length + entityPages.length;
+  // Typed pages are rendered in the index, so the count must include them too.
+  const total = concepts.length + entityPages.length;
   output.status("+", output.success(`Index updated with ${total} pages.`));
 }
 
@@ -216,18 +208,16 @@ function stripWikilinks(text: string): string {
 /**
  * Build the index.md markdown content from page summaries.
  *
- * The concepts/queries/footer rendering is UNCHANGED — when `entityPages` is
+ * The concepts/footer rendering is UNCHANGED — when `entityPages` is
  * empty (every DEFAULT project) the output is byte-identical to before. Typed
  * entity sections are appended only when a non-default profile supplied pages.
  *
  * @param concepts - Sorted concept page summaries.
- * @param queries - Sorted saved-query page summaries.
  * @param entityPages - Non-default profile entity pages (empty for defaults).
  * @returns Full index.md content string.
  */
 function buildIndexContent(
   concepts: PageSummary[],
-  queries: PageSummary[],
   entityPages: EntityPage[] = [],
 ): string {
   const lines = ["# Knowledge Wiki", "", "## Concepts", ""];
@@ -236,18 +226,11 @@ function buildIndexContent(
     lines.push(`- **[[${page.slug}|${page.title}]]** — ${stripWikilinks(page.summary)}`);
   }
 
-  if (queries.length > 0) {
-    lines.push("", "## Saved Queries", "");
-    for (const page of queries) {
-      lines.push(`- **[[${page.slug}|${page.title}]]** — ${stripWikilinks(page.summary)}`);
-    }
-  }
-
   lines.push(...buildEntitySections(entityPages));
 
-  // Footer count mirrors what's rendered: concepts + queries + typed pages.
+  // Footer count mirrors what's rendered: concepts + typed pages.
   // entityPages is empty for DEFAULT projects, keeping that footer byte-identical.
-  const total = concepts.length + queries.length + entityPages.length;
+  const total = concepts.length + entityPages.length;
   lines.push("");
   lines.push(`_${total} pages | Generated ${new Date().toISOString()}_`);
   lines.push("");

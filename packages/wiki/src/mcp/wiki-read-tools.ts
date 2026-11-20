@@ -48,8 +48,8 @@ import { isRefusal, refusalResult, withRequestEnv } from "./tenant-db.js";
 import type { Refusal } from "./tenant-db.js";
 import { STACK_ARG_REQUIRED_NOTE, STACK_ID_SCHEMA } from "./stack-arg.js";
 
-/** The namespaces `read_page` searches, in the order it has always documented. */
-const READ_DIRECTORIES = ["concepts", "queries"] as const;
+/** The namespace `read_page` searches. */
+const READ_DIRECTORIES = ["concepts"] as const;
 
 /**
  * Register the read-only wiki tools.

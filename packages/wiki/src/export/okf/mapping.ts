@@ -79,8 +79,6 @@ const RECONSTRUCT_STRIP = ["type", "title", "description", "tags", "timestamp", 
 
 /** OKF `type` used when nothing better is known about a document. */
 const DEFAULT_OKF_TYPE = "concept";
-/** OKF `type` for a page living in `wiki/queries/` — a saved `query_wiki` answer. */
-const QUERY_OKF_TYPE = "query";
 
 /** Overlay the OKF standard fields from the CURRENT page so local edits are always reflected. */
 function applyStandardFields(fm: Record<string, unknown>, page: ExportPage): void {
@@ -111,24 +109,19 @@ function reconstructForeignFrontmatter(page: ExportPage, x: XLlmwiki): OkfFrontm
 }
 
 /**
- * OKF `type` for a NATIVE page: its declared `kind`, else its directory.
+ * OKF `type` for a NATIVE page: its declared `kind`, else the wiki's one directory.
  *
- * A saved query declares a top-level `type: "query"` and no `kind` (see
- * `src/commands/query-save.ts`), so reading `kind` alone published every saved
- * answer as a `concept` — an actively wrong document type, not a missing one.
- * The directory is the right substitute rather than the frontmatter `type`:
- * everything under `wiki/queries/` is a saved query, it is present on every
- * page, and it is already the signal import treats as authoritative
- * (`x-llmwiki.pageDirectory` decides the import target directory).
- *
- * OKF `type` is a free-form non-empty string — the profile export emits
- * arbitrary entity-type ids there — so `"query"` is a legal value, and the
- * importer preserves an unknown foreign `type` verbatim inside `x-okf`, so a
- * saved query re-exports as a query on every subsequent round trip.
+ * A page that declares no `kind` is a concept: the wiki holds one page category
+ * (`odd/tasks/wiki-concepts-only.md`, S2), so the directory a page came from no
+ * longer distinguishes one document type from another and there is nothing for it
+ * to substitute. OKF `type` is a free-form non-empty string, so `"concept"` is a
+ * legal value, and the importer preserves an unknown foreign `type` verbatim inside
+ * `x-okf`, so a foreign document re-exports with its own type on every subsequent
+ * round trip.
  */
 function nativeOkfType(page: ExportPage): string {
   if (page.kind) return page.kind;
-  return page.pageDirectory === "queries" ? QUERY_OKF_TYPE : DEFAULT_OKF_TYPE;
+  return DEFAULT_OKF_TYPE;
 }
 
 /** ExportPage -> OKF frontmatter. `type` is always non-empty (defaults to "concept"). */

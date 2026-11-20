@@ -22,7 +22,7 @@
 
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { CONCEPTS_DIR, QUERIES_DIR } from "./constants.js";
+import { CONCEPTS_DIR } from "./constants.js";
 import { collectNamespacedPageRecords, buildEmbeddingText } from "./embeddings-pages.js";
 import { hashChunkText, splitIntoChunks } from "./retrieval.js";
 import { parseQualifiedPageId, qualifiedPageId, type PageId } from "./page-id.js";
@@ -117,11 +117,10 @@ async function fileExistence(filePath: string): Promise<PageExistence> {
 /** The project-relative directory a namespace's pages live in, or null when nothing owns it. */
 function pageDirectoryFor(namespace: string, profile: LoadedProfile): string | null {
   if (namespace === path.basename(CONCEPTS_DIR)) return CONCEPTS_DIR;
-  if (namespace === path.basename(QUERIES_DIR)) return QUERIES_DIR;
   return profile.profile.entities[namespace]?.directory ?? null;
 }
 
-/** Collect concept + query pages (both surfaces eligible, legacy gate applies). */
+/** Collect concept pages (both surfaces eligible, legacy gate applies). */
 async function collectReservedPages(root: string): Promise<CollectedPage[]> {
   const tagged = await collectNamespacedPageRecords(root);
   return tagged.map(({ namespace, record }) =>

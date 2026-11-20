@@ -18,15 +18,15 @@
 import { readdir } from "fs/promises";
 import path from "path";
 import { safeReadFile, parseFrontmatter, slugify } from "../utils/markdown.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import { extractWikilinkTargets } from "../wiki/collect.js";
 import { parseQualifiedPageId } from "../utils/page-id.js";
 
 /** File extension a wiki page carries. */
 const MD_SUFFIX = ".md";
 
-/** Directories searched (in priority order) when resolving a page slug. */
-const PAGE_DIRS = [CONCEPTS_DIR, QUERIES_DIR];
+/** Directories searched when resolving a page slug. */
+const PAGE_DIRS = [CONCEPTS_DIR];
 
 /**
  * One OUTGOING wikilink from a page, in the form a caller can follow.

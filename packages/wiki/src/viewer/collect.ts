@@ -32,11 +32,21 @@ import type { PageFreshness } from "../freshness/types.js";
 /**
  * Minimal page shape `resolveBareSlug` needs to find a target. Accepts the
  * widened `ViewerPageId`/directory so the whole snapshot page list can be passed
- * without filtering; only `concepts`/`queries` entries are ever matched, and
+ * without filtering; only `concepts` entries are ever matched, and
  * {@link defaultPageId} re-narrows a match to its concrete `PageId`.
  */
 type PageIndexEntry = {
-  id: ViewerPageId;
+  /**
+   * The entry's own identity, carried for the caller and never read here: every
+   * match is re-identified by {@link defaultPageId} from the directory and slug.
+   *
+   * Typed `string` rather than {@link ViewerPageId} so a caller can pass the ANSWER
+   * CITATION index, whose retained ids may still name a published `queries/<slug>`
+   * while the saved-answer destination is an open decision
+   * (`odd/tasks/wiki-concepts-only.md`, S6). Widening the caller's id type instead
+   * would put the removed category back into `PageId`.
+   */
+  id: string;
   pageDirectory: ViewerPage["pageDirectory"];
   slug: string;
   /** Declared frontmatter aliases, used as a resolution fallback after exact slug. */
@@ -70,15 +80,14 @@ export async function collectViewerPages(
 
 
 /**
- * Resolve a wikilink target to a namespaced `PageId`. The precedence rule
- * (concepts before queries) matches the spec and is the same logic used for both
- * per-page outgoing links and `/api/index` link resolution; exporting it here
- * keeps callers from re-implementing the order and accidentally diverging.
+ * Resolve a wikilink target to a namespaced `PageId`. The same logic is used for
+ * both per-page outgoing links and `/api/index` link resolution; exporting it here
+ * keeps callers from re-implementing the rule and accidentally diverging.
  *
  * `target` is a tokenizer-normalized wikilink target: either a bare slug or a
  * qualified `<namespace>/<slug>` id. A qualified id resolves ONLY inside its own
- * namespace (an explicit namespace is never second-guessed), while a bare slug
- * keeps the original concepts-then-queries precedence.
+ * namespace (an explicit namespace is never second-guessed), and a bare slug is
+ * resolved in the wiki's one page directory.
  */
 export function resolveBareSlug(
   target: string,
@@ -96,14 +105,14 @@ function resolveQualifiedSlug(
   pages: ReadonlyArray<PageIndexEntry>,
 ): PageId | null {
   // Typed entity pages are never bare-slug resolution targets either, so only
-  // the two DEFAULT namespaces are addressable here.
-  if (namespace !== "concepts" && namespace !== "queries") return null;
+  // the DEFAULT namespace is addressable here.
+  if (namespace !== "concepts") return null;
   if (pagePartSlug.length === 0) return null;
   const page = findPageInDirectory(pages, namespace, pagePartSlug);
   return page ? defaultPageId(namespace, page) : null;
 }
 
-/** Resolve a bare slug using the concepts-then-queries, exact-then-alias order. */
+/** Resolve a bare slug using the exact-then-alias order. */
 function resolveUnqualifiedSlug(
   slug: string,
   pages: ReadonlyArray<PageIndexEntry>,
@@ -111,15 +120,11 @@ function resolveUnqualifiedSlug(
   if (slug.length === 0) return null;
   const concept = findPageInDirectory(pages, "concepts", slug);
   if (concept) return defaultPageId("concepts", concept);
-  const query = findPageInDirectory(pages, "queries", slug);
-  if (query) return defaultPageId("queries", query);
   // Alias fallback: a page whose declared aliases slugify to this target. An
   // exact slug match always wins (above) so a real page is never shadowed by
-  // another page's alias; concepts still take precedence over queries.
+  // another page's alias.
   const conceptAlias = pages.find((p) => p.pageDirectory === "concepts" && hasAliasSlug(p, slug));
   if (conceptAlias) return defaultPageId("concepts", conceptAlias);
-  const queryAlias = pages.find((p) => p.pageDirectory === "queries" && hasAliasSlug(p, slug));
-  if (queryAlias) return defaultPageId("queries", queryAlias);
   return null;
 }
 

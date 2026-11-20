@@ -8,7 +8,7 @@ import { readdir } from "fs/promises";
 import path from "path";
 import { getEmbeddingProvider } from "./embedding-provider.js";
 import { parseFrontmatter } from "./markdown.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "./constants.js";
+import { CONCEPTS_DIR } from "./constants.js";
 import { embedTextBatch, enrichEmbedError, makeCountingProvider } from "./embeddings-batch.js";
 import { safeRealpath, isInsideDir } from "./path-confine.js";
 import { readConfinedPage } from "./confined-read.js";
@@ -16,7 +16,7 @@ import type { PageRecord } from "../pages/read.js";
 
 /** A reserved-namespace page record tagged with the directory it came from. */
 export interface NamespacedPageRecord {
-  /** `concepts` or `queries` — the reserved namespace of the source directory. */
+  /** The reserved namespace of the source directory. */
   namespace: string;
   record: PageRecord;
 }
@@ -24,12 +24,11 @@ export interface NamespacedPageRecord {
 /** Reserved namespaces and their on-disk directories, in priority order. */
 const RESERVED_DIRS: ReadonlyArray<{ namespace: string; dir: string }> = [
   { namespace: path.basename(CONCEPTS_DIR), dir: CONCEPTS_DIR },
-  { namespace: path.basename(QUERIES_DIR), dir: QUERIES_DIR },
 ];
 
 /**
- * Scan concepts/ and queries/ directories, returning retrievable pages tagged
- * with the reserved namespace they came from.
+ * Scan the concept directory, returning retrievable pages tagged with the reserved
+ * namespace they came from.
  *
  * Each `.md` entry is realpath-confirmed to resolve INSIDE its canonical entity
  * directory and read through {@link readConfinedPage} (handle-bound), so a
@@ -58,7 +57,7 @@ export async function collectNamespacedPageRecords(root: string): Promise<Namesp
   return records;
 }
 
-/** Scan concepts/ and queries/ for retrievable pages (untagged). */
+/** Scan the concept directory for retrievable pages (untagged). */
 export async function collectPageRecords(root: string): Promise<PageRecord[]> {
   return (await collectNamespacedPageRecords(root)).map((r) => r.record);
 }

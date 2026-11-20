@@ -98,7 +98,6 @@ import { verbose } from "../utils/output.js";
 import type { PageContentSource } from "../dimensions/wiki/page-scan-source.js";
 import {
   CONCEPTS_DIR,
-  QUERIES_DIR,
   SOURCES_DIR,
 } from "../utils/constants.js";
 import { resolveCompileConcurrency } from "./concurrency.js";
@@ -784,20 +783,18 @@ function sourceIdentityOf(content: string): { source?: string } {
 
 /**
  * Snapshot page IDs already on disk before a compile run, namespaced by
- * directory (e.g. `wiki/concepts/foo`, `wiki/queries/foo`). Namespacing keeps
- * the created/updated split correct when a concept and a query share a slug.
+ * directory (e.g. `wiki/concepts/foo`). Namespacing keeps the created/updated
+ * split correct now that a page's directory alone identifies it.
  */
 async function listExistingPageIds(root: string): Promise<Set<string>> {
   const ids = new Set<string>();
-  for (const dir of [CONCEPTS_DIR, QUERIES_DIR]) {
-    try {
-      const files = await readdir(path.join(root, dir));
-      for (const file of files) {
-        if (file.endsWith(".md")) ids.add(`${dir}/${file.slice(0, -3)}`);
-      }
-    } catch {
-      // Directory may not exist yet on a first compile — nothing to snapshot.
+  try {
+    const files = await readdir(path.join(root, CONCEPTS_DIR));
+    for (const file of files) {
+      if (file.endsWith(".md")) ids.add(`${CONCEPTS_DIR}/${file.slice(0, -3)}`);
     }
+  } catch {
+    // Directory may not exist yet on a first compile — nothing to snapshot.
   }
   return ids;
 }

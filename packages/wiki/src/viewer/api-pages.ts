@@ -56,11 +56,11 @@ import type { StackResolution } from "../services/stacks/stack-store.js";
 const DEFAULT_PROFILE_ID = "default";
 
 /**
- * The two directories every project can address, whatever profile it runs.
+ * The one directory every project can address, whatever profile it runs.
  * Typed as `PageDirectory` so widening that shared union without revisiting this
  * allowlist is a compile error rather than a silently unreachable directory.
  */
-const DEFAULT_DIRECTORIES: readonly PageDirectory[] = ["concepts", "queries"];
+const DEFAULT_DIRECTORIES: readonly PageDirectory[] = ["concepts"];
 
 /**
  * `/api/pages` — the full bootstrap envelope, for the Stack THIS request names.
@@ -95,7 +95,6 @@ function writePagesEnvelope(res: ServerResponse, snapshot: ViewerSnapshot): void
     profileId: DEFAULT_PROFILE_ID,
     counts: {
       concepts: snapshot.counts.concepts,
-      queries: snapshot.counts.queries,
       sourceFiles: snapshot.counts.sourceFiles,
       pendingReviews: snapshot.counts.pendingReviews,
       compiledSources: snapshot.counts.compiledSources,

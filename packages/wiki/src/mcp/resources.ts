@@ -10,7 +10,7 @@
  * A resource URI has nowhere to put a Stack: there is no `stackId` argument on this
  * surface, and this build no longer invents one from the process environment. So on a
  * run WITH a database configured, every resource that reads a Stack REFUSES BY NAME —
- * `llmwiki://state`, `llmwiki://concept/{slug}` and `llmwiki://query/{slug}` are
+ * `llmwiki://state` and `llmwiki://concept/{slug}` are
  * unusable there until the URI itself can carry a Stack.
  *
  * Making them usable again means changing the URI contract: `llmwiki://pages/foo`
@@ -39,7 +39,7 @@ import { loadPreviousReport, loadHistory } from "../eval/stats.js";
 import type { PageDirectory } from "../export/types.js";
 import { missingStackRefusal } from "../services/stacks/resolve-stack.js";
 import { listSelectedSourceFiles } from "../sources/scan.js";
-import { CONCEPTS_DIR, INDEX_FILE, QUERIES_DIR, SOURCES_DIR, STATE_FILE } from "../utils/constants.js";
+import { CONCEPTS_DIR, INDEX_FILE, SOURCES_DIR, STATE_FILE } from "../utils/constants.js";
 import { safeReadFile, parseFrontmatter } from "../utils/markdown.js";
 
 /** Standard JSON content block for an MCP resource read result. */
@@ -99,7 +99,7 @@ function markdownContent(uri: URL, text: string): {
   };
 }
 
-/** Register all 7 read-only wiki resources on the given MCP server. */
+/** Register the read-only wiki resources on the given MCP server. */
 export function registerWikiResources(server: McpServer, root: string): void {
   registerIndexResource(server, root);
   registerSourcesResource(server, root);
@@ -109,7 +109,6 @@ export function registerWikiResources(server: McpServer, root: string): void {
   // invocations -- and opening a pool at registration would hold one for the life of
   // the server even when no page is ever read.
   registerConceptResource(server, root);
-  registerQueryResource(server, root);
   registerEvalReportResource(server, root);
   registerEvalHistoryResource(server, root);
 }
@@ -191,26 +190,6 @@ function registerConceptResource(server: McpServer, root: string): void {
       refuseStackScopedResource(uri.href);
       return {
         contents: [jsonContent(uri, await loadPageWithMeta(root, CONCEPTS_DIR, String(slug), "concepts"))],
-      };
-    },
-  );
-}
-
-function registerQueryResource(server: McpServer, root: string): void {
-  server.registerResource(
-    "wiki-query",
-    new ResourceTemplate("llmwiki://query/{slug}", {
-      list: async () => listPagesUnder(root, QUERIES_DIR, "query", "queries"),
-    }),
-    {
-      title: "Wiki Query",
-      description: "A single saved query page from wiki/queries/ — frontmatter plus body.",
-      mimeType: "application/json",
-    },
-    async (uri, { slug }) => {
-      refuseStackScopedResource(uri.href);
-      return {
-        contents: [jsonContent(uri, await loadPageWithMeta(root, QUERIES_DIR, String(slug), "queries"))],
       };
     },
   );

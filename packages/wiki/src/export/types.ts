@@ -41,12 +41,17 @@ export interface XOkfSnapshot {
 /**
  * Which wiki/ subdirectory a page lives in.
  *
+ * ONE category. This was a two-member union (`"concepts" | "queries"`) while the
+ * wiki held saved answers beside its concepts; the wiki holds concepts only
+ * (`odd/tasks/wiki-concepts-only.md`, S2), so naming the second value here would let
+ * code name a page directory the store and the collectors can no longer produce.
+ *
  * Intentionally distinct from the schema layer's `PageKind`
  * (concept/entity/comparison/overview) — this is a filesystem location, not
  * a semantic typology. Renaming avoids field collision when JSON export and
  * schema metadata are consumed by the same downstream tooling.
  */
-export type PageDirectory = "concepts" | "queries";
+export type PageDirectory = "concepts";
 
 /** A fully-resolved wiki page ready for export serialisation. */
 export interface ExportPage {
@@ -54,7 +59,7 @@ export interface ExportPage {
   title: string;
   /** Filesystem slug (filename without .md). */
   slug: string;
-  /** Whether this page came from wiki/concepts or wiki/queries. */
+  /** The wiki directory this page came from — always `wiki/concepts`. */
   pageDirectory: PageDirectory;
   /**
    * Project-relative path to the source markdown file, e.g.
@@ -181,12 +186,12 @@ export interface ExportPage {
 
 /**
  * Source filter for marp export: which page kinds to include.
- * "all" includes both concepts and queries (the default).
+ * "all" is the default and, with one page category, is the whole set.
  */
-export type MarpSource = "concepts" | "queries" | "all";
+export type MarpSource = "concepts" | "all";
 
 /** All recognised marp source values — used for validation. */
-export const MARP_SOURCES: readonly MarpSource[] = ["concepts", "queries", "all"];
+export const MARP_SOURCES: readonly MarpSource[] = ["concepts", "all"];
 
 /** Supported export target identifiers. */
 export type ExportTarget =

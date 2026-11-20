@@ -23,7 +23,7 @@ import { safeReadFile, parseFrontmatter } from "../utils/markdown.js";
 import { languageDirective } from "../utils/output-language.js";
 import * as output from "../utils/output.js";
 import { verbose } from "../utils/output.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import { hasCompiledPages, withEmbeddingStoreSource, withRegistrySource } from "../dimensions/wiki/page-source-seam.js";
 import { withPageContentSeam } from "../dimensions/wiki/page-content-seam.js";
 import { loadSelectedRefRecords } from "../search/retrieval.js";
@@ -41,8 +41,8 @@ export { summarizeAnswer } from "./query-save.js";
 import { appendLog, formatWikilinkList } from "../utils/activity-log.js";
 import type { ChunkCitation, QueryResult, QueryWarning, RetrievalDebug } from "../utils/types.js";
 
-/** Directories to search when loading selected pages, in priority order. */
-const PAGE_DIRS = [CONCEPTS_DIR, QUERIES_DIR];
+/** Directories to search when loading selected pages. */
+const PAGE_DIRS = [CONCEPTS_DIR];
 
 /**
  * Load the full content of each selected wiki page.

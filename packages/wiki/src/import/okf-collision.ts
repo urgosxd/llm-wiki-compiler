@@ -10,7 +10,7 @@
  */
 import { access } from "fs/promises";
 import path from "path";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import { listCandidates } from "../compiler/candidates.js";
 import type { MappedOkfPage } from "./types.js";
 
@@ -34,8 +34,7 @@ export async function filterCollisions(
     let reason: SkippedOkfPage["reason"] | null = null;
     if (claimed.has(page.slug)) reason = "duplicate-in-bundle";
     else if (pendingSlugs.has(page.slug)) reason = "pending-candidate";
-    else if (await fileExists(path.join(root, CONCEPTS_DIR, `${page.slug}.md`)) ||
-             await fileExists(path.join(root, QUERIES_DIR, `${page.slug}.md`))) reason = "live-page";
+    else if (await fileExists(path.join(root, CONCEPTS_DIR, `${page.slug}.md`))) reason = "live-page";
     if (reason) {
       skipped.push({ slug: page.slug, okfPath: page.okfPath, reason });
     } else { claimed.add(page.slug); kept.push(page); }

@@ -7,7 +7,18 @@ import type { PageId } from "../viewer/types.js";
 
 /** Retained default page metadata in production collector order. */
 export interface RetainedCitationTarget {
-  id: PageId;
+  /**
+   * The target's identity.
+   *
+   * WIDER THAN {@link PageId} ON PURPOSE, and it must stay that way: the wiki declares
+   * one page category, but a validated answer is still published to `queries/<slug>`
+   * (`answer-publication.ts`), because where saved answers belong is an OPEN product
+   * decision (`odd/tasks/wiki-concepts-only.md`, S6). So the citation index has to be
+   * able to name that target. This is the persisted answer-publication identity, not a
+   * page category, and the literal lives HERE rather than widening the shared type
+   * back to a value the collectors can no longer produce.
+   */
+  id: PageId | `queries/${string}`;
   pageDirectory: "concepts" | "queries";
   slug: string;
   aliases?: readonly string[];

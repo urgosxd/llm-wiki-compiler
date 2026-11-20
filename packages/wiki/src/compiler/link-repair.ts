@@ -34,7 +34,7 @@ import {
   type PageRemover,
   type PageSink,
 } from "../trust/page-apply.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import * as output from "../utils/output.js";
 
 /** `[[target]]` and `[[target|alias]]`, capturing everything between brackets. */
@@ -287,8 +287,7 @@ async function collectRepairPages(
  *
  * The scan supplies the identities and the content source supplies each body, which
  * is the same split the disk branch performs by listing a directory and reading each
- * entry. Both directories are read because a `concepts` page may link to a `queries`
- * page.
+ * entry.
  *
  * @param source - Per-page reader for the Stack.
  * @param scan - Listing source for the Stack.
@@ -299,14 +298,12 @@ async function collectRepairPagesFromRows(
   scan: PageScanSource,
 ): Promise<RepairPage[]> {
   const pages: RepairPage[] = [];
-  for (const namespace of ["concepts", "queries"] as const) {
-    for (const scanned of await scan.scan(namespace)) {
-      const content = await source.read(namespace, scanned.slug);
-      // A listing entry whose body cannot be read is skipped rather than repaired
-      // against empty text, which would rewrite a page into nothing.
-      if (content === undefined) continue;
-      pages.push({ namespace, slug: scanned.slug, content });
-    }
+  for (const scanned of await scan.scan("concepts")) {
+    const content = await source.read("concepts", scanned.slug);
+    // A listing entry whose body cannot be read is skipped rather than repaired
+    // against empty text, which would rewrite a page into nothing.
+    if (content === undefined) continue;
+    pages.push({ namespace: "concepts", slug: scanned.slug, content });
   }
   return pages;
 }
@@ -319,27 +316,20 @@ async function collectRepairPagesFromRows(
  */
 async function collectRepairPagesFromDisk(root: string): Promise<RepairPage[]> {
   const pages: RepairPage[] = [];
-  for (const dir of [CONCEPTS_DIR, QUERIES_DIR]) {
-    const files = await readdir(path.join(root, dir)).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    });
-    for (const file of files.filter(file => file.endsWith(".md"))) {
-      const filePath = path.join(root, dir, file);
-      const result = await readConfinedWikiPage(root, dir, file.slice(0, -3));
-      if ("dropped" in result) {
-        await warnDroppedWikiReadIfPresent(filePath, path.join(dir, file), result.dropped);
-        continue;
-      }
-      pages.push({ namespace: namespaceForPage(filePath), slug: file.slice(0, -3), content: result.content });
+  const files = await readdir(path.join(root, CONCEPTS_DIR)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
+  for (const file of files.filter(file => file.endsWith(".md"))) {
+    const filePath = path.join(root, CONCEPTS_DIR, file);
+    const result = await readConfinedWikiPage(root, CONCEPTS_DIR, file.slice(0, -3));
+    if ("dropped" in result) {
+      await warnDroppedWikiReadIfPresent(filePath, path.join(CONCEPTS_DIR, file), result.dropped);
+      continue;
     }
+    pages.push({ namespace: "concepts", slug: file.slice(0, -3), content: result.content });
   }
   return pages;
-}
-
-/** Derive the compile namespace from a page's absolute file path. */
-function namespaceForPage(filePath: string): CompilePageNamespace {
-  return path.dirname(filePath).endsWith(path.basename(QUERIES_DIR)) ? "queries" : "concepts";
 }
 
 /**

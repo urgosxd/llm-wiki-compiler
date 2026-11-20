@@ -24,7 +24,6 @@ interface ViewerHealthResponse {
   sources: number;
   sourceFiles: number;
   concepts: number;
-  queries: number;
   stale: number;
   orphaned: number;
   /** Classification of state.json at snapshot build time. "corrupt"/"too-new" trigger the client-side banner. */
@@ -46,7 +45,6 @@ export async function buildHealthResponse(
     sources: snapshot.counts.compiledSources,
     sourceFiles: snapshot.counts.sourceFiles,
     concepts: snapshot.counts.concepts,
-    queries: snapshot.counts.queries,
     stale: snapshot.counts.stale,
     orphaned: snapshot.counts.orphaned,
     stateStatus: snapshot.stateStatus,

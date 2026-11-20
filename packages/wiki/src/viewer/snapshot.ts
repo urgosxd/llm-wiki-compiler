@@ -111,7 +111,6 @@ function unresolvedStackSnapshot(root: string): ViewerSnapshot {
     project: buildProject(root),
     counts: {
       concepts: 0,
-      queries: 0,
       sourceFiles: 0,
       pendingReviews: 0,
       compiledSources: 0,
@@ -175,7 +174,7 @@ export async function buildViewerSnapshot(
   const decorate = buildPageDecorator(sourceFilenames, freshnessSnapshot);
   const annotatedDefault = defaultPages.map(decorate);
   // Typed entity pages came from a non-default profile, which no longer exists:
-  // `concepts` and `queries` are fixed and declare no fields. The page list is
+  // `concepts` is fixed and declares no fields. The page list is
   // therefore the default one, and no relation edges exist to annotate with.
   const pages = attachEntityContexts(annotatedDefault, [], sourceFilenames);
   // Surface a pending/unavailable compile journal so the viewer never renders
@@ -268,12 +267,12 @@ function annotateCitationWarnings<T extends ViewerPage>(
 
 /**
  * Derive the frozen counts from the annotated DEFAULT page list, source
- * filenames, candidates count, and state. Concept/query counts are derived from
+ * filenames, candidates count, and state. The concept count is derived from
  * pages (the already-confined collector list) so symlinked drops don't inflate
- * them.
+ * it.
  *
- * Typed entity pages are deliberately not counted here. `concepts`/`queries`
- * are documented as scoped to the literal `wiki/concepts` + `wiki/queries` dirs
+ * Typed entity pages are deliberately not counted here. `concepts`
+ * is documented as scoped to the literal `wiki/concepts` directory
  * and would exclude a typed page anyway; `stale`/`orphaned` are the freshness
  * tally OVER those same pages, and mixing in a corpus that has no source
  * ownership at all (see `classify` in src/freshness/index.ts) would put two
@@ -291,7 +290,6 @@ function buildCounts(
   const sources = isPlainObject(state.sources) ? state.sources : {};
   return {
     concepts: pages.filter((p) => p.pageDirectory === "concepts").length,
-    queries: pages.filter((p) => p.pageDirectory === "queries").length,
     sourceFiles: sourceFilenames.length,
     pendingReviews,
     compiledSources: Object.keys(sources).length,

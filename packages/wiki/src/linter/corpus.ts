@@ -131,7 +131,7 @@ function lintPageFromRaw(page: RawWikiPage): LintPage {
 /**
  * Narrow raw pages to the directories a scope covers.
  *
- * `"generic"` is the quality family's jurisdiction: `concepts/` and `queries/`
+ * `"generic"` is the quality family's jurisdiction: the concept directory
  * only, because on a profile project those judgements belong to the profile lint
  * family. `"wiki-wide"` takes every page the corpus holds.
  *
@@ -141,9 +141,7 @@ function lintPageFromRaw(page: RawWikiPage): LintPage {
  */
 function pagesInScope(pages: readonly RawWikiPage[], scope: PageScope): RawWikiPage[] {
   if (scope === "wiki-wide") return [...pages];
-  return pages.filter(
-    (page) => page.pageDirectory === "concepts" || page.pageDirectory === "queries",
-  );
+  return pages.filter((page) => page.pageDirectory === "concepts");
 }
 
 /**

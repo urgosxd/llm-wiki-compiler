@@ -26,7 +26,7 @@ import path from "path";
 import { existsSync } from "fs";
 import { parseFrontmatter } from "../utils/markdown.js";
 import { readWikiPageContentOrWarn } from "./confined-wiki-read.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../utils/constants.js";
+import { CONCEPTS_DIR } from "../utils/constants.js";
 import {
   knownLinkPageSet,
   linkIndexFor,
@@ -98,9 +98,8 @@ export interface LinkGateOptions {
   /**
    * Row-backed page reader, when this run's corpus lives in rows.
    *
-   * Supplied by the compile path so the gate sees every page of every namespace —
-   * including a `queries` target, which the title index (concepts only) does not
-   * list. When it is absent the gate lists whatever backend the run itself reads:
+   * Supplied by the compile path so the gate sees every page of every namespace.
+   * When it is absent the gate lists whatever backend the run itself reads:
    * `wiki/` for a file-backed run, and the pages this phase already enumerated for a
    * row-backed one. See {@link linkPageSetFor}.
    */
@@ -126,8 +125,7 @@ export interface LinkGateSink {
  * answers for the same link: `review approve` used to pass NO options, so its links
  * were judged against the pages the resolver had already enumerated -- the CONCEPT
  * namespace -- while a compile judged the same link against the run's whole corpus.
- * A page in `queries` was therefore a real target when a compile wrote the body and a
- * missing one when the approve verb wrote it. The wider page set is not a preference;
+ * The wider page set is not a preference;
  * it is what "the target exists" means for this wiki, so every caller asks for it the
  * same way.
  *
@@ -579,8 +577,8 @@ async function gateFinalBodies(
  * getting that wrong is silent in one direction only: a corpus judged against the
  * wrong backend reports EVERY link as a missing target.
  *   - A file-backed run (no resolver source) has `wiki/` as its corpus, so `wiki/`
- *     is what the gate lists -- both namespaces, which is what generation used to
- *     resolve a `queries` target against and the only way such a link survives.
+ *     is what the gate lists -- the wiki's one page directory and any typed
+ *     namespace the profile declares.
  *   - A row-backed run that named no seam can only be judged against the pages this
  *     phase already read, because the filesystem holds none of its corpus.
  * The resolver's own index supplies the unambiguous title lookups in every case, so
@@ -666,7 +664,7 @@ function anchorFor(page: PageInfo) {
 
 /** Namespaced page id of an index entry, e.g. `concepts/networks`. */
 function pageIdOf(page: PageInfo): string {
-  return `${namespaceForPath(page.filePath)}/${page.slug}`;
+  return `concepts/${page.slug}`;
 }
 
 /**
@@ -710,15 +708,6 @@ export async function resolveAndApplyLinks(
   );
 }
 
-/** Derive the compile namespace from a page's absolute file path. */
-function namespaceForPath(filePath: string): CompilePageNamespace {
-  const dir = path.dirname(filePath);
-  if (dir.endsWith(QUERIES_DIR) || path.basename(dir) === path.basename(QUERIES_DIR)) {
-    return "queries";
-  }
-  return "concepts";
-}
-
 /**
  * Build the rewritten-page write for a PageInfo, or null when its body is unchanged.
  *
@@ -738,7 +727,7 @@ function rewritePage(page: PageInfo, linked: string): CompilePageWrite | null {
   const baseline = page.originalBody ?? page.body;
   if (linked === baseline) return null;
   return {
-    namespace: namespaceForPath(page.filePath),
+    namespace: "concepts",
     slug: page.slug,
     body: page.content.replace(baseline, () => linked),
   };

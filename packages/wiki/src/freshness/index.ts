@@ -41,9 +41,6 @@ export function computeFreshness(page: PageFreshnessInput, snapshot: FreshnessSn
  */
 function classify(page: PageFreshnessInput, snapshot: FreshnessSnapshot): FreshnessStatus {
   if (snapshot.stateStatus !== "ok") return "unverified";
-  // Query pages are generated answers, not source projections — always unverified,
-  // never orphaned/fresh (they also never receive `orphaned` frontmatter).
-  if (page.pageDirectory === "queries") return "unverified";
   if (page.frontmatter.orphaned === true) return "orphaned";
 
   const owners = ownersOf(page.slug, snapshot);

@@ -4,7 +4,7 @@
  * Produces a machine-readable index per the llmstxt.org spec:
  *   - H1 project title
  *   - Optional blockquote description
- *   - H2-delimited sections per page directory (## Concepts, ## Saved Queries)
+ *   - H2-delimited sections per page directory (## Concepts)
  *   - Bullet entries: [Title](path): summary | tags | sources | timestamps
  *
  * The companion llms-full.txt format appends the full body of every page
@@ -19,7 +19,7 @@ import { timestampClauses } from "./timestamps.js";
 
 /**
  * Build the wiki-relative path for a page based on its source directory.
- * Concepts live in wiki/concepts/, queries in wiki/queries/.
+ * Concepts live in wiki/concepts/.
  */
 function pageRelativePath(page: ExportPage): string {
   return `wiki/${page.pageDirectory}/${page.slug}.md`;
@@ -54,22 +54,18 @@ function buildSection(heading: string, pages: ExportPage[]): string[] {
 
 /**
  * Build the concise llms.txt index content per the llmstxt.org spec.
- * Pages are split into Concepts and Saved Queries sections (H2 delimited).
+ * Pages are rendered under one Concepts section (H2 delimited).
  * @param pages - Sorted array of export pages.
  * @param projectTitle - Human-readable wiki title shown as the H1.
  * @returns Full llms.txt string.
  */
 export function buildLlmsTxt(pages: ExportPage[], projectTitle: string): string {
-  const concepts = pages.filter((p) => p.pageDirectory === "concepts");
-  const queries = pages.filter((p) => p.pageDirectory === "queries");
-
   const lines: string[] = [
     `# ${projectTitle}`,
     "",
     `> ${pages.length} pages — exported ${new Date().toISOString()}`,
     "",
-    ...buildSection("Concepts", concepts),
-    ...buildSection("Saved Queries", queries),
+    ...buildSection("Concepts", pages),
   ];
 
   return lines.join("\n");
