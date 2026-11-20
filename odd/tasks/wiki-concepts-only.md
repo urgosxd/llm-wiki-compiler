@@ -47,8 +47,8 @@ embedding refresh, no row — which is what S6's proof asserts case by case.
 | T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | 6c04ef9d |
 | T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | 0b1e6e19 + 6c04ef9d |
 | T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | 120a2e56 |
-| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static FAIL (4/6 ok; typecheck:tests, lint fail); build PASS; test:affected exit 78 (full unit tier) |
-| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | 45b9cfba (pre-amend sha: a commit cannot contain its own sha) |
+| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS (27.6 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at 920389c5: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
+| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | f233ca03 + 920389c5 (S6 refusal: message, code answers-not-persisted, no page, no row); 45b9cfba holds the refusal itself |
 
 ## Log
 

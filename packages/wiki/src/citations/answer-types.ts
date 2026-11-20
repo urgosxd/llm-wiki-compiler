@@ -10,13 +10,15 @@ export interface RetainedCitationTarget {
   /**
    * The target's identity.
    *
-   * WIDER THAN {@link PageId} ON PURPOSE, and it must stay that way: the wiki declares
-   * one page category, but a validated answer is still published to `queries/<slug>`
-   * (`answer-publication.ts`), because where saved answers belong is an OPEN product
-   * decision (`odd/tasks/wiki-concepts-only.md`, S6). So the citation index has to be
-   * able to name that target. This is the persisted answer-publication identity, not a
-   * page category, and the literal lives HERE rather than widening the shared type
-   * back to a value the collectors can no longer produce.
+   * WIDER THAN {@link PageId} ON PURPOSE, and it must stay that way — but for a narrower
+   * reason than "we publish there", because NOTHING PUBLISHES TO `queries/` ANY MORE. S6 is
+   * settled rather than OPEN: `query --save` is refused (`SAVED_ANSWER_REFUSAL`,
+   * `commands/query-save.ts`) and the `queries/<slug>` identity minting was deleted from
+   * `answer-publication.ts`. The literal survives HERE purely as a TOLERANT READER: a
+   * manifest or review candidate persisted before the removal must still parse and still
+   * name its own target. It is a stored identity, not a page category, so it lives in this
+   * type rather than widening the shared {@link PageId} back to a value the collectors can
+   * no longer produce.
    */
   id: PageId | `queries/${string}`;
   pageDirectory: "concepts" | "queries";
