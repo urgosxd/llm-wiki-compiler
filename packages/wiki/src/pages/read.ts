@@ -1,15 +1,16 @@
 /**
  * Page-reading utilities for llmwiki.
  *
- * Exposes `readPageRecord`, which locates a wiki page by slug across the
- * priority-ordered page directories (concepts first, then queries), parses
- * its frontmatter, and returns a structured `PageRecord`. Orphaned pages are
- * silently skipped to match the query pipeline's behaviour.
+ * Exposes `readPageRecord`, which locates a wiki page by slug in the one page
+ * category the wiki holds (`concepts`), parses its frontmatter, and returns a
+ * structured `PageRecord`. Orphaned pages are silently skipped to match the
+ * query pipeline's behaviour.
  *
- * The lookup argument is either a bare slug (searched concepts-then-queries) or a
+ * The lookup argument is either a bare slug (searched in `concepts`) or a
  * qualified page id `<namespace>/<page-part>` (searched inside that namespace only).
- * A page is `(page_directory, slug)`, so the qualified form is the only one that can
- * name a page unambiguously when both directories hold the same stem.
+ * A page is `(page_directory, slug)`, so the qualified form carries the identity the
+ * body wrote: `concepts` is the only namespace that resolves, and a qualified id
+ * naming any other namespace — `queries` included — is not found.
  *
  * This module is shared between the MCP tool layer and the in-process SDK so
  * both consumers work from identical read semantics.
@@ -25,7 +26,7 @@ import { parseQualifiedPageId } from "../utils/page-id.js";
 /** File extension a wiki page carries. */
 const MD_SUFFIX = ".md";
 
-/** Directories searched when resolving a page slug. */
+/** The one page category searched when resolving a page slug. */
 const PAGE_DIRS = [CONCEPTS_DIR];
 
 /**
@@ -48,9 +49,10 @@ export interface PageLinkRef {
    * than the human-typed link text, and QUALIFIED (`concepts/beta`) when the body
    * named the namespace. The namespace is carried rather than projected away because
    * a page is `(page_directory, slug)` — `primary key (stack_id, page_directory, slug)`
-   * in `packages/wiki/src/dimensions/wiki/schema.sql:106` — so `beta` and
-   * `concepts/beta` name different sets of pages as soon as both directories hold the
-   * stem, and a projected value would silently follow the link to the wrong one.
+   * in `packages/wiki/src/dimensions/wiki/schema.sql:106` — so the id keeps every part
+   * of the identity the body wrote: `beta` and `concepts/beta` reach the same page
+   * while `concepts` is the only category, and a body naming another namespace keeps
+   * that name rather than being reinterpreted as `concepts`.
    *
    * It is not validated against the corpus: a wikilink to a page that was never
    * written yields an id that `read_page` reports as not found, which is the same
@@ -141,7 +143,7 @@ async function readPageAt(
  *
  * Sorted because `readdir` order is not promised, and the two-pass match below must
  * not depend on it when two stems slugify to the same target. An absent or unreadable
- * directory holds no pages — a project without `wiki/queries/` is supported, and
+ * directory holds no pages — a project without `wiki/concepts/` is supported, and
  * throwing there would turn "no page here" into a failure.
  *
  * @param directoryPath - Absolute path to the directory.
@@ -171,10 +173,10 @@ async function pageStemsIn(directoryPath: string): Promise<string[]> {
  *
  * This MIRRORS `findPageInDirectory` in `packages/wiki/src/viewer/collect.ts:129`
  * deliberately rather than calling it: that helper matches against an in-memory page
- * list and is not exported, so reusing it would mean scanning BOTH directories and
- * building the whole viewer index to answer one `read_page` call, and importing the
- * viewer into the shared read layer would invert a dependency the export path already
- * keeps out. The two copies are three lines each and the shared rule is named in both.
+ * list and is not exported, so reusing it would mean building the whole viewer index
+ * to answer one `read_page` call, and importing the viewer into the shared read layer
+ * would invert a dependency the export path already keeps out. The two copies are
+ * three lines each and the shared rule is named in both.
  *
  * @param directoryPath - Absolute path to the ONE directory to search.
  * @param target - Normalized page part, e.g. `7-subdominios-ddd`.
@@ -191,16 +193,17 @@ async function findStemInDirectory(
 }
 
 /**
- * Locate a page by slug across the priority-ordered page directories,
- * skipping orphaned entries to match the query pipeline's behaviour.
+ * Locate a page by slug in the one page category (`concepts`), skipping orphaned
+ * entries to match the query pipeline's behaviour.
  *
- * A BARE slug keeps the direct filename lookup it has always done: concepts, then
- * queries, exact stem, no scan — its cost and its answers are unchanged.
+ * A BARE slug keeps the direct filename lookup it has always done: `concepts`,
+ * exact stem, no scan — its cost and its answers are unchanged.
  *
  * A QUALIFIED id searches ONLY the namespace it names (an explicit namespace is never
- * second-guessed, and a namespace that is not a wiki directory names nothing), and
- * inside it applies the shared two-pass rule through {@link findStemInDirectory}: an
- * id the extractor produced resolves even when the page's stem is title-shaped.
+ * second-guessed, and a namespace that is not a wiki directory names nothing — with
+ * `concepts` the only category, a `queries/...` id resolves to no page), and inside it
+ * applies the shared two-pass rule through {@link findStemInDirectory}: an id the
+ * extractor produced resolves even when the page's stem is title-shaped.
  *
  * @param root - Absolute path to the wiki workspace root.
  * @param slug - Page slug without the `.md` extension, or a qualified page id

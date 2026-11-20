@@ -6,8 +6,8 @@
  * becomes one slide showing the title, summary, tags, sources, timestamps,
  * and an excerpt of the body (first paragraph, up to a readable limit).
  *
- * The caller may pre-filter pages by source directory ("concepts" |
- * "queries" | "all") using the --source option on the CLI.
+ * The caller may pre-filter pages by source directory ("concepts" | "all")
+ * using the --source option on the CLI.
  *
  * Reference: https://marp.app/
  */
