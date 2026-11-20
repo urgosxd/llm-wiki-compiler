@@ -79,6 +79,21 @@
  * producing a new hash on every run. {@link DURABILITY_COMMAND} is part of that hash, so changing a
  * flag replaces the adopted container rather than reusing one started with other settings.
  *
+ * ## The run's `env` can VETO reuse, and it cannot GRANT it
+ *
+ * `containerBuilder` arms `.withReuse()` only when the `env` this run handed the harness enables
+ * it, so with that switch off the library never looks for a candidate to hand back, whatever
+ * `process.env` says in the process the harness happens to run in. The other direction is NOT
+ * claimed and must not be: arming `.withReuse()` cannot make the library reuse while
+ * `process.env.TESTCONTAINERS_REUSE_ENABLE` is `"false"`, because the library consults its own
+ * `process.env` before it reuses anything. So this `env` is authoritative in the veto direction
+ * only — which is what the defect needed, since before this rule `.withReuse()` was armed
+ * unconditionally and a process with the switch set to `false` still adopted the container whose
+ * creation-options hash matched, and teardown then stopped — that is, removed — a server this run
+ * never created. One `"false"` in either channel now means a container this run did not create is
+ * NEVER published, and a candidate that appears anyway is refused by name
+ * ({@link reuseOptOutRefusal}) and left running.
+ *
  * ## Adoption is GATED ON SCHEMA PARITY, measured and not assumed
  *
  * The hash says the container was created by THIS repository's options; it says nothing about which
@@ -177,6 +192,26 @@ function reuseEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[REUSE_DISABLED_ENV_VAR] !== "false";
 }
 
+/**
+ * What this run does with the container the library handed back.
+ *
+ * - `adopted` — reuse was on and the container already existed: published, the ~120 ms path.
+ * - `started` — the library created it: published.
+ * - `refused` — reuse was OFF and a container existed anyway: NOT published, never prepared, never
+ *   stopped. Belt and braces for a library that decides adoption from `process.env`.
+ *
+ * Kept pure and exported so all four combinations are pinnable without a Docker daemon.
+ *
+ * @param reuseIsEnabled - This run's answer, from its own `env`.
+ * @param reused - Whether the library handed back a container that already existed.
+ */
+export type AdoptionOutcome = "adopted" | "started" | "refused";
+
+export function adoptionOutcome(reuseIsEnabled: boolean, reused: boolean): AdoptionOutcome {
+  if (!reused) return "started";
+  return reuseIsEnabled ? "adopted" : "refused";
+}
+
 /** A message from an unknown thrown value. */
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -204,38 +239,48 @@ async function reusableContainerNames(): Promise<Set<string>> {
 }
 
 /** The creation options, rebuilt each time so a fresh start cannot reuse a consumed builder. */
-function containerBuilder(): PostgreSqlContainer {
-  return new PostgreSqlContainer(SHARED_POSTGRES_IMAGE)
+function containerBuilder(env: NodeJS.ProcessEnv = process.env): PostgreSqlContainer {
+  const builder = new PostgreSqlContainer(SHARED_POSTGRES_IMAGE)
     .withLabels(CONTAINER_OPTIONS.labels)
     .withCommand([...DURABILITY_COMMAND])
-    .withStartupTimeout(CONTAINER_OPTIONS.startupTimeoutMs)
-    .withReuse();
+    .withStartupTimeout(CONTAINER_OPTIONS.startupTimeoutMs);
+  // Reuse is ARMED only when THIS RUN said so: unarmed, the library never looks for a candidate to
+  // hand back, whatever `process.env` says in the process the harness happens to run in.
+  return reuseEnabled(env) ? builder.withReuse() : builder;
 }
+
+/** A container this run obtained, or the reason it has none — including a refused candidate. */
+type AcquireOutcome =
+  | { readonly ok: true; readonly container: StartedPostgreSqlContainer; readonly reused: boolean }
+  | { readonly ok: false; readonly reason: string; readonly fatal: boolean };
 
 /**
  * Start the shared container, or adopt the identical one an earlier run left running.
  *
+ * @param env - The run's environment; its reuse switch decides whether adoption is possible.
  * @throws When no container can be started, or a fresh one publishes no reachable server.
  */
-async function startOrAdoptContainer(): Promise<{
-  container: StartedPostgreSqlContainer;
-  reused: boolean;
-}> {
+async function startOrAdoptContainer(env: NodeJS.ProcessEnv = process.env): Promise<AcquireOutcome> {
+  const reuseIsEnabled = reuseEnabled(env);
   const before = await reusableContainerNames();
-  const container = await containerBuilder().start();
+  const container = await containerBuilder(env).start();
   const reused = before.has(containerName(container));
+  if (adoptionOutcome(reuseIsEnabled, reused) === "refused") {
+    // Not this run's server: do not probe it, do not prepare it, do not stop it.
+    return { ok: false, fatal: true, reason: reuseOptOutRefusal(containerName(container)) };
+  }
   if (await answersQuery(container.getConnectionUri(), PROBE_TIMEOUT_SECONDS)) {
-    return { container, reused };
+    return { ok: true, container, reused };
   }
   // A reusable container can be running but unusable (dead postgres inside). Recreate rather than
   // publish a URL that answers nothing.
   await container.stop().catch(() => undefined);
-  const fresh = await containerBuilder().start();
+  const fresh = await containerBuilder(env).start();
   if (!(await answersQuery(fresh.getConnectionUri(), PROBE_TIMEOUT_SECONDS))) {
     await fresh.stop().catch(() => undefined);
     throw new Error(`${SHARED_POSTGRES_IMAGE} published no reachable server after a fresh start`);
   }
-  return { container: fresh, reused: false };
+  return { ok: true, container: fresh, reused: false };
 }
 
 /** Turn a container into the record workers read. */
@@ -256,18 +301,19 @@ type ServerOutcome =
   | { readonly ok: true; readonly handoff: TestDatabaseHandoff }
   | { readonly ok: false; readonly reason: string; readonly fatal: boolean };
 
-/** A container this run obtained, or the reason Docker did not provide one. */
-type AcquireOutcome =
-  | { readonly ok: true; readonly container: StartedPostgreSqlContainer; readonly reused: boolean }
-  | { readonly ok: false; readonly reason: string };
-
-/** Obtain the container, converting a Docker failure into a readable reason instead of an abort. */
-async function acquireContainer(): Promise<AcquireOutcome> {
+/**
+ * Obtain the container, converting a Docker failure into a readable reason instead of an abort.
+ *
+ * A Docker failure is NOT fatal — `noContainerHandoff` still has a diagnosis to add. A refused
+ * candidate IS fatal, because something did answer and this run must not fall back to it.
+ */
+async function acquireContainer(env: NodeJS.ProcessEnv = process.env): Promise<AcquireOutcome> {
   try {
-    return { ok: true, ...(await startOrAdoptContainer()) };
+    return await startOrAdoptContainer(env);
   } catch (error) {
     return {
       ok: false,
+      fatal: false,
       reason: `no ${SHARED_POSTGRES_IMAGE} container could be started (${describe(error)})`,
     };
   }
@@ -294,6 +340,26 @@ export function adoptedContainerRefusal(name: string, detail: string): string {
 }
 
 /**
+ * Why a container that appeared while reuse is OFF is refused by name.
+ *
+ * This is the belt-and-braces half of the reuse rule: `.withReuse()` is never armed when the run
+ * turned reuse off, so the library should never hand back an existing container — but if it does,
+ * publishing it would be the exact defect this feature removes, and silently using it would be
+ * worse than loud. The container is left RUNNING: this run never created it, and `stop()` on a
+ * reusable container removes it.
+ *
+ * @param name - The container's Docker name, without the leading slash.
+ */
+export function reuseOptOutRefusal(name: string): string {
+  return (
+    `the container ${name} was not adopted because reuse is off for this run ` +
+    `(${REUSE_DISABLED_ENV_VAR}=false): this run uses a database it created itself, and a server ` +
+    `it did not create is never adopted. The container was left running, untouched; set ` +
+    `${TEST_DATABASE_URL_ENV_VAR} to run against it deliberately`
+  );
+}
+
+/**
  * Start or adopt the container, prepare its database, and publish its URL.
  *
  * A failure AFTER a container was obtained is FATAL rather than a cue to try something else:
@@ -302,9 +368,11 @@ export function adoptedContainerRefusal(name: string, detail: string): string {
  * container whose schema is not the repository's: this run cannot vouch for that state, so it is
  * refused by name instead of published.
  */
-async function startContainerHandoff(): Promise<ServerOutcome> {
-  const acquired = await acquireContainer();
-  if (!acquired.ok) return { ok: false, reason: acquired.reason, fatal: false };
+async function startContainerHandoff(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ServerOutcome> {
+  const acquired = await acquireContainer(env);
+  if (!acquired.ok) return { ok: false, reason: acquired.reason, fatal: acquired.fatal };
   const container = acquired.container;
   const name = containerName(container);
   const prepared = await prepareContainerDatabase(container.getConnectionUri());
@@ -379,8 +447,8 @@ export async function noContainerHandoff(
  * not be prepared stops here with its own reason, because a fallback would report a healthy run
  * against a server this module never validated.
  */
-async function runDecidedHandoff(): Promise<TestDatabaseHandoff> {
-  const container = await startContainerHandoff();
+async function runDecidedHandoff(env: NodeJS.ProcessEnv = process.env): Promise<TestDatabaseHandoff> {
+  const container = await startContainerHandoff(env);
   if (container.ok) return container.handoff;
   if (container.fatal) return unavailableHandoff(container.reason);
   return noContainerHandoff(container.reason, url =>
@@ -405,10 +473,10 @@ function callerDecidedHandoff(env: NodeJS.ProcessEnv): TestDatabaseHandoff | und
 }
 
 /** Decide this run's database, in precedence order, without ever throwing. */
-async function resolveHandoff(env: NodeJS.ProcessEnv): Promise<TestDatabaseHandoff> {
+async function resolveHandoff(env: NodeJS.ProcessEnv = process.env): Promise<TestDatabaseHandoff> {
   const decided = callerDecidedHandoff(env);
   if (decided !== undefined) return decided;
-  return runDecidedHandoff();
+  return runDecidedHandoff(env);
 }
 
 /**
@@ -431,7 +499,9 @@ export async function publishSharedTestDatabase(
  * A reusable container is deliberately LEFT RUNNING: `stop()` removes it, and the whole point of
  * reuse is that the next run adopts it in ~120 ms instead of paying ~1.5 s to create it. Ryuk cannot
  * collect it either, because the reuse path carries no reaper session label. When reuse is switched
- * off, nothing will ever adopt it, so it is stopped and removed here.
+ * off, nothing will ever adopt it, so it is stopped and removed here — and with reuse off
+ * {@link startedContainer} can now only ever hold a container THIS run created (`.withReuse()` is
+ * unarmed while the run's `env` disables it), so this `stop()` cannot remove somebody else's.
  */
 export async function releaseSharedTestDatabase(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const container = startedContainer;

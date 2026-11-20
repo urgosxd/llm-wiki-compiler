@@ -281,8 +281,9 @@ describe("control gates — the codebase-health job shape", () => {
  *
  * `node_modules/testcontainers/build/generic-container/generic-container.js:91` compares it
  * to `"false"` before choosing `reuseOrStartContainer` over `startContainer`, and
- * `test/fixtures/testcontainers-postgres.ts:171` calls `.withReuse()` unconditionally — so
- * this variable is the ONLY way a run can say "start cold". Measured on this branch: RUN 2
+ * `test/fixtures/testcontainers-postgres.ts` arms `.withReuse()` only when the run's own
+ * `env` enables it, and the library additionally requires its own `process.env` check to pass —
+ * so this variable is the ONLY way a run can say "start cold". Measured on this branch: RUN 2
  * of a comparison believed it had reuse disabled, had it stripped before `//#test` by
  * turbo's strict env mode, silently adopted a seven-day-old container, and its numbers were
  * worthless. Same defect class as the shared-database findings: a harness that cannot be

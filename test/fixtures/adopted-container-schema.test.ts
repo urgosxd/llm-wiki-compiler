@@ -5,7 +5,8 @@
  *
  * ## The measured defect this file is written against
  *
- * `containerBuilder()` in `testcontainers-postgres.ts` calls `.withReuse()`, so a container an
+ * `containerBuilder()` in `testcontainers-postgres.ts` arms `.withReuse()` whenever the run's own
+ * `env` enables reuse (it armed it unconditionally at the time of this defect), so a container an
  * earlier run left behind is ADOPTED, and `prepareContainerDatabase` skipped the schema replay for
  * any database that already held the two sentinel tables. Measured on this machine: a seven-day-old
  * labelled container was adopted and served a whole gate run while its default database was missing
