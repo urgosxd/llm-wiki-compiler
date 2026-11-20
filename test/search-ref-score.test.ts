@@ -199,9 +199,10 @@ describe("search refs carry the score the retrieval ranked by — page level", (
 
 describe("index-fallback refs carry NO score", () => {
   it("omits the key entirely rather than reporting a fabricated 0", async () => {
-    const root = await seedFallbackProject("ref-score-index", { concept: "c-one", query: "q-one", typed: "p-one" });
+    const root = await seedFallbackProject("ref-score-index", { concept: "c-one", typed: "p-one" });
     tempRoots.track(root);
-    await stubSelectPages(["concepts/c-one", "queries/q-one"]);
+    await writePage(path.join(root, "wiki/concepts"), "c-two", { title: "Second Page", summary: "s2" }, "Second body.");
+    await stubSelectPages(["concepts/c-one", "concepts/c-two"]);
 
     const { refs } = await pickSearchRefs(root, "anything");
 
@@ -216,7 +217,7 @@ describe("index-fallback refs carry NO score", () => {
     expect(refs.map((ref) => ref.score)).toEqual([undefined, undefined]);
     expect(refs.map(identityOf)).toEqual([
       { pageId: "concepts/c-one", slug: "c-one", title: "Concept Page", kind: "index" },
-      { pageId: "queries/q-one", slug: "q-one", title: "Query Page", kind: "index" },
+      { pageId: "concepts/c-two", slug: "c-two", title: "Second Page", kind: "index" },
     ]);
   });
 });

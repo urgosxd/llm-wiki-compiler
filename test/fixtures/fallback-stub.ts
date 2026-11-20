@@ -2,7 +2,7 @@
  * @file test/fixtures/fallback-stub.ts
  * @description Shared helpers for the embeddings-unavailable fallback-selection
  * tests: stub `callClaude` (under `selectPages`) to echo a fixed list of pageId
- * tokens, and seed a NO-embeddings project with concept/query/typed pages so a
+ * tokens, and seed a NO-embeddings project with concept/typed pages so a
  * test can drive `selectFallbackRefs`/`pickSearchRefs` deterministically. Callers
  * `vi.mock("../src/utils/llm.js")` themselves; the stub only sets the resolved value.
  */
@@ -29,23 +29,22 @@ export const SEARCH_PAPERS_PROFILE: ProfilePack = {
 };
 
 /**
- * Seed a NO-embeddings project with one concept, one saved query, and one typed
- * `papers` page (plus a placeholder index.md), under the given profile.
+ * Seed a NO-embeddings project with one concept and one typed `papers` page
+ * (plus a placeholder index.md), under the given profile.
  *
  * @param prefix - Temp-root name prefix.
- * @param slugs - `{ concept, query, typed }` slugs to seed.
+ * @param slugs - `{ concept, typed }` slugs to seed.
  * @param profile - Profile to write (defaults to {@link SEARCH_PAPERS_PROFILE}).
  * @returns The created project root.
  */
 export async function seedFallbackProject(
   prefix: string,
-  slugs: { concept: string; query: string; typed: string },
+  slugs: { concept: string; typed: string },
   profile: ProfilePack = SEARCH_PAPERS_PROFILE,
 ): Promise<string> {
   const root = await makeTempRoot(prefix);
   await mkdir(path.join(root, "wiki/papers"), { recursive: true });
   await writePage(path.join(root, "wiki/concepts"), slugs.concept, { title: "Concept Page", summary: "s" }, "Concept body.");
-  await writePage(path.join(root, "wiki/queries"), slugs.query, { title: "Query Page", summary: "s" }, "Query body.");
   await writePage(path.join(root, "wiki/papers"), slugs.typed, { title: "Typed Page", summary: "s" }, "Typed body.");
   await writeProfileFile(root, profile);
   await writeFile(path.join(root, "wiki", "index.md"), "# Knowledge Wiki\n");

@@ -50,12 +50,6 @@ describe("computeFreshness — freshnessStatus", () => {
     expect(computeFreshness(concept("topic"), snapshot({}, "corrupt")).freshnessStatus).toBe("unverified");
   });
 
-  it("unverified for query pages, never orphaned or fresh", () => {
-    const snap = snapshot({ "a.md": { recordedHash: "h", currentHash: "h", exists: true, concepts: ["q"] } });
-    const queryPage = { slug: "q", pageDirectory: "queries" as const, frontmatter: {} };
-    expect(computeFreshness(queryPage, snap).freshnessStatus).toBe("unverified");
-  });
-
   it("orphaned via legacy frontmatter flag", () => {
     const snap = snapshot({ "a.md": { recordedHash: "h", currentHash: "h", exists: true, concepts: ["topic"] } });
     expect(computeFreshness(concept("topic", { orphaned: true }), snap).freshnessStatus).toBe("orphaned");

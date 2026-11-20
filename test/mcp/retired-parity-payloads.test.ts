@@ -162,7 +162,7 @@ describe("payloads the retired parity captures used to freeze", () => {
     // `pages.concepts` counts two of the three rows on purpose: the non-orphaned gate
     // excludes `gone-page`, which is exactly the page `orphanedPages` reports.
     expect(status).toEqual({
-      pages: { concepts: 2, queries: 0, total: 2 },
+      pages: { concepts: 2, total: 2 },
       // `status.sources` counts the SELECTED `sources/` listing, and this root has no
       // `sources/` tree: three source ROWS do not make a listing. Every other field in
       // this payload is row-derived, so it still proves the rows were read.

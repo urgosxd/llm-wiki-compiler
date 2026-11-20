@@ -43,14 +43,15 @@ describe("llmwiki view — readiness and snapshot", () => {
   it("/api/pages returns the project envelope with frozen counts", async () => {
     const root = await makeTempRoot("viewer-server-pages");
     await writePage(path.join(root, "wiki/concepts"), "alpha", { title: "Alpha" }, "Body.");
-    await writePage(path.join(root, "wiki/queries"), "q", { title: "Q" }, "Body.");
+    await writePage(path.join(root, "wiki/concepts"), "beta", { title: "Beta Two" }, "Second body.");
     const handle = await startViewer(root);
     const { status, body } = await fetchJson(handle, "/api/pages");
     expect(status).toBe(200);
     const envelope = body as Record<string, unknown>;
     const counts = envelope.counts as Record<string, number>;
-    expect(counts.concepts).toBe(1);
-    expect(counts.queries).toBe(1);
+    expect(counts.concepts).toBe(2);
+    // The wiki holds one page category, so there is no second count to report.
+    expect("queries" in counts).toBe(false);
   });
 
   it("/api/page returns rendered html and no render_pending warning", async () => {
@@ -132,7 +133,7 @@ describe("llmwiki view — readiness and snapshot", () => {
       { title: "Attention Mechanism" },
       "Body text.",
     );
-    await writePage(path.join(root, "wiki/queries"), "other", { title: "Unrelated" }, "Body.");
+    await writePage(path.join(root, "wiki/concepts"), "other", { title: "Unrelated" }, "Body.");
     const handle = await startViewer(root);
     const { status, body } = await fetchJson(handle, "/api/search?q=attention");
     expect(status).toBe(200);

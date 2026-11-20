@@ -1,15 +1,15 @@
 /**
- * Regression guard for the saved-query writer/reader field mismatch.
+ * Regression guard for the saved-answer writer/reader field mismatch.
  *
  * `llmwiki query --save` (src/commands/query-save.ts) writes EXACTLY
- * `title`/`summary`/`type: "query"`/`createdAt` — no `kind`, no `updatedAt`.
- * The viewer used to read only `frontmatter.kind` and `frontmatter.updatedAt`,
- * so every genuinely-saved query rendered with a blank age, a "concept" kind,
- * and a permanent last place in the dashboard's recent list.
+ * `title`/`summary`/`type`/`createdAt` — no `kind`, no `updatedAt`. The viewer used
+ * to read only `frontmatter.kind` and `frontmatter.updatedAt`, so such a page
+ * rendered with a blank age, a defaulted kind, and a permanent last place in the
+ * dashboard's recent list.
  *
- * These tests are written against the writer's REAL field set. If
- * `query-save.ts` ever changes what it emits, this file is the thing that
- * should notice.
+ * These tests are written against the writer's REAL field set — a `createdAt` and
+ * no `updatedAt` — on a page in the wiki's one page category. If `query-save.ts`
+ * ever changes what it emits, this file is the thing that should notice.
  */
 
 import { describe, it, expect } from "vitest";
@@ -31,16 +31,16 @@ useFileMode();
 
 const SAVED_AT = "2026-08-01T07:30:12.889Z";
 
-/** Frontmatter byte-for-byte matching what `query-save.ts` emits today. */
+/** Frontmatter byte-for-byte matching what `query-save.ts` emits today, minus the type tag. */
 function realWriterFrontmatter(title: string, createdAt = SAVED_AT): Record<string, unknown> {
-  return { title, summary: `${title} — one-line summary.`, type: "query", createdAt };
+  return { title, summary: `${title} — one-line summary.`, createdAt };
 }
 
-/** Snapshot a root holding one real-writer-shaped query page. */
+/** Snapshot a root holding one real-writer-shaped page. */
 async function snapshotWithSavedQuery(prefix: string) {
   const root = await makeTempRoot(prefix);
   await writePage(
-    path.join(root, "wiki/queries"),
+    path.join(root, "wiki/concepts"),
     "what-is-vibe-coding",
     realWriterFrontmatter("What is vibe coding?"),
     "An answer body.",
@@ -74,16 +74,10 @@ describe("page-fields helpers", () => {
   });
 });
 
-describe("saved query carrying only the real writer's fields", () => {
+describe("a page carrying only the real writer's fields", () => {
   it("gets a non-empty timestamp from createdAt", async () => {
     const snapshot = await snapshotWithSavedQuery("query-fm-age");
     expect(pageTimestamp(snapshot.pages[0].frontmatter)).toBe(SAVED_AT);
-  });
-
-  it("is not mislabelled as a concept in the graph", async () => {
-    const snapshot = await snapshotWithSavedQuery("query-fm-kind");
-    const node = snapshot.graph.nodes.find((n) => n.slug === "what-is-vibe-coding");
-    expect(node?.kind).toBe("query");
   });
 
   it("carries its createdAt into the recent-pages row", async () => {
@@ -93,7 +87,7 @@ describe("saved query carrying only the real writer's fields", () => {
 });
 
 describe("recent-pages ordering with mixed frontmatter shapes", () => {
-  /** Concepts (kind/updatedAt) plus one newer real-writer-shaped query. */
+  /** Concepts (kind/updatedAt) plus one newer page carrying only createdAt. */
   async function mixedRoot(): Promise<string> {
     const root = await makeTempRoot("query-fm-order");
     for (const [slug, day] of [["older", "10"], ["oldest", "01"]] as const) {
@@ -106,7 +100,7 @@ describe("recent-pages ordering with mixed frontmatter shapes", () => {
       );
     }
     await writePage(
-      path.join(root, "wiki/queries"),
+      path.join(root, "wiki/concepts"),
       "fresh-answer",
       realWriterFrontmatter("Fresh answer"),
       "Body.",
@@ -114,7 +108,7 @@ describe("recent-pages ordering with mixed frontmatter shapes", () => {
     return root;
   }
 
-  it("ranks a freshly saved query above concepts compiled weeks earlier", async () => {
+  it("ranks a page carrying only createdAt above pages compiled weeks earlier", async () => {
     const snapshot = await buildViewerSnapshot(await mixedRoot());
     expect(snapshot.recentPages.map((p) => p.slug)).toEqual(["fresh-answer", "older", "oldest"]);
   });
@@ -127,10 +121,10 @@ describe("recent-pages ordering with mixed frontmatter shapes", () => {
   });
 });
 
-describe("/api/pages for a real-writer-shaped saved query", () => {
+describe("/api/pages for a page carrying only the real writer's fields", () => {
   const { start: startViewer } = useViewerProcessLifecycle();
 
-  /** Serve a root holding one dated concept plus one newer saved query. */
+  /** Serve a root holding one dated concept plus one newer page with only createdAt. */
   async function envelopeForMixedRoot(): Promise<Record<string, unknown>> {
     const root = await makeTempRoot("query-fm-api");
     await writePage(
@@ -140,7 +134,7 @@ describe("/api/pages for a real-writer-shaped saved query", () => {
       "Body.",
     );
     await writePage(
-      path.join(root, "wiki/queries"),
+      path.join(root, "wiki/concepts"),
       "what-is-vibe-coding",
       realWriterFrontmatter("What is vibe coding?"),
       "An answer body.",
@@ -149,14 +143,15 @@ describe("/api/pages for a real-writer-shaped saved query", () => {
     return body as Record<string, unknown>;
   }
 
-  it("reports a non-empty age and a non-concept kind for the saved query", async () => {
+  it("reports a non-empty age and the default kind for a page that declares none", async () => {
     const rows = (await envelopeForMixedRoot()).pages as Array<Record<string, unknown>>;
     const query = rows.find((row) => row.slug === "what-is-vibe-coding");
     expect(query?.updatedAt).toBe(SAVED_AT);
-    expect(query?.kind).toBe("query");
+    // No `kind` and no `type`: the wiki's one category is the default.
+    expect(query?.kind).toBe("concept");
   });
 
-  it("does not pin the saved query to the bottom of the recent list", async () => {
+  it("does not pin that page to the bottom of the recent list", async () => {
     const recent = (await envelopeForMixedRoot()).recentPages as Array<Record<string, unknown>>;
     expect(recent[0].slug).toBe("what-is-vibe-coding");
   });

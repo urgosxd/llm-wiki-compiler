@@ -23,7 +23,7 @@ describe("knowledge compounding loop", () => {
     root = await makeTempRoot("compound");
   });
 
-  it("saved query appears in the index alongside concepts", async () => {
+  it("a page filed back after the first compile appears in the index alongside concepts", async () => {
     // Step 1: Simulate compiled concept pages
     await writePage(
       path.join(root, "wiki/concepts"), "knowledge-compilation",
@@ -31,10 +31,11 @@ describe("knowledge compounding loop", () => {
       "Knowledge compilation is the process of using LLMs to structure raw information.",
     );
 
-    // Step 2: Simulate a saved query answer (what `llmwiki query --save` produces)
+    // Step 2: Simulate a second page filed back into the wiki — the compounding step.
+    // The wiki holds ONE page category, so the filed-back page is a concept too.
     await writePage(
-      path.join(root, "wiki/queries"), "what-is-knowledge-compilation",
-      { title: "What is Knowledge Compilation?", type: "query", createdAt: "2026-04-05T00:00:00.000Z" },
+      path.join(root, "wiki/concepts"), "what-is-knowledge-compilation",
+      { title: "What is Knowledge Compilation?", createdAt: "2026-04-05T00:00:00.000Z" },
       "Knowledge compilation uses LLMs to transform messy sources into structured wiki pages. See [[Knowledge Compilation]].",
     );
 
@@ -43,20 +44,19 @@ describe("knowledge compounding loop", () => {
 
     expect(index).toContain("## Concepts");
     expect(index).toContain("[[knowledge-compilation|Knowledge Compilation]]");
-    expect(index).toContain("## Saved Queries");
     expect(index).toContain("[[what-is-knowledge-compilation|What is Knowledge Compilation?]]");
     expect(index).toContain("2 pages");
   });
 
-  it("saved query is loadable as context for future queries via real loadSelectedPages", async () => {
-    // Simulate a previously saved query
+  it("a page filed back after the first compile is loadable as context via real loadSelectedPages", async () => {
+    // Simulate a page filed back into the wiki's one category
     await writePage(
-      path.join(root, "wiki/queries"), "how-does-incremental-compile-work",
-      { title: "How Does Incremental Compile Work?", type: "query", createdAt: "2026-04-05T00:00:00.000Z" },
+      path.join(root, "wiki/concepts"), "how-does-incremental-compile-work",
+      { title: "How Does Incremental Compile Work?", createdAt: "2026-04-05T00:00:00.000Z" },
       "Incremental compilation uses SHA-256 hashes to detect changed sources. Only changed sources go through the LLM pipeline.",
     );
 
-    // The real loadSelectedPages should find this in wiki/queries/
+    // The real loadSelectedPages should find it under wiki/concepts/
     const result = await loadSelectedPages(root, ["how-does-incremental-compile-work"]);
 
     expect(result).toContain("--- Page: how-does-incremental-compile-work ---");
@@ -64,7 +64,7 @@ describe("knowledge compounding loop", () => {
     expect(result).toContain("Incremental compilation");
   });
 
-  it("concepts and queries both load when selecting mixed page sets", async () => {
+  it("selecting several pages at once loads every page named", async () => {
     await writePage(
       path.join(root, "wiki/concepts"), "wikilinks",
       { title: "Wikilinks", summary: "Internal linking between pages" },
@@ -72,8 +72,8 @@ describe("knowledge compounding loop", () => {
     );
 
     await writePage(
-      path.join(root, "wiki/queries"), "what-are-wikilinks",
-      { title: "What are Wikilinks?", type: "query", createdAt: "2026-04-05T00:00:00.000Z" },
+      path.join(root, "wiki/concepts"), "what-are-wikilinks",
+      { title: "What are Wikilinks?", createdAt: "2026-04-05T00:00:00.000Z" },
       "Wikilinks are the linking syntax used to connect wiki pages. See [[Wikilinks]].",
     );
 
@@ -95,23 +95,23 @@ describe("knowledge compounding loop", () => {
     let index = await generateAndReadIndex(root);
     expect(index).toContain("1 pages");
 
-    // Round 2: User asks a question and saves it -> page count grows
+    // Round 2: User asks a question and keeps the answer -> page count grows
     await writePage(
-      path.join(root, "wiki/queries"), "what-is-an-llm",
-      { title: "What is an LLM?", type: "query", createdAt: "2026-04-05T00:00:00.000Z" },
+      path.join(root, "wiki/concepts"), "what-is-an-llm",
+      { title: "What is an LLM?", createdAt: "2026-04-05T00:00:00.000Z" },
       "An LLM is a large language model. See [[LLM]].",
     );
     index = await generateAndReadIndex(root);
     expect(index).toContain("2 pages");
 
-    // Verify the saved query is also retrievable
+    // Verify the filed-back page is also retrievable
     const loaded = await loadSelectedPages(root, ["what-is-an-llm"]);
     expect(loaded).toContain("large language model");
 
-    // Round 3: Another query compounds further
+    // Round 3: Another question compounds further
     await writePage(
-      path.join(root, "wiki/queries"), "how-are-llms-trained",
-      { title: "How are LLMs trained?", type: "query", createdAt: "2026-04-05T00:00:00.000Z" },
+      path.join(root, "wiki/concepts"), "how-are-llms-trained",
+      { title: "How are LLMs trained?", createdAt: "2026-04-05T00:00:00.000Z" },
       "LLMs are trained on massive text corpora. See [[LLM]].",
     );
     index = await generateAndReadIndex(root);

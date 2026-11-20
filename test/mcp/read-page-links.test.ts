@@ -31,7 +31,6 @@ import { callToolPayload, seedConceptPage } from "../fixtures/mcp-stack-rows.js"
 import { provisionStack, type ProvisionedStack } from "../fixtures/stack-harness.js";
 import { scratchProjectRoot } from "../fixtures/host-scratch.js";
 import { pageLinkRefs } from "../../packages/wiki/src/pages/read.js";
-import { createPageWriteSink } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
 
 /** Body text of the page that LINKS out; long enough to stay clear of `empty-page`. */
 const ALPHA_TEXT = "Alpha body text, which points at [[beta|Beta label]] for the rest.";
@@ -42,8 +41,6 @@ const ALPHA_TEXT = "Alpha body text, which points at [[beta|Beta label]] for the
 const QUALIFIED_TEXT = "Qualified body text, which points at [[concepts/beta]] for the rest.";
 /** Body text of the page the link NAMES, distinctive so a wrong page cannot pass. */
 const BETA_TEXT = "Beta body text, reachable only by following the link.";
-/** A page whose outgoing link names its target by QUALIFIED page id, in the OTHER namespace. */
-const CROSS_NAMESPACE_TEXT = "Collision body text, which points at [[queries/x]] for the rest.";
 /** A page that names no other page. */
 const LONE_TEXT = "Lone body text, which points at nothing at all.";
 /** Body text of a page whose only link names a page nothing ever wrote. */
@@ -68,19 +65,11 @@ const QUALIFIED_PAGE: SeedPage = {
   slug: "qualified", title: "Qualified", summary: "qualified summary", text: QUALIFIED_TEXT,
 };
 /**
- * Two pages that share one stem, one per directory. They differ in title and body so
- * that landing on the wrong one cannot pass: a page is `(page_directory, slug)`
- * (`packages/wiki/src/dimensions/wiki/schema.sql:106`), and `x` names neither.
+ * The page the bare-slug case reads. A page is `(page_directory, slug)`, and with one
+ * page category the bare stem addresses exactly one page.
  */
 const CONCEPT_X_PAGE: SeedPage = {
   slug: "x", title: "Concept X", summary: "concept x summary", text: "Concept X body text.",
-};
-const QUERY_X_PAGE: SeedPage = {
-  slug: "x", title: "Query X", summary: "query x summary", text: "Query X body text.",
-};
-/** The page whose body links to the QUERY `x` while both `x` pages exist. */
-const CROSS_NAMESPACE_PAGE: SeedPage = {
-  slug: "cross", title: "Cross", summary: "cross summary", text: CROSS_NAMESPACE_TEXT,
 };
 
 /**
@@ -155,28 +144,6 @@ async function seedAndRead(
     await seedConceptPage(stack.harness, page.slug, pageBody(page.title, page.summary, page.text));
   }
   return readPage(readSlug);
-}
-
-/**
- * Seed `concepts/x` and `queries/x` — one stem, two directories — through the
- * production write sink.
- *
- * The sink takes the directory, so the second namespace needs no fixture of its own;
- * `seedConceptPage` covers `concepts` only, and a hand-written row would be a second
- * shape for state the product writes one way.
- */
-async function seedBothStemHolders(): Promise<void> {
-  const sink = createPageWriteSink(stack.harness.db, stack.harness.stackId);
-  await seedConceptPage(
-    stack.harness,
-    CONCEPT_X_PAGE.slug,
-    pageBody(CONCEPT_X_PAGE.title, CONCEPT_X_PAGE.summary, CONCEPT_X_PAGE.text),
-  );
-  await sink({
-    directory: "queries",
-    slug: QUERY_X_PAGE.slug,
-    body: pageBody(QUERY_X_PAGE.title, QUERY_X_PAGE.summary, QUERY_X_PAGE.text),
-  });
 }
 
 /**
@@ -308,32 +275,15 @@ describe("read_page links that name their target by qualified page id", () => {
     await expectFollowsToBeta(payload.links, "concepts/beta");
   }, 60_000);
 
-  it("follows [[queries/x]] to the QUERIES page when both directories hold x", async () => {
-    // LOUD precondition, not a skip: this case asserts which page was reached, and an
-    // unreachable database would let the concepts page win for the wrong reason.
+  it("leaves the bare-slug path alone: read_page('x') answers the page that stem names", async () => {
+    // PRESERVE: a bare slug has always resolved to the page under the wiki's
+    // category. With one category there is exactly one page it can answer.
     expect(stack.harness.reachable).toBe(true);
-    await seedBothStemHolders();
     await seedConceptPage(
       stack.harness,
-      CROSS_NAMESPACE_PAGE.slug,
-      pageBody(CROSS_NAMESPACE_PAGE.title, CROSS_NAMESPACE_PAGE.summary, CROSS_NAMESPACE_PAGE.text),
+      CONCEPT_X_PAGE.slug,
+      pageBody(CONCEPT_X_PAGE.title, CONCEPT_X_PAGE.summary, CONCEPT_X_PAGE.text),
     );
-
-    const payload = await readPage("cross");
-
-    // The link said `queries`. A bare `x` here follows the concepts-first rule and
-    // arrives at a page the body never named.
-    expect(payload.links).toEqual([{ slug: "queries/x", label: "queries/x" }]);
-    const followed = await readPage(payload.links[0].slug);
-    expect(followed.title).toBe("Query X");
-    expect(followed.body).toContain("Query X body text.");
-  }, 60_000);
-
-  it("leaves the bare-slug path alone: read_page('x') still answers the CONCEPTS page", async () => {
-    // PRESERVE, and pin what it is rather than choosing it: with a stem in both
-    // directories, a bare slug has always meant "concepts first".
-    expect(stack.harness.reachable).toBe(true);
-    await seedBothStemHolders();
 
     const bare = await readPage("x");
     expect(bare.slug).toBe("x");

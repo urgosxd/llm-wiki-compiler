@@ -4,7 +4,6 @@
     "concepts": 6,
     "orphaned": 1,
     "pendingReviews": 0,
-    "queries": 1,
     "sourceFiles": 2,
     "stale": 1
   },
@@ -13,10 +12,6 @@
       {
         "source": "concepts/alpha",
         "target": "concepts/beta"
-      },
-      {
-        "source": "queries/what-is-alpha",
-        "target": "concepts/alpha"
       }
     ],
     "nodes": [
@@ -29,7 +24,7 @@
         "title": "Foo Bar"
       },
       {
-        "degree": 2,
+        "degree": 1,
         "directory": "concepts",
         "id": "concepts/alpha",
         "kind": "concept",
@@ -67,25 +62,16 @@
         "kind": "concept",
         "slug": "研究",
         "title": "研究"
-      },
-      {
-        "degree": 1,
-        "directory": "queries",
-        "id": "queries/what-is-alpha",
-        "kind": "concept",
-        "slug": "what-is-alpha",
-        "title": "What is Alpha?"
       }
     ]
   },
   "index": {
     "available": true,
-    "body": "# Wiki Index\n\n## Concepts\n- [[alpha]]\n- [[beta]]\n\n## Queries\n- [[what-is-alpha]]\n",
+    "body": "# Wiki Index\n\n## Concepts\n- [[alpha]]\n- [[beta]]\n",
     "href": "/#/index",
     "outgoingLinks": [
       "concepts/alpha",
-      "concepts/beta",
-      "queries/what-is-alpha"
+      "concepts/beta"
     ]
   },
   "pages": [
@@ -266,49 +252,6 @@
       "slug": "研究",
       "title": "研究",
       "warnings": []
-    },
-    {
-      "aliases": [],
-      "body": "\n# What is Alpha?\n\nAlpha is the core idea.^[alpha.md:1] See [[Alpha]].\n",
-      "citations": [
-        {
-          "raw": "alpha.md:1",
-          "spans": [
-            {
-              "file": "alpha.md",
-              "lines": {
-                "end": 1,
-                "start": 1
-              }
-            }
-          ]
-        }
-      ],
-      "danglingLinks": [],
-      "filePath": "<ROOT>/wiki/queries/what-is-alpha.md",
-      "freshness": {
-        "archived": false,
-        "contradicted": false,
-        "freshnessStatus": "unverified"
-      },
-      "frontmatter": {
-        "createdAt": "2024-01-01T00:00:00.000Z",
-        "sources": [
-          "alpha.md"
-        ],
-        "summary": "Generated answer.",
-        "tags": [],
-        "title": "What is Alpha?",
-        "updatedAt": "2024-01-02T00:00:00.000Z"
-      },
-      "id": "queries/what-is-alpha",
-      "outgoingLinks": [
-        "concepts/alpha"
-      ],
-      "pageDirectory": "queries",
-      "slug": "what-is-alpha",
-      "title": "What is Alpha?",
-      "warnings": []
     }
   ],
   "project": {
@@ -356,13 +299,6 @@
       "pageDirectory": "concepts",
       "slug": "研究",
       "title": "研究",
-      "updatedAt": "2024-01-02T00:00:00.000Z"
-    },
-    {
-      "id": "queries/what-is-alpha",
-      "pageDirectory": "queries",
-      "slug": "what-is-alpha",
-      "title": "What is Alpha?",
       "updatedAt": "2024-01-02T00:00:00.000Z"
     }
   ],

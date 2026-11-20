@@ -4,20 +4,20 @@ import type { ExportPage } from "../packages/wiki/src/export/types.js";
 
 const pages = [
   { title: "RAG", slug: "rag", pageDirectory: "concepts", summary: "Grounded." },
-  { title: "Q1", slug: "q1", pageDirectory: "queries", summary: "An answer." },
+  { title: "Graphs", slug: "graphs", pageDirectory: "concepts", summary: "Linked." },
 ] as ExportPage[];
 // Resolved output paths: native pages keep their <dir>/<slug>.md slug-path.
 const paths = new Map<ExportPage, string>([
   [pages[0], "concepts/rag.md"],
-  [pages[1], "queries/q1.md"],
+  [pages[1], "concepts/graphs.md"],
 ]);
 
 describe("OKF index + log", () => {
-  it("index has root okf_version frontmatter and a TOC over BOTH dirs", () => {
+  it("index has root okf_version frontmatter and a TOC over every page", () => {
     const idx = buildOkfIndex(pages, paths);
     expect(idx).toMatch(/^---\n[\s\S]*okf_version:\s*["']?0\.1/m);
     expect(idx).toContain("* [RAG](/concepts/rag.md) - Grounded.");
-    expect(idx).toContain("* [Q1](/queries/q1.md) - An answer.");
+    expect(idx).toContain("* [Graphs](/concepts/graphs.md) - Linked.");
   });
   it("log groups entries by ISO date, newest first, with bold action prefix", () => {
     const log = buildOkfLog([{ date: "2026-02-02", action: "Export", text: "12 docs" }]);

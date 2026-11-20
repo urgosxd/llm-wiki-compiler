@@ -35,7 +35,6 @@ import { rankPages } from "../../packages/wiki/src/context/ranking.js";
 import { buildViewerSnapshot } from "../../packages/wiki/src/viewer/snapshot.js";
 import {
   CONCEPTS_DIR,
-  QUERIES_DIR,
   INDEX_FILE,
   STATE_FILE,
   SOURCES_DIR,
@@ -78,14 +77,13 @@ export function buildBaselineStoreV3(): EmbeddingStoreV3 {
   };
 }
 
-/** Four page entries with distinct cosine scores against QUERY_VECTOR. */
+/** Three page entries with distinct cosine scores against QUERY_VECTOR. */
 function buildPageEntries(): PageEmbeddingV3[] {
   // Scores (cosine against [1,0,0]) = first component when normalized.
   const pages: Array<{ pageId: string; title: string; summary: string; vector: number[] }> = [
     { pageId: "concepts/alpha", title: "Alpha", summary: "The core idea.", vector: [0.95, 0.31, 0] },
     { pageId: "concepts/beta", title: "Beta", summary: "Beta concept.", vector: [0.6, 0.8, 0] },
     { pageId: "concepts/gamma", title: "Gamma", summary: "Gamma concept.", vector: [0.3, 0.95, 0] },
-    { pageId: "queries/what-is-alpha", title: "What is Alpha?", summary: "Generated answer.", vector: [0.8, 0.6, 0] },
   ];
   return pages.map((page) => ({
     ...page,
@@ -95,7 +93,7 @@ function buildPageEntries(): PageEmbeddingV3[] {
 }
 
 /**
- * Eight chunk entries (two per page) with strictly descending cosine scores.
+ * Six chunk entries (two per page) with strictly descending cosine scores.
  *
  * The `text` and `contentHash` values are the REAL outputs of
  * `splitIntoChunks(body)` / `hashChunkText(text)` for the page bodies written
@@ -113,10 +111,6 @@ function buildChunkEntries(): ChunkEmbeddingV3[] {
     { pageId: "concepts/alpha", title: "Alpha", chunkIndex: 0, contentHash: "dfb0fa7719a3cd21", text: "Alpha establishes the core idea and forms the foundation of the entire knowledge base. It represents the starting point from which all concepts in this system derive their meaning, and understanding Alpha is the prerequisite for understanding any other element in the knowledge base. Alpha defines the primary abstractions and establishes the vocabulary that subsequent concepts build upon. The core idea encapsulated in Alpha predates all other components and serves as the axiomatic foundation for all reasoning. Alpha is referenced by every other page in the wiki, directly or transitively.", vector: [0.98, 0.2, 0], updatedAt: "2026-01-01T00:00:00.000Z" },
     // alpha chunk 1 — text = splitIntoChunks(alphaBody)[1]
     { pageId: "concepts/alpha", title: "Alpha", chunkIndex: 1, contentHash: "ee56cbdc37dbaf1f", text: "Alpha is fundamental to understanding the system. Every derived concept, every query, and every relationship in the knowledge base ultimately traces back to Alpha as its origin. The primacy of Alpha ensures that all other knowledge is coherent and mutually consistent, since they all share the same foundational assumptions and definitions established here.", vector: [0.9, 0.44, 0], updatedAt: "2026-01-01T00:00:00.000Z" },
-    // what-is-alpha chunk 0
-    { pageId: "queries/what-is-alpha", title: "What is Alpha?", chunkIndex: 0, contentHash: "b922663fc87a4c56", text: "What is Alpha? Alpha is the core concept in this knowledge base, representing the foundational abstraction from which all other concepts derive their meaning and structure. Alpha was established as the primary definition because it captures the essential nature of the domain in the most concise and generalizable way possible. Every other page in the wiki either builds upon Alpha or references it as a definitional anchor for their own explanations and derivations. The answer to this question is the gateway to understanding the entire knowledge base and its interconnected structure of concepts, queries, and relationships.", vector: [0.85, 0.53, 0], updatedAt: "2026-01-01T00:00:00.000Z" },
-    // what-is-alpha chunk 1
-    { pageId: "queries/what-is-alpha", title: "What is Alpha?", chunkIndex: 1, contentHash: "83b97b038ab87994", text: "See the Alpha page for more details about the full definition, examples, and relationships to other concepts. The Alpha page is the authoritative source and contains all known properties, derived concepts, and references to source materials that informed the original synthesis of this core idea.", vector: [0.75, 0.66, 0], updatedAt: "2026-01-01T00:00:00.000Z" },
     // beta chunk 0
     { pageId: "concepts/beta", title: "Beta", chunkIndex: 0, contentHash: "0a5937763c710c4e", text: "Beta is a related concept that builds directly on the foundations established by Alpha. It extends the core abstractions into a secondary tier of the knowledge hierarchy, providing concrete implementations and specialized derivatives of the primary ideas. Beta inherits the fundamental properties of Alpha while adding its own distinct characteristics that make it applicable to a broader range of scenarios and use cases within the system. Beta is the second most important concept in this knowledge base, and serves as the primary bridge between the core foundations and more peripheral concepts such as Gamma.", vector: [0.7, 0.71, 0], updatedAt: "2026-01-01T00:00:00.000Z" },
     // beta chunk 1
@@ -130,17 +124,15 @@ function buildChunkEntries(): ChunkEmbeddingV3[] {
 
 /**
  * Write the minimal project files the viewer snapshot builder requires:
- * sources/, wiki/concepts/, wiki/queries/, wiki/index.md, .llmwiki/state.json.
+ * sources/, wiki/concepts/, wiki/index.md, .llmwiki/state.json.
  */
 export async function buildBaselineProject(root: string): Promise<void> {
   await Promise.all([
     mkdir(path.join(root, CONCEPTS_DIR), { recursive: true }),
-    mkdir(path.join(root, QUERIES_DIR), { recursive: true }),
     mkdir(path.join(root, SOURCES_DIR), { recursive: true }),
     mkdir(path.join(root, ".llmwiki"), { recursive: true }),
   ]);
   await writeConceptPages(root);
-  await writeQueryPage(root);
   await writeIndex(root);
   await writeState(root);
 }
@@ -202,26 +194,6 @@ async function writeConceptPages(root: string): Promise<void> {
   ].join("\n"));
 }
 
-/** Write the single query page. */
-async function writeQueryPage(root: string): Promise<void> {
-  const dir = path.join(root, QUERIES_DIR);
-  const ts = "2026-01-01T00:00:00.000Z";
-  // prettier-ignore
-  await writePage(dir, "what-is-alpha", [
-    `---`,
-    `title: What is Alpha?`,
-    `summary: Generated answer.`,
-    `createdAt: ${ts}`,
-    `updatedAt: ${ts}`,
-    `---`,
-    ``,
-    `What is Alpha? Alpha is the core concept in this knowledge base, representing the foundational abstraction from which all other concepts derive their meaning and structure. Alpha was established as the primary definition because it captures the essential nature of the domain in the most concise and generalizable way possible. Every other page in the wiki either builds upon Alpha or references it as a definitional anchor for their own explanations and derivations. The answer to this question is the gateway to understanding the entire knowledge base and its interconnected structure of concepts, queries, and relationships.`,
-    ``,
-    `See the Alpha page for more details about the full definition, examples, and relationships to other concepts. The Alpha page is the authoritative source and contains all known properties, derived concepts, and references to source materials that informed the original synthesis of this core idea.`,
-    ``,
-  ].join("\n"));
-}
-
 /** Write a plain text file at dir/stem.md. */
 async function writePage(dir: string, stem: string, content: string): Promise<void> {
   await writeFile(path.join(dir, `${stem}.md`), content, "utf-8");
@@ -229,7 +201,7 @@ async function writePage(dir: string, stem: string, content: string): Promise<vo
 
 /** Write wiki/index.md. */
 async function writeIndex(root: string): Promise<void> {
-  const body = "# Wiki Index\n\n## Concepts\n- [[alpha]]\n- [[beta]]\n- [[gamma]]\n\n## Queries\n- [[what-is-alpha]]\n";
+  const body = "# Wiki Index\n\n## Concepts\n- [[alpha]]\n- [[beta]]\n- [[gamma]]\n";
   await writeFile(path.join(root, INDEX_FILE), body, "utf-8");
 }
 

@@ -33,14 +33,15 @@ afterEach(async () => {
 });
 
 describe("raw page source", () => {
-  it("collects concepts before queries, as the disk scan does", async () => {
+  it("collects every page of the one category, as the disk scan does", async () => {
     const sink = createPageWriteSink(harness.db, harness.stackId);
-    await sink({ directory: "queries", slug: "q", body: "---\ntitle: Q\n---\n\nq\n" });
+    await sink({ directory: "concepts", slug: "q", body: "---\ntitle: Q\n---\n\nq\n" });
     await sink({ directory: "concepts", slug: "c", body: "---\ntitle: C\n---\n\nc\n" });
 
     const pages = await createRawPageSource(harness.db, harness.stackId, root).collect();
 
-    expect(pages.map((p) => p.pageDirectory)).toEqual(["concepts", "queries"]);
+    expect(pages.map((p) => p.pageDirectory)).toEqual(["concepts", "concepts"]);
+    expect(pages.map((p) => p.slug).sort()).toEqual(["c", "q"]);
   });
 
   it("reports honest parse flags for a row", async () => {

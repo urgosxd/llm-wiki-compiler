@@ -103,16 +103,14 @@ describe("evaluateGraphHealth", () => {
   });
 
 
-  it("uses namespaced ids so concept/query and dangling pages do not collide", async () => {
+  it("uses namespaced ids so a live page and a dangling target do not collide", async () => {
     await env.writeConcept("shared", fm("Concept Shared") + "[[Other]]\n");
-    await env.writeQuery("shared", fm("Query Shared") + "[[Shared]]\n");
     await env.writeConcept("other", fm("Other") + "\n");
     await env.writeConcept("p", fm("P") + "[[missing-a|TODO]]\n[[missing-b|TODO]]\n");
     const result = await evaluateGraphHealth(env.dir);
-    expect(result!.pageCount).toBe(4);
+    expect(result!.pageCount).toBe(3);
     const hubIds = result!.hubPages.map((h) => h.id);
     expect(hubIds).toContain("concepts/shared");
-    expect(hubIds).toContain("queries/shared");
     expect(result!.danglingCount).toBe(2);
     const ghostIds = new Set(result!.topDangling.map((d) => d.id));
     expect(ghostIds.size).toBe(2);

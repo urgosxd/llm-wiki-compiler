@@ -133,7 +133,7 @@ describe("MCP server tool registration", () => {
       "llmwiki://sources",
       "llmwiki://state",
     ]);
-    expect(templateNames).toEqual(["wiki-concept", "wiki-query"]);
+    expect(templateNames).toEqual(["wiki-concept"]);
   });
 });
 
@@ -201,19 +201,6 @@ describe("read_page tool and readPageRecord helper", () => {
     });
   });
 
-  it("falls back to queries dir when concept missing", async () => {
-    await writePage(
-      path.join(root, "wiki/queries"),
-      "what-is-x",
-      { title: "What is X?", summary: "An answer" },
-      "Saved query body.",
-    );
-
-    const page = await readPageRecord(root, "what-is-x");
-    expect(page?.title).toBe("What is X?");
-    expect(page?.body).toBe("Saved query body.");
-  });
-
   it("returns null when slug exists in neither directory", async () => {
     expect(await readPageRecord(root, "missing")).toBeNull();
   });
@@ -241,7 +228,7 @@ describe("wiki_status tool", () => {
 
     const status = result.structuredContent?.result as Record<string, unknown>;
     expect(status).toEqual(expect.objectContaining({
-      pages: expect.objectContaining({ concepts: 1, queries: 0, total: 1 }),
+      pages: expect.objectContaining({ concepts: 1, total: 1 }),
       sources: expect.any(Number),
       orphanedPages: expect.any(Array),
       pendingChanges: expect.any(Array),
@@ -312,7 +299,7 @@ async function readStaticResourceText(uri: string): Promise<string> {
 /**
  * Read one resource TEMPLATE through the registered server and parse its payload.
  *
- * @param name - Template the client addressed (`wiki-concept`, `wiki-query`).
+ * @param name - Template the client addressed (the surviving `wiki-concept`).
  * @param uri - The URI, encoded the way a client sends it.
  * @param vars - The variables the client decoded out of that URI.
  * @returns The parsed JSON payload the template answered with.
@@ -384,20 +371,6 @@ describe("MCP resources", () => {
       readTemplateResource("wiki-concept", "llmwiki://concept/alpha", { slug: "alpha" }),
     );
     expect(parsed).toMatchObject({ slug: "alpha", body: "Concept body." });
-  });
-
-  it("resolves a wiki-query template resource", async () => {
-    await writePage(
-      path.join(root, "wiki/queries"),
-      "what-is-x",
-      { title: "What is X?", summary: "An answer" },
-      "Saved query body.",
-    );
-
-    const parsed = await withFileMode(() =>
-      readTemplateResource("wiki-query", "llmwiki://query/what-is-x", { slug: "what-is-x" }),
-    );
-    expect(parsed).toMatchObject({ slug: "what-is-x", body: "Saved query body." });
   });
 
   it("S13: a `Foo #1` concept page round-trips through an encoded resource URI", async () => {

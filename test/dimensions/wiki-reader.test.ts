@@ -34,13 +34,11 @@ afterEach(() => {
   restore();
 });
 
-/** A project with three compiled concept pages and one query page. */
+/** A project with three compiled concept pages. */
 async function projectWithPages(): Promise<string> {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "wiki-reader-")));
   const concepts = path.join(root, "wiki", "concepts");
-  const queries = path.join(root, "wiki", "queries");
   await mkdir(concepts, { recursive: true });
-  await mkdir(queries, { recursive: true });
 
   const page = (title: string, summary: string): string =>
     `---\ntitle: ${title}\nsummary: ${summary}\nsources:\n  - a.md\n---\n\nBody about ${title}.\n`;
@@ -48,7 +46,6 @@ async function projectWithPages(): Promise<string> {
   await writeFile(path.join(concepts, "agents.md"), page("Agents", "Autonomous actors"), "utf8");
   await writeFile(path.join(concepts, "tools.md"), page("Tools", "Things agents use"), "utf8");
   await writeFile(path.join(concepts, "goals.md"), page("Goals", "Desired outcomes"), "utf8");
-  await writeFile(path.join(queries, "how-do-agents-work.md"), page("How do agents work", "Explainer"), "utf8");
   return root;
 }
 
@@ -66,7 +63,7 @@ describe("the wiki dimension as a DimensionReader", () => {
     const names = result.value.entities.map((entity) => entity.name);
     expect(names).toContain("Agents");
     const agents = result.value.entities.find((entity) => entity.name === "Agents");
-    // The directory IS the taxonomy: concepts vs queries.
+    // The directory IS the taxonomy: one page category, `concepts`.
     expect(agents?.kind).toBe("concepts");
     expect(agents?.description).toBe("Autonomous actors");
   }, 30_000);
@@ -84,10 +81,10 @@ describe("the wiki dimension as a DimensionReader", () => {
 
   it("narrows by kind, which is the page directory", async () => {
     const reader = createWikiReader(await projectWithPages(), process.env);
-    const result = await reader.read({ kinds: ["queries"], limit: 50 });
+    const result = await reader.read({ kinds: ["concepts"], limit: 50 });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.entities.map((entity) => entity.name)).toEqual(["How do agents work"]);
+    expect(result.value.entities.map((entity) => entity.name).sort()).toEqual(["Agents", "Goals", "Tools"]);
   }, 30_000);
 
   it("finds a page by title and reports not_found as a code", async () => {

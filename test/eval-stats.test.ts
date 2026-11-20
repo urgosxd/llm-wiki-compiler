@@ -32,14 +32,14 @@ describe("collectStats", () => {
     expect(result.sourceCount).toBe(2);
   });
 
-  it("counts wiki pages across concepts and queries", async () => {
+  it("counts wiki pages in the wiki's one category", async () => {
     await env.writeConcept(
       "concept-one",
       `---\ntitle: One\nsources: []\nsummary: S.\ncreatedAt: 2024-01-01\nupdatedAt: 2024-01-01\n---\n\nBody one.\n`,
     );
-    await env.writeQuery(
-      "query-one",
-      `---\ntitle: Query One\nsources: []\nsummary: S.\ncreatedAt: 2024-01-01\nupdatedAt: 2024-01-01\n---\n\nQuery body.\n`,
+    await env.writeConcept(
+      "concept-two",
+      `---\ntitle: Two\nsources: []\nsummary: S.\ncreatedAt: 2024-01-01\nupdatedAt: 2024-01-01\n---\n\nBody two.\n`,
     );
 
     const result = await collectStats(env.dir);

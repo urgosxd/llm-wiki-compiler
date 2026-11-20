@@ -56,7 +56,6 @@ async function exportPages(linkTargets: string): Promise<ExportPage[]> {
   const root = await tempRoot();
   await writePage(path.join(root, "wiki/concepts"), "x", `See ${linkTargets}.`);
   await writePage(path.join(root, "wiki/concepts"), "y", "No links here.");
-  await writePage(path.join(root, "wiki/queries"), "y", "The other y.");
   return collectExportPages(root);
 }
 
@@ -91,16 +90,16 @@ describe("graphml export over qualified wikilink targets", () => {
   });
 
   it("confines a qualified target to its own namespace and keeps node ids unique", async () => {
-    const graphml = buildGraphml(await exportPages("[[queries/y]]"));
+    const graphml = buildGraphml(await exportPages("[[concepts/y]]"));
 
-    // The bare stem `y` exists in BOTH directories, so it cannot be the node id:
-    // the link said `queries`, and `concepts/y` is a different page.
-    expect(nodeIds(graphml).sort()).toEqual(["concepts/x", "concepts/y", "queries/y"]);
-    expect(edges(graphml)).toEqual([{ source: "concepts/x", target: "queries/y" }]);
+    // The link named its category, so the node id is the qualified page id — never
+    // the bare stem, which cannot name a page.
+    expect(nodeIds(graphml).sort()).toEqual(["concepts/x", "concepts/y"]);
+    expect(edges(graphml)).toEqual([{ source: "concepts/x", target: "concepts/y" }]);
   });
 
   it("declares every edge endpoint as a node in the same document", async () => {
-    const graphml = buildGraphml(await exportPages("[[concepts/y]] and [[queries/y]]"));
+    const graphml = buildGraphml(await exportPages("[[concepts/y]] and [[y]]"));
     const known = new Set(nodeIds(graphml));
 
     for (const { source, target } of edges(graphml)) {
@@ -112,31 +111,16 @@ describe("graphml export over qualified wikilink targets", () => {
 
 describe("json-ld export over qualified wikilink targets", () => {
   it("mints a mention IRI that the same graph declares as a node", async () => {
-    const doc = JSON.parse(buildJsonLd(await exportPages("[[queries/y]]"))) as {
+    const doc = JSON.parse(buildJsonLd(await exportPages("[[concepts/y]]"))) as {
       "@graph": { "@id": string; mentions?: { "@id": string }[] }[];
     };
     const declared = new Set(doc["@graph"].map((node) => node["@id"]));
 
-    expect(declared.size).toBe(3);
+    expect(declared.size).toBe(2);
     for (const node of doc["@graph"]) {
       for (const mention of node.mentions ?? []) {
         expect(declared.has(mention["@id"])).toBe(true);
       }
     }
-  });
-
-  it("gives two pages that share a stem two distinct @ids", async () => {
-    const doc = JSON.parse(buildJsonLd(await exportPages("[[y]]"))) as {
-      "@graph": { "@id": string; mentions?: { "@id": string }[] }[];
-    };
-
-    expect(doc["@graph"].map((node) => node["@id"]).sort()).toEqual([
-      "urn:llmwiki:concepts/x",
-      "urn:llmwiki:concepts/y",
-      "urn:llmwiki:queries/y",
-    ]);
-    // A bare target keeps the concepts-first precedence the wiki resolves it with.
-    const source = doc["@graph"].find((node) => node["@id"] === "urn:llmwiki:concepts/x");
-    expect(source?.mentions).toEqual([{ "@id": "urn:llmwiki:concepts/y" }]);
   });
 });

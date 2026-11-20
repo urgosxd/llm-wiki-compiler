@@ -6,7 +6,8 @@
  *  - S1: a no-op change on a v2 store still migrates → persisted store version:3.
  *  - S11: the locked Core runs under a held lock without a deadlock; the wrapper
  *    self-locks when the caller holds none.
- *  - A2: a concept `foo` and a query `foo` are INDEPENDENT v3 records.
+ *  - A2: a v3 record is keyed by its qualified id, so only `concepts/foo` is one.
+ *  - A2 (OKF import): `refreshAfterImport` accepts that id and rejects `queries/foo`.
  *  - typed retrieval: an eligible typed entity page is embedded under its EntityId.
  *  - S2/CR8: a both-false typed page is NEVER sent to the provider.
  *  - A7: a reader leaves a v2 store byte-unchanged (read-only).
@@ -27,6 +28,7 @@ import * as providerMod from "../packages/wiki/src/utils/provider.js";
 import { writeProfileFile } from "./fixtures/profile-fixtures.js";
 import { readV3Store, conceptId } from "./fixtures/v3-store.js";
 import type { ProfilePack } from "../packages/wiki/src/profile/types.js";
+import type { PageId } from "../packages/wiki/src/utils/page-id.js";
 
 let embedCalls = 0;
 
@@ -111,20 +113,20 @@ describe("v3 flip — writer", () => {
     expect(store?.version).toBe(3);
   });
 
-  it("A2 (compile): a concept `foo` and a query `foo` are independent v3 records", async () => {
+  it("A2 (compile): the record is keyed by the qualified id, so `queries/foo` is not a record", async () => {
     const root = await makeRoot();
     stubProvider();
     await writeConcept(root, "foo", "Concept foo body.");
     await writeQuery(root, "foo", "Query foo body.");
 
-    await updateEmbeddings(root, [conceptId("foo"), "queries/foo"]);
+    await updateEmbeddings(root, [conceptId("foo"), "queries/foo" as PageId]);
     const store = await readV3Store(root);
     const ids = store?.entries.map((e) => e.pageId) ?? [];
     expect(ids).toContain("concepts/foo");
-    expect(ids).toContain("queries/foo");
+    expect(ids).not.toContain("queries/foo");
   });
 
-  it("A2 (trusted OKF import): refreshAfterImport invalidates concepts/foo and queries/foo independently", async () => {
+  it("A2 (trusted OKF import): refreshAfterImport rejects the removed category's id", async () => {
     const root = await makeRoot();
     stubProvider();
     await writeConcept(root, "foo", "Concept foo body.");
@@ -139,7 +141,7 @@ describe("v3 flip — writer", () => {
     }
     const ids = (await readV3Store(root))?.entries.map((e) => e.pageId) ?? [];
     expect(ids).toContain("concepts/foo");
-    expect(ids).toContain("queries/foo");
+    expect(ids).not.toContain("queries/foo");
   });
 });
 

@@ -1,5 +1,5 @@
 {
-  "pageCount": 6,
+  "pageCount": 5,
   "pages": [
     {
       "archived": false,
@@ -93,37 +93,6 @@
       "summary": "Stem with a space.",
       "tags": [],
       "title": "Foo Bar",
-      "updatedAt": "2024-01-02T00:00:00.000Z"
-    },
-    {
-      "archived": false,
-      "body": "\n# What is Alpha?\n\nAlpha is the core idea.^[alpha.md:1] See [[Alpha]].\n",
-      "citations": [
-        {
-          "end": 1,
-          "file": "alpha.md",
-          "start": 1
-        }
-      ],
-      "contentHash": "5d33d2e14051ceb7e2c80bf1b860b566e39d2f4ce03d8b9ddade33d921c5f046",
-      "contradicted": false,
-      "createdAt": "2024-01-01T00:00:00.000Z",
-      "freshnessStatus": "unverified",
-      "links": [
-        "alpha"
-      ],
-      "pageDirectory": "queries",
-      "path": "wiki/queries/what-is-alpha.md",
-      "slug": "what-is-alpha",
-      "sourceHashes": [
-        "ac8c4a0d8562eded6260ee91da0f6a45f206fea0583f99eb1dfb1ccf21c779b1"
-      ],
-      "sources": [
-        "alpha.md"
-      ],
-      "summary": "Generated answer.",
-      "tags": [],
-      "title": "What is Alpha?",
       "updatedAt": "2024-01-02T00:00:00.000Z"
     },
     {

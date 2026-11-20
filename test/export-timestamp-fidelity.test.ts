@@ -1,11 +1,11 @@
 /**
  * Export timestamp fidelity: `llmwiki export` must never invent a timestamp.
  *
- * The "field missing" branch is reachable in ordinary use — `llmwiki query
- * --save` writes `title`/`summary`/`type: "query"`/`createdAt` and no
- * `updatedAt` (src/commands/query-save.ts) — so a collector that fell back to
- * the export run's clock made two exports of an unchanged wiki differ, and the
- * invented instant reached every downstream format.
+ * The "field missing" branch is reachable in ordinary use — a page may declare
+ * `createdAt` and no `updatedAt` (`src/commands/query-save.ts` writes exactly
+ * that) — so a collector that fell back to the export run's clock made two
+ * exports of an unchanged wiki differ, and the invented instant reached every
+ * downstream format.
  *
  * The clock is FAKED and ADVANCED between the two collections rather than
  * left to wall time: two real calls can land inside the same millisecond and
@@ -36,8 +36,8 @@ const CONCEPT_UPDATED = "2024-06-01T00:00:00.000Z";
 const QUERY_CREATED = "2024-02-02T00:00:00.000Z";
 const TITLE = "Fixture Wiki";
 
-/** Exactly the frontmatter `query --save` writes: a top-level `type`, no `updatedAt`. */
-const SAVED_QUERY = { title: "Why?", summary: "Because.", type: "query", createdAt: QUERY_CREATED };
+/** A page that declares `createdAt` and no `updatedAt`, exactly what a saved answer writes today. */
+const CREATED_ONLY = { title: "Why?", summary: "Because.", createdAt: QUERY_CREATED };
 
 /** Render every page's OKF frontmatter — the bundle's per-doc header, as bytes. */
 function renderOkf(pages: ExportPage[]): string {
@@ -76,14 +76,14 @@ afterEach(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
 });
 
-/** Seed a wiki holding a fully-dated concept, an undated concept, and a saved query. */
+/** Seed a wiki holding a fully-dated concept, an undated concept, and a createdAt-only page. */
 async function seedWiki(): Promise<string> {
   dir = await makeTempRoot("export-ts");
   const concepts = path.join(dir, "wiki/concepts");
   const dated = { title: "Dated", summary: "s", createdAt: CONCEPT_CREATED, updatedAt: CONCEPT_UPDATED };
   await writePage(concepts, "dated", dated, "Body.");
   await writePage(concepts, "undated", { title: "Undated", summary: "s" }, "Body.");
-  await writePage(path.join(dir, "wiki/queries"), "why", SAVED_QUERY, "Body.");
+  await writePage(concepts, "why", CREATED_ONLY, "Body.");
   return dir;
 }
 
@@ -108,7 +108,7 @@ describe("export timestamps are read, never invented", () => {
     });
   });
 
-  it("dates a saved query by its own createdAt, not by the export run", async () => {
+  it("dates a page that declares only createdAt by that createdAt, not by the export run", async () => {
     const pages = await collectAt(await seedWiki(), FIRST_RUN);
     expect(pageOf(pages, "why")).toMatchObject({
       createdAt: QUERY_CREATED,
@@ -143,7 +143,7 @@ describe("export timestamps are read, never invented", () => {
     }
   });
 
-  it("agrees on a saved query's updated timestamp across every affected format", async () => {
+  it("agrees on a page's updated timestamp across every affected format", async () => {
     const pages = await collectAt(await seedWiki(), FIRST_RUN);
     const query = [pageOf(pages, "why")];
     for (const { name, render, updatedMarker } of AFFECTED_FORMATS) {
@@ -151,9 +151,11 @@ describe("export timestamps are read, never invented", () => {
     }
   });
 
-  it("types a saved query as an OKF query and a concept as a concept", async () => {
+  it("types a page as its category's OKF type", async () => {
     const pages = await collectAt(await seedWiki(), FIRST_RUN);
-    expect(mapPageToOkfFrontmatter(pageOf(pages, "why")).type).toBe("query");
+    // The wiki holds one page category, so every page carries that category's type —
+    // including the createdAt-only page that a saved answer writes.
+    expect(mapPageToOkfFrontmatter(pageOf(pages, "why")).type).toBe("concept");
     expect(mapPageToOkfFrontmatter(pageOf(pages, "dated")).type).toBe("concept");
   });
 

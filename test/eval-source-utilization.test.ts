@@ -1,7 +1,7 @@
 /**
  * Tests for src/eval/source-utilization.ts — source utilization metrics.
  * Verifies utilizationRate, uncitedSources, perSource detail, and
- * citation collection across concept and query pages.
+ * citation collection across the wiki's one page category.
  */
 
 import { evaluateSourceUtilization } from "../packages/wiki/src/eval/source-utilization.js";
@@ -134,22 +134,6 @@ async function assertSingleCited(env: ReturnType<typeof useLintTempRoot>, expect
     expect(result.perSource[0].citingPageCount).toBe(1);
   });
 
-  it("counts citations from query pages as well as concept pages", async () => {
-    await env.writeSource("shared.md", "# Shared\n\nContent.");
-
-    await env.writeConcept(
-      "concept-page",
-      fm("Concept") + "Concept page cites shared.^[shared.md]\n",
-    );
-    await env.writeQuery(
-      "query-page",
-      fm("Query") + "Query page also cites shared.^[shared.md]\n",
-    );
-
-    const result = await assertSingleCited(env, 2);
-    expect(result.perSource[0].citingPages).toEqual(["concepts/concept-page", "queries/query-page"]);
-  });
-
   it("handles multi-source citations (^[a.md, b.md]) correctly", async () => {
     await env.writeSource("a.md", "# A\n\nContent A.");
     await env.writeSource("b.md", "# B\n\nContent B.");
@@ -180,24 +164,6 @@ async function assertSingleCited(env: ReturnType<typeof useLintTempRoot>, expect
   });
 
 
-  it("distinguishes concept and query pages with the same slug", async () => {
-    await env.writeSource("src.md", "# Src\n\nContent.");
-    await env.writeConcept(
-      "collision",
-      fm("Concept Collision") + "Concept page cites src.^[src.md]\n",
-    );
-    await env.writeQuery(
-      "collision",
-      fm("Query Collision") + "Query page also cites src.^[src.md]\n",
-    );
-
-    const result = await assertSingleCited(env, 2);
-    expect(result.perSource[0].citingPages).toEqual(
-      expect.arrayContaining(["concepts/collision", "queries/collision"]),
-    );
-  });
-
-  
   it("ignores citations to nonexistent source files", async () => {
     await env.writeSource("real.md", "# Real\n\nContent.");
     await env.writeConcept(

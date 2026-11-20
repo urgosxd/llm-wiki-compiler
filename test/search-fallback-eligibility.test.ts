@@ -8,8 +8,8 @@
  *    (`includeInSearch:false`, or BOTH flags false) is NEVER enumerated, NEVER
  *    rendered into the selector prompt, and is DROPPED even if a stubbed LLM
  *    returns its pageId.
- *  - Finding 1 (NAMESPACE): a saved-query / typed / concept pick resolves to its
- *    real namespace (`queries|<type>|concepts`), never collapsed to `concepts/*`.
+ *  - Finding 1 (NAMESPACE): a typed / concept pick resolves to its real
+ *    namespace (`<type>|concepts`), never collapsed to a bare slug.
  *
  * Strategy: write NO embeddings.json (forces the fallback), stub `selectPages`'s
  * underlying `callClaude` to echo chosen pageId tokens, and inspect both the
@@ -38,13 +38,12 @@ const MIXED_PROFILE: ProfilePack = {
   },
 };
 
-/** Seed a mixed project (NO embeddings.json) with one page per typed type + a concept + a query. */
+/** Seed a mixed project (NO embeddings.json) with one page per typed type + a concept. */
 async function seedMixed(): Promise<string> {
   const root = await makeTempRoot("f-mixed");
   await writeFile(path.join(root, "wiki", "index.md"), "# Index\n");
   await writeProfileFile(root, MIXED_PROFILE);
   await writePage(path.join(root, "wiki/concepts"), "c-one", { title: "Concept One", summary: "cs" }, "Concept body.");
-  await writePage(path.join(root, "wiki/queries"), "q-one", { title: "Query One", summary: "qs" }, "Query body.");
   for (const [dir, slug, title] of [["notes", "n-one", "Note One"], ["papers", "p-one", "Paper One"], ["secrets", "s-one", "Secret One"]]) {
     await mkdir(path.join(root, "wiki", dir), { recursive: true });
     await writePage(path.join(root, "wiki", dir), slug, { title, summary: `${slug}-sum` }, `${title} body.`);
@@ -106,9 +105,9 @@ describe("selectFallbackRefs — namespace correctness + privacy drop (Findings 
     return refs.map((r) => r.pageId);
   }
 
-  it("a saved-query pick resolves to queries/<slug>, not concepts/<slug>", async () => {
-    const refsIds = await pick(await seedMixed(), ["queries/q-one"]);
-    expect(refsIds).toEqual(["queries/q-one"]);
+  it("a concept pick resolves to its qualified pageId", async () => {
+    const refsIds = await pick(await seedMixed(), ["concepts/c-one"]);
+    expect(refsIds).toEqual(["concepts/c-one"]);
   });
 
 
@@ -132,7 +131,7 @@ describe("selectFallbackRefs — namespace correctness + privacy drop (Findings 
     expect(userMsg).not.toContain("papers/p-one");
     expect(userMsg).not.toContain("secrets/s-one");
     expect(userMsg).not.toContain("Secret One");
-    expect(userMsg).toContain("queries/q-one");
+    expect(userMsg).toContain("concepts/c-one");
   });
 });
 
@@ -162,16 +161,16 @@ describe("selectFallbackRefs — collision + default project", () => {
   });
 
 
-  it("default project (no profile.json): concepts + queries enumerate and resolve; no crash", async () => {
+  it("default project (no profile.json): the wiki's pages enumerate and resolve; no crash", async () => {
     const root = await makeTempRoot("f-default");
     await writeFile(path.join(root, "wiki", "index.md"), "# Index\n");
     await writePage(path.join(root, "wiki/concepts"), "c-one", { title: "Concept", summary: "s" }, "Concept body.");
-    await writePage(path.join(root, "wiki/queries"), "q-one", { title: "Query", summary: "s" }, "Query body.");
+    await writePage(path.join(root, "wiki/concepts"), "c-two", { title: "Second", summary: "s" }, "Second body.");
 
-    await stubSelectPages(["concepts/c-one", "queries/q-one"]);
+    await stubSelectPages(["concepts/c-one", "concepts/c-two"]);
     const profile = await loadProfile(root);
     const { refs } = await selectFallbackRefs(root, "q", "search", profile);
-    expect(refs.map((r) => r.pageId)).toEqual(["concepts/c-one", "queries/q-one"]);
+    expect(refs.map((r) => r.pageId)).toEqual(["concepts/c-one", "concepts/c-two"]);
     expect(refs.every((r) => r.kind === "index")).toBe(true);
   });
 });

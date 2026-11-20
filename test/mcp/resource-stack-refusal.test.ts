@@ -166,8 +166,8 @@ describe("a Stack-scoped resource read with a database configured", () => {
   it("refuses the template listing, so the surface says why instead of listing nothing", async () => {
     if (!stack.harness.reachable) return;
     const server = buildServer(root);
-    const list = templateEntry(server, "wiki-query").resourceTemplate.listCallback;
-    expect(list, "wiki-query must register a list callback").toBeDefined();
+    const list = templateEntry(server, "wiki-concept").resourceTemplate.listCallback;
+    expect(list, "wiki-concept must register a list callback").toBeDefined();
 
     const answer = await outcome((list as NonNullable<typeof list>)());
 

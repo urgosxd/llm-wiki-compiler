@@ -144,16 +144,16 @@ describe("registry page source", () => {
 
   it("pairs records with the id each came from", async () => {
     await createPageWriteSink(harness.db, harness.stackId)({
-      directory: "queries", slug: "beta", body: PLAIN,
+      directory: "concepts", slug: "beta", body: PLAIN,
     });
 
     const pairs = await createRegistryPageSource(harness.db, harness.stackId).recordPairs([
-      "queries/beta",
-      "queries/missing",
+      "concepts/beta",
+      "concepts/missing",
     ]);
 
     expect(pairs).toHaveLength(1);
-    expect(pairs[0]?.pageId).toBe("queries/beta");
+    expect(pairs[0]?.pageId).toBe("concepts/beta");
     expect(pairs[0]?.record).toEqual({
       slug: "beta", title: "Beta", summary: "", body: "beta body",
     });
@@ -183,17 +183,17 @@ describe("registry page source", () => {
     // from single reads, including the orphan drop and the body trim.
     const sink = createPageWriteSink(harness.db, harness.stackId);
     await sink({ directory: "concepts", slug: "alpha", body: INDENTED });
-    await sink({ directory: "queries", slug: "beta", body: PLAIN });
+    await sink({ directory: "concepts", slug: "beta", body: PLAIN });
     await sink({ directory: "concepts", slug: "gone", body: ORPHAN });
     const source = createRegistryPageSource(harness.db, harness.stackId);
-    const ids = ["concepts/alpha", "queries/beta", "concepts/gone", "concepts/missing"];
+    const ids = ["concepts/alpha", "concepts/beta", "concepts/gone", "concepts/missing"];
 
     const batched = await source.recordPairs(ids);
     const oneByOne = [];
     for (const id of ids) oneByOne.push(...(await source.recordPairs([id])));
 
     expect(batched).toEqual(oneByOne);
-    expect(batched.map((pair) => pair.pageId)).toEqual(["concepts/alpha", "queries/beta"]);
+    expect(batched.map((pair) => pair.pageId)).toEqual(["concepts/alpha", "concepts/beta"]);
   });
 
   it("answers an empty batch without querying", async () => {

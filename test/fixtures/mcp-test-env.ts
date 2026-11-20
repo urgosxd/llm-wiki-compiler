@@ -71,7 +71,6 @@ export function useMcpRoot(prefix: string): McpRootHandle {
       `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
     await mkdir(path.join(handle.value, "wiki/concepts"), { recursive: true });
-    await mkdir(path.join(handle.value, "wiki/queries"), { recursive: true });
     await mkdir(path.join(handle.value, "sources"), { recursive: true });
     await mkdir(path.join(handle.value, ".llmwiki"), { recursive: true });
   });

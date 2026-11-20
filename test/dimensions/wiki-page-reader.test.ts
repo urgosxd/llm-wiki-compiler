@@ -97,14 +97,17 @@ describe("the database-backed wiki reader", () => {
   }, 30_000);
 
   it.skipIf(!provisioned)("restricts to the requested kinds", async () => {
-    await upsertStoredPage(harness.db, harness.stackId, pageOf("a-query", {
-      pageDirectory: "queries",
-      title: "A Query",
-    }));
+    await upsertStoredPage(harness.db, harness.stackId, pageOf("alpha", { title: "Alpha" }));
     const reader = createWikiPageReader({ stackId: harness.stackId, db: harness.db });
-    const result = await reader.read({ kinds: ["queries"], limit: 50 });
+    const result = await reader.read({ kinds: ["concepts"], limit: 50 });
     const kinds = result.ok ? result.value.entities.map((entity) => entity.kind) : [];
-    expect(kinds.every((kind) => kind === "queries")).toBe(true);
+    expect(kinds.length).toBeGreaterThan(0);
+    expect(kinds.every((kind) => kind === "concepts")).toBe(true);
+
+    // The removed category is not a page kind: asking for it answers nothing rather
+    // than listing every page as if the filter had not applied.
+    const removed = await reader.read({ kinds: ["queries" as never], limit: 50 });
+    expect(removed.ok && removed.value.entities).toEqual([]);
   }, 30_000);
 
   it.skipIf(!provisioned)("says unavailable for text search rather than nothing matched", async () => {

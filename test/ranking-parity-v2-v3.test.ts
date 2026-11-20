@@ -101,7 +101,7 @@ describe("ranking parity — pillar 1: v3 records rank as intended", () => {
   // consumers rank these pages in the intended order.
   const ALPHA_VEC = [0.96, 0.28];
   const BETA_VEC = [0.6, 0.8];
-  const pages = [live("concepts/alpha", "alpha", "Alpha", "core"), live("queries/beta", "beta", "Beta", "edge")];
+  const pages = [live("concepts/alpha", "alpha", "Alpha", "core"), live("concepts/beta", "beta", "Beta", "edge")];
   const healthy: ParsedStore = {
     version: 3,
     store: {
@@ -110,7 +110,7 @@ describe("ranking parity — pillar 1: v3 records rank as intended", () => {
       dimensions: 2,
       entries: [
         { pageId: "concepts/alpha", title: "Alpha", summary: "core", embeddingTextHash: pages[0]!.embeddingTextHash, vector: ALPHA_VEC, updatedAt: "2026-01-01T00:00:00.000Z" },
-        { pageId: "queries/beta", title: "Beta", summary: "edge", embeddingTextHash: pages[1]!.embeddingTextHash, vector: BETA_VEC, updatedAt: "2026-01-01T00:00:00.000Z" },
+        { pageId: "concepts/beta", title: "Beta", summary: "edge", embeddingTextHash: pages[1]!.embeddingTextHash, vector: BETA_VEC, updatedAt: "2026-01-01T00:00:00.000Z" },
       ],
       chunks: [],
     },
@@ -122,7 +122,7 @@ describe("ranking parity — pillar 1: v3 records rank as intended", () => {
     expect(reembedPageIds).toHaveLength(0);
     const byId = new Map(store.entries.map((e) => [e.pageId, e]));
     expect(byId.get("concepts/alpha")?.vector).toEqual(ALPHA_VEC);
-    expect(byId.get("queries/beta")?.vector).toEqual(BETA_VEC);
+    expect(byId.get("concepts/beta")?.vector).toEqual(BETA_VEC);
   });
 
   it("a v3 consumer ranks the pages in the intended order", async () => {
@@ -135,17 +135,17 @@ describe("ranking parity — pillar 1: v3 records rank as intended", () => {
       await writeEmbeddingStore(root, store);
       const profile = await loadProfile(root);
       const { hits } = await findRelevantPagesV3(root, store, "search", "core?", 5, profile);
-      expect(hits.map((h) => h.pageId)).toEqual(["concepts/alpha", "queries/beta"]);
+      expect(hits.map((h) => h.pageId)).toEqual(["concepts/alpha", "concepts/beta"]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
   });
 });
 
-/** Write the two live pages (concepts/alpha, queries/beta) the preserve pillar ranks. */
+/** Write the two live pages (concepts/alpha, concepts/beta) the preserve pillar ranks. */
 async function seedPreserveCorpus(root: string): Promise<void> {
   await writePage(path.join(root, "wiki/concepts"), "alpha", { title: "Alpha", summary: "core" }, "Alpha body.");
-  await writePage(path.join(root, "wiki/queries"), "beta", { title: "Beta", summary: "edge" }, "Beta body.");
+  await writePage(path.join(root, "wiki/concepts"), "beta", { title: "Beta", summary: "edge" }, "Beta body.");
 }
 
 // ---------------------------------------------------------------------------

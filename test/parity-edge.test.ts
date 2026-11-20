@@ -24,7 +24,7 @@ import { mkdtemp, rm, mkdir, writeFile, symlink, realpath } from "node:fs/promis
 import path from "node:path";
 import os from "node:os";
 import { collectRawWikiPages, scanEntityDir, type RawWikiPage } from "../packages/wiki/src/wiki/collect.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../packages/wiki/src/utils/constants.js";
+import { CONCEPTS_DIR } from "../packages/wiki/src/utils/constants.js";
 import { assertGolden } from "./parity/golden.js";
 
 /** Number of files written into the bulk directory to exercise readdir order. */
@@ -53,7 +53,6 @@ afterAll(async () => {
 async function buildEdgeCorpus(target: string): Promise<void> {
   const concepts = path.join(target, CONCEPTS_DIR);
   await mkdir(concepts, { recursive: true });
-  await mkdir(path.join(target, QUERIES_DIR), { recursive: true });
   await writeFile(path.join(concepts, "empty.md"), "");
   await writeFile(path.join(concepts, "malformed.md"), "---\ntitle: [unterminated\n---\n\n# Body\n");
   await writeFile(path.join(concepts, "no-body.md"), "---\ntitle: No Body\n---\n");
@@ -145,12 +144,12 @@ describe("collector confinement contract", () => {
 
   it("flags a symlinked entity directory as dirStatus invalid", async () => {
     outsideRoot = await mkdtemp(path.join(os.tmpdir(), "parity-edge-symdir-"));
-    const realQueriesTarget = await mkdtemp(path.join(os.tmpdir(), "parity-edge-qtarget-"));
+    const realTarget = await mkdtemp(path.join(os.tmpdir(), "parity-edge-symtarget-"));
     await mkdir(path.join(outsideRoot, "wiki"), { recursive: true });
-    await symlink(realQueriesTarget, path.join(outsideRoot, QUERIES_DIR));
-    const scan = await scanEntityDir(outsideRoot, QUERIES_DIR);
+    await symlink(realTarget, path.join(outsideRoot, CONCEPTS_DIR));
+    const scan = await scanEntityDir(outsideRoot, CONCEPTS_DIR);
     expect(scan.dirStatus).toBe("invalid");
     expect(scan.scans).toEqual([]);
-    await rm(realQueriesTarget, { recursive: true, force: true });
+    await rm(realTarget, { recursive: true, force: true });
   });
 });

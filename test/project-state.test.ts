@@ -21,7 +21,6 @@ import { writeLintCache } from "../packages/wiki/src/linter/cache.js";
 import {
   SOURCES_DIR,
   CONCEPTS_DIR,
-  QUERIES_DIR,
   LLMWIKI_DIR,
   LAST_LINT_FILE,
   INDEX_FILE,
@@ -162,11 +161,10 @@ describe("collectProjectState — structural warnings", () => {
     expect(state.warnings.map((w) => w.code)).toContain("sources-not-compiled");
   });
 
-  it("counts both concepts and queries toward wiki-ready classification", async () => {
-    await touchMarkdown(path.join(tmpDir, QUERIES_DIR), "q.md");
+  it("counts a concept page toward wiki-ready classification", async () => {
+    await touchMarkdown(path.join(tmpDir, CONCEPTS_DIR), "a.md");
     const state = await collectProjectState(tmpDir);
-    expect(state.conceptCount).toBe(0);
-    expect(state.queryCount).toBe(1);
+    expect(state.conceptCount).toBe(1);
     expect(recommendNextAction(state).state).toBe("wiki-ready");
   });
 });

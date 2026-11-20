@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { writeFile, symlink } from "fs/promises";
+import { writeFile, symlink, mkdir } from "fs/promises";
 import path from "path";
 import { makeTempRoot } from "./fixtures/temp-root.js";
 import { makeOutsideDir } from "./fixtures/outside-dir.js";
@@ -36,23 +36,25 @@ import type { ProfilePack, LoadedProfile } from "../packages/wiki/src/profile/ty
 // ---------------------------------------------------------------------------
 
 describe("buildLiveIdSet", () => {
-  it("returns qualified PageIds for concepts and queries without reading bodies", async () => {
+  it("returns qualified PageIds for every page without reading bodies", async () => {
     const root = await makeTempRoot("registry-ids");
     await writePage(path.join(root, "wiki/concepts"), "alpha", { title: "Alpha", summary: "s" }, "body text");
-    await writePage(path.join(root, "wiki/queries"), "beta", { title: "Beta", summary: "s" }, "body text");
-    const ids = await buildLiveIdSet(root, ["concepts", "queries"]);
+    await writePage(path.join(root, "wiki/concepts"), "beta", { title: "Beta", summary: "s" }, "body text");
+    const ids = await buildLiveIdSet(root, ["concepts"]);
     expect(ids.has("concepts/alpha")).toBe(true);
-    expect(ids.has("queries/beta")).toBe(true);
+    expect(ids.has("concepts/beta")).toBe(true);
     expect(ids.size).toBe(2);
   });
 
   it("scans only the requested namespaces", async () => {
     const root = await makeTempRoot("registry-ids-ns");
     await writePage(path.join(root, "wiki/concepts"), "gamma", { title: "G", summary: "" }, "body");
-    await writePage(path.join(root, "wiki/queries"), "delta", { title: "D", summary: "" }, "body");
+    await mkdir(path.join(root, "wiki/notes"), { recursive: true });
+    await writePage(path.join(root, "wiki/notes"), "delta", { title: "D", summary: "" }, "body");
     const ids = await buildLiveIdSet(root, ["concepts"]);
     expect(ids.has("concepts/gamma")).toBe(true);
-    expect(ids.has("queries/delta")).toBe(false);
+    expect(ids.has("concepts/delta")).toBe(false);
+    expect(ids.size).toBe(1);
   });
 
   it("returns empty set when namespace directory is absent", async () => {
@@ -176,8 +178,8 @@ describe("loadSelectedPagesByPageId", () => {
   it("resolves multiple live pageIds and returns their records", async () => {
     const root = await makeTempRoot("load-selected");
     await writePage(path.join(root, "wiki/concepts"), "a", { title: "A", summary: "sa" }, "body a");
-    await writePage(path.join(root, "wiki/queries"), "b", { title: "B", summary: "sb" }, "body b");
-    const records = await loadSelectedPagesByPageId(root, ["concepts/a", "queries/b"]);
+    await writePage(path.join(root, "wiki/concepts"), "b", { title: "B", summary: "sb" }, "body b");
+    const records = await loadSelectedPagesByPageId(root, ["concepts/a", "concepts/b"]);
     expect(records.map((r) => r.title).sort()).toEqual(["A", "B"]);
   });
 
@@ -211,11 +213,11 @@ describe("buildNamespaceDirs", () => {
   // resolving to its own path, and an unknown namespace NOT falling back to
   // `wiki/<ns>` — are gone with the ability to declare an entity type. What is
   // left is the invariant they were protecting, now unconditionally true: exactly
-  // the two reserved namespaces, at their canonical directories.
-  it("resolves concepts/queries to the reserved dirs", () => {
+  // the one reserved namespace, at its canonical directory.
+  it("resolves concepts to its reserved dir and refuses the removed category", () => {
     const dirs = buildNamespaceDirs();
     expect(dirs.get("concepts")).toBe("wiki/concepts");
-    expect(dirs.get("queries")).toBe("wiki/queries");
+    expect(dirs.get("queries")).toBeUndefined();
   });
 
   it("returns nothing for an unknown namespace (no wiki/<ns> fallback)", () => {
@@ -223,7 +225,7 @@ describe("buildNamespaceDirs", () => {
     expect(dirs.get("unknown-ns")).toBeUndefined();
   });
 
-  it("holds exactly the two reserved namespaces", () => {
-    expect(buildNamespaceDirs().size).toBe(2);
+  it("holds exactly the one reserved namespace", () => {
+    expect(buildNamespaceDirs().size).toBe(1);
   });
 });

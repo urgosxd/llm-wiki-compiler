@@ -58,21 +58,6 @@
     },
     {
       "archived": false,
-      "body": "\n# What is Alpha?\n\nAlpha is the core idea.^[alpha.md:1] See [[Alpha]].\n",
-      "createdAt": "2024-01-01T00:00:00.000Z",
-      "links": [
-        "alpha"
-      ],
-      "orphaned": false,
-      "pageDirectory": "queries",
-      "slug": "what-is-alpha",
-      "summary": "Generated answer.",
-      "tags": [],
-      "title": "What is Alpha?",
-      "updatedAt": "2024-01-02T00:00:00.000Z"
-    },
-    {
-      "archived": false,
       "body": "\n# 研究\n\nProves a unicode/CJK stem is preserved verbatim.\n",
       "createdAt": "2024-01-01T00:00:00.000Z",
       "links": [],

@@ -21,14 +21,12 @@ import { makeLintTempRoot } from "./fixtures/lint-temp-root.js";
 
 let tmpDir: string;
 let writeConcept: (slug: string, content: string) => Promise<void>;
-let writeQuery: (slug: string, content: string) => Promise<void>;
 let writeSource: (name: string, content: string) => Promise<void>;
 
 beforeEach(async () => {
   const fx = await makeLintTempRoot("lint-test");
   tmpDir = fx.root;
   writeConcept = fx.writeConceptPage;
-  writeQuery = fx.writeQueryPage;
   writeSource = fx.writeSourceFile;
 });
 
@@ -61,9 +59,9 @@ describe("checkBrokenWikilinks", () => {
     expect(results[0].message).toContain("Nonexistent Topic");
   });
 
-  it("resolves wikilinks across concepts and queries", async () => {
+  it("resolves a wikilink that names another page's title", async () => {
     await writeConcept("intro", "---\ntitle: Intro\n---\nSee [[My Query]].");
-    await writeQuery("my-query", "---\ntitle: My Query\n---\nAnswer to the query.");
+    await writeConcept("my-query", "---\ntitle: My Query\n---\nAnswer to the query.");
 
     const results = await checkBrokenWikilinks(tmpDir, process.env);
     expect(results).toHaveLength(0);

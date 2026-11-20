@@ -1,6 +1,6 @@
 /**
  * Shared test helper for creating temporary llmwiki project roots.
- * Used by tests that need a realistic filesystem layout (wiki/concepts, wiki/queries).
+ * Used by tests that need a realistic filesystem layout (wiki/concepts).
  *
  * Also exports `useTempRoot`, a composable that manages the full chdir lifecycle
  * (create → chdir in beforeEach, restore → rm in afterEach) so individual test
@@ -14,7 +14,15 @@ import { beforeEach, afterEach, vi } from "vitest";
 
 /**
  * Create a temp directory simulating an llmwiki project root.
- * Creates wiki/concepts and wiki/queries subdirectories.
+ * Creates the wiki/concepts subdirectory — the wiki's one page category — plus
+ * `wiki/queries`.
+ *
+ * `wiki/queries` is NOT a page category and the collector never reads it. It is
+ * created here because where `query --save` publishes is still undecided (S6), and
+ * several suites seed a file inside it on purpose: the point of those cases is that
+ * the page is left UNCOLLECTED and, on the write path, REFUSED. Removing the
+ * directory would turn each of them into an ENOENT instead of the assertion they
+ * exist to make.
  * @param prefix - Short label for the temp directory name.
  * @returns Absolute path to the temporary root.
  */

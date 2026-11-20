@@ -7,15 +7,15 @@ import { makeTempRoot } from "./fixtures/temp-root.js";
 import { writePage } from "./fixtures/write-page.js";
 
 /**
- * Tests that the query system loads pages from both wiki/concepts/ and
- * wiki/queries/ directories. Calls the real loadSelectedPages function
- * to validate the actual multi-directory lookup behavior.
+ * Tests that the query system loads selected pages out of the wiki's one page
+ * category. Calls the real loadSelectedPages function to validate the actual
+ * lookup behavior.
  *
- * Validates the "compounding knowledge" principle: saved query answers
- * become retrievable context for future queries.
+ * Validates the "compounding knowledge" principle: answers filed back into the
+ * wiki become retrievable context for future queries.
  */
 
-describe("query page loading from multiple directories", () => {
+describe("query page loading from the wiki's page category", () => {
   let root: string;
 
   beforeEach(async () => {
@@ -31,32 +31,15 @@ describe("query page loading from multiple directories", () => {
     expect(result).toContain("--- Page: neural-networks ---");
   });
 
-  it("loads saved query pages from wiki/queries/", async () => {
-    await writePage(path.join(root, "wiki/queries"), "what-is-backprop", { title: "What is Backprop?", summary: "Summary of What is Backprop?" }, "Backpropagation explained.");
-
-    const result = await loadSelectedPages(root, ["what-is-backprop"]);
-    expect(result).toContain("What is Backprop?");
-    expect(result).toContain("Backpropagation explained.");
-  });
-
-  it("loads pages from both directories in a single query", async () => {
+  it("loads several pages in a single query", async () => {
     await writePage(path.join(root, "wiki/concepts"), "transformers", { title: "Transformers", summary: "Summary of Transformers" }, "Attention is all you need.");
-    await writePage(path.join(root, "wiki/queries"), "how-do-transformers-work", { title: "How do Transformers work?", summary: "Summary of How do Transformers work?" }, "They use self-attention.");
+    await writePage(path.join(root, "wiki/concepts"), "how-do-transformers-work", { title: "How do Transformers work?", summary: "Summary of How do Transformers work?" }, "They use self-attention.");
 
     const result = await loadSelectedPages(root, ["transformers", "how-do-transformers-work"]);
     expect(result).toContain("--- Page: transformers ---");
     expect(result).toContain("--- Page: how-do-transformers-work ---");
     expect(result).toContain("Attention is all you need.");
     expect(result).toContain("They use self-attention.");
-  });
-
-  it("prefers concepts/ over queries/ for same slug", async () => {
-    await writePage(path.join(root, "wiki/concepts"), "attention", { title: "Attention (Concept)", summary: "Summary of Attention (Concept)" }, "The concept version.");
-    await writePage(path.join(root, "wiki/queries"), "attention", { title: "Attention (Query)", summary: "Summary of Attention (Query)" }, "The query version.");
-
-    const result = await loadSelectedPages(root, ["attention"]);
-    expect(result).toContain("Attention (Concept)");
-    expect(result).not.toContain("Attention (Query)");
   });
 
   it("skips missing pages without failing", async () => {
@@ -83,19 +66,5 @@ describe("query page loading from multiple directories", () => {
     const result = await loadSelectedPages(root, ["stale-concept", "fresh"]);
     expect(result).not.toContain("Stale Concept");
     expect(result).toContain("Fresh");
-  });
-
-  it("falls through to queries/ when concept is orphaned", async () => {
-    const orphanFm = buildFrontmatter({ title: "Attention", summary: "Old", orphaned: true });
-    await writeFile(
-      path.join(root, "wiki/concepts/attention.md"),
-      `${orphanFm}\n\nOrphaned concept.\n`,
-    );
-    await writePage(path.join(root, "wiki/queries"), "attention", { title: "Attention (Query)", summary: "Summary of Attention (Query)" }, "Live query answer.");
-
-    const result = await loadSelectedPages(root, ["attention"]);
-    expect(result).toContain("Attention (Query)");
-    expect(result).toContain("Live query answer.");
-    expect(result).not.toContain("Orphaned concept.");
   });
 });

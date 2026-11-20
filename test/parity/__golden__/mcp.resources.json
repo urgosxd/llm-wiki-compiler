@@ -2,7 +2,7 @@
   "index": [
     {
       "mimeType": "text/markdown",
-      "text": "# Wiki Index\n\n## Concepts\n- [[alpha]]\n- [[beta]]\n\n## Queries\n- [[what-is-alpha]]\n",
+      "text": "# Wiki Index\n\n## Concepts\n- [[alpha]]\n- [[beta]]\n",
       "uri": "llmwiki://index"
     }
   ],
@@ -34,10 +34,6 @@
     {
       "name": "orphan",
       "uri": "llmwiki://concept/orphan"
-    },
-    {
-      "name": "what-is-alpha",
-      "uri": "llmwiki://query/what-is-alpha"
     },
     {
       "name": "wiki-index",

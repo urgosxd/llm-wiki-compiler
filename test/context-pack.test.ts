@@ -21,7 +21,7 @@ import { estimateTokens, estimatePackTokens } from "../packages/wiki/src/context
 import { PROMPT_ECHO_MAX_LENGTH } from "../packages/wiki/src/context/types.js";
 import { retrieveSemanticChunks } from "../packages/wiki/src/context/retrieval.js";
 import type { SemanticChunkHit } from "../packages/wiki/src/context/retrieval.js";
-import { CONCEPTS_DIR, QUERIES_DIR } from "../packages/wiki/src/utils/constants.js";
+import { CONCEPTS_DIR } from "../packages/wiki/src/utils/constants.js";
 
 // Stub semantic retrieval at the module boundary so each test can drive
 // build.ts deterministically without touching disk-resident embedding
@@ -216,7 +216,7 @@ describe("buildContextPack — suggestedActions prefix matches recommendNextActi
   });
 
   it("keeps the primary first and does not repeat the same call with new prose", async () => {
-    await writePage(path.join(tmpDir, QUERIES_DIR), "q", "QueryPage");
+    await writePage(path.join(tmpDir, CONCEPTS_DIR), "q", "QueryPage");
     const pack = await buildContextPack({ root: tmpDir, prompt: "querypage" });
     const tools = pack.suggestedActions.map((a) => a.executable?.tool);
     // The shared table and the context-specific suffix both name the same call, so the

@@ -28,7 +28,7 @@ describe("page-id grammar", () => {
     expect(pageDirectoryFromPageId("queries/x")).toBe("queries");
     expect(slugFromPageId("papers/x")).toBe("x");
     expect(isReservedNamespace("concepts")).toBe(true);
-    expect(isReservedNamespace("queries")).toBe(true);
+    expect(isReservedNamespace("queries")).toBe(false);
     expect(isReservedNamespace("papers")).toBe(false);
   });
 });

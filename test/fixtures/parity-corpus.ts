@@ -16,7 +16,6 @@
  *   - an EMPTY concept page (empty edge for body-derived surfaces)
  *   - a normal concept page with a `^[src:line]` citation
  *   - a wikilink-with-alias (`[[Target|shown text]]`)
- *   - a query page (the queries/ namespace)
  *   - NON-SLUG-SAFE filenames: a stem with a SPACE (`Foo Bar.md`) and a
  *     stem with a CJK char (`研究.md`). These prove the default collector
  *     preserves raw stems verbatim — a later profile-refactor task must
@@ -37,7 +36,6 @@ import { buildFrontmatter } from "../../packages/wiki/src/utils/markdown.js";
 import { hashFile } from "../../packages/wiki/src/compiler/hasher.js";
 import {
   CONCEPTS_DIR,
-  QUERIES_DIR,
   SOURCES_DIR,
   STATE_FILE,
   INDEX_FILE,
@@ -57,8 +55,8 @@ const STALE_SOURCE_BODY = "# Beta source\n\nBeta has drifted since last compile.
 const STALE_RECORDED_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
 
 /**
- * Build the fixed parity corpus under `root`. Writes sources, concept and
- * query pages (including non-slug-safe stems), a wiki index, and a pinned
+ * Build the fixed parity corpus under `root`. Writes sources, concept pages
+ * (including non-slug-safe stems), a wiki index, and a pinned
  * `.llmwiki/state.json`. Idempotent for a fresh directory.
  *
  * @param root - Absolute path to the (empty) project root to populate.
@@ -67,15 +65,13 @@ export async function buildParityCorpus(root: string): Promise<void> {
   await ensureDirs(root);
   await writeSources(root);
   await writeConceptPages(root);
-  await writeQueryPage(root);
   await writeIndex(root);
   await writeState(root);
 }
 
-/** Create the standard wiki/concepts, wiki/queries, sources, and .llmwiki dirs. */
+/** Create the standard wiki/concepts, sources, and .llmwiki dirs. */
 async function ensureDirs(root: string): Promise<void> {
   await mkdir(path.join(root, CONCEPTS_DIR), { recursive: true });
-  await mkdir(path.join(root, QUERIES_DIR), { recursive: true });
   await mkdir(path.join(root, SOURCES_DIR), { recursive: true });
   await mkdir(path.join(root, ".llmwiki"), { recursive: true });
 }
@@ -153,17 +149,6 @@ async function writeNonSlugSafePages(dir: string): Promise<void> {
   );
 }
 
-/** Write the single query page (queries/ namespace). */
-async function writeQueryPage(root: string): Promise<void> {
-  const dir = path.join(root, QUERIES_DIR);
-  await writePageRaw(
-    dir,
-    "what-is-alpha",
-    conceptFields({ title: "What is Alpha?", summary: "Generated answer.", sources: ["alpha.md"], tags: [] }),
-    "# What is Alpha?\n\nAlpha is the core idea.^[alpha.md:1] See [[Alpha]].",
-  );
-}
-
 /** Write the auto-index page (wiki/index.md). */
 async function writeIndex(root: string): Promise<void> {
   const body = [
@@ -172,9 +157,6 @@ async function writeIndex(root: string): Promise<void> {
     "## Concepts",
     "- [[alpha]]",
     "- [[beta]]",
-    "",
-    "## Queries",
-    "- [[what-is-alpha]]",
     "",
   ].join("\n");
   await writeFile(path.join(root, INDEX_FILE), body);

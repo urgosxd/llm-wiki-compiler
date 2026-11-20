@@ -118,7 +118,7 @@ describe("query page-selection system prompt exact value", () => {
 const TITLE_SHAPED_PAGES = [
   { directory: "concepts", stem: "7-subdominios-ddd", title: "Subdominios DDD" },
   { directory: "concepts", stem: "Raw Name", title: "Raw Name and Notes" },
-  { directory: "queries", stem: "rbac-por-oficina", title: "RBAC por oficina" },
+  { directory: "concepts", stem: "rbac-por-oficina", title: "RBAC por oficina" },
 ] as const;
 
 const stagedRoots: string[] = [];

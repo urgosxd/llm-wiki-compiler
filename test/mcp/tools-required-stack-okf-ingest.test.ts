@@ -278,7 +278,7 @@ describe("S2: a call with no stackId is refused and touches nothing", () => {
         // neither.
         const served = await client.callTool({ name: "wiki_status", arguments: { stackId: named.harness.stackId } });
         expect(served.isError).toBeFalsy();
-        expect(payloadOf(served)).toMatchObject({ pages: { concepts: 1, queries: 0, total: 1 } });
+        expect(payloadOf(served)).toMatchObject({ pages: { concepts: 1, total: 1 } });
 
         // Per Stack, and only Stacks this test owns, so a sibling suite's fixture cannot
         // look like a write of ours and ours cannot hide in a global total.

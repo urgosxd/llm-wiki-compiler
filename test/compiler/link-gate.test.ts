@@ -189,16 +189,6 @@ describe("link gate — behaviour that must not be lost", () => {
     expect(await readBody(root, "networks")).toBe("\nNetworks use [[graph-theory|Graph Theory]] daily.\n");
   });
 
-  it("keeps a link to a queries-namespace page, which the page set has always resolved", async () => {
-    const root = await tempRoot("gate-queries-target");
-    await writePage(path.join(root, "wiki", "queries"), "saved", { title: "Saved Query" }, "Query body.");
-    await writeRunPage(root, "networks", "Networks", "## Uses\n\nNetworks use [[queries/saved|Saved Query]] daily.");
-
-    await runLinkPhase(root, ["networks"], ["networks"]);
-
-    expect(await readBody(root, "networks")).toContain("[[queries/saved|Saved Query]]");
-  });
-
   it("leaves a page with no links and no mentions byte-identical", async () => {
     const root = await tempRoot("gate-no-links");
     await writeRunPage(root, "networks", "Networks", "Networks hold facts.");

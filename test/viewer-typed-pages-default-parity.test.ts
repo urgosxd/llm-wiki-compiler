@@ -46,8 +46,7 @@ const GOLDEN_ENVELOPE = {
   stateStatus: "missing",
   profileId: "default",
   counts: {
-    concepts: 1,
-    queries: 1,
+    concepts: 2,
     sourceFiles: 1,
     pendingReviews: 0,
     compiledSources: 0,
@@ -58,7 +57,7 @@ const GOLDEN_ENVELOPE = {
   sourceFilenames: ["s.md"],
   index: { available: false, href: "/#/index" },
   recentPages: [
-    { id: "queries/beta", pageDirectory: "queries", slug: "beta", title: "Beta", updatedAt: "2026-01-03T00:00:00.000Z" },
+    { id: "concepts/beta", pageDirectory: "concepts", slug: "beta", title: "Beta", updatedAt: "2026-01-03T00:00:00.000Z" },
     { id: "concepts/alpha", pageDirectory: "concepts", slug: "alpha", title: "Alpha", updatedAt: "2026-01-02T00:00:00.000Z" },
   ],
   pages: [
@@ -76,12 +75,12 @@ const GOLDEN_ENVELOPE = {
       unresolvedCitationCount: 0,
     },
     {
-      id: "queries/beta",
-      pageDirectory: "queries",
+      id: "concepts/beta",
+      pageDirectory: "concepts",
       slug: "beta",
       title: "Beta",
-      kind: "query",
-      summary: "The beta query.",
+      kind: "concept",
+      summary: "The beta concept.",
       updatedAt: "2026-01-03T00:00:00.000Z",
       warnings: [],
       freshness: FRESH_UNVERIFIED,
@@ -98,7 +97,7 @@ const GOLDEN_PAGE = {
   pageDirectory: "concepts",
   slug: "alpha",
   citations: [{ raw: "s.md:1-2", spans: [{ file: "s.md", lines: { start: 1, end: 2 } }] }],
-  outgoingLinks: ["queries/beta"],
+  outgoingLinks: ["concepts/beta"],
   frontmatter: {
     title: "Alpha",
     kind: "concept",
@@ -133,8 +132,8 @@ async function seedDefaultProject(): Promise<string> {
     '---\ntitle: Alpha\nkind: concept\nsummary: The alpha concept.\ncreatedAt: "2026-01-01T00:00:00.000Z"\nupdatedAt: "2026-01-02T00:00:00.000Z"\n---\nAlpha links to [[Beta]] and cites a source.^[s.md:1-2]\n',
   );
   await writeFile(
-    path.join(root, "wiki/queries/beta.md"),
-    '---\ntitle: Beta\ntype: query\nsummary: The beta query.\ncreatedAt: "2026-01-03T00:00:00.000Z"\n---\nBeta answers a question.\n',
+    path.join(root, "wiki/concepts/beta.md"),
+    '---\ntitle: Beta\nkind: concept\nsummary: The beta concept.\ncreatedAt: "2026-01-03T00:00:00.000Z"\n---\nBeta answers a question.\n',
   );
   await writeFile(path.join(root, "sources/s.md"), "Source text line one.\nLine two.\n");
   return root;

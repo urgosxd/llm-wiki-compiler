@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "vitest";
-import { writeFile, mkdir, readFile, symlink } from "fs/promises";
+import { writeFile, readFile, symlink } from "fs/promises";
 import path from "path";
 import { execFileSync } from "node:child_process";
 import { repairLinks } from "../packages/wiki/src/compiler/link-repair.js";
@@ -77,12 +77,10 @@ describe("repairLinks", () => {
     expect(await repairLinks(tmpDir, process.env)).toEqual([]);
   });
 
-  it("does not collapse two live namespaces into one prefix candidate", async () => {
+  it("does not collapse two live prefix candidates into one", async () => {
     await writePage("argo-cd-guide", "Details.");
+    await writePage("argo-cd-guide-extra", "More details.");
     await writePage("deployment", "See [[Argo CD]].");
-    const queries = path.join(tmpDir, "wiki/queries");
-    await mkdir(queries, { recursive: true });
-    await writeFile(path.join(queries, "argo-cd-guide.md"), "Query details.");
     expect(await repairLinks(tmpDir, process.env)).toEqual([]);
   });
 
