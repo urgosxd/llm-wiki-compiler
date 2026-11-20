@@ -24,6 +24,15 @@ export interface LintSummary {
   warnings: number;
   info: number;
   results: LintResult[];
+  /**
+   * The health axes this run could and could not measure, each carrying the
+   * population it was measured against or the reason it was not.
+   *
+   * OPTIONAL on the TYPE only, so consumers that build a summary by hand keep
+   * compiling unchanged: `lint` always populates it, and the frozen parity goldens
+   * record it, so a run that stopped reporting it would redden rather than pass.
+   */
+  readonly health?: import("./health.js").HealthReportV1;
 }
 
 export type LintRule = (root: string) => Promise<LintResult[]>;

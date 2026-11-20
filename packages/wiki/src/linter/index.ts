@@ -38,6 +38,7 @@ import {
   withRawPageSource,
   withSourceDocuments,
 } from "../dimensions/wiki/page-source-seam.js";
+import { buildHealthReportV1, type HealthReportV1 } from "./health.js";
 
 /** Rule-only lint checks that don't depend on the schema layer. */
 /**
@@ -119,13 +120,20 @@ function countBySeverity(
   return results.filter((r) => r.severity === severity).length;
 }
 
-/** Build a summary from a flat result list, computing the severity counts. */
-function summarize(results: LintResult[]): LintSummary {
+/**
+ * Build a summary from a flat result list, computing the severity counts.
+ *
+ * The health block is REQUIRED here rather than optional: every run states what it
+ * measured and what it could not, so no caller of this function can build a summary
+ * that silently omits the axes (see `./health.ts`).
+ */
+function summarize(results: LintResult[], health: HealthReportV1): LintSummary {
   return {
     errors: countBySeverity(results, "error"),
     warnings: countBySeverity(results, "warning"),
     info: countBySeverity(results, "info"),
     results,
+    health,
   };
 }
 
@@ -161,6 +169,27 @@ function sourceTextByFilename(
 }
 
 /**
+ * One run's page corpus, and whether the run resolved recorded source ROWS.
+ *
+ * The second half exists because of what a count means without it: the health axes
+ * that join a page against its recorded source (A1, A2, A3) have nothing to join on
+ * a Stack with no source rows, and reporting them as `0` there would be a green that
+ * proves nothing. `false` is what makes those axes say `no-verificado` instead.
+ */
+interface ResolvedLintCorpus {
+  readonly corpus: LintCorpus;
+  readonly hasRecordedSources: boolean;
+}
+
+/**
+ * One lint run: the findings, and what the run resolved for its health block.
+ */
+interface CollectedLintRun {
+  readonly groups: TieredResultGroupV1[];
+  readonly hasRecordedSources: boolean;
+}
+
+/**
  * Resolve the pages this run may inspect, from whichever corpus the project has.
  *
  * On a Stack the pages are rows; `collectAllPages` would walk an empty `wiki/`
@@ -170,27 +199,39 @@ function sourceTextByFilename(
  *
  * @param root - Project root, used only by the on-disk fallback.
  * @param scope - Which pages this run claims.
- * @returns The corpus, ready for {@link withLintCorpus}.
+ * @returns The corpus, ready for {@link withLintCorpus}, and whether any recorded
+ *   source row exists to measure it against.
  */
 async function resolveLintCorpus(
   root: string,
   scope: PageScope,
   env: NodeJS.ProcessEnv,
-): Promise<LintCorpus> {
+): Promise<ResolvedLintCorpus> {
   return await withRawPageSource(root, env, async (source) => {
     if (source === undefined) {
       // File-backed: no corpus override for sources either, so the citation rules
-      // keep reading `sources/` exactly as they always have.
-      return { pages: (await collectAllPages(root, scope)).map((page) => ({ ...page })) };
+      // keep reading `sources/` exactly as they always have. A file-backed project
+      // has no Stack, hence no RECORDED sources — the health axes say so rather
+      // than reporting unknown coverage as perfect coverage.
+      return {
+        corpus: { pages: (await collectAllPages(root, scope)).map((page) => ({ ...page })) },
+        hasRecordedSources: false,
+      };
     }
     // A Stack's citation targets are its `source_documents` rows. Without this the
     // citation rules join every cited filename against `sources/`, where a Stack
     // has nothing, and report EVERY citation as broken.
-    const sources = await withSourceDocuments(env, async (listing) => {
+    const documents = await withSourceDocuments(env, async (listing) => {
       if (listing === undefined) return undefined;
-      return sourceTextByFilename(await listing.list());
+      const rows = await listing.list();
+      // COUNTED SEPARATELY from the text map: a row that carries no text is still a
+      // recorded source, so it must not be what makes a Stack look sourceless.
+      return { count: rows.length, text: sourceTextByFilename(rows) };
     });
-    return corpusFromRawPages(await source.collect(), scope, sources);
+    return {
+      corpus: corpusFromRawPages(await source.collect(), scope, documents?.text),
+      hasRecordedSources: (documents?.count ?? 0) > 0,
+    };
   });
 }
 
@@ -198,9 +239,10 @@ async function collectTieredGroups(
   root: string,
   scope: PageScope,
   env: NodeJS.ProcessEnv,
-): Promise<TieredResultGroupV1[]> {
-  const corpus = await resolveLintCorpus(root, scope, env);
-  return await withLintCorpus(corpus, () => collectGroupsInScope(root, scope, env));
+): Promise<CollectedLintRun> {
+  const { corpus, hasRecordedSources } = await resolveLintCorpus(root, scope, env);
+  const groups = await withLintCorpus(corpus, () => collectGroupsInScope(root, scope, env));
+  return { groups, hasRecordedSources };
 }
 
 /** The rule fan-out itself, run with a corpus already in scope. */
@@ -246,7 +288,11 @@ export async function lint(
 ): Promise<LintSummary> {
   // lint is intentionally not journaled to log.md — it is a read-only check,
   // and the MCP `lint_wiki` tool documents it as non-mutating.
-  return summarize((await collectTieredGroups(root, "generic", env)).flatMap((group) => group.results));
+  const { groups, hasRecordedSources } = await collectTieredGroups(root, "generic", env);
+  return summarize(
+    groups.flatMap((group) => group.results),
+    buildHealthReportV1({ hasRecordedSources }),
+  );
 }
 
 /**
@@ -264,7 +310,7 @@ export async function lint(
  *
  * EXPOSED SO A CONTROL CAN PIN THE COMPLETE SET. Mis-tiering is silent by
  * nature — a model's judgement filed as `deterministic` makes
- * {@link TieredLintReportV1.deterministicErrors} claim a wiki is broken when it
+ * {@link TieredLintReportV1.deterministic} claim a wiki is broken when it
  * only holds an opinion — and no behavioural test catches it, because the rule
  * still runs and still reports. The label is the rule FUNCTION's own name, so
  * the list is derived from the registry rather than hand-written beside it and
@@ -281,7 +327,7 @@ export async function lintByTier(
   root: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<TieredLintReportV1> {
-  return tieredReport(await collectTieredGroups(root, "generic", env));
+  return tieredReport((await collectTieredGroups(root, "generic", env)).groups);
 }
 
 /**
@@ -298,6 +344,12 @@ export async function lintBothViews(
   scope: PageScope = "generic",
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ summary: LintSummary; tiered: TieredLintReportV1 }> {
-  const groups = await collectTieredGroups(root, scope, env);
-  return { summary: summarize(groups.flatMap((group) => group.results)), tiered: tieredReport(groups) };
+  const { groups, hasRecordedSources } = await collectTieredGroups(root, scope, env);
+  return {
+    summary: summarize(
+      groups.flatMap((group) => group.results),
+      buildHealthReportV1({ hasRecordedSources }),
+    ),
+    tiered: tieredReport(groups),
+  };
 }

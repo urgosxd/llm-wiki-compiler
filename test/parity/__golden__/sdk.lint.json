@@ -1,5 +1,61 @@
 {
   "errors": 0,
+  "health": {
+    "attribution": {
+      "reason": "Primary-source coverage is what the health axes measure; additional attribution is unverified.",
+      "state": "no-verificado"
+    },
+    "axes": [
+      {
+        "axis": "A1-coverage",
+        "count": 0,
+        "items": [],
+        "population": 0,
+        "reason": "The Stack has no recorded sources, so this axis was not measured; an unknown coverage is not a clean one.",
+        "state": "no-verificado"
+      },
+      {
+        "axis": "A2-freshness",
+        "count": 0,
+        "items": [],
+        "population": 0,
+        "reason": "The Stack has no recorded sources, so this axis was not measured; an unknown coverage is not a clean one.",
+        "state": "no-verificado"
+      },
+      {
+        "axis": "A3-fake-source",
+        "count": 0,
+        "items": [],
+        "population": 0,
+        "reason": "The Stack has no recorded sources, so this axis was not measured; an unknown coverage is not a clean one.",
+        "state": "no-verificado"
+      },
+      {
+        "axis": "A4-broken-wikilink",
+        "count": 0,
+        "items": [],
+        "population": 0,
+        "reason": "A4 broken wikilink is not reported as an axis yet: the existing rule reports findings without a population.",
+        "state": "no-verificado"
+      },
+      {
+        "axis": "A5-link-graph",
+        "count": 0,
+        "items": [],
+        "population": 0,
+        "reason": "A5 link-graph integrity is not measured yet: no derived-view agreement check is registered.",
+        "state": "no-verificado"
+      }
+    ],
+    "scope": {
+      "axes": "concept-pages",
+      "excludedCategories": [
+        "queries"
+      ],
+      "existingRules": "generic",
+      "statement": "Health axes measure concept pages only; query pages are not counted in any axis. The errors, warnings and info totals above come from the existing rules, which cover both concept pages and query pages."
+    }
+  },
   "info": 0,
   "results": [
     {

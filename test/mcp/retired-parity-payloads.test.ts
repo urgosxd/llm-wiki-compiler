@@ -193,8 +193,9 @@ describe("payloads the retired parity captures used to freeze", () => {
       results: Array<{ file: string; message: string; rule: string; severity: string }>;
     };
 
-    // The four counters the capture froze, plus the finding envelope it asserted.
-    expect(Object.keys(summary).sort()).toEqual(["errors", "info", "results", "warnings"]);
+    // The five keys the capture froze: the three counters, the health block, and
+    // the finding envelope it asserted.
+    expect(Object.keys(summary).sort()).toEqual(["errors", "health", "info", "results", "warnings"]);
     expect(Number.isInteger(summary.warnings)).toBe(true);
     expect(summary.warnings).toBe(summary.results.filter((r) => r.severity === "warning").length);
     expect(summary.errors + summary.info + summary.warnings).toBe(summary.results.length);
