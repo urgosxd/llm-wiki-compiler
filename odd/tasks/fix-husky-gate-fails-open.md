@@ -80,8 +80,9 @@ Rejected candidates, with the reason:
 | T2 | S1, S2, S5, S6 | worker: fail-closed wiring + RED test | fix(hooks): refuse to commit when the hook chain is not wired (64a43342); test(hooks): pin the remaining wiring refusals (718945d0) |
 | T3 | S3 | worker: shared Node selection for all three hooks | fix(hooks): share one Node selection across every hook (f08207ad); test(hooks): copy the committed hook chain into the fixture (8384af72) |
 | T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses (cb364b6f); docs(odd): record the S4 decision and the T4 measurements (6274af5c) |
-| T5 | S5, S7, S8, S9 | verify: independent verification | none |
-| T6 | S1, S3, S5 | worker: repair the full-suite regressions | test(hooks): copy the whole committed hook chain into every hook fixture (5ee174f6); docs(odd): record the T6 regression repair and its full-suite evidence (0d3b071c) |
+| T5 | S5, S7, S8, S9 | verify: independent verification | ACCEPTABLE as far as evidence goes; full suite green at full population; S1/S2/S5/S7 PARTIAL as recorded in L18 |
+| T6 | S1, S3, S5 | worker: repair the full-suite regressions | test(hooks): copy the whole committed hook chain into every hook fixture (5ee174f6); docs(odd): record the T6 regression repair and its full-suite evidence (0d3b071c); docs(odd): complete the T6 row with both commits (b9daf994) |
+| T7 | S3, S5 | worker: close the suffix blind spot and correct L16 | test(hooks): pin the hook command count against the suffix blind spot (6cff2f40); docs(odd): correct the L16 overclaim and record the L17 fix (1fa3a8f7) |
 
 ## Log
 
@@ -156,3 +157,24 @@ L15 — regression found by independent verification and repaired in T6: the ful
 L16 — T6 measured: the repair is green at FULL population — 962 files passed | 5 skipped (967), 6970 tests passed | 12 skipped (6982), `1 successful` task, exit 0 (`corepack pnpm exec turbo run test --filter=//`), and `gates:static` reports all 6 passed. Assertion changes, stated exactly: the gate-order pins moved from FULL-BODY equality to SUFFIX equality, so the order is still pinned but a command inserted EARLIER in a hook became invisible — a narrowing, closed in L17; the foreign-runtime case asserts the refusal message the shared helper actually prints, which no longer names the running version (only the deleted private copy interpolated it), so that detail stopped being asserted; `expectRefusedCommit` was tightened from "not zero" to exactly `EXIT_UNWIRED`.
 
 L17 — the narrowed gate-order assertion, found by re-verification: replacing full-body equality with suffix equality left an extra command inserted EARLIER in a hook invisible (bit-tested: green with the insertion). Closed by pinning the command count in scripts/pnpm-invocation.test.ts, bit-tested red in both hooks. The record's own L16 sentence claiming no assertion was weakened was corrected here, because a record that overstates its coverage is the same defect as a gate that only appears to exist.
+
+L18 — closing record. Branch fix/husky-gate-fails-open, nothing pushed, no PR, no merge. Independent verification (an agent that implemented none of this) returned: ACCEPTABLE to merge as far as evidence goes, with the full suite green at full population in its own scratch copy (962 files passed | 5 skipped of 967; 6970 tests passed | 12 skipped of 6982; 1 successful; exit 0) and gates:static 6/6.
+
+Per-S# verdicts at close, unchanged from the verifier's first pass except where noted:
+S1 PARTIAL — missing and non-executable sibling refusal proven (exit 1, exact stderr, commit did not land); the state where core.hooksPath names a missing directory still commits silently ungated.
+S2 PARTIAL — a wired worktree, including a fresh one, is gated with no install; a fresh clone is not, because core.hooksPath is never inherited and no committed artifact can supply it.
+S3 PASS — one shared helper, sourced by all three hooks; no version literal, nvm path or candidate list in any hook body.
+S4 PASS — engines.node "^24", pinned to LLMWIKI_HOOK_NODE_MAJOR by test/engines-node-range.test.ts.
+S5 PARTIAL — every refusal asserts exit code, exact stderr and an unchanged repository; the ungated case is asserted as the documented residual SUCCEEDING, which is the opposite of the wording the brief used, and is stated as such.
+S6 PASS — no watcher, scheduler or observation side.
+S7 PARTIAL — Node 24 enforced for the whole chain and naked commits proven; whether any commit used --no-verify or HUSKY=0 is unverifiable, because git records no hook-execution evidence in commit objects, reflog or messages.
+S8 PASS — 16 commits, all Conventional, Risk: item 5 recorded; nothing pushed.
+S9 PASS (as a report) — the suite still logs the reusable/adopted pgvector container lines with TESTCONTAINERS_REUSE_ENABLE=false; this branch touches no test-database file and did not attempt the repair.
+S10 PASS — premises carry path:line, with the caveat that the husky shim claim in ## Evidence is no longer re-checkable here because husky and .husky/_ were removed.
+
+Residual, bounded and not repairable in git: a fresh clone and a core.hooksPath naming a missing directory both commit silently ungated. Everything else refuses loudly or is impossible by construction.
+
+Named follow-ups, not part of this unit:
+1. Reconcile .husky/lib/node-runtime.sh with fix/pre-commit-node-resolution (a385107e), which carries its own precommit_major_of/precommit_offer on an unmerged branch. Mechanical, not semantic.
+2. The three new guards run only in the full suite; they are FROZEN_ORPHANS, so no affected/selective run selects them by package filter.
+3. core.hooksPath is clone-shared config: it was rewired from .husky/_ to .husky in the main clone, so every worktree of that clone (~459 listed) now resolves .husky against its own tree. Worktrees on branches predating this change are gated by their own older hooks.
