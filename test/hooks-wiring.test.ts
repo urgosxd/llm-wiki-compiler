@@ -133,17 +133,40 @@ function writeStubHook(dir: string, name: string, marker: string): void {
   chmodSync(file, 0o755);
 }
 
+/**
+ * Copy every committed file under `.husky` into `target`, recreating parents and mode.
+ *
+ * The list comes from this repository's INDEX, not from a hand-written one: a hook or a
+ * helper committed later has to land in the fixture without anyone remembering to extend
+ * a list here. A copy that named a subset is exactly how `commit-msg` came to source a
+ * `.husky/lib/node-runtime.sh` its fixtures did not have, one file away from the
+ * fail-open this whole suite exists to refuse. The fixture is a fresh `git init`, so its
+ * own index is empty and the list has to come from the repository it copies from.
+ */
+function copyCommittedHooks(target: string): void {
+  const listed = run("git", ["ls-files", HOOKS_DIR], REPO_ROOT);
+  if (listed.status !== 0) {
+    throw new Error(`git ls-files ${HOOKS_DIR} failed (${listed.status}): ${listed.stderr.trim()}`);
+  }
+  for (const relPath of listed.stdout.split("\n").filter((entry) => entry !== "")) {
+    const source = path.join(REPO_ROOT, relPath);
+    const file = path.join(target, relPath);
+    mkdirSync(path.dirname(file), { recursive: true });
+    copyFileSync(source, file);
+    chmodSync(file, statSync(source).mode);
+  }
+}
+
 /** Create a fresh fixture: `git init`, identity, the real guard, stub sibling hooks. */
 function createFixture(): Fixture {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hooks-wiring-"));
   tempDirs.push(dir);
   const marker = path.join(dir, MARKER_NAME);
-  mkdirSync(path.join(dir, HOOKS_DIR), { recursive: true });
   mkdirSync(path.join(dir, "scripts"), { recursive: true });
   copyFileSync(path.join(REPO_ROOT, WIRING_SCRIPT), path.join(dir, WIRING_SCRIPT));
-  const guard = path.join(dir, HOOKS_DIR, "commit-msg");
-  copyFileSync(path.join(REPO_ROOT, HOOKS_DIR, "commit-msg"), guard);
-  chmodSync(guard, 0o755);
+  // The whole committed hook chain, helper included; the two expensive siblings are then
+  // replaced with stubs whose only job is to record that git ran them.
+  copyCommittedHooks(dir);
   writeStubHook(dir, "pre-commit", marker);
   writeStubHook(dir, "pre-push", marker);
   const git = (args: readonly string[]): RunResult => run("git", args, dir);
@@ -180,11 +203,7 @@ function createFixture(): Fixture {
 function createOutsideHooks(): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hooks-outside-"));
   tempDirs.push(dir);
-  for (const hook of REQUIRED_HOOKS) {
-    const target = path.join(dir, hook);
-    copyFileSync(path.join(REPO_ROOT, HOOKS_DIR, hook), target);
-    chmodSync(target, 0o755);
-  }
+  copyCommittedHooks(dir);
   return dir;
 }
 
