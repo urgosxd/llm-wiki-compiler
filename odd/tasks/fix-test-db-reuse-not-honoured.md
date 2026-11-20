@@ -64,14 +64,15 @@ The Lead's ruling, with its diagnosis and its four-case table, is quoted in full
 
 ## Tasks
 
-Columns: id | covers | route | commit | status. The commit column stays `pending` for every task until
-T5 makes the work-unit commits on `fix/test-db-reuse-not-honoured`.
+Columns: id | covers | route | commit | status. Commit `76bace9b` is slice 1 (the harness fix and its
+tests) and commit `2c230893` is slice 2 (this record). The fill of the commit column below ships in a
+third, docs-only bookkeeping commit, because a commit cannot record its own SHA.
 
-T1 | covers S1-S8 | document | pending | done
-T2 | covers S1-S5, S7-S8 | worker: harness fix — the adoption gate honours the variable, RED-before-GREEN tests; surfaces `test/fixtures/testcontainers-postgres.ts` and a new focused test file | pending | done
-T3 | covers S6 | worker: the differential over database-backed consumers (scratch copy of the base commit, never committed) | pending | done — evidence: two consumer trees (`packages/llmwiki-kg`, `src/dimensions/kg`) × three scenarios, plus the 5-file bounded differential, all with identical normalised stdout/stderr/exit against a never-committed base copy (`L9`)
-T4 | covers S1-S8 | verify: independent verification against every S# | pending | done — evidence: per-spec verdicts S1-S5, S7 MET; S6 and S8 closed by this task (`L9`)
-T5 | covers S8 | delivery: `pnpm run gates:static`, `pnpm run test:affected`, and the work-unit commits | pending
+T1 | covers S1-S8 | document | 2c230893 | done
+T2 | covers S1-S5, S7-S8 | worker: harness fix — the adoption gate honours the variable, RED-before-GREEN tests; surfaces `test/fixtures/testcontainers-postgres.ts` and a new focused test file | 76bace9b | done
+T3 | covers S6 | worker: the differential over database-backed consumers (scratch copy of the base commit, never committed) | 2c230893 | done — evidence: two consumer trees (`packages/llmwiki-kg`, `src/dimensions/kg`) × three scenarios, plus the 5-file bounded differential, all with identical normalised stdout/stderr/exit against a never-committed base copy (`L9`)
+T4 | covers S1-S8 | verify: independent verification against every S# | 2c230893 | done — evidence: per-spec verdicts S1-S5, S7 MET; S6 and S8 closed by this task (`L9`)
+T5 | covers S8 | delivery: `pnpm run gates:static`, `pnpm run test:affected`, and the work-unit commits | 76bace9b, 2c230893 | done — `gates:static` exit 0 (6/6), `build` exit 0, `test:affected` exit 0 (5 files, 37 tests), gate of record `turbo run test --filter=//` exit 0 (966 files, 6972 tests, `1 successful`); both commits carried by the repository's own pre-commit hook
 
 ## Log
 
@@ -213,3 +214,11 @@ T5 | covers S8 | delivery: `pnpm run gates:static`, `pnpm run test:affected`, an
   The bounded differential over the database-backed consumer trees returned a clean result: identical
   normalised stdout, stderr and exit code against the never-committed base copy, so no unrequested
   behaviour change was introduced by threading `env` through the acquire path.
+
+- L10 — delivery bookkeeping. The two work-unit commits on `fix/test-db-reuse-not-honoured` are
+  `76bace9b` (slice 1, the harness fix and its tests) and `2c230893` (slice 2, this record). The table
+  is closed by a third, docs-only commit that fills the commit column above, because a commit cannot
+  contain its own SHA; nothing pushed, no pull request, no merge. `scripts/fallow-ci.sh` in the
+  pre-commit hook reported its usual warning that local `main` already contains this checkout, so its
+  `new-only` comparison measured nothing — the same caveat as before, verdict pass, and the gate that
+  actually covered the change is the gate of record in `T5`.
