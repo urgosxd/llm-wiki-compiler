@@ -78,7 +78,7 @@ Rejected candidates, with the reason:
 | --- | --- | --- | --- |
 | T1 | S1-S10 | worker: author this record | docs(odd): open the husky fail-closed record |
 | T2 | S1, S2, S5, S6 | worker: fail-closed wiring + RED test | fix(hooks): refuse to commit when the hook chain is not wired (64a43342); test(hooks): pin the remaining wiring refusals (718945d0) |
-| T3 | S3 | worker: shared Node selection for both hooks | fix(hooks): share one Node selection between pre-commit and pre-push |
+| T3 | S3 | worker: shared Node selection for all three hooks | fix(hooks): share one Node selection across every hook (f08207ad) |
 | T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses |
 | T5 | S5, S7, S8, S9 | verify: independent verification | none |
 
@@ -129,3 +129,13 @@ L5 — premise correction: a fresh clone is ungated as well, because `core.hooks
 L6 — accepted deviation (T2): neither .husky/pre-commit nor .husky/pre-push sourced husky's generated dispatcher; they were already plain hooks. Removing husky meant git runs them directly instead of under husky's `sh -e`, which would have made a failing gate line fail OPEN when followed by another line. `#!/bin/sh -e` was added as line 1 of both. Accepted: same file family, same fail-open class, gate commands unchanged.
 
 L7 — coverage gap found in review (T2): the missing-directory, outside-work-tree and usage refusal paths were implemented but unpinned; S5 requires every observable effect per rule asserted. Pinned in test/hooks-wiring.test.ts, including the plain statement that a commit in the missing-directory state is not gated, which is the residual hole git leaves uncommittable.
+
+L8 — S3 route: the `a385107e` helper is absent on this branch, so the shared selection was extracted here as `.husky/lib/node-runtime.sh`, sourced by all three hooks (`pre-commit`, `pre-push`, `commit-msg`); the required major is defined once, in that file only. Reconciliation with `fix/pre-commit-node-resolution` is left as mechanical follow-up for the Manager.
+
+L9 — S4 decision applied by the selection: only major 24 is ever selected, so "re-exec into 25, then refuse" cannot happen; with no major-24 node the hook refuses and names the requirement.
+
+L10 — T3 evidence and one open decision.
+
+- Candidate order, one deviation measured: `/usr/bin/node` on this host is `v24.22.2`, so an unconditional well-known-system-path slot makes the required "no Node 24 found" refusal unreachable — and therefore untestable — on any host that ships a distro Node 24. The slot is therefore consulted only when `PATH` carries no `node` at all, which is the broken-PATH case it exists for; `PATH`, `$NVM_BIN`, the `v24*` nvm glob and `LLMWIKI_HOOK_NODE` cover every configured host. Documented in the helper header.
+- Naked commit accepted: `git commit` with no `PATH=` prefix re-executed both `pre-commit` and `commit-msg` into `/home/urgosxd/.nvm/versions/node/v24.21.0/bin/node` (v24.21.0) on its own and landed `f08207ad`. S7's "commits no longer need the PATH prefix" holds with no bypass.
+- Open decision: `test/hooks-wiring.test.ts:143-148` copies `scripts/hooks-wiring.ts` and `.husky/commit-msg` only, so the new committed `.husky/lib/node-runtime.sh` is absent from its fixtures. `commit-msg` sourcing the helper there fails with dash's `. : cannot open .husky/lib/node-runtime.sh: No such file` and 3 of 8 wiring tests fail for that fixture reason. The helper's absence must either be copied into that fixture (2 lines, outside the T3 edit surface) or `commit-msg` must stop sourcing it.
