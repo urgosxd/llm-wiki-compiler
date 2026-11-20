@@ -79,7 +79,7 @@ Rejected candidates, with the reason:
 | T1 | S1-S10 | worker: author this record | docs(odd): open the husky fail-closed record |
 | T2 | S1, S2, S5, S6 | worker: fail-closed wiring + RED test | fix(hooks): refuse to commit when the hook chain is not wired (64a43342); test(hooks): pin the remaining wiring refusals (718945d0) |
 | T3 | S3 | worker: shared Node selection for all three hooks | fix(hooks): share one Node selection across every hook (f08207ad); test(hooks): copy the committed hook chain into the fixture (8384af72) |
-| T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses |
+| T4 | S4 | worker: engines pin + test | fix(engines): stop advertising a Node the gate refuses (cb364b6f) |
 | T5 | S5, S7, S8, S9 | verify: independent verification | none |
 
 ## Log
@@ -145,3 +145,7 @@ L11 — fixture divergence found while landing T3: commit-msg now sources the co
 (The owner's reply labels this entry L10; it is L11 here because L10 had already been written and committed when that reply arrived. The paragraph above is the owner's text, verbatim.)
 
 L12 — L11 measured, both states of the bite check: with `.husky/pre-commit` deleted, the index-driven fixture now prints `hooks: .husky/pre-commit is missing, so git would skip it and the commit gate would not run.` (exit 1, no commit); the pre-fix fixture printed `.husky/commit-msg: 19: .: cannot open .husky/lib/node-runtime.sh: No such file` for the same state. `grep -c "cannot open"` over the combined wiring and selection run is 0.
+
+L13 — S4 decision (implemented in T4): `engines` is the wrong side, not the gate. The gate of record is CI on a single node-version 24 and the commit gate requires exactly major 24; `">=24"` advertised 25+ which the chain refuses. Narrowed to `"^24"`, pinned by test/engines-node-range.test.ts against LLMWIKI_HOOK_NODE_MAJOR so the promise and the enforcement cannot drift apart silently. Widening the gate instead was rejected: it admits an untested runtime to the gate of record.
+
+L14 — T4 measured: the pin bites in both directions — mutation to `">=24"` and to `"^25"` each failed both cases with a message naming both values, and each restore passed; `corepack pnpm install --frozen-lockfile` exited 0 (`Already up to date`), so an engines edit needs no lockfile change; `.husky/_` (17 generated files plus its directory) was deleted with the tracked tree unchanged, `core.hooksPath` still `.husky`, and the T4 commits still gated and still naked.
