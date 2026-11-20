@@ -3,6 +3,15 @@
 # executable under core.hooksPath=.husky, with no husky shim in front of it, so without
 # `-e` a failing gate line would be swallowed by the next one and the push would pass.
 #
+# FIRST CHECK — the runtime, exactly as pre-commit does it, through the one shared
+# helper. This file carried no runtime guard at all, so a push could build under a Node
+# the commit gate refuses; it now decides the runtime the same way and from the same
+# place, with no version literal and no candidate list of its own.
+hook_dir=.
+case $0 in */*) hook_dir=${0%/*} ;; esac
+. "$hook_dir/lib/node-runtime.sh"
+llmwiki_hook_use_node pre-push "$@"
+#
 # The push gate goes through `scripts/pnpm-invocation.ts` instead of the bare
 # name `pnpm`, for the same reason as the commit gate: here the launcher RESOLVES
 # and then exits 127, so the bare name turns every push into a hand-built PATH

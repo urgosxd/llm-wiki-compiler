@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/sh -e
 # A SIBLING hook on purpose. Git runs EVERY hook present in core.hooksPath, so this one
 # still runs in the two states where the commit gate is skipped silently: a required
 # sibling hook that is missing, and one that is not executable. Without it, a checkout
@@ -9,4 +9,13 @@
 #
 # `$1` (the commit message file) is ignored deliberately: the verdict depends on the
 # wiring, not on what is being committed.
+#
+# FIRST CHECK — the runtime, through the same shared helper as its siblings. The verdict
+# below is computed by a TypeScript file run through `node`, so running it under a major
+# the gate refuses would report on a runtime CI never uses; the helper puts this hook on
+# the required major or refuses, and it carries no version literal or candidate list.
+hook_dir=.
+case $0 in */*) hook_dir=${0%/*} ;; esac
+. "$hook_dir/lib/node-runtime.sh"
+llmwiki_hook_use_node commit-msg "$@"
 exec node scripts/hooks-wiring.ts --verify
