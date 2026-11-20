@@ -124,7 +124,7 @@ L2 — evidence gathered before this record was written: the probe output summar
 
 L3 — decision: the literal property is unreachable because git runs hooks only from `core.hooksPath` or `$GIT_DIR/hooks`, both local and uncommittable. This unit therefore guarantees three things instead: a wired config that names a committed directory, a verified install path that refuses loudly, and a repo-level check that fails when the chain is unwired. Rejected shapes and reasons are recorded under `## Design decision`.
 
-L4 — premise correction: `a385107e` is not an ancestor of this branch, so S3's helper does not exist here. Route pending the Manager's sequencing decision; the fallback in this record is to extract one shared helper in this unit.
+L4 — premise correction: `a385107e` is not an ancestor of this branch, so S3's helper does not exist here. RESOLVED by L19: the helper was extracted in this unit as `.husky/lib/node-runtime.sh`, and `fix/pre-commit-node-resolution` is abandoned rather than reconciled — this branch supersedes it.
 
 L5 — premise correction: a fresh clone is ungated as well, because `core.hooksPath` is never inherited by a clone.
 
@@ -178,3 +178,5 @@ Named follow-ups, not part of this unit:
 1. Reconcile .husky/lib/node-runtime.sh with fix/pre-commit-node-resolution (a385107e), which carries its own precommit_major_of/precommit_offer on an unmerged branch. Mechanical, not semantic.
 2. The three new guards run only in the full suite; they are FROZEN_ORPHANS, so no affected/selective run selects them by package filter.
 3. core.hooksPath is clone-shared config: it was rewired from .husky/_ to .husky in the main clone, so every worktree of that clone (~459 listed) now resolves .husky against its own tree. Worktrees on branches predating this change are gated by their own older hooks.
+
+L19 — Manager ruling after this branch was reported complete: (a) fix/pre-commit-node-resolution / a385107e is ABANDONED and will not be merged; this branch supersedes it, its finding (the ungated worktree) is what this unit fixed, and no merge, reconciliation or cherry-pick is to be attempted. (b) The blast radius is ACCEPTED: core.hooksPath was rewired in the clone-shared .git/config and every worktree of that clone now resolves .husky against its own tree; older-branch worktrees being gated by their own older hooks is accepted as shipped history, and no compatibility shim will be added. (c) The branch was rebased onto main at b6a071a4 with a proven-empty changed-file intersection.
