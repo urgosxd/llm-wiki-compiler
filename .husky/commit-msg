@@ -1,0 +1,12 @@
+#!/bin/sh
+# A SIBLING hook on purpose. Git runs EVERY hook present in core.hooksPath, so this one
+# still runs in the two states where the commit gate is skipped silently: a required
+# sibling hook that is missing, and one that is not executable. Without it, a checkout
+# that lost `.husky/pre-commit` commits with no gate at all and reports success.
+#
+# It reimplements nothing. The checks live in scripts/hooks-wiring.ts, which is also what
+# `prepare` runs, so there is one definition of "wired" and not a shell copy of it.
+#
+# `$1` (the commit message file) is ignored deliberately: the verdict depends on the
+# wiring, not on what is being committed.
+exec node scripts/hooks-wiring.ts --verify

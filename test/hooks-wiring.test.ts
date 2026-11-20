@@ -1,0 +1,218 @@
+/**
+ * @file test/hooks-wiring.test.ts
+ * @description Pins the fail-closed hook wiring: a checkout whose commit gate is not
+ * wired must REFUSE the commit instead of running zero hooks and reporting success.
+ *
+ * Spec: odd/tasks/fix-husky-gate-fails-open.md — S1, S2, S5, S6.
+ *
+ * ## Tier: spawned-process (integration)
+ *
+ * Every case starts real processes — `git`, and this repository's own wiring script —
+ * in a `git init` fixture under `os.tmpdir()`. Nothing here inspects the script's
+ * internals for behaviour: the assertions are the child's exit status, its exact
+ * stderr, whether a hook observably ran, and whether the commit actually landed. The
+ * one exception is the S6 test, which is deliberately source-level: "no watcher, no
+ * scheduler, no observation side" is a property of the whole file, and a whitelist is
+ * how it stays true rather than how it is demonstrated.
+ *
+ * ## Why the fixtures are hermetic
+ *
+ * A fixture is a fresh `git init` that copies the committed hook files and the wiring
+ * script out of this repository. It never touches the live clone, never adds a
+ * worktree to it, and never reads git history or a fixed commit from it. Global and
+ * system git config are isolated so a developer's machine cannot decide the verdict,
+ * and the hooks' `node` is this runner's Node, not whatever PATH happens to hold.
+ */
+import { spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, expect, it } from "vitest";
+
+/** Repository root: the source of every file a fixture copies. */
+const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+/** The wiring script, relative to a work-tree top (both here and in a fixture). */
+const WIRING_SCRIPT = "scripts/hooks-wiring.ts";
+
+/** The committed hooks directory `core.hooksPath` must name. */
+const HOOKS_DIR = ".husky";
+
+/** Every hook the gate needs; git silently skips any of them that is unusable. */
+const REQUIRED_HOOKS = ["pre-commit", "pre-push", "commit-msg"] as const;
+
+/** The unwired exit status the wiring script and the guard hook must produce. */
+const EXIT_UNWIRED = 1;
+
+/** Machine-readable path the fixture's stub `pre-commit` writes when git runs it. */
+const MARKER_NAME = "hook-ran";
+
+/** A path that does not exist, used to shadow the developer's global git config. */
+const NO_GLOBAL_GITCONFIG = path.join(os.tmpdir(), "hooks-wiring-no-global-gitconfig");
+
+/*
+ * The exact messages, duplicated here on purpose: a test that imported them from the
+ * implementation could not notice the implementation changing them.
+ */
+const NOT_SET_MESSAGE =
+  'hooks: core.hooksPath is not set, so git runs no commit gate. Run "node scripts/hooks-wiring.ts" (or "pnpm install") in the work tree.';
+const MISSING_PRE_COMMIT_MESSAGE =
+  "hooks: .husky/pre-commit is missing, so git would skip it and the commit gate would not run.";
+const NOT_EXECUTABLE_PRE_COMMIT_MESSAGE =
+  "hooks: .husky/pre-commit is not executable, so git would skip it.";
+
+/** One finished child process, reduced to what these assertions read. */
+interface RunResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** A hermetic `git init` fixture holding a copy of the committed hook chain. */
+interface Fixture {
+  dir: string;
+  marker: string;
+  git: (args: readonly string[]) => RunResult;
+  commit: (message: string) => RunResult;
+  verify: () => RunResult;
+  install: () => RunResult;
+  state: () => { commits: string; porcelain: string };
+}
+
+const tempDirs: string[] = [];
+
+/** Run one child process in `cwd`, with isolated git config and this runner's Node. */
+function run(command: string, args: readonly string[], cwd: string): RunResult {
+  const nodeBin = path.dirname(process.execPath);
+  const result = spawnSync(command, [...args], {
+    cwd,
+    encoding: "utf8",
+    timeout: 20_000,
+    env: {
+      ...process.env,
+      PATH: `${nodeBin}${path.delimiter}${process.env.PATH ?? ""}`,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: NO_GLOBAL_GITCONFIG,
+    },
+  });
+  return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+/** Commit count as text, with an unborn HEAD reported as `0` rather than as a failure. */
+function commitCount(dir: string): string {
+  const result = run("git", ["rev-list", "--count", "HEAD"], dir);
+  return result.status === 0 ? result.stdout.trim() : "0";
+}
+
+/** Write an executable stub hook that records that git ran it. */
+function writeStubHook(dir: string, name: string, marker: string): void {
+  const file = path.join(dir, HOOKS_DIR, name);
+  writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' '${name}' >> '${marker}'\n`);
+  chmodSync(file, 0o755);
+}
+
+/** Create a fresh fixture: `git init`, identity, the real guard, stub sibling hooks. */
+function createFixture(): Fixture {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hooks-wiring-"));
+  tempDirs.push(dir);
+  const marker = path.join(dir, MARKER_NAME);
+  mkdirSync(path.join(dir, HOOKS_DIR), { recursive: true });
+  mkdirSync(path.join(dir, "scripts"), { recursive: true });
+  copyFileSync(path.join(REPO_ROOT, WIRING_SCRIPT), path.join(dir, WIRING_SCRIPT));
+  const guard = path.join(dir, HOOKS_DIR, "commit-msg");
+  copyFileSync(path.join(REPO_ROOT, HOOKS_DIR, "commit-msg"), guard);
+  chmodSync(guard, 0o755);
+  writeStubHook(dir, "pre-commit", marker);
+  writeStubHook(dir, "pre-push", marker);
+  const git = (args: readonly string[]): RunResult => run("git", args, dir);
+  git(["init", "-q", "."]);
+  git(["config", "--local", "user.email", "fixture@example.test"]);
+  git(["config", "--local", "user.name", "hooks-wiring fixture"]);
+  git(["config", "--local", "commit.gpgsign", "false"]);
+  // git's own "hook was ignored" advice is two extra stderr lines on the case that is ABOUT
+  // an ignored hook; the guard's message is the verdict under test, so the advice is off.
+  git(["config", "--local", "advice.ignoredHook", "false"]);
+  // Wired by default: the fixture's subject is a chain that git WOULD run, so a case
+  // that wants the unwired state unsets this explicitly (see the install test).
+  git(["config", "--local", "core.hooksPath", HOOKS_DIR]);
+  return {
+    dir,
+    marker,
+    git,
+    commit: (message: string) => git(["commit", "--allow-empty", "-m", message]),
+    verify: () => run(process.execPath, [WIRING_SCRIPT, "--verify"], dir),
+    install: () => run(process.execPath, [WIRING_SCRIPT, "--install"], dir),
+    state: () => ({ commits: commitCount(dir), porcelain: git(["status", "--porcelain"]).stdout }),
+  };
+}
+
+/** Attempt a commit that MUST be refused, and assert it left the repository untouched. */
+function expectRefusedCommit(fixture: Fixture, message: string): void {
+  const before = fixture.state();
+  const attempt = fixture.commit("must be refused");
+  const after = fixture.state();
+  expect(attempt.status).not.toBe(0);
+  expect(attempt.stderr).toBe(`${message}\n`);
+  expect(before.commits).toBe("0");
+  expect(after.commits).toBe(before.commits);
+  expect(after.porcelain).toBe(before.porcelain);
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+it("names a committed hooks directory in this checkout", () => {
+  const configured = run("git", ["config", "--get", "core.hooksPath"], REPO_ROOT);
+  expect(configured.status).toBe(0);
+  expect(configured.stdout.trim()).toBe(HOOKS_DIR);
+  for (const hook of REQUIRED_HOOKS) {
+    const relPath = `${HOOKS_DIR}/${hook}`;
+    expect(existsSync(path.join(REPO_ROOT, relPath)), `${relPath} is missing`).toBe(true);
+    expect(run("git", ["ls-files", "--error-unmatch", relPath], REPO_ROOT).status, `${relPath} is not committed`).toBe(0);
+    expect(statSync(path.join(REPO_ROOT, relPath)).mode & 0o111, `${relPath} is not executable`).not.toBe(0);
+  }
+  const verified = run(process.execPath, [WIRING_SCRIPT, "--verify"], REPO_ROOT);
+  expect(verified.stderr).toBe("");
+  expect(verified.status).toBe(0);
+});
+
+it("refuses the commit when pre-commit is missing (the ungated case)", () => {
+  const fixture = createFixture();
+  rmSync(path.join(fixture.dir, HOOKS_DIR, "pre-commit"));
+  expectRefusedCommit(fixture, MISSING_PRE_COMMIT_MESSAGE);
+});
+
+it("refuses the commit when pre-commit is not executable", () => {
+  const fixture = createFixture();
+  chmodSync(path.join(fixture.dir, HOOKS_DIR, "pre-commit"), 0o644);
+  expectRefusedCommit(fixture, NOT_EXECUTABLE_PRE_COMMIT_MESSAGE);
+  expect(existsSync(fixture.marker)).toBe(false);
+});
+
+it("refuses an unwired checkout, then gates it after install", () => {
+  const fixture = createFixture();
+  expect(fixture.git(["config", "--local", "--unset", "core.hooksPath"]).status).toBe(0);
+  expect(fixture.git(["config", "--get", "core.hooksPath"]).status).not.toBe(0);
+  const refused = fixture.verify();
+  expect(refused.status).toBe(EXIT_UNWIRED);
+  expect(refused.stderr).toBe(`${NOT_SET_MESSAGE}\n`);
+  expect(refused.stdout).toBe("");
+  expect(fixture.install().status).toBe(0);
+  expect(fixture.git(["config", "--get", "core.hooksPath"]).stdout.trim()).toBe(HOOKS_DIR);
+  const verified = fixture.verify();
+  expect(verified.stderr).toBe("");
+  expect(verified.status).toBe(0);
+  expect(fixture.commit("now gated").status).toBe(0);
+  expect(readFileSync(fixture.marker, "utf8")).toBe("pre-commit\n");
+});
+
+it("spawns nothing but git and stays a config write plus read-only checks", () => {
+  const source = readFileSync(path.join(REPO_ROOT, WIRING_SCRIPT), "utf8");
+  const imports = [...source.matchAll(/^import .* from "([^"]+)";$/gm)].map((match) => match[1]);
+  expect(imports.sort()).toEqual(["node:child_process", "node:fs", "node:path"]);
+  for (const banned of ["setInterval", "setTimeout", "chokidar", "spawn(", "fork(", "detached: true", "daemon"]) {
+    expect(source.includes(banned), `wiring script must not contain ${banned}`).toBe(false);
+  }
+});

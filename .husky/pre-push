@@ -1,9 +1,14 @@
+#!/bin/sh -e
+# The shebang carries `-e` on purpose: git runs this file directly as a committed
+# executable under core.hooksPath=.husky, with no husky shim in front of it, so without
+# `-e` a failing gate line would be swallowed by the next one and the push would pass.
+#
 # The push gate goes through `scripts/pnpm-invocation.ts` instead of the bare
 # name `pnpm`, for the same reason as the commit gate: here the launcher RESOLVES
 # and then exits 127, so the bare name turns every push into a hand-built PATH
-# shim. No `set -e` here either: husky's shim already runs this file as `sh -e`
-# (see `.husky/_/h`), and the resolver exits non-zero on its own, so the build
-# gate fails by itself.
+# shim. No `set -e` statement here either: the shebang above already runs this
+# file as `sh -e`, and the resolver exits non-zero on its own, so the build gate
+# fails by itself.
 #
 # `test:affected` is deliberately NOT here. When the scope resolves to the full
 # unit tier it declines to run it and exits non-zero, so a push gate built on it
