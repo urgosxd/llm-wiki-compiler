@@ -96,7 +96,6 @@
     "MCP tool: run_eval",
     "MCP resource: llmwiki://index",
     "MCP resource: llmwiki://concept/{slug}",
-    "MCP resource: llmwiki://query/{slug}",
     "MCP resource: llmwiki://sources",
     "MCP resource: llmwiki://state",
     "MCP resource: llmwiki://eval/report",
