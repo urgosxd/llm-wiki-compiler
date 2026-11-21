@@ -132,7 +132,7 @@ Slice size is measured on non-test authored lines; only slice 3 exceeds 400, and
 
 The five later commits — the two documentation commits (patch-id 856d14222f625baa58b9afecc5953328eef69067, row 7, and 4a3c666a95231a0910f2398c1a4595052f480352, row 11), the two C3 commits (ba51e2d065e9cf6cf89bd1f9a5ea6a6d7be3274a and 8db3237d455ae5e62f12811172d711636e5e46b4, rows 8 and 9) and the eval commit (0cb3c42bf89e7b86584babc8bda15b557de87705, row 10) — are rows 7 to 11, and the figures are measured from git numstat rather than carried forward. They are named here by patch-id and not by SHA on purpose: the SHAs this sentence was first written against belonged to a pre-rebase branch state and no longer exist, while the patch-id in each cell survives the rebase (see the note under the table). Three corrections of record, stated rather than absorbed: at the time of the recount the branch range a8100a5f..HEAD held twelve commits, not eleven, so the ledger commit itself (patch-id fccd4b1c6cedb155f185d5de36239fdd8924e20f) is row 12; the recount moved rows 5 and 6, which had been carried over unmeasured (88 / 464 / 6 doc / 67 golden and 1 / 567 / 15 doc) to their measured 76 / 457 / 4 / 66 and 0 / 561 / 0 / 0; and it moved row 2 as well, from a carried 350 non-test lines to a measured 331 — that carried figure was wrong because it was written before the file set was final, and a number that predates the shape of the diff is not a measurement of the diff. On the rows that are missing, the rule rather than a count: a commit cannot measure its own size from git before it exists, so the commits whose content is a record and nothing measurable are listed by stable patch-id in the trailing line below instead of being given rows. That rule, not a tally of exceptions, is why the ledger commit is row 12 and not the last row, why row 6 once went stale, and why every record-only commit after row 12 has no row; a reader who meets a gap here should read the trailing line as the ledger's continuation, not as an omission. Buckets: a path under test/ that is not under test/parity/__golden__/, or any .test.ts/.test.tsx path, is test; test/parity/__golden__/ is snapshot; any .md or .mdx path is doc; everything else is non-test code. Added lines only, per commit, so every row is checkable with `git show --numstat --format='' <sha>`.
 
-Ledger continuation — the record-only commits, named by stable patch-id per the rule above, with the current short SHA kept only as a convenience for this branch state: d8f22565d889d03ec878691409694a6cd9ba7247 (669a7c5d, the slice recount), 38b852d1d16bf4288d3dd1b7dac4cae861d4efa8 (fd679347, the acceptance run), d52bfc6d5ffa66b37b704ab77eec472cf8112ae9 (4e2c4b7b, the evidence class). This list is the ledger's continuation and is expected to grow by one line per record-only commit; a patch-id that no longer resolves to a SHA can still be matched by re-deriving it from the commit's subject with the command above.
+Ledger continuation — the record-only commits, named by stable patch-id per the rule above, with the current short SHA kept only as a convenience for this branch state: d8f22565d889d03ec878691409694a6cd9ba7247 (669a7c5d, the slice recount), 38b852d1d16bf4288d3dd1b7dac4cae861d4efa8 (fd679347, the acceptance run), d52bfc6d5ffa66b37b704ab77eec472cf8112ae9 (4e2c4b7b, the evidence class), 7fd85adb774867f32804fa6254bce785efafceed (f3c7e9aa, the token redaction and this rule). This list is the ledger's continuation and is expected to grow by one line per record-only commit; a patch-id that no longer resolves to a SHA can still be matched by re-deriving it from the commit's subject with the command above.
 
 ## Follow-ups
 
@@ -215,3 +215,69 @@ The handoff record, quoted whole and verbatim as it stood when this entry was wr
 The three decision sites, re-read in this tree rather than quoted from memory: test/fixtures/testcontainers-postgres.ts:249 (reuse is ARMED only when this run said so: `return reuseEnabled(env) ? builder.withReuse() : builder`), :191-193 (`return env[REUSE_DISABLED_ENV_VAR] !== "false"`), :210-213 (`adoptionOutcome` returns `refused` for a handed-back container when reuse is off) and :403-421 (`documentedServerRefusal` refuses a server answering on the documented port, with the message that names it as neither created nor owned by this run).
 
 Third rebase and its measurement: rebased onto 56a28e08d93b81589f252b659e9653783055ff59, file-set intersection with the previous base a8100a5f measured as 0 of 31 branch files against 12 base files, all fourteen patch-ids identical before and after.
+
+L19 addendum (commit f3c7e9aa) — two document defects were fixed in L19's wake: the handoff record above is now quoted with `"token": "REDACTED"` and every other byte unchanged, because the token is a local handoff id from a gitignored record and the evidence class this entry reads does not depend on it while `source`, `url`, the container id and `reused` do; and the slices prose now states the record-only-commits rule instead of claiming one such commit, with its pre-rebase SHAs replaced by patch-ids.
+
+L20 — The gate of record: run, quoted from its own summary, and RED. Machine state immediately before the run, quoted: `02:23:18 up 22:31,  1 user,  load average: 0.76, 1.72, 4.92` — 1-minute 0.76, 5-minute 1.72, 15-minute 4.92. Machine state immediately after: `02:31:38 up 22:40,  1 user,  load average: 5.53, 5.24, 5.41`.
+
+Gate one, `corepack pnpm run build`: exit 0. `ESM dist/index.js 1.02 MB`, `ESM dist/api.js 1.44 MB`, `DTS dist/index.d.ts 38.96 KB`, `viewer-assets: copied ... -> dist/viewer/assets`, and `dist/` exists before anything spawns it (api.js, compiler-sdk.js, index.js, index.d.ts, viewer/). The shell here is Node v22.23.2 and pnpm warns `[WARN] Unsupported engine: wanted: {"node":"^24"} (current: {"node":"v22.23.2","pnpm":"11.5.0"})`; tsup targets node24 and the warning is reported rather than hidden.
+
+Gate two, `corepack pnpm run gates:static`: exit 0, closing line `static gates: all 6 passed in 28.6 s`. The six members are listed by member, each with the summary line it printed and its own duration, never counted: `tsc` ok 7.4 s (`(no output)`, so no file count is reported for it); `typecheck:kg` ok 7.8 s (`KG package type-check: 422 files checked; 0 diagnostics baselined across 0 entries in packages/llmwiki-kg/ts/tsconfig.json; no regression.`); `typecheck:tests` ok 19.7 s (`Test type-check: 1832 files checked; 237 baseline diagnostics in 85 files; no regression.`); `fallow:ci` ok 2.5 s; `fallow:kg` ok 1.1 s; `lint` ok 13.3 s (`ESLint ratchet: 1917 files scanned; 556 baseline violations in 394 files across 421 rule/file entries; no regression.`). fallow:ci printed NO vacuous-base warning and named its base ref in its own words: `Running fallow audit --gate new-only against its own base ref (local main), not the origin/main merge-base 6b1144cc.` Its verdict line: `Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since main (verdict pass; 2 dead-code, 0 complexity, 1 duplication inherited, not counted)`. fallow:kg reported `"changed_files_count": 31`, `"base_ref": "main"`, `"head_sha": "f3c7e9aa"`, attribution all zero, `"verdict": "pass"`. So the base ref was LOCAL MAIN, the changeset was 31 files, and the comparison was not vacuous.
+
+Gate three, THE GATE OF RECORD: `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec turbo run test --filter=//`, exit 1. From its own summary, verbatim: `Test Files  1 failed | 1001 passed | 5 skipped (1007)`, `Tests  2 failed | 7252 passed | 12 skipped (7266)`, `Start at  02:24:06`, `Duration  446.47s (transform 12.17s, setup 11.81s, collect 767.03s, tests 676.15s, environment 235ms, prepare 87.01s)`; turbo's own summary: `Tasks:    0 successful, 1 total`, `Cached:    0 cached, 1 total`, `Time:    7m27.305s`, `Failed:    //#test`. Read as a population and not as an exit code: 1007 test FILES and 7266 TESTS were executed, so NEITHER count is zero and this is not the documented run that exits 0 having executed nothing. The `1 successful` line does NOT appear, and it does not appear for the opposite reason: the single turbo task failed, so turbo printed `0 successful, 1 total`. A red suite and a vacuous run therefore print different populations, and the population is what distinguishes them — the exit code 1 alone would not have.
+
+Gate four, the database evidence class, which is the thing this run was run to expose. TESTCONTAINERS_REUSE_ENABLE was NOT set for this run, checked in the same shell before launch: `TESTCONTAINERS_REUSE_ENABLE=[<UNSET>]` and `env | grep -c TESTCONTAINERS` = 0. The variable whose default arms reuse ran on that default, and the default ADOPTED the ambient shared database instead of starting a container. The run's own log word is `adopted running`, verbatim: `[test-database] adopted running pgvector/pgvector:pg16 container lucid_volhard on postgres://test:test@localhost:32944/test; fsync=off synchronous_commit=off full_page_writes=off wal_level=minimal max_wal_senders=0; schema matches the declared files, not replayed`, and at teardown `[test-database] keeping reusable container lucid_volhard for the next run`. The handoff record .llmwiki/test-database.json, read after the run: `"source": "container"`, url `postgres://test:test@localhost:32944/test`, container id `0c9585ffd917010c3b2ae74caa999988312e1ad94d525d80fe9591f0ce05491f`, name `lucid_volhard`, `"reused": true`. So: ADOPTED RUNNING, not started; port 32944, which is the ambient shared database's port and not a fresh one; reused TRUE. The L19 warning is now demonstrated rather than predicted — an unset TESTCONTAINERS_REUSE_ENABLE adopts the ten-hour-old shared database and validates its schema instead of replaying it (`schema matches the declared files, not replayed`), so a green under this class would be the weaker green. This run is red, so it does not carry that weaker-green problem, and it carries the warning for the next run that is green without the variable set explicitly.
+
+Container state. `docker ps -a | wc -l` = 37, and the ambient shared database answers: `0c9585ffd917 lucid_volhard Up 10 hours (healthy) 0.0.0.0:32944->5432/tcp, [::]:32944->5432/tcp`. No container was created by this run: sorting the daemon's containers by creation time puts `2026-11-20 16:12:53 -0500 -05 lucid_volhard` first, ten hours before the run, so the adopted container is the newest and the run leaked nothing. As in L15, the count is reported as an observation and not attributed to this branch.
+
+The failure, quoted verbatim from the run's stdout and NOT repaired here, because the only allowed edit surface of this entry is this document, and a test edited to go green is the severity chosen to keep a test green that L4 forbids:
+
+```text
+ FAIL  test/module-graph-crawl.test.ts > reproduces vitest related for a single wiki source
+AssertionError: expected [ …(7) ] to deeply equal [ …(6) ]
+
+- Expected
++ Received
+
+@@ -1,6 +1,7 @@
+  [
++   "test/linter/maintenance-axes-parity-corpus.test.ts",
+    "test/offline-provider-keyless.test.ts",
+    "test/okf-sdk.test.ts",
+    "test/parity-default.test.ts",
+    "test/query-answer-citations-recovery.test.ts",
+    "test/query-answer-citations.test.ts",
+
+ ❯ test/module-graph-crawl.test.ts:203:50
+    201| 
+    202| it("reproduces vitest related for a single wiki source", () => {
+    203|   expect(relatedTests(closures, SINGLE_SOURCES)).toEqual([...SINGLE_TE…
+       |                                                  ^
+    204| });
+    205| 
+```
+
+```text
+ FAIL  test/module-graph-crawl.test.ts > reproduces vitest related for the wiki source pair
+AssertionError: expected [ …(31) ] to deeply equal [ …(30) ]
+
+- Expected
++ Received
+
+@@ -1,8 +1,9 @@
+  [
+    "test/compile-options.test.ts",
+    "test/compiler/graph-retirement-port-absence.test.ts",
++   "test/linter/maintenance-axes-parity-corpus.test.ts",
+    "test/offline-provider-keyless.test.ts",
+    "test/okf-sdk.test.ts",
+    "test/parity-default.test.ts",
+    "test/query-answer-citations-recovery.test.ts",
+    "test/query-answer-citations.test.ts",
+```
+
+The load is recorded on both sides of the run because a red is read against the machine and not argued about afterwards: before `load average: 0.76, 1.72, 4.92`, after `load average: 5.53, 5.24, 5.41`. Nothing in the failure text mentions a timeout, a container, a port, a connection or an out-of-memory — both failures are pure equality assertions over a computed list.
+
+What the failure is, stated as the output shows it and not as a verdict: both assertions compare a computed related-test list against a hard-coded expectation inside the same file (`test/module-graph-crawl.test.ts:203` and `:207`), and in both cases the ONLY difference is one extra entry, `test/linter/maintenance-axes-parity-corpus.test.ts`. `git log --oneline -1 -- test/linter/maintenance-axes-parity-corpus.test.ts` returns a020f39d, the slice that wired the three checks into the report, so the extra entry is THIS FEATURE's own test file reaching the wiki sources' module closure; `git log --oneline -1 -- test/module-graph-crawl.test.ts` returns c5c98a2a, a commit that predates the file its expectation now fails to list. That reads as a pin written before this feature added a test file importing the same sources, rather than a behavioral regression in the three checks — but it is recorded as the observed red, and whether the expectation moves belongs to the owner, not to a record. No test and no source file was edited to make it pass.
+
+Consequence for this entry's own bookkeeping: it is a record-only commit, so by the rule in §Slices it belongs on the ledger continuation line and gets no row, and the line lists f3c7e9aa (7fd85adb774867f32804fa6254bce785efafceed) plus the three commits above it, deliberately not this commit's own patch-id, which cannot exist before this commit does.
