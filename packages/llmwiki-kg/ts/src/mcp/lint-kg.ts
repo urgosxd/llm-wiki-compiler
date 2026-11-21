@@ -1,7 +1,7 @@
 /**
  * @file packages/llmwiki-kg/ts/src/mcp/lint-kg.ts
- * @description `lint_kg`: one Stack's lint findings and the nine axis records, served to an MCP
- * client through the SAME aggregate entry point the graph health report runs.
+ * @description `lint_kg`: one Stack's `findings`, the nine axis records and a `verdict`, computed
+ * and NOT enforced, served through the SAME aggregate entry point the graph health report runs.
  *
  * ## Why a tool exists beside a route that already serves the same records
  *
