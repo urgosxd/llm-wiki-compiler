@@ -35,6 +35,23 @@
  * comparison while proving nothing. So the fixture carries pages that exist and one that
  * does not, the exact verdicts are pinned, and the statuses are required to span resolved
  * AND broken before the comparison is trusted.
+ *
+ * ## Why the retained-target cases live here too
+ *
+ * The citation index stopped taking a backend decision of its own: it now receives the
+ * page content one `withPageContentSeam` call resolved, plus THAT call's backend answer,
+ * and reads the decision. The differential for that migration belongs in this file because
+ * this file already materializes ONE corpus twice — a second copy of the fixture is what
+ * the duplication gate exists to refuse.
+ *
+ * The expected value is COMPUTED, never written down: `createRawPageSource(...).collect()`
+ * fed through `retainedFromRawPages` is the pre-migration row path, still in the tree, so
+ * the comparison runs that path over the same rows. A literal expectation would keep
+ * passing after the production projection drifted, which is the one thing a parity test
+ * must not do. Order is pinned against that row path, where it is well defined
+ * (`listStoredPagesUnfiltered` orders by `updated_at desc`); across backends only ids and
+ * aliases are compared, because `readdir` order is not the row order and asserting that
+ * the two agreed would be pinning a coincidence.
  */
 import { afterAll, expect, it } from "vitest";
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -42,10 +59,12 @@ import os from "node:os";
 import path from "node:path";
 import { createKgPostgresHarness, DATABASE_URL } from "./fixtures/kg-postgres.js";
 import { upsertStoredPage } from "../packages/wiki/src/dimensions/wiki/page-store.js";
-import { withRawPageSource } from "../packages/wiki/src/dimensions/wiki/page-source-seam.js";
+import { createRawPageSource } from "../packages/wiki/src/dimensions/wiki/page-scan-source.js";
+import { withPageContentSeam } from "../packages/wiki/src/dimensions/wiki/page-content-seam.js";
 import type { StackAuthority } from "../packages/wiki/src/dimensions/stack-authority.js";
+import { collectAnswerCitationIndex, retainedFromRawPages } from "../packages/wiki/src/citations/answer-index.js";
 import { reportAnswerCitations } from "../packages/wiki/src/citations/answer-report.js";
-import type { AnswerCitationReport } from "../packages/wiki/src/citations/answer-types.js";
+import type { AnswerCitationReport, RetainedCitationTarget } from "../packages/wiki/src/citations/answer-types.js";
 import type { PageDirectory } from "../packages/wiki/src/export/types.js";
 
 /** One page as BOTH sources must carry it: identity, text, and declared aliases. */
@@ -125,7 +144,8 @@ async function materializeRows(): Promise<void> {
 
 /** Report {@link ANSWER} through the production seam in the mode the authority names. */
 async function reportFrom(root: string, authority: StackAuthority): Promise<AnswerCitationReport> {
-  return await withRawPageSource(root, ENV, (source) => reportAnswerCitations(root, ANSWER, source), authority);
+  return await withPageContentSeam(ENV,
+    (seam, backend) => reportAnswerCitations(root, ANSWER, { seam, backend }), { root, authority });
 }
 
 it("produces the same citation verdicts from disk and from rows", async () => {
@@ -156,4 +176,55 @@ it("resolves the alias citation to the same page on both sources", async () => {
   const fromDisk = find(await reportFrom(diskRoot, FILE_AUTHORITY));
   expect(fromDisk).toEqual({ target, status: "resolved", pageId: "concepts/vector-db" });
   expect(find(await reportFrom(rowRoot, STACK_AUTHORITY))).toEqual(fromDisk);
+});
+
+/** The PRE-MIGRATION row path: the raw factory's pages, through the same projection. */
+async function oldRowRetained(): Promise<RetainedCitationTarget[]> {
+  const raw = createRawPageSource(harness.db, harness.stackId, rowRoot);
+  return retainedFromRawPages(await raw.collect());
+}
+
+/** Ids and aliases keyed by id, for a comparison that does not depend on backend order. */
+function byId(retained: readonly RetainedCitationTarget[]): Record<string, string[]> {
+  return Object.fromEntries(retained.map((entry) => [entry.id, [...(entry.aliases ?? [])]]));
+}
+
+it("retains exactly what the pre-seam row path retained, ids, aliases and order included", async () => {
+  requireDatabase();
+  await materializeRows();
+  // The premise: nothing here can pass by falling back to disk.
+  await expect(readdir(path.join(rowRoot, "wiki"))).rejects.toMatchObject({ code: "ENOENT" });
+  const before = await oldRowRetained();
+  // The read happens INSIDE the seam call: that call owns the database handle and closes
+  // it when its callback returns, so a seam carried out of it answers from a dead socket.
+  const migrated = await withPageContentSeam(ENV,
+    (seam, backend) => collectAnswerCitationIndex(rowRoot, { seam, backend }),
+    { root: rowRoot, authority: STACK_AUTHORITY });
+  // NON-VACUOUS: two empty indexes are equal and would prove nothing.
+  expect(before.length).toBe(PAGES.length);
+  expect(new Set(before.map((entry) => entry.id))).toEqual(new Set(PAGES.map((page) => `${page.pageDirectory}/${page.slug}`)));
+  expect(before.flatMap((entry) => entry.aliases ?? [])).toContain("Vector Database");
+  expect(migrated.retained).toEqual(before);
+  expect(migrated.pending).toEqual([]);
+});
+
+it("carries the same retained ids and aliases from disk, and honours the backend the seam names", async () => {
+  requireDatabase();
+  await materializeFiles();
+  await materializeRows();
+  // The unseamed call is the pre-migration FILE path, untouched by this slice.
+  const disk = (await collectAnswerCitationIndex(diskRoot)).retained;
+  const rows = (await withPageContentSeam(ENV,
+    (seam, backend) => collectAnswerCitationIndex(rowRoot, { seam, backend }),
+    { root: rowRoot, authority: STACK_AUTHORITY })).retained;
+  expect(byId(rows)).toEqual(byId(disk));
+  // The guard for the defect this slice removes: a consumer resolving the authority a
+  // SECOND time. The seam answers `file` while {@link ENV} names this suite's Stack —
+  // precisely where a re-resolving index would look, and read the wrong pages.
+  const decided = await withPageContentSeam(ENV, (seam, backend) => {
+    expect(backend).toBe("file");
+    return collectAnswerCitationIndex(diskRoot, { seam, backend });
+  }, { root: diskRoot, authority: FILE_AUTHORITY });
+  expect(decided.retained).toEqual(disk);
+  expect(decided.retained.length).toBe(PAGES.length);
 });

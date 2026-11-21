@@ -10,9 +10,8 @@
  * only through the old page's aliases would pass and then break on write.
  */
 import type { AnswerCitationIndex, AnswerCitationReport, RetainedCitationTarget } from "./answer-types.js";
-import type { RawPageSource } from "../dimensions/wiki/page-scan-source.js";
 import { classifyAnswerCitations } from "./answer-report.js";
-import { collectAnswerCitationIndex } from "./answer-index.js";
+import { collectAnswerCitationIndex, type AnswerCitationContent } from "./answer-index.js";
 import { parseFrontmatter } from "../utils/markdown.js";
 
 export type CitationPublicationMode = "direct" | "proposal" | "approval";
@@ -59,22 +58,23 @@ function projectPublishedQuery(index: AnswerCitationIndex, slug: string, meta: R
  * Validate the exact parsed body, freshly resolving inside the caller's lock,
  * against the index as it will be once `document` is written as `wiki/queries/<targetSlug>.md`.
  *
- * @param root - Project root, read on the file-backed path.
+ * @param root - Project root, read for pending proposals and, on the file backend, pages.
  * @param document - The exact document the write would persist.
  * @param mode - Publication mode deciding whether pending targets are acceptable.
  * @param targetSlug - Slug the document will be written as.
- * @param source - The row page reader the caller's seam resolved, or `undefined` to read
- *   `wiki/` from disk. A source it cannot read throws, which is the only honest answer:
- *   an empty index here would publish a document whose citations were never checkable.
+ * @param content - The page content the caller's single `withPageContentSeam` call
+ *   resolved, with the backend it resolved. A source it cannot read throws, which is the
+ *   only honest answer: an empty index here would publish a document whose citations
+ *   were never checkable.
  * @returns The fresh report the policy accepted.
  * @throws {CitationPublicationError} when policy refuses the report.
  */
 export async function validateCitationPublication(
   root: string, document: string, mode: CitationPublicationMode, targetSlug: string,
-  source?: RawPageSource,
+  content?: AnswerCitationContent,
 ): Promise<AnswerCitationReport> {
   const { meta, body } = parseFrontmatter(document);
-  const index = projectPublishedQuery(await collectAnswerCitationIndex(root, source), targetSlug, meta);
+  const index = projectPublishedQuery(await collectAnswerCitationIndex(root, content), targetSlug, meta);
   const report = classifyAnswerCitations(body, index);
   assertCitationPublication(report, mode);
   return report;

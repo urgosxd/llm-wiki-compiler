@@ -8,7 +8,7 @@
  */
 import { CitationPublicationError, validateCitationPublication } from "../citations/answer-publication.js";
 import type { AnswerCitationReport } from "../citations/answer-types.js";
-import { withRawPageSource } from "../dimensions/wiki/page-source-seam.js";
+import { withPageContentSeam } from "../dimensions/wiki/page-content-seam.js";
 import { loadNonDefaultProfile } from "../profile/block.js";
 import { acquireMutationLockBlocking } from "../utils/mutation-lock.js";
 import { releaseLock } from "../utils/lock.js";
@@ -67,10 +67,12 @@ function profileRefusal(): PublicationResult {
 /**
  * Recover only validation failure; page/index/embedding/log writes are outside.
  *
- * The index is resolved through the page-source seam, from the SAME environment the
- * save writes with. A row-backed Stack keeps its pages in `wiki.pages`, so a check
- * that walked `wiki/` would find nothing, call every citation broken, and refuse to
- * publish a perfectly valid answer.
+ * The index is read through the page-content seam, once, from the SAME environment the
+ * save writes with, and the seam's own backend answer is handed to the validator rather
+ * than resolved a second time: two resolutions in one command is how a run serves rows
+ * to one reader and disk to another. A row-backed Stack keeps its pages in `wiki.pages`,
+ * so a check that walked `wiki/` would find nothing, call every citation broken, and
+ * refuse to publish a perfectly valid answer.
  *
  * @param root - Project root.
  * @param document - The exact document the save would write.
@@ -82,8 +84,9 @@ async function checkCitations(root: string, document: string, targetSlug: string
   { report: AnswerCitationReport } | { publicationRefusal: PublicationRefusal }
 > {
   try {
-    const report = await withRawPageSource(root, env,
-      (source) => validateCitationPublication(root, document, "direct", targetSlug, source));
+    const report = await withPageContentSeam(env,
+      (seam, backend) => validateCitationPublication(root, document, "direct", targetSlug, { seam, backend }),
+      { root });
     return { report };
   } catch (error) {
     if (error instanceof CitationPublicationError) {

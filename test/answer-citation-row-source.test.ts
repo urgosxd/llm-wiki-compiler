@@ -30,7 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import { createKgPostgresHarness, DATABASE_URL } from "./fixtures/kg-postgres.js";
 import { upsertStoredPage } from "../packages/wiki/src/dimensions/wiki/page-store.js";
-import { withRawPageSource } from "../packages/wiki/src/dimensions/wiki/page-source-seam.js";
+import { withPageContentSeam } from "../packages/wiki/src/dimensions/wiki/page-content-seam.js";
 import { collectAnswerCitationIndex } from "../packages/wiki/src/citations/answer-index.js";
 import { reportAnswerCitations } from "../packages/wiki/src/citations/answer-report.js";
 import { reportQueryAnswerCitations } from "../packages/wiki/src/commands/query-citation-report.js";
@@ -75,7 +75,8 @@ function requireDatabase(): void {
 
 /** Report one answer body through the production seam, exactly as `query` does. */
 async function report(body: string) {
-  return await withRawPageSource(root, ENV, (source) => reportAnswerCitations(root, body, source));
+  return await withPageContentSeam(ENV,
+    (seam, backend) => reportAnswerCitations(root, body, { seam, backend }), { root });
 }
 
 it("resolves a row-backed page and reports only the absent one broken", async () => {
@@ -103,7 +104,8 @@ it("resolves a declared alias from rows, as the disk walk does", async () => {
 it("reaches the same verdicts through the query diagnostic boundary", async () => {
   requireDatabase();
   await upsertStoredPage(harness.db, harness.stackId, pageOf("beta", { pageDirectory: "queries" }));
-  const fields = await withRawPageSource(root, ENV, (source) => reportQueryAnswerCitations(root, "See [[beta]].", source));
+  const fields = await withPageContentSeam(ENV,
+    (seam, backend) => reportQueryAnswerCitations(root, "See [[beta]].", { seam, backend }), { root });
   expect(fields.answerCitations?.citations).toEqual([
     { target: "beta", status: "resolved", pageId: "queries/beta" },
   ]);
@@ -114,8 +116,10 @@ it("returns a legitimately empty index for a readable Stack with no pages", asyn
   const empty = await createKgPostgresHarness("answer-citation-row-empty");
   try {
     expect(empty.reachable, "no database reached this worker: the empty-Stack proof is void").toBe(true);
-    const index = await withRawPageSource(root, { ...ENV, AKS_STACK_ID: empty.stackId },
-      (source) => collectAnswerCitationIndex(root, source));
+    // The read happens INSIDE the seam call: that call owns the database handle and
+    // closes it when its callback returns, so a seam smuggled out of it is dead.
+    const index = await withPageContentSeam({ ...ENV, AKS_STACK_ID: empty.stackId },
+      (seam, backend) => collectAnswerCitationIndex(root, { seam, backend }), { root });
     expect(index).toEqual({ retained: [], pending: [] });
   } finally {
     await empty.cleanup();
