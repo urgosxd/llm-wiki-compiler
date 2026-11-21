@@ -53,18 +53,30 @@ function healthOf(summary: LintSummary): HealthReportV1 {
   return summary.health;
 }
 
+/**
+ * The ids of a report's entries with adjacent repeats collapsed to one.
+ *
+ * The report is a flat list of one entry per axis DIRECTION, so A1 may appear twice —
+ * but only adjacently and only in its own position. Collapsing adjacent repeats is what
+ * turns "an axis repeated" into "the axes in order", without giving up the order: a set
+ * comparison would accept A1 appearing after A2, which the contract forbids.
+ *
+ * @param ids - The axis id of every entry, in report order.
+ * @returns The ids with each run of adjacent repeats reduced to its first entry.
+ */
+function collapseAdjacent(ids: readonly HealthAxisIdV1[]): HealthAxisIdV1[] {
+  return ids.filter((id, index) => index === 0 || id !== ids[index - 1]);
+}
+
 describe("the health block is part of the ordinary lint report", () => {
   it("lists all five axes, in the documented A1..A5 order", async () => {
     const health = healthOf(await lint(await fileBackedWiki()));
+    const ids = health.axes.map((axis) => axis.axis);
 
-    expect(health.axes.map((axis) => axis.axis)).toEqual([
-      "A1-coverage",
-      "A2-freshness",
-      "A3-fake-source",
-      "A4-broken-wikilink",
-      "A5-link-graph",
-    ]);
-    expect(health.axes.map((axis) => axis.axis)).toEqual([...HEALTH_AXIS_IDS]);
+    // Coverage FIRST, and every axis present exactly once once its adjacent repeats are
+    // collapsed: A1 may report one entry per direction, A2..A5 report one each.
+    expect(ids[0]).toBe("A1-coverage");
+    expect(collapseAdjacent(ids)).toEqual([...HEALTH_AXIS_IDS]);
   });
 
   it("states an explicit state on every axis, and a reason whenever nothing was measured", async () => {

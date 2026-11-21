@@ -4,6 +4,13 @@
  * measurement that carries the POPULATION it was measured against, and a third
  * state for "could not be measured at all" (`odd/tasks/wiki-health-lint.md` S5).
  *
+ * AND ONE AXIS CAN CARRY TWO FACTS. A1 measures both directions of the compile —
+ * pages named by a compile that record no source, and compiled sources that produced
+ * no page — and those are two counts over two different denominators. Blending them
+ * into one pair of digits would be precisely the omission this report exists to
+ * remove, so an axis with several directions reports several entries, each stating its
+ * own direction, count, population and label.
+ *
  * WHY A COUNT ALONE IS A LIE. "0 broken wikilinks" out of 3 pages is a
  * different fact from 0 out of 3000, and a report that shows only the numerator
  * cannot tell them apart. Every axis therefore reports `count` beside
@@ -58,6 +65,16 @@ export type HealthAxisIdV1 =
  *
  * ORDER IS THE CONTRACT: the report lists the axes in exactly this order, so a
  * consumer that reads `axes[0]` reads coverage and nothing else.
+ *
+ * AN AXIS MAY REPEAT, ADJACENTLY, WHEN IT HAS SEVERAL DIRECTIONS. The report is a
+ * flat list of entries, not a map, so A1 appears once per direction it measured:
+ * both of its entries are adjacent, in this position, in a fixed order — the
+ * page-side direction (concept pages a compile named that record no source) FIRST,
+ * then the source-side direction (compiled source documents that produced no concept
+ * page). A2, A3, A4 and A5 have one direction each, so each appears exactly once,
+ * after A1's block. A consumer that wants "the axis" must therefore collect every
+ * entry with that id; a consumer that reads `axes[0]` still reads A1's first
+ * direction and nothing else.
  */
 export const HEALTH_AXIS_IDS: readonly HealthAxisIdV1[] = [
   "A1-coverage",
@@ -82,10 +99,25 @@ export interface HealthItemV1 {
   readonly detail: string;
 }
 
-/** One axis, as the report states it. */
+/** One axis, as the report states it — one entry per DIRECTION of that axis. */
 export interface HealthAxisReportV1 {
   readonly axis: HealthAxisIdV1;
   readonly state: HealthMeasurementStateV1;
+  /**
+   * Which half of the axis this entry reports, when the axis has several.
+   *
+   * A1 measures TWO things with two different denominators: concept pages a compile
+   * NAMED whose `source_identity` is NULL, and compiled sources that produced no
+   * concept page. One `count`/`population` pair cannot state both honestly, so the
+   * axis reports one entry per direction, and this label says which one the entry's
+   * digits describe. It is REQUIRED whenever the axis reports more than one entry —
+   * see {@link directionReason} — because "1 of 4" means two different facts in the
+   * two directions.
+   *
+   * Absent on an axis with a single direction, and absent on a `no-verificado`
+   * entry: nothing measured there is no direction to name.
+   */
+  readonly direction?: string;
   /** Findings on this axis; `0` when `state` is `no-verificado`. */
   readonly count: number;
   /** How much the axis was measured against; `0` when `state` is `no-verificado`. */
@@ -224,7 +256,7 @@ function unregisteredReason(axis: HealthAxisIdV1): string {
 /** One axis's actual measurement, as the check that measured it supplies it. */
 export type HealthAxisMeasurementV1 = Pick<
   HealthAxisReportV1,
-  "count" | "population" | "items"
+  "count" | "population" | "items" | "direction"
 > & {
   /**
    * REQUIRED: one sentence naming exactly what `population` counted.
@@ -237,6 +269,18 @@ export type HealthAxisMeasurementV1 = Pick<
   readonly populationLabel: string;
 };
 
+/**
+ * One axis's measurements: a single object when the axis has one direction, or a list
+ * when it has several (A1), one entry per direction.
+ *
+ * A union rather than "always a list" so an axis with a single direction keeps
+ * supplying the plain object it always has, and its call sites do not learn a shape
+ * that buys them nothing.
+ */
+export type HealthAxisMeasurementsV1 =
+  | HealthAxisMeasurementV1
+  | readonly HealthAxisMeasurementV1[];
+
 /** What one run knows when it builds its health block. */
 export interface HealthRunV1 {
   /** True when the run resolved recorded source rows to measure against. */
@@ -247,7 +291,7 @@ export interface HealthRunV1 {
    * An axis that is ABSENT is reported `no-verificado`; it is never dropped from
    * the report and never rendered as a zero.
    */
-  readonly measured?: Readonly<Partial<Record<HealthAxisIdV1, HealthAxisMeasurementV1>>>;
+  readonly measured?: Readonly<Partial<Record<HealthAxisIdV1, HealthAxisMeasurementsV1>>>;
 }
 
 /** The scope block every report carries, from the constants above. */
@@ -366,6 +410,29 @@ function unlabelledPopulationReason(
 }
 
 /**
+ * Why a measurement that states no direction cannot be reported on a MULTI-direction axis.
+ *
+ * Only enforced when the axis reports more than one entry: there the id alone no longer
+ * identifies the population, so an entry without a direction is a count whose denominator
+ * a reader cannot name. A single-direction axis needs no direction, and none is invented
+ * for it.
+ *
+ * @param axis - The axis being checked.
+ * @param measurement - The supplied measurement.
+ * @param severalDirections - True when this axis reports more than one entry.
+ * @returns The reason, or `undefined` when the entry can be told apart.
+ */
+function directionReason(
+  axis: HealthAxisIdV1,
+  { direction }: HealthAxisMeasurementV1,
+  severalDirections: boolean,
+): string | undefined {
+  if (!severalDirections) return undefined;
+  if (typeof direction === "string" && direction.trim() !== "") return undefined;
+  return `${axis} was not measured: this axis reports several directions and one of its entries states none, so a reader cannot tell which population its count describes.`;
+}
+
+/**
  * Every invariant a reported measurement must satisfy, in the order they are checked.
  *
  * Even an unlabelled population is checked LAST, so a measurement that is both empty
@@ -379,42 +446,102 @@ const REFUSAL_CHECKS: readonly RefusalCheck[] = [
   unlabelledPopulationReason,
 ];
 
-/** One axis: a measurement when there is one, an honest unknown when there is not. */
-function axisReport(axis: HealthAxisIdV1, run: HealthRunV1): HealthAxisReportV1 {
-  if (AXES_NEEDING_RECORDED_SOURCES[axis] && !run.hasRecordedSources) {
-    return unmeasured(axis, HEALTH_NO_RECORDED_SOURCES_REASON);
-  }
-  const measurement = run.measured?.[axis];
-  if (measurement === undefined) {
-    return unmeasured(axis, UNMEASURED_AXIS_REASONS[axis] ?? unregisteredReason(axis));
-  }
-  const refusal = refusalReason(axis, measurement);
-  if (refusal !== undefined) return unmeasured(axis, refusal);
+/**
+ * The measurements this run registered for one axis, as a list.
+ *
+ * @param supplied - One measurement, a list of them, or nothing at all.
+ * @returns The measurements, empty when the axis registered none.
+ */
+function measurementsOf(
+  supplied: HealthAxisMeasurementsV1 | undefined,
+): readonly HealthAxisMeasurementV1[] {
+  if (supplied === undefined) return [];
+  return Array.isArray(supplied) ? supplied : [supplied as HealthAxisMeasurementV1];
+}
+
+/**
+ * One entry for a measurement that stands on its own, direction and all.
+ *
+ * @param axis - The axis it belongs to.
+ * @param measurement - What the check measured.
+ * @returns The report entry, with the label and direction verbatim.
+ */
+function measuredEntry(
+  axis: HealthAxisIdV1,
+  measurement: HealthAxisMeasurementV1,
+): HealthAxisReportV1 {
+  const { count, population, populationLabel, direction, items } = measurement;
+  const stated = typeof direction === "string" && direction.trim() !== "" ? direction : undefined;
   return {
     axis,
     state: "measured",
-    count: measurement.count,
-    population: measurement.population,
+    count,
+    population,
     // Verbatim: the check counted it, so the check describes it.
-    populationLabel: measurement.populationLabel,
-    items: measurement.items,
+    populationLabel,
+    ...(stated === undefined ? {} : { direction: stated }),
+    items,
   };
+}
+
+/**
+ * One entry of one axis: a measurement when the entry can stand on its own, an honest
+ * unknown when it cannot.
+ *
+ * Each direction is judged SEPARATELY. A1's two directions read different tables, so a
+ * run can measure one and not the other; demoting the whole axis because half of it was
+ * unmeasurable would hide the half that was.
+ *
+ * @param axis - The axis this entry belongs to.
+ * @param measurement - What the check measured for this direction.
+ * @param severalDirections - True when the axis reports more than one entry.
+ * @returns The entry, measured or `no-verificado`, never dropped and never a bare zero.
+ */
+function entryReport(
+  axis: HealthAxisIdV1,
+  measurement: HealthAxisMeasurementV1,
+  severalDirections: boolean,
+): HealthAxisReportV1 {
+  const refusal = refusalReason(axis, measurement)
+    ?? directionReason(axis, measurement, severalDirections);
+  if (refusal !== undefined) return unmeasured(axis, refusal);
+  return measuredEntry(axis, measurement);
+}
+
+/**
+ * One axis: its measurement entries when it has them, an honest unknown when it does not.
+ *
+ * @param axis - The axis to report.
+ * @param run - What this run resolved and measured.
+ * @returns One entry per direction, in the order the check supplied them.
+ */
+function axisReports(axis: HealthAxisIdV1, run: HealthRunV1): readonly HealthAxisReportV1[] {
+  if (AXES_NEEDING_RECORDED_SOURCES[axis] && !run.hasRecordedSources) {
+    return [unmeasured(axis, HEALTH_NO_RECORDED_SOURCES_REASON)];
+  }
+  const supplied = measurementsOf(run.measured?.[axis]);
+  if (supplied.length === 0) {
+    return [unmeasured(axis, UNMEASURED_AXIS_REASONS[axis] ?? unregisteredReason(axis))];
+  }
+  const severalDirections = supplied.length > 1;
+  return supplied.map((measurement) => entryReport(axis, measurement, severalDirections));
 }
 
 /**
  * Build the health block for one lint run.
  *
- * Always lists ALL five axes, in {@link HEALTH_AXIS_IDS} order. Nothing here reads
- * or writes a page: it formats what the checks measured, and states plainly what
- * they did not.
+ * Always lists ALL five axes, in {@link HEALTH_AXIS_IDS} order, with an axis repeated
+ * ADJACENTLY once per direction it reports (A1 can report two; see that constant).
+ * Nothing here reads or writes a page: it formats what the checks measured, and states
+ * plainly what they did not.
  *
  * @param run - Which inputs the run resolved, and what it measured.
- * @returns The health block, with an explicit state on every axis.
+ * @returns The health block, with an explicit state on every entry.
  */
 export function buildHealthReportV1(run: HealthRunV1): HealthReportV1 {
   return {
     scope: SCOPE,
-    axes: HEALTH_AXIS_IDS.map((axis) => axisReport(axis, run)),
+    axes: HEALTH_AXIS_IDS.flatMap((axis) => axisReports(axis, run)),
     attribution: { state: "no-verificado", reason: HEALTH_ATTRIBUTION_REASON },
   };
 }

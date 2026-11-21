@@ -134,6 +134,159 @@ describe("a measurement must be able to prove its own count", () => {
   });
 });
 
+/**
+ * A1's page-side direction, as the check that measures it states it.
+ *
+ * One axis can measure two different populations — A1 does, one per direction of the
+ * compile — and a count without a direction is a number whose denominator a reader
+ * cannot identify. The direction is therefore a second, shorter sentence beside the
+ * label: the label names the population, the direction names which half of the axis
+ * this entry is.
+ */
+const PAGE_SIDE = {
+  direction: "concept pages a compile named whose source identity is NULL",
+  populationLabel: "concept pages named by a source's compile state, of this Stack",
+};
+
+/** A1's source-side direction: compiled source documents that produced no concept page. */
+const SOURCE_SIDE = {
+  direction: "compiled source documents that produced no concept page",
+  populationLabel: "compiled source documents of this Stack that have a compile-state row",
+};
+
+/** A valid page-side measurement of A1. */
+const PAGE_MEASUREMENT: HealthAxisMeasurementV1 = {
+  count: 1,
+  population: 4,
+  items: [{ id: "concepts/alpha", detail: "wiki/concepts/alpha.md" }],
+  direction: PAGE_SIDE.direction,
+  populationLabel: PAGE_SIDE.populationLabel,
+};
+
+/** A valid source-side measurement of A1. */
+const SOURCE_MEASUREMENT: HealthAxisMeasurementV1 = {
+  count: 2,
+  population: 3,
+  items: [
+    { id: "https://example.test/beta", detail: "beta.md" },
+    { id: "https://example.test/gamma", detail: "gamma.md" },
+  ],
+  direction: SOURCE_SIDE.direction,
+  populationLabel: SOURCE_SIDE.populationLabel,
+};
+
+/**
+ * The A1 entries the builder produces for a LIST of measurements — one per direction.
+ *
+ * A list, not a single measurement: an axis with several directions reports one entry
+ * each, and that is the shape these cases exercise.
+ *
+ * @param measurements - What the check claims it measured, per direction.
+ * @returns A1's report entries, in the order the builder emitted them.
+ */
+function a1Entries(measurements: readonly HealthAxisMeasurementV1[]): HealthAxisReportV1[] {
+  const report = buildHealthReportV1({
+    hasRecordedSources: true,
+    measured: { "A1-coverage": measurements },
+  });
+  return report.axes.filter((entry) => entry.axis === "A1-coverage");
+}
+
+/**
+ * The page-side measurement with its direction removed, as a JavaScript caller could
+ * hand it over: the field is required for a multi-entry axis, but a type is not a guard.
+ *
+ * @returns A1's page-side measurement, unlabelled by direction.
+ */
+function pageSideWithoutDirection(): HealthAxisMeasurementV1 {
+  return asSupplied({
+    count: PAGE_MEASUREMENT.count,
+    population: PAGE_MEASUREMENT.population,
+    items: PAGE_MEASUREMENT.items,
+    populationLabel: PAGE_MEASUREMENT.populationLabel,
+  });
+}
+
+describe("one axis may report several directions, each stating its own", () => {
+  it("demotes an entry that states no direction while its axis reports more than one", () => {
+    const [first, second] = a1Entries([pageSideWithoutDirection(), SOURCE_MEASUREMENT]);
+
+    // A reader handed this entry alone could not tell which population its count
+    // describes, which is exactly the omission the health report exists to remove.
+    expect(first.state).toBe("no-verificado");
+    expect(first.reason).toMatch(/direction/);
+    expect(first.count).toBe(0);
+    expect(first.population).toBe(0);
+    expect(first.populationLabel).toBeUndefined();
+    expect(first.direction).toBeUndefined();
+    // And the valid direction beside it SURVIVES: one unreadable entry must not erase
+    // the half of the axis that can state what it counted.
+    expect(second.state).toBe("measured");
+    expect(second.direction).toBe(SOURCE_SIDE.direction);
+  });
+
+  it("demotes a blank direction, because blank is the missing direction", () => {
+    const [first] = a1Entries([
+      asSupplied({ ...PAGE_MEASUREMENT, direction: "   " }),
+      SOURCE_MEASUREMENT,
+    ]);
+
+    expect(first.state).toBe("no-verificado");
+    expect(first.reason).toMatch(/direction/);
+  });
+
+  it("keeps both directions when both are valid, adjacent and in the order supplied", () => {
+    const report = buildHealthReportV1({
+      hasRecordedSources: true,
+      measured: { "A1-coverage": [PAGE_MEASUREMENT, SOURCE_MEASUREMENT] },
+    });
+
+    // A1's entries are ADJACENT and first, then A2..A5 in documented order.
+    expect(report.axes.map((entry) => entry.axis)).toEqual([
+      "A1-coverage",
+      "A1-coverage",
+      "A2-freshness",
+      "A3-fake-source",
+      "A4-broken-wikilink",
+      "A5-link-graph",
+    ]);
+    const [pageSide, sourceSide] = report.axes;
+    expect([pageSide.state, sourceSide.state]).toEqual(["measured", "measured"]);
+    // Each entry states its own direction, its own count, and its own denominator:
+    // they are two facts, so they are two entries.
+    expect([pageSide.direction, sourceSide.direction]).toEqual([
+      PAGE_SIDE.direction,
+      SOURCE_SIDE.direction,
+    ]);
+    expect([pageSide.count, sourceSide.count]).toEqual([1, 2]);
+    expect([pageSide.population, sourceSide.population]).toEqual([4, 3]);
+    expect([pageSide.populationLabel, sourceSide.populationLabel]).toEqual([
+      PAGE_SIDE.populationLabel,
+      SOURCE_SIDE.populationLabel,
+    ]);
+  });
+
+  it("still reports exactly one entry for an axis with a single direction", () => {
+    const report = buildHealthReportV1({
+      hasRecordedSources: true,
+      measured: {
+        "A2-freshness": {
+          count: 0,
+          population: 2,
+          items: [],
+          populationLabel: "concept pages that record a source, of this Stack",
+        },
+      },
+    });
+    const a2 = report.axes.filter((entry) => entry.axis === "A2-freshness");
+
+    expect(a2).toHaveLength(1);
+    expect(a2[0]?.state).toBe("measured");
+    // No direction to state, so none is invented for it.
+    expect(a2[0]?.direction).toBeUndefined();
+  });
+});
+
 describe("a population must say what it counted", () => {
   it("demotes a measurement that reports a population and no label", () => {
     // "0 of 300" over an unnamed population cannot be checked against anything.
