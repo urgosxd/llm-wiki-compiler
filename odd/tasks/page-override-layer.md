@@ -2,7 +2,7 @@
 
 Feature: a human override store keyed to a page, applied on top of the derived page and never written by a compile.
 State: Phase 1 complete and ruled (L3, L4) — there is NO single page-serving seam; S14 was struck as unsatisfiable and is replaced by S14' (cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference).
-T1 (the consolidation) is COMPLETE on branch `feat/page-override-layer`: six slices — U1, U2a, U2b, U3, U4, U5 — delivered in eight commits, in order 387f8746, 1a354ed5, a9192ecb, 3684e375, 70310773, 493ed75c, 0985d55a, 7edec899; 46820348 and 0480a058 are documentation commits on the same branch. What T1 found and what it left named is L9.
+T1 (the consolidation) is COMPLETE on branch `feat/page-override-layer`: six slices — U1, U2a, U2b, U3, U4, U5 — delivered, with the per-slice commit identifiers kept in the commit ledger under `## Tasks` (post-rebase) and the pre-rebase equivalents mapped in L12. What T1 found and what it left named is L9.
 T2–T6 are deferred to a follow-up unit and are NOT delivered here: the compiled page-content hash, the override store, expiry semantics, visibility, and the acceptance suite remain unwritten.
 
 ## Specs
