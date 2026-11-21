@@ -39,14 +39,14 @@ const KG = "packages/llmwiki-kg/ts/src";
 
 /** The claims: the lint's entry point and shapes, the dispatch arms, then the handlers. */
 const CLAIMS: readonly Claim[] = [
-  { file: `${KG}/core/lint/lint-stack.ts`, lines: "82", tokens: ["export async function lintKgStack"] },
-  { file: `${KG}/core/lint/lint-stack.ts`, lines: "102-112", tokens: ["axes: [", "relationshipComposition,"] },
-  { file: `${KG}/core/lint/findings.ts`, lines: "129-142", tokens: ["export interface KgFinding", "readonly tier: KgTier"] },
-  { file: `${KG}/core/lint/findings.ts`, lines: "156-159", tokens: ["export interface KgIdentifiedFinding", "readonly id: string"] },
+  { file: `${KG}/core/lint/lint-stack.ts`, lines: "117", tokens: ["export async function lintKgStack"] },
+  { file: `${KG}/core/lint/lint-stack.ts`, lines: "141-151", tokens: ["axes: [", "relationshipComposition,"] },
+  { file: `${KG}/core/lint/findings.ts`, lines: "135-162", tokens: ["export interface KgFinding", "readonly tier: KgTier"] },
+  { file: `${KG}/core/lint/findings.ts`, lines: "176-179", tokens: ["export interface KgIdentifiedFinding", "readonly id: string"] },
   { file: `${KG}/core/lint/finding-id.ts`, lines: "82", tokens: ["export function deriveFindingId"] },
   { file: `${KG}/mcp/dispatch.ts`, lines: "50-53", tokens: ['case "lint_kg":', "return lintKg(args, dependencies);"] },
   { file: `${KG}/mcp/dispatch.ts`, lines: "54-57", tokens: ['case "accept_finding":', "return acceptFinding(args, dependencies);"] },
-  { file: `${KG}/mcp/tools.ts`, lines: "318-334", tokens: ["inputSchema: {", 'required: ["stackId", "findingId"],'] },
+  { file: `${KG}/mcp/tools.ts`, lines: "336-352", tokens: ["inputSchema: {", 'required: ["stackId", "findingId"],'] },
   { file: `${KG}/kg-app.test.ts`, lines: "81", tokens: ["is answered with the KG error envelope, never an HTML stack trace"] },
   { file: `${KG}/kg-app.test.ts`, lines: "138", tokens: ["does not claim /mcp/mcp: only the exact path is served"] },
   { file: `${KG}/kg-app.test.ts`, lines: "154", tokens: ["still serves GET and DELETE, the transport's SSE and session methods"] },

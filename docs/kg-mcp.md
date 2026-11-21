@@ -105,12 +105,12 @@ the three that do not say why.
 
 | Tool | `accepted_only` in the advertised `inputSchema` | Forwarded as | Position |
 | --- | --- | --- | --- |
-| `query_stack` | `"type": "boolean"`, `default: false` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:193-197`) | the `accepted_only` field of the `POST /aks/v1/context` body (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:481-485`) | carries it |
-| `traverse_stack` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:232-236`) | `?accepted_only=` on `GET /aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:553-557`) | carries it |
-| `get_entities` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:271-275`) | `?accepted_only=` on `GET /aks/v1/entities` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:585-589`) | carries it |
-| `list_stacks` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:284-300` is its whole schema) | — | excluded, with the projection that decides it |
-| `lint_kg` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:304-313` is its whole schema) | — | reports both classes and returns no rows to narrow; each finding names its own class |
-| `accept_finding` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:318-334` is its whole schema) | — | takes an id, never a class: it recomputes the report, looks the finding up by id and refuses, and returns no rows to narrow |
+| `query_stack` | `"type": "boolean"`, `default: false` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:211-215`) | the `accepted_only` field of the `POST /aks/v1/context` body (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:481-485`) | carries it |
+| `traverse_stack` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:250-254`) | `?accepted_only=` on `GET /aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:553-557`) | carries it |
+| `get_entities` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:289-293`) | `?accepted_only=` on `GET /aks/v1/entities` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:585-589`) | carries it |
+| `list_stacks` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:302-318` is its whole schema) | — | excluded, with the projection that decides it |
+| `lint_kg` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:322-331` is its whole schema) | — | reports both classes and returns no rows to narrow; each finding names its own class |
+| `accept_finding` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:336-352` is its whole schema) | — | takes an id, never a class: it recomputes the report, looks the finding up by id and refuses, and returns no rows to narrow |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -216,27 +216,27 @@ database returns, not as a census of any production graph.
 ### `lint_kg`: the report-only lint, and the six rules it can fire
 
 `lint_kg` is one of the graph's six MCP tools and the only one that returns findings
-(`packages/llmwiki-kg/ts/src/mcp/tools.ts:304-313`). It takes one required argument,
+(`packages/llmwiki-kg/ts/src/mcp/tools.ts:322-331`). It takes one required argument,
 `stackId`, and nothing else — no `accepted_only`, no `limit`, no filter — and it answers one
 JSON document with **three top-level keys, in this order: `findings`, `verdict`, `axes`**. The
 document is the lint's own result serialised whole rather than an envelope assembled field by
-field here (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-72`); the shape is `KgLintResult`
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:63-95`) and the literal it is built from
-(`:121-137`) fixes that key order, because the field order of the object it stringifies *is* the
+field here (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:64-65`); the shape is `KgLintResult`
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:74-105`) and the literal it is built from
+(`:136-152`) fixes that key order, because the field order of the object it stringifies *is* the
 order on the wire. A document that listed the same fields in another order would be a second
 envelope around one result, free to drift the first time the result gained a field — and it
 gained one in this delivery.
 
 **The key order is the wire, so a client sees what it did not see before.** `verdict` arrives
 *between* `findings` and `axes` because that is where the result declares it
-(`lint-stack.ts:121-137`); the key is additive — no field was removed, renamed or retyped — and
+(`lint-stack.ts:136-152`); the key is additive — no field was removed, renamed or retyped — and
 no test in this repository pinned the payload's key set before it landed (the tool's own test
 reads `findings` and `axes` by name). A client that validates the tool result strictly against a
 fixed list of keys will therefore see one key it has never seen; a client that reads named
 fields, which is what the tool description has always invited, is unaffected.
 
 **That `verdict` is computed and NOT enforced is the specification, not an omission.** It is a
-`LintVerdict<KgFinding>` (field at `lint-stack.ts:92`) — a discriminated union of three members,
+`LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:102`) — a discriminated union of three members,
 `{ decision: "proceed", causes: [] }`, `{ decision: "review", causes: [cause, ...rest] }` and
 `{ decision: "dismiss", causes: readonly T[] }`, so a verdict that looks enforced and names no
 cause cannot be constructed (`packages/foundation/src/lint-verdict.ts:82-99`). `lintVerdict`
@@ -255,7 +255,7 @@ all, so every finding takes the default its severity implies and the graph canno
 blocking tier; the mechanism is proven by a fixture, never by inventing a rule (S11).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
-`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:107`), which is
+`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:117`), which is
 the same function the health route calls
 (`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
 would be a second composer, free to decide a Stack was judged by fewer rules than the route
@@ -264,15 +264,15 @@ stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispa
 
 **One finding shape: six required fields, one optional axis, and the id the report stamps.**
 `rule`, `severity`, `tier`, `class`, `subject`, `message` are required and readonly
-(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:120-147`, members at `:122-132`), and the
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:135-162`, members at `:137-147`), and the
 composed report serves each of them as a `KgIdentifiedFinding` — the six fields unchanged plus
 the `id` `accept_finding` accepts
-(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:156-159`). `severity`
-is the wiki linter's three — `error`, `warning`, `info` (`:89`) — and is never a provenance
-tier. `class` is `entity` or `relationship` (`:109`), because this schema carries no
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:176-179`). `severity`
+is the wiki linter's three — `error`, `warning`, `info` (`:100`) — and is never a provenance
+tier. `class` is `entity` or `relationship` (`:120`), because this schema carries no
 discriminator column: a row's class is the table it lives in, and a count of "findings" over a
 graph with two classes is a number whose unit is unknown. The seventh, `threat`, is **optional
-on the type only** (`:146`): an absent value means "the default my severity implies", the
+on the type only** (`:161`): an absent value means "the default my severity implies", the
 blocking tier is reachable only by a rule that declares it, and because `JSON.stringify` omits
 a field that is not there, no finding in this payload carries `threat` today — no shipped rule
 declares one.
@@ -281,12 +281,12 @@ declares one.
 answers a different question from the severity: not how bad the finding is but whether it can
 be reproduced. `deterministic` means it follows from stored rows alone, with no model in the
 loop; `provider-judgement` and `derived-view` are named in the union and emitted by nothing
-yet (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:100`). The field is required rather than
-optional (`:126`) because a missing tier reads as "unknown provenance" in a report where every
+yet (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:111`). The field is required rather than
+optional (`:141`) because a missing tier reads as "unknown provenance" in a report where every
 other finding has one.
 
 **The nine records, in this order**
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:126-136`): `A5-orphan-entity`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:141-151`): `A5-orphan-entity`,
 `A6-missing-relation`, `A7-duplicate-entity`, `A8-type-undeclared`, `A8-type-unused`,
 `A9-relationship-domain-range`, `A10-graph-cycles`, `A11-type-composition/entities`,
 `A11-type-composition/relationships`. Each carries its `count`, the `population` it was
@@ -363,7 +363,7 @@ description ends on the wiki dimension's sentence, unchanged: `No LLM call, and 
 ### `accept_finding`: the repair surface that refuses by name
 
 `accept_finding` is the graph's sixth MCP tool and the only one about acting on a finding
-(`packages/llmwiki-kg/ts/src/mcp/tools.ts:315-335`; its whole schema is `:318-334`). It takes
+(`packages/llmwiki-kg/ts/src/mcp/tools.ts:333-353`; its whole schema is `:336-352`). It takes
 `stackId` and `findingId` and nothing else — no finding object, no rule, no action — because
 the id is the only value that crosses from the report to the repair path. Like `lint_kg` it is
 served from the Stack's stored rows and not from `baseUrl`: the dispatch hands it the raw
@@ -392,7 +392,7 @@ both). The four reasons, each an exact token with its own named constant
 (`packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:82`), where `occurrence` is the 0-based
 index of a finding among findings sharing one `(rule, class, subject, message)` tuple; the
 composed list is stamped once, after every rule has spoken
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:96-101`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:130-135`,
 `packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:100`). A stale id therefore names no
 finding rather than a different one, and the answer is `finding_not_found`.
 
