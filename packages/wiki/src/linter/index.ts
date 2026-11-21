@@ -38,7 +38,7 @@ import {
   withRawPageSource,
   withSourceDocuments,
 } from "../dimensions/wiki/page-source-seam.js";
-import { buildHealthReportV1, type HealthAxisMeasurementV1, type HealthReportV1 } from "./health.js";
+import { buildHealthReportV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
 import { measureCoverage } from "./coverage.js";
 
 /** Rule-only lint checks that don't depend on the schema layer. */
@@ -189,13 +189,14 @@ interface CollectedLintRun {
   readonly groups: TieredResultGroupV1[];
   readonly hasRecordedSources: boolean;
   /**
-   * A1's measurement, resolved from the Stack's compile state.
+   * A1's measurements, one per direction, resolved from the Stack's compile state.
    *
-   * Absent on a file-backed project, which has no `wiki.source_compile_state` row to
-   * join a page against: there the axis stays `no-verificado` rather than reporting a
-   * coverage nobody measured.
+   * A list because A1 measures two populations: the pages a compile named that record no
+   * source, and the compiled sources that produced no page. Absent entirely on a
+   * file-backed project, which has no `wiki.source_compile_state` rows to measure: there
+   * the axis stays `no-verificado` rather than reporting a coverage nobody measured.
    */
-  readonly coverage?: HealthAxisMeasurementV1;
+  readonly coverage?: HealthAxisMeasurementsV1;
 }
 
 /**

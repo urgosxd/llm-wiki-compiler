@@ -57,6 +57,33 @@ const SOURCE_DOCUMENT = {
   source: SOURCE_IDENTITY,
 };
 
+/**
+ * The source identity the direction-2 fixtures record for a source that compiled to nothing.
+ *
+ * A different identity from {@link SOURCE_IDENTITY}: one source, one compile outcome, so a
+ * case can tell the two directions' findings apart by name.
+ */
+const UNPRODUCED_SOURCE = "https://example.test/unproduced";
+
+/** A source document that was recorded but NEVER compiled: no compile-state row at all. */
+const NEVER_COMPILED_SOURCE = "https://example.test/never-compiled";
+
+/** The source identity of a document whose only page is a QUERY page. */
+const QUERY_ONLY_SOURCE = "https://example.test/query-only";
+
+/**
+ * One source document a fixture records, and what its compile produced.
+ *
+ * `concepts: null` means the document was stored and never compiled — the state this
+ * direction deliberately does not count.
+ */
+interface SourceFixture {
+  readonly source: string;
+  readonly title: string;
+  readonly document: string;
+  readonly concepts: readonly string[] | null;
+}
+
 /** The health block, or a failure saying the report never carried one. */
 function healthOf(summary: LintSummary): NonNullable<LintSummary["health"]> {
   if (summary.health === undefined) throw new Error("lint() returned no health block");
@@ -142,6 +169,80 @@ async function recordSource(stack: ProbeStack, slug: string, source: string): Pr
 }
 
 /**
+ * Store the source documents a case needs, and the compile state of the ones that compiled.
+ *
+ * Through the production stores, in ONE state write: `writeWikiStateToRows` retires the
+ * compile-state rows of every source it is not handed, so two separate writes would leave
+ * only the last one's rows (and a never-compiled document would look compiled).
+ *
+ * @param stack - The Stack that owns the rows.
+ * @param documents - The documents to store; `concepts: null` leaves one never compiled.
+ */
+async function recordSources(stack: ProbeStack, documents: readonly SourceFixture[]): Promise<void> {
+  const { db, stackId } = stack.harness;
+  for (const document of documents) await saveSourceDocument(db, stackId, document);
+  const compiled = documents.filter((document) => document.concepts !== null);
+  if (compiled.length === 0) return;
+  await writeWikiStateToRows(db, stackId, {
+    version: 1,
+    indexHash: "coverage-axis",
+    sources: Object.fromEntries(compiled.map((document) => [document.source, {
+      hash: `${document.source}-hash`,
+      concepts: [...(document.concepts ?? [])],
+      compiledAt: "2024-01-01T00:00:00.000Z",
+      source: document.source,
+    }])),
+  });
+}
+
+/**
+ * Every A1 entry of one run, in report order: the PAGE-side direction first, then the
+ * source-side one. Both are A1, and they are two facts over two different denominators.
+ *
+ * @param summary - What `lint()` returned.
+ * @returns A1's entries.
+ */
+function a1Directions(summary: LintSummary): HealthAxisReportV1[] {
+  return healthOf(summary).axes.filter((entry) => entry.axis === "A1-coverage");
+}
+
+/**
+ * A1's SOURCE-side entry: a compiled source that produced no concept page.
+ *
+ * Index 1 because the ordering contract puts the page-side direction first.
+ *
+ * @param summary - What `lint()` returned.
+ * @returns A1's source-side entry.
+ */
+function sourceSideOf(summary: LintSummary): HealthAxisReportV1 {
+  const sourceSide = a1Directions(summary)[1];
+  if (sourceSide === undefined) throw new Error("the report carried no A1 source-side direction");
+  return sourceSide;
+}
+
+/**
+ * Assert A1's source-side direction measured, with a label that says what it counted AND
+ * what it left out.
+ *
+ * The label is pinned by the words the ruling requires: the population is compiled source
+ * documents, and a source with no compile-state row was never compiled — a different fact
+ * from compiling to nothing, and not counted here.
+ *
+ * @param entry - A1's source-side entry.
+ * @param count - Sources expected to have produced no concept page.
+ * @param population - Compiled sources expected in the denominator.
+ */
+function expectSourceSideMeasured(entry: HealthAxisReportV1, count: number, population: number): void {
+  expect(entry.state).toBe("measured");
+  expect(entry.count).toBe(count);
+  expect(entry.population).toBe(population);
+  expect(entry.direction).toMatch(/produced no concept page/);
+  expect(entry.populationLabel).toMatch(/compiled source documents/);
+  expect(entry.populationLabel).toMatch(/compile-state row/);
+  expect(entry.populationLabel).toMatch(/never compiled/);
+}
+
+/**
  * Record the source document AND the compile state saying which pages it produced.
  *
  * Both halves, because a compile state exists only for a source that was recorded: with
@@ -155,19 +256,7 @@ async function recordSource(stack: ProbeStack, slug: string, source: string): Pr
  * @param concepts - The slugs this source's compile claims it produced.
  */
 async function recordCompileState(stack: ProbeStack, concepts: readonly string[]): Promise<void> {
-  await saveSourceDocument(stack.harness.db, stack.harness.stackId, SOURCE_DOCUMENT);
-  await writeWikiStateToRows(stack.harness.db, stack.harness.stackId, {
-    version: 1,
-    indexHash: "coverage-axis",
-    sources: {
-      [SOURCE_IDENTITY]: {
-        hash: "coverage-axis-hash",
-        concepts: [...concepts],
-        compiledAt: "2024-01-01T00:00:00.000Z",
-        source: SOURCE_IDENTITY,
-      },
-    },
-  });
+  await recordSources(stack, [{ ...SOURCE_DOCUMENT, concepts }]);
 }
 
 /** Every Stack this file created, cleaned up once at the end of each case. */
@@ -225,6 +314,76 @@ describe("A1 coverage, direction 1: the defect, bisected", () => {
     // Not "0 of 0": there was a page to find nothing in.
     expectMeasured(a1, 0, 1);
     expect(a1.items).toEqual([]);
+  });
+});
+
+describe("A1 coverage, direction 2: the defect, bisected", () => {
+  it("names a compiled source that produced no concept page, and leaves a never-compiled one out", async () => {
+    const { stack, root } = await requireStack();
+    await recordSources(stack, [
+      { source: UNPRODUCED_SOURCE, title: "Unproduced", document: "---\ntitle: Unproduced\n---\n\nno pages from this.\n", concepts: [] },
+      { source: NEVER_COMPILED_SOURCE, title: "Never compiled", document: "---\ntitle: Never\n---\n\nstill just a source.\n", concepts: null },
+    ]);
+
+    const sourceSide = sourceSideOf(await lint(root, stack.env()));
+
+    // Population ONE, not two: a source no compile state mentions was never compiled,
+    // and that is a different fact from compiling to nothing.
+    expectSourceSideMeasured(sourceSide, 1, 1);
+    expect(sourceSide.items).toEqual([{ id: UNPRODUCED_SOURCE, detail: "unproduced.md" }]);
+    expect(JSON.stringify(sourceSide.items)).not.toContain(NEVER_COMPILED_SOURCE);
+  });
+
+  it("reports a clean zero over the compiled sources when each one produced a concept page", async () => {
+    const { stack, root } = await requireStack();
+    await seedPage(stack, "concepts", "alpha");
+    await recordCompileState(stack, ["alpha"]);
+
+    const sourceSide = sourceSideOf(await lint(root, stack.env()));
+
+    // Not "0 of 0": there was a compiled source to find nothing wrong with.
+    expectSourceSideMeasured(sourceSide, 0, 1);
+    expect(sourceSide.items).toEqual([]);
+  });
+});
+
+describe("A1 coverage, direction 2: what it refuses to guess", () => {
+  it("reports an unknown, not a clean zero, when nothing has a compile-state row", async () => {
+    const { stack, root } = await requireStack();
+    // A recorded source EXISTS, so this is measured over something: it simply produced
+    // no compile outcome at all.
+    await recordSources(stack, [
+      { source: NEVER_COMPILED_SOURCE, title: "Never compiled", document: "---\ntitle: Never\n---\n\nstill just a source.\n", concepts: null },
+    ]);
+
+    const sourceSide = sourceSideOf(await lint(root, stack.env()));
+
+    // "Nothing was ever compiled" is UNKNOWN, never "every compiled source produced a
+    // page", and the refusal comes from the substrate's own empty-population invariant.
+    expect(sourceSide.state).toBe("no-verificado");
+    expect(sourceSide.population).toBe(0);
+    expect(sourceSide.count).toBe(0);
+    expect(sourceSide.items).toEqual([]);
+    expect(sourceSide.populationLabel).toBeUndefined();
+    expect(sourceSide.direction).toBeUndefined();
+    expect(sourceSide.reason).toMatch(/population is 0/);
+  });
+
+  it("reports a source that compiled only onto a query page as producing no concept page", async () => {
+    const { stack, root } = await requireStack();
+    await seedPage(stack, "queries", "beta");
+    await recordSources(stack, [
+      { source: QUERY_ONLY_SOURCE, title: "Beta", document: "---\ntitle: Beta\n---\n\nonly a query page.\n", concepts: ["beta"] },
+    ]);
+
+    const summary = await lint(root, stack.env());
+    const sourceSide = sourceSideOf(summary);
+
+    // This direction counts SOURCES, so a slug that resolves to a query page is not a
+    // concept page: the source produced no concept page, and is named as such.
+    expectSourceSideMeasured(sourceSide, 1, 1);
+    expect(sourceSide.items).toEqual([{ id: QUERY_ONLY_SOURCE, detail: "beta.md" }]);
+    expect(JSON.stringify(a1Directions(summary))).not.toContain("queries/");
   });
 });
 

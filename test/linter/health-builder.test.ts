@@ -234,7 +234,9 @@ describe("one axis may report several directions, each stating its own", () => {
     expect(first.state).toBe("no-verificado");
     expect(first.reason).toMatch(/direction/);
   });
+});
 
+describe("several directions stay adjacent, and a single-direction axis gains none", () => {
   it("keeps both directions when both are valid, adjacent and in the order supplied", () => {
     const report = buildHealthReportV1({
       hasRecordedSources: true,
@@ -243,26 +245,19 @@ describe("one axis may report several directions, each stating its own", () => {
 
     // A1's entries are ADJACENT and first, then A2..A5 in documented order.
     expect(report.axes.map((entry) => entry.axis)).toEqual([
-      "A1-coverage",
-      "A1-coverage",
-      "A2-freshness",
-      "A3-fake-source",
-      "A4-broken-wikilink",
-      "A5-link-graph",
+      "A1-coverage", "A1-coverage", "A2-freshness", "A3-fake-source", "A4-broken-wikilink", "A5-link-graph",
     ]);
     const [pageSide, sourceSide] = report.axes;
-    expect([pageSide.state, sourceSide.state]).toEqual(["measured", "measured"]);
-    // Each entry states its own direction, its own count, and its own denominator:
-    // they are two facts, so they are two entries.
-    expect([pageSide.direction, sourceSide.direction]).toEqual([
-      PAGE_SIDE.direction,
-      SOURCE_SIDE.direction,
-    ]);
-    expect([pageSide.count, sourceSide.count]).toEqual([1, 2]);
-    expect([pageSide.population, sourceSide.population]).toEqual([4, 3]);
-    expect([pageSide.populationLabel, sourceSide.populationLabel]).toEqual([
-      PAGE_SIDE.populationLabel,
-      SOURCE_SIDE.populationLabel,
+    // Each entry states its own direction, count and denominator: two facts, two entries.
+    expect([pageSide, sourceSide].map((entry) => ({
+      state: entry.state,
+      direction: entry.direction,
+      count: entry.count,
+      population: entry.population,
+      label: entry.populationLabel,
+    }))).toEqual([
+      { state: "measured", direction: PAGE_SIDE.direction, count: 1, population: 4, label: PAGE_SIDE.populationLabel },
+      { state: "measured", direction: SOURCE_SIDE.direction, count: 2, population: 3, label: SOURCE_SIDE.populationLabel },
     ]);
   });
 
