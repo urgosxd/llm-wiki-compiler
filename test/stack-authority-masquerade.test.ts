@@ -43,6 +43,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { expectRefusalNamesBothFacts } from "./fixtures/stack-refusal-assertions.js";
 import { createWiki } from "../packages/wiki/src/sdk/wiki.js";
 import { createDimensionsDatabase } from "../packages/wiki/src/dimensions/activation.js";
 import { STATE_FILE } from "../packages/wiki/src/utils/constants.js";
@@ -132,9 +133,7 @@ describe.skipIf(skipped !== "")("a database configured and no AKS_STACK_ID", () 
 
     // REFUSED, by name: the failure has to reach the caller and say what is missing.
     expect(outcome, "an unnamed run must fail instead of writing somewhere").toBeInstanceOf(Error);
-    expect((outcome as Error).message).toContain(
-      "AKS_DATABASE_URL is configured, so this run must have a Stack",
-    );
+    expectRefusalNamesBothFacts((outcome as Error).message);
 
     // FILE-BACKED: the outcome the masquerade produced is the one that must not happen.
     expect(existsSync(FILE_STATE(root)), "no run may fall back to the file backend").toBe(false);

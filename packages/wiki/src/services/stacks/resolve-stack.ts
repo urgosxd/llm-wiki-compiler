@@ -44,11 +44,24 @@
 import type { DatabaseHandle } from "@repo/foundation";
 import { selectStack } from "../../dimensions/stack-selection.js";
 import {
-  AKS_DATABASE_URL_ENV_VAR,
   AKS_STACK_ID_ENV_VAR,
+  DATABASE_URL_ENV_VARS,
   enabledDimensionNames,
 } from "../../dimensions/activation.js";
 import type { DimensionName } from "../../dimensions/types.js";
+
+/**
+ * The names the graph's resolver reads, as operator-facing text.
+ *
+ * DERIVED from the resolver's own list, never re-spelled. A refusal that names only
+ * `AKS_DATABASE_URL` sends the operator who set `DATABASE_URL` — the primary name, and the
+ * one a modern deployment sets — to the wrong variable, and they debug a setting that is
+ * not the problem. The family is one datum and it lives in the resolver.
+ */
+const DATABASE_URL_FAMILY = DATABASE_URL_ENV_VARS.join(" / ");
+
+/** The same names as a pair, for the sentence that tells them to unset them. */
+const DATABASE_URL_PAIR = DATABASE_URL_ENV_VARS.join(" and ");
 
 /**
  * THE sentence stem for "a database is configured, so this run must have a Stack".
@@ -59,29 +72,41 @@ import type { DimensionName } from "../../dimensions/types.js";
  * part that genuinely differs, so it is supplied here instead of being reworded at
  * each site.
  *
+ * WHY IT NAMES THE WHOLE FAMILY. The situation is "a database is configured", and the
+ * operator reading it has to be able to check the variable THAT they set: naming only
+ * `AKS_DATABASE_URL` while the resolver prefers `DATABASE_URL` is how a correct
+ * deployment ends up being told about a variable it never used.
+ *
  * @param whatHappened - Why this caller reached the refusal, as a clause.
  * @param remedy - What would end it, as a sentence.
  * @returns The refusal text, without a trailing newline.
  */
 export function missingStackRefusal(whatHappened: string, remedy: string): string {
-  return `${AKS_DATABASE_URL_ENV_VAR} is configured, so this run must have a Stack, but ${whatHappened} ${remedy}`;
+  return (
+    `A database is configured (${DATABASE_URL_FAMILY}), so this run must have a Stack, ` +
+    `but ${whatHappened} ${remedy}`
+  );
 }
 
 /**
  * THE refusal for a run that has a database and named no Stack.
  *
- * The sentence states the situation, the decision that produced it, and both fixes,
- * because an operator reading it has to be able to act without reading any code. The
- * candidate this replaced named a default Stack that would be created for them; that
- * Stack is what S1 deleted, so the sentence says instead what now exists: nobody
- * creates one for you.
+ * The sentence states BOTH facts — a database is configured (in the stem) and no Stack was
+ * declared — and then both ways out, because an operator reading it has to be able to act
+ * without reading any code. The two facts matter together: from "must have a Stack" alone,
+ * the likely guesses are a corrupt database or a bad credential, and neither is what
+ * happened. The candidate this replaced named a default Stack that would be created for
+ * them; that Stack is what S1 deleted, so the sentence says instead what now exists:
+ * nobody creates one for you, and the run can be made file-backed by unsetting the
+ * database name rather than by declaring a Stack.
  *
  * @returns The refusal text, without a trailing newline.
  */
 export function unnamedStackRefusal(): string {
   return missingStackRefusal(
-    "no Stack was named for it, and this build never creates one implicitly.",
-    `Create the Stack with POST /stacks and name its id in ${AKS_STACK_ID_ENV_VAR}, or pass --stack.`,
+    "no Stack was declared, and this build never creates one implicitly.",
+    `Create the Stack with POST /stacks and name its id in ${AKS_STACK_ID_ENV_VAR} (or pass --stack), ` +
+      `or unset ${DATABASE_URL_PAIR} to run file-backed.`,
   );
 }
 

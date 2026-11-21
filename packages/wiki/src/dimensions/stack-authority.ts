@@ -46,7 +46,11 @@
  */
 
 import type { DatabaseHandle } from "@repo/foundation";
-import { AKS_DATABASE_URL_ENV_VAR, AKS_STACK_ID_ENV_VAR, isDatabaseConfigured } from "./activation.js";
+import {
+  AKS_STACK_ID_ENV_VAR,
+  DATABASE_URL_ENV_VARS,
+  isDatabaseConfigured,
+} from "./activation.js";
 import {
   missingStackRefusal,
   resolveStackForCommand,
@@ -296,7 +300,7 @@ export function requireStackId(authority: StackAuthority, context: string): stri
   if (authority.kind === "stack") return authority.stackId;
   throw new StackAuthorityError(
     `${context} requires a Stack, but this run is file-backed: no Stack exists because ` +
-      `${AKS_DATABASE_URL_ENV_VAR} is not configured. Set it to a database with the stacks table, ` +
-      `or stop asking a file-backed wiki for row-backed state.`,
+      `neither ${DATABASE_URL_ENV_VARS.join(" nor ")} is configured. Set one of them to a database ` +
+      `with the stacks table, or stop asking a file-backed wiki for row-backed state.`,
   );
 }

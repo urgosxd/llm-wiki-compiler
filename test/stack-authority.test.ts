@@ -27,6 +27,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { expectRefusalNamesBothFacts } from "./fixtures/stack-refusal-assertions.js";
 import type { DatabaseHandle } from "@repo/foundation";
 
 import {
@@ -126,7 +127,9 @@ describe("resolveStackAuthority: a configured database", () => {
     if (!(outcome instanceof StackAuthorityError)) {
       throw new Error(`expected a StackAuthorityError, received ${String(outcome)}`);
     }
-    expect(outcome.message).toContain(`${AKS_DATABASE_URL_ENV_VAR} is configured, so this run must have a Stack`);
+    // BOTH facts, and both variables: an operator who set `DATABASE_URL` and is told about
+    // `AKS_DATABASE_URL` alone goes and checks the wrong variable.
+    expectRefusalNamesBothFacts(outcome.message);
     expect(outcome.message).toContain("POST /stacks");
   });
 
@@ -204,10 +207,30 @@ describe("resolveStackAuthorityWithoutLookup: what a synchronous caller can sett
 
     expect(outcome).toBeInstanceOf(StackAuthorityError);
     expect((outcome as Error).message).toBe(
-      `${AKS_DATABASE_URL_ENV_VAR} is configured, so this run must have a Stack, but resolvePageSeams ` +
-        `was given no resolved authority and cannot ask the database resolver itself. ` +
-        `Pass the authority the run resolved, or name the Stack in AKS_STACK_ID.`,
+      `A database is configured (DATABASE_URL / AKS_DATABASE_URL), so this run must have a Stack, ` +
+        `but resolvePageSeams was given no resolved authority and cannot ask the database ` +
+        `resolver itself. Pass the authority the run resolved, or name the Stack in AKS_STACK_ID.`,
     );
+  });
+});
+
+describe("the refusal's wording, when a database is configured and no Stack was declared", () => {
+  it("names both facts, and names unsetting the variable as the other way out", async () => {
+    const outcome = await refusalOf(
+      resolveStackAuthority({ env: { DATABASE_URL: UNREACHABLE_DSN } }),
+    );
+
+    if (!(outcome instanceof StackAuthorityError)) {
+      throw new Error(`expected a StackAuthorityError, received ${String(outcome)}`);
+    }
+    expectRefusalNamesBothFacts(outcome.message);
+
+    // The other way out, measured rather than only described: with the names unset, the
+    // same call answers the named file mode instead of refusing.
+    await expect(resolveStackAuthority({ env: {} })).resolves.toEqual({
+      kind: "file",
+      reason: NO_DATABASE_CONFIGURED,
+    });
   });
 });
 

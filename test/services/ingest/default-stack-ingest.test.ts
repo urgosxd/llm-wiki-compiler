@@ -32,6 +32,7 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { expectRefusedWithoutProvisioning } from "../../fixtures/stack-refusal-assertions.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -76,17 +77,15 @@ describe.skipIf(!reachable)("ingest with no Stack named", () => {
         (error: unknown) => error,
       );
 
-      expect(outcome).toBeInstanceOf(Error);
-      expect((outcome as Error).message).toContain(
-        `${AKS_DATABASE_URL_ENV_VAR} is configured, so this run must have a Stack`,
-      );
       // Measured after the refusal, never before: provisioning on the way out is the
       // behaviour this assertion exists to forbid. A count, not an id list, because this
       // suite's Stack is shared with the fixture that provisioned it.
-      expect(
-        await countStacks(harness.db),
+      await expectRefusedWithoutProvisioning(
+        outcome,
+        () => countStacks(harness.db),
+        before,
         "an ingest that named no Stack must not create one",
-      ).toBe(before);
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

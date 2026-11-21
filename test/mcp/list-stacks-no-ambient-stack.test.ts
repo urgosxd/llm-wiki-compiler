@@ -90,9 +90,13 @@ describe("list_stacks with a database configured", () => {
 
     expect(result.isError).toBe(true);
     const text = textOf(result);
-    // The situation, named: a database is configured, so the omission is a caller error.
-    expect(text).toContain("AKS_DATABASE_URL is configured");
+    // The situation, named in the resolver's WHOLE family: a database is configured
+    // through `DATABASE_URL` or its `AKS_DATABASE_URL` fallback, so the omission is a
+    // caller error. Naming one member would send an operator who set the other one to
+    // check the wrong variable — which is the sentence this pin used to require.
+    expect(text).toContain("A database is configured (DATABASE_URL / AKS_DATABASE_URL)");
     expect(text).toContain("list_stacks was called with no stackId");
+    expect(text).not.toContain("AKS_DATABASE_URL is configured");
     // The answer the old code gave, by name: neither the listing's `isCurrent` marker nor
     // the bound Stack's id may appear in a refusal.
     expect(text).not.toContain("isCurrent");

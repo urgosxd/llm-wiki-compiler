@@ -58,11 +58,14 @@ describe("withTenantDatabase on a deployment with no Stack bound", () => {
     const outcome = unnamedArgumentProblem(process.env);
 
     // Deep equality on the marker shape, then the wording by its two load-bearing parts:
-    // the situation (a database is configured) and the omission that caused it.
+    // the situation (a database is configured, named in the resolver's whole family) and
+    // the omission that caused it. The old single-member sentence is forbidden here, so a
+    // stem that regresses to it fails rather than passing as a looser substring.
     expect(isRefusal(outcome)).toBe(true);
     const { unavailable } = outcome as { unavailable: string };
-    expect(unavailable).toContain("AKS_DATABASE_URL is configured");
+    expect(unavailable).toContain("A database is configured (DATABASE_URL / AKS_DATABASE_URL)");
     expect(unavailable).toContain("list_stacks was called with no stackId");
+    expect(unavailable).not.toContain("AKS_DATABASE_URL is configured");
     // And the instruction to bind the environment is what this change ends.
     expect(unavailable).not.toBe(RETIRED_ENV_MESSAGE);
   });

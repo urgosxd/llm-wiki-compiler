@@ -34,6 +34,7 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { expectRefusedWithoutProvisioning } from "../fixtures/stack-refusal-assertions.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -152,15 +153,13 @@ describe.skipIf(!harness.reachable)("graph retirement resolution with the graph 
       (error: unknown) => error,
     );
 
-    expect(outcome).toBeInstanceOf(Error);
-    expect((outcome as Error).message).toContain(
-      "AKS_DATABASE_URL is configured, so this run must have a Stack",
-    );
-    // Counted AFTER the refusal: a resolution that provisions the Stack it then calls
-    // missing would still satisfy the message above, and that is the deleted defect.
-    expect(
-      await countStacks(harness.db),
+    // Counted AFTER the refusal, inside the helper: a resolution that provisions the Stack
+    // it then calls missing would still satisfy the message, and that is the deleted defect.
+    await expectRefusedWithoutProvisioning(
+      outcome,
+      () => countStacks(harness.db),
+      before,
       "a retirement that named no Stack must not create one",
-    ).toBe(before);
+    );
   }, 60_000);
 });

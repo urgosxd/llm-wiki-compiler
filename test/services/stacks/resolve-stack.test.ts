@@ -24,15 +24,34 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { expectRefusalNamesBothFacts } from "../../fixtures/stack-refusal-assertions.js";
 import type { DatabaseHandle } from "@repo/foundation";
 
 import { createKgPostgresHarness } from "../../fixtures/kg-postgres.js";
-import { resolveStackForCommand } from "../../../packages/wiki/src/services/stacks/resolve-stack.js";
+import {
+  missingStackRefusal,
+  resolveStackForCommand,
+} from "../../../packages/wiki/src/services/stacks/resolve-stack.js";
 
 const harness = await createKgPostgresHarness("resolve-stack");
 const { db, reachable } = harness;
 
 afterAll(() => harness.cleanup());
+
+describe("the shared refusal stem", () => {
+  it("names the resolver's whole family of variables, never a single member", () => {
+    // DURABLE GUARD, and it needs no database: every refusal about a configured database
+    // is built from this one stem, in this module, so a change to it lands everywhere at
+    // once — including in the MCP suites that pin the wording and that a scoped grep can
+    // miss (it did: two `test/mcp/` pins were left behind by exactly this change).
+    const stem = missingStackRefusal("something happened.", "Do something.");
+
+    expect(stem).toContain("A database is configured (DATABASE_URL / AKS_DATABASE_URL)");
+    // The old single-member stem, forbidden: an operator who set the primary name must
+    // never be told only about the fallback.
+    expect(stem).not.toContain("AKS_DATABASE_URL is configured");
+  });
+});
 
 /**
  * The id of every Stack row, in id order, read through SQL.
@@ -49,9 +68,13 @@ describe.skipIf(!reachable)("resolveStackForCommand", () => {
   it("refuses by name when no Stack is configured, and creates no row", async () => {
     const before = await stackIds(db);
 
-    await expect(resolveStackForCommand(db, {})).rejects.toThrow(
-      /AKS_DATABASE_URL is configured, so this run must have a Stack/,
+    // Both facts from ONE call, so the count below still follows a single refusal.
+    const refusal = await resolveStackForCommand(db, {}).then(
+      () => undefined,
+      (error: unknown) => error,
     );
+    expect(refusal).toBeInstanceOf(Error);
+    expectRefusalNamesBothFacts((refusal as Error).message);
 
     // After the throw, not before: a resolver that provisions on its way out would still
     // satisfy the message assertion above.
