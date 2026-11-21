@@ -147,9 +147,10 @@ everything.
 
 `GET /domain/kg/stacks/{stackId}/graph/health` is the third graph surface, and the only one
 that reports instead of returning rows. It is read-only, it takes no query parameters and no
-body, and it answers one envelope per Stack: a scope statement plus seven axis records —
-attribution direct, transitive and evidence-presence, staleness, endpoint integrity, and class
-composition per table — each carrying its count beside the population it was measured
+body, and it answers one envelope per Stack: a scope statement plus nine axis records —
+attribution direct, transitive and evidence-presence, staleness, endpoint integrity, class
+composition per table, and the two maintenance checks, orphan entity and missing relation —
+each carrying its count beside the population it was measured
 against, with the rows themselves named whenever there are any
 (`packages/llmwiki-kg/ts/src/core/health/report.ts`, registered as
 `STACK_GRAPH_HEALTH_PATH` in `packages/llmwiki-kg/ts/src/routes/stack_graph.ts`).

@@ -75,8 +75,12 @@ describe("the health report — every axis over a populated Stack writes nothing
     const { before, axes, after } = await bracketRun(stack.stackId);
 
     // The populations first: an axis measured over nothing proves nothing about writes.
-    // Seven records — A1a, A1b, A1c, A2, A3, A4/entities, A4/relationships.
-    expect(axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5]);
+    // Nine records — A1a, A1b, A1c, A2, A3, A4/entities, A4/relationships, A5, A6. A5's 5 is
+    // every entity row of the fixture, its rejected one included, because no axis of this
+    // report applies a verdict filter; A6's 0 is a pair population the fixture cannot produce,
+    // since it records `relationship` evidence rows only, so no two entities share a chunk here
+    // and the axis is `measured-empty` rather than measured.
+    expect(axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5, 5, 0]);
     // A2 is a refusal, so it carries no figures at all; the rest were measured.
     expect(axes.map((axis) => axis.state)).toEqual([
       "measured",
@@ -86,6 +90,8 @@ describe("the health report — every axis over a populated Stack writes nothing
       "measured",
       "measured",
       "measured",
+      "measured",
+      "measured-empty",
     ]);
 
     expect(divergedTables(before, after)).toEqual([]);

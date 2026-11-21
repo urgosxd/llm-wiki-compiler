@@ -11,8 +11,12 @@
  *
  * The order is the order the axes are argued in: attribution first (the structural zero, the
  * coverage ratio it works around, and the evidence-presence count beside them), then the refusal,
- * then endpoint integrity, then the two class-composition records. It is fixed by this module,
- * never by the order rows arrived in.
+ * then endpoint integrity, then the two class-composition records, then the two maintenance
+ * checks. It is fixed by this module, never by the order rows arrived in.
+ *
+ * The two maintenance checks are APPENDED to that argument, never inserted into it: a consumer
+ * that reads a record by its position keeps finding what it found before, and only gains two
+ * records at the end.
  *
  * ## Why the scope statement lives here too
  *
@@ -30,6 +34,8 @@ import type { Database } from "../../db.js";
 import { measureAttribution } from "./attribution.js";
 import { measureClassComposition } from "./class-composition.js";
 import { measureEndpointIntegrity } from "./endpoint-integrity.js";
+import { measureMissingRelations } from "./missing-relation.js";
+import { measureOrphanEntities } from "./orphan-entity.js";
 import { measureStaleness } from "./staleness.js";
 
 /**
@@ -37,12 +43,14 @@ import { measureStaleness } from "./staleness.js";
  *
  * Run sequentially rather than concurrently: the axes share one request transaction, and a
  * report is easier to reason about when each measurement finished before the next began than
- * when four statements were interleaved on one connection.
+ * when several statements were interleaved on one connection.
  *
  * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
  * @param stackId - The Stack every axis measures. An unknown id measures empty populations
  *   and one refusal, which is a real answer about a Stack with no graph rather than an error.
- * @returns Seven records: `A1a`, `A1b`, `A1c`, `A2`, `A3`, `A4/entities`, `A4/relationships`.
+ * @returns Nine records: `A1a`, `A1b`, `A1c`, `A2`, `A3`, `A4/entities`, `A4/relationships`,
+ *   then the two maintenance checks `A5` (orphan entity) and `A6` (missing relation), appended
+ *   so that no position a consumer already reads moves.
  */
 export async function graphHealthAxes(
   tx: Database,
@@ -52,7 +60,9 @@ export async function graphHealthAxes(
   const staleness = measureStaleness(tx, stackId);
   const endpoints = await measureEndpointIntegrity(tx, stackId);
   const composition = await measureClassComposition(tx, stackId);
-  return [...attribution, staleness, endpoints, ...composition];
+  const orphans = await measureOrphanEntities(tx, stackId);
+  const missingRelations = await measureMissingRelations(tx, stackId);
+  return [...attribution, staleness, endpoints, ...composition, orphans, missingRelations];
 }
 
 /**

@@ -80,7 +80,7 @@ const PINNED_SCOPE_STATEMENT =
   "candidates, so a row with evidence came from a set of documents and never from exactly " +
   "one owning document.";
 
-/** The seven axis ids, in the order a report must carry them. */
+/** The nine axis ids, in the order a report must carry them. */
 const AXIS_ORDER = [
   "A1a-direct-attribution",
   "A1b-transitive-attribution",
@@ -89,6 +89,8 @@ const AXIS_ORDER = [
   "A3-endpoint-integrity",
   "A4-class-composition/entities",
   "A4-class-composition/relationships",
+  "A5-orphan-entity",
+  "A6-missing-relation",
 ] as const;
 
 /** One axis record as the wire carries it. */
@@ -124,8 +126,13 @@ async function getHealth(app: Express, stackId: string): Promise<WireReport> {
  * The envelope's shape, and the population behind each record.
  *
  * An axis measured over nothing would make every later assertion vacuous, so the populations
- * come first: entities 5, relationships 5, A2's refusal carries none, endpoint integrity 5,
- * and class composition 5 per table.
+ * come first: attribution 5 in each of its three directions, A2's refusal carries none,
+ * endpoint integrity 5, class composition 5 per table, the orphan check 5 — every entity row of
+ * the fixture, its rejected one included, since no axis of this report applies a verdict filter
+ * — and the missing-relation check 0, because a pair population needs `entity` evidence rows
+ * and this fixture records only `relationship` ones. That last zero is a fact about the fixture
+ * and not a measurement of the axis: it is `measured-empty`, which is the state the axis reports
+ * when there is nothing to pair rather than nothing measured.
  *
  * @param app - The composed application under test.
  */
@@ -136,14 +143,14 @@ async function expectWellFormedEnvelope(app: Express): Promise<void> {
 
   expect(Object.keys(body)).toEqual(["scope", "axes"]);
   expect(Object.keys(body.scope)).toEqual(["statement"]);
-  expect(body.axes).toHaveLength(7);
+  expect(body.axes).toHaveLength(9);
   for (const axis of body.axes) {
     expect(typeof axis.axis).toBe("string");
     expect(typeof axis.count).toBe("number");
     expect(typeof axis.population).toBe("number");
     expect(Array.isArray(axis.items)).toBe(true);
   }
-  expect(body.axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5]);
+  expect(body.axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5, 5, 0]);
   expect(body.axes.map((axis) => axis.state)).toEqual([
     "measured",
     "measured",
@@ -152,6 +159,8 @@ async function expectWellFormedEnvelope(app: Express): Promise<void> {
     "measured",
     "measured",
     "measured",
+    "measured",
+    "measured-empty",
   ]);
 }
 
@@ -248,7 +257,7 @@ async function expectNoGraphMutation(app: Express): Promise<void> {
 describe.skipIf(state.skipReason !== false)("graph health route (live database)", () => {
   const app: Express = createTestApp();
 
-  it("answers a well-formed envelope: the statement and six axes beside their populations", async () => {
+  it("answers a well-formed envelope: the statement and nine axes beside their populations", async () => {
     await expectWellFormedEnvelope(app);
   });
 
