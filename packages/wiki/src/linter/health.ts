@@ -47,12 +47,15 @@
  * a view over rows and files that are never written (S2).
  *
  * SCOPE IS CONCEPT PAGES, AND THE REPORT SAYS SO. The health axes measure
- * concept pages; the `errors`/`warnings`/`info` totals a caller already gets come
- * from the existing 15 rules, whose scope is `generic` and therefore covers
- * query pages too (`packages/wiki/src/rules-shared.ts` builds `generic` from both
- * directories). Two numbers, two populations, so {@link HEALTH_SCOPE_STATEMENT}
- * names both in words — silence about which population a number describes is
- * what made a reader believe a running dimension did not exist (S10).
+ * concept pages, and `concepts` is the wiki's only page category
+ * (`odd/tasks/wiki-concepts-only.md`, S2) — so the `errors`/`warnings`/`info`
+ * totals a caller already gets, from the existing 15 rules whose scope is
+ * `generic` (`packages/wiki/src/linter/rules-shared.ts` builds `generic` from
+ * `wiki/concepts`), describe the same pages. {@link HEALTH_SCOPE_STATEMENT}
+ * states that in words: silence about which population a number describes is
+ * what made a reader believe a running dimension did not exist (S10), and a
+ * statement naming a category the wiki no longer holds is the same silence in
+ * the other direction.
  */
 
 import { measureAttribution, type HealthAttributionV1 } from "./attribution-axis.js";
@@ -150,8 +153,16 @@ export interface HealthAxisReportV1 {
 export interface HealthScopeV1 {
   readonly axes: "concept-pages";
   readonly existingRules: "generic";
-  readonly excludedCategories: readonly ["queries"];
-  /** Human sentence naming both populations; see {@link HEALTH_SCOPE_STATEMENT}. */
+  /**
+   * Page categories no axis counts, in machine-readable form.
+   *
+   * EMPTY, and that is a claim rather than a default: `concepts` is the wiki's only page
+   * category, so there is no page an axis leaves out. The field stays present — and keeps
+   * its `readonly string[]` shape — because a consumer reads it to check the statement
+   * beside it, and removing it would turn "nothing is excluded" into "nobody said".
+   */
+  readonly excludedCategories: readonly string[];
+  /** Which population the report describes; see {@link HEALTH_SCOPE_STATEMENT}. */
   readonly statement: string;
 }
 
@@ -177,14 +188,17 @@ export interface HealthReportV1 {
 /**
  * The scope sentence, in one place so a test can pin it verbatim.
  *
- * It names BOTH populations because they genuinely differ: the health axes count
- * concept pages only, while the severity totals above them come from the existing
- * generic-scope rules, which cover concept pages and query pages.
+ * It names the population it measures AND says there is no second one: the health axes
+ * count concept pages, `concepts` is the wiki's only page category, and the severity
+ * totals above them come from the existing generic-scope rules over those same pages.
+ * {@link HealthScopeV1.excludedCategories} carries the same claim in machine-readable
+ * form, and it is empty — a sentence that named a category the wiki no longer holds would
+ * be the scope lie S10 records, told in the other direction.
  */
 export const HEALTH_SCOPE_STATEMENT =
-  "Health axes measure concept pages only; query pages are not counted in any axis. " +
-  "The errors, warnings and info totals above come from the existing rules, " +
-  "which cover both concept pages and query pages.";
+  "Health axes measure concept pages, which is every page of this wiki: concepts is its " +
+  "only page category, so no page falls outside an axis. The errors, warnings and info " +
+  "totals above come from the existing rules, which cover those same concept pages.";
 
 /**
  * Why the source-backed axes report nothing on a run with no recorded sources.
@@ -317,7 +331,7 @@ export interface HealthRunV1 {
 const SCOPE: HealthScopeV1 = {
   axes: "concept-pages",
   existingRules: "generic",
-  excludedCategories: ["queries"],
+  excludedCategories: [],
   statement: HEALTH_SCOPE_STATEMENT,
 };
 

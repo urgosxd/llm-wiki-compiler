@@ -226,9 +226,9 @@ Existing MCP `query_wiki` callers using `save: true` receive the same answer-pre
 
   The report states its own scope, verbatim in `health.scope.statement`:
 
-  > Health axes measure concept pages only; query pages are not counted in any axis. The errors, warnings and info totals above come from the existing rules, which cover both concept pages and query pages.
+  > Health axes measure concept pages, which is every page of this wiki: concepts is its only page category, so no page falls outside an axis. The errors, warnings and info totals above come from the existing rules, which cover those same concept pages.
 
-  That sentence is the contract, not a summary of one: the axis figures describe concept pages, the severity totals above them describe both directories, and `health.scope.excludedCategories` names `queries` so a reader can check the claim.
+  That sentence is the contract, not a summary of one: the axis figures describe concept pages, the severity totals above them describe the same pages, and `health.scope.excludedCategories` is empty - no page category is left out of an axis, so a reader can check the claim.
 
   **Performance note:** same per-call corpus-hashing cost as `status()`, plus one extra collection for A5 - the wiki is read a second time to build the export document the axis reads. Avoid hot loops.
 </ParamField>

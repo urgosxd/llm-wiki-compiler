@@ -99,11 +99,9 @@
     ],
     "scope": {
       "axes": "concept-pages",
-      "excludedCategories": [
-        "queries"
-      ],
+      "excludedCategories": [],
       "existingRules": "generic",
-      "statement": "Health axes measure concept pages only; query pages are not counted in any axis. The errors, warnings and info totals above come from the existing rules, which cover both concept pages and query pages."
+      "statement": "Health axes measure concept pages, which is every page of this wiki: concepts is its only page category, so no page falls outside an axis. The errors, warnings and info totals above come from the existing rules, which cover those same concept pages."
     }
   },
   "info": 4,

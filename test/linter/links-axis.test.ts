@@ -177,17 +177,22 @@ describe("A4 broken wikilink: one answer, not two", () => {
       { directory: "concepts", slug: "alpha", links: ["Beta", "Ghost One", "Ghost Two"] },
       { directory: "concepts", slug: "beta", links: ["Also Missing"] },
       // A query page the RULE still reports at generic scope, and the axis must not count.
+      // Written to disk by `wiki()` — never through a sink, because `queries` is no longer
+      // a page category, and a project compiled before the removal still holds the file.
       { directory: "queries", slug: "gamma", links: ["Missing Too"] },
     ]);
 
     const summary = await lint(root);
     const a4 = a4Of(summary);
     const conceptFindings = brokenFindings(summary, "concepts");
-    const queryFindings = brokenFindings(summary, "queries");
+    const leftoverFindings = brokenFindings(summary, "queries");
 
-    // Non-vacuous on both sides: the rule reported the concept links AND the query link.
+    // Non-vacuous on the side that is MEASURED: the rule reported the concept links.
     expect(conceptFindings).toHaveLength(3);
-    expect(queryFindings).toHaveLength(1);
+    // THE LEFTOVER FILE CONTRIBUTES NO FINDING, asserted rather than assumed: `concepts` is
+    // the only page category, so the generic rule corpus never reads `wiki/queries` — its
+    // dangling link would have been reported if it did.
+    expect(leftoverFindings).toHaveLength(0);
     // THE AGREEMENT: one numerator, taken two ways. Two numbers for one Stack would be
     // two truths, and the report could not say which one it meant.
     expect(a4.state).toBe("measured");
@@ -224,10 +229,12 @@ describe("A4 broken wikilink: what it refuses to guess", () => {
     const summary = await lint(root);
     const a4 = a4Of(summary);
 
-    // The run READS the query page — the existing rules report its dangling link — so the
-    // silence asserted below is a scope decision, not a page nothing ever looked at.
-    expect(brokenFindings(summary, "queries")).toHaveLength(1);
-    // ONE link examined in concept pages (alpha's, which resolves); the query's is out.
+    // The leftover file in the removed directory contributes NO finding, asserted rather
+    // than assumed: the link it carries is dangling, and the generic rule corpus would
+    // report it if it still read `wiki/queries`. It is outside the wiki now, not unseen.
+    expect(brokenFindings(summary, "queries")).toHaveLength(0);
+    expect(summary.results.some((result) => result.file.includes(`queries${path.sep}`))).toBe(false);
+    // ONE link examined in concept pages (alpha's, which resolves); the leftover's is out.
     expectA4Measured(a4, 0, 1);
     expect(JSON.stringify(a4)).not.toContain("queries/");
   });

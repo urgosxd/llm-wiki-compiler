@@ -25,6 +25,7 @@
  * MCP tool call — and read the health block a caller receives.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { lint } from "../../packages/wiki/src/linter/index.js";
 import type { LintSummary } from "../../packages/wiki/src/linter/types.js";
@@ -143,10 +144,14 @@ function expectA2Measured(entry: HealthAxisReportV1, count: number, population: 
 /**
  * Store the pages a case needs, through the sink the compile itself uses.
  *
- * @param pages - Directories and slugs, in the order they should be written.
+ * `concepts` is the only directory this can seed: the sink REFUSES anything else, which is
+ * the point of S2. A case that needs a leftover `wiki/queries/` FILE writes it to disk
+ * instead, because a project compiled before the removal holds bytes no producer writes now.
+ *
+ * @param pages - Slugs, in the order they should be written.
  */
 async function seedPages(
-  pages: ReadonlyArray<{ directory: "concepts" | "queries"; slug: string; body?: string }>,
+  pages: ReadonlyArray<{ directory: "concepts"; slug: string; body?: string }>,
 ): Promise<void> {
   const write = createPageWriteSink(stack.harness.db, stack.harness.stackId);
   for (const page of pages) {
@@ -296,27 +301,34 @@ describe("A2 freshness: what it refuses to guess", () => {
   });
 
   it("counts concept pages only: a stale query page stays out of count and population", async () => {
+    const root = await projectRoot();
     await seedPages([
       { directory: "concepts", slug: "alpha" },
       { directory: "concepts", slug: "beta" },
-      // A body short enough that the EXISTING rules report the query page, so the silence
-      // asserted below is a scope decision and not a page nothing ever looked at.
-      { directory: "queries", slug: "gamma", body: QUERY_BODY },
     ]);
+    // THE LEFTOVER FILE IS WRITTEN STRAIGHT TO DISK. `queries` is not a page category, so
+    // the write sink refuses to seed one — and a project compiled before the removal still
+    // holds the file. Its body is short enough that the EXISTING rules would report it, so
+    // the silence asserted below is a scope decision and not a page nothing ever looked at.
+    const leftover = path.join(root, "wiki", "queries");
+    await mkdir(leftover, { recursive: true });
+    await writeFile(path.join(leftover, "gamma.md"), QUERY_BODY, "utf8");
     await recordStaleness([
       { source: STALE_SOURCE, title: "Alpha", concepts: ["alpha"], stale: true },
       { source: FRESH_SOURCE, title: "Beta", concepts: ["beta"], stale: false },
       { source: QUERY_SOURCE, title: "Gamma", concepts: ["gamma"], stale: true },
     ]);
 
-    const summary = await lint(await projectRoot(), stack.env());
+    const summary = await lint(root, stack.env());
     const a2 = a2Of(summary);
 
-    // The run READS the query page — the existing rules report it — and `computeFreshness`
-    // itself answers `unverified` for a query page, so the axis's exclusion agrees with the
-    // classifier's instead of fighting it.
-    expect(summary.results.some((result) => result.file.includes(`queries${path.sep}`))).toBe(true);
-    // One finding over two compared pages, not two over three: the query page enters
+    // The leftover file contributes NO finding, asserted rather than assumed: `concepts` is
+    // the only page category, so no rule reads `wiki/queries` — the file is on disk and
+    // nowhere in this run's report, and it entered no stored corpus either, which is why the
+    // sink above refuses it.
+    expect(staleRuleFindings(summary, "queries")).toHaveLength(0);
+    expect(summary.results.some((result) => result.file.includes(`queries${path.sep}`))).toBe(false);
+    // One finding over two compared pages, not two over three: the leftover file enters
     // neither number.
     expectA2Measured(a2, 1, 2);
     expect(a2.items.map((item) => item.id)).toEqual(["concepts/alpha"]);

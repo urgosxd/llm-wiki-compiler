@@ -41,6 +41,7 @@ import path from "node:path";
 import { findMatchesInContent } from "./rules-shared.js";
 import { WIKILINK_PATTERN } from "./rules.js";
 import type { LintPage } from "./corpus.js";
+import type { PageDirectory } from "../export/types.js";
 import type { LintResult } from "./types.js";
 import type { HealthAxisMeasurementV1 } from "./health.js";
 
@@ -69,10 +70,17 @@ const LINKS_POPULATION_LABEL =
  * while agreeing about the defect.
  *
  * @param filePath - A page's or a finding's path.
- * @returns `"queries"` when the containing directory is `queries`, `"concepts"` otherwise.
+ * @returns `"concepts"` for a page of this wiki, `undefined` for a leftover file in a
+ *   directory that is no longer a page category.
  */
-function pageDirectoryOf(filePath: string): "concepts" | "queries" {
-  return path.basename(path.dirname(filePath)) === "queries" ? "queries" : "concepts";
+function pageDirectoryOf(filePath: string): PageDirectory | undefined {
+  // THE COMPARISON SURVIVES THE CATEGORY'S REMOVAL ON PURPOSE. `concepts` is the only page
+  // category (`odd/tasks/wiki-concepts-only.md`, S2), yet a `wiki-wide` run walks every
+  // directory under `wiki/`, so a project compiled before the removal can still present a
+  // `wiki/queries/*.md` file — and a finding naming it. Such a file is not a page of this
+  // wiki: it enters neither the count nor the population, exactly as it did when that
+  // directory was still a category.
+  return path.basename(path.dirname(filePath)) === "queries" ? undefined : "concepts";
 }
 
 /**

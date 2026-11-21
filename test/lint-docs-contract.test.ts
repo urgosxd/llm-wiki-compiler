@@ -62,9 +62,10 @@ describe("the guide quotes the report's scope contract", () => {
   it("carries HEALTH_SCOPE_STATEMENT verbatim, character for character", () => {
     // Verbatim, so a paraphrase in the guide cannot weaken a sentence the report promises.
     expect(GUIDE).toContain(HEALTH_SCOPE_STATEMENT);
-    // Non-vacuous: the sentence it must carry is the one naming both populations.
-    expect(HEALTH_SCOPE_STATEMENT).toContain("concept pages only");
-    expect(HEALTH_SCOPE_STATEMENT).toContain("query pages are not counted");
+    // Non-vacuous: the sentence it must carry names the population it measures, and says
+    // that population is every page of this wiki rather than naming a second one.
+    expect(HEALTH_SCOPE_STATEMENT).toContain("every page of this wiki");
+    expect(HEALTH_SCOPE_STATEMENT).not.toContain("query pages");
   });
 });
 

@@ -108,17 +108,18 @@ describe("the health block is part of the ordinary lint report", () => {
 });
 
 describe("the report says which population each number describes", () => {
-  it("carries the scope statement verbatim, naming both populations", async () => {
+  it("carries the scope statement verbatim, naming the one population it measures", async () => {
     const health = healthOf(await lint(await fileBackedWiki()));
 
     expect(health.scope.statement).toBe(HEALTH_SCOPE_STATEMENT);
-    // The axes are concept-only; the severity totals above them are not.
+    // The axes measure concept pages, which is every page of this wiki: no second
+    // population exists for the statement to name, and none is named.
     expect(health.scope.statement).toMatch(/concept pages/);
-    expect(health.scope.statement).toMatch(/query pages/);
+    expect(health.scope.statement).not.toMatch(/query pages/);
     expect(health.scope).toEqual({
       axes: "concept-pages",
       existingRules: "generic",
-      excludedCategories: ["queries"],
+      excludedCategories: [],
       statement: HEALTH_SCOPE_STATEMENT,
     });
   });

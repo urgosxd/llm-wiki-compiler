@@ -45,6 +45,7 @@ import { parseFrontmatter } from "../utils/markdown.js";
 import { computeFreshness } from "../freshness/index.js";
 import type { FreshnessSnapshot } from "../freshness/types.js";
 import type { LintPage } from "./corpus.js";
+import type { PageDirectory } from "../export/types.js";
 import type { HealthAxisMeasurementV1 } from "./health.js";
 
 /**
@@ -76,10 +77,16 @@ interface JudgedPage {
  * while agreeing about the defect.
  *
  * @param page - One page the run may inspect.
- * @returns `"queries"` for a page directly under `queries/`, `"concepts"` otherwise.
+ * @returns `"concepts"` for a page of this wiki, `undefined` for a leftover file in a
+ *   directory that is no longer a page category.
  */
-function pageDirectoryOf(page: LintPage): "concepts" | "queries" {
-  return path.basename(path.dirname(page.filePath)) === "queries" ? "queries" : "concepts";
+function pageDirectoryOf(page: LintPage): PageDirectory | undefined {
+  // THE COMPARISON SURVIVES THE CATEGORY'S REMOVAL ON PURPOSE. `concepts` is the only page
+  // category (`odd/tasks/wiki-concepts-only.md`, S2), yet a `wiki-wide` run walks every
+  // directory under `wiki/`, so a project compiled before the removal can still present a
+  // `wiki/queries/*.md` file. Such a file is not a page of this wiki: it enters neither the
+  // count nor the population, exactly as it did when that directory was still a category.
+  return path.basename(path.dirname(page.filePath)) === "queries" ? undefined : "concepts";
 }
 
 /**

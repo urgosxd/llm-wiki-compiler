@@ -37,18 +37,18 @@ embedding refresh, no row — which is what S6's proof asserts case by case.
 
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | 1724f5a4 |
-| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | ac8970fc |
-| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | ac8970fc |
-| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | 1724f5a4 |
-| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | 85b91a13 |
-| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | 0b1e6e19 |
-| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | 1724f5a4 + fc13dfea |
-| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | 6c04ef9d |
-| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | 0b1e6e19 + 6c04ef9d |
-| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | 120a2e56 |
-| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS (27.6 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at 920389c5: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
-| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | f233ca03 + 920389c5 (S6 refusal: message, code answers-not-persisted, no page, no row); 45b9cfba holds the refusal itself |
+| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | c2858d33 |
+| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | aac1b476 |
+| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | aac1b476 |
+| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | c2858d33 |
+| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | 2227f9cd |
+| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | f21d9840 |
+| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | c2858d33 + 1c79e778 |
+| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | a0795f5b |
+| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | f21d9840 + a0795f5b |
+| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | f8ff7c35 |
+| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS (27.6 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at 234fe696: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
+| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | 61adaeff + 234fe696 (S6 refusal: message, code answers-not-persisted, no page, no row); f576896b holds the refusal itself |
 
 ## Log
 
@@ -91,3 +91,62 @@ concepts, and an answer is not one.`, and the refusal code is `answers-not-persi
 
 The DEFERRED option: persisted answers, if wanted later, need their own category and their
 own decision — this feature does not reserve a place for them.
+
+**L6 — the branch rebased onto main (`26d7c500`), and the three main-side cases that rebase
+leaves red.** The rebase itself is CONTENT-NEUTRAL: every commit keeps its message and its
+diff, and only its parent chain and sha changed.
+- **The real merge-base is `6b1144cc`, not the `d6d68c82` the brief named.**
+  `git merge-base <pre-rebase tip bf1d5c75> main` → `6b1144cc5237f6713ddfbf5848bff288443c88a5`,
+  and `git rev-parse --short 85b91a13^` → `6b1144cc`: the branch's first commit sat directly
+  on it. `git merge-base --is-ancestor d6d68c82 6b1144cc` → no, so `d6d68c82` is not the
+  fork point at all. main added 46 commits over that point.
+- **A four-file intersection, and zero textual conflicts.** `comm -12` of
+  `git diff --name-only 6b1144cc 26d7c500` (52 files) with the branch's own changed files is
+  exactly `docs/guides/sdk.mdx`, `packages/wiki/src/linter/rules.ts`,
+  `packages/wiki/src/mcp/wiki-read-tools.ts`, `test/mcp/retired-parity-payloads.test.ts`. The
+  reflog records 13 `rebase (pick)` entries and the `rebase (finish)` — no conflict stop, no
+  `rebase (continue)` — so nothing was hand-merged.
+- **Three of main's new linter cases still failed on the rebased branch (`3 failed |
+  8 passed`), and the cause is OURS, not main's.** main added suites for the health axes and
+  for the generic rule corpus; S2 removed the second page category those cases were written
+  against. Adapting them is what this slice does, in a NEW commit on top:
+  1. `test/linter/freshness-axis.test.ts:299` — "counts concept pages only: a stale query page
+     stays out of count and population" seeded its `queries` page through the write sink,
+     which S2 refuses (`packages/wiki/src/dimensions/wiki/page-write-sink.ts:91`). The
+     leftover file is now written straight to `wiki/queries/gamma.md`, which is what a
+     project compiled before the removal holds; the count/population assertions are
+     unchanged in meaning (1 stale of 2 compared, item `concepts/alpha`), and the case's
+     "the run reads the query page" expectation is the truth now — the file is on disk and
+     in NO finding.
+  2. `test/linter/links-axis.test.ts:190` — "agrees with the existing broken-wikilink rule on
+     the same concept pages" expected the generic rule corpus to read a `queries/` page and
+     find one dangling link. It no longer reads it: `c2858d33` narrowed that corpus to
+     `wiki/concepts` (`packages/wiki/src/linter/rules-shared.ts:116-117`). Same concept
+     pages, same agreement (3 findings, population 4), and the leftover file's contribution
+     is asserted ABSENT explicitly instead of the expectation being dropped.
+  3. `test/linter/links-axis.test.ts:229` — "counts concept pages only: a dangling query link
+     enters neither count nor population": same treatment — the count/population assertions
+     kept (0 of 1), plus the explicit absence of any finding from the leftover file.
+- **The residual surface main brought with it, fixed because S2 makes it false.**
+  `packages/wiki/src/linter/health.ts` still declared one page category and gave `queries`
+  as the excluded one. Now `excludedCategories` (field kept, shape kept as
+  `readonly string[]`) is `[]`, and `HEALTH_SCOPE_STATEMENT` reads: "Health axes measure
+  concept pages, which is every page of this wiki: concepts is its only page category, so
+  no page falls outside an axis. The errors, warnings and info totals above come from the
+  existing rules, which cover those same concept pages." `pageDirectoryOf` in
+  `freshness-axis.ts` and `links-axis.ts` returns `PageDirectory | undefined` instead of
+  `"concepts" | "queries"`, with the runtime filter unchanged: a `wiki-wide` run can still
+  be handed a leftover `wiki/queries/*.md` file, and it still enters neither count nor
+  population. The pins follow the truth rather than bending to it — `test/lint-health-report.test.ts`
+  (scope block equals the statement with `excludedCategories: []`, and the statement names
+  no second population), `test/lint-docs-contract.test.ts` (the guide carries the sentence
+  verbatim and the sentence says "every page of this wiki"), the golden
+  `test/parity/__golden__/sdk.lint.json` regenerated with `UPDATE_GOLDEN=1` through
+  `test/parity/golden.ts` (the only changed golden, and the only changed lines in it are
+  `excludedCategories` and `statement`), and `docs/guides/sdk.mdx:227-229`, whose
+  auto-merged main hunk had re-introduced the `queries` prose T10 swept.
+- **Verification of this slice:** the two linter files `3 failed | 8 passed` before and
+  `11 passed` after; `test/lint-health-report.test.ts` + `test/lint-docs-contract.test.ts`
+  RED (`2 failed | 8 passed`) before the `health.ts`/guide edit and `10 passed` after; the
+  owned parity suites (`parity-default`, `parity-edge`, `ranking-baseline`) green with the
+  regenerated golden; `gates:static` all 6 gates PASS, exit 0.
