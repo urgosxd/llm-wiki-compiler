@@ -70,18 +70,21 @@
 
 import { beforeEach } from "vitest";
 import { TEST_DATABASE_URL_ENV_VAR } from "./test-database.js";
-
-/** Variable the dimension layer reads its DSN from when it is given no argument. */
-const DIMENSIONS_DATABASE_URL_ENV_VAR = "AKS_DATABASE_URL";
+import { DATABASE_URL_ENV_VARS as RESOLVER_DATABASE_URL_ENV_VARS } from "../../packages/wiki/src/dimensions/activation.js";
 
 /**
  * Every variable that says "this run has a database".
  *
- * Both, because they are two spellings of one fact and the worker seeding keeps them in step (see
- * `test/setup/test-database-url.ts`): leaving the test-channel one behind would let a fixture open a
- * database inside a window whose whole declaration is that the run has none.
+ * DERIVED, not re-spelled: the names come from the single resolver's own list (the wiki
+ * side republishes it, so no fixture has to reach into KG for it), and only the TEST
+ * CHANNEL's variable is added here. Before S1 of `odd/tasks/graph-dsn-parity.md` this
+ * list named `AKS_DATABASE_URL` alone, because that was the one name the "is a database
+ * configured" predicate read — so a window declared as "no database configured" left
+ * `DATABASE_URL` naming one, and the case was asserting file mode against a database.
+ * A hand-written list is a second answer to "which names count", so this list is the
+ * resolver's, plus the channel that is test-only by construction.
  */
-const DATABASE_URL_ENV_VARS = [DIMENSIONS_DATABASE_URL_ENV_VAR, TEST_DATABASE_URL_ENV_VAR] as const;
+const DATABASE_URL_ENV_VARS = [...RESOLVER_DATABASE_URL_ENV_VARS, TEST_DATABASE_URL_ENV_VAR] as const;
 
 /**
  * The spelling of "no database configured" this module writes: PRESENT and BLANK.
@@ -111,7 +114,14 @@ let fileWideDeclaration = true;
 function declareFileMode(): void {
   beforeEach(() => {
     if (!fileWideDeclaration) return;
-    delete process.env[DIMENSIONS_DATABASE_URL_ENV_VAR];
+    // The RESOLVER's names only, never the test channel. `LLMWIKI_TEST_DATABASE_URL` is
+    // not a product name — production never reads it — so dropping it would not make
+    // the run look database-less; it would only stop the harness from finding the
+    // per-run database a `beforeAll` already migrated, and every fixture would fall back
+    // to the documented local container instead. Measured: deleting it that way turned
+    // `test/linter/coverage-axis.test.ts` into twelve `column "aliases" does not exist`
+    // failures against the stale shared container.
+    for (const name of RESOLVER_DATABASE_URL_ENV_VARS) delete process.env[name];
   });
 }
 /**
@@ -144,11 +154,12 @@ export function useFileMode(): void {
  * Run one test body with NO database configured, and put the environment back afterwards.
  *
  * THE per-case declaration, for a file that asserts rows in some cases and files in others. Inside
- * the body the run looks to the code under test exactly like a deployment with no database: both
- * variables that could name one are blank ({@link NO_DATABASE}, not deleted — see there), so
- * `isDatabaseConfigured` (the one predicate the Stack authority and the host's Stack refusal share)
- * answers `false`, which is the named `file` mode of `odd/tasks/single-stack-authority.md` S2 rather
- * than a Stack that went missing.
+ * the body the run looks to the code under test exactly like a deployment with no database: every
+ * variable that could name one is blank ({@link NO_DATABASE}, not deleted — see there; the list is
+ * derived from the single resolver, so a name the resolver starts reading is covered without anyone
+ * remembering it), so `isDatabaseConfigured` (the one predicate the Stack authority and the host's
+ * Stack refusal share) answers `false`, which is the named `file` mode of
+ * `odd/tasks/single-stack-authority.md` S2 rather than a Stack that went missing.
  *
  * Restored in a `finally`, and restored to what was there — a value returns as itself and an absent
  * variable returns as absent — so a case of the same file that asserts rows keeps the database it

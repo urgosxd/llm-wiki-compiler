@@ -21,21 +21,30 @@
  * "borrow the checkout's" — borrowing would restore the divergence silently.
  */
 
-import { createClient, createDatabase, kgConfig } from "@repo/kg";
+import { createClient, createDatabase, resolveDatabaseUrl } from "@repo/kg";
 import { readProjectConfig, type StoredProjectConfig } from "./project-config-store.js";
 
 /**
- * The environment variable names this seam reads.
+ * The Stack-id variable this seam reads.
  *
  * Declared here rather than imported from `dimensions/activation.ts`: that module
  * imports `wiki/database`, and importing it from inside the wiki layer closes a
- * dependency cycle through the store (measured: four cycles). The values are part
- * of the deployment contract, not of activation's implementation, so duplicating
- * two literals is cheaper than the cycle — and `test/project-config-per-stack`
- * fails loudly if they ever drift.
+ * dependency cycle through the store (measured: four cycles). The value is part of
+ * the deployment contract, not of activation's implementation, so duplicating one
+ * literal is cheaper than the cycle — and `test/project-config-per-stack` fails
+ * loudly if it ever drifts.
+ *
+ * The CONNECTION STRING is deliberately NOT a second literal of that kind, which is
+ * what this file used to keep. Spelling the precedence here is what inverted it
+ * (`env["AKS_DATABASE_URL"]?.trim() || kgConfig.DATABASE_URL`), so this seam dialled
+ * a different database than the process-wide read pool. It now comes from
+ * `resolveDatabaseUrl`, imported from the SAME `@repo/kg` specifier this file already
+ * used: the barrel re-exports it leaf-ward (`core-index.ts:99-115`, from
+ * `database-url.js`, which imports nothing), so no cycle can be closed by it, and the
+ * file keeps one restricted specifier rather than adding a second one for a
+ * subpath — which is what the boundary ratchet counts.
  */
 const STACK_ID_ENV = "AKS_STACK_ID";
-const DATABASE_URL_ENV = "AKS_DATABASE_URL";
 
 /** A resolved config: the document, or `undefined` when this project has none. */
 export type ResolvedProjectConfig = StoredProjectConfig | undefined;
@@ -56,11 +65,10 @@ export async function readStackProjectConfig(
   // module pulls in `wiki/database` → the store → `source-writer` →
   // `sources/selection` → the config reader → back to this seam. Four cycles,
   // measured. Connecting directly keeps the graph acyclic, and this function only
-  // needs a `Database`, which is all that helper produced.
-  const client = createClient(
-    env[DATABASE_URL_ENV]?.trim() || kgConfig.DATABASE_URL,
-    DB_CONNECT_TIMEOUT_SECONDS,
-  );
+  // needs a `Database`, which is all that helper produced. The connection string
+  // comes from the shared resolver for the same reason it exists: one precedence,
+  // decided once for every surface, never re-spelled at a caller.
+  const client = createClient(resolveDatabaseUrl(env), DB_CONNECT_TIMEOUT_SECONDS);
   try {
     return await readProjectConfig(createDatabase(client), stackId);
   } finally {

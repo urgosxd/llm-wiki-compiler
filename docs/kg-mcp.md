@@ -30,31 +30,35 @@ Both modes start from one function, `createUnionMcpServer`
 HTTP is the defect this shape exists to close, one transport at a time.
 
 **How each mode finds its database, and which name wins.** The operator is told to publish
-`AKS_DATABASE_URL`, while the graph routes read `DATABASE_URL`
-(`packages/llmwiki-kg/ts/src/config.ts:74`) and so does `scripts/apply-schemas.sh:60`. Nothing
-joined the two names, and the consequence was measured on the built image with only
-`AKS_DATABASE_URL` set: `/health` 200, `GET /stacks` 500, and the schema runner exiting 2 with
-`error: no target. Pass a connection string or set DATABASE_URL.` `docker/entry.sh:45` now carries
+`AKS_DATABASE_URL`, and the graph resolves ONE connection string from it: `DATABASE_URL` (trimmed,
+non-empty) wins, `AKS_DATABASE_URL` (trimmed, non-empty) is its fallback, and the vendored default
+answers when neither names one. That resolution is made once, in
+`packages/llmwiki-kg/ts/src/database-url.ts` (`resolveDatabaseUrl`), and every graph surface inherits
+it — the read pool `db.ts` memoises, the wiki dimension's write handle, the memoised config those
+callers fall back to, and the `DATABASE_URL` that `scripts/apply-schemas.sh:60` reads. Reads and
+writes therefore cannot disagree about which database they use: there is one answer and one place it
+is decided. `docker/entry.sh:45` carries
 `export DATABASE_URL="${DATABASE_URL:-${AKS_DATABASE_URL:-}}"` — the same preserving bridge the
-reference recipe has. **An explicit `DATABASE_URL` always wins**; a blank or unset one falls back
-to `AKS_DATABASE_URL`; a blank pair stays blank (the reference recipe's own decision) rather than
-inventing a DSN, so no connection string is baked into the image. It stands above the explicit
+reference recipe has, and the reason the published name reaches the variable the server reads.
+**An explicit `DATABASE_URL` always wins**; a blank or unset one falls back
+to `AKS_DATABASE_URL`; a blank pair stays blank in the shell (the reference recipe's own decision)
+rather than inventing a DSN, so no connection string is baked into the image — and inside the
+process a blank pair resolves to the vendored default. It stands above the explicit
 command branch (`:94`) and above the mode dispatch (`:98`) because the image runs its own schema
 runner through that branch.
 
-**A blank `DATABASE_URL` is not the same as an unset one, and nothing here fixes that.** The graph
-layer's schema entry is a plain `.default()` (`packages/llmwiki-kg/ts/src/config.ts:74`), which fires
-only on `undefined`, so a present-and-empty `DATABASE_URL` reaches the graph layer as the empty string:
-it attempts that DSN and answers a generic `500 Internal Server Error`, with nothing on stderr naming
-the failure, because the graph layer has no file mode to fall back to. The wiki dimensions'
-file-versus-database decision is untouched by that — it is keyed to `AKS_DATABASE_URL` alone
-(`packages/wiki/src/dimensions/activation.ts:168-170`, its one use in
-`packages/wiki/src/dimensions/stack-authority.ts:134`) and never reads `DATABASE_URL` — so a blank
-`DATABASE_URL` cannot flip a deployment to file-backed. Measured on the same `dist/api.js` and the same
-tree, `DATABASE_URL` unset versus set to `""`: identical boot, `/health` 200 with an identical body,
-`GET /stacks` 500 `Internal Server Error`, and a `serve` graph call answering
-`AKS server returned 500: Internal Server Error` either way. A running process cannot tell the two
-apart, and this page records that rather than claiming a repair that was not made.
+**A blank `DATABASE_URL` names nothing, on either side of the graph.** The resolver trims and tests
+for non-empty, so a present-and-empty `DATABASE_URL` falls through to `AKS_DATABASE_URL` and then to
+the vendored default — it is not a DSN the layer attempts. The wiki dimensions' file-versus-database
+decision asks the same resolver (`isDatabaseConfigured`,
+`packages/wiki/src/dimensions/activation.ts`, consumed by
+`packages/wiki/src/dimensions/stack-authority.ts`), so a deployment whose only connection name is
+`DATABASE_URL` is a database deployment for both reads and writes, and one that names neither is
+file-backed. Measured before this unification, on the same `dist/api.js` and the same tree,
+`DATABASE_URL` unset versus set to `""` was indistinguishable: identical boot, `/health` 200 with an
+identical body, `GET /stacks` 500 `Internal Server Error` — the graph layer was attempting the empty
+string as a DSN. That is the divergence the single resolution removes; the image-level
+re-measurement belongs to the delivery step, and this page does not claim it.
 
 **The second Dockerfile is not a deliverable.** `packages/llmwiki-kg/Dockerfile` and
 `packages/llmwiki-kg/docker/` remain in the tree as a reference build that ships nowhere;

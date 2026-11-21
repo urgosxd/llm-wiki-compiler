@@ -5,6 +5,7 @@ import {
   readPresent,
   WIKI_CHAT_MODEL_VARIABLE,
 } from "./wiki-credential-fallback.js";
+import { DEFAULT_DATABASE_URL, resolveDatabaseUrl } from "./database-url.js";
 import { z } from "zod";
 
 /**
@@ -71,7 +72,22 @@ const IntegerFromEnv = z
   });
 
 const EnvSchema = z.object({
-  DATABASE_URL: z.string().default("postgresql://aks:aks@localhost:5432/aks"),
+  /**
+   * The graph's connection string, resolved to its single precedence.
+   *
+   * The schema's `default` covers only the ABSENT case; the two-name precedence
+   * (`DATABASE_URL` then `AKS_DATABASE_URL`) is applied ONCE, to the environment
+   * handed to {@link parseConfig} — see {@link withResolvedDatabaseUrl}. So this
+   * field is already AKS-aware when it is read, and every reader inherits that:
+   * `db.ts` builds the process-wide pool from it, and each
+   * `options.databaseUrl ?? kgConfig.DATABASE_URL` site falls back to it.
+   *
+   * WHY NOT RESOLVE PER READ. This singleton is memoised on first access and the
+   * pool is created once, so a second lazy resolution with its own precedence
+   * would answer a different question than this field does for the rest of the
+   * process — which is the same split, one layer down.
+   */
+  DATABASE_URL: z.string().default(DEFAULT_DATABASE_URL),
 
   // Optional API key for protecting the server. Empty string = open mode.
   // Python applies `.strip()`, so surrounding whitespace is not a real key.
@@ -391,15 +407,45 @@ export function validateConfig(cfg: Config): void {
  * configures (an embedding key, a provider, an endpoint) is visible to the KG
  * side without being duplicated in a second namespace. The bridge only fills
  * absences: an explicitly set KG-side variable reaches the schema unchanged.
+ *
+ * The database precedence is applied after the bridge, on the same environment,
+ * by {@link withResolvedDatabaseUrl} — see that function for why it is a
+ * separate step from the credential bridge.
  */
 export const config: Config = lazyConfig();
 
 /** The resolved singleton, kept for the rest of the process once produced. */
 let resolvedConfig: Config | undefined;
 
+/**
+ * `env` with `DATABASE_URL` filled from the graph's single precedence.
+ *
+ * WHY THIS IS SEPARATE FROM THE CREDENTIAL BRIDGE. The bridge answers a different
+ * question — which provider credentials the wiki side already configured — and it
+ * deliberately leaves `DATABASE_URL` alone. Extending that function would change
+ * what it does for the credentials it owns, so the database rule lives here, next
+ * to the only caller that needs it, and the bridge keeps its contract.
+ *
+ * WHY A FILLED FIELD RATHER THAN A SECOND RESOLUTION LATER. `parseConfig` is the
+ * one place every reader of the singleton passes through, so filling the variable
+ * here means the precedence is decided exactly once, before first access, and
+ * then INHERITED: `db.ts` and every `kgConfig.DATABASE_URL` fallback read the same
+ * resolved value instead of asking the environment again per request. A blank or
+ * whitespace-only `DATABASE_URL` is replaced too, because S1 treats it as naming
+ * nothing rather than as a configured database.
+ *
+ * @param env - Environment to complete; never modified.
+ * @returns A new environment whose `DATABASE_URL` is the resolved DSN.
+ */
+function withResolvedDatabaseUrl(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { ...env, DATABASE_URL: resolveDatabaseUrl(env) };
+}
+
 /** Resolve the singleton once, from the environment as it is at first access. */
 function resolveConfig(): Config {
-  resolvedConfig ??= parseConfig(bridgeEnvWithWikiCredentials(process.env));
+  resolvedConfig ??= parseConfig(
+    withResolvedDatabaseUrl(bridgeEnvWithWikiCredentials(process.env)),
+  );
   return resolvedConfig;
 }
 
@@ -420,3 +466,15 @@ function lazyConfig(): Config {
       Reflect.getOwnPropertyDescriptor(resolveConfig(), property),
   });
 }
+
+/**
+ * The graph's ONE connection-string resolution, republished from the leaf module.
+ *
+ * A re-export rather than a second implementation: `database-url.ts` imports
+ * nothing, so republishing it here cannot close a cycle, and a caller that already
+ * imports this package's `config` subpath — the wiki dimension's activation, a
+ * measurement script — reaches the same function without a new entry in the
+ * package's `exports` map. One definition, published where its callers already
+ * look.
+ */
+export { DEFAULT_DATABASE_URL, resolveDatabaseUrl };

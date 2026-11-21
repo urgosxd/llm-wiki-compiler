@@ -21,9 +21,11 @@
  *   3. A project with no Stack still reads the file, unchanged.
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import * as store from "../packages/wiki/src/dimensions/wiki/project-config-store.js";
 import { loadProjectConfig } from "../packages/wiki/src/project/config.js";
 import { loadSourceSelection } from "../packages/wiki/src/sources/selection.js";
@@ -77,6 +79,33 @@ describe("config from the Stack", () => {
     const selection = await loadSourceSelection(dir, { AKS_STACK_ID: STACK_B });
 
     expect(selection).toEqual({ recursive: false, exclude: [] });
+  });
+});
+
+/** The seam S3 names: the module that reads a Stack's config from its own database. */
+const SEAM_SOURCE = fileURLToPath(
+  new URL("../packages/wiki/src/dimensions/wiki/project-config-seam.ts", import.meta.url),
+);
+
+describe("the seam's connection string", () => {
+  it("resolves through the shared resolver, not a precedence of its own", () => {
+    // STRUCTURAL, and this is the drifting check S3 pairs with the seam. The seam
+    // used to spell its own precedence (`AKS_DATABASE_URL` first, the memoised
+    // `kgConfig.DATABASE_URL` as the fallback), which inverted the one the docker
+    // entrypoints publish. No fixture here can see that by connecting: the store is
+    // mocked, so the pooled client the seam builds is never dialled. Reading the
+    // source is therefore the guard, exactly as the measurement script's is.
+    const source = readFileSync(SEAM_SOURCE, "utf8");
+
+    // ONE restricted specifier, and it is the barrel: the boundary ratchet counts
+    // restricted specifiers per file, so a second one for a subpath would turn this
+    // file's frozen allowance into a regression even though the DSN stayed right.
+    expect(source.match(/["']@repo\/kg[^"']*["']/g)).toEqual(['"@repo/kg"']);
+    expect(source).toMatch(/import\s*\{[^}]*\bresolveDatabaseUrl\b[^}]*\}\s*from\s*["']@repo\/kg["']/);
+    // The DSN argument is the resolver's answer and nothing else: the comma right
+    // after the call is what refuses a `|| someFallback` re-spelled beside it, which
+    // is the shape this file used to carry.
+    expect(source).toMatch(/createClient\(\s*resolveDatabaseUrl\(\s*env\s*\)\s*,/);
   });
 });
 

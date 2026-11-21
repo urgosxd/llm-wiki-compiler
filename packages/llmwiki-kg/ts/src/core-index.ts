@@ -99,6 +99,21 @@ export type { Database } from "./db.js";
 export { config as kgConfig, ConfigValidationError } from "./config.js";
 export type { Config as KgConfig } from "./config.js";
 
+// The graph's ONE connection-string resolution, and the variables that name it.
+//
+// Republished LEAF-WARD, from `database-url.js` — a module that imports nothing — so
+// no cycle can be introduced by it. Exported through this barrel rather than left on
+// the `config` subpath alone because of what a boundary gate counts: the wiki side
+// reaches KG through this package specifier, and a file that also imported
+// `@repo/kg/config` would hold TWO restricted specifiers instead of the one its
+// allowance names. One publication point keeps that at one import per file without
+// anyone having to remember the rule.
+export {
+  DATABASE_URL_ENV_VARS,
+  DEFAULT_DATABASE_URL,
+  resolveDatabaseUrl,
+} from "./database-url.js";
+
 // The graph's own API-key middleware, and the refusal detail it answers with.
 //
 // Exported through this barrel so the ONE `/mcp` endpoint can carry the graph's

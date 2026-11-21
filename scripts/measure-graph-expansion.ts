@@ -24,7 +24,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { createClient, createDatabase } from "@repo/kg";
+import { createClient, createDatabase, resolveDatabaseUrl } from "@repo/kg";
 import { databaseEmbeddingSource } from "../packages/wiki/src/utils/embeddings-database.js";
 import { findRelevantChunksV3 } from "../packages/wiki/src/utils/embeddings-load.js";
 import { loadEmbeddingsForSearch } from "../packages/wiki/src/utils/embeddings-load.js";
@@ -305,7 +305,14 @@ async function measure(db: ReturnType<typeof createDatabase>, stackId: string): 
 
 async function main(): Promise<void> {
   const stackId = stackFromArgv();
-  const client = createClient(process.env.AKS_DATABASE_URL as string, 10);
+  // The PRODUCT's connection string, by the product's rule: `DATABASE_URL` first,
+  // `AKS_DATABASE_URL` as its fallback, trimmed, and the vendored default when
+  // neither names one. This read `AKS_DATABASE_URL` alone, which is the inverse of
+  // what every deployed surface does — so the numbers this script published were
+  // measurements of a database the product never consults when `DATABASE_URL` was
+  // the name the deployment set. A measurement taken somewhere else is not a
+  // smaller answer; it is an answer to another question.
+  const client = createClient(resolveDatabaseUrl(process.env), 10);
   console.log(`stack: ${stackId}`);
   console.log(`env  : provider=${process.env.LLMWIKI_PROVIDER} model=${process.env.LLMWIKI_EMBEDDING_MODEL}`);
   await measure(createDatabase(client), stackId);

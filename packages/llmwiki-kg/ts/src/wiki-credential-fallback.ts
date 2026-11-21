@@ -16,10 +16,18 @@
  * ## What is bridged, and what deliberately is not
  *
  * Only the five variables above, plus ONE model name. `EMBEDDING_DIM`,
- * `EXTRACTION_PROVIDER`, `DATABASE_URL` and `AKS_API_KEY` describe storage shape
- * or unrelated credentials and keep their own resolution: deriving them from the
- * wiki side would silently reshape the graph to match the wiki, or send a request
- * to a provider nobody configured.
+ * `EXTRACTION_PROVIDER` and `AKS_API_KEY` describe storage shape or unrelated
+ * credentials and keep their own resolution: deriving them from the wiki side
+ * would silently reshape the graph to match the wiki, or send a request to a
+ * provider nobody configured.
+ *
+ * `DATABASE_URL` is not bridged here either, and no longer needs to be: the
+ * graph's connection string has ONE resolution
+ * (`packages/llmwiki-kg/ts/src/database-url.ts` — `DATABASE_URL` first,
+ * `AKS_DATABASE_URL` as its fallback), applied once in `config.ts` before the
+ * singleton is first read. Bridging it from the wiki side would put a second
+ * precedence on top of that one, which is the split that resolution exists to
+ * close.
  *
  * `EXTRACTION_MODEL` is the single `EXTRACTION_*` exception, and it is the
  * credential's counterpart rather than a preference: the wiki's provider

@@ -125,6 +125,14 @@ about the **reference recipe's** `CMD`, which was then believed to be a shipped 
    `DATABASE_URL` wins; a blank or unset one falls back to `AKS_DATABASE_URL`; a blank pair
    stays blank rather than inventing a DSN.
 
+   That bridge is the image's published contract, and it is no longer the only thing joining
+   the two names. The process resolves ONE connection string — `DATABASE_URL` trimmed and
+   non-empty first, `AKS_DATABASE_URL` trimmed and non-empty as its fallback, and the
+   vendored default otherwise — in `packages/llmwiki-kg/ts/src/database-url.ts`, and every
+   graph read and every graph write inherits that one answer. The bridge does not re-decide
+   the order; it exists so the published name reaches the variable the server and the schema
+   runner read.
+
    Pinned, not merely documented: `test/artifact/root-entry-database-url.test.ts` asserts the
    literal line (`:118-134`), its position above the explicit-command branch and the mode
    dispatch (`:137-168`), that the script names `AKS_DATABASE_URL` in the bridge and nowhere

@@ -25,20 +25,20 @@
 #
 # ## Why the database DSN is bridged here, and why it comes first
 #
-# The operator is told to publish `AKS_DATABASE_URL`, while the graph routes read
-# `DATABASE_URL` and so does `scripts/apply-schemas.sh`. Nothing else in this image
-# joined the two names, so a run that set only the documented one had a reachable
-# `/health`, a 500 on every graph route, and a schema runner that exited 2 with
-# `error: no target. Pass a connection string or set DATABASE_URL.` Measured on the
-# built image, not inferred.
+# The operator publishes `AKS_DATABASE_URL`, and the process resolves ONE connection string:
+# `DATABASE_URL` (trimmed, non-empty) wins, `AKS_DATABASE_URL` (trimmed, non-empty) is its
+# fallback, and the vendored default answers otherwise (`packages/llmwiki-kg/ts/src/database-url.ts`).
+# Server and schema runner both read that resolved `DATABASE_URL`, so a run that set only the published
+# name had a reachable `/health`, a 500 on every graph route, and a schema runner exiting 2 with
+# `error: no target. Pass a connection string or set DATABASE_URL.` Measured on the built image.
 #
 # The bridge is PRESERVING and stands before any dispatch below: a caller's own
-# `DATABASE_URL` always wins, a blank or unset one falls back to the published name,
-# and a blank pair stays empty rather than inventing a connection string — the DSN
-# arrives from the caller and is never baked into the image. It has to precede the
-# explicit-command branch because that branch is how the image runs its own schema
-# runner (`docker run <image> sh -c '/app/scripts/apply-schemas.sh'`), which is one of the
-# two commands the missing bridge broke.
+# `DATABASE_URL` always wins, a blank or unset one falls back to the published name, and a
+# blank pair stays empty rather than inventing a connection string — the DSN arrives from the
+# caller and is never baked into the image. It has to precede the explicit-command branch,
+# because that branch is how the image runs its own schema runner
+# (`docker run <image> sh -c '/app/scripts/apply-schemas.sh'`), which is one of the two
+# commands the missing bridge broke.
 set -eu
 
 # The published DSN name, bridged to the name the server actually reads.

@@ -7,9 +7,20 @@
  *
  *   LLMWIKI_DIMENSIONS=wiki,kg
  *   AKS_STACK_ID=<uuid>       AKS_STACK_NAME=<name>      (optional, defaults to id)
- *   AKS_DATABASE_URL=<dsn>    (optional; the vendored core falls back to its own)
+ *   AKS_DATABASE_URL=<dsn>    (optional; `DATABASE_URL` wins over it, and the
+ *                              vendored default answers when neither is set)
  *
  * With the variable unset or empty, only `wiki` is enabled.
+ *
+ * ## Which database, answered in one place
+ *
+ * The DSN this module hands the dimensions is `resolveDatabaseUrl`'s answer —
+ * `DATABASE_URL` first, `AKS_DATABASE_URL` as its fallback — and never a
+ * preference of this module's own. The dimension writer used to read
+ * `AKS_DATABASE_URL` directly, so a process with both names set wrote to one
+ * database and read from another. `AKS_DATABASE_URL_ENV_VAR` stays exported
+ * because other modules name the variable in their refusals, not because this
+ * module reads a DSN out of it.
  *
  * ## Postgres is required, for both dimensions
  *
@@ -42,7 +53,13 @@
  * must refuse keep refusing.
  */
 
-import { createClient, createDatabase, kgConfig } from "@repo/kg";
+import {
+  createClient,
+  createDatabase,
+  DATABASE_URL_ENV_VARS as RESOLVER_DATABASE_URL_ENV_VARS,
+  DEFAULT_DATABASE_URL,
+  resolveDatabaseUrl,
+} from "@repo/kg";
 import type { DatabaseHandle, DimensionsPort, DimensionsRequest } from "@repo/foundation";
 import { createKgDimension } from "./kg/index.js";
 import { createWikiStoreDimension } from "./wiki/database.js";
@@ -59,6 +76,27 @@ const AKS_STACK_NAME_ENV_VAR = "AKS_STACK_NAME";
 
 /** Environment variable overriding the graph database connection string. */
 export const AKS_DATABASE_URL_ENV_VAR = "AKS_DATABASE_URL";
+
+/**
+ * The variables that can name the graph's database, in the resolver's order.
+ *
+ * REPUBLISHED from the one resolver, never re-spelled, and it is here for the same
+ * reason {@link AKS_DATABASE_URL_ENV_VAR} is: this module is the wiki side's
+ * environment seam, so it is where a wiki-side caller looks for the names. A caller
+ * that has to act on ALL of them — a fixture blanking "no database configured", a
+ * test asserting the precedence, any code that must not miss a name — needs the
+ * complete list, and the list itself is one datum that lives in the resolver.
+ *
+ * WHY A RE-DECLARED CONST AND NOT A BARE `export … from`. Two reasons, both gates. A
+ * bare re-export is a second `@repo/kg` specifier in this file, and the boundary
+ * ratchet counts specifiers per file, so it would turn a frozen allowance into a
+ * regression. And a name imported ONLY to be re-exported is not a value use: the
+ * bundler drops it from `dist` with a "imported from external module … but never used"
+ * warning, so the republication would exist in source and vitest but not in the
+ * shipped bundle. The alias above plus this assignment is a real read of the resolver's
+ * list, which is what makes the export survive bundling.
+ */
+export const DATABASE_URL_ENV_VARS = RESOLVER_DATABASE_URL_ENV_VARS;
 
 /** The dimension enabled when the switch is absent. */
 const DEFAULT_DIMENSION: DimensionName = "wiki";
@@ -145,28 +183,39 @@ export interface DimensionsDatabase {
 }
 
 /**
- * Whether this run configured a database at all.
+ * Whether this run's environment NAMES a database.
  *
  * THE ONE ANSWER to "is there a database behind this run", and the discriminator
  * the Stack authority reads to tell a file-backed wiki -- a supported mode -- from
  * a deployment whose Stack went missing. Both look like "no Stack id" to a guard, and
  * only the second may fail, so the two must not be separated by a guess at a site.
  *
- * A blank value is NOT configured: `AKS_DATABASE_URL=` in a shell means what leaving
- * it unset means, and treating it as configured would send a run that named no
- * database after a connection nobody asked for.
+ * WHY IT ASKS THE RESOLVER AND COMPARES AGAINST THE VENDORED DEFAULT. The question
+ * is whether the operator NAMED a database, and `resolveDatabaseUrl` answers it
+ * with the precedence every other surface uses: `DATABASE_URL` first,
+ * `AKS_DATABASE_URL` as its fallback, and the vendored default only when BOTH name
+ * nothing. So the default is exactly the value that means "nobody named one", and
+ * comparing against it is what keeps this predicate from re-spelling the variable
+ * names a second time — which is how it came to answer `false` for a deployment
+ * whose `DATABASE_URL` named a database the pool was already dialling.
+ *
+ * A blank value is NOT configured: `DATABASE_URL=" "` in a shell means what leaving
+ * it unset means, and the resolver trims before it decides, so treating it as
+ * configured would send a run that named no database after a connection nobody
+ * asked for.
  *
  * It deliberately does not answer {@link createDimensionsDatabase}'s question. That
- * one asks "which DSN do I connect to" and falls back to the vendored port; this one
- * asks whether anyone configured a database, where that fallback is exactly the wrong
- * answer, because it would make every run look configured. The distinction is
- * already drawn by the host's Stack refusal, which skips its lookup this way.
+ * one asks "which DSN do I dial" and ALWAYS answers one; this one asks whether the
+ * operator answered it, where the vendored default is exactly the wrong answer,
+ * because it would make every run look configured. One residue follows, and it is
+ * harmless: an environment that spells the vendored DSN verbatim reports `false`,
+ * the same answer naming nothing gives, and both dial the same database.
  *
  * @param env - Environment to read; defaults to `process.env`.
- * @returns True when the connection variable carries a non-blank value.
+ * @returns True when `DATABASE_URL` or `AKS_DATABASE_URL` names a database.
  */
 export function isDatabaseConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (env[AKS_DATABASE_URL_ENV_VAR] ?? "").trim() !== "";
+  return resolveDatabaseUrl(env) !== DEFAULT_DATABASE_URL;
 }
 
 /**
@@ -181,11 +230,7 @@ export function isDatabaseConfigured(env: NodeJS.ProcessEnv = process.env): bool
  * @returns The handle and its closer.
  */
 export function createDimensionsDatabase(env: NodeJS.ProcessEnv = process.env): DimensionsDatabase {
-  const configured = env[AKS_DATABASE_URL_ENV_VAR]?.trim();
-  const client = createClient(
-    configured === undefined || configured === "" ? kgConfig.DATABASE_URL : configured,
-    DB_CONNECT_TIMEOUT_SECONDS,
-  );
+  const client = createClient(resolveDatabaseUrl(env), DB_CONNECT_TIMEOUT_SECONDS);
   return {
     db: createDatabase(client),
     close: () => client.end({ timeout: DB_CLOSE_TIMEOUT_SECONDS }),
@@ -342,12 +387,16 @@ export function resolveDimensions(options: ResolveDimensionsOptions): Dimension[
     }
     const stackId = stackIdFor(options, env, "kg");
     const stackName = env[AKS_STACK_NAME_ENV_VAR]?.trim() || stackId;
-    const databaseUrl = env[AKS_DATABASE_URL_ENV_VAR]?.trim();
+    // The SAME resolution the handle above dials, handed down as the dimension's
+    // override. Two answers here would be the very split this module exists to
+    // close: `options.databaseUrl ?? kgConfig.DATABASE_URL` consumes this value,
+    // so it has to be `resolveDatabaseUrl`'s and not a preference of ours.
+    const databaseUrl = resolveDatabaseUrl(env);
     dimensions.push(
       createKgDimension({
         stackId,
         stackName,
-        ...(databaseUrl === undefined || databaseUrl === "" ? {} : { databaseUrl }),
+        databaseUrl,
         ...(options.kgDryRun === true ? { dryRun: true } : {}),
       }),
     );
