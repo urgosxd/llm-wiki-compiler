@@ -240,7 +240,14 @@ describe("read_page outgoing links — wire shape", () => {
     expect(payload.slug).toBe("alpha");
     expect(payload.title).toBe("Alpha");
     expect(payload.summary).toBe("alpha summary");
-    expect(payload.body).toBe(`\n${ALPHA_TEXT}\n`);
+    // `body` is the AUTHORED text, not the rendered artifact's bytes. It used to come back
+    // as `\n` + text + `\n` — the separator newlines `${frontmatter}\n\n${pageBody}\n`
+    // (`compiler/page-renderer.ts:145`) puts around a compiled page and that
+    // `parse(render(row)) == row` faithfully carries — and it now serves the authored body,
+    // which is canonical per the compiler's write path. The projection is the page's text,
+    // not the file's framing; `read_page`'s disk branch has always trimmed
+    // (`pages/read.ts:129`), so the two backends now agree here as well.
+    expect(payload.body).toBe(ALPHA_TEXT);
   }, 60_000);
 });
 

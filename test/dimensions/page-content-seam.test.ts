@@ -41,7 +41,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createKgPostgresHarness, DATABASE_URL } from "../fixtures/kg-postgres.js";
-import { upsertStoredPage } from "../../packages/wiki/src/dimensions/wiki/page-store.js";
+import { getStoredPage, upsertStoredPage } from "../../packages/wiki/src/dimensions/wiki/page-store.js";
 import { createPageListingSource } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
 import type { StackAuthority } from "../../packages/wiki/src/dimensions/stack-authority.js";
 import { getPage, listPages } from "../../packages/wiki/src/pages/list.js";
@@ -230,17 +230,16 @@ it("get() returns the page collect() and list() expose, on BOTH backends", async
   await materialize(diskRoot, PAGES);
   await materializeRows();
   const byAlpha = (page: RawWikiPage | Page) => page.pageDirectory === "concepts" && page.slug === "alpha";
-  // The TEXT rule is per backend: disk `get()` carries `read_page`'s trimmed body
-  // (`pages/read.ts:129`) while the raw scan reports the file verbatim, and a row
-  // reports the compiled bytes. Both rules are pinned below; identity is shared.
-  const bodyRules = [{ authority: FILE_AUTHORITY, trimmed: true }, { authority: STACK_AUTHORITY, trimmed: false }];
-  for (const { authority, trimmed } of bodyRules) {
+  // The TEXT rule is ONE rule on both backends: `get()` carries the AUTHORED body — the raw
+  // scan and the row `collect()` report the artifact verbatim, separators included. Identity
+  // is shared too.
+  for (const authority of [FILE_AUTHORITY, STACK_AUTHORITY]) {
     const scanned = await withSeam(diskRoot, authority, async (seam) => await seam.collect());
     const listed = await withSeam(diskRoot, authority, async (seam) => await seam.list());
     const one = present(await withSeam(diskRoot, authority, async (seam) => await seam.get("concepts", "alpha")), "concepts/alpha");
     const collected = required(scanned, byAlpha, "concepts/alpha in the collection");
     expect(one.title).toBe(collected.title);
-    expect(one.body).toBe(trimmed ? (collected.body ?? "").trim() : collected.body);
+    expect(one.body).toBe((collected.body ?? "").trim());
     expect(identityOf(one)).toEqual(identityOf(required(listed, byAlpha, "concepts/alpha in the listing")));
   }
 });
@@ -291,17 +290,25 @@ it("never answers get() from disk when the authority is rows", async () => {
   expect(fromRows).toBeNull();
 });
 
-it("carries get().body TRIMMED on disk and VERBATIM on rows", async () => {
+it("carries get().body TRIMMED on BOTH backends, and leaves the stored bytes verbatim", async () => {
   requireDatabase();
   await materialize(diskRoot, PAGES);
   await materializeRows();
   const fromDisk = present(await withSeam(diskRoot, FILE_AUTHORITY, async (seam) => await seam.get("concepts", "alpha")), "concepts/alpha on disk");
   const fromRows = present(await withSeam(diskRoot, STACK_AUTHORITY, async (seam) => await seam.get("concepts", "alpha")), "concepts/alpha in rows");
-  // TODAY'S CONTRACT, pinned so the alignment slice has a before-state to flip: the
-  // disk side carries `read_page`'s trimmed body (`pages/read.ts:129`), a row keeps the
-  // compiled bytes. The fixture body ends in a newline, so a trim is observable.
+  // U5 CLOSED the asymmetry that used to sit here. Both backends now carry the AUTHORED
+  // body, and the side was decided by the compiler's write path, not by preference: the
+  // renderer emits `${frontmatter}\n\n${pageBody}\n` (`compiler/page-renderer.ts:145`), so a
+  // stored body carries the separators the RENDERER added, and `parse(render(row)) == row`
+  // proves the row faithful to the ARTIFACT rather than to the page. The disk branch trims
+  // (`pages/read.ts:129`) and so recovers the author's text, which is what both serve now.
+  // The fixture body ends in a newline, so a trim is observable on both sides.
   expect(fromDisk.body).toBe("Alpha body.");
-  expect(fromRows.body).toBe("Alpha body.\n");
+  expect(fromRows.body).toBe("Alpha body.");
+  // THE STORE IS UNTOUCHED: it still holds exactly the bytes the compiler wrote. The
+  // alignment lives in the seam's rows branch, never in `page-store.ts` or `toPage`.
+  const stored = await getStoredPage(harness.db, harness.stackId, "concepts", "alpha");
+  expect(stored?.body).toBe("Alpha body.\n");
 });
 
 it("resolves a title-shaped stem on disk exactly as read_page does", async () => {
@@ -357,5 +364,16 @@ it("hands a withPageSource caller the same answers as the legacy row factory", a
   }, STACK_AUTHORITY);
   expect(viaHanded).toBeDefined();
   expect(viaHanded?.listing).toEqual(viaLegacy.listing);
-  expect(viaHanded?.one).toEqual(viaLegacy.one);
+  const legacyOne = present(viaLegacy.one, "the legacy factory's concepts/alpha");
+  const handedOne = present(viaHanded?.one ?? null, "the seam's concepts/alpha");
+  const { body: legacyBody, ...legacyRest } = legacyOne;
+  const { body: handedBody, ...handedRest } = handedOne;
+  // The adapter DELEGATES the backend decision, and that is what this pins: every field
+  // but the body is the same object the raw row factory hands over.
+  expect(handedRest).toEqual(legacyRest);
+  // The ONE deliberate delta, and it is the alignment this slice made: the seam serves the
+  // AUTHORED body while the factory keeps serving the STORED bytes ({@link withTrimmedBody}).
+  // A `getPage` caller through this adapter now sees the page's text, not the renderer's
+  // separators — which is the intended, Risk: item 3 change of this commit, not a drift.
+  expect(handedBody).toBe((legacyBody ?? "").trim());
 });

@@ -73,6 +73,7 @@ import {
   type FixturePage as CorpusPage,
 } from "./fixtures/page-seam-corpus.js";
 import { withPageContentSeam } from "../packages/wiki/src/dimensions/wiki/page-content-seam.js";
+import { getStoredPage } from "../packages/wiki/src/dimensions/wiki/page-store.js";
 import type { StackAuthority } from "../packages/wiki/src/dimensions/stack-authority.js";
 import { collectAnswerCitationIndex } from "../packages/wiki/src/citations/answer-index.js";
 import type { RetainedCitationTarget } from "../packages/wiki/src/citations/answer-types.js";
@@ -326,7 +327,7 @@ function readPageFields(backend: "file" | "rows", key: string): Record<string, u
  * The body `read_page`'s projection serves for one key, VERBATIM.
  *
  * Read separately from {@link readPageFields} because this is the ONE field the two
- * backends still answer differently, and that difference is declared and pinned by its own
+ * backends answered differently until U5 aligned it, and the alignment is pinned by its own
  * case rather than absorbed into the parity projection.
  *
  * @param backend - Which backend answered.
@@ -415,25 +416,84 @@ it("serves the same field values for every shared key on both backends", () => {
 });
 
 /**
- * The three differences the backends still have, NAMED and asserted — never smoothed over.
+ * The AUTHORED body of each shared page: the text the compiler was GIVEN, separators gone.
  *
- * All three are already declared in `page-content-seam.ts`'s header (differences 1, 2 and 6) and
- * none is repaired here: repairing the body mapping is U5's job, the listing query is a separate
- * gap, and the corpus's frontmatter reconstruction is not a mapping at all. They are pinned so
- * that whoever closes them has to change a decision on the record instead of a silent drift.
+ * `PAGES` is the corpus the compiler was handed, so `body.trim()` IS the authored body — the
+ * value both backends must now serve on `read_page`'s single-page projection.
  */
-it("declares the three differences the backends still have, instead of smoothing them over", () => {
+const AUTHORED_BODIES = new Map(PAGES.map((page) => [keyOf(page), page.body.trim()]));
+
+/**
+ * The authored body one shared key must serve, or a failure naming the key.
+ *
+ * @param key - The page key.
+ * @returns The text the compiler was given, with no edge whitespace.
+ */
+function authoredBody(key: string): string {
+  const body = AUTHORED_BODIES.get(key);
+  if (body === undefined) throw new Error(`no authored body for ${key}`);
+  // NON-VACUOUS: an empty body would make "both backends agree" true of nothing.
+  expect(body.length).toBeGreaterThan(0);
+  return body;
+}
+
+/** The shared page the store-level half of the body differential is pinned on. */
+const STORE_PAGE = "concepts/alpha";
+
+it("serves ONE body from both backends: the declared trim difference is CLOSED", () => {
   for (const key of SHARED_KEYS) {
-    // DECLARED DIFFERENCE 1 — BODY TRIM on read_page's single-page projection. Disk answers
-    // `read_page`'s TRIMMED body (`pages/read.ts:129`); a row answers the compiled bytes
-    // verbatim (page-content-seam.ts, declared difference 2, canonical side: disk).
-    expect({ key, body: readPageBody("file", key) }).toEqual({ key, body: readPageBody("rows", key).trim() });
-    expect(readPageBody("file", key)).not.toBe(readPageBody("rows", key));
-    // DECLARED DIFFERENCE 3 — LISTING BODY. The row listing query selects no `body`
+    // BODY TRIM WAS A DECLARED DIFFERENCE AND IS NOW CLOSED. Both backends serve the
+    // AUTHORED body, and that side is decided by the compiler's own write path — never by
+    // preference, so do not re-open it as one:
+    //  - the renderer emits `${frontmatter}\n\n${pageBody}\n` (`compiler/page-renderer.ts:145`),
+    //    so a row's stored body is `"\n" + pageBody + "\n"`: those are the two separator
+    //    bytes the RENDERER added, not the author's text;
+    //  - `parse(render(row)) == row` holds byte-exactly, which proves the row faithful to the
+    //    ARTIFACT (the rendered markdown) — not that the artifact is the page;
+    //  - the disk branch trims (`pages/read.ts:129`) and so recovers `pageBody`, the text the
+    //    compiler was GIVEN;
+    //  - the repository had already recorded this direction once: `page-scan-source.ts:427-432`
+    //    trims its row projection "to match the disk reader … an untrimmed row would show a
+    //    page with leading blank lines the file path never had".
+    // An untrimmed row therefore MISDESCRIBES the page on this projection. The alignment is
+    // applied in the seam's rows branch — NOT in `page-store.ts` and NOT in `toPage` — so the
+    // store stays byte-faithful to what the compiler wrote (pinned by the next case) while the
+    // seam serves EFFECTIVE content, which is the shape the override layer will attach to.
+    expect({ key, body: readPageBody("rows", key) }).toEqual({ key, body: readPageBody("file", key) });
+    expect({ key, body: readPageBody("rows", key) }).toEqual({ key, body: authoredBody(key) });
+  }
+});
+
+it("keeps the compiler's bytes in the store while the seam serves the authored body", async () => {
+  const [pageDirectory, slug] = STORE_PAGE.split("/") as [PageDirectory, string];
+  const stored = await getStoredPage(harness.db, harness.stackId, pageDirectory, slug);
+  if (stored === undefined) throw new Error(`the row corpus never held ${STORE_PAGE}`);
+  // THE DIFFERENTIAL, on the compile's OWN bytes: this corpus is written through the
+  // production sink as `${frontmatter}\n\n${body}\n`, so the STORED body is the author's text
+  // wrapped in the renderer's separators — the leading newline it added, plus the fixture
+  // body's own trailing newline and the renderer's. The store is untouched by U5.
+  expect(stored.body).toBe(`\n${authoredBody(STORE_PAGE)}\n\n`);
+  // ...and the seam serves the AUTHORED body for those same bytes, on BOTH backends.
+  expect(readPageBody("rows", STORE_PAGE)).toBe(authoredBody(STORE_PAGE));
+  expect(readPageBody("file", STORE_PAGE)).toBe(authoredBody(STORE_PAGE));
+});
+
+/**
+ * The two differences the backends still have, NAMED and asserted — never smoothed over.
+ *
+ * Both are declared in `page-content-seam.ts`'s header (differences 1 and 6) and neither is
+ * repairable from here: the listing query is a separate, separately-scoped gap, and a corpus
+ * RECONSTRUCTION is not a seam field mapping at all. They are pinned so that whoever closes
+ * them has to change a decision on the record instead of a silent drift.
+ */
+it("declares the two differences the backends still have, instead of smoothing them over", () => {
+  for (const key of SHARED_KEYS) {
+    // DECLARED DIFFERENCE 1 — LISTING BODY. The row listing query selects no `body`
     // (`PAGE_LISTING_COLUMNS`, `page-store.ts`), so a row-backed listing carries none while a
     // disk listing carries the page text (page-content-seam.ts, declared difference 1: the gap
     // the seam header deliberately preserved rather than widening a listing query). Reconciling
-    // it is a separate, separately-scoped gap — not this slice's, and not U5's either.
+    // it is a separate, separately-scoped gap — not this slice's, and not U5's either: no
+    // evidence in the tree decides which side is canonical, so it stays DECLARED.
     expect({ key, body: listingBody("rows", key) }).toEqual({ key, body: undefined });
     expect(listingBody("file", key)).toBeTypeOf("string");
     // DECLARED DIFFERENCE 2 — FINDING LINE on the linter's rule corpus. A row corpus does not

@@ -41,15 +41,16 @@
  * ## The backends are NOT normalised, on purpose
  *
  * Each backend keeps the mapping it already had, because zero behaviour change for an
- * existing caller is the requirement of this slice. DECLARED DIFFERENCES — this is the
- * complete list the alignment slice adjudicates, one at a time:
+ * existing caller was the requirement of the seam slice, and an alignment is made only
+ * where the compiler's write path PROVES a canonical side. DECLARED DIFFERENCES — this is
+ * the complete list, one entry per difference, with the settled one named as closed:
  *
  *  1. LISTING BODY: the row listing query selects no `body` (`page-store.ts:212`), so a
- *     listing carries text on disk and none on rows. Not decided.
- *  2. BODY TRIM on `get()`: disk carries `read_page`'s TRIMMED body
- *     (`pages/read.ts:129`); a row reports the compiled bytes verbatim. Canonical side:
- *     disk, because it is the read contract this seam must carry. The row side keeps
- *     today's answer until the alignment slice flips it.
+ *     listing carries text on disk and none on rows. Not decided, and NOT adjudicable
+ *     today: no caller in the tree needs a listing body.
+ *  2. BODY TRIM on `get()`: CLOSED. Both backends serve the AUTHORED body. The side was
+ *     decided by the compiler's write path, not by preference — {@link withTrimmedBody}
+ *     records the evidence, and it is worth reading before re-opening this.
  *  3. PATH SAFETY on `get()`: disk runs `assertSafeSlug` (`pages/list.ts:267`, rule at
  *     `viewer/path-safety.ts:41`) and THROWS on an unsafe slug; a row answers `null` for
  *     the same argument. Not decided.
@@ -67,8 +68,8 @@
  *     (`pages/list.ts:217`) and stays as stored on a row; `links` are derived from the
  *     body on disk (`pages/list.ts:220`) and reported from the column on rows. Not decided.
  *
- * Where this slice could not keep both sides equal it CARRIED the consumer's contract
- * instead, and pinned it: difference 2 is deliberate, not an oversight.
+ * Where the tree did not settle a side, this module CARRIES the consumer's contract and
+ * declares it, so the difference is a decision on the record rather than a drift.
  *
  * ## The two consumer contracts the disk side carries
  *
@@ -149,12 +150,12 @@ export interface PageContentSeam {
   /**
    * The SINGLE-PAGE projection, by identity — what `read_page` asks for.
    *
-   * DISK: reproduces `read_page`'s disk branch — the body is TRIMMED
-   * (`pages/read.ts:129`) and a title-shaped stem resolves through the qualified-id
-   * stem lookup, because that is the page the tool names. ROWS: the body is the
-   * compiled bytes verbatim and only the literal slug resolves. That asymmetry is
-   * declared difference 2 in the file header: real, carried, removed by the alignment
-   * slice.
+   * The BODY is the AUTHORED text on both backends: trimmed, because a stored body carries
+   * the separator bytes the renderer added, not the author's prose ({@link withTrimmedBody}).
+   * DISK additionally reproduces `read_page`'s disk branch — a title-shaped stem resolves
+   * through the qualified-id stem lookup, because that is the page the tool names — while
+   * ROWS resolve the literal slug only. That stem asymmetry is declared difference 3 in the
+   * file header; the body asymmetry was declared difference 2 and is closed.
    *
    * @param pageDirectory - The wiki namespace the page lives in.
    * @param slug - Bare slug stem, no extension.
@@ -227,7 +228,15 @@ function createRowPageContentSeam(
     // shape stays single so a caller never narrows it per backend.
     collect: async () =>
       await createRawPageSource(db, stackId, requireRoot(root, "collect")).collect(),
-    get: async (pageDirectory, slug) => await listing.get(pageDirectory, slug),
+    // The row factory answers EFFECTIVE content, not raw columns: the body is trimmed
+    // here, in the seam, so the store stays byte-faithful to what the compiler wrote
+    // (`getStoredPage`/`listStoredPages` keep returning those bytes, and their verbatim
+    // round-trip test is the evidence of write fidelity). This is also the shape the
+    // override layer attaches to: effective content, per projection, applied once.
+    get: async (pageDirectory, slug) => {
+      const page = await listing.get(pageDirectory, slug);
+      return page === null ? null : withTrimmedBody(page);
+    },
     list: async () => await listing.list(),
   };
 }
@@ -278,6 +287,9 @@ async function readDiskPage(
   pageDirectory: PageDirectory,
   slug: string,
 ): Promise<Page | null> {
+  // Both arms answer with the AUTHORED body, so the disk projection cannot drift from the
+  // row projection on this field: the exact arm goes through the seam's one body rule
+  // below, and the record arm already carries the trimmed body `read_page` reports.
   const exact = await getPage(root, { pageDirectory, slug });
   if (exact !== null) return withTrimmedBody(exact);
   const record = await readPageRecord(root, `${pageDirectory}/${slug}`);
@@ -285,10 +297,28 @@ async function readDiskPage(
 }
 
 /**
- * The page with `read_page`'s trimmed body (`pages/read.ts:129`), identity unchanged.
+ * The page with its AUTHORED body, identity unchanged — the one body rule of this seam.
  *
- * @param page - A page as the disk primitives built it.
- * @returns The same page with a trimmed body.
+ * ## Why the authored body is canonical, and not a preference
+ *
+ * The page's stored body is not the author's prose; it is the RENDERED ARTIFACT. The
+ * renderer emits `` `${frontmatter}\n\n${pageBody}\n` `` (`compiler/page-renderer.ts:145`),
+ * so the bytes a row (or a file) holds are `"\n" + pageBody + "\n"` — the separator bytes
+ * the renderer added. Comparing `parse(render(row))` against the row holds byte-exactly,
+ * which proves the row FAITHFUL TO THE ARTIFACT; it says nothing about the page. The disk
+ * reader trims (`pages/read.ts:129`) and thereby recovers `pageBody`: the text the compiler
+ * was GIVEN. That is the value a page-serving consumer asks for, so an untrimmed body
+ * misdescribes the page, and this seam serves the trimmed one on BOTH backends.
+ *
+ * The repository had already recorded this direction once:
+ * `page-scan-source.ts:427-432` trims its row→`RawWikiPage` projection "to match the disk
+ * reader … an untrimmed row would show a page with leading blank lines the file path never
+ * had". The STORE keeps the untrimmed bytes on purpose — write fidelity is a property
+ * worth preserving — and the trimming is applied at the seam so it can never be confused
+ * with what the compile produced.
+ *
+ * @param page - A page as this seam's backend built it, body possibly carrying separators.
+ * @returns The same page, its body trimmed to the authored text.
  */
 function withTrimmedBody(page: Page): Page {
   return page.body === undefined ? page : { ...page, body: page.body.trim() };

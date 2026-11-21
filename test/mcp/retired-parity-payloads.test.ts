@@ -222,15 +222,22 @@ describe("payloads the retired parity captures used to freeze", () => {
     });
 
     // Exactly the four fields the retired capture compared, and nothing about the
-    // corpus the golden described: a row page carries no path. `body` is the text
-    // left after the frontmatter block, verbatim — including its leading blank line.
+    // corpus the golden described: a row page carries no path. `body` is the AUTHORED
+    // page text. This capture used to read "the text left after the frontmatter block,
+    // verbatim — including its leading blank line", and that was the defect written down
+    // as a contract: the leading newline is the separator `${frontmatter}\n\n${pageBody}\n`
+    // (`compiler/page-renderer.ts:145`) adds to the compiled artifact, which
+    // `parse(render(row)) == row` carries faithfully and which is not the author's text.
+    // The seam now serves the authored body on both backends — the disk reader always did
+    // (`pages/read.ts:129`) — so the corrected expectation follows the fix deliberately,
+    // in the open, rather than freezing the renderer's framing one projection higher.
     // `links` is the fifth field the payload grew: this body names no other page, so it
     // is an empty array — present on the wire, never omitted.
     expect(page).toEqual({
       slug: "fresh-page",
       title: "Fresh",
       summary: "fresh summary",
-      body: `\n${BODY_LONG_ENOUGH}\n`,
+      body: BODY_LONG_ENOUGH,
       links: [],
     });
   }, 60_000);
