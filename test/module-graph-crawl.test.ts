@@ -7,11 +7,22 @@
  * therefore a second resolver standing next to `related`, and the only thing that
  * keeps it honest is parity against the real one. That parity is frozen here as two
  * literal arrays produced by `vitest related` at commit
- * a12fd91f1fe850e77b46a0698cec29ae22e188fa: 6 files for
- * `packages/wiki/src/index.ts`, and 30 for that file plus
+ * a12fd91f1fe850e77b46a0698cec29ae22e188fa: 7 files for
+ * `packages/wiki/src/index.ts`, and 31 for that file plus
  * `packages/wiki/src/sdk/compiler-composition.ts`.
  *
- * THE PAIR ORACLE WAS LAST RE-FROZEN AT 30 BY `test/sdk/okf-export-journal-env.test.ts`
+ * BOTH ORACLES WERE LAST RE-FROZEN AT 7 AND 31 BY
+ * `test/linter/maintenance-axes-parity-corpus.test.ts`, a NEW file added by the
+ * wiki-maintenance-checks feature. That suite imports the single oracle input DIRECTLY —
+ * `packages/wiki/src/index.ts` on its line 31, for `createWiki` — so its selection by
+ * `vitest related` is correct and not incidental: the dependency is the very edge the crawl
+ * follows. It is therefore selected for the single input and, the pair being a superset,
+ * for the pair too. That is one entry in each list and no other entry moved; the LIVE
+ * `vitest related` on this tree returns exactly these arrays. The pin records a POPULATION,
+ * and a population that changed for a real reason is recorded deliberately rather than
+ * loosened — every file is still named exactly, and the depth assertion below still holds.
+ *
+ * THE PAIR ORACLE HAD BEEN RE-FROZEN AT 30 BY `test/sdk/okf-export-journal-env.test.ts`
  * AND `test/sdk/two-stack-env-guard.test.ts`. The first drives
  * `createWiki({ root, env }).exportOkf()` and reads the written bundle back, the second
  * drives the shared two-Stack opening those suites are built on, so both reach the pair
@@ -64,7 +75,7 @@
  *
  * THE DEPTH CONTRAST IS LOAD-BEARING. `transformRequest` records only a module's
  * own imports, so a single pass yields depth-1 closures and stops. The pair of
- * inputs selects 30 files while the single input selects 6 — those are the two
+ * inputs selects 31 files while the single input selects 7 — those are the two
  * frozen oracles below, i.e. the selections the real `vitest related` returned for
  * those inputs, not counts this file derives from the crawl it is testing. A
  * regression back to one pass cannot reach the second number, which is what the
@@ -97,9 +108,10 @@ const REPO_ROOT = resolve(import.meta.dirname, "..");
 /** A crawl that takes longer than this is executing code, not parsing it. */
 const CRAWL_BUDGET_MS = 30_000;
 
-/** Oracle input one, and the exactly-6 selection `vitest related` returned for it. */
+/** Oracle input one, and the exactly-7 selection `vitest related` returned for it. */
 const SINGLE_SOURCES: readonly string[] = ["packages/wiki/src/index.ts"];
 const SINGLE_TESTS: readonly string[] = [
+  "test/linter/maintenance-axes-parity-corpus.test.ts",
   "test/offline-provider-keyless.test.ts",
   "test/okf-sdk.test.ts",
   "test/parity-default.test.ts",
@@ -108,7 +120,7 @@ const SINGLE_TESTS: readonly string[] = [
   "test/query-publication-sdk-mcp.test.ts",
 ];
 
-/** Oracle input two, and the exactly-30 selection `vitest related` returned for it. */
+/** Oracle input two, and the exactly-31 selection `vitest related` returned for it. */
 const PAIR_SOURCES: readonly string[] = [
   "packages/wiki/src/index.ts",
   "packages/wiki/src/sdk/compiler-composition.ts",
@@ -116,6 +128,7 @@ const PAIR_SOURCES: readonly string[] = [
 const PAIR_TESTS: readonly string[] = [
   "test/compile-options.test.ts",
   "test/compiler/graph-retirement-port-absence.test.ts",
+  "test/linter/maintenance-axes-parity-corpus.test.ts",
   "test/offline-provider-keyless.test.ts",
   "test/okf-sdk.test.ts",
   "test/parity-default.test.ts",
