@@ -92,10 +92,14 @@ export async function graphHealthAxes(
  *    false), so a report that left it unsaid would be unreadable against the wrong one of
  *    the two.
  * 3. **What could not be measured, and what could.** Staleness is `no-verificado`, and the
- *    clause says why in the same breath — naming the record that DOES exist (`kg_evidence`)
- *    and the two values that do not (an extraction-time version hash, and a timestamp a
- *    re-extraction advances) — so the refusal cannot be read as a clean zero, and cannot be
- *    read as an empty schema either.
+ *    clause says why in the same breath — naming the records that DO exist (`kg_evidence`; the
+ *    document version's `source_hash` its `document_id` reaches; the `last_seen_at` an entity
+ *    row carries; the classification stamps a relationship row carries) before the one column
+ *    that does not (a designation of which document row is CURRENT) — so the refusal cannot be
+ *    read as a clean zero, and cannot be read as an empty schema either. That distinction is the
+ *    point of the clause: "nothing records X" is a claim about the world that earlier wordings
+ *    of this sentence got wrong, while "this comparison needs a column that does not exist" is a
+ *    claim about the schema a reader can check.
  * 4. **What attribution coverage means.** Coverage of a SET of documents, never ownership
  *    by one document — and, for the evidence-presence direction, the rows with NO evidence
  *    row, which is presence of provenance, never ownership by one document either.
@@ -112,18 +116,24 @@ export const HEALTH_SCOPE_STATEMENT =
   "is stated by the class-composition axes rather than applied by this report. One axis is " +
   "unmeasurable: staleness is no-verificado, because what fed an extraction IS recorded — " +
   "kg_evidence keeps the document and chunk each candidate came from, entity and relationship " +
-  "alike (db/schema.sql:588-609) — while no version hash of that input is, so there is no " +
-  "hash taken at extraction time to compare the document's current source_hash or the chunk's " +
-  "content_hash against, and no timestamp a re-extraction advances exists either, because a " +
-  "re-extraction leaves extracted_at where the first extraction put it, so the graph cannot " +
-  "even say when it last looked. Attribution is stated in three directions, none of them " +
-  "ownership: the structural zero counts rows that have no document column at all, the " +
-  "coverage ratio counts rows whose endpoints are each backed by a document SET, and the " +
-  "evidence-presence count counts the relationship rows no kg_evidence row resolved to at " +
-  "all, so a zero there says every row is evidenced — presence only, never ownership, " +
-  "because evidence is recorded per candidate and one row may be merged from many " +
-  "candidates, so a row with evidence came from a set of documents and never from exactly " +
-  "one owning document.";
+  "alike (db/schema.sql:588-609), and its document_id reaches the document version's " +
+  "stack_documents.source_hash (db/schema.sql:61) — while nothing designates which document " +
+  "row for a given storage_path is current: identity is content-addressed by " +
+  "unique_hash_per_stack (db/schema.sql:75), storage_path is not unique, and no is_current, " +
+  "superseded or version column exists anywhere, so a predicate saying this evidence was " +
+  "produced before the document's current version cannot be written. No entity-side instant " +
+  "settles it either: an entity row does carry last_seen_at (db/schema.sql:159), while a " +
+  "relationship row carries neither last_seen_at nor updated_at (db/schema.sql:181-204) and its " +
+  "later stamps are the classification pass's — jev_classified_at (db/schema.sql:417) and " +
+  "classification_updated_at (db/schema.sql:420) — which record the verdict being re-judged, " +
+  "not the edge being re-extracted. Attribution is " +
+  "stated in three directions, none of them ownership: the structural zero counts rows that " +
+  "have no document column at all, the coverage ratio counts rows whose endpoints are each " +
+  "backed by a document SET, and the evidence-presence count counts the relationship rows no " +
+  "kg_evidence row resolved to at all, so a zero there says every row is evidenced — presence " +
+  "only, never ownership, because evidence is recorded per candidate and one row may be merged " +
+  "from many candidates, so a row with evidence came from a set of documents and never from " +
+  "exactly one owning document.";
 
 /**
  * The whole report for one Stack: the scope statement and every axis, in their fixed order.

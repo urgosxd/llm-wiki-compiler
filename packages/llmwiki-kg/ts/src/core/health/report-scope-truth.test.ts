@@ -13,9 +13,16 @@
  * (`routes/ingest/persist-classification.ts:96-118`). So the document and chunk a RELATIONSHIP
  * candidate came from are recorded.
  *
- * What is genuinely absent is narrower: no version hash of that input is taken at extraction
- * time, so there are no two values to compare and staleness stays unmeasurable. The axis
- * records do not change here — only the two sentences, which claimed the wrong absence.
+ * What is genuinely absent is narrower and different: no column designates which document row
+ * for a given `storage_path` is CURRENT. Document identity is content-addressed
+ * (`unique_hash_per_stack` on `(stack_id, source_hash)`, `db/schema.sql:75`), `storage_path`
+ * carries no unique constraint, and no `is_current`, `superseded` or `version` column exists at
+ * all, so "this evidence was produced before the document's current version" has no predicate to
+ * express it. The version hash of the input IS reachable (`kg_evidence.document_id` at
+ * `db/schema.sql:593` joins to `stack_documents.source_hash` at `db/schema.sql:61`), and entity
+ * rows DO carry a last-looked instant (`last_seen_at`, `db/schema.sql:159`); relationship rows
+ * carry neither that nor `updated_at` (`db/schema.sql:181-204`). The axis records do not change
+ * here — only the two sentences, which claimed the wrong absence.
  *
  * ## Why the premise is queried and not trusted
  *
@@ -105,7 +112,7 @@ describe("S6 — the scope statement narrows its absence to the version hash", (
     expect(HEALTH_SCOPE_STATEMENT).toContain(EVIDENCE_CITATION);
   });
 
-  it("names the hash it cannot compare, and stays one readable statement", () => {
+  it("names the hash it can reach, and stays one readable statement", () => {
     expect(HEALTH_SCOPE_STATEMENT).toContain("hash");
     // The four claims S6 requires beyond the absence: one Stack, the wide graph, the three
     // attribution directions it refuses to call ownership, and the two readers that disagree
@@ -144,19 +151,27 @@ describe("S6 and S16 — the staleness reason narrows its absence the same way",
   });
 });
 
-/** The suite that MEASURES the re-extraction fact the reason now rests on. */
+/** The suite that MEASURES the two re-extraction facts the reason rests on. */
 const REEXTRACTION_MEASUREMENT = "reextraction-timestamps.test.ts";
 
-/** The verdict sentence: absent, not merely uncompared. */
-const LAST_LOOKED_CLAUSE = "cannot even say when it last looked";
+/** The last-looked instant entity rows carry: the signal the old wording called absent. */
+const SEEN_AT_CITATION = "last_seen_at (db/schema.sql:159)";
 
-describe("S21 — the reason names the second absent signal, the timestamp nobody advances", () => {
+/** The relationship block, which carries neither `last_seen_at` nor `updated_at`. */
+const RELATIONSHIP_BLOCK_CITATION = "db/schema.sql:181-204";
+
+/** The unqualified verdict this unit REMOVED: entity rows do carry that instant. */
+const FALSE_LAST_LOOKED_CLAIM = "cannot even say when it last looked";
+
+/** The absence the reason now names, which a reader can check against the schema. */
+const CURRENT_VERSION_GAP = "no is_current, superseded or version column";
+
+describe("S21 — the reason keeps the measured instant and stops overstating it", () => {
   it("says a re-extraction does not move the instant it keeps", () => {
     expect(STALENESS_REASON).toContain("a re-extraction");
     expect(STALENESS_REASON).toContain("extracted_at");
-    // The verdict: the graph has no record of when it last looked, which is the defect worth
-    // reporting — not only that one comparison is unavailable.
-    expect(STALENESS_REASON).toContain(LAST_LOOKED_CLAUSE);
+    // The fact that survives: the instant the row keeps is the FIRST extraction's.
+    expect(STALENESS_REASON).toContain("keeps the FIRST extraction");
   });
 
   it("cites the measurement the claim was read from, so the sentence cannot rot on its own", () => {
@@ -168,5 +183,76 @@ describe("S21 — the reason names the second absent signal, the timestamp nobod
     expect(STALENESS_REASON).toContain(EVIDENCE_CITATION);
     expect(STALENESS_REASON).toContain("ingested_at");
     expect(STALENESS_REASON).toContain("updated_at");
+  });
+});
+
+describe("S1, S2 and S3 — the reason moved the absence to the column that is really missing", () => {
+  it("drops the unqualified claim that the graph cannot say when it last looked", () => {
+    expect(STALENESS_REASON).not.toContain(FALSE_LAST_LOOKED_CLAIM);
+  });
+
+  it("names the last-looked instant entities carry, and the stamps a relationship does carry", () => {
+    expect(STALENESS_REASON).toContain(SEEN_AT_CITATION);
+    expect(STALENESS_REASON).toContain(RELATIONSHIP_BLOCK_CITATION);
+    // The relationship stamp that exists, named instead of denied.
+    expect(STALENESS_REASON).toContain(CLASSIFICATION_STAMP_CITATION);
+    expect(STALENESS_REASON).not.toContain(FALSE_NO_RELATIONSHIP_STAMP);
+  });
+
+  it("names the current-version column as the comparison that cannot be written", () => {
+    expect(STALENESS_REASON).toContain(CURRENT_VERSION_GAP);
+    expect(STALENESS_REASON).toContain("unique_hash_per_stack");
+    expect(STALENESS_REASON).toContain("current version");
+  });
+
+  it("still names the input version hash as recorded, not as absent", () => {
+    expect(STALENESS_REASON).toContain("document_id, db/schema.sql:593");
+    expect(STALENESS_REASON).not.toContain("No version hash of that input was taken");
+  });
+});
+
+/** The clause the scope statement REMOVED: the version hash it called absent is recorded. */
+const FALSE_HASH_CLAIM = "no version hash of that input is";
+
+/** The clause it REMOVED too: entity rows do carry a last-looked instant. */
+const FALSE_TIMESTAMP_CLAIM = "no timestamp a re-extraction advances exists either";
+
+/** The stamp a relationship row DOES carry: the classification pass, not an extraction. */
+const CLASSIFICATION_STAMP_CITATION = "classification_updated_at (db/schema.sql:420)";
+
+/** The absolute absence claim this correction round removed from both strings. */
+const FALSE_NO_RELATIONSHIP_STAMP = "for no relationship";
+
+/** Both `extracted_at` columns: `:162` on entities, `:194` on relationships. */
+const ENTITY_EXTRACTED_AT_CITATION = "(db/schema.sql:162 on entities, db/schema.sql:194 on relationships)";
+
+describe("S6 with S1, S2 and S3 — the scope statement stops claiming either record is absent", () => {
+  it("drops both falsified absence clauses, in the words they used", () => {
+    expect(HEALTH_SCOPE_STATEMENT).not.toContain(FALSE_HASH_CLAIM);
+    expect(HEALTH_SCOPE_STATEMENT).not.toContain(FALSE_TIMESTAMP_CLAIM);
+    expect(HEALTH_SCOPE_STATEMENT).not.toContain(FALSE_LAST_LOOKED_CLAIM);
+  });
+
+  it("names the input version hash as recorded, by the join that reaches it", () => {
+    expect(HEALTH_SCOPE_STATEMENT).toContain("stack_documents.source_hash (db/schema.sql:61)");
+    expect(HEALTH_SCOPE_STATEMENT).not.toContain("nothing to compare a current hash with");
+  });
+
+  it("names the last-looked instant entities carry, and the stamps a relationship does carry", () => {
+    expect(HEALTH_SCOPE_STATEMENT).toContain(SEEN_AT_CITATION);
+    expect(HEALTH_SCOPE_STATEMENT).toContain(RELATIONSHIP_BLOCK_CITATION);
+    expect(HEALTH_SCOPE_STATEMENT).toContain(CLASSIFICATION_STAMP_CITATION);
+    expect(HEALTH_SCOPE_STATEMENT).not.toContain(FALSE_NO_RELATIONSHIP_STAMP);
+  });
+
+  it("cites both extracted_at columns in the reason, one per table", () => {
+    expect(STALENESS_REASON).toContain(ENTITY_EXTRACTED_AT_CITATION);
+  });
+
+  it("names the current-version column as the comparison that cannot be written", () => {
+    expect(HEALTH_SCOPE_STATEMENT).toContain(CURRENT_VERSION_GAP);
+    expect(HEALTH_SCOPE_STATEMENT).toContain("unique_hash_per_stack");
+    expect(HEALTH_SCOPE_STATEMENT).toContain("(db/schema.sql:75)");
+    expect(HEALTH_SCOPE_STATEMENT).toContain("current version");
   });
 });
