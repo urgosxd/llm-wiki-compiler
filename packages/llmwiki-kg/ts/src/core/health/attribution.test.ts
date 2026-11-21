@@ -2,14 +2,14 @@
  * @file packages/llmwiki-kg/ts/src/core/health/attribution.test.ts
  * @description A1a and A1b, attribution: a structural 0 whose cause is the absence of a
  * column, and a coverage ratio whose cause is the presence of one — measured over the SAME
- * relationship rows, in two records.
+ * relationship rows. A1c, the third direction, is measured in `evidence-presence.test.ts`.
  *
  * ## Why the two halves of each axis look different
  *
  * S11 requires every axis bisected: a fixture carrying the condition produces the finding
  * with its population, and a clean fixture produces silence with its population. A1b is
- * bisected the ordinary way — a fixture whose edges are all attributable reports 0 of N,
- * and a fixture holding one known unattributable edge names that edge over the same N.
+ * bisected the ordinary way — a fixture whose edges are all attributable reports 0 of N, and
+ * a fixture holding one known unattributable edge names that edge over the same N.
  *
  * A1a's negative half CANNOT be written, and pretending otherwise would be the lie the axis
  * exists to refuse: `ontology_relationships` has no document column at all
@@ -21,10 +21,9 @@
  *
  * ## Why both records are produced from one read
  *
- * The two directions share one denominator — the Stack's relationship rows — and two
- * statements would take two snapshots of a table another writer can change between them.
- * One call returns both records, so the figures a report compares were counted at the same
- * instant.
+ * The directions share one denominator — the Stack's relationship rows — and two statements
+ * would take two snapshots of a table another writer can change between them. One call returns
+ * all three records, so the figures a report compares were counted at the same instant.
  */
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
@@ -199,7 +198,9 @@ async function fixture(spec: FixtureSpec): Promise<AttributionFixture> {
 }
 
 /** Both records, run the way the route will: one connection, one handle. */
-async function measure(stackId: string): Promise<readonly [HealthAxisRecord, HealthAxisRecord]> {
+async function measure(
+  stackId: string,
+): Promise<readonly [HealthAxisRecord, HealthAxisRecord, HealthAxisRecord]> {
   return await withClient(freshDatabaseUrl(), async (client) =>
     measureAttribution(createDatabase(client), stackId),
   );

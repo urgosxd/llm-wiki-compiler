@@ -75,10 +75,11 @@ describe("the health report — every axis over a populated Stack writes nothing
     const { before, axes, after } = await bracketRun(stack.stackId);
 
     // The populations first: an axis measured over nothing proves nothing about writes.
-    // Six records — A1a, A1b, A2, A3, A4/entities, A4/relationships.
-    expect(axes.map((axis) => axis.population)).toEqual([5, 5, 0, 5, 5, 5]);
+    // Seven records — A1a, A1b, A1c, A2, A3, A4/entities, A4/relationships.
+    expect(axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5]);
     // A2 is a refusal, so it carries no figures at all; the rest were measured.
     expect(axes.map((axis) => axis.state)).toEqual([
+      "measured",
       "measured",
       "measured",
       "no-verificado",
@@ -101,6 +102,8 @@ describe("the health report — every axis over a populated Stack writes nothing
     expect(before.document_chunks.rows).toBe(4);
     expect(before.stack_documents.rows).toBe(2);
     expect(before.entity_source_documents.rows).toBe(4);
+    // A1c reads `kg_evidence`, so the evidence rows are inside the pin too.
+    expect(before.kg_evidence.rows).toBe(2);
   });
 
   it("reports the same axes twice in a row, and moves nothing on either run", async () => {

@@ -147,12 +147,20 @@ everything.
 
 `GET /domain/kg/stacks/{stackId}/graph/health` is the third graph surface, and the only one
 that reports instead of returning rows. It is read-only, it takes no query parameters and no
-body, and it answers one envelope per Stack: a scope statement plus six axis records —
-attribution direct and transitive, staleness, endpoint integrity, and class composition per
-table — each carrying its count beside the population it was measured against, with the
-rows themselves named whenever there are any
+body, and it answers one envelope per Stack: a scope statement plus seven axis records —
+attribution direct, transitive and evidence-presence, staleness, endpoint integrity, and class
+composition per table — each carrying its count beside the population it was measured
+against, with the rows themselves named whenever there are any
 (`packages/llmwiki-kg/ts/src/core/health/report.ts`, registered as
 `STACK_GRAPH_HEALTH_PATH` in `packages/llmwiki-kg/ts/src/routes/stack_graph.ts`).
+
+**Three attribution directions, and none of them is ownership.** The structural zero counts
+relationship rows that have no document column at all; the coverage ratio counts rows whose
+two endpoints are each backed by a document set; and the evidence-presence count names the
+rows that no `kg_evidence` row resolved to. The third one proves presence only: evidence is
+recorded per candidate, and a relationship row is the merge of every candidate that asserted
+it, so a row carrying evidence came from a set of documents and never from exactly one owning
+document.
 
 **It takes no `accepted_only`, on purpose.** The complaint the report answers is that
 composition is invisible everywhere else — every graph reader filters by `ontology_verdict`

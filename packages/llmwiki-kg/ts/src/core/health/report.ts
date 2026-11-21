@@ -9,9 +9,10 @@
  * defect as an axis that never reports. So the order is declared once, in one statement of
  * intent, and both the mutation pin (S10) and the HTTP route run exactly this function.
  *
- * The order is the order the axes are argued in: attribution first (the structural zero, then
- * the coverage ratio it works around), then the refusal, then endpoint integrity, then the two
- * class-composition records. It is fixed by this module, never by the order rows arrived in.
+ * The order is the order the axes are argued in: attribution first (the structural zero, the
+ * coverage ratio it works around, and the evidence-presence count beside them), then the refusal,
+ * then endpoint integrity, then the two class-composition records. It is fixed by this module,
+ * never by the order rows arrived in.
  *
  * ## Why the scope statement lives here too
  *
@@ -41,7 +42,7 @@ import { measureStaleness } from "./staleness.js";
  * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
  * @param stackId - The Stack every axis measures. An unknown id measures empty populations
  *   and one refusal, which is a real answer about a Stack with no graph rather than an error.
- * @returns Six records: `A1a`, `A1b`, `A2`, `A3`, `A4/entities`, `A4/relationships`.
+ * @returns Seven records: `A1a`, `A1b`, `A1c`, `A2`, `A3`, `A4/entities`, `A4/relationships`.
  */
 export async function graphHealthAxes(
   tx: Database,
@@ -74,7 +75,8 @@ export async function graphHealthAxes(
  *    re-extraction advances) — so the refusal cannot be read as a clean zero, and cannot be
  *    read as an empty schema either.
  * 4. **What attribution coverage means.** Coverage of a SET of documents, never ownership
- *    by one document.
+ *    by one document — and, for the evidence-presence direction, presence of provenance,
+ *    never ownership by one document either.
  *
  * Facts about the axes, not instructions to a caller: it promises no filter, offers no
  * option and states nothing the axes do not measure.
@@ -92,9 +94,13 @@ export const HEALTH_SCOPE_STATEMENT =
   "hash taken at extraction time to compare the document's current source_hash or the chunk's " +
   "content_hash against, and no timestamp a re-extraction advances exists either, because a " +
   "re-extraction leaves extracted_at where the first extraction put it, so the graph cannot " +
-  "even say when it last looked. Attribution coverage is coverage, " +
-  "never ownership: a relationship counted as attributable came from a SET of documents, " +
-  "never from one owning document.";
+  "even say when it last looked. Attribution is stated in three directions, none of them " +
+  "ownership: the structural zero counts rows that have no document column at all, the " +
+  "coverage ratio counts rows whose endpoints are each backed by a document SET, and the " +
+  "evidence-presence count says which rows carry at least one kg_evidence row — presence " +
+  "only, because evidence is recorded per candidate and one row may be merged from many " +
+  "candidates, so a row with evidence came from a set of documents and never from exactly " +
+  "one owning document.";
 
 /**
  * The whole report for one Stack: the scope statement and every axis, in their fixed order.

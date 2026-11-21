@@ -52,10 +52,11 @@ const HEALTH_BASE = "/domain/kg/stacks";
  *
  * Written out rather than compared with the module's constant, because this sentence is what
  * makes the figures readable: it names the Stack, the wide graph, the one unmeasurable axis
- * and what attribution coverage does not mean. Its absence clause names the record that DOES
- * exist (`kg_evidence`) before the value that does not — an extraction-time hash — because the
- * earlier wording claimed the schema recorded nothing about what fed an extraction, which it
- * does (`db/schema.sql:588-609`).
+ * and the three attribution directions it refuses to call ownership. Its absence clause names
+ * the two records that DO exist (`kg_evidence`, and the `extracted_at` a re-extraction never
+ * moves) before the value that does not — an extraction-time hash — because an earlier wording
+ * claimed the schema recorded nothing about what fed an extraction, which it does
+ * (`db/schema.sql:588-609`).
  */
 const PINNED_SCOPE_STATEMENT =
   "These axes measure one Stack's graph and nothing outside it: every count is taken over " +
@@ -70,14 +71,19 @@ const PINNED_SCOPE_STATEMENT =
   "hash taken at extraction time to compare the document's current source_hash or the chunk's " +
   "content_hash against, and no timestamp a re-extraction advances exists either, because a " +
   "re-extraction leaves extracted_at where the first extraction put it, so the graph cannot " +
-  "even say when it last looked. Attribution coverage is coverage, " +
-  "never ownership: a relationship counted as attributable came from a SET of documents, " +
-  "never from one owning document.";
+  "even say when it last looked. Attribution is stated in three directions, none of them " +
+  "ownership: the structural zero counts rows that have no document column at all, the " +
+  "coverage ratio counts rows whose endpoints are each backed by a document SET, and the " +
+  "evidence-presence count says which rows carry at least one kg_evidence row — presence " +
+  "only, because evidence is recorded per candidate and one row may be merged from many " +
+  "candidates, so a row with evidence came from a set of documents and never from exactly " +
+  "one owning document.";
 
-/** The six axis ids, in the order a report must carry them. */
+/** The seven axis ids, in the order a report must carry them. */
 const AXIS_ORDER = [
   "A1a-direct-attribution",
   "A1b-transitive-attribution",
+  "A1c-evidence-presence",
   "A2-staleness",
   "A3-endpoint-integrity",
   "A4-class-composition/entities",
@@ -129,15 +135,16 @@ async function expectWellFormedEnvelope(app: Express): Promise<void> {
 
   expect(Object.keys(body)).toEqual(["scope", "axes"]);
   expect(Object.keys(body.scope)).toEqual(["statement"]);
-  expect(body.axes).toHaveLength(6);
+  expect(body.axes).toHaveLength(7);
   for (const axis of body.axes) {
     expect(typeof axis.axis).toBe("string");
     expect(typeof axis.count).toBe("number");
     expect(typeof axis.population).toBe("number");
     expect(Array.isArray(axis.items)).toBe(true);
   }
-  expect(body.axes.map((axis) => axis.population)).toEqual([5, 5, 0, 5, 5, 5]);
+  expect(body.axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5]);
   expect(body.axes.map((axis) => axis.state)).toEqual([
+    "measured",
     "measured",
     "measured",
     "no-verificado",
@@ -166,7 +173,9 @@ async function expectScopeStatement(app: Express): Promise<void> {
   expect(body.scope.statement).toContain("accepted and rejected rows are both counted");
   expect(body.scope.statement).toContain("accepted_only=true");
   expect(body.scope.statement).toContain("no-verificado");
-  expect(body.scope.statement).toContain("coverage, never ownership");
+  expect(body.scope.statement).toContain("three directions");
+  expect(body.scope.statement).toContain("presence only");
+  expect(body.scope.statement).toContain("never from exactly one owning document");
 }
 
 /**

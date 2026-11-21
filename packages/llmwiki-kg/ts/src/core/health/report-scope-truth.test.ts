@@ -107,11 +107,22 @@ describe("S6 — the scope statement narrows its absence to the version hash", (
 
   it("names the hash it cannot compare, and stays one readable statement", () => {
     expect(HEALTH_SCOPE_STATEMENT).toContain("hash");
-    // The four claims S6 requires beyond the absence: one Stack, the wide graph, coverage
-    // rather than ownership, and the two readers that disagree about the default.
+    // The four claims S6 requires beyond the absence: one Stack, the wide graph, the three
+    // attribution directions it refuses to call ownership, and the two readers that disagree
+    // about the default.
     expect(HEALTH_SCOPE_STATEMENT).toContain("measure one Stack's graph");
     expect(HEALTH_SCOPE_STATEMENT).toContain("accepted and rejected rows are both counted");
-    expect(HEALTH_SCOPE_STATEMENT).toContain("coverage, never ownership");
+    expect(HEALTH_SCOPE_STATEMENT).toContain("three directions");
+  });
+
+  it("states the three attribution directions without calling any of them ownership", () => {
+    expect(HEALTH_SCOPE_STATEMENT).toContain("the structural zero");
+    expect(HEALTH_SCOPE_STATEMENT).toContain("the coverage ratio");
+    expect(HEALTH_SCOPE_STATEMENT).toContain("the evidence-presence count");
+    // Presence never ownership, applied to the third direction in words a reader cannot turn
+    // into "one document owns this row".
+    expect(HEALTH_SCOPE_STATEMENT).toContain("presence only");
+    expect(HEALTH_SCOPE_STATEMENT).toContain("never from exactly one owning document");
   });
 });
 

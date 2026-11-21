@@ -33,7 +33,9 @@
  * tables would pass no matter what a future "repair" did to them. So the Stack carries two
  * documents with distinct `source_hash` and distinct chunks, five entities, five
  * relationships, both verdict classes on both tables, one edge whose endpoint no document
- * fed, and `entity_source_documents` rows for the entities that do have a document.
+ * fed, `entity_source_documents` rows for the entities that do have a document, and
+ * `kg_evidence` rows for two of the five edges — so A1c is neither fully evidenced nor
+ * fully bare.
  *
  * Nothing here is part of the shipped read path: it is a fixture module the suites import.
  */
@@ -42,13 +44,16 @@ import type { Sql } from "postgres";
 
 import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
 import { withClient } from "../../testing/per-run-database.js";
+import { relationRef } from "../../routes/ingest/candidates.js";
 
 /**
  * The tables the health report reads, and therefore the tables it must leave byte-identical.
  *
  * `stack_documents` and `document_chunks` are here although no axis counts their rows: A1b
  * joins through `entity_source_documents` into both, and a write to a chunk's `content_hash`
- * is exactly the kind of "correction" the fingerprint exists to catch.
+ * is exactly the kind of "correction" the fingerprint exists to catch. `kg_evidence` is here
+ * because A1c reads it: the evidence-presence axis resolves a relationship row to its
+ * candidate refs, so an evidence row is one of the rows a smuggled repair could touch.
  */
 export const HEALTH_FINGERPRINT_TABLES = [
   "ontology_entities",
@@ -56,6 +61,7 @@ export const HEALTH_FINGERPRINT_TABLES = [
   "entity_source_documents",
   "stack_documents",
   "document_chunks",
+  "kg_evidence",
 ] as const;
 
 /** One of the tables {@link HEALTH_FINGERPRINT_TABLES} covers. */
@@ -341,6 +347,39 @@ async function sourceDocumentRows(
 }
 
 /**
+ * Give two of the five edges an evidence row each, through the ref builder ingest uses.
+ *
+ * Two and not five on purpose: a Stack where every edge is evidenced would make A1c's
+ * numerator 0, and a pin that only ever saw silence could not tell a working axis from one
+ * that never reports. The refs come from `relationRef` rather than a hand-written string, so
+ * the fixture and the axis cannot agree on a spelling the writer never emits.
+ *
+ * @param client - Connection to the fixture database.
+ * @param stackId - The Stack the evidence belongs to.
+ * @param documentIds - The two documents, `alpha` first.
+ */
+async function evidenceRows(
+  client: Sql,
+  stackId: string,
+  documentIds: readonly [string, string],
+): Promise<void> {
+  const spans: readonly (readonly [number, string, number, string])[] = [
+    [0, NAMES.billing, 1, "requires"],
+    [1, NAMES.payment, 0, "triggers"],
+  ];
+  for (const [documentIndex, fromName, toIndex, predicate] of spans) {
+    const documentId = documentIds[documentIndex];
+    const toName = toIndex === 1 ? NAMES.payment : NAMES.billing;
+    if (documentId === undefined) throw new Error("evidence names a document the fixture never created");
+    await client`
+      insert into kg_evidence
+        (stack_id, candidate_kind, candidate_ref, document_id, chunk_index, evidence_text)
+      values (${stackId}, 'relationship', ${relationRef(documentId, fromName, predicate, toName)},
+              ${documentId}, 0, ${predicate})`;
+  }
+}
+
+/**
  * One id from a list the fixture built, refusing an index it never created.
  *
  * @param ids - The ids, in declaration order.
@@ -368,6 +407,7 @@ export async function createPopulatedStack(slug: string): Promise<PopulatedStack
     const entityIds = await entityRows(client, stackId);
     const edgeIds = await edgeRows(client, stackId, entityIds);
     await sourceDocumentRows(client, stackId, entityIds, documentIds);
+    await evidenceRows(client, stackId, documentIds);
     return {
       stackId,
       documentIds,
