@@ -28,6 +28,15 @@
  * contribution while naming no item for it, and every item assertion would still pass.
  * So the serialised health block is also asserted to carry no `queries/` substring — the
  * count, the population and the label of every axis are inside that string.
+ *
+ * AND THE ALL-THREE-CONDITIONS FIXTURE IS THE NON-VACUOUS FORM OF THE SAME PIN
+ * (`odd/tasks/wiki-maintenance-checks.md` S8, task T5b). A read-only pin over a wiki that
+ * triggers nothing still passes if a `--fix` rewrites every finding it produced, because it
+ * produced none. So the pin also runs over `test/fixtures/maintenance-checks.ts`, which
+ * carries an unconnected concept page, an unlinked mention and a title collision at once,
+ * and asserts that those three axes actually fired before claiming the run left the tree
+ * and the rows byte-identical. The negative control beside it proves the pin still has
+ * teeth: a run that writes one page must fail this very comparison.
  */
 import { usePerCaseFileMode, withFileMode } from "./fixtures/file-mode.js";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -35,7 +44,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lint, lintBothViews, lintByTier } from "../packages/wiki/src/linter/index.js";
 import type { LintSummary } from "../packages/wiki/src/linter/types.js";
-import type { HealthReportV1 } from "../packages/wiki/src/linter/health.js";
+import type { HealthAxisIdV1, HealthAxisReportV1, HealthReportV1 } from "../packages/wiki/src/linter/health.js";
 import { createPageWriteSink } from "../packages/wiki/src/dimensions/wiki/page-write-sink.js";
 import { saveSourceDocument } from "../packages/wiki/src/dimensions/wiki/source-documents-store.js";
 import { writeWikiStateToRows } from "../packages/wiki/src/dimensions/wiki/wiki-state-source.js";
@@ -43,6 +52,11 @@ import { createProbeStack } from "./dimensions/harness-lifecycle.js";
 import type { ProbeStack } from "./dimensions/harness-lifecycle.js";
 import type { KgPostgresHarness } from "./fixtures/kg-postgres.js";
 import { expectLintWritesNothing } from "./fixtures/report-only.js";
+import {
+  CONDITION_COUNTS,
+  seedMaintenancePages,
+  writeMaintenanceWiki,
+} from "./fixtures/maintenance-checks.js";
 import { tempRootTracker } from "./temp-roots.js";
 
 // The file-backed cases assert a `wiki/` tree and the Stack cases assert rows, so the
@@ -107,6 +121,19 @@ async function stackProject(): Promise<string> {
  */
 async function seedLintStack(harness: KgPostgresHarness): Promise<void> {
   await createPageWriteSink(harness.db, harness.stackId)({ directory: "concepts", slug: "alpha", body: CONCEPT_BODY });
+  await seedSourceRows(harness);
+}
+
+/**
+ * Seed the recorded-source half of the row pin: the documents and the compile state.
+ *
+ * Split out from {@link seedLintStack} because the pin needs `wiki.source_documents` and
+ * `wiki.source_compile_state` populated for EVERY row-backed case — an empty table would
+ * make its half of the comparison vacuous — while the PAGES differ per case.
+ *
+ * @param harness - The Stack that owns the rows.
+ */
+async function seedSourceRows(harness: KgPostgresHarness): Promise<void> {
   await saveSourceDocument(harness.db, harness.stackId, {
     title: "Alpha",
     document: "---\ntitle: Alpha\n---\n\nAlpha source.\n",
@@ -223,4 +250,128 @@ describe("a query page is silent in every axis", () => {
       });
     });
   }
+});
+
+/**
+ * One axis entry from a summary's health block.
+ *
+ * @param summary - What a lint entry point returned.
+ * @param axis - Which axis to read.
+ * @returns The entry, or undefined when the report carries none for that id.
+ */
+function axisOf(summary: LintSummary, axis: HealthAxisIdV1): HealthAxisReportV1 | undefined {
+  return healthOf(summary).axes.find((entry) => entry.axis === axis);
+}
+
+/**
+ * The axes this pin pins, with the counts the fixture is built to produce.
+ *
+ * One table, used by BOTH cases below, because the file backend and the row backend read
+ * the same pages: a file case that measured three orphans and a row case that measured zero
+ * would be two different corpora, and only one of them would be the pin this task asked for.
+ */
+const CONDITION_AXES = [
+  ["A6-orphan-concept", () => CONDITION_COUNTS.orphans],
+  ["A7-missing-link", () => CONDITION_COUNTS.missingLinks],
+  ["A8-duplicate-title", () => CONDITION_COUNTS.duplicateTitles],
+] as const;
+
+/**
+ * Assert the fixture is LIVE: each condition was MEASURED, with its count and its population.
+ *
+ * This is what makes the byte-identical claim mean something. A report-only pin over a wiki
+ * that carries none of the three conditions still passes if a `--fix` rewrites every finding
+ * it produced, because it produced none — the green-that-proves-nothing this repository keeps
+ * finding. If the fixture ever stops triggering a condition, these assertions fail first.
+ *
+ * @param summary - What the pinned run returned.
+ */
+function expectConditionsMeasured(summary: LintSummary): void {
+  for (const [axis, expected] of CONDITION_AXES) {
+    const entry = axisOf(summary, axis);
+    expect({ axis, state: entry?.state, count: entry?.count, population: entry?.population })
+      .toEqual({ axis, state: "measured", ...expected() });
+  }
+}
+
+/**
+ * The file half: the condition fixture linted on disk, with every page byte-identical after.
+ *
+ * The summary is captured through the pin's own thunk rather than by running lint twice: a
+ * second run would be a second subject, and the counts would describe the run nobody pinned.
+ *
+ * @returns Resolves when the pin and the fixture-is-live assertions both hold.
+ */
+async function pinConditionsOnDisk(): Promise<void> {
+  await withFileMode(async () => {
+    const root = await tracker.create("lint-report-only-conditions-");
+    await writeMaintenanceWiki(root);
+    let summary: LintSummary | undefined;
+    await expectLintWritesNothing({ root }, async () => {
+      summary = await lint(root);
+    });
+    if (summary === undefined) throw new Error("the pinned run returned no summary");
+    expectConditionsMeasured(summary);
+  });
+}
+
+/**
+ * The row half: the same corpus stored as rows, with every stored row byte-identical after.
+ *
+ * A page is a FILE on one backend and a ROW on the other, so a correction on the row backend
+ * would leave every byte on disk untouched and this is the only half that would notice.
+ *
+ * @param stack - The Stack that owns the rows.
+ * @returns Resolves when the pin and the fixture-is-live assertions both hold.
+ */
+async function pinConditionsInRows(stack: ProbeStack): Promise<void> {
+  // A skip here would report "report-only" for a backend this run never touched.
+  expect(stack.harness.reachable, "the Stack-backed pin needs a reachable test database").toBe(true);
+  await seedMaintenancePages(stack.harness.db, stack.harness.stackId);
+  await seedSourceRows(stack.harness);
+  const root = await stackProject();
+  let summary: LintSummary | undefined;
+  await expectLintWritesNothing({ root, stack: stack.harness }, async () => {
+    summary = await lint(root, stack.env());
+  });
+  if (summary === undefined) throw new Error("the pinned run returned no summary");
+  expectConditionsMeasured(summary);
+}
+
+/**
+ * The negative control: a run that writes one page must FAIL the very comparison above.
+ *
+ * Without it, "the tree is byte-identical" is a green nobody has ever seen turn red, and a
+ * pin that cannot fail is the same as no pin at all.
+ *
+ * @returns Resolves when the pin rejects a run that rewrote a page.
+ */
+async function pinFailsOnAWrite(): Promise<void> {
+  await withFileMode(async () => {
+    const root = await fileBackedWiki();
+    await expect(expectLintWritesNothing({ root }, async () => {
+      await lint(root);
+      await writeFile(path.join(root, "wiki", "concepts", "alpha.md"), `${CONCEPT_BODY}rewritten\n`, "utf8");
+    })).rejects.toThrow("changed during the lint run");
+  });
+}
+
+describe("lint never writes over a wiki carrying all three maintenance conditions", () => {
+  let stack: ProbeStack;
+
+  beforeEach(async () => {
+    stack = await createProbeStack("lint-report-only-conditions");
+  });
+
+  afterEach(async () => {
+    await stack.harness.cleanup();
+  });
+
+  it("leaves every page byte-identical while the three axes report their findings", pinConditionsOnDisk);
+
+  it("leaves every stored row byte-identical on the same corpus read from rows", async () => {
+    await pinConditionsInRows(stack);
+  });
+
+  it("fails when the pinned run writes one page — the control that proves the pin has teeth", pinFailsOnAWrite);
 });
