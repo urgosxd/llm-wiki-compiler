@@ -4,6 +4,13 @@ Feature branch: `feat/one-image-both-mcp-surfaces`. Defect: the published image 
 MCP tools and none of the four KG MCP tools, because the host composes the KG REST app but never
 the KG `/mcp` app.
 
+> **Note, 2026-11-21, measured at `feat/kg-ontology-health`.** The union now advertises **18**
+> names, not 17: the KG lint `lint_kg` joined the surface on that branch. Every 17-name assertion in
+> this document (S3, T2, T5, L4, L5, L7, L8) records the measurement taken when it was written, at
+> the tip it names. They are **history, not current claims** — this document's history is not
+> rewritten. The current count is pinned by the tests that follow the surface today, including the
+> inventory pins listed in `odd/tasks/kg-ontology-health.md`.
+
 ## Specs
 
 - **S1** — The human's requirement, verbatim: "no quiero 2 imágenes docker soluciona debe poder acceder a las tools del mcp de KG"

@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 17 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 18 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -63,16 +63,17 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 17 tools, and `list_stacks` answered by the wiki
+## The union: 18 tools, and `list_stacks` answered by the wiki
 
-The surface is the union of the wiki's 14 tools and the graph's four, minus the name both
-declare: **17 names**, with `list_stacks` advertised **once**.
+The surface is the union of the wiki's 14 tools and the graph's five, minus the name both
+declare: **18 names**, with `list_stacks` advertised **once**. `lint_kg` is the fifth graph
+tool ([below](#lint_kg-the-report-only-lint-and-the-six-rules-it-can-fire)).
 
 The collision is resolved by name, not by ordering. `UNION_YIELDS_TO_WIKI` is the single
 literal `"list_stacks"` (`packages/llmwiki-kg/ts/src/mcp/union.ts:53`), and the graph's
 contribution is `MCP_TOOLS` filtered on it (`packages/llmwiki-kg/ts/src/mcp/union.ts:62-63`),
-so `query_stack`, `traverse_stack` and `get_entities` join the surface while the graph's
-`list_stacks` does not. The **wiki** implementation answers, for three reasons:
+so `query_stack`, `traverse_stack`, `get_entities` and `lint_kg` join the surface while the
+graph's `list_stacks` does not. The **wiki** implementation answers, for three reasons:
 
 1. The 14 existing tools must not change behaviour, and the client that already talks to
    this image is calling the wiki's `list_stacks`.
@@ -93,7 +94,7 @@ A graph row carries an `ontology_verdict` (`accepted` or `rejected`, the `CHECK`
 `packages/llmwiki-kg/db/schema.sql:479-482` and `:507-509`), both classes are returned by
 default, and every tool states its position on that distinction. Silence is the defect
 this section closes: the three tools that return graph content carry `accepted_only`, and
-the one that does not says why.
+the two that do not say why.
 
 | Tool | `accepted_only` in the advertised `inputSchema` | Forwarded as | Position |
 | --- | --- | --- | --- |
@@ -101,6 +102,7 @@ the one that does not says why.
 | `traverse_stack` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:175-179`) | `?accepted_only=` on `GET /aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:478-480`) | carries it |
 | `get_entities` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:214-218`) | `?accepted_only=` on `GET /aks/v1/entities` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:517-519`) | carries it |
 | `list_stacks` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:227-242` is its whole schema) | — | excluded, with the projection that decides it |
+| `lint_kg` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:273-286` is its whole schema) | — | reports both classes and returns no rows to narrow; each finding names its own class |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -131,7 +133,7 @@ plus its own metadata. The verdicts live per row in `ontology_entities` and
 `ontology_relationships` (`packages/llmwiki-kg/db/schema.sql:403-404`, `:424-425`), so a
 Stack listing has no class to narrow. The argument is absent rather than accepted and
 ignored, and this is the same implementation the union yields
-([above](#the-union-17-tools-and-list_stacks-answered-by-the-wiki)).
+([above](#the-union-18-tools-and-list_stacks-answered-by-the-wiki)).
 
 Two graph surfaces are not MCP tools and keep their own positions, both stated at their
 own declaration rather than inherited: `GET /domain/kg/stacks/{stackId}/graph` defaults to
@@ -145,15 +147,18 @@ everything.
 
 ### The health report: measured, wide, and HTTP-only today
 
-`GET /domain/kg/stacks/{stackId}/graph/health` is the third graph surface, and the only one
+`GET /domain/kg/stacks/{stackId}/graph/health` is the third graph surface, and the only route
 that reports instead of returning rows. It is read-only, it takes no query parameters and no
-body, and it answers one envelope per Stack: a scope statement plus ten axis records —
-attribution direct, transitive and evidence-presence, staleness, endpoint integrity, class
-composition per table, and the three maintenance checks: orphan entity, missing relation and
-duplicate entity — each carrying its count beside the population it was measured
-against, with the rows themselves named whenever there are any
-(`packages/llmwiki-kg/ts/src/core/health/report.ts`, registered as
-`STACK_GRAPH_HEALTH_PATH` in `packages/llmwiki-kg/ts/src/routes/stack_graph.ts`).
+body, and it answers one envelope per Stack: a scope statement plus **sixteen** axis records —
+the seven it already served, `A1a`, `A1b`, `A1c`, `A2`, `A3`, `A4/entities` and
+`A4/relationships`, and then the nine this feature's lint composes: `A5` orphan entity, `A6`
+missing relation, `A7` duplicate entity, `A8` type undeclared and `A8` type unused, `A9`
+relationship domain and range, `A10` graph cycles, and `A11` type composition per class —
+each carrying its count beside the population it was measured against, with the rows
+themselves named whenever there are any
+(`packages/llmwiki-kg/ts/src/core/health/report.ts:62-77`, registered as
+`STACK_GRAPH_HEALTH_PATH` in `packages/llmwiki-kg/ts/src/routes/stack_graph.ts`). The nine
+are appended after the seven, so no position a consumer already reads moved (`:62-66`).
 
 **The third maintenance check reports as unmeasurable, not as a zero.** Duplicate identity is
 inexpressible in this schema rather than absent from the data — `unique_identity_per_stack`
@@ -182,17 +187,125 @@ defaults the other way so a reader is not left guessing which graph they are loo
 
 **Why it is HTTP-only, and what that costs.** This project is reached through the MCP server
 or the image, so an HTTP-only health report is invisible to the client that actually
-consumes the product, and that is not cosmetic. The MCP twin is a **named follow-up** in
-`odd/tasks/kg-graph-health.md` (T11), not part of this delivery: the MCP tool list is a
-consumer-visible surface of its own, and the report is not yet ruled stable enough to
-publish there. Until it ships, a client that only speaks MCP cannot ask this question at
-all.
+consumes the product, and that is not cosmetic. The MCP twin was a **named follow-up** in
+`odd/tasks/kg-graph-health.md` (T11), because the MCP tool list is a consumer-visible surface
+of its own. What shipped is narrower than a twin and is not a second report: `lint_kg`,
+[below](#lint_kg-the-report-only-lint-and-the-six-rules-it-can-fire), serves the nine
+records the lint composes plus every finding, while the report's own seven (`A1a` through
+`A4/relationships`) stay reachable over HTTP only. So a client that speaks only MCP can reach
+nine of the sixteen figures and all six rules, and cannot reach the seven that measure
+attribution, staleness and endpoint integrity.
 
 **What its numbers rest on.** The populations in a report are what a fixture produced: the
 reachable database was schema-only and empty, so no axis population here has been validated
 against a real Stack's data, and the bisected fixtures are the only source of real counts in
 this delivery. Read the figures as a measurement of the schema's shape and of what the
 database returns, not as a census of any production graph.
+
+### `lint_kg`: the report-only lint, and the six rules it can fire
+
+`lint_kg` is the graph's fifth MCP tool and the only one that reports instead of returning
+rows (`packages/llmwiki-kg/ts/src/mcp/tools.ts:273-286`). It takes one required argument,
+`stackId`, and nothing else — no `accepted_only`, no `limit`, no filter — and it answers one
+JSON document: `findings` plus the nine axis records named above, serialised unchanged from
+the lint's own result (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-72`; the shape is
+`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:56-60`).
+
+**It composes nothing.** The handler calls the one aggregate entry point,
+`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:72`), which is
+the same function the health route calls
+(`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
+would be a second composer, free to decide a Stack was judged by fewer rules than the route
+judged it by. The dispatch hands it the **unresolved** dependencies, because this tool reads
+stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:49-52`).
+
+**One finding shape, and every field is required.** `rule`, `severity`, `tier`, `class`,
+`subject`, `message` (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:103-116`). `severity`
+is the wiki linter's three — `error`, `warning`, `info` (`:72`) — and is never a provenance
+tier. `class` is `entity` or `relationship` (`:92`), because this schema carries no
+discriminator column: a row's class is the table it lives in, and a count of "findings" over a
+graph with two classes is a number whose unit is unknown.
+
+**Every finding carries a `tier`, and today every finding is `deterministic`.** The tier
+answers a different question from the severity: not how bad the finding is but whether it can
+be reproduced. `deterministic` means it follows from stored rows alone, with no model in the
+loop; `provider-judgement` and `derived-view` are named in the union and emitted by nothing
+yet (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:83`). The field is required rather than
+optional (`:109`) because a missing tier reads as "unknown provenance" in a report where every
+other finding has one.
+
+**The nine records, in this order**
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:87-97`): `A5-orphan-entity`,
+`A6-missing-relation`, `A7-duplicate-entity`, `A8-type-undeclared`, `A8-type-unused`,
+`A9-relationship-domain-range`, `A10-graph-cycles`, `A11-type-composition/entities`,
+`A11-type-composition/relationships`. Each carries its `count`, the `population` it was
+measured against, and either a `populationLabel` naming that population or the `reason` it
+could not be measured (`packages/foundation/src/health-report.ts:132`). The populations are
+the **wide** graph — every ontology verdict class — and every label says so
+(`packages/llmwiki-kg/ts/src/core/lint/axis-identity.ts:40-43`,
+`packages/llmwiki-kg/ts/src/core/lint/type-consistency-axis.ts:68-70`), which is the same
+position the health report takes.
+
+**The six rules, with the severity each ships.** No rule here ships `error`: the two
+`warning`s describe a graph the declaration cannot describe, and the four `info`s are
+observations an agent can act on without a defect to name.
+
+| Rule id | Severity | Class | Fires when | Declared at |
+| --- | --- | --- | --- | --- |
+| `kg.orphan-entity` | `info` | `entity` | an entity has no relationship row naming it on either side | `packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:59`, `:119-124` |
+| `kg.missing-relation` | `info` | `relationship` | two entities share a source chunk and no relationship connects them; one finding per pair per chunk | `packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:57`, `:268-274` |
+| `kg.type-undeclared` | `warning` | the class of the value | a stored `type` is not declared in the index ontology | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:75`, `:181-186` |
+| `kg.type-unused` | `info` | the class of the declaration | a declared type has no row using it | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:78`, `:199-204` |
+| `kg.relationship-domain-range` | `warning` | `relationship` | a relationship joins a `(from, to)` pair outside the domains and ranges declared for its type | `packages/llmwiki-kg/ts/src/core/lint/relationship-consistency.ts:74`, `:160-165` |
+| `kg.ontology-acyclicity-undeclared` | `info` | `relationship` | once per Stack, always: the ontology declares no acyclic relationship type | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:81`, `:215-220` |
+
+**A record is not the same thing as a rule.** `A11` type composition is measured into two
+records and declares no rule, because a declared type at zero is already `kg.type-unused` and
+a second rule over one fact would report the same collision twice inside one report
+(`packages/llmwiki-kg/ts/src/core/lint/type-composition-axis.ts:6-13`). In the other
+direction, `A10`'s refusal emits no rule either, and the one `info` recording that silence is
+`kg.ontology-acyclicity-undeclared` — that finding is the part of `A10` an agent can act on,
+because a refused record is not actionable.
+
+**Two refusals, and neither is a zero.** `A7-duplicate-entity` **cannot fire**: an exact
+duplicate is unrepresentable under `unique_identity_per_stack` and the `fill_identity_key`
+trigger, so no query over stored rows could find one, and the record carries the shipped
+reason instead of a `0` that would claim a search which could not have found anything
+(`packages/llmwiki-kg/ts/src/core/lint/axis-identity.ts:69-82`,
+`packages/llmwiki-kg/ts/src/core/lint/duplicate-entity-axis.ts`). `A10-graph-cycles`
+**cannot fire** for the same kind of reason: no relationship type is declared acyclic —
+`RelationshipConstraint` carries only `type`, `domains` and `ranges` — so no type can be
+selected for a trail, and the record ships
+`the ontology declares no acyclic relationship type, so cycle validation is unavailable`
+(`packages/llmwiki-kg/ts/src/core/lint/cycle-axis.ts:40`, `:46-47`).
+
+**An axis whose ontology declaration is missing is refused with its reason, not reported as
+zero.** A Stack may carry no ontology at all, and then the declaration an axis would judge is
+absent:
+
+- `A8`'s two records say `the index declares no ontology, so declared-versus-used types cannot be compared`
+  (`packages/llmwiki-kg/ts/src/core/lint/type-consistency-axis.ts:61-62`);
+- `A9` says `the index declares no ontology, so no domain or range can be judged`, and — with
+  an ontology present that constrains no relationship type — `the index declares no relationship domain or range, so no pair can be judged`
+  (`packages/llmwiki-kg/ts/src/core/lint/relationship-consistency-axis.ts:48-49`, `:52-53`);
+- `A11`'s two records say `the index declares no ontology, so per-type composition cannot be named`
+  (`packages/llmwiki-kg/ts/src/core/lint/type-composition-axis.ts:87-88`).
+
+`refusedAxis` fixes `count` and `population` at `0` and the state at `no-verificado`
+(`packages/foundation/src/health-report.ts:327`), and the shared state union defines that
+state as "could not be measured at all, and `reason` says why — it is never a zero wearing a
+different name" (`:102-110`). That sentence is why the reason is the whole product of a
+refused record, and why a reader must never read one as a clean result.
+
+**The tool writes nothing, calls no model, and has no repair path.** Every detector and every
+measurement issues `select`s and the aggregate issues none of its own
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:36-37`). There is no `--fix`, no apply
+mode and no correction path, by design: a linter that repaired what it found would make its
+own next report unverifiable. The property is pinned rather than promised — a test
+fingerprints every table the lint reads before and after a run and asserts byte equality
+(`packages/llmwiki-kg/ts/src/core/lint/lint-report-only.test.ts`) — and the tool's own
+description ends on the wiki dimension's sentence, unchanged: `No LLM call, and nothing is written.`
+(`packages/llmwiki-kg/ts/src/mcp/tools.ts:110-123`).
 
 ## One `/mcp`, one auth policy, and the operator consequence
 
@@ -235,18 +348,20 @@ it is a graph route outside `isMcpHttpPath`.
 
 Measured, six request outcomes against a spawned `dist/api.js host --port 0`
 (`test/mcp/mcp-auth-policy.test.ts`, 6/6): no header with a key configured → `401` with
-those exact bytes; correct header → `200` and the whole 17-name union; **wrong** header →
+those exact bytes; correct header → `200` and the whole 18-name union; **wrong** header →
 the same `401` and the same bytes (so the check is real rather than "a header is present");
 `/health` without a header in the same child → `200`; no key configured → `200` and the
 union; stdio `serve` with a key configured → the union, unaffected.
 
 ## `serve` (stdio): the graph listener the process binds for itself
 
-The graph tools are HTTP clients of a graph API
+Four of the graph tools are HTTP clients of a graph API
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169` declares their whole dependency
-surface: `baseUrl`, `apiKey`, `fetchImpl` — no pool, no database handle). A stdio process
-that bound nothing would advertise three tools whose every call died at a socket, so
-`serve` binds one itself: `startGraphListener`
+surface: `baseUrl`, `apiKey`, `fetchImpl` — no pool, no database handle). The fifth,
+`lint_kg`, is the exception: it reads stored rows through the package's own handle
+(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-71`) and needs no listener at all. For the
+four that do, a stdio process that bound nothing would advertise tools whose every call died
+at a socket, so `serve` binds one itself: `startGraphListener`
 (`packages/api/src/host/mcp-union.ts:220-241`) mounts `createApp()` alone on a loopback
 address (`:229` binds port `0`, `:247` is `127.0.0.1`) and dispatches **only**
 `/aks/v1` (`packages/api/src/host/mcp-union.ts:184`, predicate at `:192-196`), so the graph
@@ -478,12 +593,13 @@ afterwards, at `packages/llmwiki-kg/ts/src/index.ts:69`. `validateConfig`
 provider is selected but the credential for it is empty". **It checks presence; it does
 not call a provider.** A credential that is present and wrong passes this gate.
 
-Three of the graph's four MCP tools call no provider at all — they read the graph through
-the HTTP API: `get_entities` proxies `/aks/v1/entities`
+Four of the graph's five MCP tools call no provider at all — three read the graph through
+the HTTP API and one reads the stored rows: `get_entities` proxies `/aks/v1/entities`
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:324`), `traverse_stack` proxies
 `/aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:279`), and
 `list_stacks` proxies `/stacks`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:369`). Those three therefore inherit a boot
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:369`), while `lint_kg` runs no provider at all
+(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:59-73`). Those four therefore inherit a boot
 gate they do not need.
 
 **This applies to the reference composition only** — the published image starts
@@ -497,7 +613,7 @@ not a zero-cost change and is a decision for whoever retires the recipe.
 The acceptance criterion has two parts, and the second one is the one that catches a
 wrong answer:
 
-1. `tools/list` on the **built artifact** enumerates the 17 names, with `list_stacks` once
+1. `tools/list` on the **built artifact** enumerates the 18 names, with `list_stacks` once
    — the count and the exact set, not "more than 14".
 2. One real `tools/call` succeeds end to end through the same transport a client uses.
 
@@ -509,7 +625,7 @@ self-served listener, its stderr announcement, and an `AKS_BASE_URL` that wins a
 nothing) and `test/mcp/mcp-auth-policy.test.ts` (the six request outcomes above). The
 container-level gate is `.github/scripts/docker-images-check.sh`: it runs the built root
 image in `host` mode against the viewer's origin gate and in `serve` mode over one stdio
-MCP session, asserting `initialize` and then that `tools/list` advertises all 17 names with
+MCP session, asserting `initialize` and then that `tools/list` advertises all 18 names with
 `list_stacks` exactly once.
 
 A negative control belongs with that: an unmatched path such as `/mcp-nope` must answer

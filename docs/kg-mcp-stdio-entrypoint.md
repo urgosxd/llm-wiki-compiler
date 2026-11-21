@@ -1,7 +1,7 @@
 # `serve` and the graph tools: the argument this page used to make, and what is true now
 
 Maintainer reference. This page is repo-facing (plain `.md`, not on the Mintlify site) and
-used to argue that the KG's four MCP tools had no `serve`-style stdio entrypoint and did not
+used to argue that the KG's five MCP tools had no `serve`-style stdio entrypoint and did not
 need one. **That argument is obsolete.** The one published image's `serve` mode — the
 container's DEFAULT mode — serves those tools from a loopback listener it binds itself.
 
@@ -12,11 +12,14 @@ are labelled as measurements.
 
 `serve` (`node /app/dist/api.js serve`, which is what `docker run <tag>` runs —
 `docker/entry.sh:104`) starts the **union** server: the wiki's 14 tools plus `query_stack`,
-`traverse_stack` and `get_entities`, with `list_stacks` advertised once
-(`packages/api/src/host/mcp-union.ts:93`). Because the graph tools are HTTP clients of a
+`traverse_stack`, `get_entities` and `lint_kg`, with `list_stacks` advertised once
+(`packages/api/src/host/mcp-union.ts:93`). Four of the graph tools are HTTP clients of a
 graph API rather than database clients
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169`), the same process binds the smallest
-listener that can answer them: `startGraphListener`
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169`); the fifth, `lint_kg`, reads stored
+rows through the package's own handle instead
+(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-71`), so the listener below is bound for the
+four and `lint_kg` would answer without it. Because those four need a server to talk to, the
+same process binds the smallest listener that can answer them: `startGraphListener`
 (`packages/api/src/host/mcp-union.ts:220-241`) mounts `createApp()` alone on `127.0.0.1`
 with an OS-assigned port (`:229`, `:247`) and dispatches **only** `/aks/v1`
 (`packages/api/src/host/mcp-union.ts:184`, predicate at `:192-196`). The bound address is
@@ -27,16 +30,21 @@ closes stdin.
 
 ## Why the handlers are the reason, not the transport
 
-The handlers reach data over HTTP, not through a database client.
+Four of the handlers reach data over HTTP, not through a database client.
 `packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169` declares their entire dependency
 surface — `baseUrl`, `apiKey`, `fetchImpl` — with no pool and no database handle. Defaults
 are in `packages/llmwiki-kg/ts/src/mcp/config.ts:10-14`: `AKS_BASE_URL` is a loopback HTTP
 base URL on port 8000, `AKS_API_KEY` an empty, trimmed string.
 
-Each handler makes exactly one HTTP request: `list_stacks` a `GET ${deps.baseUrl}/stacks`
+Each of those four makes exactly one HTTP request: `list_stacks` a `GET ${deps.baseUrl}/stacks`
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:369`), `query_stack` a
 `POST ${deps.baseUrl}/aks/v1/context`, and likewise `traverse_stack` and `get_entities`
-(`:279`, `:324`). No SQL statement and no database module call appears in these handlers.
+(`:279`, `:324`). No SQL statement and no database module call appears in any of the four.
+`lint_kg` is the exception and the reason this section is about four handlers and not five:
+it imports the package's pool and the lint's aggregate entry point directly
+(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:31-33`) and runs every statement the lint issues
+itself, which is why it needs neither `AKS_BASE_URL` nor the listener that is bound for the
+other four.
 
 That fact used to be the argument *against* a stdio entrypoint: a launcher for a client
 needs a server to talk to, and the client would have to find one. It is now the argument
@@ -68,7 +76,7 @@ so tests can import `createMcpServer` without starting a transport.
 It is uncalled by any entrypoint, and **that is no longer a gap to close**: `serve` is the
 stdio entrypoint a client should use, and it serves the graph tools plus the wiki's tools
 from one session. Wiring `runStdio` to a subcommand would ship a second, narrower stdio
-surface — four tools where the image already answers 17 — so it stays where it is.
+surface — five tools where the image already answers 18 — so it stays where it is.
 
 **Nothing about the graph's stdio path ships in a second image.** An earlier version of this
 page said the compiled graph server "already ships in the image" and cited
@@ -139,7 +147,7 @@ about the **reference recipe's** `CMD`, which was then believed to be a shipped 
 ## Options considered and rejected, kept because the reasoning still holds
 
 **A — wire a subcommand to the existing `runStdio()`.** Rejected: it would ship a narrower
-stdio surface (four tools) beside the one `serve` already provides (17), and imply a service
+stdio surface (five tools) beside the one `serve` already provides (18), and imply a service
 dependency had been removed when it had only been relocated.
 
 **B — an in-process fetch adapter**, so stdio dispatches into the app without a socket.

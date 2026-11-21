@@ -448,6 +448,20 @@ A small Stack (10 documents, 50 entities) costs about $1 to fully compile and a 
 
 The server includes a separate MCP (Model Context Protocol) server that exposes the AKS query endpoints as tools. Once configured, Claude Desktop can query your compiled knowledge as part of its normal reasoning.
 
+> **Maintainer note, on the surface this directory actually maintains.** The body below is the
+> upstream AKS Reference Server README, kept for provenance (see
+> [Provenance and ownership](#provenance-and-ownership)): the MCP server it describes is the
+> Python `app.mcp_server` of the original repository, and this directory contains no Python
+> module at all. The maintained MCP surface is the TypeScript registry at
+> `packages/llmwiki-kg/ts/src/mcp/tools.ts`, and it advertises **five** tools: `query_stack`,
+> `traverse_stack`, `get_entities`, `list_stacks` and `lint_kg`. `lint_kg` is the fifth and the
+> report-only one — it runs the deterministic KG lint over one Stack and answers with findings
+> plus nine axis records, calls no model and writes nothing; its rule ids and their severities
+> are documented at
+> [`docs/kg-mcp.md`](../../docs/kg-mcp.md#lint_kg-the-report-only-lint-and-the-six-rules-it-can-fire).
+> The tables and the four-tool counts in this section are the upstream Python server's and are
+> left as upstream wrote them.
+
 ### What the MCP server exposes
 
 | Tool | Wraps | Use when |
