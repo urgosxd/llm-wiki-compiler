@@ -45,6 +45,8 @@
  * persists. A fixture that spelled a ref itself could agree with an axis about a ref the writer
  * never emits, which is the failure mode that makes a green suite meaningless.
  */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
@@ -303,4 +305,97 @@ describe("maintenance axes — A5 and A6 over fixtures the shared harness cannot
     expect(axis.count).toBe(0);
     expect(axis.items).toEqual([]);
   });
+});
+
+/**
+ * A second fold pin, because the shipped one is per-file.
+ *
+ * `evidence-presence-fold-parity.test.ts` does pin "no second fold" — but over exactly one
+ * source file (`./attribution.ts`, its `ATTRIBUTION_SOURCE`). A fold born in a NEW module
+ * passes it untouched, so what that suite guarantees is "A1c does not fold twice", never "the
+ * health directory folds once". Each module added beside it therefore carries its own pin,
+ * which is why this block exists. Widening the A1c pin to the whole directory belongs to the
+ * unit that owns it and is deliberately not done here.
+ *
+ * Neither maintenance axis normalizes anything: A5 compares entity ids against the two endpoint
+ * columns, and A6 rebuilds an exact `entity:` ref and compares it with `=`. That is true of the
+ * code today, and a property that is only true is one an edit can quietly falsify, so it is
+ * asserted rather than described.
+ *
+ * ## Why the assertions read the source with its comments removed
+ *
+ * Both module headers discuss normalization at length — that is the house style here — and a
+ * pin that failed on a sentence ABOUT a fold would teach the next author to loosen the
+ * assertion instead of leaving the sentence out. So the comments are stripped first and the
+ * assertions run over the code the compiler sees, where the three shapes cannot occur by
+ * accident: `toLowerCase` needs a receiver and a call, and the SQL function needs a word
+ * boundary, so neither prose nor an ordinary identifier matches. The stripper's own limit is
+ * stated rather than hidden: it drops everything after a `//` to the end of the line, so a `//`
+ * inside a string literal would truncate that line's tail. The first case of each module's
+ * block exists to catch that — if stripping ever ate the source, the entry point would be gone.
+ */
+
+/** One module this unit adds: how a failure names it, where it lives, and its entry point. */
+interface MaintenanceModule {
+  /** The axis the module measures, as a failure message names it. */
+  readonly label: string;
+  /** Absolute path of the module's source. */
+  readonly path: string;
+  /** The export the stripped source must still carry, so a stripped view cannot be empty. */
+  readonly entryPoint: string;
+}
+
+/** The two modules this unit adds. Each carries its own pin; there is no directory-wide one. */
+const MAINTENANCE_MODULES: readonly MaintenanceModule[] = [
+  {
+    label: "A5 orphan entity",
+    path: fileURLToPath(new URL("./orphan-entity.ts", import.meta.url)),
+    entryPoint: "export async function measureOrphanEntities(",
+  },
+  {
+    label: "A6 missing relation",
+    path: fileURLToPath(new URL("./missing-relation.ts", import.meta.url)),
+    entryPoint: "export async function measureMissingRelations(",
+  },
+];
+
+/**
+ * A module's source with its comments removed, so a sentence about a fold cannot fail the pin.
+ *
+ * Block comments become a newline, so line numbers of what follows are untouched; line comments
+ * lose the rest of their line. That is enough for TypeScript whose literals carry no `//`, and
+ * the blocks below prove the stripped view still carries the module's export.
+ *
+ * @param source - The module's source text, comments included.
+ * @returns The same text with `/* *\/` and `//` comments removed.
+ */
+function codeOnly(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "\n").replace(/\/\/[^\n]*/g, "");
+}
+
+describe("neither maintenance axis folds, and each module carries its own pin", () => {
+  for (const axisModule of MAINTENANCE_MODULES) {
+    describe(axisModule.label, () => {
+      const code = codeOnly(readFileSync(axisModule.path, "utf8"));
+
+      it("still reads as code once its comments are removed", () => {
+        // Not decoration: this is what makes the three assertions below statements about the
+        // module rather than about an empty string.
+        expect(code).toContain(axisModule.entryPoint);
+      });
+
+      it("rebuilds no fold in SQL", () => {
+        // The shape A1c had to delete: a normalizing expression rebuilt inside a statement.
+        expect(code).not.toMatch(/regexp_replace/i);
+      });
+
+      it("calls no toLowerCase", () => {
+        expect(code).not.toMatch(/\.\s*toLowerCase\s*\(/);
+      });
+
+      it("issues no SQL lower", () => {
+        expect(code).not.toMatch(/\blower\s*\(/i);
+      });
+    });
+  }
 });
