@@ -91,6 +91,49 @@ function expectNoTableMoved(before: HealthFingerprint, after: HealthFingerprint)
   }
 }
 
+/**
+ * Assert the sixteen records' populations and states, in served order.
+ *
+ * It lives here rather than inline so the case can spend its own budget on its fixture and its
+ * figures. Every figure is asserted EXACTLY: a `toBeGreaterThan(0)` here would let an axis report
+ * a population of one and keep the pin green.
+ *
+ * Sixteen records — A1a, A1b, A1c, A2, A3, A4/entities, A4/relationships, then the nine the lint
+ * composes: A5, A6, A7, A8/undeclared, A8/unused, A9, A10, A11/entities, A11/relationships. A5's
+ * 5 is every entity row of the fixture, its rejected one included, because no axis of this report
+ * applies a verdict filter; A6's 0 is a pair population the fixture cannot produce, since it
+ * records `relationship` evidence rows only, so no two entities share a chunk here and the axis is
+ * `measured-empty` rather than measured; A7's 0 is a refusal, fixed at zero over any Stack. The
+ * fixture declares no ontology, so A8's two records, A9 and both of A11's refuse rather than
+ * measure — as does A10, whose refusal is about the declaration the schema cannot make.
+ *
+ * @param axes - The records the health report composed, in served order.
+ */
+function expectPopulatedAxes(axes: readonly HealthAxisRecord[]): void {
+  expect(axes.map((axis) => axis.population)).toEqual([
+    5, 5, 5, 0, 5, 5, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0,
+  ]);
+  // The refusals carry no figures at all; the rest were measured.
+  expect(axes.map((axis) => axis.state)).toEqual([
+    "measured",
+    "measured",
+    "measured",
+    "no-verificado",
+    "measured",
+    "measured",
+    "measured",
+    "measured",
+    "measured-empty",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
+  ]);
+}
+
 describe("the health report — every axis over a populated Stack writes nothing", () => {
   it("leaves all five graph tables byte-identical, with the population that makes it meaningful", async () => {
     const stack = await createPopulatedStack("health-pin-populated");
@@ -98,26 +141,7 @@ describe("the health report — every axis over a populated Stack writes nothing
     const { before, axes, after } = await bracketRun(stack.stackId);
 
     // The populations first: an axis measured over nothing proves nothing about writes.
-    // Ten records — A1a, A1b, A1c, A2, A3, A4/entities, A4/relationships, A5, A6, A7. A5's 5
-    // is every entity row of the fixture, its rejected one included, because no axis of this
-    // report applies a verdict filter; A6's 0 is a pair population the fixture cannot produce,
-    // since it records `relationship` evidence rows only, so no two entities share a chunk here
-    // and the axis is `measured-empty` rather than measured; A7's 0 is the report's other
-    // refusal, fixed at zero over any Stack, so it says nothing about this fixture either way.
-    expect(axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5, 5, 0, 0]);
-    // A2 and A7 are refusals, so they carry no figures at all; the rest were measured.
-    expect(axes.map((axis) => axis.state)).toEqual([
-      "measured",
-      "measured",
-      "measured",
-      "no-verificado",
-      "measured",
-      "measured",
-      "measured",
-      "measured",
-      "measured-empty",
-      "no-verificado",
-    ]);
+    expectPopulatedAxes(axes);
 
     expectNoTableMoved(before, after);
     // The digest is over every column of every row, so a rewrite of any one value shows up.

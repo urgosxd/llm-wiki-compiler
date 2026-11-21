@@ -31,6 +31,7 @@
  * and the `it` blocks stay one call each. A scenario reads as one claim, which is also what a
  * failure message should say.
  */
+import { sql } from "drizzle-orm";
 import type { Express } from "express";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
@@ -42,6 +43,7 @@ import {
   divergedTables,
   fingerprintStackTables,
 } from "../core/health/health-harness.js";
+import { newStack } from "../schema-open-classification-harness.js";
 import { UNKNOWN_UUID, createTestApp, state } from "./aks-harness.js";
 
 /** The endpoint under test, spelled once so a relocation cannot leave a literal behind. */
@@ -80,7 +82,7 @@ const PINNED_SCOPE_STATEMENT =
   "candidates, so a row with evidence came from a set of documents and never from exactly " +
   "one owning document.";
 
-/** The ten axis ids, in the order a report must carry them. */
+/** The sixteen axis ids, in the order a report must carry them. */
 const AXIS_ORDER = [
   "A1a-direct-attribution",
   "A1b-transitive-attribution",
@@ -92,6 +94,12 @@ const AXIS_ORDER = [
   "A5-orphan-entity",
   "A6-missing-relation",
   "A7-duplicate-entity",
+  "A8-type-undeclared",
+  "A8-type-unused",
+  "A9-relationship-domain-range",
+  "A10-graph-cycles",
+  "A11-type-composition/entities",
+  "A11-type-composition/relationships",
 ] as const;
 
 /** One axis record as the wire carries it. */
@@ -137,6 +145,18 @@ async function getHealth(app: Express, stackId: string): Promise<WireReport> {
  * measurement of nothing. A6's zero is the other kind — `measured-empty`, the state an axis
  * reports when there is nothing to pair rather than nothing measured.
  *
+ * The six records appended after A7 are all `no-verificado` with population 0, and they are
+ * REFUSED rather than `measured-empty` for two different reasons, neither of them about this
+ * fixture's rows. `stacks.ontology` is NULL for this Stack — `newStack` inserts only `name` and
+ * `domain` (`schema-open-classification-harness.ts:318-324`) and the column is a nullable jsonb
+ * with no default (`db/schema.sql:273`) — so A8's two directions have no second side to compare
+ * against (`NO_ONTOLOGY_REASON`), A9 has no domain or range to judge (`NO_ONTOLOGY_REASON`), and
+ * A11 has no declared type name to count rows under (`NO_ONTOLOGY_COMPOSITION_REASON`). A10's
+ * refusal is the one that does not depend on this Stack at all: no declaration can name an
+ * acyclic relationship type, because the constraint shape has no such field
+ * (`NO_ACYCLIC_TYPE_REASON`). A zero from any of them would read as a comparison that found
+ * nothing, which is why none of them carries a figure.
+ *
  * @param app - The composed application under test.
  */
 async function expectWellFormedEnvelope(app: Express): Promise<void> {
@@ -146,14 +166,16 @@ async function expectWellFormedEnvelope(app: Express): Promise<void> {
 
   expect(Object.keys(body)).toEqual(["scope", "axes"]);
   expect(Object.keys(body.scope)).toEqual(["statement"]);
-  expect(body.axes).toHaveLength(10);
+  expect(body.axes).toHaveLength(16);
   for (const axis of body.axes) {
     expect(typeof axis.axis).toBe("string");
     expect(typeof axis.count).toBe("number");
     expect(typeof axis.population).toBe("number");
     expect(Array.isArray(axis.items)).toBe(true);
   }
-  expect(body.axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5, 5, 0, 0]);
+  expect(body.axes.map((axis) => axis.population)).toEqual([
+    5, 5, 5, 0, 5, 5, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0,
+  ]);
   expect(body.axes.map((axis) => axis.state)).toEqual([
     "measured",
     "measured",
@@ -164,6 +186,12 @@ async function expectWellFormedEnvelope(app: Express): Promise<void> {
     "measured",
     "measured",
     "measured-empty",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
+    "no-verificado",
     "no-verificado",
   ]);
 }
@@ -258,10 +286,192 @@ async function expectNoGraphMutation(app: Express): Promise<void> {
   expect(before.document_chunks.rows).toBe(4);
 }
 
+/**
+ * The declaration the ontology case stores in `stacks.ontology`.
+ *
+ * Two entity types, two relationship types, and ONE constrained pair. Every name is already upper
+ * case because `validateOntology` normalises each DECLARED name through `normalizeType`
+ * (`core/ontology.ts`) while the comparison against a stored value is exact and case-sensitive, so
+ * a lower-case declaration would make the two sides disagree for a reason that has nothing to do
+ * with this case.
+ */
+const DECLARED_ONTOLOGY = {
+  entityTypes: ["SYSTEM", "COMPONENT"],
+  relationshipTypes: ["OWNS", "MENTIONS"],
+  relationships: [{ type: "OWNS", domains: ["SYSTEM"], ranges: ["COMPONENT"] }],
+} as const;
+
+/**
+ * The entity rows the ontology case stores.
+ *
+ * `SYSTEM` twice, and `SERVICE` once: `SERVICE` is a type the Stack STORES and the declaration
+ * never names, which is A8's undeclared direction. No row carries `COMPONENT`, which is A8's
+ * unused direction — the declaration names it and nothing uses it.
+ */
+const DECLARED_STACK_ENTITIES = [
+  { name: "Billing Service", type: "SYSTEM" },
+  { name: "Payment Gateway", type: "SYSTEM" },
+  { name: "Batch Worker", type: "SERVICE" },
+] as const;
+
+/**
+ * The relationship rows it stores, indexed into {@link DECLARED_STACK_ENTITIES}.
+ *
+ * `OWNS` joins a `SYSTEM` to a `SERVICE`, and the declared range is `[COMPONENT]`, so that pair is
+ * the violation A9 must report. The `MENTIONS` row is permitted — the declaration constrains no
+ * pair for that type — so A9's population is TWO relationship rows and cannot be its own
+ * numerator.
+ */
+const DECLARED_STACK_RELATIONSHIPS = [
+  { type: "OWNS", from: 0, to: 2 },
+  { type: "MENTIONS", from: 1, to: 0 },
+] as const;
+
+/**
+ * A Stack that DECLARES an ontology and holds rows that contradict it.
+ *
+ * Every other case here measures a Stack whose `stacks.ontology` column is NULL — the harness's
+ * `newStack` inserts only `name` and `domain` (`schema-open-classification-harness.ts:318-324`) —
+ * so the six records appended after A7 are all REFUSED. The axis suites prove A8 and A9 CAN fire;
+ * nothing proved they fire through the SERVED report, and this fixture supplies the declaration
+ * that lets them: a Stack whose rows disagree with its own ontology, stored the way the index
+ * stores that column.
+ *
+ * What each row is FOR is documented on the three constants above, so this function stays the
+ * fixture's mechanics.
+ *
+ * @param slug - The Stack's name and its unique domain; visible in a failure message.
+ * @returns The Stack's id.
+ */
+async function createDeclaredOntologyStack(slug: string): Promise<string> {
+  const client = state.client;
+  const db = state.database;
+  if (client === undefined || db === undefined) {
+    throw new Error("the route suite needs the harness connection");
+  }
+  const stackId = await newStack(client, slug);
+  // `JSON.stringify(...)::jsonb`, the index's own write idiom for this column. A bare object — or a
+  // driver that double-encodes one — hands the column a jsonb STRING, which passes `jsonb` and
+  // violates only the SHAPE check `valid_ontology_is_object` (`db/schema.sql:276-280`).
+  await db.execute(
+    sql`update stacks set ontology = ${JSON.stringify(DECLARED_ONTOLOGY)}::jsonb where id = ${stackId}`,
+  );
+  const ids: string[] = [];
+  for (const entity of DECLARED_STACK_ENTITIES) {
+    const rows = await client<{ id: string }[]>`
+      insert into ontology_entities (stack_id, name, type)
+      values (${stackId}, ${entity.name}, ${entity.type}) returning id`;
+    const id = rows[0]?.id;
+    if (id === undefined) throw new Error(`entity insert lost ${entity.name}`);
+    ids.push(id);
+  }
+  for (const relationship of DECLARED_STACK_RELATIONSHIPS) {
+    const from = ids[relationship.from];
+    const to = ids[relationship.to];
+    if (from === undefined || to === undefined) {
+      throw new Error(`the "${relationship.type}" row names an entity the fixture never created`);
+    }
+    await client`
+      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
+      values (${stackId}, ${from}, ${to}, ${relationship.type})`;
+  }
+  return stackId;
+}
+
+/**
+ * One axis record from a report, refusing a report that omits it.
+ *
+ * The envelope case pins the axis LIST; this case pins what three of those records SAY once the
+ * Stack declares something, and a missing record is a failed lookup rather than a silent skip.
+ *
+ * @param body - The report the route served.
+ * @param axis - The axis id wanted.
+ * @returns That record.
+ */
+function axisRecord(body: WireReport, axis: string): WireAxis {
+  const found = body.axes.find((candidate) => candidate.axis === axis);
+  if (found === undefined) throw new Error(`the report carries no ${axis} record`);
+  return found;
+}
+
+/**
+ * A8, both directions, measured through the route rather than refused.
+ *
+ * Every figure is derived from {@link DECLARED_ONTOLOGY} and the rows beside it, never copied:
+ *
+ * - the type values the rows HOLD, counted once each: `SYSTEM`, `SERVICE`, `OWNS`, `MENTIONS` —
+ *   four, and that is the undeclared record's population.
+ * - undeclared: `SERVICE` is stored and the declaration never names it, so one finding.
+ * - the types the declaration NAMES, again once each: `SYSTEM`, `COMPONENT`, `OWNS`, `MENTIONS` —
+ *   four, and that is the unused record's population. `COMPONENT` is the one no row uses, so one
+ *   finding, and it is an `info` because a declaration ahead of its graph is not a defect.
+ *
+ * @param body - The report the route served for the declared Stack.
+ */
+function expectTypeConsistencyMeasured(body: WireReport): void {
+  const undeclared = axisRecord(body, "A8-type-undeclared");
+  expect(undeclared.state).toBe("measured");
+  expect(undeclared.count).toBe(1);
+  expect(undeclared.population).toBe(4);
+  expect(undeclared.items).toEqual([
+    { id: "SERVICE", detail: 'entity type "SERVICE" is not declared in the index ontology' },
+  ]);
+
+  const unused = axisRecord(body, "A8-type-unused");
+  expect(unused.state).toBe("measured");
+  expect(unused.count).toBe(1);
+  expect(unused.population).toBe(4);
+  expect(unused.items).toEqual([
+    {
+      id: "COMPONENT",
+      detail: 'ontology declares entity type "COMPONENT" but no entity in this index uses it',
+    },
+  ]);
+}
+
+/**
+ * A9, measured through the route: one violating pair beside the two rows it judged.
+ *
+ * `OWNS` is the only relationship type the declaration constrains — domains `[SYSTEM]`, ranges
+ * `[COMPONENT]` — and the row it constrains joins `SYSTEM` to `SERVICE`, which is outside that
+ * range. One finding, over the Stack's TWO relationship rows: the `MENTIONS` row is a type the
+ * declaration leaves unconstrained, so it can violate nothing and produces no finding.
+ *
+ * @param body - The report the route served for the declared Stack.
+ */
+function expectRelationshipConsistencyMeasured(body: WireReport): void {
+  const pairs = axisRecord(body, "A9-relationship-domain-range");
+
+  expect(pairs.state).toBe("measured");
+  expect(pairs.count).toBe(1);
+  expect(pairs.population).toBe(2);
+  expect(pairs.items).toEqual([
+    {
+      id: "OWNS",
+      detail:
+        'relationship type "OWNS" connects SYSTEM to SERVICE, which the ontology does not permit: ' +
+        '"OWNS" allows domains [SYSTEM] and ranges [COMPONENT]',
+    },
+  ]);
+}
+
+/**
+ * A declared Stack whose rows contradict the declaration, measured through the route.
+ *
+ * @param app - The composed application under test.
+ */
+async function expectOntologyContradictionsMeasured(app: Express): Promise<void> {
+  const stackId = await createDeclaredOntologyStack("health-route-ontology");
+  const body = await getHealth(app, stackId);
+
+  expectTypeConsistencyMeasured(body);
+  expectRelationshipConsistencyMeasured(body);
+}
+
 describe.skipIf(state.skipReason !== false)("graph health route (live database)", () => {
   const app: Express = createTestApp();
 
-  it("answers a well-formed envelope: the statement and ten axes beside their populations", async () => {
+  it("answers a well-formed envelope: the statement and sixteen axes beside their populations", async () => {
     await expectWellFormedEnvelope(app);
   });
 
@@ -283,5 +493,9 @@ describe.skipIf(state.skipReason !== false)("graph health route (live database)"
 
   it("leaves every graph table byte-identical, so the pin covers the route and not only the axes", async () => {
     await expectNoGraphMutation(app);
+  });
+
+  it("measures a declared ontology's contradictions instead of refusing them, through the route", async () => {
+    await expectOntologyContradictionsMeasured(app);
   });
 });

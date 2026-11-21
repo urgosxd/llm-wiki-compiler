@@ -11,17 +11,24 @@
  *
  * The order is the order the axes are argued in: attribution first (the structural zero, the
  * coverage ratio it works around, and the evidence-presence count beside them), then the refusal,
- * then endpoint integrity, then the two class-composition records, then the three maintenance
- * checks. It is fixed by this module, never by the order rows arrived in.
+ * then endpoint integrity, then the two class-composition records, then the maintenance checks the
+ * lint composes. It is fixed by this module, never by the order rows arrived in.
  *
- * The three maintenance checks are APPENDED to that argument, never inserted into it: a consumer
+ * The nine maintenance checks are APPENDED to that argument, never inserted into it: a consumer
  * that reads a record by its position keeps finding what it found before, and only gains records
  * at the end.
  *
- * The last of them, `A7`, is a REFUSAL rather than a count — duplicate identity is inexpressible
- * under `unique_identity_per_stack`, not merely absent from the data — so it sits beside `A2` as
- * the report's second `no-verificado`. That is the point of it: a `0` from a search that could
- * not have found anything is a false zero, and this report does not carry one.
+ * They arrive from ONE call — `lintKgStack`, the KG lint's aggregate entry point — because S7 made
+ * the lint the single detector of `A5`, `A6` and `A7` and S8 gave it the only producer of every
+ * axis added since. This module neither detects nor measures any of the nine itself: it spreads the
+ * records the lint composed, in the lint's own fixed order. A second detector beside it is how one
+ * report starts stating two counts of one fact.
+ *
+ * Two of them are REFUSALS rather than counts: `A7` refuses because duplicate identity is
+ * inexpressible under `unique_identity_per_stack`, and `A10` refuses because the ontology declares
+ * no acyclic relationship type, so nothing selects which types a cycle could be judged over. They
+ * sit beside `A2` as the report's other `no-verificado` records. That is the point of them: a `0`
+ * from a search that could not have found anything is a false zero, and this report carries none.
  *
  * ## Why the scope statement lives here too
  *
@@ -36,12 +43,10 @@
 import type { HealthAxisRecord, HealthReport } from "@repo/foundation/health-report";
 
 import type { Database } from "../../db.js";
+import { lintKgStack } from "../lint/lint-stack.js";
 import { measureAttribution } from "./attribution.js";
 import { measureClassComposition } from "./class-composition.js";
-import { measureDuplicateEntities } from "./duplicate-entity.js";
 import { measureEndpointIntegrity } from "./endpoint-integrity.js";
-import { measureMissingRelations } from "./missing-relation.js";
-import { measureOrphanEntities } from "./orphan-entity.js";
 import { measureStaleness } from "./staleness.js";
 
 /**
@@ -54,9 +59,11 @@ import { measureStaleness } from "./staleness.js";
  * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
  * @param stackId - The Stack every axis measures. An unknown id measures empty populations
  *   and one refusal, which is a real answer about a Stack with no graph rather than an error.
- * @returns Ten records: `A1a`, `A1b`, `A1c`, `A2`, `A3`, `A4/entities`, `A4/relationships`,
- *   then the three maintenance checks `A5` (orphan entity), `A6` (missing relation) and `A7`
- *   (duplicate entity), appended so that no position a consumer already reads moves.
+ * @returns Sixteen records: `A1a`, `A1b`, `A1c`, `A2`, `A3`, `A4/entities`, `A4/relationships`,
+ *   then the nine the lint composes — `A5` (orphan entity), `A6` (missing relation), `A7`
+ *   (duplicate entity), `A8` (type undeclared, then unused), `A9` (relationship domain and range),
+ *   `A10` (graph cycles), and `A11` (type composition for entities, then relationships) —
+ *   appended so that no position a consumer already reads moves.
  */
 export async function graphHealthAxes(
   tx: Database,
@@ -66,18 +73,8 @@ export async function graphHealthAxes(
   const staleness = measureStaleness(tx, stackId);
   const endpoints = await measureEndpointIntegrity(tx, stackId);
   const composition = await measureClassComposition(tx, stackId);
-  const orphans = await measureOrphanEntities(tx, stackId);
-  const missingRelations = await measureMissingRelations(tx, stackId);
-  const duplicates = measureDuplicateEntities(tx, stackId);
-  return [
-    ...attribution,
-    staleness,
-    endpoints,
-    ...composition,
-    orphans,
-    missingRelations,
-    duplicates,
-  ];
+  const lint = await lintKgStack(tx, stackId);
+  return [...attribution, staleness, endpoints, ...composition, ...lint.axes];
 }
 
 /**

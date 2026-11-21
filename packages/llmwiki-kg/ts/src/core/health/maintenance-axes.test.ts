@@ -7,27 +7,40 @@
  * option — seven shipped axes pin exact populations over it, and one added evidence row would
  * move them all — so this suite inserts its own rows.
  *
+ * ## Why this suite drives the LINT and not a health module
+ *
+ * S7 made the lint the one detector of A5 and A6: the axis record is a measurement over the
+ * findings `detectOrphanEntities` and `detectMissingRelations` produced, so that is the path these
+ * cases run — detect, then measure the findings, exactly as `lintKgStack` does. The two health
+ * modules this file was written against are deleted, and every assertion they uniquely carried was
+ * ported here rather than dropped: the refused edge that still links (A5 and A6), the rejected
+ * entity that is a valid pair half and a valid population member, and the exact-ref soundness that
+ * keeps a bare identity key from absorbing an anchored one. Nothing in this file is a second
+ * opinion about behaviour another suite already pins; it is the coverage that had exactly one home.
+ *
  * ## Why A7 is not in this file
  *
  * The third maintenance axis refuses rather than counts: duplicate identity is inexpressible
- * under `unique_identity_per_stack`, so it has no population to build a fixture for and no
- * figure a broken module could get wrong. There is nothing here for a fixture to exercise, and
- * its own suite (`duplicate-entity.test.ts`) pins the refusal, its reason and its write-free
+ * under `unique_identity_per_stack`, so it has no population to build a fixture for and no figure
+ * a broken module could get wrong. There is nothing here for a fixture to exercise, and its own
+ * suite (`../lint/duplicate-entity-axis.test.ts`) pins the refusal, its reason and its write-free
  * call. The no-fold block at the end of this file therefore lists A5 and A6 only, which is a
  * statement about which modules carry code that could fold — not a claim that A7 was skipped.
  *
  * ## What each case protects, and where that clause lives
  *
- * - The self-pair guard: A6 pairs over a chunk's DISTINCT entity ids (`missing-relation.ts`,
+ * - The self-pair guard: A6 pairs over a chunk's DISTINCT entity ids (`../lint/missing-relation.ts`,
  *   `entities.slice(index + 1)`), so an entity carrying two evidence rows in one chunk is still
  *   one member of one pair. Without the guard the axis reports a pair whose two halves are the
  *   same id — a missing relation between an entity and itself.
  * - A5's two-sidedness: the orphan test is `not exists` over BOTH endpoint columns
- *   (`orphan-entity.ts`), so a source-only entity and a target-only entity are both connected.
- *   A one-column check reports the graph upside down.
+ *   (`../lint/orphan-entity.ts`), so a source-only entity and a target-only entity are both
+ *   connected. A one-column check reports the graph upside down.
  * - A6's chunk scope: the pair population is grouped by `(document_id, chunk_index)`, so two
  *   entities in one document but different chunks are not a pair; and a REFUSED edge is a
  *   stored edge, so it links the pair it joins rather than leaving it reported as missing.
+ * - A6's exact ref equality: an `entity` evidence ref is rebuilt and compared with `=`, never
+ *   matched by suffix, or an entity keyed `legal` absorbs the evidence of `jordan#ctx:legal`.
  *
  * ## There is no RED for this file, and none was staged
  *
@@ -65,8 +78,10 @@ import { createDatabase } from "../../db.js";
 import { entityRef, relationRef } from "../../routes/ingest/candidates.js";
 import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
 import { withClient } from "../../testing/per-run-database.js";
-import { measureMissingRelations } from "./missing-relation.js";
-import { measureOrphanEntities } from "./orphan-entity.js";
+import { detectMissingRelations } from "../lint/missing-relation.js";
+import { measureMissingRelations } from "../lint/missing-relation-axis.js";
+import { detectOrphanEntities } from "../lint/orphan-entity.js";
+import { measureOrphanEntities } from "../lint/orphan-entity-axis.js";
 
 /** One entity a fixture creates: its display name, its identity key and its verdict. */
 interface EntitySpec {
@@ -95,18 +110,22 @@ interface Fixture {
   readonly ids: Readonly<Record<string, string>>;
 }
 
-/** Run A6 over a Stack, the way the route will: one connection, one handle. */
+/** Run A6 over a Stack the way the lint does: detect first, then measure the findings. */
 async function measureMissing(stackId: string): Promise<HealthAxisRecord> {
-  return await withClient(freshDatabaseUrl(), async (client) =>
-    measureMissingRelations(createDatabase(client), stackId),
-  );
+  return await withClient(freshDatabaseUrl(), async (client) => {
+    const db = createDatabase(client);
+    const findings = await detectMissingRelations(db, stackId);
+    return await measureMissingRelations(db, stackId, findings);
+  });
 }
 
-/** Run A5 over a Stack, the way the route will: one connection, one handle. */
+/** Run A5 over a Stack the way the lint does: detect first, then measure the findings. */
 async function measureOrphans(stackId: string): Promise<HealthAxisRecord> {
-  return await withClient(freshDatabaseUrl(), async (client) =>
-    measureOrphanEntities(createDatabase(client), stackId),
-  );
+  return await withClient(freshDatabaseUrl(), async (client) => {
+    const db = createDatabase(client);
+    const findings = await detectOrphanEntities(db, stackId);
+    return await measureOrphanEntities(db, stackId, findings);
+  });
 }
 
 /** The entity id a fixture created under `name`, refusing a name it never used. */
@@ -227,7 +246,7 @@ async function fixture(
 
 describe("maintenance axes — an A6 self-pair guard over two evidence rows in one chunk", () => {
   it("A6 does not pair an entity with itself when it carries two evidence rows in one chunk", async () => {
-    const { stackId, ids } = await fixture(
+    const { stackId } = await fixture(
       "maintenance-self-pair",
       [
         { name: "Alpha", identityKey: "alpha" },
@@ -244,23 +263,23 @@ describe("maintenance axes — an A6 self-pair guard over two evidence rows in o
     const axis = await measureMissing(stackId);
 
     // One chunk, two DISTINCT entities: one pair, one missing relation — not two pairs and not
-    // a pair whose halves are the same id.
+    // a pair whose halves are the same id. The item's id is the finding's SUBJECT, because the
+    // measurement names what the detector reported and names it the way the detector did.
     expect(axis.state).toBe("measured");
     expect(axis.population).toBe(1);
     expect(axis.count).toBe(1);
     expect(axis.items).toHaveLength(1);
-    const halves = (axis.items[0]?.id ?? "").replace("missing-relation:", "").split(":");
+    const halves = (axis.items[0]?.id ?? "").split(" and ");
     expect(halves).toHaveLength(2);
     expect(halves[0]).not.toBe(halves[1]);
-    expect(halves).toContain(idOf(ids, "Alpha"));
-    expect(halves).toContain(idOf(ids, "Beta"));
+    expect(axis.items[0]?.id).toBe("'Alpha' and 'Beta'");
   });
 });
 
 describe("maintenance axes — an A5 fixture carrying both endpoint columns in one Stack", () => {
   it("A5 counts both endpoint columns, so only the two untouched entities are orphans", async () => {
     const orphans = ["Accepted Orphan", "Rejected Orphan"] as const;
-    const { stackId, ids } = await fixture(
+    const { stackId } = await fixture(
       "maintenance-both-sides",
       [
         { name: "Source Only", identityKey: "source only" },
@@ -282,9 +301,10 @@ describe("maintenance axes — an A5 fixture carrying both endpoint columns in o
     // Every entity row is the population, its rejected one included.
     expect(axis.population).toBe(6);
     // The source-only entity is connected through `from_entity_id` and the target-only one
-    // through `to_entity_id`; the refused pair is a stored edge like any other.
+    // through `to_entity_id`; the refused pair is a stored edge like any other. The items carry
+    // the entity NAMES, which is the finding's subject and therefore the measurement's item id.
     expect(axis.count).toBe(2);
-    expect(axis.items.map((item) => item.id)).toEqual([idOf(ids, orphans[0]), idOf(ids, orphans[1])]);
+    expect(axis.items.map((item) => item.id)).toEqual([...orphans]);
   });
 });
 
@@ -317,6 +337,85 @@ describe("maintenance axes — an A6 fixture pinning chunk scope and a refused l
     expect(axis.population).toBe(1);
     expect(axis.count).toBe(0);
     expect(axis.items).toEqual([]);
+  });
+});
+
+describe("maintenance axes — A6 resolves evidence by exact ref equality", () => {
+  it("A6 does not let a bare identity key absorb the evidence of an anchored one", async () => {
+    // `legal` is the tail of `jordan#ctx:legal`, so a suffix comparison reads the anchored ref as
+    // evidence for BOTH and invents a pair in a chunk the bare-keyed entity never occupied. That
+    // is the second name fold this campaign already paid for once, and the ref is rebuilt and
+    // compared with `=` instead: exact equality reads it for the anchored entity alone.
+    const { stackId } = await fixture(
+      "maintenance-ref-soundness",
+      [
+        { name: "Legal Team", identityKey: "legal" },
+        { name: "Jordan Legal", identityKey: "jordan#ctx:legal" },
+        { name: "Contract Review", identityKey: "contract review" },
+      ],
+      [
+        { kind: "entity", identityKey: "jordan#ctx:legal", chunkIndex: 0 },
+        { kind: "entity", identityKey: "contract review", chunkIndex: 0 },
+      ],
+      [],
+    );
+
+    const axis = await measureMissing(stackId);
+
+    // One pair, not three: the phantom pair is absent AND the real one is present, so a guard
+    // that silenced both would be a different bug wearing the same test.
+    expect(axis.state).toBe("measured");
+    expect(axis.population).toBe(1);
+    expect(axis.count).toBe(1);
+    expect(axis.items[0]?.id).toBe("'Contract Review' and 'Jordan Legal'");
+    expect(axis.items[0]?.detail).toContain("Jordan Legal");
+  });
+});
+
+describe("maintenance axes — no verdict filter on either side", () => {
+  it("A6 pairs a rejected entity with an accepted one that shares a chunk", async () => {
+    const { stackId } = await fixture(
+      "maintenance-rejected-cooccurrence",
+      [
+        { name: "Alpha", identityKey: "alpha" },
+        { name: "Beta", identityKey: "beta" },
+        { name: "Rogue Import", identityKey: "rogue import", verdict: "rejected" },
+      ],
+      [
+        { kind: "entity", identityKey: "alpha", chunkIndex: 0 },
+        { kind: "entity", identityKey: "rogue import", chunkIndex: 0 },
+        { kind: "entity", identityKey: "beta", chunkIndex: 1 },
+      ],
+      [],
+    );
+
+    const axis = await measureMissing(stackId);
+
+    // One pair — chunk 0's two entities — and chunk 1's loner contributes none. A rejected entity
+    // was extracted from its chunk like any other; its refusal is A4's finding, not a filter here.
+    expect(axis.population).toBe(1);
+    expect(axis.count).toBe(1);
+    expect(axis.items[0]?.detail).toContain("Rogue Import");
+  });
+
+  it("A5 counts a rejected entity in the population and reports it as an orphan", async () => {
+    const { stackId } = await fixture(
+      "maintenance-a5-verdict-classes",
+      [
+        { name: "Alpha", identityKey: "alpha" },
+        { name: "Beta", identityKey: "beta" },
+        { name: "Rejected Orphan", identityKey: "rejected orphan", verdict: "rejected" },
+      ],
+      [],
+      [["Alpha", "Beta", "accepted"]],
+    );
+
+    const axis = await measureOrphans(stackId);
+
+    // Three entity rows, no verdict filter: the rejected row is an orphan like any other would be.
+    expect(axis.population).toBe(3);
+    expect(axis.count).toBe(1);
+    expect(axis.items.map((item) => item.id)).toEqual(["Rejected Orphan"]);
   });
 });
 
@@ -362,13 +461,13 @@ interface MaintenanceModule {
 const MAINTENANCE_MODULES: readonly MaintenanceModule[] = [
   {
     label: "A5 orphan entity",
-    path: fileURLToPath(new URL("./orphan-entity.ts", import.meta.url)),
-    entryPoint: "export async function measureOrphanEntities(",
+    path: fileURLToPath(new URL("../lint/orphan-entity.ts", import.meta.url)),
+    entryPoint: "export async function detectOrphanEntities(",
   },
   {
     label: "A6 missing relation",
-    path: fileURLToPath(new URL("./missing-relation.ts", import.meta.url)),
-    entryPoint: "export async function measureMissingRelations(",
+    path: fileURLToPath(new URL("../lint/missing-relation.ts", import.meta.url)),
+    entryPoint: "export async function detectMissingRelations(",
   },
 ];
 
