@@ -358,7 +358,7 @@ know exists and cannot call. The property is pinned rather than promised — a t
 fingerprints every table the lint reads before and after a run and asserts byte equality
 (`packages/llmwiki-kg/ts/src/core/lint/lint-report-only.test.ts`) — and the tool's own
 description ends on the wiki dimension's sentence, unchanged: `No LLM call, and nothing is written.`
-(`packages/llmwiki-kg/ts/src/mcp/tools.ts:110-123`).
+(`packages/llmwiki-kg/ts/src/mcp/tools.ts:121-141`).
 
 ### `accept_finding`: the repair surface that refuses by name
 

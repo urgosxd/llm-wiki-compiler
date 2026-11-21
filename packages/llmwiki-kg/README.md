@@ -455,9 +455,9 @@ The server includes a separate MCP (Model Context Protocol) server that exposes 
 > module at all. The maintained MCP surface is the TypeScript registry at
 > `packages/llmwiki-kg/ts/src/mcp/tools.ts`, and it advertises **five** tools: `query_stack`,
 > `traverse_stack`, `get_entities`, `list_stacks` and `lint_kg`. `lint_kg` is the fifth and the
-> report-only one — it runs the deterministic KG lint over one Stack and answers with findings
-> plus nine axis records, calls no model and writes nothing; its rule ids and their severities
-> are documented at
+> report-only one — it runs the deterministic KG lint over one Stack and answers with findings,
+> the nine axis records, and a verdict that is computed and not enforced; calls no model and
+> writes nothing. Its rule ids and their severities are documented at
 > [`docs/kg-mcp.md`](../../docs/kg-mcp.md#lint_kg-the-report-only-lint-and-the-six-rules-it-can-fire).
 > The tables and the four-tool counts in this section are the upstream Python server's and are
 > left as upstream wrote them.
