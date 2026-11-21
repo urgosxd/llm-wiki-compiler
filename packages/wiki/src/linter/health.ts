@@ -272,9 +272,13 @@ export type HealthAxisMeasurementsV1 =
  * all that this repository's exporter can produce, so it is not clean but unreachable — and
  * a measured zero over it would be a green that proves nothing.
  *
- * The reason is VERBATIM in the report, and it is the entry's whole content: a direction
- * that measured nothing reports no count, no population and no label, because a demoted
- * entry that still displays a figure is the same lie in a smaller font.
+ * The reason is VERBATIM in the report, and it is what carries the entry's meaning: the
+ * entry is rendered through the same `no-verificado` path as an axis nothing measured, so
+ * its `count` and `population` come back as `0` — figures the report's type requires and
+ * that must not be read as a measurement — while `populationLabel` and `direction` stay
+ * absent. The `state` beside this reason is what says the zeros are not a measurement;
+ * leaving a figure there without that qualification would be the same lie in a smaller
+ * font.
  */
 export interface HealthAxisUnmeasurableV1 {
   /**

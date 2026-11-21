@@ -376,9 +376,10 @@ function registerLintTool(server: McpServer, root: string): void {
         "block of five axes: coverage, freshness, fake source, broken wikilinks and " +
         "link-graph integrity. Each measured axis reports its count, the population it " +
         "was measured against and a sentence naming that population; an axis that could " +
-        "not be measured says so with `state: \"no-verificado\"` and a reason instead of " +
-        "reporting a zero, so an absent figure means unverified rather than clean. No " +
-        "LLM call, and nothing is written. " +
+        "not be measured comes back with `state: \"no-verificado\"` and a `reason`, and " +
+        "its `count` and `population` are `0` figures that must not be read as a " +
+        "measurement — the `state` is what tells them apart, and no `populationLabel` " +
+        "is issued. No LLM call, and nothing is written. " +
         STACK_ARG_REQUIRED_NOTE,
       inputSchema: { stackId: STACK_ID_SCHEMA },
     },

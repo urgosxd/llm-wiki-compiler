@@ -18,15 +18,26 @@
  * for the `state` that says it is not a measurement - the green-that-proves-nothing this
  * campaign exists to end, in prose instead of in a type.
  *
+ * WHY THE TOOL DESCRIPTION IS PINNED TOO. The `lint_wiki` description made the same
+ * false claim the guide did - that an unmeasured axis answers "instead of reporting a
+ * zero", so "an absent figure" means unverified - and it is the text an agent builds its
+ * reading of the report from. It is read here through a real `tools/list` handshake, not
+ * from the source file, because only the assembled string is what a caller is told and
+ * the description is a concatenation of fragments.
+ *
  * WHAT THIS FILE DOES NOT DO: it asserts presence, never exact layout, so the guide can be
- * reorganised freely. And it pins nothing it cannot see - the `lint_wiki` tool description
- * lives in a file outside this round's edit surfaces, so it is reported rather than pinned.
+ * reorganised freely.
  */
+import { rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { HEALTH_SCOPE_STATEMENT } from "../packages/wiki/src/linter/health.js";
+import { buildServer } from "./fixtures/mcp-test-env.js";
+import { scratchProjectRoot } from "./fixtures/host-scratch.js";
 
 /** The shipped guide that documents the `health` block, read once for every case. */
 const GUIDE = readFileSync(
@@ -51,6 +62,49 @@ describe("the guide still names the defect it does not fix", () => {
     // And learns in the same place that no agent can read it (S14, the standing defect).
     expect(GUIDE).toContain("no MCP tool surfaces this report");
     expect(GUIDE).toContain("lint_wiki");
+  });
+});
+
+/**
+ * The `lint_wiki` description as a client receives it, from a real `tools/list`.
+ *
+ * The tool is looked up by the name production registers, and every tool's text comes back
+ * assembled: a fragment left in the source is not what an agent reads.
+ *
+ * @returns The advertised description of `lint_wiki`.
+ */
+async function lintWikiDescription(): Promise<string> {
+  const root = await scratchProjectRoot("lint-docs-contract-");
+  const server = buildServer(root);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: "lint-docs-contract", version: "0" });
+  await client.connect(clientTransport);
+  try {
+    const listed = await client.listTools();
+    const tool = listed.tools.find((candidate) => candidate.name === "lint_wiki");
+    expect(tool, "lint_wiki must be advertised").toBeDefined();
+    return tool?.description ?? "";
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+describe("the lint_wiki description says what an unverified axis reports", () => {
+  it("states the zero figures and the state that qualifies them, not an omitted figure", async () => {
+    const description = await lintWikiDescription();
+    // Non-vacuous: this is the tool whose report carries the health block.
+    expect(description).toContain("no-verificado");
+    // The claims that were false: an unmeasured entry carries `count: 0`/`population: 0`.
+    expect(description).not.toContain("instead of reporting a zero");
+    expect(description).not.toContain("absent figure");
+    expect(description).not.toContain("no count");
+    // What is true: the figures are zero, and the state beside the reason qualifies them.
+    expect(description).toContain("`count` and `population` are `0`");
+    expect(description).toContain("must not be read as a measurement");
+    expect(description).toContain("no `populationLabel` is issued");
   });
 });
 
