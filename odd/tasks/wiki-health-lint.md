@@ -1,0 +1,119 @@
+# wiki-health-lint — health checks for the wiki linter (report only, concepts only)
+
+Status: Phase 1 complete (map + task list). No implementation until the Manager rules.
+Branch: `feat/wiki-health-lint` · Evidence pinned to commit `d6d68c829d92d771e163fed1ba4a25d1fdc26542`
+
+## Specs
+
+**S1 — Scope is concept pages only; `queries` is not counted, not reported, not mentioned.**
+Human, verbatim: "ya hagamos ese linter que quedamos, recuerda no contar queries, solo concepts, solo debe reportar entonces no corregir". A branch in flight (`feat/wiki-concepts-only`) is deleting the query category. These checks must not depend on whether that branch has landed and must produce the same report either way.
+
+**S2 — Report only; never correct.**
+Human, verbatim: "solo debe reportar entonces no corregir". No `--fix`, no repair flag, no hidden normalisation, no "safe" redirect rewrite, no page rewritten as a side effect of being checked. If a page is written, the wrong thing was built.
+
+**S3 — Five health axes.** The wiki is a compiler — sources in, pages out — so its health is the fidelity of that compilation, not the density of its links.
+- **A1 Coverage.** A concept page with no source; a source that produced no concept page. Measured in both directions: a page invented from nothing and a source silently dropped look identical to "nothing to report".
+- **A2 Freshness.** The page was compiled from content the source no longer has. The most dangerous of the five: the page looks healthy, its links resolve, and it answers confidently with something stale.
+- **A3 Fake source.** The page's source reference does not resolve at all. Distinct from A2: A2 is "stale but real", A3 is "does not exist".
+- **A4 Broken wikilink.** A link whose target page does not exist in that Stack. Do not attempt to resolve intent.
+- **A5 Link-graph integrity.** Derived views disagree with what they derive from: duplicate or colliding node ids, an export minting an IRI no node declares, backlinks that contradict forward links. Report if cheap; if it belongs to a producer bug rather than a checkable state, say so and name it out of scope rather than faking a check.
+
+**S4 — Orphan-ness is not a finding.**
+No backlinks, no categories, no links at all — silent. There is no "link density" axis and there must not be one.
+
+**S5 — Report shape, per axis.**
+- the absolute count **and** the population it was measured against — "0 broken links" out of 3 pages is a different fact from 0 out of 3000;
+- the named items, not only the number: which page has no source, which is stale, which target did not resolve;
+- a third state, `no-verificado`, when the axis could not be measured at all — a Stack with no recorded sources has UNKNOWN coverage, not perfect coverage; a green that proves nothing is the failure mode this repository keeps finding;
+- for A4, name the unresolved target verbatim. A link into a category that was deliberately removed must be visible as that target, not silently suppressed and not counted as a defect of the page that linked it.
+
+**S6 — Extend the existing surface; do not add a parallel one.**
+"One transport, or none." If `lintByTier` is where findings live, the new checks are tiers of it, not a second endpoint that a consumer has to discover separately.
+
+**S7 — Tests.**
+One test per axis, each bisected: a fixture Stack carrying that specific defect produces the finding, and a clean fixture produces silence. A test that a `queries` page present in the fixture produces no finding and no count in any axis. A test proving nothing is written: after running every check over a fixture, the stored rows and the on-disk pages are byte-identical to before — the pin for S2 that would catch a future `--fix` smuggled in.
+
+**S8 — Constraints.**
+Node 24 for every command. Never `--no-verify`, never `HUSKY=0`. No `.env`, no keys, no credentials, no provider spend. `TESTCONTAINERS_REUSE_ENABLE=false`. `wiki ↔ kg` and `{wiki,kg} → api` stay forbidden. Nothing pushed, no PR, no merge. Work-unit commits of ~400 authored lines each, split rather than bundled.
+
+**S9 — A5 is in scope: narrow, read-only, touching no exporter.**
+Manager ruling: "Include it as a reporter that reads the export document and compares declared against referenced IRIs." "Touch no exporter." It must exist as a check and not only as a test, because `packages/wiki/src/export/qualified-link-targets.test.ts:116-123` passes because its **fixture** is clean, not because a real Stack is: a test that fails at CI is not a check a user can run against their own data, and the human's requirement is a report they can read.
+
+**S10 — The report states its scope in words; the new axes are concept-only.**
+Manager ruling: "Do not touch the 15 existing rules." The new axes measure concept pages and are silent on `queries`. Because `lint_wiki` still sweeps query pages through those existing rules, a reader cannot otherwise tell which population a number describes: "A route that legitimately excludes a dimension must SAY so" — silence is what made the human believe a running dimension did not exist. An axis that could not be measured over the stated population reports `no-verificado`.
+Named dependency, recorded so the split is not re-litigated later: the branch `feat/wiki-concepts-only` is deleting the `queries` category outright, so once it lands there are no query pages for either path to report.
+
+**S11 — No gate, stated in those words.**
+"This linter reports and provably cannot fail a build." Report-only was the human's requirement; a gate would be a separate unit and a separate decision. Corollary: `deterministicErrors` (`packages/wiki/src/linter/tiers.ts:77`) is computed and consumed by nobody, so it is either surfaced in the report this unit builds or deleted. "Do not leave a computed verdict that nothing reads — that is the same defect class as the linter that guarantees nothing."
+
+**S12 — A1 must not be a false-positive machine.**
+`wiki.pages.source_identity` NULL is deliberate, and the schema says so in words (`packages/wiki/src/dimensions/wiki/schema.sql:87`). A1 reports a NULL page only when it can distinguish a deliberate NULL from a reference that fails to resolve, and that second case is A3, not A1. "If the distinction is not measurable, the axis reports `no-verificado`, not a count of NULLs."
+
+**S13 — Coverage is primary-source-only, and the report says so.**
+Only the primary source is relational (`wiki.pages.source_identity`); additional sources live inside `wiki.pages.attribution_gaps` JSON and are relationally invisible. That limit is stated as a sub-dimension carrying its own `no-verificado`: "primary-source coverage measured; additional attribution unverified."
+
+**S14 — Named, deliberately out of scope.**
+- `lintByTier` is computed (`packages/wiki/src/linter/index.ts:162`) and surfaced by no MCP tool: a tiered report nothing can read. Surfacing it is not part of this unit; it is named here as the standing defect it is.
+- No HTTP route is added. `lint_wiki` is the one transport; new axes ride inside it.
+
+## Tasks
+
+- **T1** — S5, S6, S10, S11, S13 — **Load-bearing: runs first and alone, before any axis rides on it.** Per-axis report substrate carrying the absolute count, the population it was measured against, and a third `no-verificado` state; an explicit scope statement in words naming which population each number describes; a file-backed Stack (`packages/wiki/src/linter/index.ts:269-283`) produces `no-verificado` rather than a zero; `deterministicErrors` surfaced here or deleted. No new tool, no new endpoint. — commit: b5e1cfaa, 9dfed6cc
+- **T2** — S3 (A1), S12, S1 — A1 direction 1: concept page with no source, under the NULL discipline (deliberate NULL versus an unresolvable reference; the unresolvable case belongs to A3 in T4). — commit: pending
+- **T3** — S3 (A1), S1 — A1 direction 2: source row whose `concept_slugs` array is empty. — commit: pending
+- **T4** — S3 (A3), S1 — A3 fake source: a `wiki.pages.source_identity` with no matching row in `wiki.source_documents`. — commit: pending
+- **T5** — S3 (A2), S5 — A2 freshness: reuse the existing content-hash staleness detection unchanged; add population and named items to the report. — commit: pending
+- **T6** — S3 (A4), S5 — A4 broken wikilink: reuse the existing check; name the unresolved target verbatim; add population. — commit: pending
+- **T7** — S9 — A5: read the export document and report declared-versus-referenced IRI disagreement. Touches no exporter. — commit: pending
+- **T8** — S13 — Primary-source-only coverage sub-dimension, carrying its own `no-verificado`. — commit: pending
+- **T9** — S7 — Report-only pin, sequenced immediately after T1 and extended as each axis lands: run every axis over a fixture and assert the stored rows and the on-disk pages are byte-identical, and assert a `queries` page produces no finding and no count in any axis. Built on the `test/ask-no-mutation.test.ts` precedent, so that a future `--fix` smuggled in must fail it. — commit: 0b95315f
+- **T10** — S6, S14 — Documentation and the `lint_wiki` tool description updated to the new report shape; `lintByTier`'s unsurfaced state recorded as a standing defect. — commit: pending
+
+## Log
+
+**L1 — human, verbatim:**
+"ya hagamos ese linter que quedamos, recuerda no contar queries, solo concepts, solo debe reportar entonces no corregir"
+
+**L2 — Phase 1 evidence map (read-only, audited twice, pinned to `d6d68c82`).**
+- Registry: `packages/wiki/src/linter/index.ts:79` `RULES_WITHOUT_SCHEMA` (13 rows), `:102` `RULES_WITH_SCHEMA` (1), `:107` `RULES_WITH_FRESHNESS` (1) = **15 rules**; `declaredRuleTiers()` at `:276`.
+- Tiers: `packages/wiki/src/linter/tiers.ts:40` `LintTierV1 = "deterministic" | "provider-judgement" | "derived-view"`.
+- Finding: `packages/wiki/src/linter/types.ts:7-20` `LintResult { rule; severity: "error"|"warning"|"info"; file; message; line?; entityType? }`. Result: `types.ts:22-27` `LintSummary { errors; warnings; info; results }`. Tiered: `tiers.ts:33-38` `TieredLintReportV1 { deterministic; providerJudgement; derivedView; deterministicErrors }`.
+- Entry points: facade `packages/wiki/src/sdk/core.ts:205,207`; MCP tool `lint_wiki` `packages/wiki/src/mcp/wiki-read-tools.ts:370`, handler `:386-388`, sole parameter `stackId`; **no HTTP route** (`packages/api/src` has zero lint routes; siblings `api.ts:865` `/api/ingest`, `:870` `/api/compile`, MCP mount `/mcp`).
+- Nothing fails on a finding: the only CI lint gate is the ESLint house-rule ratchet (`.github/workflows/ci.yml:114` → `scripts/lint-ratchet.ts`). No script or workflow consumes wiki lint.
+- No denominator exists anywhere: `LintRuleAggregate` (`packages/wiki/src/linter/cache.ts:34-48`) carries numerators only.
+- Sources: `wiki.source_documents` (`schema.sql:270`) with `source_identity` `:275`, `content` `:286`, `content_hash` `:290`; `wiki.source_compile_state.concept_slugs text[]` (`:332`) and `compiled_hash`; `wiki.pages.source_identity text null` (`:87`, NULL is deliberate and documented) and `wiki.pages.attribution_gaps jsonb` (`:104`). No page-to-source join table exists.
+- A2 already exists and compares content hashes, not timestamps: `packages/wiki/src/freshness/index.ts:55` `if (live.some((o) => o.currentHash !== o.recordedHash)) return "stale";`.
+- A4 already exists whole: `checkBrokenWikilinks` `packages/wiki/src/linter/rules.ts:89`, tier `deterministic`, severity `"error"`.
+- A1, A3 and A5 have no rule today: `grep` for `source_identity`, `concept_slugs`, `attribution_gaps` and `wiki.source_documents` inside `packages/wiki/src/linter/` returns 0 hits for each.
+- `checkOrphanedPages` (`rules.ts:128`) reads only a frontmatter flag `meta.orphaned === true` and emits `rule: "orphaned-page"`, `severity: "warning"`. It counts no links and no categories, so S4 is not violated by the existing surface.
+- Page IRIs are minted entirely inside `packages/wiki` (`export/link-targets.ts:55`, `export/json-ld.ts:21,32`); `packages/llmwiki-kg` contains no IRI code (`\biri\b`, `\bIRI\b`, `@id` all return 0), so an A5 check crosses no forbidden boundary.
+- No test pins "lint writes nothing": no lint test mentions `git status`, `porcelain` or storage immutability. Only a comment at `linter/index.ts:244-245` asserts lint is read-only, and a precedent for such a pin exists at `test/ask-no-mutation.test.ts`.
+
+**L3 — Manager rulings, Phase 2 (verbatim on the decisive lines).**
+- A5: "A5 is IN, narrow, read-only" — "Include it as a reporter that reads the export document and compares declared against referenced IRIs." "Touch no exporter." Reason it must be a check and not only a test: "export/qualified-link-targets.test.ts:116-123 passes because its **fixture** is clean, not because a real Stack is." "A test that fails at CI is not a check a user can run against their own data — and the user's requirement is a report they can read."
+- Query pages: "Do not touch the 15 existing rules." "New axes are concept-only and silent on `queries`." Condition: "the response must state its scope in words." "A route that legitimately excludes a dimension must SAY so" — "silence is what made the human believe a running dimension did not exist." Recorded: "`feat/wiki-concepts-only` is deleting the `queries` category outright, so once it lands there are no query pages for either path to report."
+- Gate: "no gate: accepted, and say it in the document" — "This linter reports and provably cannot fail a build." "`deterministicErrors` is computed at `tiers.ts:77` and consumed by nobody. Either surface it in the report you are building, or delete it. Do not leave a computed verdict that nothing reads — that is the same defect class as the linter that guarantees nothing."
+- A1: "A1 must not be a false-positive machine." "If the distinction is not measurable, the axis reports `no-verificado`, not a count of NULLs."
+- Coverage: "Coverage is primary-source-only, and the report says so" — "primary-source coverage measured; additional attribution unverified."
+- Substrate: "T1 is load-bearing and I want it first and alone." "A count without a population is a metric that lies by omission, and a file-backed Stack must produce `no-verificado` rather than a zero."
+- Pin: "The report-only pin is the deliverable's spine." "A future `--fix` smuggled in must fail that test."
+- Out of scope: "`lintByTier` is computed and surfaced by no MCP tool. Do not build its surfacing in this unit. Name it in the document as the standing defect it is: a tiered report nothing can read." "Do not add an HTTP route. `lint_wiki` is the one transport; new axes ride inside it."
+- Slicing: "Slices of ~400 authored lines; if T1 plus an axis cannot fit one, they are two commits."
+
+**L4 — Spanish-string re-verification.**
+All three strings MATCH the expected values character for character, checked before any edit.
+
+**L5 — T9 pinned; and a population now says what it counted.**
+- T9 (S7/S2) landed as commit `0b95315f`: `test/fixtures/report-only.ts` and `test/lint-report-only.test.ts`, 356 authored test lines, no source line. T9's task line above carries that SHA.
+- S5 amended in the substrate, at the Manager's instruction: `HealthAxisReportV1` gained `populationLabel`, REQUIRED when `state` is `measured` and absent on a `no-verificado` axis, and `buildHealthReportV1` refuses a measurement whose population nobody labelled with its own reason — the same runtime guard that already refuses "0 of 0", "9 of 2" and "3 findings, none named". Rationale: a count with no population lies by omission, and a population with no label lies the same way in the other direction — "0 of 300" over concept pages and "0 of 300" over concept pages AND query pages are the same digits over different facts.
+- `test/parity/__golden__/sdk.lint.json` is UNCHANGED by that amendment, and the reason is the point: no axis is measured yet, a `no-verificado` axis carries no label, so no new key exists to serialize. Regenerated with `UPDATE_GOLDEN=1` and the file stayed byte-identical to HEAD.
+- This commit is the one that carries this entry; the document cannot name its own SHA.
+
+**L6 — T2 blocked on a schema premise, awaiting the Manager's ruling. T2 stays `pending`.**
+The instruction for A1 direction 1 assumes `wiki.pages.compiled_hash`. That column does not exist on that table. Evidence, from `packages/wiki/src/dimensions/wiki/schema.sql`:
+- `create table if not exists wiki.pages (` — `:71`
+- its columns: `stack_id` `:72`, `page_directory` `:73`, `slug` `:74`, `title` `:75`, `source_identity text null` `:87`, `summary` `:88`, `tags` `:89`, `links` `:90`, `body` `:91`, `orphaned` `:92`, `archived` `:93`, `created_at` `:94`, `updated_at` `:95`, `aliases` `:101`, `attribution_gaps` `:104`, `primary key (stack_id, page_directory, slug)` `:106`. No `compiled_hash`, and no other compilation marker.
+- `compiled_hash` exists once in the whole file, on a DIFFERENT table: `wiki.source_compile_state.compiled_hash text not null` — `:328`. It is per SOURCE DOCUMENT, not per page.
+- The page path column is `page_directory` (`:73`, closed set `('concepts', 'queries')`) plus `slug` (`:74`); there is no path column, so "path under the concepts directory" is `page_directory = 'concepts'`.
+- `grep -n "compiled_hash" packages/wiki/src/dimensions/wiki/schema.sql` → exactly one hit, `328:    compiled_hash text not null,`.
+So the population "concept pages that claim a compilation (`compiled_hash IS NOT NULL`)" has no column to read, and the deliberate-NULL exclusion it depends on cannot be applied as written. No code was written for T2; the axis still reports `no-verificado` and no label.

@@ -9,6 +9,12 @@
  * cannot tell them apart. Every axis therefore reports `count` beside
  * `population`, and names the items it found rather than only how many.
  *
+ * AND A POPULATION WITH NO LABEL IS THE SAME LIE. "0 of 300" over concept pages is
+ * a different fact from "0 of 300" over concept pages AND query pages: same digits,
+ * different denominator, and a reader cannot tell which one they were handed. So a
+ * measurement also carries `populationLabel`, one sentence naming exactly what was
+ * counted, and the substrate refuses a population nobody described.
+ *
  * WHY `no-verificado` EXISTS. A Stack with no recorded sources has UNKNOWN
  * coverage, not perfect coverage. The failure mode this repository keeps finding
  * is a green that proves nothing, so an axis that could not be measured reports
@@ -24,10 +30,11 @@
  * because `lint()` happens to pass no measurements today is a convention, not a
  * guarantee: the first axis to ride on this file could hand it "0 of 0" and get
  * `measured` back. So {@link buildHealthReportV1} refuses any measurement that
- * cannot support its own count and reports the axis `no-verificado` with the exact
- * invariant that failed — never clamped to a number, never thrown. The count and
- * population are dropped with it, because a demoted axis that still displays a
- * figure is the same lie in a smaller font.
+ * cannot support its own count — or whose population nobody labelled — and reports
+ * the axis `no-verificado` with the exact invariant that failed: never clamped to a
+ * number, never thrown. The count, population and label are dropped with it,
+ * because a demoted axis that still displays a figure is the same lie in a smaller
+ * font.
  *
  * REPORT ONLY. Nothing in this module reads a page to correct it; the report is
  * a view over rows and files that are never written (S2).
@@ -83,6 +90,14 @@ export interface HealthAxisReportV1 {
   readonly count: number;
   /** How much the axis was measured against; `0` when `state` is `no-verificado`. */
   readonly population: number;
+  /**
+   * REQUIRED when `state` is `measured`: what `population` counted, in words.
+   *
+   * Absent on a `no-verificado` axis, because there is no population for it to
+   * describe — and keeping the sentence beside a demoted count would be the same
+   * lie in a smaller font.
+   */
+  readonly populationLabel?: string;
   /**
    * REQUIRED when `state` is `no-verificado`: why nothing was measured, or which
    * invariant a supplied measurement failed.
@@ -192,7 +207,17 @@ const UNMEASURED_AXIS_REASONS: Readonly<Record<HealthAxisIdV1, string>> = {
 export type HealthAxisMeasurementV1 = Pick<
   HealthAxisReportV1,
   "count" | "population" | "items"
->;
+> & {
+  /**
+   * REQUIRED: one sentence naming exactly what `population` counted.
+   *
+   * Required on the MEASUREMENT rather than on the report, because the check is the
+   * only thing that knows what it read: a shared default here would let every axis
+   * inherit whichever sentence was written first, and a wrong label is worse than a
+   * missing one — it is a denominator stated confidently and untruthfully.
+   */
+  readonly populationLabel: string;
+};
 
 /** What one run knows when it builds its health block. */
 export interface HealthRunV1 {
@@ -225,10 +250,16 @@ function unmeasured(axis: HealthAxisIdV1, reason: string): HealthAxisReportV1 {
  * when it can.
  *
  * A measurement is only a measurement when `population > 0 && count <= population
- * && (count === 0 || items.length > 0)`. Each failed invariant gets its OWN
- * sentence, because "0 of 0", "9 of 2" and "3 findings, none named" are three
- * different defects and a shared "invalid measurement" reason would leave a reader
- * unable to tell which one the check made.
+ * && (count === 0 || items.length > 0) && populationLabel.trim() !== ""`. Each failed
+ * invariant gets its OWN sentence, because "0 of 0", "9 of 2", "3 findings, none
+ * named" and "a population nobody described" are four different defects and a shared
+ * "invalid measurement" reason would leave a reader unable to tell which one the check
+ * made.
+ *
+ * The invariants live in one function each, listed in {@link REFUSAL_CHECKS}, rather
+ * than as one long chain of `if`s: the list IS the order they are checked in, and a
+ * fifth invariant is a fifth entry instead of a fifth branch inside a function nobody
+ * wants to re-read.
  *
  * @param axis - The axis whose check produced the measurement, named in the reason.
  * @param measurement - What the check claims it found, and over how much.
@@ -239,18 +270,96 @@ function refusalReason(
   axis: HealthAxisIdV1,
   measurement: HealthAxisMeasurementV1,
 ): string | undefined {
-  const { count, population, items } = measurement;
-  if (!Number.isInteger(population) || population <= 0) {
-    return `${axis} was not measured: its population is ${population}, and a count over nothing proves nothing.`;
-  }
-  if (!Number.isInteger(count) || count < 0 || count > population) {
-    return `${axis} was not measured: its count (${count}) exceeds the population it was measured against (${population}).`;
-  }
-  if (count > 0 && items.length === 0) {
-    return `${axis} was not measured: it claims ${count} finding(s) but named none of them.`;
+  for (const refusal of REFUSAL_CHECKS) {
+    const reason = refusal(axis, measurement);
+    if (reason !== undefined) return reason;
   }
   return undefined;
 }
+
+/** One invariant a measurement must satisfy, stated as why it failed when it did not. */
+type RefusalCheck = (
+  axis: HealthAxisIdV1,
+  measurement: HealthAxisMeasurementV1,
+) => string | undefined;
+
+/**
+ * Why "0 of 0" cannot be reported: a count over nothing proves nothing.
+ *
+ * @param axis - The axis being checked.
+ * @param measurement - The supplied measurement.
+ * @returns The reason, or `undefined` when the population stands.
+ */
+function emptyPopulationReason(
+  axis: HealthAxisIdV1,
+  { population }: HealthAxisMeasurementV1,
+): string | undefined {
+  if (Number.isInteger(population) && population > 0) return undefined;
+  return `${axis} was not measured: its population is ${population}, and a count over nothing proves nothing.`;
+}
+
+/**
+ * Why a count larger than its own population cannot be reported.
+ *
+ * @param axis - The axis being checked.
+ * @param measurement - The supplied measurement.
+ * @returns The reason, or `undefined` when the count fits its population.
+ */
+function overCountReason(
+  axis: HealthAxisIdV1,
+  { count, population }: HealthAxisMeasurementV1,
+): string | undefined {
+  if (Number.isInteger(count) && count >= 0 && count <= population) return undefined;
+  return `${axis} was not measured: its count (${count}) exceeds the population it was measured against (${population}).`;
+}
+
+/**
+ * Why a positive count that names none of its findings cannot be reported: "3 stale
+ * pages" with no page named is a number a reader cannot act on.
+ *
+ * @param axis - The axis being checked.
+ * @param measurement - The supplied measurement.
+ * @returns The reason, or `undefined` when every finding is named.
+ */
+function unnamedFindingsReason(
+  axis: HealthAxisIdV1,
+  { count, items }: HealthAxisMeasurementV1,
+): string | undefined {
+  if (count === 0 || items.length > 0) return undefined;
+  return `${axis} was not measured: it claims ${count} finding(s) but named none of them.`;
+}
+
+/**
+ * Why a population nobody described cannot be reported.
+ *
+ * Checked at runtime, not only in the type: a JavaScript caller, a JSON payload or an
+ * `as` cast reaches this function with the label missing entirely.
+ *
+ * @param axis - The axis being checked.
+ * @param measurement - The supplied measurement.
+ * @returns The reason, or `undefined` when the population is labelled.
+ */
+function unlabelledPopulationReason(
+  axis: HealthAxisIdV1,
+  { population, populationLabel }: HealthAxisMeasurementV1,
+): string | undefined {
+  if (typeof populationLabel === "string" && populationLabel.trim() !== "") return undefined;
+  return `${axis} was not measured: it reports a population of ${population} without saying what it counted, and an unlabelled population is a number a reader cannot interpret.`;
+}
+
+/**
+ * Every invariant a reported measurement must satisfy, in the order they are checked.
+ *
+ * Even an unlabelled population is checked LAST, so a measurement that is both empty
+ * and unlabelled is reported as the empty one: that is the grosser defect, and naming
+ * it first is what keeps the reasons actionable.
+ */
+const REFUSAL_CHECKS: readonly RefusalCheck[] = [
+  emptyPopulationReason,
+  overCountReason,
+  unnamedFindingsReason,
+  unlabelledPopulationReason,
+];
 
 /** One axis: a measurement when there is one, an honest unknown when there is not. */
 function axisReport(axis: HealthAxisIdV1, run: HealthRunV1): HealthAxisReportV1 {
@@ -266,6 +375,8 @@ function axisReport(axis: HealthAxisIdV1, run: HealthRunV1): HealthAxisReportV1 
     state: "measured",
     count: measurement.count,
     population: measurement.population,
+    // Verbatim: the check counted it, so the check describes it.
+    populationLabel: measurement.populationLabel,
     items: measurement.items,
   };
 }
