@@ -160,7 +160,7 @@ interface StackSelection {
  * and that either/or is gone — `domain` alone is refused, exactly like no
  * argument at all, and when both are supplied `domain` is forwarded only as an
  * additional narrowing filter. Returns `undefined` when `stackId` is absent,
- * which the handler must answer with {@link MISSING_STACK_ERROR}.
+ * which {@link checkedStackArgs} answers with {@link MISSING_STACK_ERROR}.
  */
 function stackSelection(
   args: Record<string, unknown>,
@@ -173,6 +173,49 @@ function stackSelection(
     domain: args["domain"],
     hasDomain: "domain" in args,
   };
+}
+
+/**
+ * What {@link checkedStackArgs} answers: the Stack the call validated, or the refusal
+ * to return instead of building a request.
+ */
+type CheckedStackArgs =
+  | { readonly stack: StackSelection; readonly refusal?: undefined }
+  | { readonly stack?: undefined; readonly refusal: CallToolResult };
+
+/**
+ * The argument checks every graph tool runs before it builds a request, in the one order
+ * they must run, and the Stack they accept.
+ *
+ * Three checks, one order: an absent `stackId` is refused before the id's shape is judged
+ * (there is no id to judge), and both are refused before `accepted_only`'s type is, so a
+ * call that gets two arguments wrong learns about the Stack first. The order and the
+ * wording are the contract — a client cannot see which branch the server took, only the
+ * text that came back and whether `isError` was set — so both are stated here once rather
+ * than copied into each handler, where one copy could drift from the others without any
+ * tool being obviously wrong.
+ *
+ * The refusals are built from the shared wording: {@link MISSING_STACK_ERROR},
+ * {@link malformedStackIdRefusal} and {@link acceptedOnlyRefusal} are each the only place
+ * their sentence is written, and this adds no fourth phrasing.
+ *
+ * @param args - The tool arguments.
+ * @returns The validated Stack, or the refusal result to answer with.
+ */
+function checkedStackArgs(args: Record<string, unknown>): CheckedStackArgs {
+  const stack = stackSelection(args);
+  if (stack === undefined) {
+    return { refusal: errorResult(MISSING_STACK_ERROR) };
+  }
+  const malformed = malformedStackIdRefusal(stack.stackId);
+  if (malformed !== undefined) {
+    return { refusal: errorResult(malformed) };
+  }
+  const acceptedOnly = acceptedOnlyRefusal(args);
+  if (acceptedOnly !== undefined) {
+    return { refusal: errorResult(acceptedOnly) };
+  }
+  return { stack };
 }
 
 /**
@@ -390,18 +433,11 @@ export async function queryStack(
     max_entities: argOr(args, "max_entities", 8),
   };
 
-  const stack = stackSelection(args);
-  if (stack === undefined) {
-    return errorResult(MISSING_STACK_ERROR);
+  const checked = checkedStackArgs(args);
+  if (checked.refusal !== undefined) {
+    return checked.refusal;
   }
-  const malformed = malformedStackIdRefusal(stack.stackId);
-  if (malformed !== undefined) {
-    return errorResult(malformed);
-  }
-  const acceptedOnly = acceptedOnlyRefusal(args);
-  if (acceptedOnly !== undefined) {
-    return errorResult(acceptedOnly);
-  }
+  const stack = checked.stack;
   payload[HTTP_STACK_FIELD] = stack.stackId;
   if (stack.hasDomain) {
     payload["domain"] = stack.domain;
@@ -461,18 +497,11 @@ export async function traverseStack(
   // `start` is read before the Stack is: that is the order the Python's
   // `args["start"]` ran in, and a client error there must still be a KeyError.
   const start = rawParam(asText(requiredArg(args, "start")));
-  const stack = stackSelection(args);
-  if (stack === undefined) {
-    return errorResult(MISSING_STACK_ERROR);
+  const checked = checkedStackArgs(args);
+  if (checked.refusal !== undefined) {
+    return checked.refusal;
   }
-  const malformed = malformedStackIdRefusal(stack.stackId);
-  if (malformed !== undefined) {
-    return errorResult(malformed);
-  }
-  const acceptedOnly = acceptedOnlyRefusal(args);
-  if (acceptedOnly !== undefined) {
-    return errorResult(acceptedOnly);
-  }
+  const stack = checked.stack;
 
   const params: Record<string, QueryValue> = {
     start,
@@ -500,18 +529,11 @@ export async function getEntities(
   // `str(0.0)` is "0.0"); `limit` is declared `"type": "integer"`.
   const minConfidence = argOr(args, "min_confidence", 0.0);
   const limit = argOr(args, "limit", 100);
-  const stack = stackSelection(args);
-  if (stack === undefined) {
-    return errorResult(MISSING_STACK_ERROR);
+  const checked = checkedStackArgs(args);
+  if (checked.refusal !== undefined) {
+    return checked.refusal;
   }
-  const malformed = malformedStackIdRefusal(stack.stackId);
-  if (malformed !== undefined) {
-    return errorResult(malformed);
-  }
-  const acceptedOnly = acceptedOnlyRefusal(args);
-  if (acceptedOnly !== undefined) {
-    return errorResult(acceptedOnly);
-  }
+  const stack = checked.stack;
 
   const params: Record<string, QueryValue> = {
     min_confidence: typeof minConfidence === "number" ? floatParam(minConfidence) : undefined,
