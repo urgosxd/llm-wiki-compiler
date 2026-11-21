@@ -34,7 +34,6 @@ const env = useLintTempRoot("duplicate-title-");
 
 /** One page a case writes. `title` is written verbatim, quoted, so surrounding space survives. */
 interface PageSeed {
-  readonly directory: "concepts" | "queries";
   readonly slug: string;
   readonly title: string;
 }
@@ -58,9 +57,11 @@ function pageMarkdown(seed: PageSeed): string {
  * @returns The summary `lint` produced over them.
  */
 async function lintWiki(seeds: readonly PageSeed[]): Promise<LintSummary> {
+  // EVERY page of this wiki is a concept page: `concepts` is its only page category
+  // (`odd/tasks/wiki-concepts-only.md`, S2), so a seed has one directory to be written in and
+  // the sanctioned fixture is the one thing that writes it.
   for (const seed of seeds) {
-    const write = seed.directory === "concepts" ? env.writeConcept : env.writeQuery;
-    await write(seed.slug, pageMarkdown(seed));
+    await env.writeConcept(seed.slug, pageMarkdown(seed));
   }
   return await lint(env.dir);
 }
@@ -123,9 +124,9 @@ function expectMeasuredOverCorpus(
 describe("A8 measures the duplicate-concept findings", () => {
   it("reports the pages the shipped rule collided, over a non-empty population", async () => {
     const summary = await lintWiki([
-      { directory: "concepts", slug: "transformer", title: "Transformer" },
-      { directory: "queries", slug: "transformer-notes", title: "transformer" },
-      { directory: "concepts", slug: "graph", title: "Graph" },
+      { slug: "transformer", title: "Transformer" },
+      { slug: "transformer-notes", title: "transformer" },
+      { slug: "graph", title: "Graph" },
     ]);
 
     const entry = expectMeasuredOverCorpus(summary, { count: 2, population: 3 });
@@ -133,14 +134,14 @@ describe("A8 measures the duplicate-concept findings", () => {
     // The items name the two pages the rule collided and NOT the third page, which only shares
     // the corpus: a page invented from a comparison of the axis's own would appear here.
     expect(entry.items.map((item) => item.id).sort())
-      .toEqual(["concepts/transformer", "queries/transformer-notes"]);
+      .toEqual(["concepts/transformer", "concepts/transformer-notes"]);
   });
 
   it("reports nothing, over the same non-empty population, when every title is distinct", async () => {
     const summary = await lintWiki([
-      { directory: "concepts", slug: "alpha", title: "Alpha" },
-      { directory: "queries", slug: "beta-notes", title: "Beta" },
-      { directory: "concepts", slug: "graph", title: "Graph" },
+      { slug: "alpha", title: "Alpha" },
+      { slug: "beta-notes", title: "Beta" },
+      { slug: "graph", title: "Graph" },
     ]);
 
     // Not "0 of 0": three pages were examined and no two titles agree.
@@ -161,12 +162,12 @@ describe("A8 measures the duplicate-concept findings", () => {
 describe("A8 over pages whose title normalizes to nothing", () => {
   it("counts them, because the shipped rule reported them", async () => {
     const summary = await lintWiki([
-      { directory: "concepts", slug: "blank-a", title: "   " },
-      { directory: "queries", slug: "blank-b", title: "    " },
+      { slug: "blank-a", title: "   " },
+      { slug: "blank-b", title: "    " },
     ]);
 
     // The shipped rule reports them, and it is the only detector in the report.
-    expect(reportedByTheRule(summary)).toEqual(["concepts/blank-a", "queries/blank-b"]);
+    expect(reportedByTheRule(summary)).toEqual(["concepts/blank-a", "concepts/blank-b"]);
     expect(summary.errors).toBe(2);
 
     // The axis MEASURES what is there instead of re-deciding what deserves measuring: both pages

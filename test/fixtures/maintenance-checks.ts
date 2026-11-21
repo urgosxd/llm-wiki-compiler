@@ -2,8 +2,15 @@
  * @file test/fixtures/maintenance-checks.ts
  * @description The ONE wiki that carries all three maintenance conditions at once
  * (`odd/tasks/wiki-maintenance-checks.md` S2, S3, S4, S8; task T5b): an unconnected concept
- * page (C1), an unlinked mention of an existing concept (C2), and a title collision that
- * crosses the `concepts`/`queries` boundary (C3).
+ * page (C1), an unlinked mention of an existing concept (C2), and a title collision between
+ * two concept pages (C3).
+ *
+ * ## Why the collision lives in the one page category
+ *
+ * `concepts` is this wiki's only page category (`odd/tasks/wiki-concepts-only.md`, S2), so the
+ * collision `gamma` and `delta` carry is a collision INSIDE it. The two pages are the same
+ * shape it had when it crossed the retired `concepts`/`queries` boundary: two titles that differ
+ * only by an internal space, which the shipped `duplicate-concept` rule reads as one title.
  *
  * ## Why one fixture and not three
  *
@@ -49,8 +56,8 @@ import { createPageWriteSink } from "../../packages/wiki/src/dimensions/wiki/pag
 
 /** One page of the fixture: where it lives, and the markdown it is stored as. */
 export interface MaintenancePage {
-  /** Which wiki directory the page lives in. */
-  readonly directory: "concepts" | "queries";
+  /** Which wiki directory the page lives in — `concepts` is the only page category. */
+  readonly directory: "concepts";
   /** Bare slug stem, no directory and no extension. */
   readonly slug: string;
   /** Full markdown, frontmatter included — the bytes a file holds and a row is built from. */
@@ -62,8 +69,8 @@ export interface MaintenancePage {
  *
  * `alpha` is the orphan AND carries the unlinked mention: it names `Beta` in prose and
  * neither links out nor receives a link. `beta` is the concept that mention names, and is an
- * orphan too. `gamma` (a concept page) and `delta` (a query page) carry the same title after
- * normalization, which is the collision C3 reports across the two directories.
+ * orphan too. `gamma` and `delta` are two concept pages carrying the same title after
+ * normalization, which is the collision C3 reports.
  */
 export const MAINTENANCE_PAGES: readonly MaintenancePage[] = [
   {
@@ -92,11 +99,11 @@ export const MAINTENANCE_PAGES: readonly MaintenancePage[] = [
       "empty-page rule stays quiet.\n",
   },
   {
-    directory: "queries",
+    directory: "concepts",
     slug: "delta",
     content:
-      "---\ntitle: Shared  Title\nsummary: The query half of the title collision.\n---\n\n" +
-      "The query half of the same title, written with a doubled space inside it, and long " +
+      "---\ntitle: Shared  Title\nsummary: The second half of the title collision.\n---\n\n" +
+      "The second half of the same title, written with a doubled space inside it, and long " +
       "enough to stay quiet.\n",
   },
 ];
@@ -110,27 +117,28 @@ export const MAINTENANCE_PAGES: readonly MaintenancePage[] = [
  * here rather than passing two suites vacuously.
  *
  * The populations are the denominators the three axes declare, derived by hand from the
- * fixture: three concept pages (`alpha`, `beta`, `gamma`) and one query page (`delta`).
- * - A6 counts concept pages examined: 3. All three are unconnected, so its count is 3.
- * - A7 counts (page, concept) candidate pairs: each of the 3 concept pages paired with each of
- *   the other 2, every one of them carrying a name of at least the declared minimum length. 6.
+ * fixture: four concept pages (`alpha`, `beta`, `gamma`, `delta`), which is every page of this
+ * wiki.
+ * - A6 counts concept pages examined: 4. All four are unconnected, so its count is 4.
+ * - A7 counts (page, concept) candidate pairs: each of the 4 concept pages paired with each of
+ *   the other 3, every one of them carrying a name of at least the declared minimum length. 12.
  *   Exactly one pair is unlinked — `alpha` names `beta` — so its count is 1.
- * - A8 counts every page the run read, concepts and queries together, with no title filter: 4.
- *   measures the `duplicate-concept` findings of the run, and the shipped rule reports both
- *   halves of the `Shared Title` / `Shared  Title` collision as errors, so its count is 2 —
- *   the measurements are the rule's findings, never a comparison of the axis's own.
+ * - A8 counts every page the run read, with no title filter: 4. It measures the
+ *   `duplicate-concept` findings of the run, and the shipped rule reports both halves of the
+ *   `Shared Title` / `Shared  Title` collision as errors, so its count is 2 — the measurements
+ *   are the rule's findings, never a comparison of the axis's own.
  */
 export const CONDITION_COUNTS = {
-  /** A6 orphan concept: 3 orphans over the 3 concept pages examined. */
-  orphans: { count: 3, population: 3 },
-  /** A7 missing link: 1 unlinked pair over the 6 candidate pairs examined. */
-  missingLinks: { count: 1, population: 6 },
+  /** A6 orphan concept: 4 orphans over the 4 concept pages examined. */
+  orphans: { count: 4, population: 4 },
+  /** A7 missing link: 1 unlinked pair over the 12 candidate pairs examined. */
+  missingLinks: { count: 1, population: 12 },
   /** A8 duplicate title: the shipped rule's 2 findings, over the 4 pages examined. */
   duplicateTitles: { count: 2, population: 4 },
   /** The whole run's error count: the shipped `duplicate-concept` rule's two findings. */
   errors: 2,
-  /** Severity totals the fixture produces: four `info` findings and no warning at all. */
-  info: 4,
+  /** Severity totals the fixture produces: five `info` findings and no warning at all. */
+  info: 5,
   warnings: 0,
 } as const;
 

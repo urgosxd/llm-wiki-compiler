@@ -185,7 +185,7 @@ describe("the maintenance findings cannot fail anything", () => {
       .map((finding) => `${path.basename(path.dirname(finding.file))}/${path.basename(finding.file, ".md")}`)
       .sort();
     expect(a8?.items.map((item) => item.id).sort()).toEqual(reported);
-    expect(reported).toEqual(["concepts/gamma", "queries/delta"]);
+    expect(reported).toEqual(["concepts/delta", "concepts/gamma"]);
   });
 });
 
@@ -200,7 +200,7 @@ describe("the report states each condition over its own population", () => {
 
 describe("duplication reaches the aggregation through the EXISTING error rule", () => {
   /**
-   * The same collision spelled identically in both directories. `duplicate-concept`
+   * The same collision spelled identically by both pages. `duplicate-concept`
    * (`rules.ts:193-240`, severity `error`) reports it, and it reported this shape long before the
    * normalizer widened. The gate this suite pins is not "duplication never aggregates" — it
    * aggregated before this feature existed — it is "duplication aggregates because that rule
@@ -211,13 +211,13 @@ describe("duplication reaches the aggregation through the EXISTING error rule", 
   async function verbatimCollision(): Promise<string> {
     const root = await tracker.create("lint-gate-verbatim-");
     await writeMaintenanceWiki(root);
-    const query = MAINTENANCE_PAGES.find((page) => page.slug === "delta");
-    if (query === undefined) throw new Error("the condition fixture no longer carries a `delta` page");
+    const concept = MAINTENANCE_PAGES.find((page) => page.slug === "delta");
+    if (concept === undefined) throw new Error("the condition fixture no longer carries a `delta` page");
     // Written over the doubled space, so the two titles are byte-identical after the
     // pre-existing rule's `toLowerCase().trim()`.
     await writeFile(
-      path.join(root, "wiki", "queries", "delta.md"),
-      query.content.replace("title: Shared  Title", "title: Shared Title"),
+      path.join(root, "wiki", "concepts", "delta.md"),
+      concept.content.replace("title: Shared  Title", "title: Shared Title"),
       "utf8",
     );
     return root;
@@ -234,7 +234,7 @@ describe("duplication reaches the aggregation through the EXISTING error rule", 
     expect(errors).toHaveLength(2);
     for (const error of errors) expect(error.rule).toBe("duplicate-concept");
     expect(summary.errors).toBe(errors.length);
-    // And the maintenance findings stayed where they were: two orphans and one unlinked
+    // And the maintenance findings stayed where they were: four orphans and one unlinked
     // mention, all `info`, plus the collision's own error.
     expect(maintenanceFindings(summary).every((finding) => finding.severity === "info")).toBe(true);
 
@@ -255,6 +255,6 @@ describe("duplication reaches the aggregation through the EXISTING error rule", 
     expect({ state: a8?.state, count: a8?.count, population: a8?.population })
       .toEqual({ state: "measured", count: 2, population: CONDITION_COUNTS.duplicateTitles.population });
     expect(a8?.items.map((item) => item.id).sort())
-      .toEqual(["concepts/gamma", "queries/delta"]);
+      .toEqual(["concepts/delta", "concepts/gamma"]);
   });
 });

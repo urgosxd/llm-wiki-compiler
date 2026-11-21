@@ -36,6 +36,7 @@
  * observe the refusal itself; the invariant it fails is the same one, named by the report.
  */
 import "../fixtures/file-mode.js";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -59,6 +60,10 @@ const env = useLintTempRoot("orphan-concept-");
 
 /** One page a case writes, with the wikilink targets its body carries. */
 interface PageSeed {
+  /**
+   * `concepts` is a page of this wiki; `queries` is a LEFTOVER FILE in the retired directory,
+   * which the fixture must write straight to disk because the write sink refuses the category.
+   */
   readonly directory: "concepts" | "queries";
   readonly slug: string;
   readonly links?: readonly string[];
@@ -83,8 +88,17 @@ interface Examined {
  */
 async function wiki(pages: readonly PageSeed[]): Promise<string> {
   for (const page of pages) {
-    const write = page.directory === "concepts" ? env.writeConcept : env.writeQuery;
-    await write(page.slug, pageMarkdown(page));
+    // A `queries` SEED IS A LEFTOVER FILE, NOT A PAGE. `concepts` is this wiki's only page
+    // category (`odd/tasks/wiki-concepts-only.md`, S2), so the sanctioned fixture refuses to
+    // write one. This is what a project compiled BEFORE the removal holds: the bytes are on
+    // disk under `wiki/queries/`, and no axis reads them.
+    if (page.directory === "queries") {
+      const leftover = path.join(env.dir, "wiki", "queries");
+      await mkdir(leftover, { recursive: true });
+      await writeFile(path.join(leftover, `${page.slug}.md`), pageMarkdown(page), "utf8");
+      continue;
+    }
+    await env.writeConcept(page.slug, pageMarkdown(page));
   }
   return env.dir;
 }
@@ -249,7 +263,8 @@ describe("C1 orphan concept: what it refuses to call a connection", () => {
 
     const { measurement } = await examine(root);
 
-    // Query pages are outside every axis, so this run examined nothing.
+    // A leftover file in the retired wiki/queries directory is not a page of this wiki
+    // (`concepts` is its only page category), so this run examined nothing.
     expectOrphans(measurement, { population: 0, orphans: [] });
     // The state is the substrate's: it refuses a count over nothing, and says why.
     const entry = substrateEntry(measurement);

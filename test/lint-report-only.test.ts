@@ -271,7 +271,7 @@ function axisOf(summary: LintSummary, axis: HealthAxisIdV1): HealthAxisReportV1 
  * The axes this pin pins, with the counts the fixture is built to produce.
  *
  * One table, used by BOTH cases below, because the file backend and the row backend read
- * the same pages: a file case that measured three orphans and a row case that measured zero
+ * the same pages: a file case that measured four orphans and a row case that measured zero
  * would be two different corpora, and only one of them would be the pin this task asked for.
  */
 const CONDITION_AXES = [
