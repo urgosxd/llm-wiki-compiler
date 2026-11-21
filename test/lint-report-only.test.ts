@@ -22,6 +22,12 @@
  * assertion is not "the axis measured nothing" — that would only hold while no axis
  * is measured — it is "no axis item may name a page under `wiki/queries/`", which
  * must keep holding when the axes start reporting.
+ *
+ * AND IT PINS THE COUNT HALF IN THE SAME PIN. "No finding and no count" has two halves,
+ * and an items-only assertion covers the first: a numerator could count a query page's
+ * contribution while naming no item for it, and every item assertion would still pass.
+ * So the serialised health block is also asserted to carry no `queries/` substring — the
+ * count, the population and the label of every axis are inside that string.
  */
 import { usePerCaseFileMode, withFileMode } from "./fixtures/file-mode.js";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -50,8 +56,8 @@ afterEach(() => tracker.cleanup());
 const CONCEPT_BODY =
   "---\ntitle: Alpha\nsummary: A page.\n---\n\nAlpha explains things well enough to pass the empty-page check.\n";
 
-/** A query page body SHORT enough that the existing rules do see it. */
-const QUERY_BODY = "---\ntitle: Beta\nsummary: q\n---\n\nq\n";
+/** A query page body SHORT enough that the existing rules do see it, with a dangling link. */
+const QUERY_BODY = "---\ntitle: Beta\nsummary: q\n---\n\nq [[Nope]]\n";
 
 /** The source identity the Stack fixture records, in both documents and state. */
 const SOURCE_IDENTITY = "https://example.test/alpha";
@@ -203,6 +209,16 @@ describe("a query page is silent in every axis", () => {
         expect(summary.results.some((result) => result.file.includes("queries/"))).toBe(true);
         // The durable rule, and it has to keep holding once the axes start measuring.
         expect(axisItemsNamingQueries(healthOf(summary))).toEqual([]);
+        // The count half, pinned in this same pin: `count`, `population` and
+        // `populationLabel` all live in the serialised block, so a query page entering
+        // ANY of them shows up here even when no item names it.
+        expect(JSON.stringify(healthOf(summary))).not.toContain("queries/");
+        // And the NUMBER, because that substring cannot catch a leak that adds no name:
+        // the query page's dangling link IS read by the rules, and A4's denominator counts
+        // concept-page links only, so a leak there would move it from 0 to 1.
+        const a4 = healthOf(summary).axes.find((axis) => axis.axis === "A4-broken-wikilink");
+        expect({ state: a4?.state, count: a4?.count, population: a4?.population })
+          .toEqual({ state: "no-verificado", count: 0, population: 0 });
         for (const axis of healthOf(summary).axes) expect(["measured", "no-verificado"]).toContain(axis.state);
       });
     });
