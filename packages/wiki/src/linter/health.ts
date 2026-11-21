@@ -55,6 +55,8 @@
  * what made a reader believe a running dimension did not exist (S10).
  */
 
+import { measureAttribution, type HealthAttributionV1 } from "./attribution-axis.js";
+
 /** The five health axes, in the order the report lists them. */
 export type HealthAxisIdV1 =
   | "A1-coverage" | "A2-freshness" | "A3-fake-source"
@@ -149,17 +151,16 @@ export interface HealthScopeV1 {
 }
 
 /**
- * How much of the primary source a page's compilation is attributable to.
+ * How much of the primary source a page's compilation is attributable to, re-exported from
+ * its own module.
  *
- * S13: only the primary source is relational (`wiki.pages.source_identity`);
- * additional sources live inside `wiki.pages.attribution_gaps` JSON and are
- * relationally invisible. That limit is stated rather than silently assumed, so
- * the sub-dimension carries its own `no-verificado` until T8 measures it.
+ * S13: only the primary source is relational (`wiki.pages.source_identity`); additional
+ * sources live inside `wiki.pages.attribution_gaps` JSON and are relationally invisible. That
+ * limit is stated rather than silently assumed, so the sub-dimension carries its own
+ * `no-verificado` — and why it cannot be measured is recorded, with its evidence, in
+ * `packages/wiki/src/linter/attribution-axis.ts`.
  */
-export interface HealthAttributionV1 {
-  readonly state: HealthMeasurementStateV1;
-  readonly reason: string;
-}
+export type { HealthAttributionV1 } from "./attribution-axis.js";
 
 /** The whole health block a lint report carries. */
 export interface HealthReportV1 {
@@ -192,14 +193,13 @@ export const HEALTH_NO_RECORDED_SOURCES_REASON =
   "an unknown coverage is not a clean one.";
 
 /**
- * Why attribution reports nothing yet.
+ * Why attribution reports an unknown, re-exported so the report's wording has ONE home.
  *
- * The axes measure primary-source coverage; whether a page's other sources are
- * attributed is a separate sub-dimension (S13) that no check measures today.
+ * The sentence lives in `packages/wiki/src/linter/attribution-axis.ts` beside the evidence
+ * that forces it: nothing records that a page's attribution was ever computed, so there is no
+ * honest population to count over.
  */
-export const HEALTH_ATTRIBUTION_REASON =
-  "Primary-source coverage is what the health axes measure; additional " +
-  "attribution is unverified.";
+export { HEALTH_ATTRIBUTION_REASON } from "./attribution-axis.js";
 
 /**
  * Axes whose measurement joins pages against RECORDED SOURCE ROWS.
@@ -545,6 +545,6 @@ export function buildHealthReportV1(run: HealthRunV1): HealthReportV1 {
   return {
     scope: SCOPE,
     axes: HEALTH_AXIS_IDS.flatMap((axis) => axisReports(axis, run)),
-    attribution: { state: "no-verificado", reason: HEALTH_ATTRIBUTION_REASON },
+    attribution: measureAttribution(),
   };
 }

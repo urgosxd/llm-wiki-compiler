@@ -2,7 +2,7 @@
   "errors": 0,
   "health": {
     "attribution": {
-      "reason": "Primary-source coverage is what the health axes measure; additional attribution is unverified.",
+      "reason": "Primary-source coverage was measured; additional attribution was not. A page's primary source is relational (wiki.pages.source_identity), so the axes can speak for it; every further source a page draws on is stored in wiki.pages.attribution_gaps and stays unverified, because nothing records that attribution was ever computed: that column is written only when a compile FOUND an unattributed source, a page that cites all of them is left with no marker at all, and the column defaults to an empty array. An empty array therefore cannot be told apart from a page nobody measured, so there is no honest population to count over.",
       "state": "no-verificado"
     },
     "axes": [
