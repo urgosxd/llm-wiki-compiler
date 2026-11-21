@@ -5,7 +5,7 @@ import { collectExportPages } from "../collect.js";
 import { buildOkfBundle } from "./bundle.js";
 import { EXPORT_DIR } from "../../utils/constants.js";
 import { journalHealthWarning } from "../../trust/journal-health-warning.js";
-import { withRawPageSource } from "../../dimensions/wiki/page-source-seam.js";
+import { withPageContentSeam } from "../../dimensions/wiki/page-content-seam.js";
 
 export interface OkfExportReport { outDir: string; writtenPaths: string[]; warnings: string[]; }
 
@@ -16,7 +16,9 @@ export interface OkfExportOptions { out?: string; env?: NodeJS.ProcessEnv }
 export async function runOkfExport(root: string, opts: OkfExportOptions = {}): Promise<OkfExportReport> {
   const env = opts.env ?? process.env;
   const outDir = opts.out ?? path.join(root, EXPORT_DIR, "okf");
-  const pages = await withRawPageSource(root, env, (s) => collectExportPages(root, s, env));
+  // Entered and read inside the same call: the seam owns its database handle and closes it when
+  // the callback returns, so the pages -- never the seam -- are what leaves this call.
+  const pages = await withPageContentSeam(env, (seam) => collectExportPages(root, seam, env), { root });
   const warnings: string[] = [];
   // Surface a pending/unavailable compile journal so an OKF-bundle consumer never
   // imports partial post-crash or tampered page bodies as a clean export. The

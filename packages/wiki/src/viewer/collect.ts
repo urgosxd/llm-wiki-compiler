@@ -20,7 +20,7 @@
  */
 
 import { collectRawWikiPages, extractWikilinkSlugs, extractWikilinkTargets } from "../wiki/collect.js";
-import type { RawPageSource } from "../dimensions/wiki/page-scan-source.js";
+import type { PageContentSeam } from "../dimensions/wiki/page-content-seam.js";
 import type { RawWikiPage } from "../wiki/collect.js";
 import { extractClaimCitations, slugify } from "../utils/markdown.js";
 import { parseQualifiedPageId } from "../utils/page-id.js";
@@ -48,12 +48,23 @@ type PageIndexEntry = {
  * carries its namespaced id, resolved outgoing links, citations, and any
  * `ViewerWarning` objects derived from the underlying `parseStatus` flags.
  * Returns pages in collector order (concepts then queries).
+ *
+ * @param root - Project root the DISK backend walks.
+ * @param seam - What the caller's `withPageContentSeam` resolved, reduced to the seam's
+ *   `collect` projection: this collector projects the whole corpus and so can use nothing
+ *   else. Omitted, the caller resolved no seam and the FILE backend answers
+ *   (`eval/graph-health.ts` is the last such caller on this side); see the read below.
  */
 export async function collectViewerPages(
   root: string,
-  source?: RawPageSource,
+  seam?: Pick<PageContentSeam, "collect">,
 ): Promise<DefaultViewerPage[]> {
-  const raw = source === undefined ? await collectRawWikiPages(root) : await source.collect();
+  // ONE read, through the seam, so which backend answered is the seam's decision and never
+  // this function's. The absent arm is not a decision taken here either: the legacy adapters
+  // (`withRawPageSource`, `withPageSource`) answer `undefined` for the FILE backend, so a
+  // caller handing nothing has already had its backend resolved for it and this leg is that
+  // answer. It disappears with the last caller that still passes nothing.
+  const raw = seam === undefined ? await collectRawWikiPages(root) : await seam.collect();
   return decoratePages(raw);
 }
 

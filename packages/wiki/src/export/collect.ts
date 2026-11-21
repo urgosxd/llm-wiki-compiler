@@ -1,17 +1,17 @@
 /**
  * Wiki page collector for the export subsystem.
  *
- * Thin wrapper over `src/wiki/collect.ts::collectRawWikiPages()` that
- * applies export-specific filters (drop orphaned and untitled pages) and
- * decorates each surviving record with the export-facing fields (summary,
- * sources, tags, timestamps, link slugs). The wikilink extraction regex
- * and slug-normalization helper live in `src/wiki/collect.ts` so both
- * export and viewer callers share one source.
+ * Projects the pages ONE page-content read answered -- the seam's `collect` projection, on
+ * whichever backend the caller's seam resolved -- and applies export-specific filters (drop
+ * orphaned and untitled pages) plus the export-facing decoration (summary, sources, tags,
+ * timestamps, link slugs, `contentHash`). The wikilink extraction regex and the
+ * slug-normalization helper live in `src/wiki/collect.ts` so both export and viewer callers
+ * share one source.
  */
 
 import path from "path";
 import { collectRawWikiPages, extractWikilinkSlugs } from "../wiki/collect.js";
-import type { RawPageSource } from "../dimensions/wiki/page-scan-source.js";
+import type { PageContentSeam } from "../dimensions/wiki/page-content-seam.js";
 import type { RawWikiPage } from "../wiki/collect.js";
 import { readConnectorBlock } from "../connectors/fence.js";
 import { buildProjectFreshnessSnapshot, computeFreshness } from "../freshness/index.js";
@@ -207,13 +207,27 @@ function toExportPage(
  * records (every owning source deleted) — those are diagnosed by lint/the
  * viewer, not exported. The freshness snapshot is built once and shared across
  * all pages. Returns the surviving pages sorted by title.
+ *
+ * @param root - Project root the DISK backend walks, and the root the freshness snapshot and
+ *   a row page's diagnostic path are labelled with.
+ * @param seam - What the caller's `withPageContentSeam` resolved, reduced to the seam's
+ *   `collect` projection: an exporter consumes the whole corpus and so can use nothing else.
+ *   Omitted, the caller resolved no seam and the FILE backend answers
+ *   (`compiler/delta.ts` and `linter/index.ts` are the last such callers); see the read below.
+ * @param env - Environment naming the Stack the freshness snapshot judges the pages against.
+ * @returns The surviving pages, sorted by title.
  */
 export async function collectExportPages(
   root: string,
-  source?: RawPageSource,
+  seam?: Pick<PageContentSeam, "collect">,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ExportPage[]> {
-  const raw = source === undefined ? await collectRawWikiPages(root) : await source.collect();
+  // ONE read, through the seam, so which backend answered is the seam's decision and never
+  // this function's. The absent arm is not a decision taken here either: the legacy adapters
+  // (`withRawPageSource`, `withPageSource`) answer `undefined` for the FILE backend, so a
+  // caller handing nothing has already had its backend resolved for it and this leg is that
+  // answer. It disappears with the last caller that still passes nothing.
+  const raw = seam === undefined ? await collectRawWikiPages(root) : await seam.collect();
   // `env`, not the ambient one: a compile runs against a Stack carried as an
   // environment (see `buildIngestEnv`), never assigned into `process.env`. Resolving
   // the corpus from the ambient env here meant the snapshot judged a DIFFERENT tenant

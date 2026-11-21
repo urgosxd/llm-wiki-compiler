@@ -48,7 +48,7 @@ import type {
   ViewerSnapshot,
   ViewerWarning,
 } from "./types.js";
-import { withRawPageSource } from "../dimensions/wiki/page-source-seam.js";
+import { withPageContentSeam } from "../dimensions/wiki/page-content-seam.js";
 import type { StackAuthority } from "../dimensions/stack-authority.js";
 
 const RECENT_PAGES_LIMIT = 8;
@@ -161,7 +161,9 @@ export async function buildViewerSnapshot(
   if (options?.stackUnresolved === true) return unresolvedStackSnapshot(root);
   const [defaultPages, classified, pendingReviews, sourceFilenames, index] =
     await Promise.all([
-      withRawPageSource(root, env, (source) => collectViewerPages(root, source), authority),
+      // Entered here, read here: `withPageContentSeam` owns the database handle and closes it
+      // when this callback returns, so the seam must not outlive the call that made it.
+      withPageContentSeam(env, (seam) => collectViewerPages(root, seam), { root, authority }),
       readStateClassifiedFor(root, env, authority),
       countCandidates(root, env, authority),
       listSelectedSourceEntries(root),

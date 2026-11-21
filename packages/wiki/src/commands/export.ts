@@ -45,7 +45,7 @@ import { runOkfExport } from "../export/okf/run.js";
 import { EXPORT_DIR } from "../utils/constants.js";
 import { EXPORT_TARGETS, DEFAULT_EXPORT_TARGETS, MARP_SOURCES } from "../export/types.js";
 import type { ExportPage, ExportTarget, MarpSource } from "../export/types.js";
-import { withRawPageSource } from "../dimensions/wiki/page-source-seam.js";
+import { withPageContentSeam } from "../dimensions/wiki/page-content-seam.js";
 
 const require = createRequire(import.meta.url);
 
@@ -210,7 +210,13 @@ function computeReportedPageCount(
 export async function runExport(root: string, options: ExportOptions = {}): Promise<ExportResult> {
   const projectId =
     options.projectId !== undefined ? validateProjectId(options.projectId) : undefined;
-  const pages = await withRawPageSource(root, process.env, (source) => collectExportPages(root, source, process.env));
+  // Entered and read inside the same call: the seam owns its database handle and closes it
+  // when the callback returns, so a seam handed to a later call would answer from a dead one.
+  const pages = await withPageContentSeam(
+    process.env,
+    (seam) => collectExportPages(root, seam, process.env),
+    { root },
+  );
   const projectTitle = resolveProjectTitle(root);
   const warnings = await collectExportWarnings(root);
   verbose(`export: ${pages.length} pages collected`);
@@ -270,7 +276,7 @@ export async function exportJson(
   options: ExportJsonOptions = {},
 ): Promise<JsonExportDocument> {
   const env = options.env ?? process.env;
-  const pages = await withRawPageSource(root, env, (source) => collectExportPages(root, source, env));
+  const pages = await withPageContentSeam(env, (seam) => collectExportPages(root, seam, env), { root });
   const warnings = await collectExportWarnings(root);
   // Reconstruct build options from ONLY the public knob so a forged `warnings`
   // on the caller's object can never reach the document; the pipeline-computed
