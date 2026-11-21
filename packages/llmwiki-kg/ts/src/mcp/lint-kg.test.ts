@@ -93,6 +93,13 @@ describe("lint_kg — the MCP twin of the KG lint, as advertised", () => {
       // further must not read this as a repair command or as a model-backed analysis.
       expect(tool?.description).toContain("No LLM call, and nothing is written.");
       expect(tool?.inputSchema.required).toEqual(["stackId"]);
+      // The payload gained a verdict and a finding may now carry a threat, so the sentence a client
+      // reads first has to say so — and has to say the two halves that keep it honest: the verdict
+      // decides nothing in this dimension, and the blocking tier has no producer yet. A description
+      // that promised a block would describe a dimension that does not exist (S7, L9).
+      expect(tool?.description).toContain("a verdict");
+      expect(tool?.description).toContain("computed and not enforced");
+      expect(tool?.description).toContain("No rule produces HIGH yet");
     } finally {
       await close();
     }

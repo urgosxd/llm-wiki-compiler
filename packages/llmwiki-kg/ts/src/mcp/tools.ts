@@ -106,12 +106,30 @@ const LIST_STACK_ID_TAIL = " Omit it to mark no entry current: this endpoint has
  * ship as refusals (S5, S7), the axis records say so in their own `state` and `reason`, and a
  * description that implied nine measurements would be the overclaim the refusal exists to
  * prevent — a consumer reads the inventory before it reads a payload.
+ *
+ * ## The verdict and the threat, stated with both halves
+ *
+ * The answer carries a `verdict` beside the findings and the axes, and a finding may carry a
+ * `threat`, so the sentence a client reads first has to name both — and then has to state the two
+ * halves that keep it honest, which are the ones a reader is most likely to assume the other way.
+ * The verdict is COMPUTED AND NOT ENFORCED here: this dimension commits entities and relationships
+ * before it classifies them, so nothing on the ingest path reads the verdict and a call blocks
+ * nothing (S7). And NO RULE PRODUCES `HIGH` YET: the high tier is proven by a test fixture, and its
+ * first production producer is the contradiction engine, so a description implying a red verdict is
+ * reachable today would advertise a tier no shipped rule can enter.
  */
 const LINT_KG_DESCRIPTION =
   "Run the report-only lint over one AKS Knowledge Stack's graph. Returns the findings" +
-  " (rule, severity, tier, class, subject, message) plus the nine axis records the graph health" +
-  " report serves, each with its count, the population it was measured against, and either a" +
-  " populationLabel naming that population or the reason it could not be measured." +
+  " (rule, severity, tier, class, subject, message, and an optional threat), the nine axis" +
+  " records the graph health report serves - each with its count, the population it was measured" +
+  " against, and either a populationLabel naming that population or the reason it could not be" +
+  " measured - and a verdict saying what those findings decide about an ingest." +
+  " The verdict is proceed, or review when a finding carries a HIGH threat; it is computed and" +
+  " not enforced in this dimension, so a lint_kg call blocks nothing and no ingest reads it." +
+  " A finding's threat is an optional classification its rule declares - HIGH, MEDIUM or LOW -" +
+  " and a finding whose rule declares none takes the default its severity implies (info is LOW;" +
+  " warning and error are MEDIUM). No rule produces HIGH yet: the high tier is proven by a" +
+  " fixture, and its first production producer is the contradiction engine." +
   " The rules judge orphan entities, entity pairs that share a source chunk with no relationship" +
   " joining them, entity and relationship types the index ontology does not declare, declared" +
   " types no row uses, and relationship domain and range violations; type composition is" +
