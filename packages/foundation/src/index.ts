@@ -207,6 +207,21 @@ export {
 export type { AdvisoryLock, AdvisoryLockProvider, ProjectConfigProvider } from "./providers.js";
 
 /**
+ * The threat axis both linters classify on, declared in `lint-threat.ts` with the reasoning that
+ * says why the class is STORED beside the severity and why the default for `error` is the yellow
+ * one rather than the blocking one. The three values are the AKS oracle's, not a fourth vocabulary
+ * beside it.
+ *
+ * TYPE-ONLY, so the relative specifier is never resolved at runtime and the published `exports` map
+ * is untouched — see the header section on specifier shape. The value binding (`threatOf`, the one
+ * place the default is filled) is deliberately not re-exported here yet: this entry's export list
+ * is pinned by name (`test/artifact/foundation-root-entry.test.ts`), and publishing a new value
+ * from it is a change to the package's public surface that belongs to the task which first
+ * consumes it, together with the interior `#` name it needs in `package.json`.
+ */
+export type { Severity, Threat, ThreatBearing } from "./lint-threat.js";
+
+/**
  * The dimensions seam. Declared in `dimensions-port.ts` with the reasoning that says
  * why the join is injected rather than imported, and why its absence is an error
  * instead of an empty dimension set.

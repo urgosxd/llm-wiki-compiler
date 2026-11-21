@@ -3,6 +3,7 @@
  * Defines the shape of lint results, summaries, and rule functions
  * used across all lint rules and the orchestrator.
  */
+import type { Threat } from "@repo/foundation";
 
 export interface LintResult {
   rule: string;
@@ -17,6 +18,20 @@ export interface LintResult {
    * the frozen parity golden stays byte-identical.
    */
   entityType?: string;
+  /**
+   * How much this finding threatens an ingest, when the rule says more than its severity does.
+   *
+   * Stored beside `severity` but NOT derived from it: an ABSENT value means "the default for
+   * my severity", so a reader must never read this field directly — `threatOf`
+   * (`@repo/foundation`) is the one place that default is filled, and reading `undefined` here and
+   * calling it "no threat" is the mistake the field exists to prevent. The blocking class is
+   * therefore reachable only by a rule that declares it explicitly, which is what keeps this
+   * axis's arrival from promoting any shipped `error` rule to blocking.
+   *
+   * Optional on the TYPE only, so every existing producer keeps building a `LintResult` unchanged
+   * and the frozen parity goldens stay byte-identical: JSON omits a field that is not there.
+   */
+  readonly threat?: Threat;
 }
 
 export interface LintSummary {

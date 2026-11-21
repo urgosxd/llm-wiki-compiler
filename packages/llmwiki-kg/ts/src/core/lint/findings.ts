@@ -11,6 +11,11 @@
  * is only `{ id, detail }` — an axis record's vocabulary, not a rule's. What the two dimensions
  * genuinely share is the axis record, and that is where the sharing stops.
  *
+ * The one thing both shapes now take from the bottom layer is the THREAT AXIS — the `Threat`
+ * union and the default table that fills it — because that axis is a decision about ingest, not
+ * about either dimension's rows: `@repo/foundation` may declare the vocabulary and this file may
+ * name it, which no `kg -> wiki` reach could. See the `threat` field below.
+ *
  * The deliberate divergence from the wiki's `LintResult` is `class` and `subject` in place of
  * `file` and `line`: a graph row has no file. Everything else — `rule`, `severity`, `message` —
  * is the wiki's vocabulary unchanged, because a reader who has read one of these reports must
@@ -89,6 +94,7 @@
  * single detector can see that order. Keeping the pre-id shape as its own type is what holds each
  * detector's return annotation honest rather than letting a rule claim it knows an id it does not.
  */
+import type { Threat } from "@repo/foundation";
 
 /** How loudly a finding speaks, in the wiki linter's vocabulary — never a provenance tier. */
 export type KgSeverity = "error" | "warning" | "info";
@@ -139,6 +145,20 @@ export interface KgFinding {
   readonly subject: string;
   /** What the rule found, in one sentence, naming the subject and the declaration it judged. */
   readonly message: string;
+  /**
+   * How much this finding threatens an ingest, when the rule says more than its severity does.
+   *
+   * The same axis the wiki's `LintResult` carries, declared once in `@repo/foundation` with the
+   * default table beside it. Stored, never derived: an ABSENT value means "the default for my
+   * severity", so a reader must not read this field directly — `threatOf`
+   * (`@repo/foundation`) fills the default in the one place it is filled. The blocking class is
+   * then reachable only by a rule that declares it explicitly, so this axis's arrival changes no
+   * shipped finding's class.
+   *
+   * Optional on the TYPE only: every rule builds a `KgFinding` unchanged, and a field that is not
+   * there is omitted by `JSON.stringify`, so no report or golden moves.
+   */
+  readonly threat?: Threat;
 }
 
 /**
