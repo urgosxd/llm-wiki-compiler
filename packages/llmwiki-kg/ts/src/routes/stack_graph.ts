@@ -55,6 +55,21 @@
  *
  * A truncated response says so (`truncated: true`) instead of silently returning
  * a partial graph, so a caller can decide to narrow rather than misread.
+ *
+ * ## The health report, alongside it
+ *
+ * `GET /domain/kg/stacks/{stackId}/graph/health` is the second route this router owns: the
+ * same Stack, the same wide graph, measured instead of drawn. It is here rather than under
+ * `/aks/v1` for the reason this whole file exists — that namespace is a 1:1 oracle port and
+ * cannot grow a route the oracle does not answer (S9) — and it is here rather than in a third
+ * router because a second transport for the same report is the defect one step removed from
+ * two report shapes. It reads: no query parameters, no body, and the report's own
+ * {@link HEALTH_SCOPE_STATEMENT} carries the scope in words (S6).
+ *
+ * `accepted_only` has no counterpart there on purpose. The axes count BOTH verdict classes,
+ * because the complaint this report answers is that composition is invisible everywhere else;
+ * a `no-verificado` axis and a class split that a query parameter could hide from a caller
+ * would be two ways of saying the same number differently. The statement says so in words.
  */
 
 import { Router } from "express";
@@ -62,7 +77,9 @@ import type { Request, RequestHandler, Response } from "express";
 import { z } from "zod";
 
 import { requireApiKey, type ApiKeyMiddleware } from "../auth.js";
+import { measureStackHealth } from "../core/health/report.js";
 import { readStackGraph } from "../core/stack_graph.js";
+import { resolveStack } from "../core/stack_resolver.js";
 import { withRequestTransaction, type Database, type TransactionalHandler } from "../db.js";
 import { toFastApiValidationError, pydanticBoolean } from "../errors.js";
 import type { ValidationFailure } from "../errors.js";
@@ -181,7 +198,6 @@ async function getStackGraph(req: Request, res: Response, tx: Database): Promise
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
-
 /** Injectable collaborators, so integration tests can bind their own pool. */
 export interface StackGraphRouterDependencies {
   /** Request-scoped transaction wrapper; defaults to the process-wide pool. */
@@ -204,6 +220,42 @@ const DEFAULT_DEPENDENCIES: StackGraphRouterDependencies = {
 export const STACK_GRAPH_PATH = "/domain/kg/stacks/:stackId/graph";
 
 /**
+ * The health report's absolute path: the graph endpoint's own prefix plus `/health`.
+ *
+ * A sibling of {@link STACK_GRAPH_PATH} rather than a query parameter on it, so a caller
+ * cannot mistake a measurement for a payload, and append-only in the sense that matters: a
+ * client that only knows the graph route keeps the route it knew.
+ */
+export const STACK_GRAPH_HEALTH_PATH = "/domain/kg/stacks/:stackId/graph/health";
+
+/**
+ * `GET /domain/kg/stacks/{stackId}/graph/health` — the read-only graph health report.
+ *
+ * Three steps, in the order a caller can act on, mirroring the graph handler next door: the
+ * path parameter first (a malformed UUID is a 422 on the path axis), then the Stack lookup —
+ * which is the SAME resolver every other Stack route uses, so an unknown Stack gets that
+ * resolver's own 404 rather than a guard here that could disagree with it — then the axes.
+ *
+ * The resolver is also what binds the tenant under row-level security, so the axes run with
+ * the caller's own claim established and no elevated rights anywhere in the path.
+ */
+async function getStackGraphHealth(req: Request, res: Response, tx: Database): Promise<void> {
+  const stackId = parseStackId(req.params["stackId"]);
+  if (!stackId.ok) {
+    sendValidationError(res, stackId.failure);
+    return;
+  }
+
+  const resolved = await resolveStack(tx, stackId.value, null);
+  if (!resolved.ok) {
+    sendApiError(res, resolved.error);
+    return;
+  }
+
+  res.json(await measureStackHealth(tx, resolved.stack.id));
+}
+
+/**
  * Builds the graph router, mounted at the root with its absolute path.
  *
  * Auth is on the router for the same reason it is on the stacks router: this
@@ -220,5 +272,6 @@ export function createStackGraphRouter(
   const router = Router();
   router.use(deps.apiKey);
   router.get(STACK_GRAPH_PATH, deps.wrap(getStackGraph));
+  router.get(STACK_GRAPH_HEALTH_PATH, deps.wrap(getStackGraphHealth));
   return router;
 }

@@ -13,10 +13,17 @@
  * the coverage ratio it works around), then the refusal, then endpoint integrity, then the two
  * class-composition records. It is fixed by this module, never by the order rows arrived in.
  *
+ * ## Why the scope statement lives here too
+ *
+ * S6 requires a response to state its scope in words, and the words must be ONE constant: a
+ * route that paraphrased them would be a second declaration of the same claim, free to drift.
+ * So {@link HEALTH_SCOPE_STATEMENT} is exported once and {@link measureStackHealth} puts it in
+ * the envelope itself, which leaves the handler nothing to assemble and nothing to get wrong.
+ *
  * Read-only, deterministic, no model call (S2): the axes issue `select` statements and this
  * module issues none of its own.
  */
-import type { HealthAxisRecord } from "@repo/foundation/health-report";
+import type { HealthAxisRecord, HealthReport } from "@repo/foundation/health-report";
 
 import type { Database } from "../../db.js";
 import { measureAttribution } from "./attribution.js";
@@ -45,4 +52,55 @@ export async function graphHealthAxes(
   const endpoints = await measureEndpointIntegrity(tx, stackId);
   const composition = await measureClassComposition(tx, stackId);
   return [...attribution, staleness, endpoints, ...composition];
+}
+
+/**
+ * What the report measured, in words — the scope statement S6 requires of the response.
+ *
+ * It answers the four questions a reader of the figures would otherwise have to guess at,
+ * and it is one exported constant so a route cannot render a paraphrase of it:
+ *
+ * 1. **One Stack, and only that Stack.** Every count is taken over this Stack's own rows.
+ * 2. **Which graph — the WIDE one.** Both verdict classes are counted. The graph readers
+ *    genuinely disagree about this default (`GET /aks/v1/export` defaults `accepted_only`
+ *    to true at `routes/aks/query-params.ts:160`, while this router's sibling
+ *    `GET /domain/kg/stacks/{stackId}/graph` defaults it to false at
+ *    `routes/stack_graph.ts:119`), so a report that left it unsaid would be unreadable
+ *    against the wrong one of the two.
+ * 3. **What could not be measured.** Staleness is `no-verificado`, and the clause says why
+ *    in the same breath, so the refusal cannot be read as a clean zero.
+ * 4. **What attribution coverage means.** Coverage of a SET of documents, never ownership
+ *    by one document.
+ *
+ * Facts about the axes, not instructions to a caller: it promises no filter, offers no
+ * option and states nothing the axes do not measure.
+ */
+export const HEALTH_SCOPE_STATEMENT =
+  "These axes measure one Stack's graph and nothing outside it: every count is taken over " +
+  "that Stack's own ontology entities and relationships. They measure the WIDE graph — " +
+  "accepted and rejected rows are both counted, as GET /domain/kg/stacks/{stackId}/graph " +
+  "defaults to and NOT as GET /aks/v1/export defaults to (accepted_only=true) — so every " +
+  "figure here is the graph before any verdict filter, and the split between the two classes " +
+  "is stated by the class-composition axes rather than applied by this report. One axis is " +
+  "unmeasurable: staleness is no-verificado, because nothing records what fed an extraction, " +
+  "so there is no hash taken at extraction time to compare against the document's own. " +
+  "Attribution coverage is coverage, never ownership: a relationship counted as attributable " +
+  "came from a SET of documents, never from one owning document.";
+
+/**
+ * The whole report for one Stack: the scope statement and every axis, in their fixed order.
+ *
+ * This is the value the HTTP route returns, and it is built here rather than in the route so
+ * the wire shape has exactly one producer — a handler that assembled its own envelope could
+ * drift from the shared contract without any test noticing.
+ *
+ * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
+ * @param stackId - The Stack every axis measures, already resolved by the caller.
+ * @returns The report envelope declared in `@repo/foundation/health-report`.
+ */
+export async function measureStackHealth(tx: Database, stackId: string): Promise<HealthReport> {
+  return {
+    scope: { statement: HEALTH_SCOPE_STATEMENT },
+    axes: await graphHealthAxes(tx, stackId),
+  };
 }
