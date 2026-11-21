@@ -25,9 +25,9 @@
 #     is mandatory rather than defaulted;
 #   * root image, `serve` mode — one MCP SESSION over ONE stdin (`initialize`, its
 #     `initialized` notification, then `tools/list`) reaches a live server that names
-#     itself `llmwiki`, advertises all 17 union tool names (the wiki's 14 plus
-#     `query_stack`, `traverse_stack` and `get_entities`, with `list_stacks` counted
-#     once) and exits 0 when stdin closes. That last assertion is the requirement this
+#     itself `llmwiki`, advertises all 18 union tool names (the wiki's 14 plus
+#     `query_stack`, `traverse_stack`, `get_entities` and `lint_kg`, with `list_stacks`
+#     counted once) and exits 0 when stdin closes. That last assertion is the requirement
 #     feature exists for, turned into a gate on the BUILT image rather than on `src`;
 #   * KG reference recipe — its own `/health` answers 200 with the oracle's body.
 #
@@ -81,15 +81,16 @@ INITIALIZE_REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"pro
 INITIALIZED_NOTIFICATION='{"jsonrpc":"2.0","method":"notifications/initialized"}'
 TOOLS_LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
-# The 17 names the one published image's MCP surface must advertise: the wiki's 14 plus
-# the three the graph contributes. `list_stacks` exists in BOTH surfaces and is resolved
+# The 18 names the one published image's MCP surface must advertise: the wiki's 14 plus
+# the four the graph contributes, one of which (`lint_kg`) is the report-only KG lint.
+# `list_stacks` exists in BOTH surfaces and is resolved
 # in favour of the wiki implementation, so it is counted ONCE — a duplicated name in one
 # `tools/list` is a defect, not a union. Written as a literal list on purpose: a gate
 # that derives its expectation from the code it checks asserts nothing about that code.
 UNION_TOOL_NAMES=(
   compile_wiki export_okf get_context_pack ingest_job_delete ingest_job_status
   ingest_jobs_list ingest_source lint_wiki list_stacks query_wiki read_page run_eval
-  search_pages wiki_status query_stack traverse_stack get_entities
+  search_pages wiki_status query_stack traverse_stack get_entities lint_kg
 )
 
 fail() {
@@ -214,13 +215,13 @@ assert_http() {
   fi
 }
 
-# Assert the union `tools/list` reply carried every one of the 17 names, with the one
+# Assert the union `tools/list` reply carried every one of the 18 names, with the one
 # shared name present exactly once. Each reply is a single line of JSON, so a quoted-name
 # grep is unambiguous; a name that never appears is exactly the defect this script
-# exists to catch. A count is asserted alongside the set because "17 present" and "no
+# exists to catch. A count is asserted alongside the set because "18 present" and "no
 # duplicate" are two claims, and only the second one covers the name collision.
 #
-# What is NOT asserted here: that the list holds exactly 17 entries. That exact-set
+# What is NOT asserted here: that the list holds exactly 18 entries. That exact-set
 # claim belongs to the suite, which parses the reply against the built distribution
 # (`test/mcp/one-image-both-mcp-surfaces.test.ts`), and doing it here with a grep would
 # be a count of the wrong thing — a schema property could match the same pattern. The
@@ -242,7 +243,7 @@ assert_union_tools_list() {
     fi
   done
   if [ "${#missing[@]}" -gt 0 ]; then
-    fail "root serve mode: tools/list advertises all 17 union tool names" \
+    fail "root serve mode: tools/list advertises all 18 union tool names" \
       "one \"name\":\"<tool>\" per tool, for all of: ${UNION_TOOL_NAMES[*]}" \
       "absent from the reply: ${missing[*]} (stdout: $(head -c 600 "$tools_dump"))"
   fi
@@ -251,7 +252,7 @@ assert_union_tools_list() {
     fail "root serve mode: list_stacks is advertised exactly once" \
       '1 occurrence of "name":"list_stacks"' "${count} occurrences"
   fi
-  note "  tools/list: all 17 union names present, list_stacks exactly once"
+  note "  tools/list: all 18 union names present, list_stacks exactly once"
 }
 
 check_root_host_mode() {
@@ -353,4 +354,4 @@ check_root_host_mode
 check_root_serve_mode
 check_kg_image
 print_summary
-note "OK: the published image builds, runs, and advertises all 17 union tools; the KG reference recipe still builds and boots."
+note "OK: the published image builds, runs, and advertises all 18 union tools; the KG reference recipe still builds and boots."

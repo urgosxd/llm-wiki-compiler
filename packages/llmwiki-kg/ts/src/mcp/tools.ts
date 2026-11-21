@@ -95,6 +95,35 @@ const LIST_STACK_ID_SENTENCE =
 const LIST_STACK_ID_TAIL = " Omit it to mark no entry current: this endpoint has no bound Stack.";
 
 /**
+ * The `lint_kg` description: what the tool serves, and the claims it may not overstate.
+ *
+ * `No LLM call, and nothing is written.` is the wiki dimension's sentence, unchanged — a client
+ * that has read `lint_wiki` must not have to learn a second vocabulary for the same kind of
+ * answer. Both halves are load-bearing: a finding reproduces from stored rows, and nothing the
+ * tool returns is a repair already applied.
+ *
+ * The list of rules is deliberately NOT a promise that every rule fires. Two of the nine axes
+ * ship as refusals (S5, S7), the axis records say so in their own `state` and `reason`, and a
+ * description that implied nine measurements would be the overclaim the refusal exists to
+ * prevent — a consumer reads the inventory before it reads a payload.
+ */
+const LINT_KG_DESCRIPTION =
+  "Run the report-only lint over one AKS Knowledge Stack's graph. Returns the findings" +
+  " (rule, severity, tier, class, subject, message) plus the nine axis records the graph health" +
+  " report serves, each with its count, the population it was measured against, and either a" +
+  " populationLabel naming that population or the reason it could not be measured." +
+  " The rules judge orphan entities, entity pairs that share a source chunk with no relationship" +
+  " joining them, entity and relationship types the index ontology does not declare, declared" +
+  " types no row uses, and relationship domain and range violations; type composition is" +
+  " measured into two of the records and emits no finding of its own. Two of the nine are" +
+  " refusals rather than counts: duplicate identity is unrepresentable under this schema's" +
+  " unique identity constraint, and no relationship type is declared acyclic, so cycle" +
+  " validation is unavailable. An axis whose ontology declaration is missing is refused with" +
+  " its reason too. A refused axis is never a clean zero. Every finding is deterministic." +
+  " No LLM call, and nothing is written. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
  * The tool definitions advertised by `list_tools()`.
  *
  * Descriptions and JSON-Schema fragments are part of the client-facing contract:
@@ -239,6 +268,20 @@ export const MCP_TOOLS: readonly Tool[] = [
         },
       },
       $schema: "http://json-schema.org/draft-07/schema#",
+    },
+  },
+  {
+    name: "lint_kg",
+    description: LINT_KG_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: {
+          type: "string",
+          description: REQUIRED_STACK_DESCRIPTION,
+        },
+      },
+      required: ["stackId"],
     },
   },
 ];

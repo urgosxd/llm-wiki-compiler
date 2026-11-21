@@ -14,7 +14,7 @@
  *
  * ## Why both transports go through this composition
  *
- * An image that advertises 17 tools over stdio and 14 over HTTP is the defect this feature
+ * An image that advertises 18 tools over stdio and 14 over HTTP is the defect this feature
  * exists to close, one transport at a time. `serve` (stdio) and the host's `/mcp`
  * (streamable HTTP) therefore both start from {@link createUnionMcpServer}: one function,
  * two transports, so a tool added here cannot reach one of them and miss the other.
@@ -53,9 +53,9 @@
  * ## The graph tools exist only where the graph surface does
  *
  * `host --no-graph` mounts no graph surface at all — its REST routes answer 404 — so an inventory
- * that still listed `query_stack`, `traverse_stack` and `get_entities` would advertise three dead
- * tools. A client reads `tools/list` as a contract and cannot tell a dead tool from a broken one,
- * so the flag is honoured HERE, in the one function that decides which tools exist
+ * that still listed `query_stack`, `traverse_stack`, `get_entities` and `lint_kg` would advertise
+ * four dead tools. A client reads `tools/list` as a contract and cannot tell a dead tool from a
+ * broken one, so the flag is honoured HERE, in the one function that decides which tools exist
  * ({@link UnionServerOptions.includeGraph}): switched off means ABSENT, never present and failing.
  *
  * ## Why the stdio session's listener outlives its stdin
@@ -101,10 +101,10 @@ export interface UnionServerOptions extends ServerOptions {
   /**
    * Whether the graph tools are part of the inventory. Absent means YES, the union.
    *
-   * `false` is how `host --no-graph` says "this deployment has no graph surface": the three graph
+   * `false` is how `host --no-graph` says "this deployment has no graph surface": the four graph
    * tools are then NOT registered, so they cannot be advertised, and no caller can reach a tool
    * whose only route this process does not mount. The default is the union, so a caller that says
-   * nothing keeps the 17-name surface this feature exists to serve.
+   * nothing keeps the 18-name surface this feature exists to serve.
    */
   readonly includeGraph?: boolean;
 }

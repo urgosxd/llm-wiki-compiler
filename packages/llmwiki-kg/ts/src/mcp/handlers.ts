@@ -9,6 +9,8 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
+import type { Database } from "../db.js";
+import { stackIdProblem } from "../stack-id.js";
 import { AKS_API_KEY, AKS_BASE_URL, authHeaders } from "./config.js";
 import {
   UNRESOLVED_CLASS_DISCLOSURE,
@@ -21,7 +23,6 @@ import type { RefusedEdges } from "./format.js";
 import type { QueryValue } from "./query-string.js";
 import { encodeQuery, floatParam, intParam, rawParam } from "./query-string.js";
 import { asArray, asRecord, asText, requireField } from "./narrow.js";
-import { stackIdProblem } from "../stack-id.js";
 
 // ============================================================
 // Tool implementations
@@ -53,7 +54,7 @@ export function errorResult(text: string): CallToolResult {
  * `stackId` is a refusal rather than a request for "some" Stack. It is answered
  * with {@link errorResult}, so the envelope itself marks the call as failed.
  */
-const MISSING_STACK_ERROR = "Error: 'stackId' must be provided.";
+export const MISSING_STACK_ERROR = "Error: 'stackId' must be provided.";
 
 /**
  * The refusal for an `accepted_only` argument that is not a boolean.
@@ -188,7 +189,7 @@ function stackSelection(
  * @param value - The value the call carried under `stackId`.
  * @returns The refusal text, or `undefined` when the id is well formed.
  */
-function malformedStackIdRefusal(value: unknown): string | undefined {
+export function malformedStackIdRefusal(value: unknown): string | undefined {
   const problem = stackIdProblem(typeof value === "string" ? value : asText(value));
   return problem === undefined ? undefined : `Error: ${problem}`;
 }
@@ -208,6 +209,15 @@ export interface McpDependencies {
   readonly baseUrl?: string;
   readonly apiKey?: string;
   readonly fetchImpl?: FetchLike;
+  /**
+   * The handle `lint_kg` reads through, when a caller wants its own.
+   *
+   * The graph tools that answer from the HTTP surface never touch it, and it is optional for
+   * exactly that reason: a dependency object built for them stays valid, and a caller that names
+   * none gets this package's own pool — the handle every measurement in the package already
+   * reads through, created on first use and connecting nothing until then.
+   */
+  readonly database?: Database;
 }
 
 interface ResolvedDependencies {

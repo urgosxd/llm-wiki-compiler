@@ -25,7 +25,7 @@
  * The failure modes are different and a combined case hides which one happened:
  *
  *   - NO header with a key configured → 401 (the endpoint must not serve the tools, S5);
- *   - the CORRECT header → 200 and the same 17-name union (the policy must not swallow the
+ *   - the CORRECT header → 200 and the same 18-name union (the policy must not swallow the
  *     request it admits);
  *   - a WRONG key → the same 401, proving the comparison is real rather than "a header is
  *     present";

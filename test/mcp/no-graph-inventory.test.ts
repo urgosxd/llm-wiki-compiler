@@ -11,6 +11,12 @@
  * mount are dead tools, and a client cannot tell a dead tool from a broken one: it reads the
  * inventory as a contract. Switching the graph off has to mean ABSENT, not present and failing.
  *
+ * `lint_kg` joins them for the same reason, and the mechanism is the same one: it reads the Stack's
+ * stored graph rows (`lintKgStack`) instead of an HTTP route, and `createUnionMcpServer` returns
+ * before registering ANY graph tool when `includeGraph` is false — so this mode cannot advertise it
+ * either. It is named in {@link GRAPH_ONLY_TOOLS} so the derived expectation does not silently
+ * demand a tool the shipped artifact withholds.
+ *
  * ## Why the subject is the spawned artifact
  *
  * The flag is parsed in `packages/api/src/main.ts` and the union is composed there, so the claim is
@@ -32,8 +38,13 @@ import { testDotenvEnv } from "../fixtures/test-dotenv.js";
 import { EXPECTED_UNION_TOOLS } from "./union-inventory.js";
 import { postMcpRpc } from "./mcp-http-probe.js";
 
-/** The three tools whose only implementation is the graph MCP surface. */
-const GRAPH_ONLY_TOOLS: readonly string[] = ["get_entities", "query_stack", "traverse_stack"];
+/** The four tools whose only implementation is the graph MCP surface. */
+const GRAPH_ONLY_TOOLS: readonly string[] = [
+  "get_entities",
+  "lint_kg",
+  "query_stack",
+  "traverse_stack",
+];
 
 /** The inventory `--no-graph` must advertise: the union minus every graph-only tool. */
 const EXPECTED_NO_GRAPH_TOOLS: readonly string[] = EXPECTED_UNION_TOOLS.filter(
@@ -83,7 +94,7 @@ async function readNoGraphInventory(projectRoot: string): Promise<{ names: strin
 describe("host --no-graph advertises no graph tool", () => {
   const root = useMcpRoot("no-graph-");
 
-  it("lists exactly the wiki tools, with the three graph tools absent", async () => {
+  it("lists exactly the wiki tools, with the four graph tools absent", async () => {
     const { names, stderr } = await readNoGraphInventory(root.value);
     expect(names, `--no-graph inventory; stderr: ${stderr}`).toEqual(EXPECTED_NO_GRAPH_TOOLS);
     expect(names).toHaveLength(EXPECTED_NO_GRAPH_TOOLS.length);

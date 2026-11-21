@@ -5,6 +5,7 @@
 
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
+import { lintKg } from "./lint-kg.js";
 import { MCP_TOOLS } from "./tools.js";
 import {
   asArguments,
@@ -45,6 +46,10 @@ export async function callTool(
       return getEntities(args, deps);
     case "list_stacks":
       return listStacks(args, deps);
+    case "lint_kg":
+      // The raw dependencies, not the resolved ones: this tool reads stored rows instead of
+      // sending a request, so the handle it needs is the one the caller may have injected.
+      return lintKg(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

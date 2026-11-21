@@ -345,7 +345,7 @@ async function expectHostSelfServedGraphAnswer(projectRoot: string): Promise<voi
 describe("serve serves the graph tools itself", () => {
   const root = useMcpRoot("stdio-self-served-kg-");
 
-  it("advertises the 17-name union with no external graph API configured", async () => {
+  it("advertises the 18-name union with no external graph API configured", async () => {
     await expectUnionInventory(root.value);
   }, 60_000);
 

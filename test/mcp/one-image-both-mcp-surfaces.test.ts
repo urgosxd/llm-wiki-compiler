@@ -30,7 +30,7 @@
  * is unreachable; a DUPLICATED name means the same tool is registered twice and which
  * implementation answers is undefined. Comparing the sorted array to a literal expected array fails
  * on both, and the length assertion states the count in the failure message so a reader sees
- * "14 vs 17" instead of hunting a diff.
+ * "14 vs 18" instead of hunting a diff.
  *
  * ## Why the children are pinned to the file mode
  *
@@ -204,7 +204,7 @@ describe("the built distribution serves both MCP tool sets", () => {
       expect(serverInfo?.version).toBeTruthy();
       const names = (await client.listTools()).tools.map((tool) => tool.name).sort();
       // Whole-array first, so a failure names every missing and every duplicated tool; the count
-      // assertion then states 14-vs-17 in one line instead of leaving the reader to count a diff.
+      // assertion then states 14-vs-18 in one line instead of leaving the reader to count a diff.
       expect(names).toEqual(EXPECTED_TOOLS);
       expect(names).toHaveLength(EXPECTED_TOOLS.length);
     } finally {

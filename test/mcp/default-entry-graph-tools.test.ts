@@ -2,13 +2,13 @@
  * @file test/mcp/default-entry-graph-tools.test.ts
  * @description Composition is not reachability. `node dist/api.js serve` — the command
  * `docker/entry.sh` runs when the container gets no arguments (`docker/entry.sh:104`) — must
- * ANSWER all three graph tools, not merely list them.
+ * ANSWER all three HTTP graph tools, not merely list them.
  *
  * ## Why this file exists, and what it pins that `tools/list` does not
  *
  * The union is composed once and both transports start from it, so the inventory looked correct
  * the whole time the container's default mode was broken. What was wrong was reachability: with no
- * graph API named, the three graph tools dialled `http://localhost:8000` — the MCP config's own
+ * graph API named, the three HTTP graph tools dialled `http://localhost:8000` — the MCP config's own
  * default — where nothing listened, so every call answered `fetch failed`. A tool advertised in
  * `tools/list` that cannot serve is WORSE than an absent tool, because the client reads the
  * inventory as a contract and reports the capability to its user.
@@ -24,9 +24,9 @@
  * default surface without needing Docker. `test/global-setup.ts` builds `dist/` before any file
  * loads, so a missing artifact fails the fixture rather than being skipped.
  *
- * ## What the graph tools are allowed to answer with no database
+ * ## What the HTTP graph tools are allowed to answer with no database
  *
- * The graph tools are HTTP clients of a graph API and the child has no reachable database, so the
+ * These three tools are HTTP clients of a graph API and the child has no reachable database, so the
  * honest outcome is the graph surface's OWN envelope — `AKS server returned <status>: <body>`, which
  * only an HTTP RESPONSE produces. That envelope is the reachability proof: the route ran in this
  * same process and failed on Postgres. `fetch failed` is the opposite fact — a dead socket — and it
@@ -72,7 +72,7 @@ interface GraphCall {
 }
 
 /**
- * The three graph tools and their required arguments.
+ * The three HTTP graph tools and their required arguments.
  *
  * `query_stack` requires `query` and `stackId`, `traverse_stack` requires `start` and `stackId`,
  * `get_entities` requires only `stackId`. These are read from the tool definitions, not guessed:
@@ -114,7 +114,7 @@ async function expectEveryGraphToolAnswers(session: McpClientHandle): Promise<vo
   }
 }
 
-describe("the container's default command serves all three graph tools", () => {
+describe("the container's default command serves all three HTTP graph tools", () => {
   const root = useMcpRoot("default-entry-graph-tools-");
 
   it("answers query_stack, traverse_stack and get_entities with no graph API named", async () => {
