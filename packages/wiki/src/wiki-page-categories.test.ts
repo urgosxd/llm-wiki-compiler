@@ -11,6 +11,10 @@
  * type: a type can be narrow while the code still behaves as if two categories exist,
  * so the pins are on what a caller can OBSERVE the system offering.
  *
+ * The one exception is the LAST case: the page-listing helper's scheme is
+ * module-private, so there is no caller to observe it from, and that pin reads the
+ * declaration text instead. It is labelled where it appears.
+ *
  * R8's pins are ABSENCE pins on purpose. A project that still holds `wiki/queries/`
  * files on disk, or a page object claiming that directory, must produce output with NO
  * queries section, NO queries count and NO queries resource — the difference between
@@ -20,7 +24,9 @@
  */
 import "../../../test/fixtures/file-mode.js";
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -147,6 +153,31 @@ describe("R8 — category-specific counts and resources are absent, not empty", 
       await client.close();
       await server.close();
     }
+  });
+});
+
+/**
+ * R7's last declared value, pinned where it is declared rather than where it is used.
+ *
+ * This is a DECLARATION pin, and it is here rather than beside the public-surface cases
+ * because no caller can make it: `listPagesUnder` is module-private, so no import
+ * reaches its parameter type, and narrowing that type changes nothing a caller sees —
+ * only `"concept"` was ever passed, so the URIs a listing offers and the label a
+ * refusal prints are byte-identical either way. `tsc` is green with either union.
+ *
+ * Which is why the second value survived the removal: nothing could observe it. S2 says
+ * no `queries` category remains DECLARED, so the declaration is the only surface left
+ * to pin, and the pin fails if a second value comes back.
+ */
+describe("R7 — the page-listing helper declares one scheme", () => {
+  it("names `concept` and no second value", () => {
+    const source = readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), "mcp", "resources.ts"),
+      "utf8",
+    );
+
+    expect(source).toContain('scheme: "concept",');
+    expect(source).not.toContain('"concept" | "query"');
   });
 });
 

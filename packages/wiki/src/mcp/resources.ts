@@ -278,7 +278,7 @@ function registerEvalHistoryResource(server: McpServer, root: string): void {
 async function listPagesUnder(
   root: string,
   dir: string,
-  scheme: "concept" | "query",
+  scheme: "concept",
   directory?: PageDirectory,
 ): Promise<{ resources: Array<{ uri: string; name: string }> }> {
   // A listing is a resource read too: on a database-configured run it would enumerate the
