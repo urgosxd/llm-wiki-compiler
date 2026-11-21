@@ -6,7 +6,7 @@
  *
  * Two suites assert the same inventory for different reasons: `one-image-both-mcp-surfaces`
  * because the union's CONTENT is the feature (S3), and `mcp-auth-policy` because an authenticated
- * request must reach that same surface rather than a reduced one (S5). Two copies of an 18-name
+ * request must reach that same surface rather than a reduced one (S5). Two copies of a 19-name
  * array drift the moment a tool is added, and the copy that drifts silently weakens whoever kept
  * it — so the literal lives here and both suites import it.
  *
@@ -16,15 +16,16 @@
 
 /**
  * The union the one image must advertise, sorted: the 14 wiki tools the published artifact served
- * plus the five KG tools it did not, minus the duplicate — `list_stacks` is a name collision, and
- * the wiki implementation is the one that answers, so the union is 18 names and not 19.
+ * plus the six KG tools it did not, minus the duplicate — `list_stacks` is a name collision, and
+ * the wiki implementation is the one that answers, so the union is 19 names and not 20.
  *
  * SORTED IS LOAD-BEARING, not cosmetic. The union advertises in registration order (wiki tools
- * first, then this package's registry order, which puts `lint_kg` last), while every suite that
- * asserts this inventory sorts the advertised names before comparing — so the literal is a sorted
- * snapshot of the union's CONTENT, never of its registration order.
+ * first, then this package's registry order, which puts `lint_kg` before `accept_finding` and both
+ * last), while every suite that asserts this inventory sorts the advertised names before comparing
+ * — so the literal is a sorted snapshot of the union's CONTENT, never of its registration order.
  */
 export const EXPECTED_UNION_TOOLS: readonly string[] = [
+  "accept_finding",
   "compile_wiki",
   "export_okf",
   "get_context_pack",

@@ -17,6 +17,12 @@
  * either. It is named in {@link GRAPH_ONLY_TOOLS} so the derived expectation does not silently
  * demand a tool the shipped artifact withholds.
  *
+ * `accept_finding` is the fifth and meets the same criterion by the same mechanism: it recomputes
+ * the lint over the Stack's stored rows through the graph package's own handle, and it is
+ * registered by `registerKgToolsOn`, which this mode never reaches — so a graph-free deployment
+ * cannot advertise it either. It is named here for exactly the reason `lint_kg` is: the derived
+ * expectation must not demand a tool the shipped artifact withholds.
+ *
  * ## Why the subject is the spawned artifact
  *
  * The flag is parsed in `packages/api/src/main.ts` and the union is composed there, so the claim is
@@ -38,8 +44,9 @@ import { testDotenvEnv } from "../fixtures/test-dotenv.js";
 import { EXPECTED_UNION_TOOLS } from "./union-inventory.js";
 import { postMcpRpc } from "./mcp-http-probe.js";
 
-/** The four tools whose only implementation is the graph MCP surface. */
+/** The five tools whose only implementation is the graph MCP surface. */
 const GRAPH_ONLY_TOOLS: readonly string[] = [
+  "accept_finding",
   "get_entities",
   "lint_kg",
   "query_stack",
@@ -94,7 +101,7 @@ async function readNoGraphInventory(projectRoot: string): Promise<{ names: strin
 describe("host --no-graph advertises no graph tool", () => {
   const root = useMcpRoot("no-graph-");
 
-  it("lists exactly the wiki tools, with the four graph tools absent", async () => {
+  it("lists exactly the wiki tools, with the five graph tools absent", async () => {
     const { names, stderr } = await readNoGraphInventory(root.value);
     expect(names, `--no-graph inventory; stderr: ${stderr}`).toEqual(EXPECTED_NO_GRAPH_TOOLS);
     expect(names).toHaveLength(EXPECTED_NO_GRAPH_TOOLS.length);

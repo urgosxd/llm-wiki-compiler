@@ -4,9 +4,10 @@
  *
  * ## Why `list_stacks` is CALLED and not merely enumerated
  *
- * Four of the five tools are HTTP clients of the KG API (`handlers.ts` fetches
+ * Four of the six tools are HTTP clients of the KG API (`handlers.ts` fetches
  * `${baseUrl}/stacks`, `/aks/v1/context`, `/aks/v1/traverse`, `/aks/v1/entities`);
- * `lint_kg` is the exception, reading the Stack's stored rows directly.
+ * `lint_kg` and `accept_finding` are the exceptions, reading the Stack's stored rows
+ * directly — the detector and the repair path that receives only the id it reports.
  * A mount that enumerates but forwards to a `baseUrl` nobody listens on is
  * enumerable AND dead, so enumeration alone would have passed a criterion the
  * feature does not meet. `list_stacks` is the call under test because it reads
@@ -38,6 +39,7 @@ import {
 
 /** The tool names the KG server must expose, exactly, sorted for comparison. */
 const EXPECTED_TOOLS = [
+  "accept_finding",
   "get_entities",
   "lint_kg",
   "list_stacks",
@@ -49,7 +51,7 @@ const EXPECTED_TOOLS = [
 const HEALTH_BODY = { status: "ok", service: "aks-reference-server", version: "0.2.0" };
 
 describe("MCP over HTTP on the composed KG app", () => {
-  it("enumerates exactly the five tools through the wire", async () => {
+  it("enumerates exactly the six tools through the wire", async () => {
     await withApp(async (app) => {
       const client = await connect(app.origin);
       const { tools } = await client.listTools();

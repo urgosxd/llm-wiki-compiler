@@ -124,6 +124,34 @@ const LINT_KG_DESCRIPTION =
   REQUIRED_STACK_DESCRIPTION;
 
 /**
+ * The `accept_finding` description: the ONE graph tool whose sentence may not be the lint's.
+ *
+ * `No LLM call, and nothing is written.` is what every other tool in this registry says, and it is
+ * exactly the claim this tool would break: it is the repair path's surface, and its subject is a
+ * write that does not exist yet. So the description states three things a client must not have to
+ * infer — that the id is validated and refused with a name rather than accepted, that nothing about
+ * the graph changes, and that the refusal is distinguishable from an error — because a client that
+ * read this as "accept it" would report a finding as handled when nothing was recorded.
+ *
+ * The `accepted`/`repaired` sentence is deliberately in the DESCRIPTION and not only in the
+ * payload: it is the contract a later store has to satisfy (S26), and a caller should read it
+ * before it reads an answer.
+ */
+const ACCEPT_FINDING_DESCRIPTION =
+  "Validate one findingId reported by lint_kg and answer whether it can be accepted." +
+  " This unit has no acceptance store yet, so it never accepts anything: it recomputes the lint," +
+  " looks the finding up by id, and refuses with a named reason (finding_not_found," +
+  " unsupported_finding_rule:<rule>, subject_ambiguous, or acceptance_unavailable)." +
+  " It writes nothing and calls no model. Nothing about the graph changes." +
+  " The answer is a JSON refusal carrying outcome, findingId, rule, reason, findingCount and" +
+  " acceptedCount, so a later 'accepted' (findingCount unchanged, acceptedCount +1) stays" +
+  " distinguishable from a 'repaired' one (both unchanged, finding absent from the next report)." +
+  " Only the id crosses: this tool accepts no finding object, and takes no other argument." +
+  " An id from another Stack or from an older report names no finding and is refused with" +
+  " finding_not_found." +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
  * The tool definitions advertised by `list_tools()`.
  *
  * Descriptions and JSON-Schema fragments are part of the client-facing contract:
@@ -282,6 +310,27 @@ export const MCP_TOOLS: readonly Tool[] = [
         },
       },
       required: ["stackId"],
+    },
+  },
+  {
+    name: "accept_finding",
+    description: ACCEPT_FINDING_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: {
+          type: "string",
+          description: REQUIRED_STACK_DESCRIPTION,
+        },
+        findingId: {
+          type: "string",
+          description:
+            "The `kgf:` id one lint_kg finding carried. Required: it is the ONLY value that" +
+            " crosses from the report to this surface, so the finding itself is recomputed from" +
+            " the Stack's stored rows and never received.",
+        },
+      },
+      required: ["stackId", "findingId"],
     },
   },
 ];

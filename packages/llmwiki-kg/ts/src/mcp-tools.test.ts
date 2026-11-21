@@ -7,36 +7,39 @@ import { describe, expect, it } from "vitest";
 import { MCP_TOOLS, listTools } from "./mcp.js";
 
 describe("listTools", () => {
-  it("advertises the four Python tools and the TS-only lint_kg, in registry order", () => {
+  it("advertises the four Python tools, then lint_kg and accept_finding, in registry order", () => {
     // The Python module docstring claims "Three tools exposed" and omits
     // list_stacks, but `list_tools()` contains four `Tool(...)` calls and
     // `call_tool` has four dispatch branches. The registry is the contract.
     // This test exists so a future reader cannot "repair" four back to three.
-    // `lint_kg` has no Python counterpart — it is this dimension's own report-only
-    // lint — and it sits LAST because the registry appends it after the four
-    // mirrored tools, whose order still matches the Python source.
+    // Neither `lint_kg` nor `accept_finding` has a Python counterpart: the lint and
+    // its repair path are this dimension's own, and they sit LAST because the
+    // registry appends them after the four mirrored tools, whose order still
+    // matches the Python source. `accept_finding` follows `lint_kg` because the
+    // writer's subject is a finding only the detector can name.
     expect(MCP_TOOLS.map((tool) => tool.name)).toEqual([
       "query_stack",
       "traverse_stack",
       "get_entities",
       "list_stacks",
       "lint_kg",
+      "accept_finding",
     ]);
   });
 
-  it("advertises five tools: four mirrored from Python, plus lint_kg", () => {
-    // Guards the exact staleness documented in the module header: four of the five
+  it("advertises six tools: four mirrored from Python, plus lint_kg and accept_finding", () => {
+    // Guards the exact staleness documented in the module header: four of the six
     // are `Tool(...)` literals in the Python source, where the prose says three; the
-    // fifth, `lint_kg`, has no Python counterpart at all. Do not align these by
-    // editing the code.
-    expect(MCP_TOOLS).toHaveLength(5);
+    // other two, `lint_kg` and `accept_finding`, have no Python counterpart at all.
+    // Do not align these by editing the code.
+    expect(MCP_TOOLS).toHaveLength(6);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(5);
+    expect(listTools()).toHaveLength(6);
   });
 
   it("requires stackId on all three graph tools", () => {

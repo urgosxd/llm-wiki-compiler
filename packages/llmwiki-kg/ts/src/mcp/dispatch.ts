@@ -5,6 +5,7 @@
 
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
+import { acceptFinding } from "./accept-finding.js";
 import { lintKg } from "./lint-kg.js";
 import { MCP_TOOLS } from "./tools.js";
 import {
@@ -50,6 +51,10 @@ export async function callTool(
       // The raw dependencies, not the resolved ones: this tool reads stored rows instead of
       // sending a request, so the handle it needs is the one the caller may have injected.
       return lintKg(args, dependencies);
+    case "accept_finding":
+      // The same reason, and the same raw handle: the writer recomputes the report the way the
+      // detector did, so it reads through the handle the caller injected rather than the pool.
+      return acceptFinding(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

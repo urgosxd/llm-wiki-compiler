@@ -2,9 +2,13 @@
  * @file packages/llmwiki-kg/ts/src/mcp-harness.ts
  * @description Shared fixtures and stubs for the split `mcp-*` test files.
  */
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { expect } from "vitest";
 
 import type { FetchLike } from "./mcp.js";
+import type { McpDependencies } from "./mcp/handlers.js";
+import { createMcpServer } from "./mcp/server.js";
 
 export const ORACLE_STACKS_BODY = `[{"id":"1146a0e7-dc44-4eac-bd62-606549aa86ce","name":"BF probe","domain":"w1bf-probe-1792602489","description":null,"scope":"stack","compilation_strategy":"incremental","synthesize_descriptions":false,"created_at":"2026-10-21T17:08:09.444263Z","updated_at":"2026-10-21T17:08:09.444263Z"},{"id":"b6c9fd8b-205f-4f5e-b482-7b540e616c86","name":"W1 Doc Probe 2","domain":"w1doc-probe-second","description":null,"scope":"stack","compilation_strategy":"incremental","synthesize_descriptions":false,"created_at":"2026-10-21T17:07:38.226251Z","updated_at":"2026-10-21T17:07:38.226251Z"},{"id":"20efd96a-f6e1-4994-8812-65113f8db4db","name":"W1 Doc Probe","domain":"w1doc-probe-main","description":null,"scope":"stack","compilation_strategy":"incremental","synthesize_descriptions":false,"created_at":"2026-10-21T17:05:32.366119Z","updated_at":"2026-10-21T17:05:32.366119Z"}]`;
 
@@ -98,6 +102,48 @@ export const CONTRACT_STACK_KEYS = [
 /** Decode a tool result's text block as the JSON document `list_stacks` answers with. */
 export function payloadOf(result: unknown): unknown {
   return JSON.parse(textOf(result)) as unknown;
+}
+
+/**
+ * Connect a real MCP client to this package's tool surface over the in-memory transport.
+ *
+ * ## Why one helper instead of a copy per suite
+ *
+ * `lint_kg` and `accept_finding` both have to be driven the way an agent reaches them: a tool
+ * registered in no `tools/list` would still pass a direct `callTool`, so each suite connects the
+ * SDK's own client and lets the protocol do the asking. Two copies of that connection are two
+ * fixtures to keep true — a client name changed in one, a teardown fixed in the other — and the
+ * second copy silently weakens whoever keeps it. So the connection lives here, once, and every
+ * suite that needs a connected client imports it.
+ *
+ * ## Why the dependencies are injected rather than resolved from the environment
+ *
+ * The fixtures these suites build live in a per-run database, and a server that resolved the
+ * process pool would read whatever Stack the machine happens to hold. A case that never reaches a
+ * read passes no dependencies at all, which is also the proof that listing a tool and refusing a
+ * call connect nothing.
+ *
+ * @param dependencies - Where the tools read from; the production defaults otherwise.
+ * @param clientName - The name the client announces in `initialize`, so a server log names the
+ *   suite that connected.
+ * @returns The connected client, and how to close both ends of the linked pair.
+ */
+export async function connectMcpClient(
+  dependencies: McpDependencies = {},
+  clientName = "mcp-harness-client",
+): Promise<{ readonly client: Client; readonly close: () => Promise<void> }> {
+  const server = createMcpServer(dependencies);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: clientName, version: "1.0.0" });
+  await client.connect(clientTransport);
+  return {
+    client,
+    close: async () => {
+      await client.close();
+      await server.close();
+    },
+  };
 }
 
 export const BASE_URL = "http://localhost:8000";

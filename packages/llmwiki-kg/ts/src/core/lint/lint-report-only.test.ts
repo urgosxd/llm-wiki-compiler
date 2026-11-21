@@ -38,6 +38,18 @@
  * A lint that silently returned nothing would satisfy a "nothing changed" assertion trivially. The
  * fixture therefore produces findings in BOTH classes and across several rules, so the pin brackets
  * a run that demonstrably judged rows, and the nine axis ids are pinned in the order S7 fixes.
+ *
+ * ## Why the WRITER is called from this file and not from the writer's own suite (S30)
+ *
+ * S30 says to extend this pin rather than rebuild it, and the fingerprint therefore has to exist
+ * once. The obvious alternative — export {@link fingerprint} from here and import it into
+ * `mcp/accept-finding.test.ts` — is refused for a reason this repository states about its own
+ * shared test modules: `test/mcp/union-inventory.ts` says "This module intentionally contains no
+ * `describe`/`it`: importing it from a suite must not register a second copy of that suite's
+ * cases." A `.test.ts` file is the opposite of that module: it declares its cases at import time,
+ * so importing the helper would arrive with a second copy of this whole suite. So the leg lives
+ * here, beside the one fingerprint, and imports the writer instead — a test-only edge upward
+ * inside one package, which no boundary rule forbids and which keeps the pin about one subject.
  */
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -45,8 +57,10 @@ import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
 import type { Database } from "../../db.js";
+import { acceptFinding } from "../../mcp/accept-finding.js";
 import { entityRef } from "../../routes/ingest/candidates.js";
 import { type KgAxisFixture, idOf, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
+import type { KgIdentifiedFinding } from "./findings.js";
 import { lintKgStack } from "./lint-stack.js";
 
 /**
@@ -246,6 +260,64 @@ describe("lint_kg is report-only", () => {
       expect(moved).toEqual(["ontology_entities"]);
       expect(mutated.ontology_entities?.startsWith("3 rows")).toBe(true);
       expect(before.ontology_entities?.startsWith("3 rows")).toBe(true);
+    });
+  });
+});
+
+/** The live id one rule's finding carries in a composed report, refusing a rule it never fired. */
+function idOfRule(findings: readonly KgIdentifiedFinding[], rule: string): string {
+  const [found] = findings.filter((finding) => finding.rule === rule);
+  expect(found, `the report carries no ${rule} finding`).toBeDefined();
+  return found?.id ?? "";
+}
+
+/**
+ * The reason `accept_finding` answers with, and whether it answered as a domain outcome.
+ *
+ * @param db - Handle the writer recomputes the report through.
+ * @param stackId - The Stack the call names.
+ * @param findingId - The id the call names.
+ * @returns The refusal's `reason` and the answer's own `isError` flag.
+ */
+async function refusalOf(
+  db: Database,
+  stackId: string,
+  findingId: string,
+): Promise<{ reason: string; isError: boolean | undefined }> {
+  const answer = await acceptFinding({ stackId, findingId }, { database: db });
+  const [block] = answer.content as readonly { text?: string }[];
+  const payload = JSON.parse(block?.text ?? "{}") as { reason?: string };
+  return { reason: payload.reason ?? "", isError: answer.isError };
+}
+
+describe("the writer family is report-only too", () => {
+  it("leaves every read row byte-identical across three accept_finding calls", async () => {
+    await withKgAxisFixture("accept-finding-report-only", async (fixture) => {
+      const { db, stackId } = fixture;
+      await seed(fixture);
+      const report = await lintKgStack(db, stackId);
+      // The three ids S30 names: one valid, one on an unsupported rule, one that names nothing.
+      const ids = [
+        idOfRule(report.findings, "kg.orphan-entity"),
+        idOfRule(report.findings, "kg.type-undeclared"),
+        "kgf:0000000000000000",
+      ];
+      const before = await fingerprint(db, stackId);
+
+      const answers = [];
+      for (const findingId of ids) answers.push(await refusalOf(db, stackId, findingId));
+
+      const after = await fingerprint(db, stackId);
+      // The pin: full row content of every table the writer can reach, unchanged.
+      expect(after).toEqual(before);
+      // And the calls were not inert: each reached the writer's own three branches, none was an
+      // argument refusal answered before a single read.
+      expect(answers.map((answer) => answer.reason)).toEqual([
+        "acceptance_unavailable",
+        "unsupported_finding_rule:kg.type-undeclared",
+        "finding_not_found",
+      ]);
+      expect(answers.filter((answer) => answer.isError === true)).toEqual([]);
     });
   });
 });
