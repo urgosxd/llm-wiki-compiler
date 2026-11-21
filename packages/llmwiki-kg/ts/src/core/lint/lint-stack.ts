@@ -33,6 +33,15 @@
  * order is: concatenating in the axis order makes two runs over unchanged data byte-identical,
  * which is what makes a diff between two lints mean something.
  *
+ * ## Why the ids are stamped here, after the concatenation and before the return
+ *
+ * The id a finding carries (S24) is derived from the finding's own content plus its occurrence
+ * among content-identical findings, and the occurrence is assigned by scanning the composed list
+ * in the order it is served. No detector can see that order, so no detector can assign it: the
+ * rules answer content and this entry point answers identity, in one statement, once. Stamping
+ * here also means a rule cannot mint an id of its own and quietly become a second definition of
+ * what makes two findings the same.
+ *
  * Read-only and deterministic (S1): every detector and every measurement issues `select`s and this
  * module issues none of its own.
  */
@@ -41,7 +50,8 @@ import type { HealthAxisRecord } from "@repo/foundation/health-report";
 import type { Database } from "../../db.js";
 import { measureGraphCycles } from "./cycle-axis.js";
 import { measureDuplicateEntities } from "./duplicate-entity-axis.js";
-import type { KgFinding } from "./findings.js";
+import { stampFindingIds } from "./finding-id.js";
+import type { KgIdentifiedFinding } from "./findings.js";
 import { detectMissingRelations } from "./missing-relation.js";
 import { measureMissingRelations } from "./missing-relation-axis.js";
 import { detectOrphanEntities } from "./orphan-entity.js";
@@ -54,8 +64,8 @@ import { measureTypeComposition } from "./type-composition-axis.js";
 
 /** One Stack's lint: the findings every rule produced, and one record per axis, in fixed order. */
 export interface KgLintResult {
-  /** Every finding, concatenated in the axis order below. */
-  readonly findings: readonly KgFinding[];
+  /** Every finding, concatenated in the axis order below, each carrying its own id (S24). */
+  readonly findings: readonly KgIdentifiedFinding[];
   /** The nine records, in the report's fixed order. */
   readonly axes: readonly HealthAxisRecord[];
 }
@@ -83,7 +93,12 @@ export async function lintKgStack(tx: Database, stackId: string): Promise<KgLint
   const cycles = measureGraphCycles(tx, stackId);
   const [entityComposition, relationshipComposition] = await measureTypeComposition(tx, stackId);
   return {
-    findings: [...orphanFindings, ...missingFindings, ...typeFindings, ...pairFindings],
+    findings: stampFindingIds(stackId, [
+      ...orphanFindings,
+      ...missingFindings,
+      ...typeFindings,
+      ...pairFindings,
+    ]),
     axes: [
       orphans,
       missing,

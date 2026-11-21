@@ -77,6 +77,17 @@
  * copy: four private copies of one comparator are four chances to disagree about what "the
  * report's order" is. Where one subject legitimately carries several findings, the message is
  * the final key and {@link sortFindingsByMessage} states that variant once.
+ *
+ * ## Why the id lives on {@link KgIdentifiedFinding} and not on {@link KgFinding}
+ *
+ * A rule decides CONTENT; the report carries IDENTITY. {@link KgFinding} is what a detector
+ * answers, and it holds no id, because a rule that minted its own id would be a second definition
+ * of identity — one per rule, free to disagree with the others about what makes two findings the
+ * same. The id is stamped once, over the whole composed report, by `finding-id.ts`, so there is
+ * one derivation and every rule inherits it. The stamping also has to happen after composition:
+ * the occurrence counter an id carries is assigned by scanning the report's own order, and no
+ * single detector can see that order. Keeping the pre-id shape as its own type is what holds each
+ * detector's return annotation honest rather than letting a rule claim it knows an id it does not.
  */
 
 /** How loudly a finding speaks, in the wiki linter's vocabulary — never a provenance tier. */
@@ -106,6 +117,10 @@ export type KgFindingClass = "entity" | "relationship";
  * One finding of the KG lint: a rule, a severity, a provenance tier, a class, a subject, a
  * sentence.
  *
+ * This is the CONTENT a rule decides, and the type every detector answers. The id a report serves
+ * is stamped over the composed list and belongs to {@link KgIdentifiedFinding}, never to a rule's
+ * own answer — see the header for why that separation is the point.
+ *
  * Every field is required and readonly. Required because each one answers a question a consumer
  * actually asks (which rule, how loud, can I reproduce it, over which class, about what, and
  * why), and readonly because a finding is a statement about a past read: a caller that edited
@@ -124,6 +139,23 @@ export interface KgFinding {
   readonly subject: string;
   /** What the rule found, in one sentence, naming the subject and the declaration it judged. */
   readonly message: string;
+}
+
+/**
+ * A finding as the composed report serves it: the rule's content plus the id that names it.
+ *
+ * The id is derived from the content itself (see `core/lint/finding-id.ts`), so the report is
+ * self-describing: a reader that received only the JSON can recompute the id of a finding it
+ * holds, and a later accept call can name one finding without ever receiving the object. Nothing
+ * in this package may invent an id another way — that is the whole reason the id is stamped in
+ * one place, over the composed list, after every rule has spoken.
+ *
+ * Every detector, axis measurement and ordering helper keeps taking {@link KgFinding}, because
+ * none of them has any business reading an id, and a rule cannot be tempted to mint one.
+ */
+export interface KgIdentifiedFinding extends KgFinding {
+  /** `kgf:` and sixteen hex characters of the sha256 over the finding's own content. */
+  readonly id: string;
 }
 
 /**

@@ -24,19 +24,28 @@
  * An empty Stack would make "the tool returned the composition" true of an empty answer. One
  * entity nothing links gives A5 exactly one finding to report, so the finding list is non-empty
  * and its content is checked, not merely its length.
+ *
+ * ## Why the expected finding's id is derived instead of written out
+ *
+ * S24 makes the id a function of the finding's own content, so a hex constant copied into this
+ * file would be a claim a reader cannot verify and would keep passing after the derivation
+ * changed. The expectation is therefore computed from the finding's content through the one
+ * derivation the package has (`core/lint/finding-id.ts`), and this case pins the part that is its
+ * own: the tool serves the id the report carries. The derivation itself, against `node:crypto`
+ * over the canonical array, is pinned in `core/lint/finding-id.test.ts`.
  */
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
 import { createDatabase } from "../db.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
-import { payloadOf, textOf } from "../mcp-harness.js";
-import type { McpDependencies } from "./handlers.js";
+import { deriveFindingId } from "../core/lint/finding-id.js";
+import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
 import { freshDatabaseUrl, newStack } from "../schema-open-classification-harness.js";
 import { withClient } from "../testing/per-run-database.js";
-import { createMcpServer } from "./server.js";
+
+/** The name this suite's client announces, so a server log names the suite that connected. */
+const CLIENT_NAME = "lint-kg-test-client";
 
 /** The one rule a Stack holding one unlinked entity can produce, and the words it emits. */
 const ORPHAN_FINDING = {
@@ -55,32 +64,13 @@ interface LintPayload {
 }
 
 /**
- * Connect a real MCP client to the tool surface.
+ * The one finding a Stack holding one unlinked entity produces, with the id its content earns.
  *
- * The database handle is injected rather than resolved from the environment: the fixture lives in
- * a per-run database, and a tool that opened the process pool would read whatever Stack the
- * machine happens to hold. The two cases that never reach a read pass no dependencies at all,
- * which is also the proof that listing a tool and refusing a call connect nothing.
- *
- * @param dependencies - Where the tools read from; the production defaults otherwise.
- * @returns The connected client and how to close both ends.
+ * @param stackId - The Stack the report was composed for, which the id is derived with.
+ * @returns The expected finding, exactly as `lint_kg` is expected to serve it.
  */
-async function connect(dependencies: McpDependencies = {}): Promise<{
-  readonly client: Client;
-  readonly close: () => Promise<void>;
-}> {
-  const server = createMcpServer(dependencies);
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: "lint-kg-test-client", version: "1.0.0" });
-  await client.connect(clientTransport);
-  return {
-    client,
-    close: async () => {
-      await client.close();
-      await server.close();
-    },
-  };
+function orphanFindingWithId(stackId: string): unknown {
+  return { ...ORPHAN_FINDING, id: deriveFindingId(stackId, ORPHAN_FINDING, 0) };
 }
 
 /** One Stack holding a single entity no relationship touches. */
@@ -94,7 +84,7 @@ async function stackWithOneOrphan(client: Sql, slug: string): Promise<string> {
 
 describe("lint_kg — the MCP twin of the KG lint, as advertised", () => {
   it("advertises the tool with the report-only description it can be held to", async () => {
-    const { client, close } = await connect();
+    const { client, close } = await connectMcpClient({}, CLIENT_NAME);
     try {
       const listed = (await client.listTools()).tools;
       const tool = listed.find((candidate) => candidate.name === "lint_kg");
@@ -116,7 +106,7 @@ describe("lint_kg — the findings and axes it answers with", () => {
       const database = createDatabase(client);
       const expected = await lintKgStack(database, stackId);
 
-      const mcp = await connect({ database });
+      const mcp = await connectMcpClient({ database }, CLIENT_NAME);
       try {
         const answer = await mcp.client.callTool({
           name: "lint_kg",
@@ -124,7 +114,7 @@ describe("lint_kg — the findings and axes it answers with", () => {
         });
         const payload = payloadOf(answer) as LintPayload;
 
-        expect(payload.findings).toEqual([ORPHAN_FINDING]);
+        expect(payload.findings).toEqual([orphanFindingWithId(stackId)]);
         expect(payload.findings).toEqual(expected.findings);
         expect(expected.axes).toHaveLength(9);
         expect(payload.axes.map((axis) => axis.axis)).toEqual(
@@ -137,7 +127,7 @@ describe("lint_kg — the findings and axes it answers with", () => {
   });
 
   it("refuses a call that names no Stack, in the wording every graph tool uses", async () => {
-    const { client, close } = await connect();
+    const { client, close } = await connectMcpClient({}, CLIENT_NAME);
     try {
       const answer = await client.callTool({ name: "lint_kg", arguments: {} });
       expect(textOf(answer)).toBe("Error: 'stackId' must be provided.");
