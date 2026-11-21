@@ -220,12 +220,12 @@ the lint's own result (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-72`; the sh
 `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:66-71`).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
-`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:72`), which is
+`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:82`), which is
 the same function the health route calls
 (`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
 would be a second composer, free to decide a Stack was judged by fewer rules than the route
 judged it by. The dispatch hands it the **unresolved** dependencies, because this tool reads
-stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:49-52`).
+stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:50-53`).
 
 **One finding shape, and every field is required.** `rule`, `severity`, `tier`, `class`,
 `subject`, `message` (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:129-142`), plus the
@@ -245,7 +245,7 @@ optional (`:135`) because a missing tier reads as "unknown provenance" in a repo
 other finding has one.
 
 **The nine records, in this order**
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:87-97`): `A5-orphan-entity`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:102-112`): `A5-orphan-entity`,
 `A6-missing-relation`, `A7-duplicate-entity`, `A8-type-undeclared`, `A8-type-unused`,
 `A9-relationship-domain-range`, `A10-graph-cycles`, `A11-type-composition/entities`,
 `A11-type-composition/relationships`. Each carries its `count`, the `population` it was
@@ -548,7 +548,7 @@ accept text/event-stream"}}` — which means the MCP chain ran, where the pre-br
 had answered `404`. The exact-path route answers `404 {"detail":"Not Found"}` for
 `/mcp/mcp` and `/mcp/<anything>`, identical to any path no router knows, and the test
 `does not claim /mcp/mcp: only the exact path is served`
-(`packages/llmwiki-kg/ts/src/kg-app.test.ts:129`) compares the nested path against a
+(`packages/llmwiki-kg/ts/src/kg-app.test.ts:138`) compares the nested path against a
 non-KG route inside the same test, so the assertion is "the MCP handler never ran" rather
 than a literal string.
 
@@ -559,7 +559,7 @@ chain for the other two methods at all, so the SSE stream would be silently drop
 no error, just a client that waits forever — and session teardown would answer as an
 unmounted path. That is why the registration is `app.all`, and
 `still serves GET and DELETE, the transport's SSE and session methods`
-(`packages/llmwiki-kg/ts/src/kg-app.test.ts:145`) pins both.
+(`packages/llmwiki-kg/ts/src/kg-app.test.ts:154`) pins both.
 
 ### The error middleware is what keeps a parse failure in the KG envelope
 
@@ -583,7 +583,7 @@ the parser's `next(err)`. It answers a parse failure with a fixed
 fix: `400`, `application/json; charset=utf-8`, body exactly
 `{"detail":"Invalid JSON body"}`, and no `SyntaxError`, no `node_modules`, no stack frame.
 `is answered with the KG error envelope, never an HTML stack trace`
-(`packages/llmwiki-kg/ts/src/kg-app.test.ts:72`) asserts that envelope and each of those
+(`packages/llmwiki-kg/ts/src/kg-app.test.ts:81`) asserts that envelope and each of those
 absences.
 
 **Why this is spelled out.** The middleware does not explain itself. An error handler
@@ -689,4 +689,4 @@ MCP session, asserting `initialize` and then that `tools/list` advertises all 19
 
 A negative control belongs with that: an unmatched path such as `/mcp-nope` must answer
 the router-never-ran body `{"detail":"Not Found"}`, which is what
-`packages/llmwiki-kg/ts/src/kg-app.test.ts:129` asserts for `/mcp/mcp`.
+`packages/llmwiki-kg/ts/src/kg-app.test.ts:138` asserts for `/mcp/mcp`.

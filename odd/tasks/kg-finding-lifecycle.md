@@ -61,9 +61,9 @@ Status: Phase 1 accepted; Phase 2 in progress — design ruled, behaviour being 
 
 ### The ruled unit: `accept_finding` with no store (S24-S31)
 
-**S24 — `findingId` is introduced by this unit, and its definition is part of the deliverable.** `findingId` does not exist in the repository today; this unit introduces it. Definition, recorded verbatim: `findingId` is `kgf:` followed by the first 16 lowercase hex characters of `sha256` over a canonical JSON array of `[stackId, rule, class, subject, message, occurrence]`, where `occurrence` is the 0-based index of the finding among findings with an identical `(rule, class, subject, message)` tuple in the report's own stable order.
+**S24 — `findingId` is introduced by this unit, and its definition and its stability rule are both part of the deliverable.** `findingId` does not exist in the repository today; this unit introduces it. Definition, recorded verbatim: `findingId` is `kgf:` followed by the first 16 lowercase hex characters of `sha256` over a canonical JSON array of `[stackId, rule, class, subject, message, occurrence]`, where `occurrence` is the 0-based index of the finding among findings with an identical `(rule, class, subject, message)` tuple in the report's own stable order.
 
-**S24 — Stability rule, stated exactly.** The id is stable across runs over unchanged data, because the detector is read-only and ordered; when the underlying data changes between a lint run and an accept call, the id may name no finding, and the writer answers `finding_not_found` — a stale id can never select a different finding's content, because the id is derived from that content; two content-identical findings are distinguishable only by `occurrence`, and a content-identical finding at the same ordinal is by definition indistinguishable. Because this unit stores nothing, a stale id can only produce a refusal.
+**Stability rule, stated exactly.** The id is stable across runs over unchanged data, because the detector is read-only and ordered; when the underlying data changes between a lint run and an accept call, the id may name no finding, and the writer answers `finding_not_found` — a stale id can never select a different finding's content, because the id is derived from that content; two content-identical findings are distinguishable only by `occurrence`, and a content-identical finding at the same ordinal is by definition indistinguishable. Because this unit stores nothing, a stale id can only produce a refusal.
 
 **S25 — The refusal vocabulary, each an exact token.** `finding_not_found` (no finding in the current report carries that id — the data moved or the finding is gone); `unsupported_finding_rule:<rule>` (the finding matched a rule whose subject is not a row identity, so it can never be accepted without a store — five of the six rules); `subject_ambiguous` (the rule anchors to rows but the subject resolves to zero rows or more than one — today this is `kg.orphan-entity`); `acceptance_unavailable` (the rule anchors to exactly one row but this unit has no store to record the acceptance).
 
@@ -238,3 +238,57 @@ ran `fallow:ci` and then `tsc --noEmit`. `fallow:ci` compared nothing on `427c60
 ref, local `main`, already contained that HEAD — and compared the changeset on the three later
 commits, printing `0 dead-code, 0 complexity, 0 duplication introduced since main (verdict
 pass)`. `T6`, the parent's serialised gate run, remains open.
+
+### L4
+
+Independent verification of the delivered unit, and the gate-conformance round that followed it.
+
+**The verdict, plainly.** Gate **RED** on two of the six gates — `lint` reported three
+`max-lines-per-function` violations (limit 39) and `fallow:kg` reported `dead_code_introduced: 7`
+and `duplication_introduced: 2` (verdict `fail`) — while **all six invariants PASSED** and the
+writer surface was found sound: `accept_finding` receives an id and nothing else, recomputes the
+report itself, writes nothing, and refuses by name. Nothing about the design was in question; the
+round was conformance only, and no behaviour changed.
+
+**The five defects, and their fix.**
+
+1. **Three `max-lines-per-function` violations.** `accept-finding.ts:281` `acceptFinding` was 71
+   lines; `finding-id.test.ts:75` and `accept-finding.test.ts:151` were two oversized `describe`
+   bodies (85 and 43 lines). `acceptFinding` is now three named steps — `checkedAcceptance`,
+   `recomputedReport`, `findingRefusal` — each under 40 lines, and the two `describe` blocks were
+   split along the claims they already made. No assertion was weakened and no test was removed;
+   the emitted payload is byte-identical (keys, order and the four reason tokens unchanged).
+2. **Seven dead exports in the KG package.** `finding-id.ts:55 FINDING_ID_PREFIX`,
+   `accept-finding.ts:81/84/87 FINDING_NOT_FOUND|SUBJECT_AMBIGUOUS|ACCEPTANCE_UNAVAILABLE`,
+   `:101 unsupportedFindingRule`, `:142 RULE_ANCHORS` and `:199 FindingRefusal` are now
+   module-local. No test imported any of them, so the names stay as named constants (the reason
+   tokens were never inlined) and only the `export` keyword went.
+3. **One clone group duplicating the `stackId` prologue** (`accept-finding.ts:282-292` against
+   `lint-kg.ts:60-70`). Both now call ONE shared guard, `checkedStackId` in `mcp/handlers.ts`, and
+   the refusal wording is unchanged: `lint-kg.test.ts` still asserts
+   `Error: 'stackId' must be provided.` and the `stackIdProblem` sentence, `accept-finding.test.ts`
+   still asserts its own two `findingId` refusals.
+4. **One clone group inside the test file** — the six-rule seeding prologue at
+   `accept-finding.test.ts:204-208` and `:295-299`. It is one helper now, `withSeededReport`, which
+   differs between the two cases only by the fixture name it is given.
+5. **Five stale `docs/kg-mcp.md` citations and two stale test titles.** Lines this branch inserted
+   above them had displaced the numbers; each target was re-read and corrected rather than
+   re-guessed — `lint-stack.ts:72` → `:82` for `lintKgStack`, `lint-stack.ts:87-97` → `:102-112` for
+   the nine axis records, `dispatch.ts:49-52` → `:50-53` (the old range stopped short of
+   `return lintKg`), and `kg-app.test.ts:72/129/145` → `:81/138/154`. The two `18-name` test titles
+   (`test/mcp/stdio-self-served-kg.test.ts`, `test/mcp/mcp-auth-policy.test.ts:28`) now say
+   nineteen, which is what both already assert; no assertion changed.
+
+**A confirmed slice wart, recorded and not rewritten.** `99e441e5` has `lint-kg.test.ts` importing
+`connectMcpClient` from `mcp-harness.ts`, and that helper only lands in `5d8859f8` — so that
+commit does not build alone. Confirmed, recorded here, and deliberately NOT rewritten: the history
+is not being rebased, and the branch tip is what the gate of record measures.
+
+**A pre-existing flake, and not this branch's.** `one-image-both-mcp-surfaces.test.ts` —
+`keeps a wiki tool answering after a KG tool fails` — reproduces at baseline `7a4ca774` (the commit
+before this branch's first slice) in 3 of 7 concurrent runs, and passes 4 of 4 serial runs. It is
+concurrent-suite pressure that predates this branch, not a regression introduced by it.
+
+**S7 is deliberately unimplemented, by ruling.** L2 R2 refused `verified` as the acceptance store,
+so "read the existing verdict" has no compliant implementation in this unit. Its successor is named
+in `## Follow-ups`: the `lint_findings` store, `Risk: item 1`, its own unit.
