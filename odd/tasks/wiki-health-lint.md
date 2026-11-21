@@ -59,7 +59,7 @@ Only the primary source is relational (`wiki.pages.source_identity`); additional
 ## Tasks
 
 - **T1** — S5, S6, S10, S11, S13 — **Load-bearing: runs first and alone, before any axis rides on it.** Per-axis report substrate carrying the absolute count, the population it was measured against, and a third `no-verificado` state; an explicit scope statement in words naming which population each number describes; a file-backed Stack (`packages/wiki/src/linter/index.ts:269-283`) produces `no-verificado` rather than a zero; `deterministicErrors` surfaced here or deleted. No new tool, no new endpoint. — commit: b5e1cfaa, 9dfed6cc
-- **T2** — S3 (A1), S12, S1 — A1 direction 1: concept page with no source, under the NULL discipline (deliberate NULL versus an unresolvable reference; the unresolvable case belongs to A3 in T4). — commit: pending
+- **T2** — S3 (A1), S12, S1 — A1 direction 1: concept page with no source, under the NULL discipline (deliberate NULL versus an unresolvable reference; the unresolvable case belongs to A3 in T4). — commit: 3d217ee2
 - **T3** — S3 (A1), S1 — A1 direction 2: source row whose `concept_slugs` array is empty. — commit: pending
 - **T4** — S3 (A3), S1 — A3 fake source: a `wiki.pages.source_identity` with no matching row in `wiki.source_documents`. — commit: pending
 - **T5** — S3 (A2), S5 — A2 freshness: reuse the existing content-hash staleness detection unchanged; add population and named items to the report. — commit: pending
@@ -107,7 +107,7 @@ All three strings MATCH the expected values character for character, checked bef
 - T9 (S7/S2) landed as commit `0b95315f`: `test/fixtures/report-only.ts` and `test/lint-report-only.test.ts`, 356 authored test lines, no source line. T9's task line above carries that SHA.
 - S5 amended in the substrate, at the Manager's instruction: `HealthAxisReportV1` gained `populationLabel`, REQUIRED when `state` is `measured` and absent on a `no-verificado` axis, and `buildHealthReportV1` refuses a measurement whose population nobody labelled with its own reason — the same runtime guard that already refuses "0 of 0", "9 of 2" and "3 findings, none named". Rationale: a count with no population lies by omission, and a population with no label lies the same way in the other direction — "0 of 300" over concept pages and "0 of 300" over concept pages AND query pages are the same digits over different facts.
 - `test/parity/__golden__/sdk.lint.json` is UNCHANGED by that amendment, and the reason is the point: no axis is measured yet, a `no-verificado` axis carries no label, so no new key exists to serialize. Regenerated with `UPDATE_GOLDEN=1` and the file stayed byte-identical to HEAD.
-- This commit is the one that carries this entry; the document cannot name its own SHA.
+- The commit carrying this entry is `daf6d3b0`; a commit cannot name its own SHA, so it is recorded here.
 
 **L6 — T2 blocked on a schema premise, awaiting the Manager's ruling. T2 stays `pending`.**
 The instruction for A1 direction 1 assumes `wiki.pages.compiled_hash`. That column does not exist on that table. Evidence, from `packages/wiki/src/dimensions/wiki/schema.sql`:
