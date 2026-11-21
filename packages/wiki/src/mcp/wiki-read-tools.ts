@@ -27,20 +27,18 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { generateAnswer } from "../commands/query.js";
 import { buildContextPack } from "../context/build.js";
-import { createDimensionsDatabase } from "../dimensions/activation.js";
+import type { PageContentSeam } from "../dimensions/wiki/page-content-seam.js";
+import { withPageContentSeam } from "../dimensions/wiki/page-content-seam.js";
 import {
   withEmbeddingStoreSource,
   withPageScan,
-  withPageSource,
   withRegistrySource,
   withSourceDocuments,
 } from "../dimensions/wiki/page-source-seam.js";
-import { createPageListingSource } from "../dimensions/wiki/page-write-sink.js";
 import { lint } from "../linter/index.js";
-import { getPage } from "../pages/list.js";
-import type { PageListingSource } from "../pages/list.js";
-import { readPageRecord, pageLinkRefs } from "../pages/read.js";
+import { pageLinkRefs } from "../pages/read.js";
 import type { PageLinkRef } from "../pages/read.js";
+import { assertSafeSlug } from "../viewer/path-safety.js";
 import { parseQualifiedPageId, qualifiedPageId } from "../utils/page-id.js";
 import { pickSearchRefs, loadSelectedRefs } from "../search/retrieval.js";
 import { collectStatus } from "../status/collect.js";
@@ -226,34 +224,43 @@ function lookupScope(slug: string): {
 }
 
 /**
- * Resolve one page by slug or qualified page id, from the registry when there is one.
+ * Resolve one page by slug or qualified page id, through the page-content seam.
  *
- * ## Why both sources are tried, in this order
+ * ## Why the seam, and not a backend of its own
  *
- * `concepts` before `queries` is the contract `read_page` has always documented, and
- * the registry source is asked in that same order so a slug that exists in both
- * resolves identically whether it came from a row or a file.
+ * Which storage answers is not this tool's question. `withPageContentSeam` resolves the
+ * run's authority ONCE and hands back the single-page projection, so `read_page` cannot
+ * disagree with any sibling consumer about which backend served a page. Choosing a
+ * backend HERE is what produced two truths one layer down, and this function no longer
+ * has the branch to choose with.
  *
- * A QUALIFIED id (`queries/x`) is a different question and gets a different answer: it
- * addresses that one directory and never the other, because an explicit namespace is
- * what the caller used to disambiguate. It is resolved against the SAME source the bare
- * form uses, so the two branches of this function cannot disagree about which page a
- * given id names.
+ * ## The lookup order is the tool's contract, not the backend's
  *
- * The fallback is not defensive padding: a project with no database is a supported
- * deployment, and on it `pageSource` is `undefined` and the on-disk read is the only
- * correct answer. The two paths cannot disagree about a slug that exists in both,
- * because the registry is the compiled copy of that file.
+ * `concepts` before `queries` for a BARE slug is the contract `read_page` has always
+ * documented, and it is applied here — above the seam — so a slug that exists in both
+ * resolves identically on both backends. A QUALIFIED id (`queries/x`) is a different
+ * question: it addresses that one directory and never the other, because an explicit
+ * namespace is what the caller used to disambiguate. A namespace that is not a wiki
+ * directory addresses nothing, so the list comes back EMPTY and the answer is `null`.
  *
- * @param root - Absolute path to the wiki project root.
+ * Orphaned pages are skipped, exactly as before: serving one would answer with a body no
+ * compilation claims any more.
+ *
+ * ## Why the page part is validated HERE
+ *
+ * `getPage` — the single-page read on every backend — refuses a page part that could
+ * never be a page (`assertSafeSlug`: separators, NUL, `.`/`..`, empty), while the seam's
+ * ROW projection reaches the column without that check. Calling the same function keeps
+ * ONE refusal vocabulary for the argument, whichever backend answered, instead of letting
+ * the message depend on storage.
+ *
  * @param slug - Page slug without the `.md` extension, or a qualified page id.
- * @param pageSource - Registry-backed reader, or `undefined` to read from disk.
- * @returns The page, or `null` when neither source has it.
+ * @param seam - The page-content seam for this run's resolved backend.
+ * @returns The page, or `null` when the resolved backend has no such page.
  */
 async function readPageBySlug(
-  root: string,
   slug: string,
-  pageSource: PageListingSource | undefined,
+  seam: PageContentSeam,
 ): Promise<{
   slug: string;
   title: string;
@@ -261,29 +268,20 @@ async function readPageBySlug(
   body: string;
   links: readonly PageLinkRef[];
 } | null> {
-  if (pageSource === undefined) {
-    const record = await readPageRecord(root, slug);
-    if (record === null) return null;
-    // `links` is OPTIONAL on `PageRecord` because other producers of that shape cannot
-    // fill it; the WIRE field is not optional, so it is resolved here from the same
-    // helper `readPageRecord` uses.
-    return { ...record, links: record.links ?? pageLinkRefs(record.body) };
-  }
   const { directories, pageSlug, qualified } = lookupScope(slug);
   for (const pageDirectory of directories) {
-    const page = await getPage(root, { pageDirectory, slug: pageSlug }, pageSource);
-    // Orphaned pages are skipped to match `readPageRecord`, which only reports a page
-    // whose sources still exist. Serving one would answer with a body no compilation
-    // claims any more.
+    // Per directory, where the lookup would have reached a reader: the refusal fires at
+    // the same point it did when the read was delegated to `getPage`.
+    assertSafeSlug(pageSlug);
+    const page = await seam.get(pageDirectory, pageSlug);
     if (page === null || page.orphaned) continue;
     const body = page.body ?? "";
-    // Both branches take the links from the SAME helper over the body, so the wire
-    // object cannot differ by source. The body is already in hand, so this costs no
-    // extra query — and it reads the page's own wikilinks rather than the curated
-    // overlay, which is a different (review-added) edge set.
+    // `links` comes from the body the backend answered with, so the wire object cannot
+    // differ by source: they are the page's own wikilinks, never the curated overlay,
+    // which is a different (review-added) edge set.
     return {
-      // A bare read reports the bare stem it found; a qualified read reports the id
-      // it was given, which is the form a caller can pass straight back.
+      // A bare read reports the bare stem it found; a qualified read reports the id it
+      // was given, which is the form a caller can pass straight back.
       slug: qualified ? qualifiedPageId(pageDirectory, page.slug) : page.slug,
       title: page.title,
       summary: page.summary,
@@ -298,12 +296,14 @@ async function readPageBySlug(
  * Test seam for {@link readPageBySlug}, which builds its own environment lookup.
  *
  * Exists so the suite can inject a specific Stack instead of mutating global env, and
- * so the registry path can be exercised without constructing an MCP server.
+ * so the row path can be exercised without constructing an MCP server. It runs the SAME
+ * resolver the tool runs: a test seam with its own backend choice would stop testing the
+ * tool's read path the moment the two drifted apart.
  *
  * @param root - Absolute path to the wiki project root.
  * @param slug - Page slug without the `.md` extension, or a qualified page id.
- * @param stackId - Stack whose registry should be read.
- * @returns The page, or `null` when the registry has no such page.
+ * @param stackId - Stack whose pages should be read.
+ * @returns The page, or `null` when that Stack has no such page.
  */
 export async function readPageBySlugForTest(
   root: string,
@@ -311,12 +311,7 @@ export async function readPageBySlugForTest(
   stackId: string,
 ): Promise<{ slug: string; title: string; summary: string; body: string } | null> {
   const env = { ...process.env, AKS_STACK_ID: stackId };
-  const dimensionsDb = createDimensionsDatabase(env);
-  try {
-    return await readPageBySlug(root, slug, createPageListingSource(dimensionsDb.db, stackId));
-  } finally {
-    await dimensionsDb.close();
-  }
+  return await withPageContentSeam(env, async (seam) => await readPageBySlug(slug, seam), { root });
 }
 
 function registerReadTool(server: McpServer, root: string): void {
@@ -350,7 +345,9 @@ function registerReadTool(server: McpServer, root: string): void {
     },
     async ({ slug, stackId }) => {
       const page = await withRequestEnv(stackId, (env) =>
-        withPageSource(env, (pageSource) => readPageBySlug(root, slug, pageSource)),
+        // The seam resolves the backend ONCE; the tool never learns which one answered,
+        // so it cannot pick a backend that a sibling consumer disagrees with.
+        withPageContentSeam(env, async (seam) => await readPageBySlug(slug, seam), { root }),
       );
       // A nonexistent Stack is a REFUSAL, distinct from a missing page: the caller
       // asked about a wiki that is not there, so "Page not found" would be true and
