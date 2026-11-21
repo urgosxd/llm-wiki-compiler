@@ -1,8 +1,9 @@
 # Page override layer
 
 Feature: a human override store keyed to a page, applied on top of the derived page and never written by a compile.
-State: Phase 1 complete and ruled (L3, L4): there is NO single page-serving seam. S14 was struck as unsatisfiable and is replaced by S14' — cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference.
-T1 (consolidation) is the sole deliverable of branch `feat/page-override-layer` and is in progress with six slices, U1, U2a, U2b, U3, U4, U5; the seam carries the read_page and citation fault contracts (L5). Three commits stand so far: 387f8746 (docs), 1a354ed5 (seam), a9192ecb (contracts); U5 aligns the two backends' field mapping on the side the compiler's write path proves canonical; T2–T6 are deferred to a follow-up unit.
+State: Phase 1 complete and ruled (L3, L4) — there is NO single page-serving seam; S14 was struck as unsatisfiable and is replaced by S14' (cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference).
+T1 (the consolidation) is COMPLETE on branch `feat/page-override-layer`: six slices — U1, U2a, U2b, U3, U4, U5 — delivered in eight commits, in order 387f8746, 1a354ed5, a9192ecb, 3684e375, 70310773, 493ed75c, 0985d55a, 7edec899; 46820348 and 0480a058 are documentation commits on the same branch. What T1 found and what it left named is L9.
+T2–T6 are deferred to a follow-up unit and are NOT delivered here: the compiled page-content hash, the override store, expiry semantics, visibility, and the acceptance suite remain unwritten.
 
 ## Specs
 
@@ -152,7 +153,7 @@ UNVERIFIED: the workspace has no node_modules and installs were not run, so type
 
 | Task | What | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 (THIS UNIT) — consolidation: one page-content shape returning effective content for both backends, covering `read_page`, the answer-citation index, the viewer snapshot and the GraphML/JSON-LD/OKF export producers, plus the linter divergence | Create one page-content seam that both the row backend and the disk backend pass through, returning effective content, covering `read_page`, the answer-citation index, the viewer snapshot and the GraphML/JSON-LD/OKF export producers, and pin the approved exit criterion S14' (cross-consumer key-set parity per backend; cross-backend field parity or a declared named difference). | S1, S2, S14', S15 | gentle-ai-worker (high risk item 3: a page-serving contract every consumer passes through) | pending |
+| T1 (THIS UNIT) — consolidation: one page-content shape returning effective content for both backends, covering `read_page`, the answer-citation index, the viewer snapshot and the GraphML/JSON-LD/OKF export producers, plus the linter divergence | Create one page-content seam that both the row backend and the disk backend pass through, returning effective content, covering `read_page`, the answer-citation index, the viewer snapshot and the GraphML/JSON-LD/OKF export producers, and pin the approved exit criterion S14' (cross-consumer key-set parity per backend; cross-backend field parity or a declared named difference). | S1, S2, S14', S15 | gentle-ai-worker (high risk item 3: a page-serving contract every consumer passes through) | DONE — commit ledger below |
 | T2 | Persist a compiled page-content hash at compile time. | S4, S7 | gentle-ai-worker | pending follow-up — moves to a new unit; not delivered here |
 | T3 | Override store table + `override_page` write with the `page_changed` and `page_not_found` refusals. | S5, S6, S12 | gentle-ai-worker (high risk item 1: a new store holding human decisions nothing can reconstruct) | pending follow-up — moves to a new unit; not delivered here |
 | T4 | Apply overrides at the seam + expiry semantics (a stale override is reported as a finding and NOT applied). | S3, S7 | gentle-ai-worker (high risk item 3) | pending follow-up — moves to a new unit; not delivered here |
@@ -168,7 +169,18 @@ Slice plan for T1, in order (S10 applies: ~400 authored lines per slice, or it i
 5. U4 — migrate the linter onto the seam and pin the exit criterion S14': cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference (S14', S15).
 6. U5 — align the two backends' field mapping on the side the compiler's write path proves canonical (S15); its own commit, Risk: item 3, differential for both backends.
 
-**T1 is the sole deliverable of branch `feat/page-override-layer`; the unit stops after U5.**
+Commit ledger for T1, on branch `feat/page-override-layer`, base 26d7c500:
+
+- docs = 387f8746, 46820348, 0480a058
+- U1 = 1a354ed5
+- U1 contract-fix = a9192ecb (carries the read_page and citation fault contracts, L5)
+- U2a = 3684e375
+- U2b = 70310773
+- U3 = 493ed75c
+- U4 = 0985d55a
+- U5 = 7edec899
+
+**The unit stops here: T1 is delivered, and branch `feat/page-override-layer` carries nothing else. T2–T6 open as a new unit.**
 
 Each task carries its own focused tests, and no task may be checked off before its RED was observed.
 
@@ -306,3 +318,17 @@ So the citation index takes the decision from the seam — rows read through sea
 Deferred as its own named unit, not a slice: 'seam hardening: the disk scanner must carry the confined citation contract' — it needs the absent-vs-unreadable classification reused from utils/confined-read.ts inside the scanner, fault propagation for readdir, realpath, open and read, and the handle-bound read binding. It re-implements security-relevant machinery and does not belong inside a migration.
 
 Also recorded, because the brief was wrong twice: of the four citation callers named as resolving a backend, three are pass-throughs with no decision at all and only one delegates to withRawPageSource; and there is a FIFTH resolution site at packages/wiki/src/commands/query.ts:230-231 that the four-caller list omitted.
+
+### L9 — T1 delivered: what the consolidation found, and what it left named (verbatim)
+
+T1 is delivered and its honest headline is the one the acceptance test produced: S14' was GREEN against the unchanged tree. The five consumers already agreed on WHICH pages they served and on WHICH backend each resolved; what T1 changed is that they now agree BY CONSTRUCTION — one resolver, one seam, read inside the call that owns the handle. This is consolidation, not repair, and any later report that claims T1 fixed a shipped divergence is wrong. The one divergence the campaign did believe in, linter/index.ts:298 versus :313, was struck as unsatisfiable in S14 and is recorded in L4.
+
+The slices: U1 built the seam and one backend-resolution module and deleted a deliberate import cycle; U2a moved read_page onto it and, in doing so, found that a naive migration would have turned the refusals 'slug must not be ..' and 'slug must not be empty' into 'Page not found: ..', because the seam's row get() did not run assertSafeSlug and getPage did; U2b took the seam's backend decision for citations while leaving the confined disk walk in place, after measuring that routing it through seam.collect() broke 8 pinned tests (lost absent-versus-unreadable classification, lost handle-bound confinement proof, over-thrown ENOENT/EISDIR, swallowed readdir/realpath/open/read faults); U3 moved the viewer and the three export producers with a computed differential that makes GraphML and JSON-LD byte-identical and the OKF bundle identical file for file; U4 moved the linter, kept pinnedToPages so the A5 axis and the rule corpus still receive ONE array from ONE read, and wrote the exit criterion; U5 aligned the one field the evidence settles.
+
+S15 closed exactly one difference. The row get() projection served the renderer's separator bytes while the disk projection served the authored body; parse(render(row)) == row proves the row faithful to the artifact, and pages/read.ts:129 recovers the text the compiler was given, so the authored body is canonical. The trim is applied in the SEAM, so page-store keeps the compiler's bytes verbatim and the seam serves effective content — the shape the override layer will attach to. The user-visible consequence is deliberate and named on the commit: read_page's wire body for a row-backed page loses its framing newline. Two frozen wire-shape captures had been pinning the separator bytes as if they were page text; they were corrected with their reasoning recorded, not silently updated.
+
+Two differences the evidence does NOT settle remain declared and asserted rather than smoothed over. D2, the listing body: seam.list() carries text on disk and none on rows because PAGE_LISTING_COLUMNS selects no body; no production caller needs a listing body, adding body would widen every row for nobody, and nothing in the tree decides a canonical side, so neither side was changed. D3, the linter finding line: a row corpus reports the same finding two lines later than a file corpus because lintPageFromRaw REBUILDS markdown — it joins block and body with two newlines while the stored body already begins with one, and the rebuilt block always carries tags. That is corpus reconstruction, not a seam field mapping, it is real and user-visible as a number (the same broken wikilink at two lines depending on backend), and it is parked for a unit that owns reconstruction and decides which numbering is canonical. Fixing it inside the seam would have added a fourth unrelated rule.
+
+Named boundaries left standing, so the next reader finds them instead of discovering them: the compile stage still decides page content independently at resolvePageSeams (page-source-seam.ts:435-457), which is not a reader and whose consolidation would change what the compiler writes; the compatibility arm in viewer/collect.ts and export/collect.ts survives because eval/graph-health.ts:97 and compiler/delta.ts:77 still pass an already-resolved file answer, and that arm INFERS 'file' from absence, which is safe only while those two callers sit inside a file branch; and the seam hardening unit is deferred, because the disk scanner still cannot carry the confined citation contract.
+
+Reporting convention, because the pre-commit hook's figure misleads: the hook reports authored lines since origin/main, which on this branch is pre-existing campaign lineage, not this unit. T1's own commits are ~276, ~651, ~304, ~297, ~258, ~380, ~117+474-test and ~173 authored lines. Report the branch diff against its own base 26d7c500.
