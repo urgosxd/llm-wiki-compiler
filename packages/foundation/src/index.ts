@@ -18,7 +18,10 @@
  *   config — implemented by `@repo/api` and received by the owning dimension;
  * - the third injection seam in `dimensions-port.ts` — the configured dimensions
  *   themselves, resolved by `@repo/api` where the join is legal and handed to the
- *   engine, which may not name the package that owns it.
+ *   engine, which may not name the package that owns it;
+ * - the threat axis in `lint-threat.ts` — the three values both linters classify an
+ *   ingest on, the stored field that carries them, and the one table that fills it when
+ *   a rule declares nothing.
  *
  * None of them names a wiki, KG or api type, which is what keeps this file the
  * bottom layer rather than the first step back up it.
@@ -208,18 +211,21 @@ export type { AdvisoryLock, AdvisoryLockProvider, ProjectConfigProvider } from "
 
 /**
  * The threat axis both linters classify on, declared in `lint-threat.ts` with the reasoning that
- * says why the class is STORED beside the severity and why the default for `error` is the yellow
- * one rather than the blocking one. The three values are the AKS oracle's, not a fourth vocabulary
- * beside it.
+ * says why the class is STORED beside the severity, why the default for `error` is the yellow one
+ * rather than the blocking one, and why the three values are the AKS oracle's rather than a fourth
+ * vocabulary beside it.
  *
- * TYPE-ONLY, so the relative specifier is never resolved at runtime and the published `exports` map
- * is untouched — see the header section on specifier shape. The value binding (`threatOf`, the one
- * place the default is filled) is deliberately not re-exported here yet: this entry's export list
- * is pinned by name (`test/artifact/foundation-root-entry.test.ts`), and publishing a new value
- * from it is a change to the package's public surface that belongs to the task which first
- * consumes it, together with the interior `#` name it needs in `package.json`.
+ * Both halves are published through the interior `#lint-threat` name, for the reason in the header
+ * section on specifier shape: `threatOf` is a VALUE, so a relative `./lint-threat.js` would ask
+ * Node for a file that does not exist, and `lint-threat.ts` publishes no subpath of its own. The
+ * value is here rather than only behind that path because it is the ONE place the default threat is
+ * filled: a consumer that had to reach into this package's internals for it would be writing its
+ * own route to the same declaration, which is how a second copy of a table starts. The table it
+ * consults stays inside that module, so the only way to read a threat is the constructor that
+ * fills it — a second published door would be a second way to skip the default.
  */
-export type { Severity, Threat, ThreatBearing } from "./lint-threat.js";
+export type { Severity, Threat, ThreatBearing } from "#lint-threat";
+export { threatOf } from "#lint-threat";
 
 /**
  * The dimensions seam. Declared in `dimensions-port.ts` with the reasoning that says

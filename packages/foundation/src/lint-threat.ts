@@ -79,10 +79,14 @@ export type Severity = "info" | "warning" | "error";
  * `error` deliberately does NOT map to `HIGH`: the shipped `error` rules report real defects, and
  * reporting a defect is not the same decision as refusing an ingest until a human rules on it.
  *
+ * Deliberately NOT published: {@link threatOf} is the one door to this axis, and a second export of
+ * the table would be a second way to read a threat while skipping the stored override a rule
+ * declares. It is exported no further than this module, which `scripts/fallow-ci.sh` holds to.
+ *
  * @param severity - The finding's severity.
  * @returns The threat class that severity implies when nothing more specific was declared.
  */
-export function threatForSeverity(severity: Severity): Threat {
+function threatForSeverity(severity: Severity): Threat {
   switch (severity) {
     case "info":
       return "LOW";

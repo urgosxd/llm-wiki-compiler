@@ -2,7 +2,7 @@
  * @file packages/api/src/kg-lint-shape-compatibility.test.ts
  * @description The tripwire that keeps the KG lint's finding shape and the wiki linter's
  * `LintResult` speaking ONE vocabulary: the day either side renames a severity, renames a
- * tier, or renames one of the three field names they share, this file stops compiling.
+ * tier, or renames one of the four field names they share, this file stops compiling.
  *
  * THE TWO SHAPES, QUOTED FROM THEIR OWN DECLARATIONS (S2, S9a, S9b).
  *
@@ -28,10 +28,18 @@
  * distinct from the file it names. So neither shape fits the other in either direction, and no
  * pin of the form "one record is both" exists here. Measured on this tree with `tsc`: both
  * directions fail to compile. What is left to pin is what the two shapes genuinely share — the
- * severity union, the tier union, and the three shared field names — plus the divergence, so
+ * severity union, the tier union, and the four shared field names — plus the divergence, so
  * that changing either side has to be deliberate. The two whole-shape pins below assert the
  * NON-fit rather than hiding it: if a future change ever made them interchangeable, this file
  * fails to compile and the divergence lists in it have to be re-read.
+ *
+ * WHY `threat` IS ONE OF THE FOUR SHARED NAMES, AND WHY IT IS NOT A COINCIDENCE OF NAMING. Both
+ * shapes carry the threat axis, and they carry it because it is ONE taxonomy declared once in the
+ * bottom layer (`@repo/foundation`, `packages/foundation/src/lint-threat.ts`), stored on each
+ * finding beside its severity and filled by one constructor. The two dimensions may not import
+ * each other, so neither could lend the axis to the other: foundation declares the vocabulary and
+ * each dimension names it there, which is what makes the same word mean the same thing in two
+ * reports a reader compares. It is shared vocabulary on purpose, and this pin records that.
  *
  * THE TIER PIN IS THE ONLY KEEPER (S9a). The KG declares `KgTier` locally instead of importing
  * `LintTierV1`, because `kg -> wiki` is refused by the dimension boundary rule
@@ -101,11 +109,16 @@ const KG_SEVERITY_MEMBERS = ["error", "warning", "info"] as const satisfies
 const KG_TIER_MEMBERS = ["deterministic", "provider-judgement", "derived-view"] as const satisfies
   readonly KgTier[] & readonly LintTierV1[];
 
-/** The field names both shapes carry — the shared core a reader of either report already knows. */
-const SHARED_FIELDS = ["rule", "severity", "message"] as const satisfies
+/**
+ * The field names both shapes carry — the shared core a reader of either report already knows.
+ *
+ * `threat` is here because ONE taxonomy is declared once in `@repo/foundation` and stored on both
+ * shapes; the three before it are the vocabulary the KG inherited from the wiki from the start.
+ */
+const SHARED_FIELDS = ["rule", "severity", "message", "threat"] as const satisfies
   readonly (keyof KgFinding & keyof LintResult)[];
 
-/** Pinned: those three are the WHOLE overlap — no other field name is shared, and none is lost. */
+/** Pinned: those four are the WHOLE overlap — no other field name is shared, and none is lost. */
 const SHARED_FIELD_SETS_ARE_EXACTLY_THESE: SetEquals<
   keyof KgFinding & keyof LintResult,
   (typeof SHARED_FIELDS)[number]
@@ -134,24 +147,54 @@ const WIKI_RESULT_FITS_THE_KG_FINDING: Extends<LintResult, KgFinding> = false;
 const TIER_IS_REQUIRED_ON_THE_KG_SIDE: Extends<Omit<KgFinding, "tier">, KgFinding> = false;
 
 /**
+ * Pinned: `threat` is a key of BOTH shapes, by that name, so an axis renamed on either side fails
+ * here rather than in a report nobody compares.
+ */
+const THREAT_IS_A_KG_FIELD: IsKey<"threat", KgFinding> = true;
+const THREAT_IS_A_WIKI_FIELD: IsKey<"threat", LintResult> = true;
+
+/**
+ * Pinned: `threat` is OPTIONAL on both sides — a shape that omits it still fits, which is what
+ * keeps every shipped producer compiling and every frozen golden byte-identical. The `tier` pin
+ * above is the deliberate opposite, so the two answer different questions and neither is assumed.
+ */
+const THREAT_IS_OPTIONAL_ON_THE_KG_SIDE: Extends<Omit<KgFinding, "threat">, KgFinding> = true;
+const THREAT_IS_OPTIONAL_ON_THE_WIKI_SIDE: Extends<Omit<LintResult, "threat">, LintResult> = true;
+
+/**
  * A literal KG finding, in the vocabulary S3 fixes for `A8`'s undeclared-type direction.
  *
  * Typed, not merely shaped: a rename on the KG side stops this from compiling, which is why the
  * field-name pins above can be matched against a real object at runtime below.
+ *
+ * `threat` is SET here, and the two literals together exercise the stored override: this one
+ * declares the blocking class over a `warning` severity, and {@link WIKI_RESULT} declares the
+ * yellow one over the same severity, so neither value is the literal's default. The field is set
+ * for a second reason too — the runtime assertions compare `Object.keys` against
+ * {@link SHARED_FIELDS}, so a name added to that constant without being set on the literals fails
+ * at runtime rather than passing silently.
  */
 const KG_FINDING: KgFinding = {
   rule: "kg.type-undeclared",
   severity: "warning",
+  threat: "HIGH",
   tier: "deterministic",
   class: "entity",
   subject: "Widget",
   message: 'entity type "Widget" is not declared in the index ontology',
 };
 
-/** A literal wiki result, carrying every field the wiki shape has, optional ones included. */
+/**
+ * A literal wiki result, carrying every field the wiki shape has, optional ones included.
+ *
+ * Its `threat` is a DOWNWARD override of the `warning` default — foundation's table maps a warning
+ * to the yellow class — which is the direction this axis must also be able to express: a rule that
+ * judges its own finding less threatening than its severity implies.
+ */
 const WIKI_RESULT: LintResult = {
   rule: "A4-broken-wikilink",
   severity: "warning",
+  threat: "LOW",
   file: "concepts/widget.md",
   message: 'wikilink target "Widget" does not resolve to a page',
   line: 12,
@@ -198,8 +241,8 @@ describe("the two unions are pinned equal, and the tier has no other keeper", ()
   });
 });
 
-describe("the shared core is three field names and the divergence is one-sided", () => {
-  it("carries exactly rule, severity and message on both a KG finding and a wiki result", () => {
+describe("the shared core is four field names and the divergence is one-sided", () => {
+  it("carries exactly rule, severity, message and threat on both a KG finding and a wiki result", () => {
     expect(Object.keys(KG_FINDING).sort()).toEqual([...SHARED_FIELDS, ...KG_ONLY_FIELDS].sort());
     expect(Object.keys(WIKI_RESULT).sort()).toEqual([...SHARED_FIELDS, ...WIKI_ONLY_FIELDS].sort());
     expect(sharedKeys(KG_FINDING, WIKI_RESULT)).toEqual([...SHARED_FIELDS].sort());
@@ -236,6 +279,16 @@ describe("the two records are not interchangeable, and the divergence is stated"
   it("keeps a bare wiki result a wiki result, and keeps its divergence to file alone", () => {
     expect(Object.keys(BARE_WIKI_RESULT).sort()).toEqual(["file", "message", "rule", "severity"]);
     expect(sharedKeys(BARE_WIKI_RESULT, KG_FINDING)).toEqual(["message", "rule", "severity"]);
+  });
+
+  it("keeps the threat axis optional on both shapes, as the compiler proves", () => {
+    expect(THREAT_IS_A_KG_FIELD).toBe(true);
+    expect(THREAT_IS_A_WIKI_FIELD).toBe(true);
+    expect(THREAT_IS_OPTIONAL_ON_THE_KG_SIDE).toBe(true);
+    expect(THREAT_IS_OPTIONAL_ON_THE_WIKI_SIDE).toBe(true);
+    // The bare result omits it and is still a `LintResult`: absence reads as the default for its
+    // severity through `threatOf`, never as "no threat".
+    expect(Object.hasOwn(BARE_WIKI_RESULT, "threat")).toBe(false);
   });
 
   it("keeps every one-sided name one-sided, as the compiler proves", () => {

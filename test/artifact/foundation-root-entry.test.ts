@@ -75,6 +75,7 @@ const EXPECTED_ROOT_EXPORTS = [
   "missingActiveColumnRefusal",
   "requireDimensionsPort",
   "stackIdProblem",
+  "threatOf",
 ];
 
 /** The little of the package manifest this file reads. */

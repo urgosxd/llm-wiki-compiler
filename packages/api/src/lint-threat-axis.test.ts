@@ -27,6 +27,14 @@
  * `HIGH` is reachable ONLY by a rule that declares it, and the last case here proves no production
  * rule does. On the day this unit lands, nothing new blocks.
  *
+ * ## Why the axis is taken from the published door
+ *
+ * `threatOf` is imported from `@repo/foundation`, which is where both linters take it: the module
+ * is the declaration and the entry is the door. Importing the file by path would make every later
+ * consumer copy this test's private route into the package's internals, which is how one
+ * declaration quietly becomes two. The default table is asserted THROUGH that constructor rather
+ * than through a second export of the table, so these cases read the same value a consumer gets.
+ *
  * ## Why the source scan is a test and not a grep
  *
  * A `grep` in a comment is an absence claim nobody re-runs. The scan below reads the actual files
@@ -37,7 +45,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { threatForSeverity, threatOf } from "../../foundation/src/lint-threat.js";
+import { threatOf } from "@repo/foundation";
 import type { KgFinding, KgSeverity } from "../../llmwiki-kg/ts/src/core/lint/findings.js";
 import type { LintResult } from "../../wiki/src/linter/types.js";
 import type { Severity, Threat, ThreatBearing } from "@repo/foundation";
@@ -117,16 +125,18 @@ const KG_FINDING: KgFinding = {
 
 describe("the default table is one table, and its worst entry is not HIGH", () => {
   it("maps info to LOW, warning to MEDIUM and error to MEDIUM", () => {
-    expect(threatForSeverity("info")).toBe("LOW");
-    expect(threatForSeverity("warning")).toBe("MEDIUM");
-    expect(threatForSeverity("error")).toBe("MEDIUM");
+    expect(threatOf({ ...WIKI_FINDING, severity: "info" })).toBe("LOW");
+    expect(threatOf({ ...WIKI_FINDING, severity: "warning" })).toBe("MEDIUM");
+    expect(threatOf({ ...WIKI_FINDING, severity: "error" })).toBe("MEDIUM");
   });
 
   it("never promotes error to HIGH, which is the ruling this unit rests on", () => {
     // Asserted twice on purpose: once as the positive value above, once as the explicit refusal,
     // because `error -> HIGH` is the one default that would make this unit a product change.
-    expect(threatForSeverity("error")).not.toBe("HIGH");
-    for (const severity of SEVERITIES) expect(threatForSeverity(severity)).not.toBe("HIGH");
+    expect(threatOf({ ...WIKI_FINDING, severity: "error" })).not.toBe("HIGH");
+    for (const severity of SEVERITIES) {
+      expect(threatOf({ ...WIKI_FINDING, severity })).not.toBe("HIGH");
+    }
   });
 });
 
