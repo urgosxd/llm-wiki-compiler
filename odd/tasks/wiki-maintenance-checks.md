@@ -1,0 +1,123 @@
+# Wiki maintenance checks — three deterministic lint axes
+
+Feature: three deterministic maintenance checks added to the existing wiki lint surface.
+Scope: exactly three checks. Contradiction detection is a separate future unit (S1).
+Document state: Phase 1 map complete, implementation gated on the Manager's ruling.
+
+## Specs
+
+**S1 — Exactly three checks, nothing else.**
+Human requirement, verbatim: "adoptá lo que dijiste, y si queremos contradiction, será un fix aparte"
+Deferred, named, and NOT scaffolded: contradiction detection, NLI, DeBERTa, Ragas, MiniCheck, embeddings, similarity thresholds, any provider call. No code may anticipate them; reasons are recorded in §Deferred.
+Acceptance: no source file added by this feature mentions contradiction, NLI, embedding, similarity scoring, or a provider call.
+
+**S2 — C1: orphan concept, severity info.**
+Definition: a concept page with no connections to other concepts — neither an outgoing wikilink to another concept nor an incoming one.
+Campaign ruling, verbatim: "Esta campaña ya decidió que huérfano NO es un defecto"
+Requirement, verbatim: "So it is a maintenance observation, never an error, and never something the lint gate fails on."
+Acceptance: the rule's severity is "info", and the lint entry point's exit status is unchanged by C1 findings (proved by the T5 exit-status test, not by citation).
+
+**S3 — C2: missing link, severity info, deterministic v1.**
+Definition: on a concept page, a mention of another existing concept that is not linked.
+Assigned as "info or warning, your call with the reason stated". Ruling: info. Reason: a lexical matcher over names cannot disambiguate homonyms, so a hit is an observation, not a defect claim.
+No embeddings, no model to disambiguate.
+Requirement, verbatim: "a concept whose name is a common word appearing in many bodies must NOT be reported for every occurrence."
+Declared matcher parameters, stated in the finding message and in the axis scope:
+- normalization: Unicode lowercase, trim, collapse internal whitespace runs to one space
+- minimum normalized name length: 4 characters; shorter names are never matched
+- matching: whole-word boundary on the normalized body text
+- exclusions: the YAML frontmatter block and fenced code blocks (backtick fences and tilde fences) are not searched
+- dedup: one finding per (page, concept) pair, carrying the occurrence count
+
+**S3a — C2 must not inherit the linter's pattern blindness (Manager ruling L4).**
+Requirement, verbatim: "C2 strips the |display half before comparing, and pins it with its own test — a page linking [[concepto|texto]] must not be reported as missing that link."
+Rule: when a candidate link target contains a pipe, only the part before the first pipe is normalized and compared. Pinned by its own test in T3.
+Verbatim rationale: "If a page links a concept as [[concepto|texto visible]], the unsplit pattern yields concepto|texto visible as the target, which resolves to nothing — and C2 would report the concept as unlinked when it is linked." Verbatim: "That is the minimal correct fix and it changes no shipped rule."
+
+Names to match, per page: slug, title, and every alias (S10 evidence table).
+
+**S4 — C3: exact duplication only, severity warning.**
+Definition: two pages whose titles are equal after normalization for case and surrounding whitespace.
+Premise confirmed: packages/wiki/src/dimensions/wiki/schema.sql:106 — primary key (stack_id, page_directory, slug). Duplicate slug is impossible by construction, so a slug check could never fire and is not built. Reported, not promised.
+No UNIQUE constraint and no unique index on title exists (grep 'UNIQUE' in schema.sql returned no matches), so title collision is representable, both inside one directory and across concepts/queries. The check runs across the lint scope and states its scope in words.
+Semantic half, verbatim: "two articles explain essentially the same concept" — OUT. Reason, verbatim: it needs embeddings and a declared threshold, and a threshold is a magic number nobody can defend.
+
+**S5 — One report shape, extended by axes.**
+Follow the existing axis contract exactly: count, population, named items, no-verificado when the population is empty, scope stated in words. No second report shape, no new endpoint, no new MCP tool, no new CLI flag.
+Report entry fields, from packages/wiki/src/linter/health.ts:52-60: axis, state, direction?, count, population, populationLabel?, reason?, items.
+New axis ids join the closed union HealthAxisIdV1 (health.ts:61-70). Adding members to that exported union is additive but consumer-visible: the serialized report gains entries and the golden snapshot test/parity/__golden__/sdk.lint.json must be regenerated (UPDATE_GOLDEN=1). Recorded honestly: no report field changes, the report's content does.
+
+**S6 — Every finding carries what produced it.**
+LintResult (packages/wiki/src/linter/types.ts:6-18) carries rule — the rule name. The S3 matcher parameters live in the finding message and in the axis scope/label, because no parameter field exists on LintResult and none is added.
+No judged field today: all three checks are measured, and a field with one possible value is speculation. Recorded here for the future: judged is where a model-derived finding will live when one exists.
+
+**S7 — One notion of a link inside this report.**
+Source of truth: the one checkBrokenWikilinks already uses — disk content via readLintPages (packages/wiki/src/linter/rules-shared.ts:104) and WIKILINK_PATTERN (packages/wiki/src/linter/rules.ts:58) through findMatchesInContent. Not the wiki.pages.links column.
+Requirement, verbatim: "Two checks in one report that disagree about what a link is would be the defect this campaign keeps finding, inside a single report."
+Divergence recorded, not fixed here: WIKILINK_PATTERN is /\[\[([^\]]+)\]\]/g and does not split [[target|display]], while WIKILINK_RE in packages/wiki/src/wiki/collect.ts:38 does. C1/C2 follow the linter's pattern because they live in the linter's report; changing it is a separate unit. The divergence is therefore a named follow-up (see §Follow-ups), not a fix in this feature: verbatim, "do not fix it here, because changing the pattern changes what the shipped A4 reports."
+
+**S8 — Tests.**
+Bisected pair per check: a fixture carrying the condition produces the finding with its population; a clean fixture produces silence with its population. Plus the S3 false-positive test: a name that a declared guard suppresses must be asserted absent. Plus the report-only pin, on the existing precedent (test/fixtures/report-only.ts:4, test/lint-report-only.test.ts): after every check runs over a fixture, stored rows and on-disk pages are byte-identical.
+Explicitly unverified, stated as such: the lint gate's exit-status semantics were NOT established reliably in the Phase 1 map — two exploration passes disagreed and neither produced a quoted decision site. The exit status is therefore a tested requirement in T5, never a cited premise.
+
+**S9 — Constraints.**
+wiki to kg and {wiki,kg} to api stay forbidden. No .env, no keys, no credentials, no provider spend. Nothing pushed, no PR, no merge. Work-unit slices of about 400 authored lines. A Risk: line on every commit.
+
+**S10 — Evidence obligations.**
+Every premise with path:line. An absence claim carries the command whose output was empty. A claim about which branch code sits in quotes the branch, not a line.
+
+### Phase 1 evidence table
+
+| Premise | Evidence |
+| --- | --- |
+| Lint link source of truth is disk, not the links column | packages/wiki/src/linter/rules.ts:95-101 (readLintPages + findMatchesInContent), schema.sql:90 links text[] |
+| Linter wikilink pattern differs from collect.ts | linter/rules.ts:58 vs wiki/collect.ts:38 |
+| Lint page reader returns content only | linter/rules-shared.ts:104 signature |
+| Frontmatter reader reuse | packages/wiki/src/utils/markdown.ts parseFrontmatter -> { meta, body }; keys incl. title, slug, aliases |
+| Full-text search does not cover slug or aliases | schema.sql:125-129 (gin_trgm on title and summary only); no tsvector anywhere |
+| Duplicate slug impossible | schema.sql:106 primary key (stack_id, page_directory, slug) |
+| No uniqueness on title | grep 'UNIQUE' schema.sql -> no matches |
+| orphan.ts is a different notion | packages/wiki/src/compiler/orphan.ts:34-38 (source-ownership, frontmatter orphaned, schema.sql:92) |
+| curated-links is model-derived, not reused | packages/wiki/src/compiler/curated-links.ts:434, :278-285 |
+| Severity vocabulary already has info | packages/wiki/src/linter/types.ts:6-9 |
+| LintTierV1 is provenance, not severity | packages/wiki/src/linter/tiers.ts:46 |
+| Axis contract fields | packages/wiki/src/linter/health.ts:52-60 |
+| no-verificado needs empty population | packages/wiki/src/linter/health.ts:397-400 |
+| A4 precedent: axis summarizes a rule's findings | packages/wiki/src/linter/links-axis.ts:144-148 |
+| Axis list is pinned by tests | test/linter/health-builder.test.ts:249, test/lint-health-report.test.ts:72 |
+| Report-only precedent exists | test/fixtures/report-only.ts:4, test/lint-report-only.test.ts:165 |
+| Branch of this worktree | .git -> gitdir .../worktrees/feat-wiki-maintenance-checks, HEAD = ref: refs/heads/feat/wiki-maintenance-checks |
+
+## Tasks
+
+Each task carries its own Allowed edit surfaces. Tests come with their behavior; docs with the surface they describe.
+
+- T1 — Pin LintPage verbatim and add one deterministic page-identity helper (filePath + raw content to slug, title, aliases; reuse parseFrontmatter). Specs S3, S7. Surfaces: packages/wiki/src/linter/, test/linter/. T1 landed as packages/wiki/src/linter/page-identity.ts plus test/linter/page-identity.test.ts; LintPage is defined in packages/wiki/src/linter/corpus.ts:41 and readLintPages in rules-shared.ts:104.
+- T2 — C1: orphan-concept rule (severity info) plus axis A6 over the disk link graph that checkBrokenWikilinks uses. Specs S2, S5, S7. Surfaces: packages/wiki/src/linter/, test/linter/.
+- T3 — C2: missing-link rule (severity info) plus axis A7, with the S3 matcher, the frontmatter/fence exclusions, per-pair dedup, and the false-positive test. Specs S3, S6. Surfaces: packages/wiki/src/linter/, test/linter/. Plus the S3a display-half test: a page linking a concept as [[concepto|texto]] must NOT be reported as missing that link.
+- T4 — C3: normalized-title duplication rule (severity warning) plus axis A8, scope across concepts and queries stated in words. Spec S4. Surfaces: packages/wiki/src/linter/, test/linter/. Guard the empty normalized title: a whitespace-only title normalizes to an empty string, and two such pages must not be reported as duplicates of each other.
+- T5 — Integration and consumer-visible surfaces: axis union and dispatch, scope statements, docs describing the axes, golden snapshot regeneration, the exit-status test proving lint's status is unchanged by these findings, and the report-only pin extension. Specs S5, S6, S8. Surfaces: packages/wiki/src/linter/, docs/, test/, test/linter/, test/fixtures/.
+- T6 — Close the feature: full gate set per Pre-Commit Checks, deferred list re-verified against the code (nothing scaffolded), release notes line if the repo keeps them. Spec S1, S9. Surfaces: packages/wiki/src/linter/, docs/, test/.
+
+## Follow-ups
+
+- WIKILINK_PATTERN does not split the display half. Two notions of link in one repo: packages/wiki/src/linter/rules.ts:58 (/\[\[([^\]]+)\]\]/g captures target and display together) versus packages/wiki/src/wiki/collect.ts:38 (/\[\[([^\]|]+)(?:\|([^\]]+))?\]/g splits them). Verbatim: "report it as a named follow-up with path:line and do not fix it here, because changing the pattern changes what the shipped A4 reports." C2 does not inherit the blindness (S3a); the shipped rule is left alone.
+- API/packaging/API-runtime performance issues: none recorded in this feature.
+
+## Deferred — named, with the reason, nothing scaffolded
+
+- Contradiction detection: a separate future unit, per the human's sentence. No NLI, no DeBERTa, no Ragas, no MiniCheck.
+- Semantic duplication ("two articles explain essentially the same concept"): needs embeddings plus a declared threshold, and a threshold is a magic number nobody can defend.
+- Disambiguation of homonyms in C2: needs a model; out of scope today, which is why C2 is info.
+- Slug-level duplication: impossible by construction under schema.sql:106; nothing to build.
+- judged field on a finding: reserved for a model-derived finding; a field with one possible value today would be speculation.
+
+## Log
+
+L1 — Human, verbatim: "adoptá lo que dijiste, y si queremos contradiction, será un fix aparte"
+
+L2 — Manager assignment, verbatim scope lines: "**So: exactly three checks, and nothing else. No contradiction detection, no NLI, no DeBERTa, no Ragas, no MiniCheck, no embeddings, no threshold, no provider call.** **Do not scaffold for any of them.** **Name them as deferred with the reason and stop.**"
+
+L3 — Phase 1 map closed and reported to the Manager. Rulings taken in this document, all reversible before implementation is ruled on: severities (C1 info, C2 info, C3 warning) with the reasoning written into S2-S4; C2 matcher parameters and minimum name length declared in S3; the link source of truth fixed to the linter's disk reader in S7; LintTierV1 left untouched because it is a provenance tier, not a severity; the axis contract reused rather than a second shape invented; the lint exit-status premise recorded as unverified and converted into a test obligation in S5/S8; duplicate-slug infeasibility recorded so no check is written that can never fire.
+
+L4 — Manager ruling, verbatim: "**Map approved, with one addition that your own finding forces.**" Approved as proposed: "**Severities: C1 info, C2 info, C3 warning, with your reasons.**" "**The matcher parameters: lowercase + trim + collapse, minimum 4, whole-word, no frontmatter, no code fences, and one finding per (page, concept) with an occurrence count.**" "**The report shape: reuse measureBrokenWikilinks's rule+eje pattern (links-axis.ts:144-148). No second shape.**" Addition, verbatim: "**But C2 cannot inherit that blindness.** **If a page links a concept as [[concepto|texto visible]], the unsplit pattern yields concepto|texto visible as the target, which resolves to nothing — and C2 would report the concept as unlinked when it is linked.**" "**So: C2 strips the |display half before comparing, and pins it with its own test — a page linking [[concepto|texto]] must not be reported as missing that link.**" Follow-up instruction, verbatim: "**Two notions of link in one repo — report it as a named follow-up with path:line and do not fix it here, because changing the pattern changes what the shipped A4 reports.**" Exit-status corollary, verbatim: "**if the test reveals that a warning fails the gate, report it, do not lower C3 to fit. A severity chosen to keep a test green is a severity that means nothing.**" Instruction, verbatim: "**Proceed to T1. First commit carries the document with L4 appended plus the first task. Nothing pushed, no PR, no merge.**"
