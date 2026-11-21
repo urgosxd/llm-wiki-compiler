@@ -1,5 +1,16 @@
 /**
- * Decide whether a wiki read comes from rows or from `wiki/`.
+ * Open a wiki read on whichever backend `page-backend-resolution.ts` resolved.
+ *
+ * ## Where the rows-versus-disk decision lives
+ *
+ * NOT here. `./page-backend-resolution.ts` owns it: one `authorityFor` that settles the
+ * Stack, one `withResolvedBackend` that opens the handle and branches on the authority's
+ * `kind`. This module is the family of `with*` helpers built on that runner, plus two
+ * thin adapters over the page-content seam, and it IMPORTS the resolver rather than
+ * holding it -- holding it here made this file and `page-content-seam.ts` import each
+ * other. The direction is one way:
+ *
+ *     page-backend-resolution  <-  page-content-seam  <-  page-source-seam
  *
  * ## Why a seam instead of a required argument
  *
@@ -23,13 +34,12 @@ import type { PageListingSource } from "../../pages/list.js";
 import { createDimensionsDatabase, AKS_STACK_ID_ENV_VAR } from "../activation.js";
 import {
   StackAuthorityError,
-  resolveStackAuthority,
   resolveStackAuthorityWithoutLookup,
   type StackAuthority,
 } from "../stack-authority.js";
 import { generateIndex } from "../../compiler/indexgen.js";
 import { generateMOC } from "../../compiler/obsidian.js";
-import { createPageListingSource, createPageRemoveSink, createPageWriteSink } from "./page-write-sink.js";
+import { createPageRemoveSink, createPageWriteSink } from "./page-write-sink.js";
 import { withPageBatchTransaction } from "./page-batch-transaction.js";
 import { sql } from "drizzle-orm";
 import type { PageBatchTransaction } from "../../trust/page-apply.js";
@@ -40,6 +50,8 @@ import { readStateClassified, writeState, type StateStatus } from "../../utils/s
 import type { WikiState } from "../../utils/types.js";
 import { readStateClassifiedFromRows, writeWikiStateToRows } from "./wiki-state-source.js";
 import { createRegistryPageSource } from "./page-registry-source.js";
+import { authorityFor, withResolvedBackend } from "./page-backend-resolution.js";
+import { withPageContentSeam } from "./page-content-seam.js";
 import { databaseEmbeddingSource } from "../../utils/embeddings-database.js";
 import { createRowCuratedLinkStore } from "./curated-links-row-store.js";
 import { createRowCategoryStore } from "./categories-row-store.js";
@@ -53,7 +65,6 @@ import type { RegistryPageSource } from "../../utils/page-registry.js";
 import {
   createPageContentSource,
   createPageScanSource,
-  createRawPageSource,
   type PageContentSource,
   type PageScanSource,
   type PageStoreHandle,
@@ -61,79 +72,15 @@ import {
 } from "./page-scan-source.js";
 
 /**
- * The Stack one seam call works on: the one the caller resolved, or a fresh answer.
- *
- * The id `env` carries is precedence 1 of {@link resolveStackAuthority} and is handed
- * over as the request's caller-supplied id, so a run whose environment already names a
- * Stack never reaches the database for it. What `env` does NOT do is decide the mode:
- * that is the authority's `kind`, answered once by that function.
- *
- * @param env - Environment the call was given.
- * @param supplied - An authority the caller already resolved, when it has one.
- * @returns The authority to branch on.
- * @throws {StackAuthorityError} when a database is configured and no Stack resolves.
- */
-async function authorityFor(
-  env: NodeJS.ProcessEnv,
-  supplied: StackAuthority | undefined,
-): Promise<StackAuthority> {
-  if (supplied !== undefined) return supplied;
-  return await resolveStackAuthority({ stackId: env[AKS_STACK_ID_ENV_VAR], env });
-}
-
-/** The `stack` kind of the authority, as the shared runner hands it to a body. */
-type ResolvedStack = Extract<StackAuthority, { kind: "stack" }>;
-
-/** The database handle the dimension factories accept, as the runner opens it. */
-type SeamDatabaseHandle = ReturnType<typeof createDimensionsDatabase>["db"];
-
-/**
- * Run one body against whichever backend the authority names, and own the handle.
- *
- * THE ONE PLACE a seam call opens and closes a dimensions handle, and the one place that
- * reads the authority's `kind`. It decides nothing: the authority was resolved before it is
- * called ({@link authorityFor}), so `file` here means "the resolved answer was the file
- * mode", never "some variable was empty" -- the distinction this whole change exists for.
- *
- * The two bodies stay the caller's, so each seam keeps its own shape -- a listing, a scan, a
- * remover beside its batch transaction, the empty seam bundle, a state read -- without a
- * union that would hide how they differ. Every one of them used to repeat the same four
- * lines before its own body, which is what the duplication gate counted.
- *
- * The handle is closed before returning, whatever the body does.
- *
- * @param env - Environment the handle is opened with.
- * @param authority - The Stack this run already resolved, or `undefined` to resolve one from
- *   `env`.
- * @param bodies - `file` runs with no database; `stack` receives the open handle and the
- *   resolved `stack` authority.
- * @returns Whatever the body returned.
- * @throws {StackAuthorityError} when a database is configured and no Stack resolves.
- */
-async function withResolvedBackend<T>(
-  env: NodeJS.ProcessEnv,
-  authority: StackAuthority | undefined,
-  bodies: {
-    readonly file: () => Promise<T>;
-    readonly stack: (db: SeamDatabaseHandle, stack: ResolvedStack) => Promise<T>;
-  },
-): Promise<T> {
-  const resolved = await authorityFor(env, authority);
-  if (resolved.kind === "file") return await bodies.file();
-  const dimensionsDb = createDimensionsDatabase(env);
-  try {
-    return await bodies.stack(dimensionsDb.db, resolved);
-  } finally {
-    await dimensionsDb.close();
-  }
-}
-
-/**
  * Run `fn` against the page source for this environment, or against the file path.
  *
- * The handle is closed before returning, whatever `fn` does.
+ * A THIN ADAPTER over {@link withPageContentSeam}: the listing this hands over is that
+ * seam's `list`/`get` pair, built by the one resolver that decides rows-versus-disk. The
+ * exported signature and the `undefined` on a file backend are unchanged, because every
+ * existing caller still walks `wiki/` itself in that case and must keep working byte for
+ * byte.
  *
- * @param env - Environment to read the Stack from; defaults to `process.env`.
+ * @param env - Environment the Stack is resolved from.
  * @param fn - Receives the row source, or `undefined` to keep reading `wiki/`.
  * @param authority - The Stack this run already resolved; omitted, this call resolves
  *   one from `env` and branches on its kind.
@@ -144,10 +91,14 @@ export async function withPageSource<T>(
   fn: (source: PageListingSource | undefined) => Promise<T>,
   authority?: StackAuthority,
 ): Promise<T> {
-  return await withResolvedBackend(env, authority, {
-    file: async () => await fn(undefined),
-    stack: async (db, stack) => await fn(createPageListingSource(db, stack.stackId)),
-  });
+  return await withPageContentSeam(
+    env,
+    async (seam, backend) =>
+      // The seam is a structural superset of `PageListingSource`, so the caller sees the
+      // same two capabilities it always did and nothing else it would act on.
+      backend === "file" ? await fn(undefined) : await fn(seam),
+    { authority },
+  );
 }
 
 /**
@@ -251,8 +202,13 @@ export async function hasCompiledPages(
  * collectors consume, and it differs from both the listing (`Page`) and the scan
  * (`{ slug, meta }`) by including the parse-status flags those collectors filter on.
  *
+ * A THIN ADAPTER over {@link withPageContentSeam}: what it hands over is that seam's
+ * `collect` projection, so this shape and the seam cannot disagree about which backend a
+ * run is reading. The root still reaches it, because the row projection labels each page
+ * with a diagnostic path under it.
+ *
  * @param root - Project root, used only to synthesize a diagnostic path per page.
- * @param env - Environment to read the Stack from.
+ * @param env - Environment the Stack is resolved from.
  * @param fn - Receives the raw source, or `undefined` to read `wiki/` from disk.
  * @param authority - The Stack this run already resolved; omitted, this call resolves
  *   one from `env`.
@@ -264,10 +220,11 @@ export async function withRawPageSource<T>(
   fn: (source: RawPageSource | undefined) => Promise<T>,
   authority?: StackAuthority,
 ): Promise<T> {
-  return await withResolvedBackend(env, authority, {
-    file: async () => await fn(undefined),
-    stack: async (db, stack) => await fn(createRawPageSource(db, stack.stackId, root)),
-  });
+  return await withPageContentSeam(
+    env,
+    async (seam, backend) => (backend === "file" ? await fn(undefined) : await fn(seam)),
+    { root, authority },
+  );
 }
 
 /**
