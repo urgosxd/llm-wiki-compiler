@@ -1,0 +1,276 @@
+# Page override layer
+
+Feature: a human override store keyed to a page, applied on top of the derived page and never written by a compile.
+State: Phase 1 complete and ruled (L3, L4): there is NO single page-serving seam. S14 was struck as unsatisfiable and is replaced by S14' — cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference.
+T1 (consolidation) is the sole deliverable of branch `feat/page-override-layer` and is in progress with five slices, U1–U5, U5 aligning the two backends' field mapping on the side the compiler's write path proves canonical; T2–T6 are deferred to a follow-up unit.
+
+## Specs
+
+### S1 — The seam requirement, and its instruction
+
+The whole design rests on one question: **"Is there a SINGLE seam through which a page is served to consumers?"** The answer must be delivered with `path:line`, or as a statement that there is none. The named consumers are: **"`read_page`, the answer-citation index, the viewer snapshot, and the export producers (GraphML, JSON-LD, OKF)."**
+
+The instruction for the negative answer is exact: **"If it does not exist, report that and propose the smallest consolidation that creates one — do not apply the override in four places and call it done."**
+
+If a single seam does exist, the second question still holds: **"If a single seam exists, where is it and can it carry an override without every caller knowing?"**
+
+### S2 — The "two truths" failure mode
+
+**"If each of them reads `wiki.pages` independently, then an override applied at one seam produces **two truths** — and that is the failure mode this repository keeps finding, one layer down."**
+
+An override applied at one consumer while another consumer still reads the untouched derived row is the defect, not a partial delivery.
+
+### S3 — THE INVARIANT: the derived row is NEVER mutated by an override
+
+**"The invariant that makes it worth building: the derived row is NEVER mutated by an override."** **"That is exactly why a recompile cannot lose it — the compile has nothing to overwrite. If you implement this by merging into the page row, you have built a hybrid nobody wrote and a recompile will destroy it, which is the defect you were sent to fix."**
+
+The override layer is **"a separate store, keyed to a page, holding the value a human chose, which the compile **never writes** and every reader **applies on top of** the derived page."**
+
+### S4 — Page identity
+
+**"What identifies a page stably?"** **"`(stack_id, page_directory, slug)` is the primary key. Confirm it with `path:line` and say whether anything else is more appropriate for this store."**
+
+Nothing else is proposed here as a substitute key (see `### Premises verified (path:line)`, Q3), because the brief makes the confirmation the requirement.
+
+### S5 — The override store
+
+**"The store:** **a table separate from `wiki.pages`.** **Minimum: stack, the page key, the patch (per-field or per-fragment, whichever the seam can apply), the reason, the author, and `based_on_content_hash`.**"
+
+### S6 — The write, and its refusals
+
+**"`override_page(stackId, pageId, expectedContentHash, patch, reason)`** — **a write, and it must refuse:"**
+
+- **"`page_changed`** when `expectedContentHash` no longer matches, **because MCP has no confirmation dialog and a stale intent must not land on a page that moved.**"
+- **"`page_not_found`**, named, never a silent no-op."
+
+### S7 — Expiry semantics
+
+**"Expiry, and this is the heart of the design:"**
+
+| The next compile produces… | Then |
+|---|---|
+| **the same page content hash the override was based on** | **the override stays in force** |
+| **different content** | **the override is STALE: it is **reported as a finding**, and it is **neither silently applied nor silently dropped** |
+
+**"A stale override is the honest failure mode, and it must be loud. A silent drop loses a human decision; a silent application hides the conflict."**
+
+The hash this rule depends on is **"a hash of the **page content as compiled**"**; `source_compile_state.compiled_hash` is explicitly not it, **"that is the SOURCE's hash, not the page's."** **"If it does not exist, say so: it is the single field this whole design depends on and it may need to be added."**
+
+### S8 — Visibility — non-negotiable
+
+**"A page with an override in force must be **reportable as such**, and the overrides must be **listable**."** **"If nobody can list them, nobody can tell how much of the wiki is source-derived and how much is human decision — and that ratio is what makes the rest of the corpus trustworthy."**
+
+**"Add it to the linter as an axis:** **pages with an override in force, and overrides that are stale.** **Report shape follows the established contract: count **plus** population, named items, and `no-verificado` where the axis cannot be measured. Do not add a correction path to the linter — the linter still only reports."**
+
+### S9 — The four tests
+
+**"Tests — the two that decide whether this unit is real"**
+
+1. **"`override → recompile → the override survives, and the derived row is byte-identical to what the compile produced`.** **This is the acceptance test for the whole feature. Assert both halves: survival AND that the derived row was not mutated.**"
+2. **"`override → source changes → recompile → the override is STALE, reported as a finding, and NOT applied`.** **Assert the report names it, and assert the page no longer shows the overridden value.**"
+3. **"`override_page` with an outdated `expectedContentHash` → refused, and the store is unchanged.**"
+4. **"Nothing else is touched: after a full override + recompile cycle, every other page, every other row and the source tables are byte-identical.**"
+
+**"Every refusal asserts exit code, exact message, and unchanged state. Bisect each: a fixture with the override and one without."**
+
+### S10 — Constraints
+
+- **"Report every premise with `path:line`; an absence claim needs the command whose output was empty.** **Three briefs in this campaign carried invented paths, two with correct line numbers.**"
+- **"`wiki ↔ kg` and `{wiki,kg} → api` stay forbidden.** **If the seam or an exporter on the other side of that boundary must change, stop and report.**"
+- **"No `.env`, no keys, no credentials, no provider spend.** **No adopted test containers; `TESTCONTAINERS_REUSE_ENABLE=false`.**"
+- **"Nothing pushed, no PR, no merge.** **Slices of ~400 authored lines; if a slice cannot fit, it is two commits, not one.**"
+- **"`Risk: item 1 + item 3`** — a new store holding human decisions that nothing can reconstruct, and a page-serving contract every consumer passes through. **Say so on the commits that carry each.**"
+
+### S11 — The problem, in the human's words
+
+**"si se recompila pierde los cambios quirúrgicos"** — today a surgical change to a compiled page is destroyed by the next compile. **"And re-ingesting is not a repair: it re-chunks, re-embeds and re-extracts the whole document, so fixing one page rolls the dice on all of it."**
+
+**"So: the repair must not pass through the extraction pipeline at all."**
+
+The purpose of the whole delivery is stated as: **"Build the surgical repair layer: a human override that survives every recompile, because the compile is told to respect it instead of being re-rolled to hope."**
+
+### S12 — The NULL hash trap: NULL is never "matches"
+
+The page-content hash lives as a **column** on `wiki.pages`, not in a sidecar table: **"It is compile-derived state, so it belongs to the derived row. A sidecar table means a second place the compile must remember to write, and forgetting one is how the hash goes stale silently. Column."**
+
+The trap, verbatim: **"The trap: existing rows have no hash, so the column is NULLABLE, and NULL must not be treated as "matches". If NULL behaves like a matching hash, then every override on a pre-existing page stays silently in force forever — which is the silent-application failure S7 forbids, arriving by a default instead of a decision. A NULL page hash is no-verificado, never "in force". Pin that with its own test."**
+
+A NULL page hash is `no-verificado`; it is never "in force". This rule requires its own test.
+
+### S13 — File-backed stacks: IN SCOPE for reading, OUT OF SCOPE for the override store
+
+**"The override store is row-backed only. A file-backed stack with no wiki.pages rows has no page identity the store can key on, so overrides are not available there."**
+
+**"That must be a stated limitation with a name, not a silent no-op. The axis reports no-verificado with the reason "this Stack is file-backed; overrides require rows". A silent no-op here is the same failure as rows-only-stack.ts:54 returning silently when no DB is reachable."**
+
+**"And if a mixed Stack exists — rows present, file backend chosen — say so in the report and make it an error, because that is precisely the state where two truths become possible."**
+
+Reading a file-backed stack stays in scope; only the override store is out of scope there.
+
+### ~~S14 — T1's proof: the linter divergence must be pinned by an assertion~~
+
+~~`linter/index.ts:298` and `linter/index.ts:313` must agree after the change, and that agreement is pinned by an assertion: **"One existing defect is in scope because it is the proof: linter/index.ts:298 vs :313 must agree after the change. Pin it. That single assertion is the difference between "I built a seam" and "the two truths are gone"."**~~
+
+STRUCK — UNSATISFIABLE. This criterion required linter/index.ts:298 and :313 to agree, but :298 sits INSIDE `if (source === undefined)` — the file-backed branch (index.ts:287-299) — and the Stack branch has its OWN call at index.ts:317-319 that already hands the axis the rows read at :313. The two are in mutually exclusive branches, so "they must agree" is a tautology and the "fix" does not compile: substituting the unified form yields `packages/wiki/src/linter/index.ts(299,71): error TS18048: 'source' is possibly 'undefined'.` S14 was built on a control-flow claim that was never branch-quoted. Superseded by S14'.
+
+### S14' — T1's exit criterion, both halves required:
+
+(i) on ONE stack, every seam-served consumer (read_page's listing, the answer-citation index, the viewer snapshot, the export producers, the linter corpus) returns the SAME page-key set (page_directory + slug) from the SAME resolved backend — asserted per backend, file-backed and row-backed;
+
+(ii) for each key, the SAME field values across the two backends — or a DECLARED, NAMED difference asserted explicitly.
+
+Half (i) alone is insufficient: a key set is about WHICH pages, not about their values, so a test can pass green while the trim and the title->slug fallback still disagree.
+
+### S15 — the two backends must map the same page to the same values
+
+Today the disk reader trims body and falls back title->slug where the row mapping does not, and links are parsed from text on disk but read from a column in rows. This is a genuine cross-backend two-truths vector: a file-backed Stack and a row-backed Stack give DIFFERENT ANSWERS for the SAME page, with nobody having to make a mistake. The canonical side is decided BY EVIDENCE from the compiler's write path — which mapping agrees with what the compiler actually wrote — never by preference, and never by splitting the difference. If the evidence does not settle it, that is a REPORT of which side could not be adjudicated and why, not a choice. Risk: item 3; its own commit; the differential must show before and after for BOTH backends.
+
+### Premises verified (path:line)
+
+The facts below are the Phase 1 seam map, transcribed exactly.
+
+Q1 SEAM: NO single seam. `packages/wiki/src/dimensions/wiki/page-source-seam.ts` (699 lines) is a FAMILY OF PER-CONSUMER HELPERS, not a funnel: withPageSource:142, withPageScan:167, withSourceDocuments:199, hasCompiledPages:229, withRawPageSource:261, regenerateIndices:292, withRegistrySource:317, withEmbeddingStoreSource:344, withPageRemover:379, interface PageSeams:414-464 (content?: PageContentSource at :416), resolvePageSeams:478, withPageSeams:553, withCategoryStore:600, readStateClassifiedFor:653, writeStateFor:682. Six separate row factories: createPageListingSource (page-write-sink.ts:135), createRawPageSource (page-scan-source.ts:268), createPageContentSource (page-scan-source.ts:365), createEmbeddingPageSource (page-scan-source.ts:408), createPageScanSource (page-scan-source.ts:78), createRegistryPageSource (page-registry-source.ts).
+Q1 TWO BACKENDS: every consumer branches on `source === undefined` between DB rows (wiki.pages) and disk markdown (wiki/).
+- read_page: mcp/wiki-read-tools.ts:353 calls withPageSource -> createPageListingSource -> listStoredPages (page-store.ts:228) / getStoredPage (:282); else readPageRecord (pages/read.ts:210) on disk.
+- citation index: citations/answer-index.ts:149 source.collect(); retainedFromRawPages defined :104; disk walk collectRetainedDirectory :64, used :153-154.
+- viewer: viewer/api-pages.ts:86-87 writePagesEnvelope(res, await stackSnapshot(...)); snapshot.ts:164 -> collectViewerPages -> viewer/collect.ts:56 `source === undefined ? collectRawWikiPages(root) : source.collect()`.
+- exports: export/collect.ts:211 collectExportPages, branch :216, imports collectRawWikiPages from ../wiki/collect.js at :13; collectRawWikiPages defined wiki/collect.ts:380 (walks wiki/).
+Q1 LIVE DIVERGENCE ALREADY IN THE CODE: linter/index.ts:298 calls collectExportPages(root, undefined, env) so that axis reads DISK on a Stack, while :313 feeds the rule corpus from ROWS.
+Q1 NEAREST REAL CHOKE POINTS: row SELECTs in page-store.ts (228/257/282/335); disk readers collectRawWikiPages (wiki/collect.ts:380) and readPageRecord (pages/read.ts:210). That pair, not page-source-seam.ts, is the smallest place an override could be applied once per backend.
+Q1 CALL SITES of withRawPageSource/createRawPageSource/PageSeams (production): linter/index.ts:287, commands/query.ts:230, commands/query-publication.ts:85, commands/export.ts:213 and :273, viewer/snapshot.ts:164, eval/graph-health.ts:97, export/okf/run.ts:19, compiler/delta.ts:77; createRawPageSource is called only at page-source-seam.ts:269; PageSeams consumers: compiler/index.ts:1223 and :1744, import/run.ts:97, import/okf-refresh.ts:45.
+Q1 BLAST RADIUS: `grep -rn -E "createRawPageSource|listStoredPages" --include=*.ts --include=*.mjs .` -> 57 matches in 14 files (22 src / 35 test), 10 import lines (4 in src, all non-type), 47 call sites, 5 comments, 8 test files.
+Q3 IDENTITY: primary key `(stack_id, page_directory, slug)` at packages/wiki/src/dimensions/wiki/schema.sql:106; the "no surrogate id" comment is schema.sql:59-60; WikiPageRow is page-store.ts:77-91. Full `create table if not exists wiki.pages` is schema.sql:71-107 with columns: stack_id uuid not null, page_directory text not null check in ('concepts','queries'), slug, title, source_identity text null, summary text not null default '', tags text[], links text[], body text not null default '', orphaned bool, archived bool, created_at, updated_at, aliases jsonb, attribution_gaps jsonb. There is NO surrogate id column and NO hash column. Per-field patch targets available: title, summary, body, tags, links, aliases, attribution_gaps, orphaned, archived.
+Q4 HASH: source_compile_state DDL is schema.sql:321-373 with compiled_hash text not null at :328; it is assigned at compiler/deps.ts:424 `hash: contentDigest(result.sourceContent)` and contentDigest is deps.ts:456-457 sha256 of stableContent(sourceContent) — a hash of the SOURCE, confirmed. NO page-content hash is persisted anywhere. However a page-body hash FUNCTION exists and is the one to reuse: export/provenance.ts:34 hashPageBody(body) = sha256(body), used at export/collect.ts:193 `contentHash: hashPageBody(raw.body)`, typed ExportPage.contentHash at export/types.ts:151 — computed per export, NEVER persisted. No etag anywhere in src.
+Q5 COMPILE WRITE: page-store.ts:433-458 upsertStoredPage = Postgres `insert into wiki.pages (...) values (...) on conflict (stack_id, page_directory, slug) do update set title/summary/tags/links/body/orphaned/archived/aliases/attribution_gaps = excluded.*, updated_at = now()`. It UPDATES IN PLACE — there is no delete-then-reinsert, so an override held in a separate table cannot be touched by a recompile. `delete from wiki.pages` appears only at page-store.ts:485 inside deleteStoredPage (:476), reached via the remove sink (page-apply.ts:317 and :363). allowOverwrite is compile-write.ts:101 in PageWriteContext and is consumed at page-apply.ts:267 `allowOverwrite: mutation.operation === "update"` inside assertFloorAtApply (:262) -> checkResourceLimit/checkFrontmatter (:275): it is the FILE trust floor, not an overwrite permission, and the row branch (page-apply.ts:369-370) skips it. Order: page-apply.ts:353 applyPageMutationLocked -> :361 confine -> :362 delete branch -> :368 floor -> :369/:416 storeRowLocked -> page-write-sink.ts:61 -> upsertStoredPage:426 -> withTenant:174 opens the tx and set_config('app.stack_id', ..., true) (page-source-seam.ts:522) -> single INSERT..ON CONFLICT -> :459 advanceStackEpoch. Batch atomicity via PageBatchTransaction.
+Q6 BOUNDARIES: eslint.config.mjs (313 lines) holds WIKI_TO_KG :149, KG_TO_WIKI :173, WIKI_TO_API :189, KG_TO_API :223-229, composed as WIKI_BOUNDARY/KG_BOUNDARY :241-242. scripts/eslint-rules/dimension-boundary.mjs exists and reports the forms no-restricted-imports cannot see (dynamic import(), typeof import(), vi.mock).
+Q6 LINTER AXIS CONTRACT: packages/wiki/src/linter/export-axis.ts (225 lines); the contract is at :215-224; the real shape is HealthAxisEntryV1 (health.ts:292) = HealthAxisMeasurementV1 {direction, count, population, populationLabel, items:{id,detail}[]} OR HealthAxisUnmeasurableV1 {unmeasurableReason} (health.ts:283-289); validity gate health.ts:324 requires population>0 and count<=population and (count===0 or items.length>0) and populationLabel.trim()!==""; an unmeasured axis renders no-verificado with count:0, population:0 plus a reason (health.ts:317). Imitate measureExportAgreement at export-axis.ts:205-224. The linter is report-only (file docstring :52-53).
+Q6 MIGRATIONS: packages/wiki/src/dimensions/wiki/migration_wiki_<area>.sql (13 files) plus one outlier migration_page_embeddings.sql; kg uses packages/llmwiki-kg/db/migration_<area>.sql.
+Q6 PACKAGES: packages/wiki (wiki dimension), packages/llmwiki-kg (kg), packages/api (the only joiner allowed to import both).
+UNVERIFIED: the workspace has no node_modules and installs were not run, so typecheck and tests were NOT run in Phase 1.
+
+## Tasks
+
+| Task | What | Specs | Route | Commit |
+| --- | --- | --- | --- | --- |
+| T1 (THIS UNIT) — consolidation: one page-content shape returning effective content for both backends, covering `read_page`, the answer-citation index, the viewer snapshot and the GraphML/JSON-LD/OKF export producers, plus the linter divergence | Create one page-content seam that both the row backend and the disk backend pass through, returning effective content, covering `read_page`, the answer-citation index, the viewer snapshot and the GraphML/JSON-LD/OKF export producers, and pin the approved exit criterion S14' (cross-consumer key-set parity per backend; cross-backend field parity or a declared named difference). | S1, S2, S14', S15 | gentle-ai-worker (high risk item 3: a page-serving contract every consumer passes through) | pending |
+| T2 | Persist a compiled page-content hash at compile time. | S4, S7 | gentle-ai-worker | pending follow-up — moves to a new unit; not delivered here |
+| T3 | Override store table + `override_page` write with the `page_changed` and `page_not_found` refusals. | S5, S6, S12 | gentle-ai-worker (high risk item 1: a new store holding human decisions nothing can reconstruct) | pending follow-up — moves to a new unit; not delivered here |
+| T4 | Apply overrides at the seam + expiry semantics (a stale override is reported as a finding and NOT applied). | S3, S7 | gentle-ai-worker (high risk item 3) | pending follow-up — moves to a new unit; not delivered here |
+| T5 | Visibility: list overrides + linter axis (in force / stale). | S8, S12, S13 | gentle-ai-worker | pending follow-up — moves to a new unit; not delivered here |
+| T6 | Acceptance and isolation suite (survival + byte-identical derived row, stale-not-applied, stale write refused, nothing else touched). | S9 | gentle-ai-worker | pending follow-up — moves to a new unit; not delivered here |
+
+Slice plan for T1, in order (S10 applies: ~400 authored lines per slice, or it is two commits):
+
+1. U1 — the seam itself: one page-content shape over both backends (rows and disk) returning effective content, with parity tests; no consumer migrated yet.
+2. U2 — migrate read_page and the answer-citation index onto the seam.
+3. U3 — migrate the viewer snapshot and the export producers (GraphML, JSON-LD, OKF) onto the seam.
+4. U4 — migrate the linter onto the seam and pin the exit criterion S14': cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference (S14', S15).
+5. U5 — align the two backends' field mapping on the side the compiler's write path proves canonical (S15); its own commit, Risk: item 3, differential for both backends.
+
+**T1 is the sole deliverable of branch `feat/page-override-layer`; the unit stops after U5.**
+
+Each task carries its own focused tests, and no task may be checked off before its RED was observed.
+
+## Log
+
+### L1 — the project assignment brief (verbatim)
+
+Build the surgical repair layer: a human override that survives every recompile, because the compile is told to respect it instead of being re-rolled to hope.
+
+## The problem, in the human's words
+**"si se recompila pierde los cambios quirúrgicos"** — today a surgical change to a compiled page is destroyed by the next compile. **And re-ingesting is not a repair: it re-chunks, re-embeds and re-extracts the whole document, so fixing one page rolls the dice on all of it.**
+
+**So: the repair must not pass through the extraction pipeline at all.**
+
+## What to build
+**An `override` layer: a separate store, keyed to a page, holding the value a human chose, which the compile **never writes** and every reader **applies on top of** the derived page.**
+
+**The invariant that makes it worth building: the derived row is NEVER mutated by an override.** **That is exactly why a recompile cannot lose it — the compile has nothing to overwrite. If you implement this by merging into the page row, you have built a hybrid nobody wrote and a recompile will destroy it, which is the defect you were sent to fix.**
+
+## Phase 1 — the seam. Stop and report. No source writes except the feature document.
+**The whole design rests on one question and I will not guess the answer:**
+
+1. **Is there a SINGLE seam through which a page is served to consumers?** **Name it with `path:line`, or state that there is none.** **The consumers I know exist: `read_page`, the answer-citation index, the viewer snapshot, and the export producers (GraphML, JSON-LD, OKF).** **If each of them reads `wiki.pages` independently, then an override applied at one seam produces **two truths** — and that is the failure mode this repository keeps finding, one layer down.**
+2. **If a single seam exists, where is it and can it carry an override without every caller knowing?** **If it does not exist, report that and propose the smallest consolidation that creates one — do not apply the override in four places and call it done.**
+3. **What identifies a page stably?** **`(stack_id, page_directory, slug)` is the primary key. Confirm it with `path:line` and say whether anything else is more appropriate for this store.**
+4. **Is there a content hash of a compiled page?** **The linter's freshness axis compares `source_compile_state.compiled_hash` against the source — that is the SOURCE's hash, not the page's.** **For expiry I need a hash of the **page content as compiled**. If it does not exist, say so: it is the single field this whole design depends on and it may need to be added.**
+5. **What does the compile write, and in what order?** **`ON CONFLICT … DO UPDATE` was reported earlier.** **Confirm it and say whether the compile deletes and reinserts or updates in place — it decides whether an override keyed to a page survives at all.**
+
+**Write `odd/tasks/page-override-layer.md` (§Specs, §Tasks, §Log with L1 = this brief verbatim). Report the map. Do not implement until I rule.**
+
+## Phase 2 — on my ruling
+**The store:** **a table separate from `wiki.pages`.** **Minimum: stack, the page key, the patch (per-field or per-fragment, whichever the seam can apply), the reason, the author, and `based_on_content_hash`.**
+
+**`override_page(stackId, pageId, expectedContentHash, patch, reason)`** — **a write, and it must refuse:**
+
+- **`page_changed`** when `expectedContentHash` no longer matches, **because MCP has no confirmation dialog and a stale intent must not land on a page that moved.**
+- **`page_not_found`**, named, never a silent no-op.
+
+**Expiry, and this is the heart of the design:**
+
+| The next compile produces… | Then |
+|---|---|
+| **the same page content hash the override was based on** | **the override stays in force** |
+| **different content** | **the override is STALE: it is **reported as a finding**, and it is **neither silently applied nor silently dropped** |
+
+**A stale override is the honest failure mode, and it must be loud. A silent drop loses a human decision; a silent application hides the conflict.**
+
+## Visibility — non-negotiable
+**A page with an override in force must be **reportable as such**, and the overrides must be **listable**.** **If nobody can list them, nobody can tell how much of the wiki is source-derived and how much is human decision — and that ratio is what makes the rest of the corpus trustworthy.**
+
+**Add it to the linter as an axis:** **pages with an override in force, and overrides that are stale.** **Report shape follows the established contract: count **plus** population, named items, and `no-verificado` where the axis cannot be measured. Do not add a correction path to the linter — the linter still only reports.**
+
+## Tests — the two that decide whether this unit is real
+1. **`override → recompile → the override survives, and the derived row is byte-identical to what the compile produced`.** **This is the acceptance test for the whole feature. Assert both halves: survival AND that the derived row was not mutated.**
+2. **`override → source changes → recompile → the override is STALE, reported as a finding, and NOT applied`.** **Assert the report names it, and assert the page no longer shows the overridden value.**
+3. **`override_page` with an outdated `expectedContentHash` → refused, and the store is unchanged.**
+4. **Nothing else is touched: after a full override + recompile cycle, every other page, every other row and the source tables are byte-identical.**
+
+**Every refusal asserts exit code, exact message, and unchanged state. Bisect each: a fixture with the override and one without.**
+
+## Constraints
+- **Report every premise with `path:line`; an absence claim needs the command whose output was empty.** **Three briefs in this campaign carried invented paths, two with correct line numbers.**
+- **`wiki ↔ kg` and `{wiki,kg} → api` stay forbidden.** **If the seam or an exporter on the other side of that boundary must change, stop and report.**
+- **No `.env`, no keys, no credentials, no provider spend.** **No adopted test containers; `TESTCONTAINERS_REUSE_ENABLE=false`.**
+- **Nothing pushed, no PR, no merge.** **Slices of ~400 authored lines; if a slice cannot fit, it is two commits, not one.**
+- **`Risk: item 1 + item 3`** — a new store holding human decisions that nothing can reconstruct, and a page-serving contract every consumer passes through. **Say so on the commits that carry each.**
+- **If the answer to Phase 1 is that no single seam exists**, that is the most valuable thing you can report, and it means this feature needs a consolidation unit first. **Say it in the first paragraph, not the last.**
+
+### L2 — Phase 1 outcome, recorded 2026-11-21
+
+The answer to Phase 1 is that **no single seam exists**: `packages/wiki/src/dimensions/wiki/page-source-seam.ts` is a family of per-consumer helpers with six separate row factories, and every consumer branches on `source === undefined` between DB rows (`wiki.pages`) and disk markdown (`wiki/`) — `read_page` at `mcp/wiki-read-tools.ts:353`, the answer-citation index at `citations/answer-index.ts:149` versus the disk walk at `:64`, the viewer snapshot at `viewer/collect.ts:56`, and the exports at `export/collect.ts:216` versus `wiki/collect.ts:380`. The divergence is already live in the code: `linter/index.ts:298` reads DISK on a Stack while `:313` feeds the rule corpus from ROWS. Applying an override at any one of those points would produce exactly the "two truths" failure mode of S2. Therefore T1 — the consolidation that creates one page-content seam — is the prerequisite for the whole feature, and implementation is blocked on the Manager's ruling. Nothing has been implemented; this document is the only write.
+
+### L3 — Manager ruling (verbatim)
+
+## Ruling 1 — T1 scope: FULL CONSOLIDATION, and your recommendation is right
+Apply-it-at-four-plus-two is forbidden: it is "apply it in four places" by another route, and it produces the two truths by construction.
+The decisive argument for consolidation is not the override feature — it is the defect already shipped: linter/index.ts:298 exports from DISK on a Stack while :313 feeds the rule corpus from ROWS. That inconsistency exists today, without any override. So the consolidation has standalone value, and it must not be justified only by the feature that comes after it.
+
+## Ruling 2 — the hash is a COLUMN on wiki.pages, with one trap named
+It is compile-derived state, so it belongs to the derived row. A sidecar table means a second place the compile must remember to write, and forgetting one is how the hash goes stale silently. Column.
+The trap: existing rows have no hash, so the column is NULLABLE, and NULL must not be treated as "matches". If NULL behaves like a matching hash, then every override on a pre-existing page stays silently in force forever — which is the silent-application failure S7 forbids, arriving by a default instead of a decision. A NULL page hash is no-verificado, never "in force". Pin that with its own test.
+
+## Ruling 3 — file-backed stacks: IN SCOPE for reading, OUT OF SCOPE for the store
+The override store is row-backed only. A file-backed stack with no wiki.pages rows has no page identity the store can key on, so overrides are not available there.
+That must be a stated limitation with a name, not a silent no-op. The axis reports no-verificado with the reason "this Stack is file-backed; overrides require rows". A silent no-op here is the same failure as rows-only-stack.ts:54 returning silently when no DB is reachable.
+And if a mixed Stack exists — rows present, file backend chosen — say so in the report and make it an error, because that is precisely the state where two truths become possible.
+
+## Scope change — feat/page-override-layer now delivers T1 only, and stops
+Measured blast radius (57 matches / 14 files, 22 src, 35 test, 47 call sites, 10 import lines) is not a ~400-line slice and it is not the first task of a feature unit — it is a unit on its own.
+- Deliver the consolidation behind one page-content shape that returns effective content for both backends, covering the consumers enumerated. T2-T6 become a follow-up unit to be opened when this lands.
+- The ## Tasks table keeps T2-T6 as pending follow-up, marked as moving to a new unit — do not delete them, and do not mark them done.
+- One existing defect is in scope because it is the proof: linter/index.ts:298 vs :313 must agree after the change. Pin it. That single assertion is the difference between "I built a seam" and "the two truths are gone".
+- If even T1 is too large for one reviewable delivery, split it into ordered units and report the split instead of absorbing it into one branch.
+
+## Unchanged, and one addition
+Nothing pushed, no PR, no merge. Slices of ~400 authored lines. Risk: item 3 on the commits that change the page-serving contract.
+The Phase 1 evidence gap stays on the record: typecheck and tests were not runnable because the workspace has no node_modules. Phase 2 cannot ship unverified — install the workspace and run the gates before reporting Phase 2; a compile-verified refactor of 22 source files with no typecheck is not a delivery.
+Report the new head SHA in full when T1 is done.
+
+### L4 — campaign rule and correction (verbatim)
+
+Any claim about which branch code sits in gets its branch quoted, not its line cited. A line number can be perfectly correct and the conclusion still be false, because a line does not say which `if` it lives in.
+
+Recorded because a ruling was built on a control-flow claim that was never branch-quoted: linter/index.ts:298 was reported as a disk read on a Stack, and it sits inside the file-backed branch. The claim was settled mechanically, not by argument: substituting the unified form fails typecheck with `packages/wiki/src/linter/index.ts(299,71): error TS18048: 'source' is possibly 'undefined'.` A fix that cannot compile is not a design choice.
+
+Also recorded: the first reconnaissance report carried 12 wrong line numbers out of 12 checked, caught by an independent second reader before any code was written. The second reader caught the line numbers and still let this control-flow conclusion through — which is why the branch-quoting rule exists.
