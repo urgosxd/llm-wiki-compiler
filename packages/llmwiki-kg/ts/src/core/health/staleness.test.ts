@@ -10,8 +10,9 @@
  * produces silence. A2 cannot be bisected that way, and the honest substitute is the pin
  * below. `stack_documents.source_hash` identifies a document version
  * (`db/schema.sql:61`), and `ontology_relationships.extracted_at` records *when* an
- * extraction ran (`db/schema.sql:194`) — but nothing records WHAT the extraction consumed,
- * so there is no recorded hash at extraction time to compare against the current one.
+ * extraction ran (`db/schema.sql:194`) — and `kg_evidence` records *what* it consumed, the
+ * document and chunk of each candidate (`db/schema.sql:588-609`) — but no hash is taken at
+ * extraction time, so there is no recorded version of that input to compare against.
  *
  * A naive implementation bridges that gap with timestamps: "the document was ingested after
  * the row was extracted, so the row is stale". It reads plausible, it produces a green 0 on
@@ -36,17 +37,22 @@ import { STALENESS_AXIS, STALENESS_REASON, measureStaleness } from "./staleness.
 /**
  * The refusal sentence, pinned VERBATIM.
  *
- * It has to name the absent signal rather than the absent comparison: a reason that only
- * said "not computable" would leave a reader with no way to judge whether the next migration
- * fixes it or whether the axis should be deleted.
+ * It has to name the absent signal rather than the absent comparison, and it has to name the
+ * record that DOES exist before the value that does not: `kg_evidence` stores the document and
+ * chunk of every candidate, so a reason saying the schema records nothing about what fed an
+ * extraction is false. A reason that only said "not computable" would leave a reader with no
+ * way to judge whether the next migration fixes it or whether the axis should be deleted.
  */
 const PINNED_REASON =
-  "nothing records what fed an extraction: a relationship row keeps WHEN it was extracted " +
-  "(extracted_at, db/schema.sql:194) but no document, chunk or content hash, so there is no " +
-  "hash recorded at extraction time to compare against stack_documents.source_hash " +
-  "(db/schema.sql:61). Staleness is therefore not a computable comparison, and this axis " +
-  "refuses to approximate it with updated_at or ingested_at — a timestamp comparison would " +
-  "report re-ingestion as drift and untouched documents as fresh.";
+  "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate " +
+  "came from, entity and relationship alike (db/schema.sql:588-609), so a relationship " +
+  "candidate's source document is known. What is absent is a version hash of that input — a " +
+  "relationship row keeps WHEN it was extracted (extracted_at, db/schema.sql:194) but no hash " +
+  "taken at extraction time exists to compare against the document's current " +
+  "stack_documents.source_hash (db/schema.sql:61) or the chunk's content_hash " +
+  "(db/schema.sql:101) — so no comparison is possible. Staleness is therefore not a computable " +
+  "measurement, and this axis refuses to approximate it with updated_at or ingested_at: a " +
+  "timestamp comparison would report re-ingestion as drift and untouched documents as fresh.";
 
 /** A Stack id, and the row ids a staleness fixture created. */
 interface StaleFixture {

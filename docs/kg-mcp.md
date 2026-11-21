@@ -135,7 +135,8 @@ ignored, and this is the same implementation the union yields
 
 Two graph surfaces are not MCP tools and keep their own positions, both stated at their
 own declaration rather than inherited: `GET /domain/kg/stacks/{stackId}/graph` defaults to
-`false` (`packages/llmwiki-kg/ts/src/routes/stack_graph.ts:119`), and
+`false` (`packages/llmwiki-kg/ts/src/routes/stack_graph.ts:136`, the `accepted_only` member of
+`StackGraphQuery`; the schema object itself opens at `:119`), and
 `GET /aks/v1/export` defaults to **`true`**
 (`packages/llmwiki-kg/ts/src/routes/aks/query-params.ts:160`) — the one surface whose
 default differs, because the vendored AKS 0.1.0 relationship object is closed and cannot

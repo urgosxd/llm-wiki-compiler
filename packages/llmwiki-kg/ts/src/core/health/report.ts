@@ -64,11 +64,14 @@ export async function graphHealthAxes(
  * 2. **Which graph — the WIDE one.** Both verdict classes are counted. The graph readers
  *    genuinely disagree about this default (`GET /aks/v1/export` defaults `accepted_only`
  *    to true at `routes/aks/query-params.ts:160`, while this router's sibling
- *    `GET /domain/kg/stacks/{stackId}/graph` defaults it to false at
- *    `routes/stack_graph.ts:119`), so a report that left it unsaid would be unreadable
- *    against the wrong one of the two.
- * 3. **What could not be measured.** Staleness is `no-verificado`, and the clause says why
- *    in the same breath, so the refusal cannot be read as a clean zero.
+ *    `GET /domain/kg/stacks/{stackId}/graph` declares the default at
+ *    `routes/stack_graph.ts:136`, the `StackGraphQuery` member itself, and its value is
+ *    false), so a report that left it unsaid would be unreadable against the wrong one of
+ *    the two.
+ * 3. **What could not be measured, and what could.** Staleness is `no-verificado`, and the
+ *    clause says why in the same breath — naming the record that DOES exist (`kg_evidence`)
+ *    and the one value that does not (an extraction-time version hash) — so the refusal
+ *    cannot be read as a clean zero, and cannot be read as an empty schema either.
  * 4. **What attribution coverage means.** Coverage of a SET of documents, never ownership
  *    by one document.
  *
@@ -82,10 +85,13 @@ export const HEALTH_SCOPE_STATEMENT =
   "defaults to and NOT as GET /aks/v1/export defaults to (accepted_only=true) — so every " +
   "figure here is the graph before any verdict filter, and the split between the two classes " +
   "is stated by the class-composition axes rather than applied by this report. One axis is " +
-  "unmeasurable: staleness is no-verificado, because nothing records what fed an extraction, " +
-  "so there is no hash taken at extraction time to compare against the document's own. " +
-  "Attribution coverage is coverage, never ownership: a relationship counted as attributable " +
-  "came from a SET of documents, never from one owning document.";
+  "unmeasurable: staleness is no-verificado, because what fed an extraction IS recorded — " +
+  "kg_evidence keeps the document and chunk each candidate came from, entity and relationship " +
+  "alike (db/schema.sql:588-609) — while no version hash of that input is, so there is no " +
+  "hash taken at extraction time to compare the document's current source_hash or the chunk's " +
+  "content_hash against, and no comparison is possible. Attribution coverage is coverage, " +
+  "never ownership: a relationship counted as attributable came from a SET of documents, " +
+  "never from one owning document.";
 
 /**
  * The whole report for one Stack: the scope statement and every axis, in their fixed order.

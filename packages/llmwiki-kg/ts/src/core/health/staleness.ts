@@ -6,12 +6,19 @@
  *
  * ## Why this axis can never report a number
  *
- * `stack_documents.source_hash` identifies a document version (`db/schema.sql:61`), and a
- * relationship row carries `extracted_at` — WHEN it was extracted (`db/schema.sql:194`). What
- * the row does NOT carry is any record of WHAT fed that extraction: no document id, no chunk
- * id, and no content hash taken at extraction time. So "the document changed since this row
- * was extracted" has no two values to compare: the extraction-time hash does not exist, and
- * neither does the document the row would be compared against.
+ * Two records are in play and only one of them is missing. What fed an extraction IS recorded:
+ * `kg_evidence` keeps the document and chunk each candidate came from — `candidate_kind`,
+ * `document_id`, `chunk_id`, `chunk_index`, `char_start`, `char_end`, with the kind constrained
+ * to `('entity','relationship')` (`db/schema.sql:588-609`, the CHECK at `:605`) — and ingest
+ * writes those rows (`routes/ingest/persist-classification.ts:96-118`). A relationship
+ * candidate's source document is therefore known.
+ *
+ * What is NOT recorded is a version hash of that input. `stack_documents.source_hash`
+ * identifies a document version (`db/schema.sql:61`) and a relationship row carries
+ * `extracted_at` — WHEN it was extracted (`db/schema.sql:194`) — but no hash was taken at the
+ * moment of extraction. So "the document changed since this row was extracted" has no two
+ * values to compare: the extraction-time hash does not exist, and no later hash can stand in
+ * for it, because comparing a current hash with itself is not a comparison.
  *
  * ## The shortcut this axis refuses, by name
  *
@@ -43,17 +50,23 @@ export const STALENESS_AXIS = "A2-staleness";
 /**
  * Why staleness could not be measured — the absent SIGNAL, not merely the absent comparison.
  *
- * Naming the signal is what makes the refusal actionable: a reader can tell that a future
- * migration recording the extraction's document and hash would make this axis measurable,
- * whereas "not computable" alone would read as a permanent limitation of the idea.
+ * The refusal names the fact that IS stored before the one that is not, because the previous
+ * wording claimed the schema records nothing about what fed an extraction, and `kg_evidence`
+ * records exactly that. Overstating an absence is not a safe simplification: it tells a reader
+ * the provenance does not exist when the remaining gap is one value — a hash taken at
+ * extraction time — which is what makes the refusal actionable and a future migration
+ * obviously sufficient.
  */
 export const STALENESS_REASON =
-  "nothing records what fed an extraction: a relationship row keeps WHEN it was extracted " +
-  "(extracted_at, db/schema.sql:194) but no document, chunk or content hash, so there is no " +
-  "hash recorded at extraction time to compare against stack_documents.source_hash " +
-  "(db/schema.sql:61). Staleness is therefore not a computable comparison, and this axis " +
-  "refuses to approximate it with updated_at or ingested_at — a timestamp comparison would " +
-  "report re-ingestion as drift and untouched documents as fresh.";
+  "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate " +
+  "came from, entity and relationship alike (db/schema.sql:588-609), so a relationship " +
+  "candidate's source document is known. What is absent is a version hash of that input — a " +
+  "relationship row keeps WHEN it was extracted (extracted_at, db/schema.sql:194) but no hash " +
+  "taken at extraction time exists to compare against the document's current " +
+  "stack_documents.source_hash (db/schema.sql:61) or the chunk's content_hash " +
+  "(db/schema.sql:101) — so no comparison is possible. Staleness is therefore not a computable " +
+  "measurement, and this axis refuses to approximate it with updated_at or ingested_at: a " +
+  "timestamp comparison would report re-ingestion as drift and untouched documents as fresh.";
 
 /**
  * Measure A2 over one Stack: always a refusal, never a zero.

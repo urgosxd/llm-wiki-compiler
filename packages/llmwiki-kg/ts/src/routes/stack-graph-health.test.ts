@@ -52,7 +52,10 @@ const HEALTH_BASE = "/domain/kg/stacks";
  *
  * Written out rather than compared with the module's constant, because this sentence is what
  * makes the figures readable: it names the Stack, the wide graph, the one unmeasurable axis
- * and what attribution coverage does not mean.
+ * and what attribution coverage does not mean. Its absence clause names the record that DOES
+ * exist (`kg_evidence`) before the value that does not — an extraction-time hash — because the
+ * earlier wording claimed the schema recorded nothing about what fed an extraction, which it
+ * does (`db/schema.sql:588-609`).
  */
 const PINNED_SCOPE_STATEMENT =
   "These axes measure one Stack's graph and nothing outside it: every count is taken over " +
@@ -61,10 +64,13 @@ const PINNED_SCOPE_STATEMENT =
   "defaults to and NOT as GET /aks/v1/export defaults to (accepted_only=true) — so every " +
   "figure here is the graph before any verdict filter, and the split between the two classes " +
   "is stated by the class-composition axes rather than applied by this report. One axis is " +
-  "unmeasurable: staleness is no-verificado, because nothing records what fed an extraction, " +
-  "so there is no hash taken at extraction time to compare against the document's own. " +
-  "Attribution coverage is coverage, never ownership: a relationship counted as attributable " +
-  "came from a SET of documents, never from one owning document.";
+  "unmeasurable: staleness is no-verificado, because what fed an extraction IS recorded — " +
+  "kg_evidence keeps the document and chunk each candidate came from, entity and relationship " +
+  "alike (db/schema.sql:588-609) — while no version hash of that input is, so there is no " +
+  "hash taken at extraction time to compare the document's current source_hash or the chunk's " +
+  "content_hash against, and no comparison is possible. Attribution coverage is coverage, " +
+  "never ownership: a relationship counted as attributable came from a SET of documents, " +
+  "never from one owning document.";
 
 /** The six axis ids, in the order a report must carry them. */
 const AXIS_ORDER = [

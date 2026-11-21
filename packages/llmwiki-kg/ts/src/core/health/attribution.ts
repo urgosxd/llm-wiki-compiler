@@ -4,14 +4,27 @@
  * attributed to a document — directly, through a column on its own row, and transitively,
  * through the source documents of the two entities it joins.
  *
- * ## The headline: attribution exists on one side of the graph and not the other
+ * ## The headline: a relationship ROW has no document column of its own
  *
- * Entities record which documents fed them, in `entity_source_documents`
- * (`db/schema.sql:215-221`). Relationships record nothing of the kind:
- * `ontology_relationships` declares no document column at all (`db/schema.sql:181-204`), so
- * the only way a relationship can be traced to documents is through the endpoints it
- * connects. That asymmetry is the finding, and it is a measurement: the report states it
- * rather than fixing it here (S1, S2 — read-only).
+ * Three records exist and only one thing is absent, and the difference is the measurement:
+ *
+ * - `ontology_relationships` declares no document column at all (`db/schema.sql:181-204`), so
+ *   no relationship row — present or future — can name a document by itself.
+ * - Entity-level attribution lives in `entity_source_documents` (`db/schema.sql:215-221`):
+ *   which documents fed each entity.
+ * - Candidate-level evidence for BOTH kinds lives in `kg_evidence` (`db/schema.sql:588-609`):
+ *   the document, chunk and character span each entity AND relationship candidate came from,
+ *   written during ingest (`routes/ingest/persist-classification.ts:96-118`).
+ *
+ * So the gap is narrower than "relationships have nothing". A relationship has no column of its
+ * own and no per-edge covering relation, but the candidate-level provenance of an edge does
+ * exist, which is why A1a's count is a structural 0 rather than a claim that no such record was
+ * ever written. A1a counts exactly what is absent — a column on the relationship row — and the
+ * report states the finding rather than fixing it here (S1, S2 — read-only).
+ *
+ * Whether `kg_evidence` is enough to make staleness measurable, or to warrant an
+ * evidence-based attribution record of its own, is a question this unit does not answer: it is
+ * a scope decision for the Manager, so no axis here changes because of this note.
  *
  * ## Two directions, two records
  *
