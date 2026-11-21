@@ -37,18 +37,19 @@ embedding refresh, no row — which is what S6's proof asserts case by case.
 
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | c2858d33 |
-| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | aac1b476 |
-| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | aac1b476 |
-| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | c2858d33 |
-| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | 2227f9cd |
-| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | f21d9840 |
-| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | c2858d33 + 1c79e778 |
-| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | a0795f5b |
-| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | f21d9840 + a0795f5b |
-| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | f8ff7c35 |
-| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS (27.6 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at 234fe696: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
-| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | 61adaeff + 234fe696 (S6 refusal: message, code answers-not-persisted, no page, no row); f576896b holds the refusal itself |
+| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | 9ef6d8f1 |
+| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | 2a3a317b |
+| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | 2a3a317b |
+| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | 9ef6d8f1 |
+| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | 9c26a4f9 |
+| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | cdd3e6bf |
+| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | 9ef6d8f1 + 69276d3a + e45a7d8a |
+| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | c0df4a76 |
+| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | cdd3e6bf + c0df4a76 |
+| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | c86621ff |
+| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS (27.6 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at e5fff1d8: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
+| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | 8d312a50 + e5fff1d8 (S6 refusal: message, code answers-not-persisted, no page, no row); 7b56b863 holds the refusal itself |
+| T13 | S2 | worker | Atlas index: drop the single `MCP resource: llmwiki://query/{slug}` entry from `docs/.atlas-analysis.json` by hand (the file has no generator), keeping its 29 other surface entries | 1b1a029d |
 
 ## Log
 
@@ -165,3 +166,52 @@ diff, and only its parent chain and sha changed.
   Two suites were ALREADY red at `3762f350`, before this slice: `test/linter/export-axis.test.ts:179`
   (one case) and `test/lint-report-only.test.ts` (two cases) still assert that the existing
   rules read a `wiki/queries` file, which `c2858d33` made false.
+
+**L7 — the branch rebased onto main a SECOND time (`da749ef5`), and the atlas ruling applied.**
+- **Content-neutral, and the merge-base is `da749ef5` itself.** `git merge-base da749ef5 HEAD` →
+  `da749ef5eb44572e05e74f782950e1149774d351` (`fix(kg): remove two unused bindings that only
+  typecheck:kg sees`), which is `main`'s tip. The first rebase's base was `26d7c500`; main changed
+  24 files over that span (`git diff --name-only 26d7c500 da749ef5 | wc -l` → `24`) and the
+  intersection with THIS branch's changed files is ZERO:
+  `comm -12 <(git diff --name-only 26d7c500 da749ef5 | sort) <(git diff --name-only da749ef5 HEAD | sort) | wc -l`
+  → `0`. Main's additions between those two points are KG, foundation, api and docs only, so no
+  textual conflict was even possible.
+- **Zero conflicts, and the reflog proves it.** `git reflog`: `rebase (start): checkout da749ef5`
+  (HEAD@{19}), then 17 `rebase (pick)` entries, then `rebase (finish)` (HEAD@{1}). No
+  `rebase (continue)`, no conflict stop. Every commit kept its message and its diff; only the
+  parent chain and the sha moved.
+- **The post-rebase map, every pair verified by subject on BOTH sides** (`git log -1
+  --format='%s' <sha>` for each, old and new, matching exactly):
+  `2227f9cd → 9c26a4f9`, `aac1b476 → 2a3a317b`, `c2858d33 → 9ef6d8f1`, `f21d9840 → cdd3e6bf`,
+  `a0795f5b → c0df4a76`, `f8ff7c35 → c86621ff`, `1c79e778 → 69276d3a`, `34ea8cd3 → 00c5cd52`,
+  `f48f2734 → 3302985c`, `f576896b → 7b56b863`, `61adaeff → 8d312a50`, `234fe696 → e5fff1d8`,
+  `426d4100 → 709676b9`, `3762f350 → d4933cb6`, `4da54f3a → f8bc89cf`, `ab69e399 → 07b87729`,
+  `64865d8f → 79008d24`. The T-rows above carry the new side; the Log entries keep the shas they
+  were RECORDED with, and this map is what makes every one of those recoverable.
+- **The atlas ruling, applied.** `docs/.atlas-analysis.json` listed
+  `MCP resource: llmwiki://query/{slug}` among its public API surface, and `9ef6d8f1` removed that
+  resource, so the entry was false. It was dropped BY HAND in `1b1a029d` (`docs: drop the retired
+  MCP resource from the atlas index`, one deletion) because the file has no generator:
+  `git grep -ln "atlas-analysis"` finds nothing in the tree that writes it, and the file's own
+  history is three hand edits — `777075a6`, `59513f4a`, `6496137b`. The file is KEPT rather than
+  deleted: 29 `publicApiSurface` entries remain and 28 of them describe live behaviour, while
+  `MCP tool: query_wiki` and `wiki.query(question, options?)` stay because asking a question is
+  still supported — what the removal took away was saving the ANSWER into a page category.
+  `navigation`, the 14 `keyFeatures` and the other top-level keys are untouched.
+- **This slice closes the last live declaration.** `listPagesUnder`
+  (`packages/wiki/src/mcp/resources.ts:278-281`) still typed its scheme `"concept" | "query"`,
+  the one place a second page category remained DECLARED after `9ef6d8f1` unregistered the
+  resource. `resources.ts:182` is the sole call site and passes `"concept"`, so the union now names
+  the single value the code can pass. The belt is compile-time and no run can observe it —
+  `tsc --noEmit` exits 0 with EITHER union, which is exactly why the value outlived the removal —
+  so the pin went on the declaration itself (`wiki-page-categories.test.ts`, the file's only
+  declaration pin, labelled as such): RED `1 failed | 8 passed`, GREEN `9 passed`.
+- **This slice's commits:** `e45a7d8a` — `fix(mcp): drop the retired category from the resource
+  listing type`; and the commit carrying this entry — `docs(odd): record the second rebase and the
+  atlas ruling`, whose sha a commit cannot state about itself (`git log -1 --format='%h %s'` names
+  it).
+- **Verification of this slice.** `tsc --noEmit` exit 0 before and after the narrowing (no
+  compile-time RED exists: a union that admits two values while receiving one is legal);
+  `wiki-page-categories.test.ts` RED `1 failed | 8 passed` → GREEN `9 passed`; `test/mcp/`
+  183 passed across 35 files; `test/answer-*.test.ts` 126 passed across 10 files; `gates:static`
+  all 6 gates PASS in 39.9 s, exit 0. No full-suite run: this unit holds no gate slot.
