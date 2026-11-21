@@ -1,0 +1,287 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts
+ * @description A8's detector: the entity and relationship `type` values a Stack's rows actually
+ * hold, compared in both directions with the type values the Stack's ontology declares, plus the
+ * one finding that records the ontology's silence about acyclicity (S5a).
+ *
+ * ## Why this direction can fire at all
+ *
+ * The `type` columns are unconstrained text (`schema-kg-ontology.ts`, `type: text("type")
+ * .notNull()` on both tables), and the ontology is a nullable, editable jsonb column. Write-time
+ * enforcement (`rejectTriplet`) only ever judges a triplet against the declaration IN FORCE at
+ * that moment: a row stored while the column was NULL, or before a declaration was tightened,
+ * violates the CURRENT declaration with no code path ever crossing the guard. That drift is what
+ * this rule reports — a used type the ontology cannot describe is a real defect, so it is a
+ * `warning`, while a declared type nothing uses is only information, so it is `info`.
+ *
+ * ## Why the Stack's absence of a declaration emits NOTHING
+ *
+ * `readStackOntology` answers `undefined` for a Stack that declared nothing, and there is no
+ * comparison to make: not "everything is undeclared", which would be a false accusation against
+ * every row, and not a refusal finding, which would be a finding about a comparison that never
+ * happened. The refusal belongs to A8's axis record, where `no-verificado` and its reason can
+ * say so once. So the detector returns an empty list, and the operator learns the truth from the
+ * axis rather than from a graph full of warnings nobody should act on.
+ *
+ * ## Why acyclicity is one finding per Stack
+ *
+ * The ontology declares nothing about acyclicity: `RelationshipConstraint` carries only `type`,
+ * `domains` and `ranges`, the only cycle guard in the package is `assertNoCycle` over the
+ * ontology's own SUBTYPE hierarchy, and no field names a type acyclic, symmetric, transitive or
+ * inverse. Cycle validation over graph data is therefore unavailable — a fact about the
+ * DECLARATION, stated once. One finding per relationship type would say the same thing N times
+ * and would grow with the Stack rather than with the defect, so the subject is the declaration
+ * (`ontology:acyclicity`), never a type.
+ *
+ * ## Why the reads are exported
+ *
+ * A8's axis records measure THIS detector's findings (S7), and a measurement needs the two
+ * populations: the distinct type values present, and the types declared. Both are reads of the
+ * same substrate the detector read, not a second detection, so the reads live here once and the
+ * axis module calls them rather than writing its own SQL. A second copy of the column name or the
+ * class-to-table mapping is how two modules start disagreeing about what A8 counted.
+ *
+ * ## Why the ontology is read through the caller's handle
+ *
+ * `loadStoredOntology` exists and is the package's standalone reader, but it opens its own client
+ * from `config.DATABASE_URL` and therefore sits outside the request's transaction — and outside
+ * the tenant binding the routes apply for row-level security. A lint that ran inside a request
+ * must read the row the request can see, through the handle it was given, so the column is read
+ * here with the same statement idiom the package already uses inside a transaction
+ * (`routes/backfeed/ontology-gate.ts`, `core/catalog/stack-catalog.ts`) and the meaning of the
+ * column is left where it belongs: `readStackOntology`.
+ *
+ * ## Why matching is exact, and why there is no fold here
+ *
+ * `validateOntology` already normalises every DECLARED type to upper case, and the write paths
+ * store what it approved. A value that differs by case is therefore a value the ontology does not
+ * describe, and folding the two sides together would be a second name fold — the class of bug
+ * this campaign already paid for once (`normalizeCatalogName` is the one real fold, and a SQL copy
+ * of it disagreed on 5 of 25 inputs while every test was green). The comparison is exact, and a
+ * finding names the value as stored so the operator can see it.
+ *
+ * Read-only and deterministic (S1): every statement is a `select`, and the result depends only on
+ * the rows present.
+ */
+import { sql } from "drizzle-orm";
+
+import type { Database } from "../../db.js";
+import type { Ontology } from "../ontology.js";
+import { readStackOntology } from "../stack_ontology.js";
+import { CLASS_TABLES } from "./classes.js";
+import type { KgFinding, KgFindingClass } from "./findings.js";
+
+/** The undeclared direction's rule id: a value the rows hold that the declaration does not name. */
+export const KG_TYPE_UNDECLARED_RULE = "kg.type-undeclared";
+
+/** The unused direction's rule id: a declared type no row of this Stack uses. */
+export const KG_TYPE_UNUSED_RULE = "kg.type-unused";
+
+/** S5a's rule id: the ontology declares no relationship type acyclic, so cycles cannot be judged. */
+export const KG_ONTOLOGY_ACYCLICITY_RULE = "kg.ontology-acyclicity-undeclared";
+
+/** The subject of S5a's finding: the DECLARATION, never a type, so it cannot repeat per type. */
+export const ACYCLICITY_SUBJECT = "ontology:acyclicity";
+
+/** The distinct `type` values one Stack's rows hold, per class. */
+export interface UsedTypes {
+  /** Every distinct entity type present, sorted, whatever the row's verdict. */
+  readonly entity: readonly string[];
+  /** Every distinct relationship type present, sorted, whatever the row's verdict. */
+  readonly relationship: readonly string[];
+}
+
+/**
+ * Read one table's distinct type values for a Stack.
+ *
+ * The table comes from {@link CLASS_TABLES}, the package's one class-to-table declaration: a map
+ * written out again here would be a second definition of which table a class is.
+ *
+ * `distinct` in SQL rather than in JavaScript so the values compared are exactly the ones stored,
+ * and `order by type` so the row order PostgreSQL happens to return cannot reach the report.
+ * No verdict filter is applied: a refused row is a STORED row, and its type is a value the graph
+ * holds — which is the same premise every axis of the health report states.
+ *
+ * @param tx - Transaction or handle carrying the read.
+ * @param entityClass - Which table to read.
+ * @param stackId - The Stack whose rows are read.
+ * @returns The distinct values, ascending.
+ */
+async function distinctTypes(
+  tx: Database,
+  entityClass: KgFindingClass,
+  stackId: string,
+): Promise<readonly string[]> {
+  const rows = await tx.execute<{ type: string }>(sql`
+    select distinct type
+    from ${sql.raw(CLASS_TABLES[entityClass])}
+    where stack_id = ${stackId}
+    order by type
+  `);
+  return rows.map((row) => row.type);
+}
+
+/**
+ * Read every distinct type value the Stack's rows hold, per class.
+ *
+ * @param tx - Transaction or handle carrying the read.
+ * @param stackId - The Stack to read.
+ * @returns Both classes' distinct values, ascending.
+ */
+export async function readUsedTypes(tx: Database, stackId: string): Promise<UsedTypes> {
+  return {
+    entity: await distinctTypes(tx, "entity", stackId),
+    relationship: await distinctTypes(tx, "relationship", stackId),
+  };
+}
+
+/**
+ * Read the Stack's declaration as an ontology, or `undefined` when it declared none.
+ *
+ * The column is read raw and handed to `readStackOntology`, which is the one place that decides
+ * what a NULL column means and the one place that validates a stored document.
+ *
+ * @param tx - Transaction or handle carrying the read.
+ * @param stackId - The Stack whose declaration is read.
+ * @returns The validated ontology, or `undefined` when the column is NULL.
+ * @throws {OntologyError} When a declaration is present but malformed: a lint that silently
+ *   skipped an unreadable declaration would report a clean graph it never compared.
+ */
+export async function readStackDeclaration(
+  tx: Database,
+  stackId: string,
+): Promise<Ontology | undefined> {
+  const rows = await tx.execute<{ ontology: unknown }>(
+    sql`select ontology from stacks where id = ${stackId}`,
+  );
+  return readStackOntology(rows[0]?.ontology ?? null);
+}
+
+/**
+ * One value of `values` that `others` does not hold, in the order `values` states them.
+ *
+ * @param values - The side whose leftovers are wanted.
+ * @param others - The side it is compared with.
+ * @returns The values absent from `others`.
+ */
+function difference(values: readonly string[], others: readonly string[]): readonly string[] {
+  const present = new Set(others);
+  return values.filter((value) => !present.has(value));
+}
+
+/**
+ * The finding for a type value a row holds and the declaration does not name.
+ *
+ * @param entityClass - Which table holds it, and therefore which class the finding belongs to.
+ * @param type - The stored value, quoted verbatim so the reader can find the row.
+ * @returns A `warning`: the graph contains something the ontology cannot describe.
+ */
+function undeclaredFinding(entityClass: KgFindingClass, type: string): KgFinding {
+  return {
+    rule: KG_TYPE_UNDECLARED_RULE,
+    severity: "warning",
+    tier: "deterministic",
+    class: entityClass,
+    subject: type,
+    message: `${entityClass} type "${type}" is not declared in the index ontology`,
+  };
+}
+
+/**
+ * The finding for a declared type that no row of this Stack uses.
+ *
+ * @param entityClass - Which declaration field named it, and therefore its class.
+ * @param type - The declared value, quoted verbatim.
+ * @returns An `info`: nothing is wrong with the graph, the declaration is simply ahead of it.
+ */
+function unusedFinding(entityClass: KgFindingClass, type: string): KgFinding {
+  return {
+    rule: KG_TYPE_UNUSED_RULE,
+    severity: "info",
+    tier: "deterministic",
+    class: entityClass,
+    subject: type,
+    message: `ontology declares ${entityClass} type "${type}" but no ${entityClass} in this index uses it`,
+  };
+}
+
+/**
+ * The one finding recording that the ontology declares no relationship type acyclic.
+ *
+ * @returns An `info` in the relationship class, whose subject is the declaration.
+ */
+function acyclicityFinding(): KgFinding {
+  return {
+    rule: KG_ONTOLOGY_ACYCLICITY_RULE,
+    severity: "info",
+    tier: "deterministic",
+    class: "relationship",
+    subject: ACYCLICITY_SUBJECT,
+    message: "no relationship type is declared acyclic, so cycle validation is unavailable",
+  };
+}
+
+/**
+ * Compare two strings by code unit, so the order is a property of the data and not of a locale.
+ *
+ * @param left - First string.
+ * @param right - Second string.
+ * @returns A negative, zero or positive number, as a comparator requires.
+ */
+function compareText(left: string, right: string): number {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+/**
+ * Put findings in the one order the lint reports them.
+ *
+ * Sorted by rule, then class, then subject — never by the order rows arrived in, which is a
+ * property of PostgreSQL's heap and not of the graph. Two runs over unchanged data therefore
+ * produce identical lists, which is what makes a diff between two lints mean something.
+ *
+ * @param findings - The findings to order.
+ * @returns A new, ordered list.
+ */
+function sorted(findings: readonly KgFinding[]): readonly KgFinding[] {
+  return [...findings].sort(
+    (left, right) =>
+      compareText(left.rule, right.rule) ||
+      compareText(left.class, right.class) ||
+      compareText(left.subject, right.subject),
+  );
+}
+
+/**
+ * Detect every A8 finding for one Stack, plus the ontology's acyclicity silence (S5a).
+ *
+ * Findings only: this function builds no axis record, states no count and names no population —
+ * `type-consistency-axis.ts` measures what this returns, so one detector and one set of findings
+ * feed the whole axis (S7).
+ *
+ * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
+ * @param stackId - The Stack whose stored rows are judged.
+ * @returns The findings, ordered by rule, class and subject; an empty list when the Stack
+ *   declared no ontology, because there is nothing to compare and no silence to report about a
+ *   declaration that does not exist.
+ * @throws {OntologyError} When the stored declaration is present but malformed.
+ */
+export async function detectTypeConsistency(
+  tx: Database,
+  stackId: string,
+): Promise<readonly KgFinding[]> {
+  const ontology = await readStackDeclaration(tx, stackId);
+  if (ontology === undefined) return [];
+  const used = await readUsedTypes(tx, stackId);
+  return sorted([
+    ...difference(used.entity, ontology.entityTypes).map((type) => undeclaredFinding("entity", type)),
+    ...difference(used.relationship, ontology.relationshipTypes).map((type) =>
+      undeclaredFinding("relationship", type),
+    ),
+    ...difference(ontology.entityTypes, used.entity).map((type) => unusedFinding("entity", type)),
+    ...difference(ontology.relationshipTypes, used.relationship).map((type) =>
+      unusedFinding("relationship", type),
+    ),
+    acyclicityFinding(),
+  ]);
+}

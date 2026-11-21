@@ -16,7 +16,11 @@
  *    Rename `population`, drop `items`, or narrow `state` to a value the shared union
  *    does not carry, and {@link WIKI_AXIS_FITS_THE_SHARED_AXIS} becomes `false`, which
  *    is not assignable to its `true` annotation. There is no cast and no `@ts-ignore`
- *    anywhere in this file: a cast here would be a green light wired to nothing.
+ *    anywhere in this file: a cast here would be a green light wired to nothing. The
+ *    helper that answers that question is TUPLE-WRAPPED on purpose, because the obvious
+ *    `A extends B ? true : false` distributes over a union and lets a union drifted by one
+ *    member compile — {@link WIKI_STATE_DRIFTED_BY_ONE_MEMBER_DOES_NOT_FIT} is the pin that
+ *    proves it no longer does; see the `Extends` docstring for the measurement.
  * 2. RUNTIME. A real report, built by the wiki linter's own builder, must carry the
  *    shared field names on every axis and state only values from the shared tuple.
  *    The builder is `buildHealthReportV1` (`packages/wiki/src/linter/health.ts:579`);
@@ -48,8 +52,32 @@ import {
   type HealthMeasurementStateV1,
 } from "../../wiki/src/linter/health.js";
 
-/** True when `A` is assignable to `B`. The entire compile-time pin is this one line. */
-type Extends<A, B> = A extends B ? true : false;
+/**
+ * True when `A` is assignable to `B`. The entire compile-time pin is this one line.
+ *
+ * WHY THE TUPLE WRAP IS REQUIRED, AND WHY IT IS NOT A STYLE CHOICE. `A extends B ? true : false`
+ * is a DISTRIBUTIVE conditional: given a union `A` it evaluates once per member and unions the
+ * results. A union drifted by exactly ONE member therefore yields `true | false`, which widens to
+ * `boolean` — and `true` IS assignable to `boolean`, so a pin written
+ * `const PIN: Extends<Drifted, Shared> = true` compiles over the very drift it exists to catch.
+ * Wrapping both sides in a one-element tuple (`[A] extends [B]`) makes the conditional evaluate
+ * ONCE over the whole union, so a partially drifted union resolves to `false` and the pin stops
+ * compiling. A pin that cannot fail is a green light wired to nothing.
+ */
+type Extends<A, B> = [A] extends [B] ? true : false;
+
+/**
+ * True when `A` is NOT assignable to `B`, asked of {@link Extends} and required to answer literally
+ * `false`.
+ *
+ * The indirection is what makes a NEGATIVE pin bite. Writing the drift pin as
+ * `const PIN: Extends<Drifted, Shared> = false` would compile under either helper, because over a
+ * partially drifted union a distributing `Extends` is `boolean`, and `false` is assignable to
+ * `boolean`. Requiring {@link Extends} to resolve to EXACTLY `false` closes that: under a
+ * distributing helper the result is `boolean`, `boolean extends false` is false, this resolves to
+ * `false`, and the `= true` annotation below stops compiling.
+ */
+type DoesNotExtend<A, B> = Extends<A, B> extends false ? true : false;
 
 /**
  * Pinned: the wiki linter's per-axis record still fits the shared axis record.
@@ -62,6 +90,21 @@ const WIKI_AXIS_FITS_THE_SHARED_AXIS: Extends<HealthAxisReportV1, HealthAxisReco
 /** Pinned: every state the wiki union can state is one the shared union carries. */
 const WIKI_STATE_FITS_THE_SHARED_STATE: Extends<HealthMeasurementStateV1, HealthMeasurementState> =
   true;
+
+/**
+ * Pinned: a wiki state union DRIFTED BY ONE MEMBER does not fit the shared state union.
+ *
+ * `HealthMeasurementStateV1 | "unmeasurable"` is the shape of the failure this file exists to
+ * refuse — the wiki shipping a state the shared record cannot state — and the drifted member is
+ * named here rather than borrowed, the way `KgTier | "speculative"` names the same hole in
+ * `kg-lint-shape-compatibility.test.ts`. There is no cast and no `@ts-ignore`: the `true` compiles
+ * ONLY because {@link DoesNotExtend} resolves to `true`, which happens ONLY because
+ * {@link Extends} evaluated the drifted union as one type and answered `false`.
+ */
+const WIKI_STATE_DRIFTED_BY_ONE_MEMBER_DOES_NOT_FIT: DoesNotExtend<
+  HealthMeasurementStateV1 | "unmeasurable",
+  HealthMeasurementState
+> = true;
 
 /**
  * Every member the wiki state union declares, written out.
@@ -102,6 +145,10 @@ describe("the shared shape and the wiki shape are pinned to each other", () => {
   it("fits the wiki per-axis record and the wiki state union, as the compiler proves", () => {
     expect(WIKI_AXIS_FITS_THE_SHARED_AXIS).toBe(true);
     expect(WIKI_STATE_FITS_THE_SHARED_STATE).toBe(true);
+  });
+
+  it("refuses a wiki state union drifted by one member, as the compiler proves", () => {
+    expect(WIKI_STATE_DRIFTED_BY_ONE_MEMBER_DOES_NOT_FIT).toBe(true);
   });
 
   it("carries three states in the shared union, of which the wiki union is a strict subset", () => {
