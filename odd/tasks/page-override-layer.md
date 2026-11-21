@@ -169,16 +169,18 @@ Slice plan for T1, in order (S10 applies: ~400 authored lines per slice, or it i
 5. U4 — migrate the linter onto the seam and pin the exit criterion S14': cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference (S14', S15).
 6. U5 — align the two backends' field mapping on the side the compiler's write path proves canonical (S15); its own commit, Risk: item 3, differential for both backends.
 
-Commit ledger for T1, on branch `feat/page-override-layer`, base 26d7c500:
+Commit ledger for T1, on branch `feat/page-override-layer`, base 02dc51c8:
 
-- docs = 387f8746, 46820348, 0480a058
-- U1 = 1a354ed5
-- U1 contract-fix = a9192ecb (carries the read_page and citation fault contracts, L5)
-- U2a = 3684e375
-- U2b = 70310773
-- U3 = 493ed75c
-- U4 = 0985d55a
-- U5 = 7edec899
+- docs = 7d32c38b, 4de55f76, 588c66ed
+- U1 = 2d37cd73
+- U1 contract-fix = 744cc225 (carries the read_page and citation fault contracts, L5)
+- U2a = 5b279491
+- U2b = 131db6f9
+- U3 = 4f120b07
+- U4 = e48c669a
+- U5 = f0924f2c
+
+SHAs are post-rebase onto 02dc51c8; the pre-rebase equivalents are recorded in L12.
 
 **The unit stops here: T1 is delivered, and branch `feat/page-override-layer` carries nothing else. T2–T6 open as a new unit.**
 
@@ -347,3 +349,7 @@ Two further precision points that the earlier summary blurred. pinnedToPages PRE
 The two oversize commits are WAIVED by the Manager, recorded rather than absorbed: 1a354ed5 at 651/83 and 0985d55a at 694/79, of which test/t1-exit-criterion-parity.test.ts is 474, leaving roughly 220 lines of behaviour. The refinement that follows is that authored changed lines are reported SPLIT BETWEEN TEST AND NON-TEST from now on, and a slice's NON-TEST figure is the one the ~400-line rule measures. The L10 table stays exactly as measured; this entry names the waiver beside it rather than editing the figures.
 
 Integration surface against main 02dc51c8280f53120b67ba185dc571a8210ef127: 26d7c500 is an ancestor, the two units touch DISJOINT file sets — 29 paths changed by this unit, 24 by what landed after its base, intersection 0 by comm -12 — so the needed rebase is mechanical. The residual risk is not file-level: packages/foundation/package.json moved on their side, and packages/foundation/src/health-report.ts is a shape both the wiki health report and the kg health report flow through, so the rebase must be verified by the gates rather than by the overlap count alone. The rebase was NOT run here: it rewrites the SHAs the commit ledger above records, so it runs when the Manager calls for it and the ledger is updated in the same change.
+
+### L12 — rebase onto 02dc51c8 (verbatim)
+
+The branch was rebased onto main 02dc51c8 (18 commits landed after the old base 26d7c500) because the full-suite gate of record runs on final main and the override layer should build on a landed seam. File sets were disjoint — 29 changed by this unit, 24 by what landed meanwhile, intersection 0 — so the rebase was mechanical, which the replayed commit count and the re-run gates confirm. This entry records the old-to-new mapping so the pre-rebase identifiers in the slice narrative above remain findable: 387f8746 is the pre-rebase docs commit, 1a354ed5 the seam, a9192ecb the carried contracts, 3684e375 U2a, 70310773 U2b, 493ed75c U3, 0985d55a U4, 7edec899 U5, and 46820348 / 0480a058 / fce6283f / 3e95d4bc the documentation commits; their rebase equivalents are the ledger's current values. Nothing was pushed, nothing was merged, and the full suite remains the Manager's to run.
