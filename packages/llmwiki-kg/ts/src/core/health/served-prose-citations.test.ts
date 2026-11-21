@@ -232,6 +232,29 @@ describe("S2 and S5 — each timestamp citation sits in the table it is about", 
   });
 });
 
+describe("S2 — no migration gives a relationship row an extraction-side stamp", () => {
+  it("adds neither last_seen_at nor updated_at to ontology_relationships", () => {
+    const additions = DDL.filter((line) =>
+      /^alter table ontology_relationships add column/.test(line.trimStart()),
+    );
+    // Non-vacuity: the filter must be reading the migration block, not an empty list.
+    expect(additions.length).toBeGreaterThan(0);
+    const forbidden = additions.filter((line) =>
+      /add column (?:if not exists )?(?:last_seen_at|updated_at)\s/.test(line),
+    );
+    expect(forbidden).toEqual([]);
+  });
+
+  it("adds only the two classification stamps as timestamptz columns on that table", () => {
+    // This is what makes "Nothing on a relationship row says when the edge was last EXTRACTED"
+    // fail loudly: an extraction-side stamp added by a future migration breaks this pin.
+    const stamps = DDL.filter((line) =>
+      /^alter table ontology_relationships add column .* timestamptz/.test(line.trimStart()),
+    ).map((line) => /add column (?:if not exists )?(\w+) timestamptz/.exec(line)?.[1]);
+    expect(stamps).toEqual(["jev_classified_at", "classification_updated_at"]);
+  });
+});
+
 describe("S3 — the absence the prose names is still absent from the schema", () => {
   it("has no is_current, superseded or bare version column anywhere", () => {
     // Backed by `grep -nE "\\b(is_current|superseded)\\b|(^|[ (])version\\s+(text|integer|uuid|

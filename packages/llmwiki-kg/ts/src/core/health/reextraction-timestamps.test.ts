@@ -177,7 +177,7 @@ function expectCorroborationMovesOnlySeenAt(
   }
 }
 
-describe("a re-extraction leaves extracted_at untouched, so the graph cannot say when it last looked", () => {
+describe("a re-extraction leaves extracted_at untouched, while corroboration advances last_seen_at", () => {
   it("holds both entity instants still, and the row id with them, across a second pass", async () => {
     const { stackId } = await emptyStack("reextract-entity");
     const first = await runPass(stackId, "src:reextract-entity", BODY);
