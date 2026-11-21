@@ -18,7 +18,7 @@ attempt ─ tx ─┬─ bind app.stack_id
                                               propagates with rows committed
 ```
 
-`runProjections` at `src/dimensions/coordinator.ts:332` is not inside any
+`runProjections` at `src/dimensions/coordinator.ts:411-427` is not inside any
 `try`. If `projectSourceMarkdown` throws, the caller receives an error while
 `wiki.pages`, `wiki.source_documents` and `stack_documents` are already durable.
 "No rows or both rows" holds; "no artifact or both artifacts" does not.
