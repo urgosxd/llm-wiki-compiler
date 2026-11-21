@@ -36,14 +36,17 @@
  * (`test/fixtures/rows-only-stack.ts:54`). {@link requireDatabase} states that the proof
  * is void instead of quietly passing.
  */
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createKgPostgresHarness, DATABASE_URL } from "../fixtures/kg-postgres.js";
 import { upsertStoredPage } from "../../packages/wiki/src/dimensions/wiki/page-store.js";
+import { createPageListingSource } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
 import type { StackAuthority } from "../../packages/wiki/src/dimensions/stack-authority.js";
+import { getPage, listPages } from "../../packages/wiki/src/pages/list.js";
 import type { PageDirectory, Page } from "../../packages/wiki/src/pages/list.js";
+import { readPageRecord } from "../../packages/wiki/src/pages/read.js";
 import type { RawWikiPage } from "../../packages/wiki/src/wiki/collect.js";
 import {
   withPageContentSeam,
@@ -79,16 +82,30 @@ const DISK_ONLY: FixturePage = {
   body: "Disk only body.\n",
 };
 
+/**
+ * A page whose FILE STEM is title-shaped: a wikilink to it arrives as
+ * `7-subdominios-ddd`, which is not the name on disk.
+ */
+const TITLE_SHAPED: FixturePage = {
+  pageDirectory: "concepts",
+  slug: "7. Subdominios DDD",
+  title: "Subdominios DDD",
+  summary: "Contextos delimitados.",
+  body: "Siete subdominios.\n",
+};
+
 /** The page key set {@link PAGES} must produce, sorted. */
 const PAGE_KEYS = ["concepts/alpha", "concepts/vector-db", "queries/beta"];
 
 const harness = await createKgPostgresHarness("page-content-seam");
 const diskRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), "pcs-disk-")));
 const mixedRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), "pcs-mixed-")));
+const titleRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), "pcs-title-")));
 
 afterAll(async () => {
   await rm(diskRoot, { recursive: true, force: true });
   await rm(mixedRoot, { recursive: true, force: true });
+  await rm(titleRoot, { recursive: true, force: true });
   await harness.cleanup();
 });
 
@@ -213,11 +230,17 @@ it("get() returns the page collect() and list() expose, on BOTH backends", async
   await materialize(diskRoot, PAGES);
   await materializeRows();
   const byAlpha = (page: RawWikiPage | Page) => page.pageDirectory === "concepts" && page.slug === "alpha";
-  for (const authority of [FILE_AUTHORITY, STACK_AUTHORITY]) {
+  // The TEXT rule is per backend: disk `get()` carries `read_page`'s trimmed body
+  // (`pages/read.ts:129`) while the raw scan reports the file verbatim, and a row
+  // reports the compiled bytes. Both rules are pinned below; identity is shared.
+  const bodyRules = [{ authority: FILE_AUTHORITY, trimmed: true }, { authority: STACK_AUTHORITY, trimmed: false }];
+  for (const { authority, trimmed } of bodyRules) {
     const scanned = await withSeam(diskRoot, authority, async (seam) => await seam.collect());
     const listed = await withSeam(diskRoot, authority, async (seam) => await seam.list());
     const one = present(await withSeam(diskRoot, authority, async (seam) => await seam.get("concepts", "alpha")), "concepts/alpha");
-    expect(textOf(one)).toEqual(textOf(required(scanned, byAlpha, "concepts/alpha in the collection")));
+    const collected = required(scanned, byAlpha, "concepts/alpha in the collection");
+    expect(one.title).toBe(collected.title);
+    expect(one.body).toBe(trimmed ? (collected.body ?? "").trim() : collected.body);
     expect(identityOf(one)).toEqual(identityOf(required(listed, byAlpha, "concepts/alpha in the listing")));
   }
 });
@@ -256,4 +279,83 @@ it("serves the DISK truth from that same root, and both old adapters choose file
   // same decision, not a second one, and it is what every existing caller still gets.
   expect(raw).toBeUndefined();
   expect(listing).toBeUndefined();
+});
+
+it("never answers get() from disk when the authority is rows", async () => {
+  requireDatabase();
+  await materialize(mixedRoot, [DISK_ONLY]);
+  await materializeRows();
+  // The file IS under this root and no row ever held it: a seam that fell through to
+  // disk here would serve two truths from one call.
+  const fromRows = await withSeam(mixedRoot, STACK_AUTHORITY, async (seam) => await seam.get("concepts", "disk-only"));
+  expect(fromRows).toBeNull();
+});
+
+it("carries get().body TRIMMED on disk and VERBATIM on rows", async () => {
+  requireDatabase();
+  await materialize(diskRoot, PAGES);
+  await materializeRows();
+  const fromDisk = present(await withSeam(diskRoot, FILE_AUTHORITY, async (seam) => await seam.get("concepts", "alpha")), "concepts/alpha on disk");
+  const fromRows = present(await withSeam(diskRoot, STACK_AUTHORITY, async (seam) => await seam.get("concepts", "alpha")), "concepts/alpha in rows");
+  // TODAY'S CONTRACT, pinned so the alignment slice has a before-state to flip: the
+  // disk side carries `read_page`'s trimmed body (`pages/read.ts:129`), a row keeps the
+  // compiled bytes. The fixture body ends in a newline, so a trim is observable.
+  expect(fromDisk.body).toBe("Alpha body.");
+  expect(fromRows.body).toBe("Alpha body.\n");
+});
+
+it("resolves a title-shaped stem on disk exactly as read_page does", async () => {
+  await materialize(titleRoot, [TITLE_SHAPED]);
+  // `7-subdominios-ddd` is the id a wikilink mints for `7. Subdominios DDD.md`.
+  const one = present(
+    await withSeam(titleRoot, FILE_AUTHORITY, async (seam) => await seam.get("concepts", "7-subdominios-ddd")),
+    "the title-shaped page",
+  );
+  const record = await readPageRecord(titleRoot, "concepts/7-subdominios-ddd");
+  if (record === null) throw new Error("read_page no longer resolves the title-shaped stem");
+  expect(one.title).toBe("Subdominios DDD");
+  // Same page, same body: the seam is not a second reading of `read_page`'s contract.
+  expect(one.body).toBe(record.body);
+  expect(one.slug).toBe("7-subdominios-ddd");
+});
+
+it("skips an unreadable page by default and propagates the fault on request", async () => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "pcs-fault-")));
+  const readable: FixturePage = { pageDirectory: "concepts", slug: "alpha", title: "Alpha", summary: "About alpha.", body: "Alpha body.\n" };
+  const broken = path.join(root, "wiki", "concepts", "broken.md");
+  try {
+    await materialize(root, [readable, { ...readable, slug: "broken" }]);
+    await chmod(broken, 0o000);
+    // The default is the viewer's and the exports' answer: one bad file, one absent row.
+    const skipped = await withSeam(root, FILE_AUTHORITY, async (seam) => await seam.collect());
+    expect(keysOf(skipped)).toEqual(["concepts/alpha"]);
+    // The answer-citation index PROPAGATES this today: an unreadable page is not an
+    // empty index. The fault itself must surface, not a wrapper or a stack.
+    const failure = await withSeam(root, FILE_AUTHORITY, async (seam) => await seam.collect({ onUnreadable: "throw" }))
+      .then(() => null, (err: unknown) => err);
+    expect((failure as NodeJS.ErrnoException | null)?.code).toBe("EACCES");
+    expect((failure as Error | null)?.message).toContain("broken.md");
+  } finally {
+    await chmod(broken, 0o644);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("hands a withPageSource caller the same answers as the legacy row factory", async () => {
+  requireDatabase();
+  await materializeRows();
+  const options = { includeBody: true, includeArchived: true, includeOrphaned: true };
+  const legacy = createPageListingSource(harness.db, harness.stackId);
+  const viaLegacy = {
+    listing: await listPages(diskRoot, { ...options, pageSource: legacy }),
+    one: await getPage(diskRoot, { pageDirectory: "concepts", slug: "alpha" }, legacy),
+  };
+  // Read INSIDE the callback: the seam's handle is closed when it returns.
+  const viaHanded = await withPageSource(ENV, async (source) => source === undefined ? undefined : {
+    listing: await listPages(diskRoot, { ...options, pageSource: source }),
+    one: await getPage(diskRoot, { pageDirectory: "concepts", slug: "alpha" }, source),
+  }, STACK_AUTHORITY);
+  expect(viaHanded).toBeDefined();
+  expect(viaHanded?.listing).toEqual(viaLegacy.listing);
+  expect(viaHanded?.one).toEqual(viaLegacy.one);
 });

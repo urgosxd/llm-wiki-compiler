@@ -41,16 +41,49 @@
  * ## The backends are NOT normalised, on purpose
  *
  * Each backend keeps the mapping it already had, because zero behaviour change for an
- * existing caller is the requirement of this slice:
+ * existing caller is the requirement of this slice. DECLARED DIFFERENCES — this is the
+ * complete list the alignment slice adjudicates, one at a time:
  *
- *  - `collect()`: a row synthesizes `filePath` from the project root and rebuilds
- *    `frontmatter` from columns; disk reports the real path and the parsed YAML.
- *  - `list()`/`get()`: disk reads through `buildPage`, which falls back `title` to the
- *    slug and derives `links` from the body; a row reports its `title` and `links`
- *    columns as stored, plus `updatedAt` from `updated_at`.
+ *  1. LISTING BODY: the row listing query selects no `body` (`page-store.ts:212`), so a
+ *     listing carries text on disk and none on rows. Not decided.
+ *  2. BODY TRIM on `get()`: disk carries `read_page`'s TRIMMED body
+ *     (`pages/read.ts:129`); a row reports the compiled bytes verbatim. Canonical side:
+ *     disk, because it is the read contract this seam must carry. The row side keeps
+ *     today's answer until the alignment slice flips it.
+ *  3. PATH SAFETY on `get()`: disk runs `assertSafeSlug` (`pages/list.ts:267`, rule at
+ *     `viewer/path-safety.ts:41`) and THROWS on an unsafe slug; a row answers `null` for
+ *     the same argument. Not decided.
+ *  4. ALIASES / ATTRIBUTION GAPS: carried on `get()` and `list()` from columns on rows
+ *     (`page-store.ts:135-136`) and never on disk, whose `buildPage` (`pages/list.ts:207`)
+ *     does not lift them out of frontmatter. Not decided.
+ *  5. TIMESTAMPS: `get()`/`list()` report `createdAt`/`updatedAt` from the row's
+ *     `created_at`/`updated_at` (`page-store.ts:138-139`); disk reports them only when
+ *     the frontmatter itself declares them (`pages/list.ts:221-222`). Not decided.
+ *  6. FRONTMATTER KEYS on `collect()`: a row's `frontmatter` is rebuilt from columns, so
+ *     `title`/`tags` are always present (`page-scan-source.ts:285-289`); disk reports the
+ *     parsed YAML, where a key is absent unless the file declared it. Not decided.
+ *  7. DIAGNOSTIC PATH AND FALLBACKS: `collect()` synthesizes `filePath` from the root on
+ *     rows and reports the real path on disk; `title` falls back to the slug on disk
+ *     (`pages/list.ts:217`) and stays as stored on a row; `links` are derived from the
+ *     body on disk (`pages/list.ts:220`) and reported from the column on rows. Not decided.
  *
- * Reconciling those differences is a separate, separately-scoped gap. What this slice
- * guarantees is that each backend still answers exactly what it answered before.
+ * Where this slice could not keep both sides equal it CARRIED the consumer's contract
+ * instead, and pinned it: difference 2 is deliberate, not an oversight.
+ *
+ * ## The two consumer contracts the disk side carries
+ *
+ * Two consumers this seam will serve already depend on behaviour that a thin disk read
+ * did not have, and answering thinly would silently change what they report:
+ *
+ *  - `get()` reproduces `read_page`: `readPageRecord` (`pages/read.ts`) trims the body
+ *    and resolves a TITLE-SHAPED stem (`7-subdominios-ddd` names the file
+ *    `7. Subdominios DDD.md`). {@link readDiskPage} REUSES that function instead of
+ *    writing a second slugifier, so the two cannot drift apart.
+ *  - `collect()` carries a FAULT POLICY. The answer-citation index's disk walk propagates
+ *    EACCES/EIO because an unreadable corpus is not an empty one, while the viewer and
+ *    the export producers want one bad file skipped. Both are legitimate, so the policy
+ *    is a named argument ({@link PageContentReadOptions.onUnreadable}) whose DEFAULT is
+ *    today's answer for every existing collector: skip.
  *
  * ## What this module does not do yet
  *
@@ -62,12 +95,36 @@
 
 import type { PageDirectory, Page } from "../../pages/list.js";
 import { getPage, listPages } from "../../pages/list.js";
-import type { RawWikiPage } from "../../wiki/collect.js";
+import type { PageRecord } from "../../pages/read.js";
+import { readPageRecord } from "../../pages/read.js";
+import type { RawWikiPage, UnreadablePagePolicy } from "../../wiki/collect.js";
 import { collectRawWikiPages } from "../../wiki/collect.js";
 import type { StackAuthority } from "../stack-authority.js";
 import { createRawPageSource } from "./page-scan-source.js";
 import { createPageListingSource } from "./page-write-sink.js";
 import { withResolvedBackend } from "./page-backend-resolution.js";
+
+/**
+ * What a caller may ask of a projection.
+ *
+ * Only `collect()` has a policy to honour, and only on disk: a row cannot be unreadable.
+ * The option lives on the shared shape so a caller never has to know which backend
+ * answered before it can decide how to report a fault.
+ */
+export interface PageContentReadOptions {
+  /**
+   * What `collect()` does with a page file it cannot READ (EACCES, EIO).
+   *
+   * `skip` (the default) omits the page, which is what the viewer snapshot and the
+   * export producers answer today. `throw` propagates the raw I/O error, which is the
+   * answer-citation index's contract: an unreadable corpus must never be reported as an
+   * empty one. Two policies exist because "no page here" and "I could not read this
+   * corpus" are different facts, and neither default is right for both callers.
+   *
+   * The ROW backend accepts this and ignores it.
+   */
+  readonly onUnreadable?: UnreadablePagePolicy | undefined;
+}
 
 /**
  * What one page-content read answers, on BOTH backends.
@@ -84,12 +141,20 @@ export interface PageContentSeam {
    * count them. This is the shape the answer-citation index, the viewer snapshot, the
    * GraphML/JSON-LD/OKF export producers and the linter read.
    *
+   * @param options - The fault policy; defaults to today's `skip`.
    * @returns Raw pages, in the backend's natural order for each directory.
    */
-  collect(): Promise<RawWikiPage[]>;
+  collect(options?: PageContentReadOptions): Promise<RawWikiPage[]>;
 
   /**
    * The SINGLE-PAGE projection, by identity — what `read_page` asks for.
+   *
+   * DISK: reproduces `read_page`'s disk branch — the body is TRIMMED
+   * (`pages/read.ts:129`) and a title-shaped stem resolves through the qualified-id
+   * stem lookup, because that is the page the tool names. ROWS: the body is the
+   * compiled bytes verbatim and only the literal slug resolves. That asymmetry is
+   * declared difference 2 in the file header: real, carried, removed by the alignment
+   * slice.
    *
    * @param pageDirectory - The wiki namespace the page lives in.
    * @param slug - Bare slug stem, no extension.
@@ -158,6 +223,8 @@ function createRowPageContentSeam(
   return {
     // The raw factory is built per call so a caller that never collects (the legacy
     // `withPageSource` adapter, which has no root to give) is not refused at construction.
+    // The options argument is accepted and IGNORED: a row cannot be unreadable, and the
+    // shape stays single so a caller never narrows it per backend.
     collect: async () =>
       await createRawPageSource(db, stackId, requireRoot(root, "collect")).collect(),
     get: async (pageDirectory, slug) => await listing.get(pageDirectory, slug),
@@ -168,21 +235,84 @@ function createRowPageContentSeam(
 /**
  * Build the seam over disk markdown under one project root.
  *
- * The three primitives are the ones the file-backed callers already read through, so the
- * disk answers are unchanged by construction: `collectRawWikiPages` is the export and
- * viewer walk, `getPage` is the single-page read `read_page` falls back to, and
- * `listPages` is the listing with its own orphan/archive filters.
+ * The primitives are the ones the file-backed callers already read through, so the disk
+ * answers are unchanged by construction: `collectRawWikiPages` is the export and viewer
+ * walk (with the fault policy passed straight through), `readDiskPage` is the
+ * single-page read `read_page` performs, and `listPages` is the listing with its own
+ * orphan/archive filters.
  *
  * @param root - Project root holding `wiki/`.
  * @returns The seam backed by disk.
  */
 function createDiskPageContentSeam(root: string | undefined): PageContentSeam {
   return {
-    collect: async () => await collectRawWikiPages(requireRoot(root, "collect")),
+    collect: async (options) =>
+      await collectRawWikiPages(requireRoot(root, "collect"), options ?? {}),
     get: async (pageDirectory, slug) =>
-      await getPage(requireRoot(root, "get"), { pageDirectory, slug }),
+      await readDiskPage(requireRoot(root, "get"), pageDirectory, slug),
     list: async () =>
       (await listPages(requireRoot(root, "list"), { includeBody: true })).pages,
+  };
+}
+
+/**
+ * One disk page, answered as `read_page`'s disk branch answers it.
+ *
+ * The EXACT stem is served by `getPage`, which keeps every field a file-backed caller
+ * already sees — including the disk-only path-safety check — with the body trimmed to
+ * `read_page`'s contract. A TITLE-SHAPED stem exists nowhere as a path (`7-subdominios-ddd`
+ * for `7. Subdominios DDD.md`), so `readPageRecord` resolves it through the ONE
+ * qualified-id stem lookup rather than a second rule living here.
+ *
+ * A resolved-by-record page answers with the fields a record carries: it has no `tags`,
+ * `orphaned` or `archived` (the record does not hold them, and `read_page` already
+ * refused an orphaned page), which is exactly what `read_page` reports for it today.
+ *
+ * @param root - Project root holding `wiki/`.
+ * @param pageDirectory - The wiki namespace the page lives in.
+ * @param slug - Bare slug stem, or the id a wikilink mints for a title-shaped one.
+ * @returns The page, or null when nothing answers to it on disk.
+ */
+async function readDiskPage(
+  root: string,
+  pageDirectory: PageDirectory,
+  slug: string,
+): Promise<Page | null> {
+  const exact = await getPage(root, { pageDirectory, slug });
+  if (exact !== null) return withTrimmedBody(exact);
+  const record = await readPageRecord(root, `${pageDirectory}/${slug}`);
+  return record === null ? null : pageFromRecord(pageDirectory, slug, record);
+}
+
+/**
+ * The page with `read_page`'s trimmed body (`pages/read.ts:129`), identity unchanged.
+ *
+ * @param page - A page as the disk primitives built it.
+ * @returns The same page with a trimmed body.
+ */
+function withTrimmedBody(page: Page): Page {
+  return page.body === undefined ? page : { ...page, body: page.body.trim() };
+}
+
+/**
+ * A `Page` from a `read_page` record, for a page the file is not named after.
+ *
+ * @param pageDirectory - The wiki namespace the page lives in.
+ * @param slug - The slug the caller asked for, reported as the page's identity.
+ * @param record - The record `read_page` resolves for it.
+ * @returns The page, with the fields a record cannot carry left at their empty answer.
+ */
+function pageFromRecord(pageDirectory: PageDirectory, slug: string, record: PageRecord): Page {
+  return {
+    slug,
+    pageDirectory,
+    title: record.title,
+    summary: record.summary,
+    tags: [],
+    links: record.links?.map((link) => link.slug) ?? [],
+    orphaned: false,
+    archived: false,
+    body: record.body,
   };
 }
 

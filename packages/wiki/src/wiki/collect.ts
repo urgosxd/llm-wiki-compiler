@@ -14,10 +14,19 @@
  *
  * Path-safety: this layer DOES drop entries that fail confinement to
  * their expected canonical directory. Specifically — a symlinked
- * `wiki/concepts/` directory (even pointing in-root), a symlinked
+ * `wiki/concepts/` directory (even pointing in-root) and a symlinked
  * `.md` file whose `realpath` resolves anywhere other than under the
- * expected concepts/queries directory, and any unreadable entry — are
- * silently excluded. Two callers consume it:
+ * expected concepts/queries directory — are silently excluded.
+ *
+ * Fault policy: an entry that cannot be READ (EACCES, EIO) is skipped by
+ * default, because a viewer or an export that refused to render a corpus
+ * over one bad file would be worse than one absent page. A caller that
+ * treats an unreadable page as a FAILED READ rather than an absent one —
+ * the answer-citation index, whose empty index already means "nothing to
+ * check" — passes `onUnreadable: "throw"` and gets the I/O error instead.
+ * Two policies exist because the two meanings of "no page" are different
+ * facts and only each caller knows which it holds; see
+ * `RawCollectOptions.onUnreadable`. Two callers consume it:
  *
  *   - `src/export/collect.ts` filters on `parseStatus.orphaned` and
  *     `parseStatus.hasTitle` to preserve the existing export semantics.
@@ -233,19 +242,24 @@ async function readEntityScan(
   filePath: string,
   stem: string,
   includeBody: boolean,
+  onUnreadable: UnreadablePagePolicy,
 ): Promise<RawEntityScan | null> {
   if (!includeBody) {
     try {
       const metadataScan = await readMetadataOnlyScan(filePath, stem);
       if (metadataScan) return metadataScan;
-    } catch {
+    } catch (err) {
+      if (onUnreadable === "throw") throw err;
       return null;
     }
   }
   let raw: string;
   try {
     raw = await readFile(filePath, "utf-8");
-  } catch {
+  } catch (err) {
+    // The FAULT, unwrapped: a caller that propagates it (the citation index) reports
+    // the same error object it would have raised itself, not a second vocabulary.
+    if (onUnreadable === "throw") throw err;
     return null;
   }
   const parsed = parseFrontmatterStatus(raw);
@@ -279,7 +293,28 @@ export interface ScanEntityDirOptions {
    * count-only caller never holds O(total bytes) of page content in memory.
    */
   includeBody?: boolean;
+  /**
+   * What to do with a `.md` entry that cannot be READ (EACCES, EIO).
+   *
+   * Default `skip`: the entry is dropped, which is what every existing caller
+   * answered and what a renderer or an export wants. `throw`: the raw I/O error
+   * propagates, for a caller to whom an unreadable corpus is a FAILED READ.
+   * Confinement drops are NOT covered by this: a symlinked or escaping entry is
+   * never part of the corpus, readable or not.
+   */
+  onUnreadable?: UnreadablePagePolicy;
 }
+
+/**
+ * How a read failure on one page file is treated.
+ *
+ * Named once, because the two answers are two different facts: `skip` says "this
+ * page is not part of the corpus I could read", `throw` says "I could not read the
+ * corpus". A caller that reports an empty corpus unless told otherwise (the viewer,
+ * the exports) wants the first; a caller whose empty answer already means something
+ * else (the answer-citation index) must not be told the second is the first.
+ */
+export type UnreadablePagePolicy = "skip" | "throw";
 
 /**
  * The SINGLE raw directory scanner shared by the default and profile-aware
@@ -307,6 +342,7 @@ export async function scanEntityDir(
   opts: ScanEntityDirOptions = {},
 ): Promise<EntityDirScan> {
   const includeBody = opts.includeBody ?? true;
+  const onUnreadable = opts.onUnreadable ?? "skip";
   const canonicalRoot = await safeRealpath(root);
   if (!canonicalRoot) return { scans: [], dirStatus: "invalid" };
   const expectedDir = path.join(canonicalRoot, dir);
@@ -322,7 +358,7 @@ export async function scanEntityDir(
   for (const file of files.filter((f) => f.endsWith(".md"))) {
     const resolved = await safeRealpath(path.join(expectedDir, file));
     if (!resolved || !isInsideDir(resolved, expectedDir)) continue;
-    const scan = await readEntityScan(resolved, file.replace(/\.md$/, ""), includeBody);
+    const scan = await readEntityScan(resolved, file.replace(/\.md$/, ""), includeBody, onUnreadable);
     if (scan) scans.push(scan);
   }
   return { scans, dirStatus: "ok" };
@@ -368,19 +404,26 @@ function scanToRawWikiPage(scan: RawEntityScan, pageDirectory: PageDirectory): R
   };
 }
 
+/** Options for {@link collectRawWikiPages}: the scan's options, verbatim. */
+export type RawCollectOptions = ScanEntityDirOptions;
+
 /**
  * Collect all readable wiki pages from `wiki/concepts/` and `wiki/queries/`.
  * Entries dropped for path-safety reasons (see `scanEntityDir`) are silently
- * excluded. Pages are returned in filesystem order within each directory, with
+ * excluded; an entry that cannot be READ is excluded only under the default
+ * `onUnreadable: "skip"`. Pages are returned in filesystem order within each directory, with
  * concepts before queries; callers that need a stable total order should sort.
  *
  * Slug values are the raw filename stems VERBATIM — this path never calls
  * `entityId()` or `slugify()`.
  */
-export async function collectRawWikiPages(root: string): Promise<RawWikiPage[]> {
+export async function collectRawWikiPages(
+  root: string,
+  options: RawCollectOptions = {},
+): Promise<RawWikiPage[]> {
   const [concepts, queries] = await Promise.all([
-    scanEntityDir(root, CONCEPTS_DIR),
-    scanEntityDir(root, QUERIES_DIR),
+    scanEntityDir(root, CONCEPTS_DIR, options),
+    scanEntityDir(root, QUERIES_DIR, options),
   ]);
   // The default path ignores dirStatus: a missing OR invalid dir is treated as
   // empty, exactly as before the refactor (the parity golden proves this).
