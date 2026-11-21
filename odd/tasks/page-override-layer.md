@@ -2,7 +2,7 @@
 
 Feature: a human override store keyed to a page, applied on top of the derived page and never written by a compile.
 State: Phase 1 complete and ruled (L3, L4): there is NO single page-serving seam. S14 was struck as unsatisfiable and is replaced by S14' — cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference.
-T1 (consolidation) is the sole deliverable of branch `feat/page-override-layer` and is in progress with five slices, U1–U5, U5 aligning the two backends' field mapping on the side the compiler's write path proves canonical; T2–T6 are deferred to a follow-up unit.
+T1 (consolidation) is the sole deliverable of branch `feat/page-override-layer` and is in progress with six slices, U1, U2a, U2b, U3, U4, U5; the seam carries the read_page and citation fault contracts (L5). Three commits stand so far: 387f8746 (docs), 1a354ed5 (seam), a9192ecb (contracts); U5 aligns the two backends' field mapping on the side the compiler's write path proves canonical; T2–T6 are deferred to a follow-up unit.
 
 ## Specs
 
@@ -162,10 +162,11 @@ UNVERIFIED: the workspace has no node_modules and installs were not run, so type
 Slice plan for T1, in order (S10 applies: ~400 authored lines per slice, or it is two commits):
 
 1. U1 — the seam itself: one page-content shape over both backends (rows and disk) returning effective content, with parity tests; no consumer migrated yet.
-2. U2 — migrate read_page and the answer-citation index onto the seam.
-3. U3 — migrate the viewer snapshot and the export producers (GraphML, JSON-LD, OKF) onto the seam.
-4. U4 — migrate the linter onto the seam and pin the exit criterion S14': cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference (S14', S15).
-5. U5 — align the two backends' field mapping on the side the compiler's write path proves canonical (S15); its own commit, Risk: item 3, differential for both backends.
+2. U2a — migrate read_page (packages/wiki/src/mcp/wiki-read-tools.ts) onto the seam, removing the consumer-side backend branch, plus a tool-level test for the qualified title-shaped lookup that nothing pins today.
+3. U2b — migrate the answer-citation index (packages/wiki/src/citations/answer-index.ts) onto the seam with onUnreadable: throw, which requires its four callers (citations/answer-report.ts, citations/answer-publication.ts, commands/query-citation-report.ts, commands/query-publication.ts) because collectAnswerCitationIndex(root, source?) carries no env/authority. Must prove citation output is unchanged. First establish whether those four callers DUPLICATE the backend-resolution logic or DELEGATE to one helper: if they delegate, the reach is mechanical and say so; if they duplicate it, consolidating those copies is part of this slice, because four copies of one decision is the same defect class as the five private verdictClause copies.
+4. U3 — migrate the viewer snapshot and the export producers (GraphML, JSON-LD, OKF) onto the seam.
+5. U4 — migrate the linter onto the seam and pin the exit criterion S14': cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference (S14', S15).
+6. U5 — align the two backends' field mapping on the side the compiler's write path proves canonical (S15); its own commit, Risk: item 3, differential for both backends.
 
 **T1 is the sole deliverable of branch `feat/page-override-layer`; the unit stops after U5.**
 
@@ -274,3 +275,24 @@ Any claim about which branch code sits in gets its branch quoted, not its line c
 Recorded because a ruling was built on a control-flow claim that was never branch-quoted: linter/index.ts:298 was reported as a disk read on a Stack, and it sits inside the file-backed branch. The claim was settled mechanically, not by argument: substituting the unified form fails typecheck with `packages/wiki/src/linter/index.ts(299,71): error TS18048: 'source' is possibly 'undefined'.` A fix that cannot compile is not a design choice.
 
 Also recorded: the first reconnaissance report carried 12 wrong line numbers out of 12 checked, caught by an independent second reader before any code was written. The second reader caught the line numbers and still let this control-flow conclusion through — which is why the branch-quoting rule exists.
+
+### L5 — Lead decisions after the seam review (verbatim)
+
+The seam carries its consumers' contracts (option A). The seam as committed could not reproduce two behaviours its consumers already have: read_page's disk body trim and title-shaped stem lookup (pages/read.ts:129 and the existing stem lookup), and the answer-citation index's propagation of EACCES/EIO plus AnswerCitationIndexUnreadableError, pinned by four tests. Declaring those behaviour changes away was rejected: the citation fault contract is what publication refuses on. The seam now carries both — an explicit onUnreadable policy (default skip for viewer and exports, throw for the citation index) and a disk get() reproducing read_page's trim and stem resolution — so U2 stays a zero-behaviour-change migration.
+
+A commit message of mine asserted evidence that did not exist: 1a354ed5 claimed both remaining asymmetries were pinned by tests; that was true only for the row listing dropping body, and false for the body trim, which is not an asymmetry of the seam at all — it lives at pages/read.ts:129 in read_page's disk branch. It was corrected by a9192ecb, which states the falsehood explicitly. History was not amended: a wrong claim is worth more in the record than one that quietly changed.
+
+Splitting again: U2 became U2a (read_page) and U2b (the answer-citation index plus its four callers), because collectAnswerCitationIndex(root, source?) carries no env/authority and its callers resolve the backend for it.
+
+Recorded for later slices, not decided here: for a title-shaped stem the seam reports tags: [], orphaned/archived false because readPageRecord carries neither; the throw policy reproduces fault propagation but not the old citation walk's realpath and confinement behaviour, so U2b must reconcile retained ids and alias filtering and prove citation output unchanged; and a second page-content decision still exists in production at resolvePageSeams, building the compile-path bundle — outside T1's consumer list, recorded rather than silently changed.
+
+Also recorded: the pre-commit hook reports 49 commits and 8586 authored lines on this branch since origin/main. That is pre-existing campaign lineage, not this unit; T1's own commits are ~276, ~651 and ~304 authored lines, so the ~400-line slice rule is met per commit, not per branch.
+
+### L6 — the second page-content decision that survives (verbatim)
+
+The compile-stage bundle is the second page-content decision in production and it is left in place deliberately. resolvePageSeams (packages/wiki/src/dimensions/wiki/page-source-seam.ts:435-457) branches on the resolved backend kind and builds the content, scan, sink, remover and resolver ports for the compile path. It is not a reader: consolidating it would change what the compiler writes, which is Risk: item 1 and outside T1. Recorded so the next reader finds a named boundary instead of discovering an unexplained second decision. Two page-content decisions in production — one consolidated behind the seam, one named here — is an honest state; one consolidated and one silent is not.
+
+### L7 — correction: the title-shaped read_page hazard is not reachable through the tool (verbatim)
+
+The claim that a naive seam migration would have silently 404'd a page read_page resolves today is WRONG about the tool, and the correction matters more than the claim did. read_page's disk branch is unreachable in the product: every MCP tool carries a required stackId, and a caller-supplied Stack id is precedence 1 of resolveStackAuthority, so withRequestEnv always yields the row backend. Measured: a read_page call under file mode still resolved rows and failed with connect ECONNREFUSED 127.0.0.1:5432. The code-level difference is real — the seam's disk get() did not trim the body and did not title-shape-scan a bare slug the way readPageRecord does — but it could not have been observed through the tool, because that branch never runs. What survives the correction is narrower and still true: the seam could not have served a FILE-BACKED caller at all, which is why it was widened even though read_page could not reach the gap.
+Two further facts recorded: the seam's disk get() is now a SUPERSET of the deleted branch (it title-shape-scans a bare slug and runs assertSafeSlug where readPageRecord did not), and read_page reuses assertSafeSlug so a degenerate slug keeps its 'slug must not be ...' refusal wording instead of degrading to 'Page not found: ..'. That degradation is what a naive migration would actually have caused, and it was caught before the commit.
