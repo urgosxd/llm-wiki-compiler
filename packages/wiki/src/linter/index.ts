@@ -38,7 +38,8 @@ import {
   withRawPageSource,
   withSourceDocuments,
 } from "../dimensions/wiki/page-source-seam.js";
-import { buildHealthReportV1, type HealthReportV1 } from "./health.js";
+import { buildHealthReportV1, type HealthAxisMeasurementV1, type HealthReportV1 } from "./health.js";
+import { measureCoverage } from "./coverage.js";
 
 /** Rule-only lint checks that don't depend on the schema layer. */
 /**
@@ -187,6 +188,31 @@ interface ResolvedLintCorpus {
 interface CollectedLintRun {
   readonly groups: TieredResultGroupV1[];
   readonly hasRecordedSources: boolean;
+  /**
+   * A1's measurement, resolved from the Stack's compile state.
+   *
+   * Absent on a file-backed project, which has no `wiki.source_compile_state` row to
+   * join a page against: there the axis stays `no-verificado` rather than reporting a
+   * coverage nobody measured.
+   */
+  readonly coverage?: HealthAxisMeasurementV1;
+}
+
+/**
+ * The health block for one run.
+ *
+ * A1 rides in only when the run resolved a Stack, and it rides in through the
+ * `measured` input rather than being written into the report here: the substrate owns
+ * what a measurement must prove, and this function must not be able to hand it one that
+ * does not.
+ *
+ * @param run - What this run collected.
+ * @returns The health block, with an explicit state on every axis.
+ */
+function healthFor(run: CollectedLintRun): HealthReportV1 {
+  const { hasRecordedSources, coverage } = run;
+  if (coverage === undefined) return buildHealthReportV1({ hasRecordedSources });
+  return buildHealthReportV1({ hasRecordedSources, measured: { "A1-coverage": coverage } });
 }
 
 /**
@@ -241,8 +267,11 @@ async function collectTieredGroups(
   env: NodeJS.ProcessEnv,
 ): Promise<CollectedLintRun> {
   const { corpus, hasRecordedSources } = await resolveLintCorpus(root, scope, env);
+  // Sequential on purpose: one row-read seam, one open handle at a time, in an order
+  // that keeps the coverage query out of the corpus scope it does not read.
+  const coverage = await measureCoverage(env);
   const groups = await withLintCorpus(corpus, () => collectGroupsInScope(root, scope, env));
-  return { groups, hasRecordedSources };
+  return { groups, hasRecordedSources, coverage };
 }
 
 /** The rule fan-out itself, run with a corpus already in scope. */
@@ -288,11 +317,8 @@ export async function lint(
 ): Promise<LintSummary> {
   // lint is intentionally not journaled to log.md — it is a read-only check,
   // and the MCP `lint_wiki` tool documents it as non-mutating.
-  const { groups, hasRecordedSources } = await collectTieredGroups(root, "generic", env);
-  return summarize(
-    groups.flatMap((group) => group.results),
-    buildHealthReportV1({ hasRecordedSources }),
-  );
+  const run = await collectTieredGroups(root, "generic", env);
+  return summarize(run.groups.flatMap((group) => group.results), healthFor(run));
 }
 
 /**
@@ -344,12 +370,9 @@ export async function lintBothViews(
   scope: PageScope = "generic",
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ summary: LintSummary; tiered: TieredLintReportV1 }> {
-  const { groups, hasRecordedSources } = await collectTieredGroups(root, scope, env);
+  const run = await collectTieredGroups(root, scope, env);
   return {
-    summary: summarize(
-      groups.flatMap((group) => group.results),
-      buildHealthReportV1({ hasRecordedSources }),
-    ),
-    tiered: tieredReport(groups),
+    summary: summarize(run.groups.flatMap((group) => group.results), healthFor(run)),
+    tiered: tieredReport(run.groups),
   };
 }

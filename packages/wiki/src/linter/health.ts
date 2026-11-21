@@ -187,14 +187,18 @@ const AXES_NEEDING_RECORDED_SOURCES: Readonly<Record<HealthAxisIdV1, boolean>> =
 };
 
 /**
- * Why each axis still reports `no-verificado` when nothing registered it.
+ * Why an axis still reports `no-verificado` when nothing registered it.
  *
- * One entry per axis, deliberately: the reason names the axis it belongs to, and
- * a task that implements an axis deletes ITS entry rather than a shared default,
- * so the remaining unmeasured axes cannot be forgotten.
+ * One entry per axis that HAS no check yet, deliberately: the reason names the axis it
+ * belongs to, and a task that implements an axis DELETES ITS ENTRY rather than editing
+ * a shared default, so the remaining unmeasured axes cannot be forgotten.
+ *
+ * A1's entry is gone because T2 registered a check for it
+ * (`packages/wiki/src/linter/coverage.ts`). On a file-backed project A1 is still an
+ * unknown, and says so through {@link HEALTH_NO_RECORDED_SOURCES_REASON} rather than
+ * through this table.
  */
-const UNMEASURED_AXIS_REASONS: Readonly<Record<HealthAxisIdV1, string>> = {
-  "A1-coverage": "A1 coverage is not measured yet: no coverage check is registered for this run.",
+const UNMEASURED_AXIS_REASONS: Readonly<Partial<Record<HealthAxisIdV1, string>>> = {
   "A2-freshness": "A2 freshness is not measured yet: no page-versus-source comparison is registered.",
   "A3-fake-source": "A3 fake source is not measured yet: no reference-resolution check is registered.",
   "A4-broken-wikilink": "A4 broken wikilink is not reported as an axis yet: the existing rule " +
@@ -202,6 +206,20 @@ const UNMEASURED_AXIS_REASONS: Readonly<Record<HealthAxisIdV1, string>> = {
   "A5-link-graph": "A5 link-graph integrity is not measured yet: no derived-view agreement check " +
     "is registered.",
 };
+
+/**
+ * What an axis says when nothing measured it AND no reason was recorded for it.
+ *
+ * Reachable only for an axis whose table entry was deleted by the task that measured it,
+ * reached by a run that could not measure it. The axis still states an unknown, and
+ * never a zero: a missing reason must not become a missing state.
+ *
+ * @param axis - The axis nothing measured.
+ * @returns The reason, naming the axis.
+ */
+function unregisteredReason(axis: HealthAxisIdV1): string {
+  return `${axis} was not measured: no check registered a measurement for this run.`;
+}
 
 /** One axis's actual measurement, as the check that measured it supplies it. */
 export type HealthAxisMeasurementV1 = Pick<
@@ -367,7 +385,9 @@ function axisReport(axis: HealthAxisIdV1, run: HealthRunV1): HealthAxisReportV1 
     return unmeasured(axis, HEALTH_NO_RECORDED_SOURCES_REASON);
   }
   const measurement = run.measured?.[axis];
-  if (measurement === undefined) return unmeasured(axis, UNMEASURED_AXIS_REASONS[axis]);
+  if (measurement === undefined) {
+    return unmeasured(axis, UNMEASURED_AXIS_REASONS[axis] ?? unregisteredReason(axis));
+  }
   const refusal = refusalReason(axis, measurement);
   if (refusal !== undefined) return unmeasured(axis, refusal);
   return {
