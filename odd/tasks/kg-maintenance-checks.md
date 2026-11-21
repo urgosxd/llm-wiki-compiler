@@ -56,8 +56,9 @@ Chunk grouping follows the shipped reader, which pairs on `document_id` and `chu
 Exclusion: a pair is linked if **any** `ontology_relationships` row joins the two entities in **either** direction, whatever its verdict — a refused edge is a stored row and the refusal is A4's business, not this axis's (S2's rule, now unfiltered: D3 is withdrawn); direction is identity here because there are two edge-identity constraints on the table.
 Co-occurrence is not evidence of a relation, and the axis says so in words.
 
-**S4 — K3: exact duplicate entity. Measured; NOT buildable as specified. Reported, not built.**
+**S4 — K3: exact duplicate entity. Ships as a REFUSED record — not a counting check, and not an omission.**
 Assignment, verbatim: "Two entities in the Stack whose normalized identity (name and/or label and/or alias, case- and whitespace-folded) is identical. Severity `warning`."
+Ruling (D1, resolved and recorded in L17): duplication here is not a deferred feature, it is an inexpressible one, so the report must say so rather than imply a search that found nothing — **"A check that cannot fire is a false zero."** K3 is therefore **not built as a counting check** and **not omitted either**: it ships as `A7-duplicate-entity`, a `no-verificado` record whose count and population are fixed at 0 by the shared constructor, with a reason that quotes the constraint and the trigger below rather than describing them. No query, no read, no fold, no severity, nothing written (`core/health/duplicate-entity.ts`, one export per axis, unread `(tx, stackId)` parameters following `staleness.ts`).
 1. There is no `label`, no `aliases`, no normalized column. A catalogue query for `%label%|%alias%|%normal%` on `ontology_entities` returned nothing; the table is `id, stack_id, name, type, description, properties, confidence, verified, last_seen_at, extracted_at, extracted_by_model, source_kind, pipeline, created_at, updated_at` plus later `identity_key`, `ontology_verdict`. "name and/or label and/or alias" collapses to `name`.
 2. A bare-name duplicate is forbidden by constraint:
 ~~~
@@ -77,7 +78,7 @@ schema.sql:519-521
 -- lookups the read paths perform fast.
 ~~~
 `idx_entities_stack_name` is non-unique, so nothing forbids it. Two `Jordan`s in one Stack are two rows `jordan#ctx:legal` and `jordan#ctx:sports` by design.
-Consequence: a `warning` over normalized `name` fires only on deliberately disambiguated homonyms — false positives by construction — and never on the exact duplicate it names. Lowering it to `info` renames a defect claim into noise without repairing it. K3 needs a ruling: D1. Nothing is built until then.
+Consequence: a COUNT over normalized `name` could only fire on deliberately disambiguated homonyms — false positives by construction — and would still never report the exact duplicate it names. So no count is produced at all: A7 refuses, its reason states the constraint and the trigger, names `db/schema.sql:519-521` for the homonym case, and ends by saying that **"A count of zero here would claim a search that could not have found anything."** The severity question dissolves with the count — there is no severity field (S6), and a record that measured nothing cannot claim one. Pinned by `core/health/duplicate-entity.test.ts`: state `no-verificado`, both figures 0, `items` empty, the reason verbatim, the key set exactly the refused shape's (no severity), and a fingerprint proving the call touched no table.
 **A DDL-only reader reaches the opposite conclusion**: `schema.sql:172` still declares `constraint unique_name_per_stack unique (stack_id, name)` and `:522` drops it. The live catalogue is the only reliable source — 9 constraint rows on `ontology_entities`, `unique_name_per_stack` absent. Recorded because that trap produced a wrong claim during this map.
 
 **S5 — One shape, one route, no closed union to extend, classes named per record.**
@@ -116,10 +117,10 @@ Zero grep hits for severity in `packages/foundation/`, `core/health/`, `routes/s
 So no check may claim to set a severity. What a check's ruling becomes instead: its axis id, the axis scope statement in words, and each item's `detail`. Wiki contrast, for the record: severity is a field of the *finding* (`packages/wiki/src/linter/types.ts:7-20`, `severity: "error" | "warning" | "info"`) and no axis there carries one either.
 
 **S7 — Consumer-visible surface is the route's pinned axis list, and it is Risk item 3.**
-The route is `STACK_GRAPH_HEALTH_PATH = "/domain/kg/stacks/:stackId/graph/health"` (`routes/stack_graph.ts:229`), composed by `core/health/report.ts` into nine records. The list is pinned, in order, by test:
+The route is `STACK_GRAPH_HEALTH_PATH = "/domain/kg/stacks/:stackId/graph/health"` (`routes/stack_graph.ts:229`), composed by `core/health/report.ts` into **ten** records. The list is pinned, in order, by test:
 ~~~
-packages/llmwiki-kg/ts/src/routes/stack-graph-health.test.ts:83-94
-/** The nine axis ids, in the order a report must carry them. */
+packages/llmwiki-kg/ts/src/routes/stack-graph-health.test.ts:83-95
+/** The ten axis ids, in the order a report must carry them. */
 const AXIS_ORDER = [
   "A1a-direct-attribution",
   "A1b-transitive-attribution",
@@ -130,10 +131,11 @@ const AXIS_ORDER = [
   "A4-class-composition/relationships",
   "A5-orphan-entity",
   "A6-missing-relation",
+  "A7-duplicate-entity",
 ] as const;
 ~~~
-asserted further at `:146` `expect(body.axes).toHaveLength(9)`, `:153` `expect(body.axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5, 5, 0])` with the matching state array at `:154-164`, and `:202-206` the exact-order and no-duplicate pins plus `expect(second).toEqual(first)`.
-Adding axes changes the serialized report for every consumer of that route: nine records in total, and both pinned arrays move. That is `Risk: item 3` and it gets independent verification, not a self-review.
+asserted further at `:149` `expect(body.axes).toHaveLength(10)`, `:156` `expect(body.axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5, 5, 0, 0])` with the matching state array at `:157-168`, and `:207-210` the exact-order and no-duplicate pins plus `expect(second).toEqual(first)`.
+Adding axes changes the serialized report for every consumer of that route: **ten** records in total, and both pinned arrays move. That is `Risk: item 3` and it gets independent verification, not a self-review. A7's entry in both arrays is **0 / `no-verificado`**, which is the record's fixed shape and not a fact about the fixture: the tenth record breaks nothing else in either suite.
 The shape-compatibility pin that compares this shape field-for-field with the wiki linter's (`packages/foundation/src/health-report-shape-compatibility.test.ts`) should NOT move, because adding axes adds no field. If it moves, the change has gone wrong.
 
 **S8 — Tests.**
@@ -165,7 +167,9 @@ Every premise carries `path:line`. An absence claim carries the command whose ou
 
 ## Open decisions
 
-**D1 — K3 has no honest form.** (a) Drop it and deliver two axes, naming the reason: the exact-duplicate case is already impossible by constraint and the representable case is deliberate homonym disambiguation — cheapest and truthful. (b) Redefine it as an explicit observation over same-name entities with distinct identity keys, as prose rather than a severity, which reports a design intent as a defect unless worded very carefully. (c) Replace it with a different third check — every candidate found so far is either already covered by `A3-endpoint-integrity` or unfireable. Recommendation: (a); "exactly three" was a count, not a requirement on this particular check.
+**D1 — K3 has no honest form. RESOLVED (L17).**
+The three options were: (a) drop K3 and deliver two axes, naming the reason; (b) redefine it as an explicit observation over same-name entities with distinct identity keys; (c) replace it with a different third check.
+The ruling: **"A check that cannot fire is a false zero."** Duplication is inexpressible rather than deferred, and the report says so: `A7-duplicate-entity` reports **`no-verificado` rather than `0`**, with a reason quoting `unique_identity_per_stack` and `fill_identity_key`. So the third axis ships — as a refusal, which is why neither (a) nor (b) was taken. (a) would leave the fact out of the report entirely, and (b) would report a design intent as a defect. (c) has no candidate left: everything measured is either already `A3-endpoint-integrity`'s or unfireable.
 
 **D2 — K2's grouping level.** Document-level is what the assignment says; chunk-level is the shipped precedent and the tighter signal, and it bounds each group to one chunk's entities where document-level pairs are quadratic with no defensible cap. Recommendation: group at chunk level, say so in the population label, defer document-level with the pair-explosion reason. Needs a ruling because it narrows the assignment's words.
 
@@ -184,7 +188,7 @@ Implementation now follows immediately; the merge dependency is resolved at `02d
 
 ## Deferred — named, with the reason, nothing scaffolded
 
-- **K3 exact duplicate entity** — unfireable as specified, and the representable case is a deliberate design state (`schema.sql:519-521`). Awaiting D1.
+- **K3 exact duplicate entity** — NOT deferred: it ships as the refused record `A7-duplicate-entity` (S4, D1 resolved in L17), because the condition is inexpressible under `unique_identity_per_stack` and the representable case is a deliberate design state (`schema.sql:519-521`).
 - **Contradiction detection** — explicitly out of scope here and in the sibling unit. No NLI, no DeBERTa, no Ragas, no MiniCheck.
 - **Semantic duplicate detection** — needs embeddings and a declared threshold, and a threshold is an indefensible magic number.
 - **Document-level co-occurrence in K2** — quadratic pairs with no defensible cap; see D2.
@@ -234,6 +238,21 @@ L13 — Independent verification returned ten PASS with no blocker and four advi
 
 L14 — Two campaign standards adopted. Slice size is now measured on non-test authored lines, and this unit reports the split per commit from `git diff --numstat` rather than by estimate. A digest over a slice of a file is evidence about the window and not the content, so nothing here pins a document by hash: the one verbatim pin in this feature is a string constant asserted by value. The fold rule was applied three times over. Nothing in this unit normalizes at all — A5 compares ids and A6 rebuilds an exact ref — and a structural block in `maintenance-axes.test.ts` now asserts both modules contain no `regexp_replace`, no `toLowerCase` and no SQL `lower(`. The claim that the shipped fold pin would catch a second fold anywhere is wrong as scoped: `evidence-presence-fold-parity.test.ts` reads one source file, so a fold born in a new module passes it. Widening that pin to the whole health directory is a named follow-up for the unit that owns it; until then each module carries its own pin, which is why this one exists.
 
-L15 — Close: all six gates ran and were reported per gate rather than as one verdict, and this record follows the measurement, not the expectation. `tsc`, `typecheck:tests`, `fallow:ci` and `build` passed; `test:affected` declined with exit 78 and its own instruction to run what CI runs, and the full suite was not run because it is CI's gate. The briefing expected `tsc` and `typecheck:tests` to be red; measured, that expectation is false — neither root config sets `noUnusedLocals`, so `TS6133` cannot fire in either runner. Those two errors are real and pre-existing, but they live in `typecheck:kg`, a different gate that is not part of the six and is red at base on `class-composition.test.ts:38` and `health-harness.ts:226`, neither file touched by this feature. They are named here, not silenced. `lint` was the only gate this feature broke: four `max-lines-per-function` violations in test files, fixed in the code with no baseline edit and no `lint:update`. Everything this feature introduced is covered by its own suites, by the re-pinned route arrays, and by the per-module no-fold pin. The unit ships two axes out of three: K3 is not built, and D1 is the decision that says so.
+L15 — Close: all six gates ran and were reported per gate rather than as one verdict, and this record follows the measurement, not the expectation. `tsc`, `typecheck:tests`, `fallow:ci` and `build` passed; `test:affected` declined with exit 78 and its own instruction to run what CI runs, and the full suite was not run because it is CI's gate. The briefing expected `tsc` and `typecheck:tests` to be red; measured, that expectation is false — neither root config sets `noUnusedLocals`, so `TS6133` cannot fire in either runner. Those two errors are real and pre-existing, and they live in `typecheck:kg`, which **IS** one of the six gates `gates:static` runs — so `gates:static` therefore exits non-zero on this base for a reason that predates this feature, red on `class-composition.test.ts:38` and `health-harness.ts:226`, and both are still files this feature never touches. They are named here, not silenced. `lint` was the only gate this feature broke: four `max-lines-per-function` violations in test files, fixed in the code with no baseline edit and no `lint:update`. Everything this feature introduced is covered by its own suites, by the re-pinned route arrays, and by the per-module no-fold pin. The unit ships two axes out of three: K3 is not built, and D1 is the decision that says so.
 
 L16 — L15 is kept verbatim as the closing instruction wrote it, with one correction measured rather than argued, because a record that states an unobserved result is the defect this campaign keeps finding. The two `TS6133` errors are real and pre-existing, but they do NOT make gates 1 and 2 red: `corepack pnpm exec tsc --noEmit` and `corepack pnpm run typecheck:tests` both exit 0 here, because the root `tsconfig.json` and the `tsconfig.test.json` that extends it set no `noUnusedLocals`, and `TS6133` cannot fire without it. The two errors surface in `corepack pnpm run typecheck:kg`, the package's own ratchet, which exits 1 on `class-composition.test.ts:38` and `health-harness.ts:226` — neither file touched by this branch (`git diff --stat 02dc51c8..HEAD` on both is empty), and `kg-typecheck-baseline.json` carries an empty `counts`, so that gate is red on them at base as well. So: gates 1 and 2 PASS, the named pre-existing red exists one gate over, and nothing was fixed or silenced to make any of it green. Gate 3 was the one gate this feature actually broke — four `max-lines-per-function` violations at `health-mutates-nothing.test.ts:71`, `maintenance-axes.test.ts:219`, `missing-relation.test.ts:228` and `orphan-entity.test.ts:186` — and it was fixed in the code: the three oversized `describe` callbacks were split into describes of at most thirty-nine lines and the 'nothing moved' loop was hoisted into `expectNoTableMoved`, with every assertion and every case preserved (34 tests before and after, same per-file counts). No baseline was touched, `lint:update` was not run. Gate 6 exits 78 by design with `affected: scope resolves to the full unit tier; run what CI runs instead`, and the full suite was not run because it is CI's gate.
+
+**Correction, measured from the script (L17):** the clause above that puts the pair beyond the six gates is wrong, and quoting the script is what settles it. `package.json:36` reads `"gates:static": "node scripts/static-gates.ts"`, and that script's one source of truth for the set — `scripts/static-gates.ts:123-130`, the array exported "so the pinned contract in `static-gates.test.ts` reads the same list the runner executes" — is:
+~~~ts
+export const STATIC_GATES: readonly StaticGate[] = [
+  { label: "tsc", args: ["exec", "tsc", "--noEmit"] },
+  { label: "typecheck:tests", args: ["run", "typecheck:tests"] },
+  { label: "typecheck:kg", args: ["run", "typecheck:kg"] },
+  { label: "lint", args: ["run", "lint"] },
+  { label: "fallow:ci", args: ["run", "fallow:ci"] },
+  { label: "fallow:kg", args: ["run", "fallow:kg"] },
+];
+~~~
+So `typecheck:kg` is gate 3 of the six `gates:static` runs: it is INSIDE the set, not outside it. `gates:static` therefore exits non-zero on this base for a reason that predates this feature, on `class-composition.test.ts:38` and `health-harness.ts:226`, files this feature never touches. Two different sixes have been in play here, and conflating them is what produced the error: the six L15 enumerates are the closing instruction's — `tsc`, `typecheck:tests`, `lint`, `fallow:ci`, `build`, `test:affected` — while `build` and `test:affected` are not `STATIC_GATES` members at all, and `typecheck:kg` and `fallow:kg` are. Under `gates:static` the gate this feature actually broke is `lint`, which is gate 4 there and was gate 3 in the other numbering.
+
+L17 — The ruling landed: K3 is inexpressible rather than deferred, and the report now says so. `A7-duplicate-entity` returns `no-verificado` with a reason quoting `unique_identity_per_stack` and `fill_identity_key`, so the report carries ten records and no false zero. The disputed gate-list claim was settled by quoting the `gates:static` script rather than by reading either document twice, and the document records the quote and which of the two statements it falsifies.
