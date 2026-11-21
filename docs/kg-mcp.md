@@ -147,13 +147,23 @@ everything.
 
 `GET /domain/kg/stacks/{stackId}/graph/health` is the third graph surface, and the only one
 that reports instead of returning rows. It is read-only, it takes no query parameters and no
-body, and it answers one envelope per Stack: a scope statement plus nine axis records —
+body, and it answers one envelope per Stack: a scope statement plus ten axis records —
 attribution direct, transitive and evidence-presence, staleness, endpoint integrity, class
-composition per table, and the two maintenance checks, orphan entity and missing relation —
-each carrying its count beside the population it was measured
+composition per table, and the three maintenance checks: orphan entity, missing relation and
+duplicate entity — each carrying its count beside the population it was measured
 against, with the rows themselves named whenever there are any
 (`packages/llmwiki-kg/ts/src/core/health/report.ts`, registered as
 `STACK_GRAPH_HEALTH_PATH` in `packages/llmwiki-kg/ts/src/routes/stack_graph.ts`).
+
+**The third maintenance check reports as unmeasurable, not as a zero.** Duplicate identity is
+inexpressible in this schema rather than absent from the data — `unique_identity_per_stack`
+forbids two rows with one identity key in a Stack, and the `fill_identity_key` trigger derives
+that key from `lower(btrim(name))` — so `A7-duplicate-entity` answers `no-verificado` and its
+reason names both, quoting the constraint and the trigger instead of describing them. A `0`
+there would claim a search that could not have found anything, which is a false zero; the one
+duplicate the schema can store is a disambiguated homonym, recorded at
+`packages/llmwiki-kg/db/schema.sql:519-521` as the deliberate fix for merged names rather than a
+defect.
 
 **Three attribution directions, and none of them is ownership.** The structural zero counts
 relationship rows that have no document column at all; the coverage ratio counts rows whose

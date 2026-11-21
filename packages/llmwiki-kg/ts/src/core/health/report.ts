@@ -11,12 +11,17 @@
  *
  * The order is the order the axes are argued in: attribution first (the structural zero, the
  * coverage ratio it works around, and the evidence-presence count beside them), then the refusal,
- * then endpoint integrity, then the two class-composition records, then the two maintenance
+ * then endpoint integrity, then the two class-composition records, then the three maintenance
  * checks. It is fixed by this module, never by the order rows arrived in.
  *
- * The two maintenance checks are APPENDED to that argument, never inserted into it: a consumer
- * that reads a record by its position keeps finding what it found before, and only gains two
- * records at the end.
+ * The three maintenance checks are APPENDED to that argument, never inserted into it: a consumer
+ * that reads a record by its position keeps finding what it found before, and only gains records
+ * at the end.
+ *
+ * The last of them, `A7`, is a REFUSAL rather than a count — duplicate identity is inexpressible
+ * under `unique_identity_per_stack`, not merely absent from the data — so it sits beside `A2` as
+ * the report's second `no-verificado`. That is the point of it: a `0` from a search that could
+ * not have found anything is a false zero, and this report does not carry one.
  *
  * ## Why the scope statement lives here too
  *
@@ -33,6 +38,7 @@ import type { HealthAxisRecord, HealthReport } from "@repo/foundation/health-rep
 import type { Database } from "../../db.js";
 import { measureAttribution } from "./attribution.js";
 import { measureClassComposition } from "./class-composition.js";
+import { measureDuplicateEntities } from "./duplicate-entity.js";
 import { measureEndpointIntegrity } from "./endpoint-integrity.js";
 import { measureMissingRelations } from "./missing-relation.js";
 import { measureOrphanEntities } from "./orphan-entity.js";
@@ -48,9 +54,9 @@ import { measureStaleness } from "./staleness.js";
  * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
  * @param stackId - The Stack every axis measures. An unknown id measures empty populations
  *   and one refusal, which is a real answer about a Stack with no graph rather than an error.
- * @returns Nine records: `A1a`, `A1b`, `A1c`, `A2`, `A3`, `A4/entities`, `A4/relationships`,
- *   then the two maintenance checks `A5` (orphan entity) and `A6` (missing relation), appended
- *   so that no position a consumer already reads moves.
+ * @returns Ten records: `A1a`, `A1b`, `A1c`, `A2`, `A3`, `A4/entities`, `A4/relationships`,
+ *   then the three maintenance checks `A5` (orphan entity), `A6` (missing relation) and `A7`
+ *   (duplicate entity), appended so that no position a consumer already reads moves.
  */
 export async function graphHealthAxes(
   tx: Database,
@@ -62,7 +68,16 @@ export async function graphHealthAxes(
   const composition = await measureClassComposition(tx, stackId);
   const orphans = await measureOrphanEntities(tx, stackId);
   const missingRelations = await measureMissingRelations(tx, stackId);
-  return [...attribution, staleness, endpoints, ...composition, orphans, missingRelations];
+  const duplicates = measureDuplicateEntities(tx, stackId);
+  return [
+    ...attribution,
+    staleness,
+    endpoints,
+    ...composition,
+    orphans,
+    missingRelations,
+    duplicates,
+  ];
 }
 
 /**

@@ -98,13 +98,14 @@ describe("the health report — every axis over a populated Stack writes nothing
     const { before, axes, after } = await bracketRun(stack.stackId);
 
     // The populations first: an axis measured over nothing proves nothing about writes.
-    // Nine records — A1a, A1b, A1c, A2, A3, A4/entities, A4/relationships, A5, A6. A5's 5 is
-    // every entity row of the fixture, its rejected one included, because no axis of this
+    // Ten records — A1a, A1b, A1c, A2, A3, A4/entities, A4/relationships, A5, A6, A7. A5's 5
+    // is every entity row of the fixture, its rejected one included, because no axis of this
     // report applies a verdict filter; A6's 0 is a pair population the fixture cannot produce,
     // since it records `relationship` evidence rows only, so no two entities share a chunk here
-    // and the axis is `measured-empty` rather than measured.
-    expect(axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5, 5, 0]);
-    // A2 is a refusal, so it carries no figures at all; the rest were measured.
+    // and the axis is `measured-empty` rather than measured; A7's 0 is the report's other
+    // refusal, fixed at zero over any Stack, so it says nothing about this fixture either way.
+    expect(axes.map((axis) => axis.population)).toEqual([5, 5, 5, 0, 5, 5, 5, 5, 0, 0]);
+    // A2 and A7 are refusals, so they carry no figures at all; the rest were measured.
     expect(axes.map((axis) => axis.state)).toEqual([
       "measured",
       "measured",
@@ -115,6 +116,7 @@ describe("the health report — every axis over a populated Stack writes nothing
       "measured",
       "measured",
       "measured-empty",
+      "no-verificado",
     ]);
 
     expectNoTableMoved(before, after);

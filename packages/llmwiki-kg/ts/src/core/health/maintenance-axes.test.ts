@@ -1,11 +1,20 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/health/maintenance-axes.test.ts
- * @description The two maintenance axes read over fixtures built HERE, because the shared route
- * harness cannot exercise one of them: it records two `candidate_kind='relationship'` evidence
- * rows and zero `entity` ones, so A6's pair population is 0 in every route-level pin and a
- * broken A6 would still produce those numbers. Widening `health-harness.ts` is not an option —
- * seven shipped axes pin exact populations over it, and one added evidence row would move them
- * all — so this suite inserts its own rows.
+ * @description The maintenance axes that COUNT read over fixtures built HERE, because the shared
+ * route harness cannot exercise one of them: it records two `candidate_kind='relationship'`
+ * evidence rows and zero `entity` ones, so A6's pair population is 0 in every route-level pin
+ * and a broken A6 would still produce those numbers. Widening `health-harness.ts` is not an
+ * option — seven shipped axes pin exact populations over it, and one added evidence row would
+ * move them all — so this suite inserts its own rows.
+ *
+ * ## Why A7 is not in this file
+ *
+ * The third maintenance axis refuses rather than counts: duplicate identity is inexpressible
+ * under `unique_identity_per_stack`, so it has no population to build a fixture for and no
+ * figure a broken module could get wrong. There is nothing here for a fixture to exercise, and
+ * its own suite (`duplicate-entity.test.ts`) pins the refusal, its reason and its write-free
+ * call. The no-fold block at the end of this file therefore lists A5 and A6 only, which is a
+ * statement about which modules carry code that could fold — not a claim that A7 was skipped.
  *
  * ## What each case protects, and where that clause lives
  *
@@ -349,7 +358,7 @@ interface MaintenanceModule {
   readonly entryPoint: string;
 }
 
-/** The two modules this unit adds. Each carries its own pin; there is no directory-wide one. */
+/** The maintenance modules that carry code at all. Each carries its own pin; no directory-wide one. */
 const MAINTENANCE_MODULES: readonly MaintenanceModule[] = [
   {
     label: "A5 orphan entity",
