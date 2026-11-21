@@ -37,19 +37,19 @@ embedding refresh, no row — which is what S6's proof asserts case by case.
 
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | 9ef6d8f1 |
-| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | 2a3a317b |
-| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | 2a3a317b |
-| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | 9ef6d8f1 |
-| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | 9c26a4f9 |
-| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | cdd3e6bf |
-| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | 9ef6d8f1 + 69276d3a + e45a7d8a |
-| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | c0df4a76 |
-| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | cdd3e6bf + c0df4a76 |
-| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | c86621ff |
-| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS (27.6 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at e5fff1d8: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
-| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | 8d312a50 + e5fff1d8 (S6 refusal: message, code answers-not-persisted, no page, no row); 7b56b863 holds the refusal itself |
-| T13 | S2 | worker | Atlas index: drop the single `MCP resource: llmwiki://query/{slug}` entry from `docs/.atlas-analysis.json` by hand (the file has no generator), keeping its 29 other surface entries | 1b1a029d |
+| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | 88a8202c |
+| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | 7eba76a1 |
+| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | 7eba76a1 |
+| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | 88a8202c |
+| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | b74aec88 |
+| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | 0e2d00d3 |
+| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | 88a8202c + c3728d62 + dbb3ee2f |
+| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | f77ca673 |
+| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | 0e2d00d3 + f77ca673 |
+| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | cfe393ec |
+| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS (27.6 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at f130e4c9: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
+| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | ad90b9c7 + f130e4c9 (S6 refusal: message, code answers-not-persisted, no page, no row); 4e50f207 holds the refusal itself |
+| T13 | S2 | worker | Atlas index: drop the single `MCP resource: llmwiki://query/{slug}` entry from `docs/.atlas-analysis.json` by hand (the file has no generator), keeping its 29 other surface entries | f6a785bd |
 
 ## Log
 
@@ -215,3 +215,113 @@ diff, and only its parent chain and sha changed.
   `wiki-page-categories.test.ts` RED `1 failed | 8 passed` → GREEN `9 passed`; `test/mcp/`
   183 passed across 35 files; `test/answer-*.test.ts` 126 passed across 10 files; `gates:static`
   all 6 gates PASS in 39.9 s, exit 0. No full-suite run: this unit holds no gate slot.
+
+**L8 — the branch rebased onto main a THIRD time (`a8100a5f`), under a MACHINE HOLD: 5 stops, 6
+conflicted files, and every check the hold forbids is DEFERRED.**
+- **Target, and the merge-base is the SECOND base itself.** `git fetch origin && git rev-parse main`
+  → `a8100a5f84ed311b30dc3a7a113f0abf91ed1e9d` (`docs(odd): record the post-fix gate run, the third
+  failure and the identifier chain`). `git merge-base HEAD a8100a5f` →
+  `da749ef5eb44572e05e74f782950e1149774d351` — the previous rebase's own base — so the branch sat
+  exactly on main's former tip. main added 20 commits over that point; the branch carried 20 of its
+  own above it (`git rev-list --count da749ef5..c359b086` → `20`, the same count after the rebase;
+  the brief said 19, and the measured figure is 20).
+- **The intersection is 14 files, measured.** `comm -12` of the two changed-path sets
+  (`wc -l` → ours 174 paths, main 29, intersection 14): `packages/wiki/src/citations/answer-index.ts`,
+  `citations/answer-publication.ts`, `commands/export.ts`, `commands/query-publication.ts`,
+  `commands/query.ts`, `export/collect.ts`, `mcp/wiki-read-tools.ts`, `viewer/collect.ts`,
+  `viewer/snapshot.ts`, `wiki/collect.ts`, `test/answer-citation-row-source.test.ts`,
+  `test/answer-citation-source-parity.test.ts`, `test/mcp/read-page-links.test.ts`,
+  `test/mcp/retired-parity-payloads.test.ts`.
+- **What a `comm -12` figure does and does not mean, verbatim from the brief:** `comm -12` compares
+  changed-path **sets**; a zero means the diffs are disjoint and says **nothing** about whether the
+  trees agree — a branch cut from an older base still carries the unfixed content of every path it
+  never touched. Because the intersection here is 14 rather than zero, the caveat's worst case did
+  not apply and could not be hidden by it: the branch sat on `da749ef5`, so main's whole
+  `packages/wiki/` slice was applied first and our commits replayed on top of it. For the record,
+  `git diff --stat da749ef5 a8100a5f -- packages/wiki/` → 17 files, 864 insertions, 223 deletions:
+  the page-content seam (`dimensions/wiki/page-content-seam.ts` +397 new,
+  `dimensions/wiki/page-backend-resolution.ts` +115 new, `page-source-seam.ts` 123 lines rewritten),
+  the citation
+  index/readers rewired onto it (`citations/answer-index.ts`, `commands/query*.ts`,
+  `export/collect.ts`, `viewer/*`, `mcp/wiki-read-tools.ts`, `wiki/collect.ts`), plus the linter's
+  rule-corpus seam. **Nothing under `packages/wiki/` that main changed was left with old content**:
+  the three chains that could carry it — `collectRawWikiPages`, `validateCitationPublication`,
+  `maybeSaveQueryPage` — are exactly the three that stopped.
+- **5 conflict stops, 6 files, 12 conflicted regions**, each resolved by hand under the standing
+  policy (main wins on shared shape; this branch wins on the category), never by taking one side whole:
+  1. `packages/wiki/src/wiki/collect.ts` (commit `b74aec88`; 3 regions). *Main* added the
+     `RawCollectOptions.onUnreadable` fault policy, `Promise.all` over a concepts+queries scan, and
+     the ordering sentence "with concepts before queries". *We* deleted the queries scan and the
+     second `scanToRawWikiPage` call. *Written*: main's `options: RawCollectOptions = {}` signature
+     and its whole fault-policy paragraph, with the single `scanEntityDir(root, CONCEPTS_DIR,
+     options)` and "Pages are returned in filesystem order". *Why*: the option is main's shared
+     shape and nothing about it depends on a second directory; the scan loop is the category, and
+     S2 deletes it.
+  2. `packages/wiki/src/commands/query.ts` (commit `88a8202c`; 1 region). *Main* imported
+     `withPageContentSeam` from the new seam module; *we* still imported `withRawPageSource` from
+     `page-source-seam` and dropped `QUERIES_DIR`. *Written*: main's two imports minus
+     `QUERIES_DIR`. *Why*: the seam is shared shape and the surrounding auto-merged body already
+     called `withPageContentSeam`; `withRawPageSource` would have been a second backend decision.
+  3. `test/answer-citation-row-source.test.ts` (commit `0e2d00d3`; 1 region). *Main* seeded
+     `pageOf("beta", { pageDirectory: "queries" })` and asserted `pageId: "queries/beta"` through
+     `withPageContentSeam`; *we* seeded `pageOf("beta")` (concepts) and asserted `"concepts/beta"`
+     through `withRawPageSource`. *Written*: main's seam call verbatim (`withPageContentSeam(ENV,
+     (seam, backend) => reportQueryAnswerCitations(root, "See [[beta]].", { seam, backend }), {
+     root })`) with our `pageOf("beta")` and our `"concepts/beta"` expectation. *Why*: the fixture
+     cannot seed a category the branch deletes, and the seam call is main's shape; **the assertion
+     was not weakened to make a failure go away — the semantic expectation is the branch's own and
+     is unchanged.** The other three assertions our side added (`[[queries/gone]]` and
+     `[[queries/legacy]]` reporting `broken`, S4) merged untouched.
+  4. `packages/wiki/src/mcp/wiki-read-tools.ts` (commit `c3728d62`; 1 region). *Main* rewrote the
+     doc block to "## Why the seam, and not a backend of its own" and kept the stale sentence
+     "`concepts` before `queries` for a BARE slug is the contract". *We* rewrote the same block to
+     "the wiki holds ONE page category, `concepts`". *Written*: main's seam section verbatim, then
+     our single-category paragraph replacing the `concepts`-before-`queries` sentence. *Why*:
+     `READ_DIRECTORIES` is `["concepts"]` in both versions, so main's ordering sentence describes a
+     two-element list that no longer exists — that is the category, and the branch wins it.
+  5. `packages/wiki/src/citations/answer-publication.ts` (commit `4e50f207`; 3 regions). *Main* kept
+     `projectPublishedQuery` (minting `{ id: \`queries/${slug}\`, pageDirectory: "queries" }`) and
+     added the `AnswerCitationContent` seam parameter plus a `targetSlug` argument. *We* deleted the
+     projection, the `targetSlug` parameter and the `queries/<slug>` identity (S6). *Written*: main's
+     `content?: AnswerCitationContent` parameter, its imports narrowed to the three still used
+     (`AnswerCitationReport`, `classifyAnswerCitations`, `collectAnswerCitationIndex` +
+     `AnswerCitationContent`), and our projection-free body. *Why*: the seam content is shared
+     shape; the projected `queries/<slug>` entry IS the category S6 forbids, so it stays deleted.
+  6. `packages/wiki/src/commands/query-publication.ts` (commit `4e50f207`; 2 regions). *Main* kept
+     the full save pipeline (mutation lock, profile gate, under-lock citation check,
+     `saveQueryPageLocked`) now reading through `withPageContentSeam`. *We* replaced all of it with
+     the synchronous `SAVED_ANSWER_REFUSAL` return. *Written*: our file, whole. *Why*: every step
+     main keeps exists to write `wiki/queries/<slug>.md`; with the save refused there is no
+     destination, no lock to take and no index to resolve, so main's pipeline has nothing left to
+     do. `maybeSaveQueryPage` stays synchronous, and its one caller in `query.ts` calls it without
+     `await` — main's `await` was on the async pipeline the refusal removed.
+- **No test was adapted blind.** The hold forbids `vitest`, so no failure could be observed; the one
+  test file this rebase touched was resolved as a *textual* conflict between two known shapes (item
+  3), and not one assertion on our side changed meaning. Nothing else was edited to make a suspected
+  failure go away.
+- **The only signal the hold allows:** `pnpm exec tsc --noEmit` → **exit 0**. Its scope is a
+  limitation, not a proof: the root `tsconfig.json` includes `packages/wiki/src/**`,
+  `packages/api/src/**`, `packages/foundation/src/**` and **excludes `**/*.test.ts`**, so the test
+  file resolved in item 3 is NOT covered by that number.
+- **DEFERRED for the machine hold — named, not claimed green.** The full suite (`vitest run`), the
+  test typecheck (`typecheck:tests`), `gates:static`, `pnpm run build`, `test:affected`, `fallow:ci`,
+  `lint`, and every affected population: `test/answer-citation-row-source.test.ts` and the other
+  row-backed suites (they need a database), the four parity goldens, `test/mcp/` (the `read_page`
+  doc rewrite), and the linter axis suites. Any of them may be red; this entry does not say they
+  are green.
+- **The post-rebase map: 20 pairs, every one verified by subject with `git log -1 --format=%s` on
+  BOTH sides** (`ok/0` mismatches): `9c26a4f9 → b74aec88`, `2a3a317b → 7eba76a1`,
+  `9ef6d8f1 → 88a8202c`, `cdd3e6bf → 0e2d00d3`, `c0df4a76 → f77ca673`, `c86621ff → cfe393ec`,
+  `69276d3a → c3728d62`, `00c5cd52 → 2ecf19a5`, `3302985c → 6db2854d`, `7b56b863 → 4e50f207`,
+  `8d312a50 → ad90b9c7`, `e5fff1d8 → f130e4c9`, `709676b9 → 3213c047`, `d4933cb6 → 971aeda9`,
+  `f8bc89cf → 4ab318af`, `07b87729 → 0379b979`, `79008d24 → aa908840`, `1b1a029d → f6a785bd`,
+  `e45a7d8a → dbb3ee2f`, `c359b086 → 2429f0b9`. The T-rows above carry the NEW side; L6 and L7 keep
+  the shas they were recorded with, and this map is what makes those recoverable.
+- **SUSPECTED stale prose, reported and NOT fixed** (outside this slice's edit surface: conflict
+  resolutions plus this file only): `packages/wiki/src/citations/answer-index.ts:2,155,197` and
+  `packages/wiki/src/viewer/collect.ts:6,8,60` still describe a "concepts-then-queries" scan order
+  and a `queries/<slug>` namespaced id. They are byte-identical at `da749ef5` AND at the pre-rebase
+  tip `c359b086`, so the third rebase did not create them — they are the branch's own sweep gap,
+  left for a later slice rather than edited blind under a hold.
+- **This slice's commit:** `docs(odd): record the third rebase under the machine hold`, `Risk: none`
+  — it records a rebase and touches no code. A commit cannot state its own sha.
