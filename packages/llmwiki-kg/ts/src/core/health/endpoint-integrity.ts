@@ -16,17 +16,20 @@
  * a later nonzero value meaningful. If this axis ever reports one, a constraint was dropped
  * or bypassed, and the report says so before any reader has to guess.
  *
- * ## Where that sentence is carried, and why not in `reason`
+ * ## Where that sentence is carried, and why in `reason`
  *
- * The shared shape in `@repo/foundation/health-report` reserves `reason` for
- * `no-verificado` — a REFUSED measurement (S5) — and `measuredAxis` does not even accept
- * one, deliberately: a measured axis that carried a refusal's field would blur the one
- * distinction the third state exists to make. A3 IS measured — 0 out of a real population
- * of rows — so calling it a refusal would be false in the other direction. The sentence
- * therefore rides on `populationLabel`, whose documented job is to say what the population
- * counted in words, and it says it completely: what the denominator is, and the constraint
- * that forces the numerator to 0. It is pinned verbatim by the test, so neither half can
- * be edited away without a failure.
+ * On `reason`, and nowhere else. The shared shape in `@repo/foundation/health-report` uses
+ * the field for both states: on a REFUSED axis it says why the axis was not measured (S5);
+ * on a MEASURED axis it says why the figure is what it is. A3 is measured — 0 out of a real
+ * population of rows — and the sentence explains that 0, so `reason` is exactly its home.
+ *
+ * It used to ride on `populationLabel` because the shape admitted no reason on a measured
+ * axis. That was wrong on both counts: the label's job is to describe the DENOMINATOR, and
+ * the sentence is a claim about the NUMERATOR. Burying it there is the "0 that means
+ * nothing" this axis exists to prevent, wearing the one field a reader would trust as a
+ * denominator description. The label therefore states the denominator and only the
+ * denominator, and the test pins both sentences verbatim so neither half can be edited
+ * away without a failure.
  *
  * ## What a "row" is here
  *
@@ -55,17 +58,26 @@ import type { Database } from "../../db.js";
 export const ENDPOINT_INTEGRITY_AXIS = "A3-endpoint-integrity";
 
 /**
- * What the population counted, and the constraint that makes the count 0.
+ * What the population counted, in words — the denominator, and only the denominator.
  *
- * Two claims in one sentence because the axis needs both to be readable: a denominator
- * nobody can identify makes the numerator uninterpretable, and a zero whose cause is
- * unstated is indistinguishable from a check that found nothing.
+ * Deliberately silent about the numerator: a label that also explained the count would be
+ * the reason wearing the label's clothes, and a reader taking it for a denominator
+ * description would read a claim about the count as a fact about the population.
  */
-export const ENDPOINT_INTEGRITY_INVARIANT =
-  "relationship rows in this Stack, both of whose endpoints the schema forces to resolve: " +
-  "from_entity_id and to_entity_id are NOT NULL foreign keys into ontology_entities " +
-  "(db/schema.sql:185-186), so this count is 0 because a row with an unresolvable endpoint " +
-  "cannot be stored, not because a check looked and found nothing.";
+export const ENDPOINT_INTEGRITY_POPULATION_LABEL = "ontology relationship rows in this Stack";
+
+/**
+ * Why the count is 0: the foreign key forbids the finding, and that is a different fact
+ * from a check that looked and found nothing.
+ *
+ * A zero whose cause is unstated is indistinguishable from a clean bill of health, and
+ * this sentence is what separates them — which is why the test pins it verbatim rather
+ * than only checking that some reason exists.
+ */
+export const ENDPOINT_INTEGRITY_REASON =
+  "0 is structural, not a check that found nothing: from_entity_id and to_entity_id are NOT NULL " +
+  "foreign keys into ontology_entities (db/schema.sql:185-186), so a relationship row whose endpoint " +
+  "does not resolve cannot be stored, and this count is 0 for every row that can ever exist.";
 
 /** One row of the counting statement: the whole population and how much of it dangles. */
 type EndpointTotals = {
@@ -151,9 +163,10 @@ function missingEndpointDetail(row: DanglingRow): string {
  *
  * @param tx - Transaction or handle carrying the read. Nothing is written through it.
  * @param stackId - The Stack to measure; the population is that Stack's relationship rows.
- * @returns The axis record, carrying the count beside its population and the constraint
- *   that makes the count 0. A Stack with no relationships is `measured-empty`, never a
- *   refusal — the axis WAS measured, the Stack is simply empty.
+ * @returns The axis record, carrying the count beside its population, the denominator
+ *   described in words, and the constraint that makes the count 0 as its `reason`. A Stack
+ *   with no relationships is `measured-empty`, never a refusal — the axis WAS measured, the
+ *   Stack is simply empty.
  * @throws {Error} Never for an empty or unknown Stack; an unknown id measures an empty
  *   population, because "no rows" is an answer this axis can state honestly. A malformed
  *   identifier reaches PostgreSQL and surfaces as its own error, which is not swallowed
@@ -169,7 +182,8 @@ export async function measureEndpointIntegrity(
     axis: ENDPOINT_INTEGRITY_AXIS,
     count: totals.dangling,
     population: totals.population,
-    populationLabel: ENDPOINT_INTEGRITY_INVARIANT,
+    populationLabel: ENDPOINT_INTEGRITY_POPULATION_LABEL,
+    reason: ENDPOINT_INTEGRITY_REASON,
     items,
   });
 }

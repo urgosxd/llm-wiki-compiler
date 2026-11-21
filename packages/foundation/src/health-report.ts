@@ -63,6 +63,27 @@
  * are each refused by name, with the axis id in the message: nothing is clamped,
  * coerced or quietly repaired, because a repaired lie is still a lie and the caller
  * learns nothing.
+ *
+ * ## One field, two meanings, one state each
+ *
+ * `reason` answers "why" for BOTH states and the two questions are not the same one:
+ *
+ * - On a MEASURED axis it explains the FIGURE — why this number is what it is. A
+ *   structurally zero count ("0 because no column records an owner") and a zero that
+ *   means nothing found are the same digits and different facts, and only the reason
+ *   separates them. It is OPTIONAL there: most measurements need no explanation, and a
+ *   mandatory field nobody can fill honestly becomes a sentence invented to satisfy a
+ *   type.
+ * - On a REFUSED (`no-verificado`) axis it explains the ABSENCE — why this axis was not
+ *   measured at all. It is REQUIRED there, because an unexplained unknown cannot be told
+ *   apart from an axis nobody checked, and the refusal carries no figure a reader could
+ *   mistake for a result.
+ *
+ * The field is shared deliberately: a single "why" travels with the record wherever the
+ * record is persisted, and splitting it into two fields would let a consumer read one and
+ * never the other. What keeps the two honest is the constructor — {@link measuredAxis}
+ * refuses a supplied explanation that is blank or whitespace, and {@link refusedAxis}
+ * refuses a missing one.
  */
 
 /**
@@ -119,7 +140,12 @@ export interface HealthAxisRecord {
   readonly population: number;
   /** What `population` counted, in words, whenever there is a population to describe. */
   readonly populationLabel?: string;
-  /** Why nothing was measured; present exactly when `state` is `no-verificado`. */
+  /**
+   * Why, in two senses that the state tells apart. When `state` is `no-verificado` it is
+   * the reason the axis was NOT measured, and it is always present. When the axis WAS
+   * measured it is optional and explains the count itself — why this number is what it
+   * is — which is what lets a structurally zero count say so.
+   */
   readonly reason?: string;
   /** The named findings, never only their number. */
   readonly items: readonly HealthNamedItem[];
@@ -150,6 +176,12 @@ export interface MeasuredAxisInput {
   readonly population: number;
   /** What `population` counted, in words, when the axis states a population. */
   readonly populationLabel?: string;
+  /**
+   * Why this figure is what it is, when the figure needs saying — a zero whose cause is
+   * structural, for instance. Optional: a measurement that speaks for itself omits it,
+   * and a blank one is refused rather than carried.
+   */
+  readonly reason?: string;
   /** The named findings this axis produced. */
   readonly items: readonly HealthNamedItem[];
 }
@@ -225,28 +257,57 @@ function assertStatedReason(axis: string, reason: string): void {
 }
 
 /**
+ * Refuse an explanation that explains nothing.
+ *
+ * A measured axis does not need a reason, but a supplied one has to say something: `""`
+ * and `"   "` reach a consumer as an explanation that is present and empty, which reads
+ * as "there is a reason and it is nothing" rather than as "no reason was given". The
+ * absent case is legal; the empty one is not, and the difference is the point.
+ *
+ * @param axis - The axis it belongs to, named in the message.
+ * @param reason - The explanation the caller supplied, if any.
+ * @throws {Error} When `reason` is present but blank.
+ */
+function assertSuppliedReasonIsNotBlank(axis: string, reason: string): void {
+  if (reason.trim() !== "") return;
+  throw new Error(
+    `health axis "${axis}": its reason is blank, and an axis that carries a reason must say ` +
+      `something — omit the reason instead of supplying an empty one.`,
+  );
+}
+
+/**
  * Build the record for an axis that WAS measured, deriving its state from the population.
  *
  * `population === 0` yields `measured-empty`, never `measured`: a measurement of nothing
  * is a measurement, and stating it as a clean figure is the defect the third member of
  * the union exists to prevent.
  *
- * @param input - What the axis found, over how much, and which items it named.
- * @returns The record, with `state`, `count`, `population` and `items` carried through.
- * @throws {Error} When a figure is not a whole number of at least zero, or when `count`
- *   exceeds `population`. Nothing is clamped or coerced.
+ * An optional `reason` travels with the record and explains the FIGURE — why this number
+ * is what it is — which is a different statement from a refusal's reason and is why it is
+ * optional here and required there.
+ *
+ * @param input - What the axis found, over how much, which items it named, and optionally
+ *   why the figure is what it is.
+ * @returns The record, with `state`, `count`, `population` and `items` carried through,
+ *   plus `reason` when one was supplied.
+ * @throws {Error} When a figure is not a whole number of at least zero, when `count`
+ *   exceeds `population`, or when a supplied `reason` is blank. Nothing is clamped or
+ *   coerced.
  */
 export function measuredAxis(input: MeasuredAxisInput): HealthAxisRecord {
-  const { axis, count, population, populationLabel, items } = input;
+  const { axis, count, population, populationLabel, reason, items } = input;
   assertWholeNonNegative("count", axis, count);
   assertWholeNonNegative("population", axis, population);
   assertCountFitsPopulation(axis, count, population);
+  if (reason !== undefined) assertSuppliedReasonIsNotBlank(axis, reason);
   return {
     axis,
     state: population === 0 ? "measured-empty" : "measured",
     count,
     population,
     ...(populationLabel === undefined ? {} : { populationLabel }),
+    ...(reason === undefined ? {} : { reason }),
     // Copied, so the caller cannot change a report after the fact by holding its array.
     items: [...items],
   };

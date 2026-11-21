@@ -37,6 +37,33 @@ const STALENESS_REASON =
   "nothing records which document an extraction consumed, so staleness is not a computable comparison.";
 
 /**
+ * The EXPLANATION sentence a measured axis carries: why its number is what it is.
+ *
+ * Deliberately a different sentence from {@link STALENESS_REASON}, because the two
+ * fields mean two different things: a measured axis explains its FIGURE, a refused axis
+ * explains its ABSENCE, and a shape that let one sentence serve both would be the blur
+ * the third state exists to prevent.
+ */
+const STRUCTURAL_ZERO_REASON =
+  "0 is structural: ontology_relationships has no document column, so no relationship row can ever be attributed to a document directly.";
+
+/**
+ * `measuredAxis` with its `reason` widened to optional-and-untyped, for the blank case.
+ *
+ * `reason` is optional on the input type, so a typed caller can supply `""` — the runtime
+ * check is what refuses it, and this alias is how the case states that reach without a
+ * cast hidden inside the test body.
+ */
+const measuredWithWidenedReason = measuredAxis as (input: {
+  axis: string;
+  count: number;
+  population: number;
+  populationLabel?: string;
+  reason?: string;
+  items: readonly HealthNamedItem[];
+}) => HealthAxisRecord;
+
+/**
  * `refusedAxis` with its `reason` widened back to optional.
  *
  * A JavaScript caller, a JSON payload or a line of persisted state reaches the
@@ -95,6 +122,69 @@ describe("a measured axis carries its figures through unchanged", () => {
     expect(axis.count).toBe(7);
     expect(axis.population).toBe(300);
     expect(axis.populationLabel).toBe("ontology entities");
+  });
+});
+
+describe("a measured axis can say why its number is what it is", () => {
+  it("carries the explanation it was given, beside its figures and its items", () => {
+    const axis = measuredAxis({
+      axis: "A1a-direct-attribution",
+      count: 0,
+      population: 12,
+      populationLabel: "relationship rows",
+      reason: STRUCTURAL_ZERO_REASON,
+      items: [ITEM],
+    });
+
+    // Measured, not refused: the axis WAS measured, and the reason explains the figure
+    // rather than excusing its absence.
+    expect(axis.state).toBe("measured");
+    expect(axis.reason).toBe(STRUCTURAL_ZERO_REASON);
+    expect(axis.count).toBe(0);
+    expect(axis.population).toBe(12);
+    expect(axis.populationLabel).toBe("relationship rows");
+    expect(axis.items).toEqual([ITEM]);
+  });
+
+  it("stays valid without one, and then states no reason at all", () => {
+    const axis = measuredAxis({
+      axis: "A3-endpoint-integrity",
+      count: 0,
+      population: 4,
+      populationLabel: "relationship rows",
+      items: [],
+    });
+
+    expect(axis.state).toBe("measured");
+    expect(axis.count).toBe(0);
+    expect(axis.population).toBe(4);
+    // The absence is stated positively: an empty `reason: ""` would be a reason nobody
+    // gave, and the record must not carry one.
+    expect(Object.prototype.hasOwnProperty.call(axis, "reason")).toBe(false);
+  });
+});
+
+describe("a measured axis refuses an explanation that says nothing", () => {
+  it("refuses a blank explanation, naming the axis and the field", () => {
+    expect(() =>
+      measuredWithWidenedReason({
+        axis: "A1a-direct-attribution",
+        count: 0,
+        population: 4,
+        reason: "   ",
+        items: [],
+      }),
+    ).toThrow(/A1a-direct-attribution/);
+
+    expect(() =>
+      measuredWithWidenedReason({
+        axis: "A1a-direct-attribution",
+        count: 0,
+        population: 4,
+        reason: "",
+        items: [],
+      }),
+    ).toThrow(/reason/);
   });
 });
 

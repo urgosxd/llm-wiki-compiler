@@ -45,9 +45,28 @@ import { createDatabase } from "../../db.js";
 import { withClient } from "../../testing/per-run-database.js";
 import {
   ENDPOINT_INTEGRITY_AXIS,
-  ENDPOINT_INTEGRITY_INVARIANT,
+  ENDPOINT_INTEGRITY_POPULATION_LABEL,
+  ENDPOINT_INTEGRITY_REASON,
   measureEndpointIntegrity,
 } from "./endpoint-integrity.js";
+
+/**
+ * The foreign-key sentence, pinned VERBATIM.
+ *
+ * Written out here rather than compared with itself, because this is the sentence that
+ * carries the axis's whole point: the 0 is 0 because a constraint forbids the finding.
+ * Editing the module and editing this string have to be the same act.
+ */
+const PINNED_REASON =
+  "0 is structural, not a check that found nothing: from_entity_id and to_entity_id are NOT NULL " +
+  "foreign keys into ontology_entities (db/schema.sql:185-186), so a relationship row whose endpoint " +
+  "does not resolve cannot be stored, and this count is 0 for every row that can ever exist.";
+
+/**
+ * The denominator sentence, pinned verbatim too — it must describe a population and only
+ * a population.
+ */
+const PINNED_POPULATION_LABEL = "ontology relationship rows in this Stack";
 
 /**
  * Two entities and `edges` relationships between them, inside one new Stack.
@@ -125,10 +144,27 @@ describe("A3 — endpoint integrity is zero because the foreign key says so", ()
     const axis = await measure(stackId);
 
     // Not "a check found nothing": the 0 is a consequence of the constraint, and the
-    // record has to carry that sentence or a reader cannot tell the two apart.
-    expect(axis.populationLabel).toBe(ENDPOINT_INTEGRITY_INVARIANT);
-    expect(axis.populationLabel).toContain("db/schema.sql:185-186");
-    expect(axis.populationLabel).toContain("foreign key");
+    // record carries that sentence in `reason` — the field whose job on a measured axis
+    // is to say why the number is what it is.
+    expect(axis.reason).toBe(PINNED_REASON);
+    expect(axis.reason).toBe(ENDPOINT_INTEGRITY_REASON);
+    expect(axis.reason).toContain("db/schema.sql:185-186");
+    expect(axis.reason).toContain("foreign key");
+  });
+
+  it("keeps the denominator label describing the denominator, and nothing else", async () => {
+    const { stackId } = await fixture("a3-label", 1);
+
+    const axis = await measure(stackId);
+
+    // The foreign-key explanation belongs to the NUMERATOR, so it must not be buried in
+    // the label that says what the denominator counted: a reader who took the label for a
+    // denominator description would find a claim about the count inside it.
+    expect(axis.populationLabel).toBe(PINNED_POPULATION_LABEL);
+    expect(axis.populationLabel).toBe(ENDPOINT_INTEGRITY_POPULATION_LABEL);
+    expect(axis.populationLabel).not.toContain("foreign key");
+    expect(axis.populationLabel).not.toContain("db/schema.sql");
+    expect(axis.populationLabel).not.toContain(PINNED_REASON);
   });
 
   it("measures nothing over a Stack with no relationships, as a Measurement of nothing", async () => {
