@@ -298,3 +298,53 @@ Opened and confirmed unchanged in `## Specs`: `oracle/aks-specification-v0.1.0/S
 **What is still UNRUN, named and never reported as green.** The full suite — `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec turbo run test --filter=//`, never bare `pnpm test` — was deliberately not run here: it is a separate task and it is the Manager's gate of record. `pnpm run test:affected` was not run either; it declined with exit 78 the last time it was asked and this task replaced it with explicit commands. Beyond the citation pin above, no test was executed in this task, so nothing here claims any suite is green.
 
 **The two gaps this unit ships are unchanged by the rebase.** The KG verdict is still computed and not enforced (`compile-chunks.ts:266` still commits before `:271-285` classifies), and still no production rule produces `HIGH` in either dimension. What the rebase changed is that the KG's findings now carry an id beside their threat, and the page says both.
+
+L17 (the gate of record, serialised, run once). This is the Manager's gate and the only full-suite run this branch gets from a worker; nothing was pushed, tagged, merged or released, and no file was touched before it finished.
+
+**The command, verbatim.** One line, no wrapper, run from the worktree root:
+
+```text
+( env -u LLMWIKI_TEST_ALLOW_NO_DATABASE PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" TESTCONTAINERS_REUSE_ENABLE=false corepack pnpm exec turbo run test --filter=// -- --no-file-parallelism --maxWorkers=1 ; echo "EXIT_CODE=$?" > /tmp/gate-exit.txt ) 2>&1 | tee /tmp/gate-full.log > /dev/null
+```
+
+Three properties were required and all three hold. **Serialised**: the `-- <args>` form is the passthrough, and it is proven rather than assumed twice over — a pre-flight `turbo run test --filter=// -- --help` printed VITEST's own CLI help under the `//:test:` prefix, and the run's own log opens with `$ vitest run --no-file-parallelism --maxWorkers=1`, which is turbo echoing the command it actually executed. The two flags are real vitest options (`--fileParallelism` "use --no-file-parallelism to disable", `--maxWorkers <workers>`), and they override `maxWorkers: 4` in `vitest.config.ts`. **Reuse off**, explicitly, rather than inherited: `TESTCONTAINERS_REUSE_ENABLE=false`, which `turbo.json`'s `globalPassThroughEnv` forwards into the task. **The no-database hatch absent**: `env -u LLMWIKI_TEST_ALLOW_NO_DATABASE`, so a database failure could not be downgraded to a skip.
+
+**The status, read from the file and not from the presence of a summary.** `cat /tmp/gate-exit.txt` printed `EXIT_CODE=0`. The population is asserted separately, because a stripped environment exits 0 too: turbo's block reads `Tasks: 1 successful, 1 total` / `Cached: 0 cached, 1 total` / `Time: 21m45.151s`, and the task line above it reads `cache bypass, force executing 314d1602d77ea43d`.
+
+**The summary block, verbatim.**
+
+```text
+//:test:  Test Files  1027 passed | 5 skipped (1032)
+//:test:       Tests  7430 passed | 12 skipped (7442)
+//:test:    Start at  15:50:53
+//:test:    Duration  1303.86s (transform 8.68s, setup 8.29s, collect 578.85s, tests 490.45s, environment 182ms, prepare 64.63s)
+```
+
+**The delta against the last green, decomposed by name.** The baseline is the previous branch's serialised green: 1023 files passed / 5 skipped (1028) and 7394 passed / 12 skipped (7406), recorded in L16's predecessor feature and still on disk as `/tmp/gate2.log` with its own runner `/tmp/gate2.sh` — which used the SAME `-- --no-file-parallelism --maxWorkers=1` form, so the two runs are comparable command-for-command and not merely both "a full suite". Both logs were reduced to a sorted `file -> test count` map and diffed; the diff is five lines long, and it accounts for every single test:
+
+| file | baseline | now | delta | why |
+| --- | --- | --- | --- | --- |
+| `packages/api/src/lint-threat-axis.test.ts` | absent | 11 | **+11** | new file (S2's stored axis, api's sanctioned-joiner tests) |
+| `packages/api/src/lint-verdict.test.ts` | absent | 12 | **+12** | new file (the parameterised verdict) |
+| `test/lint-threat-blocking.test.ts` | absent | 7 | **+7** | new file (the wiki refusal and the discard paths) |
+| `packages/llmwiki-kg/ts/src/core/lint/lint-verdict.test.ts` | absent | 5 | **+5** | new file (the KG verdict, computed and not enforced) |
+| `packages/api/src/kg-lint-shape-compatibility.test.ts` | 10 | 11 | **+1** | NOT a new file: one pre-existing `it` was rewritten for four field names and one was added, `"keeps the threat axis optional on both shapes, as the compiler proves"` |
+| **total** | 7394 | 7430 | **+36** | 11 + 12 + 7 + 5 + 1 = 36, and the file count +4 is exactly the four new files |
+
+So the Manager's expectation was very slightly incomplete in a way worth recording rather than rounding: **the four new test files carry 35 of the 36 new tests, and the 36th comes from `kg-lint-shape-compatibility.test.ts`, which is an existing file this branch edited.** The arithmetic reconciles with no residual: 7394 + 36 = 7430 passed, 12 skipped unchanged, 7406 + 36 = 7442 total, and 1028 + 4 = 1032 files with the same 5 files skipped. No file that passed on the baseline is missing or failing here, and no previously-passing test became a skip.
+
+**Every `[test-database]` line, all six, attributed.** The run's own database is the first line of the log and it is a cold start, not an adoption: `[test-database] started pgvector/pgvector:pg16 container elastic_easley on postgres://test:test@localhost:32926/test; ...; schema replayed`. It says `started` and not `adopted running`, which is the observable effect of `TESTCONTAINERS_REUSE_ENABLE=false` reaching the task through `turbo.json` rather than being stripped by turbo's strict env mode — and the schema was **replayed**. The other five lines are emitted by tests that exercise the harness's own acquisition logic in-process or in a child process, not by this run's acquisition: three `[test-database] keeping reusable container lucid_volhard for the next run` from `test/fixtures/reuse-opt-out-adoption.test.ts` (its `with reuse off` and two `with reuse on` cases), and two `[test-database] unavailable: no pgvector/pgvector:pg16 container could be started (docker unavailable)` from `test/testcontainers-no-adopted-server.test.ts`, which deliberately pins the refusal of a server the run does not own. Same six lines, same sources, in the baseline log. Docker itself was up (`docker info` printed server `29.7.2`), which is why the run's own acquisition succeeded.
+
+**Every skip, by name, and why.** Five files, twelve tests, and the set is IDENTICAL to the baseline's — this branch adds no skip:
+
+| skipped file | tests skipped | reason, and where it is decided |
+| --- | --- | --- |
+| `packages/llmwiki-kg/ts/src/core/jev/vendor-contract.test.ts` | 7 | `describe.skipIf(!hasApiKey)` at `:420`, with the key read from `TYPESAFE_API_KEY` at `:74` — **machine-specific**: this host has no such key |
+| `test/fixtures/hatch-worker-env-probe.test.ts` | 1 | `it.skipIf(expectation === "")` at `:59`, where `EXPECTATION_ENV_VAR` is set only when another test spawns this file as a probe fixture — **by design when run standalone** |
+| `packages/llmwiki-kg/ts/src/routes/ingest-gateway.test.ts` | 1 | `describe.skipIf(state.skipReason !== false \|\| process.env["AKS_TEST_GATEWAY"] !== "1")` at `:27` — **opt-in gate**, needs `AKS_TEST_GATEWAY=1` |
+| `packages/llmwiki-kg/ts/src/routes/aks-gateway.test.ts` | 1 | same opt-in gate at `:32` |
+| `packages/llmwiki-kg/ts/src/routes/pages-gateway.test.ts` | 2 | the same `AKS_TEST_GATEWAY !== "1"` condition, applied at `:15` |
+
+**One file in `/tmp` is NOT this baseline, and the difference matters.** `/tmp/gate-of-record.log` (14:49, exit 1) is an EARLIER, PRE-REBASE run of this branch: it reports `Test Files 1 failed | 1022 passed | 5 skipped (1028)` and `Tests 1 failed | 7391 passed | 12 skipped (7404)`, and its per-file set differs structurally from both logs above — it still carries `test/docs/kg-mcp-citations.test.ts` where the merged tree has `packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts`, and it lacks `test/package-selection-union.test.ts`, both of which arrived with `main` at `69a2b705`. It is retained as the record of that RED and must not be read as the green baseline. This run's evidence is `/tmp/gate-full.log` and `/tmp/gate-exit.txt`, both left in place.
+
+**Verdict: GREEN.** Every required figure was read out of this run's own log and its exit status out of a file written by the shell, not inferred from the shape of the output.
