@@ -17,24 +17,22 @@
  *
  * ## Why the title collision differs by an internal space
  *
- * The collision is written as `Shared Title` versus `Shared  Title` because that is the shape
- * NOTHING reports today: the shipped `duplicate-concept` rule normalizes with
- * `toLowerCase().trim()` only (`packages/wiki/src/linter/rules.ts:199`), and A8 no longer
- * compares titles at all — it measures that rule's findings (owner ruling, L12). So the
- * fixture carries a real collision that the lint does not see, A8 reports `0` over the four
- * pages it examined, and the run stays at `errors: 0`. The verbatim half is pinned separately
- * by the gate-invisibility suite, so the choice is measured rather than hidden.
- *
- * The gap itself is the second commit of this unit (L12, L13): the shipped rule's comparison
- * gains the shared normalizer, and the numbers below become `errors: 2` and
- * "2 of 4" for A8.
+ * The collision is written as `Shared Title` versus `Shared  Title` because the ONLY thing that
+ * collapses the internal run is the feature's one shared normalizer, `normalizeForMatching`.
+ * A8 compares no titles at all — it measures the `duplicate-concept` findings of the run (owner
+ * ruling, L12) — and that shipped rule gained the collapse in the second commit of this unit
+ * (`packages/wiki/src/linter/rules.ts`, L12/L13). So this pair is now reported by the shipped
+ * rule as an `error`, A8 measures those two findings over the four pages it examined, and the
+ * run carries `errors: 2`. Writing the collision verbatim instead would exercise nothing new:
+ * case-and-trim collisions were already the rule's own behavior before this feature existed.
  *
  * ## Why nothing in it is linked
  *
  * No page carries a wikilink, deliberately. A broken wikilink is an `error` in the shipped
- * rules, and this fixture exists to show a run with three findings and ZERO errors. The cost
- * is that A4 has an empty population and reports `no-verificado`, which is the honest answer
- * for a corpus whose pages contain no links at all.
+ * rules, and this fixture exists to show a maintenance run whose only error is the title
+ * collision the shipped `duplicate-concept` rule reports. The cost is that A4 has an empty
+ * population and reports `no-verificado`, which is the honest answer for a corpus whose pages
+ * contain no links at all.
  *
  * ## Same pages, both backends
  *
@@ -118,19 +116,19 @@ export const MAINTENANCE_PAGES: readonly MaintenancePage[] = [
  *   the other 2, every one of them carrying a name of at least the declared minimum length. 6.
  *   Exactly one pair is unlinked — `alpha` names `beta` — so its count is 1.
  * - A8 counts pages whose title survives normalization, concepts and queries together: 4. It
- *   measures the `duplicate-concept` findings of the run, and that rule does not report this
- *   pair, so its count is 0 — the axis is measured and says so, which is not the same fact as
- *   a collision nobody measured.
+ *   measures the `duplicate-concept` findings of the run, and the shipped rule reports both
+ *   halves of the `Shared Title` / `Shared  Title` collision as errors, so its count is 2 —
+ *   the measurements are the rule's findings, never a comparison of the axis's own.
  */
 export const CONDITION_COUNTS = {
   /** A6 orphan concept: 3 orphans over the 3 concept pages examined. */
   orphans: { count: 3, population: 3 },
   /** A7 missing link: 1 unlinked pair over the 6 candidate pairs examined. */
   missingLinks: { count: 1, population: 6 },
-  /** A8 duplicate title: no `duplicate-concept` finding, over the 4 pages examined. */
-  duplicateTitles: { count: 0, population: 4 },
-  /** The whole run's error count: the shipped rule does not report this collision either. */
-  errors: 0,
+  /** A8 duplicate title: the shipped rule's 2 findings, over the 4 pages examined. */
+  duplicateTitles: { count: 2, population: 4 },
+  /** The whole run's error count: the shipped `duplicate-concept` rule's two findings. */
+  errors: 2,
   /** Severity totals the fixture produces: four `info` findings and no warning at all. */
   info: 4,
   warnings: 0,

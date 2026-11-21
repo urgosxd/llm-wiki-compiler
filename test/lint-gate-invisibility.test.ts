@@ -49,10 +49,17 @@
  * warning to explain.
  *
  * Duplication does reach the aggregation, and it did so BEFORE this unit existed: the shipped
- * `duplicate-concept` rule (`packages/wiki/src/linter/rules.ts:193-224`) reports a verbatim title
+ * `duplicate-concept` rule (`packages/wiki/src/linter/rules.ts:193-240`) reports a title
  * collision as an `error`, and `aggregateRules` keeps it. The last case measures exactly that,
  * through the public cache path, and pins that the error count is the shipped rule's and not this
  * feature's.
+ *
+ * AND THE SHIPPED RULE'S COMPARISON GOT WIDER, WHICH IS THE WHOLE POINT OF THE SECOND COMMIT.
+ * It now compares through the feature's one shared normalizer, so `Shared Title` and
+ * `Shared  Title` collide where they used to be distinct (L12, L13). Nothing about the ROUTE
+ * changes: the finding is the rule's, its severity is still `error`, and A8 still only counts
+ * it. What changes is that the condition fixture's collision is now reported at all, which is
+ * why its numbers below are `errors: 2` and 2 of 4 rather than 0 and 0.
  *
  * ## Why there is no exit-status assertion anywhere in this file
  *
@@ -135,7 +142,7 @@ function expectAxisMeasured(
 }
 
 describe("the maintenance findings cannot fail anything", () => {
-  it("counts every one of them in `info`, and the run reports no warning and no error", async () => {
+  it("counts every one of them in `info`, and leaves the run's errors to the shipped rule", async () => {
     const { summary } = await lintConditionFixture();
     const maintenance = maintenanceFindings(summary);
 
@@ -148,8 +155,13 @@ describe("the maintenance findings cannot fail anything", () => {
     // The one route to `errors` is the severity field (`index.ts:129-134`).
     expect(maintenance.filter((finding) => finding.severity === "error")).toEqual([]);
     expect(maintenance.filter((finding) => finding.severity === "warning")).toEqual([]);
+    // The run's errors exist, and every one of them belongs to the SHIPPED rule: duplication is
+    // reported by `duplicate-concept` (an error that predates this feature), never by an axis.
     expect(summary.errors).toBe(CONDITION_COUNTS.errors);
     expect(summary.errors).toBe(summary.results.filter((r) => r.severity === "error").length);
+    for (const error of summary.results.filter((r) => r.severity === "error")) {
+      expect(error.rule).toBe("duplicate-concept");
+    }
     // The bucket IS the severity count, so this says both halves: the count is faithful to the
     // results, and it carries exactly these info findings.
     expect(summary.info).toBe(CONDITION_COUNTS.info);
@@ -164,10 +176,16 @@ describe("the maintenance findings cannot fail anything", () => {
     // a rule id that no longer exists cannot report a finding, and a feature whose duplication
     // half is a measurement must not appear in the results at all.
     expect(findingsOf(summary, "duplicate-title")).toEqual([]);
-    // The fixture's pair differs only by an internal whitespace run, which the shipped rule's
-    // `toLowerCase().trim()` does not collapse, so nothing reports it and A8 measures that
-    // absence over its four examined pages — a measured zero, not an unmeasured one.
+    // A8 MEASURES what the shipped rule reported on this corpus — one item per page it named,
+    // over the four pages the axis examined — instead of comparing titles of its own.
     expectAxisMeasured(summary, "A8-duplicate-title", CONDITION_COUNTS.duplicateTitles);
+    const a8 = (summary.health?.axes ?? []).find((entry) => entry.axis === "A8-duplicate-title");
+    const reported = summary.results
+      .filter((finding) => finding.rule === "duplicate-concept")
+      .map((finding) => `${path.basename(path.dirname(finding.file))}/${path.basename(finding.file, ".md")}`)
+      .sort();
+    expect(a8?.items.map((item) => item.id).sort()).toEqual(reported);
+    expect(reported).toEqual(["concepts/gamma", "queries/delta"]);
   });
 });
 
@@ -182,9 +200,9 @@ describe("the report states each condition over its own population", () => {
 
 describe("duplication reaches the aggregation through the EXISTING error rule", () => {
   /**
-   * The same collision spelled identically in both directories, which is the shape the
-   * pre-existing `duplicate-concept` rule sees (`rules.ts:193-224`, `toLowerCase().trim()`,
-   * severity `error`). The gate this suite pins is not "duplication never aggregates" — it
+   * The same collision spelled identically in both directories. `duplicate-concept`
+   * (`rules.ts:193-240`, severity `error`) reports it, and it reported this shape long before the
+   * normalizer widened. The gate this suite pins is not "duplication never aggregates" — it
    * aggregated before this feature existed — it is "duplication aggregates because that rule
    * reported it, not because an axis did".
    *

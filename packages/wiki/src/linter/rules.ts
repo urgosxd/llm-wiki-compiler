@@ -28,6 +28,7 @@ import { computeFreshness } from "../freshness/index.js";
 import type { FreshnessSnapshot } from "../freshness/types.js";
 import { listLinkResolvablePendingSlugs } from "../compiler/candidates.js";
 import { linkTargetSlug, pageSlugSet } from "./link-resolution.js";
+import { normalizeForMatching } from "./page-identity.js";
 import {
   CITATION_PATTERN,
   readLintPages,
@@ -189,7 +190,22 @@ export async function checkMissingSummaries(root: string): Promise<LintResult[]>
   return results;
 }
 
-/** Find multiple pages whose titles match case-insensitively. */
+/**
+ * Find multiple pages whose titles match after the ONE shared normalizer.
+ *
+ * The comparison is `normalizeForMatching` (`packages/wiki/src/linter/page-identity.ts`) and
+ * nothing else: Unicode lowercase, trim, and internal whitespace runs collapsed to one space.
+ * It is not a second normalizer written here — the maintenance axes of
+ * `odd/tasks/wiki-maintenance-checks.md` compare names and titles through that same function, and
+ * two normalizers for one field would let the same pair be duplicates in one report and distinct
+ * in the next. This rule owns the comparison; A8 only MEASURES its findings (L12), which is why
+ * widening the comparison is a change here and not there.
+ *
+ * The collapse is the one real delta this rule gained after it shipped (L12, L13): `Shared Title`
+ * and `Shared  Title` used to be distinct to it, and they are the same title now.
+ *
+ * @param root - Project root directory.
+ */
 export async function checkDuplicateConcepts(root: string): Promise<LintResult[]> {
   const pages = await readLintPages(root);
   const titleMap = new Map<string, string[]>();
@@ -199,7 +215,7 @@ export async function checkDuplicateConcepts(root: string): Promise<LintResult[]
     const title = typeof meta.title === "string" ? meta.title : "";
     if (!title) continue;
 
-    const normalizedTitle = title.toLowerCase().trim();
+    const normalizedTitle = normalizeForMatching(title);
     const existing = titleMap.get(normalizedTitle) ?? [];
     existing.push(page.filePath);
     titleMap.set(normalizedTitle, existing);

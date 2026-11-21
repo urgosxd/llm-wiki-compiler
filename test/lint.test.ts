@@ -157,6 +157,25 @@ describe("checkDuplicateConcepts", () => {
     expect(results[0].rule).toBe("duplicate-concept");
     expect(results[0].severity).toBe("error");
   });
+
+  it("detects a collision that differs only in an internal whitespace run", async () => {
+    // THE GAP THIS CASE EXISTS FOR. The rule used to compare `title.toLowerCase().trim()`, so
+    // these two titles were distinct to it and the pair was reported by NOTHING: measured on the
+    // commit before the change, the maintenance fixture carried 0 `duplicate-concept` findings
+    // and 0 errors, and so did the parity corpus. It now compares through
+    // `normalizeForMatching`, which collapses the internal run, so the shipped rule reports both
+    // pages — before/after stated here, not simulated at runtime.
+    await writeConcept("shared-one", "---\ntitle: Shared Title\n---\nContent A.");
+    await writeConcept("shared-two", "---\ntitle: Shared  Title\n---\nContent B.");
+
+    const results = await checkDuplicateConcepts(tmpDir);
+
+    expect(results).toHaveLength(2);
+    expect(results.map((result) => result.rule)).toEqual(["duplicate-concept", "duplicate-concept"]);
+    expect(results.map((result) => result.severity)).toEqual(["error", "error"]);
+    // The message still names the title the rule normalized, and the collapse is visible in it.
+    for (const result of results) expect(result.message).toContain('Duplicate title "shared title"');
+  });
 });
 
 describe("checkEmptyPages", () => {
