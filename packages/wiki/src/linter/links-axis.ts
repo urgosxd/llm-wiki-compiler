@@ -13,11 +13,12 @@
  * AND THE DENOMINATOR COMES FROM THE RULE'S OWN EXTRACTOR. The rule walks a page's links
  * with `findMatchesInContent(page.content, WIKILINK_PATTERN)`
  * (`packages/wiki/src/linter/rules-shared.ts:32`), so the total below is counted with that
- * same helper over the same pages. A second link parser written here would be a second
- * answer to "how many links are there", and the two could disagree without any test
- * noticing — exactly the two-truths defect this report exists to remove. The pattern is
- * the same literal as `rules.ts:58` because that module exports neither it nor a
- * per-link predicate, and this unit's edit surfaces do not include `rules.ts`.
+ * same helper, over the same pages, with the SAME PATTERN. A second link parser written
+ * here would be a second answer to "how many links are there", and the two could disagree
+ * without any test noticing — exactly the two-truths defect this report exists to remove.
+ * So the pattern is not restated here: `packages/wiki/src/linter/rules.ts:58` exports it and
+ * this file imports that one constant, which is why a change to what counts as a wikilink
+ * cannot land on one side only.
  *
  * WHY THE POPULATION IS LINKS AND NOT PAGES. A page with three dangling links is three
  * unresolved occurrences, and "0 of 3000 links" is the fact a reader needs; "0 of 3
@@ -38,12 +39,10 @@
 
 import path from "node:path";
 import { findMatchesInContent } from "./rules-shared.js";
+import { WIKILINK_PATTERN } from "./rules.js";
 import type { LintPage } from "./corpus.js";
 import type { LintResult } from "./types.js";
 import type { HealthAxisMeasurementV1 } from "./health.js";
-
-/** The link pattern the rule matches with, the same literal as `rules.ts:58`. */
-const WIKILINK_PATTERN = /\[\[([^\]]+)\]\]/g;
 
 /** The rule id whose findings this axis reports, as `rules.ts:114` spells it. */
 const BROKEN_WIKILINK_RULE = "broken-wikilink";

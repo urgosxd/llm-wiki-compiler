@@ -55,7 +55,7 @@ const EMPTY_PAGE_RULE = "empty-page";
 const MIN_BODY_LENGTH = 50;
 
 /** Pattern matching [[Wikilink Title]] references in markdown content. */
-const WIKILINK_PATTERN = /\[\[([^\]]+)\]\]/g;
+export const WIKILINK_PATTERN = /\[\[([^\]]+)\]\]/g;
 
 /**
  * Build a set of slugs for all existing wiki pages.
