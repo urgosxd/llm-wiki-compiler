@@ -41,6 +41,7 @@ import {
 import { buildHealthReportV1, type HealthAxisIdV1, type HealthAxisMeasurementV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
 import { measurePageSourceAxes, type PageSourceAxesV1 } from "./coverage.js";
 import { measureFreshness } from "./freshness-axis.js";
+import { measureBrokenWikilinks } from "./links-axis.js";
 
 /** Rule-only lint checks that don't depend on the schema layer. */
 /**
@@ -209,6 +210,15 @@ interface CollectedLintRun {
    * so the axis and the rule cannot claim two different truths about one Stack.
    */
   readonly freshness?: HealthAxisMeasurementV1;
+  /**
+   * A4's measurement: the unresolved wikilinks, over every link this run examined.
+   *
+   * Taken from the findings the existing `broken-wikilink` rule produced in THIS run, never
+   * from a second resolution: `packages/wiki/src/linter/links-axis.ts` counts the numerator
+   * in the rule's own findings and the denominator with the rule's own extractor, so the axis
+   * and the rule cannot claim two different truths about one Stack.
+   */
+  readonly links?: HealthAxisMeasurementV1;
 }
 
 /**
@@ -224,12 +234,13 @@ interface CollectedLintRun {
  * @returns The health block, with an explicit state on every axis.
  */
 function healthFor(run: CollectedLintRun): HealthReportV1 {
-  const { hasRecordedSources, pageSources, freshness } = run;
+  const { hasRecordedSources, pageSources, freshness, links } = run;
   const measured: Partial<Record<HealthAxisIdV1, HealthAxisMeasurementsV1>> = {
     ...(pageSources === undefined
       ? {}
       : { "A1-coverage": pageSources.coverage, "A3-fake-source": pageSources.fakeSources }),
     ...(freshness === undefined ? {} : { "A2-freshness": freshness }),
+    ...(links === undefined ? {} : { "A4-broken-wikilink": links }),
   };
   if (Object.keys(measured).length === 0) return buildHealthReportV1({ hasRecordedSources });
   return buildHealthReportV1({ hasRecordedSources, measured });
@@ -290,10 +301,16 @@ async function collectTieredGroups(
   // Sequential on purpose: one row-read seam, one open handle at a time, in an order
   // that keeps the page-source queries out of the corpus scope they do not read.
   const pageSources = await measurePageSourceAxes(env);
-  const { groups, freshness } = await withLintCorpus(
+  const collected = await withLintCorpus(
     corpus, () => collectGroupsInScope(root, scope, env),
   );
-  return { groups, hasRecordedSources, pageSources, freshness };
+  return {
+    groups: collected.groups,
+    hasRecordedSources,
+    pageSources,
+    freshness: collected.freshness,
+    links: collected.links,
+  };
 }
 
 /** One rule fan-out's findings, and the axis measurements that read the same run's data. */
@@ -301,6 +318,8 @@ interface CollectedGroups {
   readonly groups: TieredResultGroupV1[];
   /** A2, measured over the freshness snapshot this run built for its rule. */
   readonly freshness: HealthAxisMeasurementV1;
+  /** A4, measured over the pages this run examined and the findings its rule reported. */
+  readonly links: HealthAxisMeasurementV1;
 }
 
 /** The rule fan-out itself, run with a corpus already in scope. */
@@ -319,13 +338,16 @@ async function collectGroupsInScope(
   // request env — reported that page stale. Same rows, two answers.
   const classified = await readStateClassifiedFor(root, env);
   const freshness = await buildProjectFreshnessSnapshot(root, classified, undefined, env);
+  // The pages are read ONCE for both axes that ride on this run: A2 needs them to judge each
+  // page against the snapshot, and A4 needs the same set to count the links it examined. A
+  // second read could describe a tree the other one never saw.
+  const pages = await readLintPages(root, scope);
   // A2 rides on THE SAME snapshot OBJECT the rule below is handed, deliberately: two builds
   // in one run can legitimately disagree if the tree changes between them, and two answers
-  // for one run is the defect this repository already fixed once for `env`. The pages come
-  // from the corpus in scope, so the axis and the rule inspect the same page set. Those
-  // reads are sequential because an axis reading pages needs the corpus already in scope and
-  // the corpus is not async-safe to interleave with the rule fan-out it also serves.
-  const freshnessAxis = measureFreshness(freshness, await readLintPages(root, scope));
+  // for one run is the defect this repository already fixed once for `env`. Those reads are
+  // sequential because an axis reading pages needs the corpus already in scope and the corpus
+  // is not async-safe to interleave with the rule fan-out it also serves.
+  const freshnessAxis = measureFreshness(freshness, pages);
   const [plain, schemaGroups, freshnessGroups] = await Promise.all([
     Promise.all(RULES_WITHOUT_SCHEMA.map(async (entry) => ({
       tier: entry.tier,
@@ -335,7 +357,10 @@ async function collectGroupsInScope(
     Promise.all(RULES_WITH_FRESHNESS.map(async (entry) => ({ tier: entry.tier, results: await entry.rule(root, freshness) }))),
   ]);
   const defaultResults = [...plain, ...schemaGroups, ...freshnessGroups];
-  return { groups: defaultResults, freshness: freshnessAxis };
+  // A4 reads the findings THIS run produced, so its numerator cannot describe a different
+  // execution than the one whose rules reported them.
+  const linksAxis = measureBrokenWikilinks(pages, defaultResults.flatMap((group) => group.results));
+  return { groups: defaultResults, freshness: freshnessAxis, links: linksAxis };
 }
 
 /**

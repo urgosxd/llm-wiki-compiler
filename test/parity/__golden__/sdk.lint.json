@@ -34,9 +34,9 @@
         "axis": "A4-broken-wikilink",
         "count": 0,
         "items": [],
-        "population": 0,
-        "reason": "A4 broken wikilink is not reported as an axis yet: the existing rule reports findings without a population.",
-        "state": "no-verificado"
+        "population": 1,
+        "populationLabel": "wikilinks examined in concept pages: every [[target]] occurrence in the bodies of pages under wiki/concepts, counted once per occurrence (a page with three links contributes three; links on query pages are outside every axis and are not counted here, even though the existing rules do report them)",
+        "state": "measured"
       },
       {
         "axis": "A5-link-graph",
