@@ -81,6 +81,14 @@ Every task routes to a writer Agent; behaviour changes are test-first (observe R
 - **Any staleness axis — RE-MEASURED, and the brief's stated cause is WRONG.** `extracted_at` is indeed never written: `grep` for it in `packages/llmwiki-kg/ts/src/core/document-consolidation.ts` returns empty. But `entityUpdateSql` sets `last_seen_at = now()` and `updated_at = now()` on every upsert, and `db/schema.sql:162-194` gives both tables `last_seen_at timestamptz not null default now()` and `extracted_at timestamptz not null default now()`. So `extracted_at` is CREATION time, and `last_seen_at` is a real last-looked timestamp. The claim that `no timestamp says when the graph last looked` is false. `A2` stays `no-verificado` only if the DOCUMENT-side comparison is unavailable, which is unmeasured. Out of scope here; the premise is corrected, the axis is not built.
 - **Staleness/drift as a versioned metric.** There is no version history to drift against; `A11` reports composition only.
 
+## Follow-ups
+
+Reported, not fixed here. Each one is a decision this branch does not own.
+
+- **Axis-label collision across dimensions.** Two served namespaces share three axis ids with different meanings: `wiki:A6` is orphan-concept (`packages/wiki/src/linter/health.ts:64`, `A6-orphan-concept`) while `kg:A6` is missing-relation (`packages/llmwiki-kg/ts/src/core/lint/axis-identity.ts:45`, `A6-missing-relation`), and `A7`/`A8` collide the same way (wiki `A7-missing-link` / `A8-duplicate-title` against KG `A7-duplicate-entity` / `A8-type-undeclared` and `A8-type-unused`). The collision is INVISIBLE while the two reports are separate routes, which is exactly why it shipped. It is WRONG for any consumer keyed on a bare axis id — which is what a client accumulating health findings across dimensions would do. Renaming a served id is `Risk: item 3` and is not this branch's diff: it changes a contract others consume. Any fix must redefine the ids on one side and migrate that side's pins, or qualify every id with its dimension.
+- **`fallow:ci` and `fallow:kg` resolve `refs/heads/main`, never `origin/main`.** Both gates compared against a base that is not the CI base; on this branch both bases agreed at 0 introduced, but that is a coincidence of a clean branch, not a property of the gate. Strict CI parity means passing `--changed-since origin/main`. The script's own vacuity guard (`refuse_vacuous_base`, `scripts/fallow-ci.sh`) only fires when `FALLOW_CI_REQUIRE_DISTINCT_BASE=1`, so a vacuous comparison reports as a pass by default.
+- **The graph read/write DSN split** is recorded in L8 with its quoted anchors and its rejected narrow fix. It is a host-wide defect that this feature merely revealed: `lint_kg` is NOT divergent from its HTTP twin. Cross-reference L8 rather than restating it.
+
 ## Log
 
 L1 — the assignment, verbatim:
