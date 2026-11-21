@@ -26,9 +26,9 @@
  *  - a page whose every source was deleted is `orphaned`, which the existing rule reports
  *    under its own rule id and message — A2 is "stale but real", A3 "does not exist", and
  *    a dropped source is neither;
- *  - a query page is generated, not projected from a source, so it is outside every axis
- *    (S1). `computeFreshness` already answers `unverified` for it, and this file excludes
- *    it explicitly rather than relying on that coincidence.
+ *  - a leftover file in the retired `wiki/queries` directory is not a page of this wiki
+ *    (S2), so it is outside every axis (S1): no axis counts it and the existing rules do
+ *    not read it.
  *
  * WHY BOTH NUMBERS COME FROM THE SAME CALL. `population` counts the pages whose status is
  * `fresh` or `stale` — exactly the pages the hash comparison judged — and `count` counts
@@ -52,15 +52,18 @@ import type { HealthAxisMeasurementV1 } from "./health.js";
  * Exactly what this axis's population counts, in words — including every exclusion.
  *
  * IT NAMES THE COMPARISON, not the intuition. "Concept pages" would leave a reader unable
- * to see why an authored page, an orphaned one or a query page is outside the denominator,
- * and "0 of 300" over two different page sets wears the same digits.
+ * to see why an authored page, an orphaned one, or a leftover file outside `wiki/concepts`
+ * is outside the denominator, and "0 of 300" over two different page sets wears the same
+ * digits.
  */
 const FRESHNESS_POPULATION_LABEL =
   "concept pages this run compared against the sources that produced them: pages under " +
   "wiki/concepts that at least one recorded source of this Stack names in its compile " +
   "state, where at least one of those sources still exists and its recorded and current " +
-  "content hashes were compared (a page nothing produced, a page whose every source was " +
-  "deleted, and a query page are outside this denominator)";
+  "content hashes were compared (a page nothing produced and a page whose every source " +
+  "was deleted are outside this denominator; concept pages are every page of this wiki, " +
+  "so a leftover file in the retired wiki/queries directory is not a page and is compared " +
+  "nowhere — the existing rules do not read it either)";
 
 /** One page the comparison judged, and what it came out as. */
 interface JudgedPage {

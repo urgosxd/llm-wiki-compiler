@@ -35,7 +35,7 @@
         "count": 0,
         "items": [],
         "population": 1,
-        "populationLabel": "wikilinks examined in concept pages: every [[target]] occurrence in the bodies of pages under wiki/concepts, counted once per occurrence (a page with three links contributes three; links on query pages are outside every axis and are not counted here, even though the existing rules do report them)",
+        "populationLabel": "wikilinks examined in concept pages: every [[target]] occurrence in the bodies of pages under wiki/concepts, counted once per occurrence (a page with three links contributes three; concept pages are every page of this wiki, so a leftover file in the retired wiki/queries directory is not a page and its links are counted nowhere — the existing rules do not read it either)",
         "state": "measured"
       },
       {
@@ -44,7 +44,7 @@
         "direction": "undeclared-iri",
         "items": [],
         "population": 1,
-        "populationLabel": "IRIs the export document references from concept pages: every @id inside a `mentions` entry of a node the document declares for a page under wiki/concepts, counted once per reference (one IRI referenced from two pages contributes two; `isBasedOn` values are not counted, because they are source-document filenames rather than page IRIs and no node declares them; mentions made by a query page's node are outside every axis and are not counted here)",
+        "populationLabel": "IRIs the export document references from concept pages: every @id inside a `mentions` entry of a node the document declares for a page under wiki/concepts, counted once per reference (one IRI referenced from two pages contributes two; `isBasedOn` values are not counted, because they are source-document filenames rather than page IRIs and no node declares them; concept pages are every page of this wiki, so a leftover file in the retired wiki/queries directory is not a page and its node's mentions are counted nowhere — the existing rules do not read it either)",
         "state": "measured"
       },
       {

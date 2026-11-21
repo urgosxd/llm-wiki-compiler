@@ -52,14 +52,16 @@ const BROKEN_WIKILINK_RULE = "broken-wikilink";
  * Exactly what this axis's population counts, in words — including what is left out.
  *
  * IT NAMES THE UNIT, not the intuition. "Concept pages" would be a different denominator
- * wearing the same digits, and a query page's links are outside every axis (S1) whether or
- * not the existing rule reports them.
+ * wearing the same digits, and concept pages ARE every page of this wiki (S2): a leftover
+ * file in the retired `wiki/queries` directory is not a page, so its links are counted
+ * nowhere — and the existing rule does not read it either.
  */
 const LINKS_POPULATION_LABEL =
   "wikilinks examined in concept pages: every [[target]] occurrence in the bodies of " +
   "pages under wiki/concepts, counted once per occurrence (a page with three links " +
-  "contributes three; links on query pages are outside every axis and are not counted " +
-  "here, even though the existing rules do report them)";
+  "contributes three; concept pages are every page of this wiki, so a leftover file in " +
+  "the retired wiki/queries directory is not a page and its links are counted nowhere — " +
+  "the existing rules do not read it either)";
 
 /**
  * The wiki directory a page belongs to, derived EXACTLY as `checkStalePages` derives it.

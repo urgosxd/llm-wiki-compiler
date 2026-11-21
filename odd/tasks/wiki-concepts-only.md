@@ -150,3 +150,18 @@ diff, and only its parent chain and sha changed.
   RED (`2 failed | 8 passed`) before the `health.ts`/guide edit and `10 passed` after; the
   owned parity suites (`parity-default`, `parity-edge`, `ranking-baseline`) green with the
   regenerated golden; `gates:static` all 6 gates PASS, exit 0.
+- **The labels told the same lie one field down, and are fixed in one text-only commit.**
+  Three `populationLabel` sentences — A4 `links-axis.ts` ("even though the existing rules do
+  report them"), A2 `freshness-axis.ts` ("and a query page are outside this denominator"), A5
+  `export-axis.ts` ("mentions made by a query page's node") — plus four doc comments in those
+  files still presented `queries` pages as a live category. Each now says the population is
+  concept pages, which is every page of this wiki, and that a leftover `wiki/queries` file is
+  not a page: counted nowhere, and the existing rules do not read it either. Every mechanic
+  still true (what is counted, per occurrence, denominators, the `isBasedOn` exclusion) is
+  byte-identical; no count, population, item or state moves. `pageDirectoryOf`'s runtime
+  `queries` comparison stays: a wiki-wide run can still be handed a leftover file. Only the
+  two labels the parity corpus carries (A4 and A5) moved in
+  `test/parity/__golden__/sdk.lint.json`; A2 is `no-verificado` there and carries no label.
+  Two suites were ALREADY red at `3762f350`, before this slice: `test/linter/export-axis.test.ts:179`
+  (one case) and `test/lint-report-only.test.ts` (two cases) still assert that the existing
+  rules read a `wiki/queries` file, which `c2858d33` made false.

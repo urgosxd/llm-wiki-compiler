@@ -29,10 +29,13 @@
  * than a finding.
  *
  * AND ONLY CONCEPT PAGES' REFERENCES ARE COUNTED (S1, S10). The document declares a node for
- * every exported page, query pages included, so the DECLARED set is read whole — filtering it
- * would report every link into a query page as undeclared, which is a fabrication. What is
- * filtered is the REFERENCING side: a mention made by a query page's node enters neither the
- * count nor the population, exactly as a query page's wikilinks enter neither of A4's.
+ * every page the exporter collected, so the DECLARED set is read whole — filtering it would
+ * report a reference into any node it left out as undeclared, which is a fabrication. What is
+ * filtered is the REFERENCING side: a mention made by a node that is not a concept page's
+ * enters neither the count nor the population, exactly as such a page's wikilinks enter
+ * neither of A4's. A leftover file in the retired `wiki/queries` directory is not a page of
+ * this wiki (S2), so the exporter collects no page for it and the existing rules do not read
+ * it either.
  *
  * The concept filter is a SUFFIX match against the exporter's own qualified id
  * (`export/link-targets.ts:55` `exportPageId`), because a node's `@id` is `LOCAL_BASE +
@@ -83,16 +86,17 @@ export const DUPLICATE_NODE_ID_REASON =
  * IT NAMES THE UNIT, THE KEYWORD AND THE EXCLUSIONS. "Links" would leave a reader unable to
  * tell a wikilink count from an IRI count; the `isBasedOn` exclusion is stated because a
  * reader who expected source IRIs there would otherwise read the population as incomplete;
- * and the query-page exclusion is stated because the document DOES declare query nodes, so a
- * reader would otherwise be right to expect their mentions in the denominator.
+ * and the exclusion of non-concept nodes is stated because the declared set is read whole, so
+ * a reader would otherwise be right to expect their mentions in the denominator.
  */
 const REFERENCED_IRIS_POPULATION_LABEL =
   "IRIs the export document references from concept pages: every @id inside a `mentions` " +
   "entry of a node the document declares for a page under wiki/concepts, counted once per " +
   "reference (one IRI referenced from two pages contributes two; `isBasedOn` values are not " +
   "counted, because they are source-document filenames rather than page IRIs and no node " +
-  "declares them; mentions made by a query page's node are outside every axis and are not " +
-  "counted here)";
+  "declares them; concept pages are every page of this wiki, so a leftover file in the " +
+  "retired wiki/queries directory is not a page and its node's mentions are counted nowhere " +
+  "— the existing rules do not read it either)";
 
 /** One node of the export document, as far as this axis reads it. */
 interface JsonLdNode {
@@ -154,9 +158,9 @@ function referencesOf(node: JsonLdNode): readonly Reference[] {
  * A node's `@id` is `LOCAL_BASE + exportPageId(page)` (`json-ld.ts:32`, `:45`), and the
  * prefix is private to that module, so the match is done on the qualified id the exporter
  * itself mints (`export/link-targets.ts:55`): `urn:llmwiki:concepts/x` ends with
- * `concepts/x`, and `urn:llmwiki:queries/x` does not. Deriving the prefix a second time here
- * would be a second opinion about page identity inside the one axis that reports such
- * disagreements.
+ * `concepts/x`, and an IRI minted for a page in any other directory does not. Deriving the
+ * prefix a second time here would be a second opinion about page identity inside the one axis
+ * that reports such disagreements.
  *
  * @param nodes - The nodes the document declares.
  * @param pages - The pages the exporter collected, as production collects them.
