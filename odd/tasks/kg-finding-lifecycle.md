@@ -81,11 +81,11 @@ Status: Phase 1 accepted; Phase 2 in progress — design ruled, behaviour being 
 
 ## Tasks
 
-- [x] T1 — Phase 1 measurement (six answers + premise corrections) (S15, S16, S19, S20) (route: read-only explore) (commit: `uncommitted (doc)`)
-- [x] T2 — revise this document to the ruling (S22, S23, S24-S31) (route: parent inline) (commit: pending)
-- [ ] T3 — introduce `findingId`: `core/lint/finding-id.ts`, `id` on `KgFinding` (`core/lint/findings.ts`), stamped in `core/lint/lint-stack.ts`; test-first (S24) (route: `gentle-ai-worker`) (commit: pending)
-- [ ] T4 — `accept_finding` MCP tool: handler, registry, dispatch, refusal vocabulary, counts; test-first (S25, S26, S27, S29) (route: pending parent routing) (commit: pending)
-- [ ] T5 — extend the report-only pin to the writer family (S30) (route: pending parent routing) (commit: pending)
+- [x] T1 — Phase 1 measurement (six answers + premise corrections) (S15, S16, S19, S20) (route: read-only explore) (commit: `427c60dc`)
+- [x] T2 — revise this document to the ruling (S22, S23, S24-S31) (route: parent inline) (commit: `427c60dc`)
+- [x] T3 — introduce `findingId`: `core/lint/finding-id.ts`, `id` on `KgFinding` (`core/lint/findings.ts`), stamped in `core/lint/lint-stack.ts`; test-first (S24) (route: `gentle-ai-worker`) (commit: `99e441e5`)
+- [x] T4 — `accept_finding` MCP tool: handler, registry, dispatch, refusal vocabulary, counts; test-first (S25, S26, S27, S29) (route: pending parent routing) (commit: `5d8859f8`)
+- [x] T5 — extend the report-only pin to the writer family (S30) (route: pending parent routing) (commit: `5d8859f8`)
 - [ ] T6 — gates: focused tests + `pnpm run gates:static`, each reported separately (S18, S31) (route: parent — the gate of record is parent-serialised per S10) (commit: pending)
 
 ## Deferred
@@ -196,3 +196,45 @@ Manager ruling on the two open design questions (verbatim):
 - **No advisory lock exists on the KG graph write path.** **Since (c) writes nothing, `item 4` does not arise here; but say it in the document, because the next unit will hit it and it must define the lock rather than assume one.**
 - **The `KG_TO_WIKI` regex not matching bare `@repo/wiki`** is a latent boundary hole with no live site. **Name it in `## Follow-ups` with that phrasing — a rule that cannot match the specifier anyone would write is a rule that will one day not match.**
 ````
+
+### L3
+
+Two cleanups applied to the delivered unit, then the work committed in reviewable slices.
+
+**Cleanup 1 — one `connect` helper instead of two copies.** `accept-finding.test.ts` carried a
+copy of the in-memory `connect()` helper from `lint-kg.test.ts`. It is now one exported helper,
+`connectMcpClient(dependencies, clientName)` in `packages/llmwiki-kg/ts/src/mcp-harness.ts`, and
+both suites import it. No assertion changed and no test was renamed. Both suites pass after the
+dedup: `lint-kg.test.ts` 3/3, `accept-finding.test.ts` 6/6.
+
+**Cleanup 2 — the inventory prose.** `docs/kg-mcp.md` declared **18 names** and called `lint_kg`
+the "fifth graph tool"; the served surface is 19 names and six KG tools. The page now says
+nineteen, names `accept_finding` as the sixth graph tool — served from the Stack's stored rows
+rather than from `baseUrl` — and states that it refuses every well-formed request today instead
+of claiming it accepts anything. `packages/api/src/host/mcp-union.ts` said "the 18-name surface"
+in a comment; it now says nineteen, comment-only and net-zero in line count so the page's
+citations into that file stay valid.
+
+**The commits** (all on `feat/kg-finding-lifecycle`; nothing pushed, no PR, no tag, no amend):
+
+- `427c60dc` — `docs(odd): rule the KG finding lifecycle onto a store-less accept_finding`
+- `99e441e5` — `feat(kg): derive a stable findingId for every lint finding`
+- `5d8859f8` — `feat(kg): add accept_finding that refuses by name and writes nothing`
+- `07a2f984` — `docs(kg): move the MCP inventory prose to nineteen names`
+- this commit — `docs(odd): record the delivered slices and their commits`
+
+**One transient failure, unproven and unnamed.** During the delivered unit the union/inventory
+suite failed once, and the implementer could not reproduce it in three subsequent runs. The
+failing test's name was never captured, so it is recorded as unproven and unnamed rather than as
+a known failure: nothing about it is established. The same suites passed in this turn.
+
+**Gates observed in this turn.** Both MCP suites 9/9 after the dedup; the five inventory pins
+(`test/mcp/no-graph-inventory.test.ts`, `test/mcp/mcp-auth-policy.test.ts`,
+`test/mcp/one-image-both-mcp-surfaces.test.ts`, `test/mcp/stdio-self-served-kg.test.ts`, and the
+`test/mcp/union-inventory.ts` module they share) plus the report-only pin 18/18, with
+`TESTCONTAINERS_REUSE_ENABLE=false` explicit and the harness printing `started` and
+`schema replayed`; `typecheck:kg` reported 0 diagnostics across 453 files. Every commit's hook
+ran `fallow:ci` and then `tsc --noEmit`. `fallow:ci` compared nothing on `427c60dc` — its base
+ref, local `main`, already contained that HEAD — and compared the changeset on the three later
+commits, printing `0 dead-code, 0 complexity, 0 duplication introduced since main (verdict
+pass)`. `T6`, the parent's serialised gate run, remains open.
