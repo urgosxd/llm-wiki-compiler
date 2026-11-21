@@ -20,7 +20,8 @@
     "#stack-id": "./src/stack-id.ts",
     "#stack-migration": "./src/stack-migration.ts",
     "#dimensions-port": "./src/dimensions-port.ts",
-    "#lint-threat": "./src/lint-threat.ts"
+    "#lint-threat": "./src/lint-threat.ts",
+    "#lint-verdict": "./src/lint-verdict.ts"
   },
   "engines": {
     "node": ">=24"

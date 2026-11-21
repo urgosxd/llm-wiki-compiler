@@ -21,7 +21,9 @@
  *   engine, which may not name the package that owns it;
  * - the threat axis in `lint-threat.ts` — the three values both linters classify an
  *   ingest on, the stored field that carries them, and the one table that fills it when
- *   a rule declares nothing.
+ *   a rule declares nothing;
+ * - the verdict in `lint-verdict.ts` — the decision a run returns beside its findings,
+ *   with the causes a refusal names, parameterised so no dimension type is named here.
  *
  * None of them names a wiki, KG or api type, which is what keeps this file the
  * bottom layer rather than the first step back up it.
@@ -226,6 +228,25 @@ export type { AdvisoryLock, AdvisoryLockProvider, ProjectConfigProvider } from "
  */
 export type { Severity, Threat, ThreatBearing } from "#lint-threat";
 export { threatOf } from "#lint-threat";
+
+/**
+ * The verdict a lint run returns beside its findings, declared in `lint-verdict.ts` with the
+ * reasoning that says why the decision vocabulary is the AKS oracle's, why a blocked verdict's
+ * causes are a non-empty TUPLE so a refusal with no reason cannot be constructed at all, and why
+ * `dismiss` is declared and produced by nothing until the review store exists.
+ *
+ * Parameterised over `ThreatBearing`, so this package still names no dimension's finding type — the
+ * reason `health-report.ts` gives for declaring no `verdict` of its own stays true.
+ *
+ * Both halves are published through the interior `#lint-verdict` name for the reason in the header
+ * section on specifier shape: `lintVerdict` is a VALUE, so a relative `./lint-verdict.js` would ask
+ * Node for a file that does not exist, and `lint-verdict.ts` publishes no subpath of its own. The
+ * value is here rather than only behind that path because it is the ONE producer of a verdict: a
+ * consumer that had to reach into this package's internals for it would be writing a second route
+ * to the same decision, and a second route is how two spellings of one decision start.
+ */
+export type { LintDecision, LintVerdict } from "#lint-verdict";
+export { lintVerdict } from "#lint-verdict";
 
 /**
  * The dimensions seam. Declared in `dimensions-port.ts` with the reasoning that says

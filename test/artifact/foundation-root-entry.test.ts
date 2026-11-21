@@ -71,6 +71,7 @@ const EXPECTED_ROOT_EXPORTS = [
   "STACKS_ACTIVE_MIGRATION",
   "STACK_ID_PATTERN",
   "isStackId",
+  "lintVerdict",
   "missingActiveColumnCause",
   "missingActiveColumnRefusal",
   "requireDimensionsPort",
