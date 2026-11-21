@@ -213,7 +213,7 @@ function toExportPage(
  * @param seam - What the caller's `withPageContentSeam` resolved, reduced to the seam's
  *   `collect` projection: an exporter consumes the whole corpus and so can use nothing else.
  *   Omitted, the caller resolved no seam and the FILE backend answers
- *   (`compiler/delta.ts` and `linter/index.ts` are the last such callers); see the read below.
+ *   (`compiler/delta.ts` is the last such caller); see the read below.
  * @param env - Environment naming the Stack the freshness snapshot judges the pages against.
  * @returns The surviving pages, sorted by title.
  */

@@ -46,6 +46,8 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { rm } from "node:fs/promises";
 import * as seam from "../packages/wiki/src/dimensions/wiki/page-source-seam.js";
+import * as contentSeam from "../packages/wiki/src/dimensions/wiki/page-content-seam.js";
+import type { PageContentSeam } from "../packages/wiki/src/dimensions/wiki/page-content-seam.js";
 import * as freshness from "../packages/wiki/src/freshness/index.js";
 import * as profile from "../packages/wiki/src/profile/load.js";
 import { lint, lintByTier } from "../packages/wiki/src/linter/index.js";
@@ -101,6 +103,19 @@ function emptyBodyPage(slug: string): RawWikiPage {
 }
 
 /**
+ * A page-content seam answering with exactly these pages.
+ *
+ * All three projections are supplied so the stub is a real `PageContentSeam` rather than an
+ * object that happens to satisfy today's code path.
+ *
+ * @param pages - The pages this backend holds.
+ * @returns The seam to hand the linter.
+ */
+function seamServing(pages: readonly RawWikiPage[]): PageContentSeam {
+  return { collect: async () => [...pages], get: async () => null, list: async () => [] };
+}
+
+/**
  * Stub the page source so it answers ONLY for the Stack named here.
  *
  * A request carrying any other Stack sees no corpus at all — which is exactly the
@@ -109,13 +124,15 @@ function emptyBodyPage(slug: string): RawWikiPage {
  * @param honouredStackId - The Stack whose corpus this seam will serve.
  */
 function serveOnlyStack(honouredStackId: string): void {
-  vi.spyOn(seam, "withRawPageSource").mockImplementation(async (_root, env, fn) => {
+  // The claim is unchanged; only the seam the linter ENTERS moved. It entered `withRawPageSource`
+  // (row answer, or `undefined` for the file arm) and now enters `withPageContentSeam` (a seam plus
+  // the backend that seam resolved), so the stub keys on the SAME `env` and answers with the same
+  // two corpora: ONE page for the honoured Stack, and nothing at all for any other.
+  vi.spyOn(contentSeam, "withPageContentSeam").mockImplementation(async (env, fn) => {
     const stackId = env.AKS_STACK_ID ?? "";
-    return await fn(
-      stackId === honouredStackId
-        ? { collect: async () => [emptyBodyPage("only-page")] }
-        : undefined,
-    );
+    return stackId === honouredStackId
+      ? await fn(seamServing([emptyBodyPage("only-page")]), "rows")
+      : await fn(seamServing([]), "file");
   });
   // The freshness snapshot opens the same Stack independently; stub it to answer
   // "no rows" so the test exercises the CORPUS resolver and never reaches Postgres

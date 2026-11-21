@@ -42,14 +42,17 @@
  * proof is void instead.
  */
 
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createKgPostgresHarness } from "./fixtures/kg-postgres.js";
-import { writePage } from "./fixtures/write-page.js";
+import {
+  writeFileCorpus,
+  writeRowCorpus,
+  type FixturePage,
+} from "./fixtures/page-seam-corpus.js";
 import { createRawPageSource } from "../packages/wiki/src/dimensions/wiki/page-scan-source.js";
-import { createPageWriteSink } from "../packages/wiki/src/dimensions/wiki/page-write-sink.js";
 import { withPageContentSeam } from "../packages/wiki/src/dimensions/wiki/page-content-seam.js";
 import type { StackAuthority } from "../packages/wiki/src/dimensions/stack-authority.js";
 import { collectExportPages } from "../packages/wiki/src/export/collect.js";
@@ -57,21 +60,10 @@ import { buildGraphml } from "../packages/wiki/src/export/graphml.js";
 import { buildJsonExportDocument } from "../packages/wiki/src/export/json-export.js";
 import { buildJsonLd } from "../packages/wiki/src/export/json-ld.js";
 import { buildOkfBundle } from "../packages/wiki/src/export/okf/bundle.js";
-import type { ExportPage, PageDirectory } from "../packages/wiki/src/export/types.js";
-import { buildFrontmatter } from "../packages/wiki/src/utils/markdown.js";
+import type { ExportPage } from "../packages/wiki/src/export/types.js";
 import { collectViewerPages } from "../packages/wiki/src/viewer/collect.js";
 import { buildViewerSnapshot } from "../packages/wiki/src/viewer/snapshot.js";
 import type { DefaultViewerPage } from "../packages/wiki/src/viewer/types.js";
-
-/** One page as BOTH backends must carry it: identity, text, and the frontmatter exports read. */
-interface FixturePage {
-  readonly pageDirectory: PageDirectory;
-  readonly slug: string;
-  readonly title: string;
-  readonly summary: string;
-  readonly body: string;
-  readonly aliases?: readonly string[];
-}
 
 /** The shared corpus: a wikilink pair (a GraphML edge), a citation, and a declared alias. */
 const PAGES: readonly FixturePage[] = [
@@ -133,40 +125,6 @@ function requireDatabase(): void {
   expect(harness.reachable, "no database reached this worker: the seam-versus-pre-seam differential is void").toBe(true);
 }
 
-/** The frontmatter a page declares, which both backends must read back the same way. */
-function fieldsOf(page: FixturePage): Record<string, unknown> {
-  const aliases = page.aliases === undefined ? {} : { aliases: [...page.aliases] };
-  return { title: page.title, summary: page.summary, ...aliases };
-}
-
-/**
- * The page as the compiler writes it, frontmatter included.
- *
- * Built with the product's own `buildFrontmatter`, which is the function the file writer and
- * the row writer below both agree on -- a hand-rolled `---` block here could describe a page
- * the compiler would never produce, and the row sink parses frontmatter back out of it.
- */
-function pageMarkdown(page: FixturePage): string {
-  return `${buildFrontmatter(fieldsOf(page))}\n\n${page.body}\n`;
-}
-
-/** Materialize the corpus as real `.md` files under one temp root's compiled wiki directories. */
-async function materializeFiles(): Promise<void> {
-  for (const page of [...PAGES, DISK_ONLY]) {
-    const dir = path.join(diskRoot, "wiki", page.pageDirectory);
-    await mkdir(dir, { recursive: true });
-    await writePage(dir, page.slug, fieldsOf(page), page.body);
-  }
-}
-
-/** Materialize the corpus as rows through the PRODUCTION sink; {@link rowRoot} stays empty. */
-async function materializeRows(): Promise<void> {
-  const write = createPageWriteSink(harness.db, harness.stackId);
-  for (const page of [...PAGES, STACK_ONLY]) {
-    await write({ directory: page.pageDirectory, slug: page.slug, body: pageMarkdown(page) });
-  }
-}
-
 /** The migrated EXPORT path: one seam call, read inside it (the seam dies when it returns). */
 async function seamExportPages(root: string, authority: StackAuthority): Promise<ExportPage[]> {
   return await withPageContentSeam(ENV, (seam) => collectExportPages(root, seam, ENV), { root, authority });
@@ -185,6 +143,18 @@ async function oldRowExportPages(): Promise<ExportPage[]> {
 /** The PRE-migration row path for the viewer decoration. */
 async function oldRowViewerPages(): Promise<DefaultViewerPage[]> {
   return await collectViewerPages(rowRoot, createRawPageSource(harness.db, harness.stackId, rowRoot));
+}
+
+/**
+ * Materialize the row corpus, and state the premise that makes a pass mean anything.
+ *
+ * This root keeps NO `wiki/`, so a consumer that fell back to disk would find nothing and
+ * fail — the assertion is the difference between "read the rows" and "read nothing". It lives
+ * here rather than in each case because the same two lines in two cases is a copy that drifts.
+ */
+async function rowCorpusWithoutDisk(): Promise<void> {
+  await writeRowCorpus(harness, [...PAGES, STACK_ONLY]);
+  await expect(readdir(path.join(rowRoot, "wiki"))).rejects.toMatchObject({ code: "ENOENT" });
 }
 
 /** The slugs one corpus carries, in collector order — the shape every guard case reads. */
@@ -216,9 +186,7 @@ async function okfBundle(pages: ExportPage[]): Promise<Map<string, string>> {
 
 it("collects the same export pages as the pre-seam row path, provenance and contentHash included", async () => {
   requireDatabase();
-  await materializeRows();
-  // The premise: nothing here can pass by falling back to disk.
-  await expect(readdir(path.join(rowRoot, "wiki"))).rejects.toMatchObject({ code: "ENOENT" });
+  await rowCorpusWithoutDisk();
   const before = await oldRowExportPages();
   const migrated = await seamExportPages(rowRoot, STACK_AUTHORITY);
   // NON-VACUOUS: the corpus that reaches the exporters, and the fields the brief names.
@@ -232,7 +200,7 @@ it("collects the same export pages as the pre-seam row path, provenance and cont
 
 it("collects the same export pages on the file backend through the seam", async () => {
   requireDatabase();
-  await materializeFiles();
+  await writeFileCorpus(diskRoot, [...PAGES, DISK_ONLY]);
   // The pre-migration file path: no source, so the collector walks `wiki/` itself.
   const before = await collectExportPages(diskRoot, undefined, ENV);
   const migrated = await seamExportPages(diskRoot, FILE_AUTHORITY);
@@ -242,7 +210,7 @@ it("collects the same export pages on the file backend through the seam", async 
 
 it("serialises GraphML and JSON-LD byte-identically from either path", async () => {
   requireDatabase();
-  await materializeRows();
+  await writeRowCorpus(harness, [...PAGES, STACK_ONLY]);
   const before = await oldRowExportPages();
   const migrated = await seamExportPages(rowRoot, STACK_AUTHORITY);
   for (const render of [buildGraphml, buildJsonLd]) {
@@ -262,7 +230,7 @@ it("serialises GraphML and JSON-LD byte-identically from either path", async () 
 
 it("writes byte-identical OKF bundles from either path", async () => {
   requireDatabase();
-  await materializeRows();
+  await writeRowCorpus(harness, [...PAGES, STACK_ONLY]);
   const before = await okfBundle(await oldRowExportPages());
   const migrated = await okfBundle(await seamExportPages(rowRoot, STACK_AUTHORITY));
   // NON-VACUOUS: the index, the log and one document per page actually made it to disk.
@@ -274,8 +242,7 @@ it("writes byte-identical OKF bundles from either path", async () => {
 
 it("decorates the same viewer pages as the pre-seam row path", async () => {
   requireDatabase();
-  await materializeRows();
-  await expect(readdir(path.join(rowRoot, "wiki"))).rejects.toMatchObject({ code: "ENOENT" });
+  await rowCorpusWithoutDisk();
   const before = await oldRowViewerPages();
   const migrated = await seamViewerPages(rowRoot, STACK_AUTHORITY);
   // NON-VACUOUS: ids, resolved links and citations are the fields the viewer envelope serves.
@@ -291,7 +258,7 @@ it("decorates the same viewer pages as the pre-seam row path", async () => {
 
 it("decorates the same viewer pages on the file backend through the seam", async () => {
   requireDatabase();
-  await materializeFiles();
+  await writeFileCorpus(diskRoot, [...PAGES, DISK_ONLY]);
   const before = await collectViewerPages(diskRoot);
   const migrated = await seamViewerPages(diskRoot, FILE_AUTHORITY);
   expect(slugsOf(before)).toEqual(["alpha", "disk-only", "vector-db", "beta"]);
@@ -300,8 +267,8 @@ it("decorates the same viewer pages on the file backend through the seam", async
 
 it("serves the viewer snapshot from the backend the seam resolved, not one it resolves itself", async () => {
   requireDatabase();
-  await materializeFiles();
-  await materializeRows();
+  await writeFileCorpus(diskRoot, [...PAGES, DISK_ONLY]);
+  await writeRowCorpus(harness, [...PAGES, STACK_ONLY]);
   const fromDisk = await buildViewerSnapshot(diskRoot, ENV, FILE_AUTHORITY);
   const fromRows = await buildViewerSnapshot(rowRoot, ENV, STACK_AUTHORITY);
   expect(slugsOf(fromDisk.pages)).toContain("disk-only");
@@ -315,8 +282,8 @@ it("serves the viewer snapshot from the backend the seam resolved, not one it re
 
 it("exports the corpus the seam resolved, not one the consumer resolves itself", async () => {
   requireDatabase();
-  await materializeFiles();
-  await materializeRows();
+  await writeFileCorpus(diskRoot, [...PAGES, DISK_ONLY]);
+  await writeRowCorpus(harness, [...PAGES, STACK_ONLY]);
   // The environment names this suite's Stack and the authority says FILE: only a consumer
   // that re-resolved from `env` could answer with the rows here.
   const asFile = await seamExportPages(diskRoot, FILE_AUTHORITY);

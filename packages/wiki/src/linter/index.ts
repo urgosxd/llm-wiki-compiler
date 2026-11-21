@@ -35,9 +35,11 @@ import { collectAllPages, readLintPages, type PageScope } from "./rules-shared.j
 import { corpusFromRawPages, withLintCorpus, type LintCorpus } from "./corpus.js";
 import {
   readStateClassifiedFor,
-  withRawPageSource,
   withSourceDocuments,
 } from "../dimensions/wiki/page-source-seam.js";
+import { withPageContentSeam } from "../dimensions/wiki/page-content-seam.js";
+import type { PageContentSeam } from "../dimensions/wiki/page-content-seam.js";
+import type { RawWikiPage } from "../wiki/collect.js";
 import { buildHealthReportV1, type HealthAxisEntryV1, type HealthAxisIdV1, type HealthAxisMeasurementV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
 import { measurePageSourceAxes, type PageSourceAxesV1 } from "./coverage.js";
 import { measureFreshness } from "./freshness-axis.js";
@@ -267,6 +269,26 @@ function healthFor(run: CollectedLintRun): HealthReportV1 {
 }
 
 /**
+ * The seam with its `collect` projection PINNED to pages this run already read.
+ *
+ * The A5 axis and the rule corpus must describe ONE read, never two: the same Stack read
+ * twice can answer with a page set the rules never saw, and then a single run reports two
+ * corpora. So the run reads once and hands the axis the seam whose `collect` answers that
+ * one array — the same seam, the same resolved backend, the same pages, no second query.
+ *
+ * The axis is handed a SEAM rather than a `{ collect }` stub because the stub was a way
+ * around an interface that had no seam; there is one now, and the only thing left to say
+ * is which pages it answers with.
+ *
+ * @param seam - The page-content seam this run's single backend resolution produced.
+ * @param pages - The pages this run read, once.
+ * @returns The same seam, pinned to those pages.
+ */
+function pinnedToPages(seam: PageContentSeam, pages: RawWikiPage[]): PageContentSeam {
+  return { ...seam, collect: async () => pages };
+}
+
+/**
  * Resolve the pages this run may inspect, from whichever corpus the project has.
  *
  * On a Stack the pages are rows; `collectAllPages` would walk an empty `wiki/`
@@ -284,18 +306,26 @@ async function resolveLintCorpus(
   scope: PageScope,
   env: NodeJS.ProcessEnv,
 ): Promise<ResolvedLintCorpus> {
-  return await withRawPageSource(root, env, async (source) => {
-    if (source === undefined) {
+  // The backend is decided ONCE, by this run's authority, and every read below comes from the
+  // seam THAT call resolved. Choosing here is how the linter came to judge a Stack's pages
+  // from rows and export them from a `wiki/` a Stack does not have.
+  return await withPageContentSeam(env, async (seam, backend) => {
+    if (backend === "file") {
       // File-backed: no corpus override for sources either, so the citation rules
       // keep reading `sources/` exactly as they always have. A file-backed project
       // has no Stack, hence no RECORDED sources — the health axes say so rather
       // than reporting unknown coverage as perfect coverage.
+      //
+      // The CORPUS keeps the linter's own file walk: a rule reads raw markdown with its
+      // frontmatter block intact, while the seam's `collect` has already parsed it. Same
+      // files, same bytes, one less reconstruction.
       return {
         corpus: { pages: (await collectAllPages(root, scope)).map((page) => ({ ...page })) },
         hasRecordedSources: false,
         // A5 does not wait for a Stack: the export document is built from the pages this
-        // project has, and a file-backed project has them on disk.
-        linkGraph: measureExportAgreement(await collectExportPages(root, undefined, env)),
+        // project has, and a file-backed project has them on disk — read through THIS call's
+        // seam, so the axis cannot be looking at a backend the corpus did not come from.
+        linkGraph: measureExportAgreement(await collectExportPages(root, seam, env)),
       };
     }
     // A Stack's citation targets are its `source_documents` rows. Without this the
@@ -310,15 +340,15 @@ async function resolveLintCorpus(
     });
     // The rows are read ONCE and handed to both consumers: the corpus the rules walk and the
     // export the A5 axis reads. A second read could export a page set the rules never saw.
-    const rawPages = await source.collect();
+    const rawPages = await seam.collect();
     return {
       corpus: corpusFromRawPages(rawPages, scope, documents?.text),
       hasRecordedSources: (documents?.count ?? 0) > 0,
       linkGraph: measureExportAgreement(
-        await collectExportPages(root, { collect: async () => rawPages }, env),
+        await collectExportPages(root, pinnedToPages(seam, rawPages), env),
       ),
     };
-  });
+  }, { root });
 }
 
 async function collectTieredGroups(

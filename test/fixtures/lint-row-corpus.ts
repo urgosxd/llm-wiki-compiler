@@ -16,6 +16,8 @@
  */
 import { vi } from "vitest";
 import * as seam from "../../packages/wiki/src/dimensions/wiki/page-source-seam.js";
+import * as contentSeam from "../../packages/wiki/src/dimensions/wiki/page-content-seam.js";
+import type { PageContentSeam } from "../../packages/wiki/src/dimensions/wiki/page-content-seam.js";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -66,6 +68,24 @@ export async function stackProjectRoot(suffix: string): Promise<string> {
 }
 
 /**
+ * A page-content seam that answers with exactly these pages, and nothing else.
+ *
+ * Only `collect` is exercised by the linter, but all three projections are supplied: a shape
+ * that is missing two of them would not be a `PageContentSeam`, and a suite that hands over a
+ * partial object proves only that the code path it happens to hit today works.
+ *
+ * @param pages - The pages this Stack's corpus holds.
+ * @returns The seam the linter will read.
+ */
+function rowsOnlySeam(pages: readonly RawWikiPage[]): PageContentSeam {
+  return {
+    collect: async () => [...pages],
+    get: async () => null,
+    list: async () => [],
+  };
+}
+
+/**
  * Lint a Stack corpus: the given pages, and optionally the given documents.
  *
  * Both seams are stubbed together on purpose. Stubbing only one leaves the other
@@ -81,8 +101,12 @@ export async function lintRowCorpus(
   pages: readonly RawWikiPage[],
   documents: readonly RowDocument[] = [],
 ): Promise<Awaited<ReturnType<typeof lintByTier>>> {
-  vi.spyOn(seam, "withRawPageSource").mockImplementation(
-    async (_root, _env, fn) => await fn({ collect: async () => [...pages] }),
+  // THE SEAM THE LINTER ENTERS. It used to enter `withRawPageSource`, whose row answer this
+  // stub replaced; the linter now enters `withPageContentSeam` and reads inside the callback,
+  // so the stub follows it — a stub left on the deleted adapter intercepts nothing and the
+  // suite silently measures a real backend instead.
+  vi.spyOn(contentSeam, "withPageContentSeam").mockImplementation(
+    async (_env, fn) => await fn(rowsOnlySeam(pages), "rows"),
   );
   vi.spyOn(seam, "withSourceDocuments").mockImplementation(
     async (_env, fn) =>
