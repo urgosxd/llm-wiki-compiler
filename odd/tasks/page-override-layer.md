@@ -169,18 +169,18 @@ Slice plan for T1, in order (S10 applies: ~400 authored lines per slice, or it i
 5. U4 — migrate the linter onto the seam and pin the exit criterion S14': cross-consumer page-key-set parity per backend, plus cross-backend field parity or a declared, named difference (S14', S15).
 6. U5 — align the two backends' field mapping on the side the compiler's write path proves canonical (S15); its own commit, Risk: item 3, differential for both backends.
 
-Commit ledger for T1, on branch `feat/page-override-layer`, base 02dc51c8:
+Commit ledger for T1, on branch `feat/page-override-layer`, base da749ef5:
 
-- docs = 7d32c38b, 4de55f76, 588c66ed
-- U1 = 2d37cd73
-- U1 contract-fix = 744cc225 (carries the read_page and citation fault contracts, L5)
-- U2a = 5b279491
-- U2b = 131db6f9
-- U3 = 4f120b07
-- U4 = e48c669a
-- U5 = f0924f2c
+- docs = 200c9496, bae107f8, f876c7e8
+- U1 = 8c61753c
+- U1 contract-fix = 81c5f02e (carries the read_page and citation fault contracts, L5)
+- U2a = a4e2d3d7
+- U2b = 4bcf6a34
+- U3 = 212ef70d
+- U4 = 81f08e7e
+- U5 = aa469472
 
-SHAs are post-rebase onto 02dc51c8; the pre-rebase equivalents are recorded in L12.
+SHAs are post-rebase onto da749ef5; earlier equivalents are recorded in L12 and L13.
 
 **The unit stops here: T1 is delivered, and branch `feat/page-override-layer` carries nothing else. T2–T6 open as a new unit.**
 
@@ -359,3 +359,7 @@ The branch was rebased onto main 02dc51c8 (18 commits landed after the old base 
 The gate of record was RED on this branch at 46cc8ec5, and the RED does not belong to this branch. The command was the required form — turbo run test --filter=// with a per-run database, TESTCONTAINERS_REUSE_ENABLE=false and LLMWIKI_TEST_ALLOW_NO_DATABASE explicitly unset — and it collected 995 files and 7175 tests, strictly more than the 974/7061 baseline, with 2 failing files, 1 failing test, 19 skipped, in 9m46.552s, exit code 1, no cache hit, and turbo reporting 0 successful of 1 total. Those two facts are one fact: the single task ran and failed.
 Both failing files trace to ONE root cause: typecheck:kg exceeds its own baseline by two untouched bindings — TS6133 'twoEntities' at packages/llmwiki-kg/ts/src/core/health/class-composition.test.ts:38 and TS6133 'index' at packages/llmwiki-kg/ts/src/core/health/health-harness.ts:226 — which surface as test/package-task-gate-parity.test.ts:143 and as the kg-mcp probe's npx tsc child failing. PROVEN PRE-EXISTING, not caused by this branch: the same two diagnostics and the same two failing test files reproduce on a scratch copy of the base 02dc51c8, and git diff --name-only 02dc51c8..HEAD contains no llmwiki-kg path at all. They live in the KG health suites that landed on main with that unit, whose typecheck ratchet baseline was not refreshed when it merged, so main was red on its own gate.
 Recorded so that no reader attributes this red gate to the page-content seam. The numbers from the re-run after the fix lands on main belong beside this entry, and this branch is held until it does.
+
+### L14 — second rebase, onto da749ef5, and the gate that follows (verbatim)
+
+The branch was rebased a second time, onto da749ef5, after main repaired the two typecheck:kg diagnostics that made the first gate run red (L13). This entry exists so the numbers that follow have an attributable base: the rebase was mechanical — this branch's 29 changed paths and the fix unit's files are disjoint, and the comm -12 count was re-measured against the new base rather than carried over — and the commit identifiers above are the post-rebase ones, with the earlier equivalents in L12 and L13. The gate of record was then run on this exact tree in the required form, turbo run test --filter=//, with a per-run database and LLMWIKI_TEST_ALLOW_NO_DATABASE unset, and its six numbers are reported with this entry rather than against a prediction.
