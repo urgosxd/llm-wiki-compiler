@@ -18,7 +18,6 @@ import path from "path";
 import {
   parseFrontmatter,
   parseProvenanceMetadata,
-  slugify,
 } from "../utils/markdown.js";
 import {
   LOW_CONFIDENCE_THRESHOLD,
@@ -28,6 +27,7 @@ import type { LintResult } from "./types.js";
 import { computeFreshness } from "../freshness/index.js";
 import type { FreshnessSnapshot } from "../freshness/types.js";
 import { listLinkResolvablePendingSlugs } from "../compiler/candidates.js";
+import { linkTargetSlug, pageSlugSet } from "./link-resolution.js";
 import {
   CITATION_PATTERN,
   readLintPages,
@@ -58,21 +58,6 @@ const MIN_BODY_LENGTH = 50;
 export const WIKILINK_PATTERN = /\[\[([^\]]+)\]\]/g;
 
 /**
- * Build a set of slugs for all existing wiki pages.
- * Used to verify that wikilink targets actually exist.
- */
-function buildPageSlugSet(
-  pages: Array<{ filePath: string }>,
-): Set<string> {
-  const slugs = new Set<string>();
-  for (const page of pages) {
-    const baseName = path.basename(page.filePath, ".md");
-    slugs.add(baseName.toLowerCase());
-  }
-  return slugs;
-}
-
-/**
  * Find [[Title]] wikilinks that don't match any existing wiki page.
  *
  * @param root - Project root directory.
@@ -93,14 +78,13 @@ export async function checkBrokenWikilinks(
 ): Promise<LintResult[]> {
   // Existing profile projects also retain public default coverage.
   const pages = await readLintPages(root, scope);
-  const existingSlugs = buildPageSlugSet(pages);
+  const existingSlugs = pageSlugSet(pages);
   const pendingSlugs = await listLinkResolvablePendingSlugs(root, env);
   const results: LintResult[] = [];
 
   for (const page of pages) {
     for (const { captured, line } of findMatchesInContent(page.content, WIKILINK_PATTERN)) {
-      const linkTarget = captured.split("|")[0].trim();
-      const linkSlug = slugify(linkTarget);
+      const linkSlug = linkTargetSlug(captured);
       if (!existingSlugs.has(linkSlug) && pendingSlugs.has(linkSlug)) {
         results.push({
           rule: "pending-target",
