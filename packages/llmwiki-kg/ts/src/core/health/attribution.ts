@@ -29,9 +29,12 @@
  *
  * A structural 0, a coverage ratio and an evidence-presence count are three facts with three
  * numerators, and S16 rules them into three axis records rather than one. All three
- * denominators are the Stack's relationship row count, which is why they are produced from ONE
- * statement: two statements would be two snapshots, and a report comparing a numerator from
- * one instant with a denominator from another is wrong in a way no reader can see.
+ * denominators are the Stack's relationship row count, read ONCE: two reads would be two
+ * snapshots, and a report comparing a numerator from one instant with a denominator from
+ * another is wrong in a way no reader can see. So one read of the Stack's relationship rows
+ * produces the denominator and both numerators that depend on those rows, and the only other
+ * statement asks which folded keys have evidence — a key folded in TypeScript cannot be
+ * computed by the database that stores the row.
  *
  * ## A1c's resolution, and why it is not a join to `ontology_relationships.id`
  *
@@ -46,12 +49,17 @@
  * `:141-186` with `right(candidate_ref, char_length(key) + 1) = ':' || key`). A1c reuses that
  * convention instead of inventing a join that would look plausible and resolve nothing.
  *
- * Two limits follow from it, and both are stated rather than smoothed over: the fold is the
- * repository's one label fold, rebuilt in SQL and pinned against `normalizeCatalogName` by
- * `evidence-presence.test.ts`; and two rows whose endpoints fold to the same names (a homonym
- * pair keyed apart by identity, S29) share a triple, so presence can be over-reported for a
- * twin. That is a narrower error than a confident ownership ratio, and it is why A1c counts
- * PRESENCE and never says which document owns a row.
+ * The key is folded by the repository's one label fold, `normalizeCatalogName`
+ * (`core/catalog/names.ts:40-41`), called in TypeScript — never rebuilt in SQL. A second
+ * implementation of a fold is a second answer, and this one answered differently: PostgreSQL's
+ * `btrim`, `\s` and `lower()` disagree with `trim`, `\s` and `toLowerCase()` on tabs, newlines,
+ * non-breaking spaces and U+0130, and every disagreement reported an evidenced row as
+ * unevidenced (`evidence-presence-fold-parity.test.ts` pins the spellings that differ).
+ *
+ * One limit follows from it, and it is stated rather than smoothed over: two rows whose
+ * endpoints fold to the same names (a homonym pair keyed apart by identity, S29) share a
+ * triple, so presence can be over-reported for a twin. That is a narrower error than a confident
+ * ownership ratio, and it is why A1c counts PRESENCE and never says which document owns a row.
  *
  * ## A1b's definition, in two sentences
  *
@@ -86,11 +94,12 @@
  *
  * Read-only, deterministic, no model call (S2): every statement is a `select`.
  */
-import { sql, type SQL } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 
 import { measuredAxis } from "@repo/foundation/health-report";
 import type { HealthAxisRecord, HealthNamedItem } from "@repo/foundation/health-report";
 
+import { normalizeCatalogName } from "../catalog/names.js";
 import type { Database } from "../../db.js";
 
 /** A1a's id: attribution that would need a column on the relationship row itself. */
@@ -164,139 +173,111 @@ export const EVIDENCE_ATTRIBUTION_REASON =
   "the ingest wrote, which ends with the row's folded endpoints and predicate and is not a " +
   "foreign key to it (routes/reclassify/select.ts:141-186, the resolution that already ships).";
 
-/** One row of the counting statement: the whole population and how much of it is covered. */
-type CoverageTotals = {
-  population: number;
-  attributable: number;
-  unevidenced: number;
-};
-
-/**
- * The repository's one label fold, in SQL: `normalizeCatalogName` (`core/catalog/names.ts:40-41`).
- *
- * The fold collapses whitespace and hyphen runs to a single underscore and lower-cases, and a
- * candidate ref carries endpoint names and a predicate folded exactly that way. Rebuilding the
- * key in SQL is the only way to resolve a row to its evidence in ONE statement — the alternative
- * is a second read, and a numerator from one instant beside a denominator from another. Because
- * the fold now exists in two languages, `evidence-presence.test.ts` pins the SQL form against
- * `normalizeCatalogName` over the spellings that differ.
- *
- * @param expression - The column or expression to fold.
- * @returns The SQL fragment.
- */
-function foldedSql(expression: SQL): SQL {
-  return sql`lower(regexp_replace(btrim(${expression}), '[\\s-]+', '_', 'g'))`;
-}
-
-/**
- * The key segment a relationship candidate's ref ends with, rebuilt from the stored row.
- *
- * Predicate before type, matching `routes/reclassify/select.ts:292-293`: the original verb is
- * what the ref was built from, and `type` is the column the trigger copies into `predicate`
- * only when the caller supplied none.
- *
- * @returns The SQL fragment for `folded(from) || '|' || folded(predicate) || '|' || folded(to)`.
- */
-function candidateKey(): SQL {
-  return sql`${foldedSql(sql`from_entity.name`)} || '|' || ${foldedSql(
-    sql`coalesce(relationship.predicate, relationship.type)`,
-  )} || '|' || ${foldedSql(sql`to_entity.name`)}`;
-}
-
-/**
- * Whether an evidence row's ref resolves to this relationship row: the ref ENDS with its key.
- *
- * `right(...)` rather than `like` on purpose, exactly as the shipped reader reasons: a name may
- * contain `%` or `_`, and a wildcard match would attribute one candidate's provenance to
- * another row.
- *
- * @returns The SQL condition, correlated on `evidence`.
- */
-function evidenceResolvesToRow(): SQL {
-  const key = candidateKey();
-  return sql`right(evidence.candidate_ref, char_length(${key}) + 1) = ':' || ${key}`;
-}
-
-/** One relationship row that fails the transitively-attributable test, and which side fails. */
-type UnattributableRow = {
+/** One relationship row of the Stack, with everything the three figures are built from. */
+type RelationshipRow = {
   id: string;
   type: string;
+  /** The verb the ref was built from: the stored predicate, or the folded `type` without one. */
+  predicate: string | null;
   from_name: string;
   to_name: string;
   from_sourced: boolean;
   to_sourced: boolean;
 };
 
-/** One relationship row no evidence row resolved to, named so a reader can act on it. */
-type UnevidencedRow = {
-  id: string;
-  type: string;
-  from_name: string;
-  to_name: string;
-};
+/**
+ * How many folded keys one presence statement asks about at a time.
+ *
+ * Every key costs two bound parameters, so the batches keep a Stack with many distinct triples
+ * under PostgreSQL's parameter limit. The predicate inside a batch is the shipped reader's,
+ * unchanged.
+ */
+const EVIDENCE_KEY_BATCH = 200;
 
 /**
- * Count the Stack's relationship rows, and how many of them are attributable via endpoints.
+ * The key segment a relationship candidate's ref ends with, folded by the ONE fold.
  *
- * Both figures come from ONE statement: a separate `count(*)` and a separate "count the
- * covered ones" would be two snapshots of a table another writer can change between them,
- * and the record would then state a numerator from one instant beside a denominator from
- * another. Both `exists` subqueries are written positively — the coverage test is "has at
- * least one source document", not "has no missing one" — so an entity with three documents
- * and an entity with one are equally covered.
+ * Predicate before type, matching `routes/reclassify/select.ts:283-292`: the original verb is
+ * what the ref was built from, and `type` is the column the trigger copies into `predicate`
+ * only when the caller supplied none.
  *
- * @param tx - Transaction or handle carrying the read.
- * @param stackId - The Stack whose relationships are measured.
- * @returns The population and the attributable subset, both as whole numbers.
+ * @param row - The stored relationship row.
+ * @returns The key segment of its evidence refs.
  */
-async function countCoverage(tx: Database, stackId: string): Promise<CoverageTotals> {
-  const rows = await tx.execute<CoverageTotals>(sql`
-    select count(*)::int as population,
-           count(*) filter (
-             where exists (
-                     select 1 from entity_source_documents from_source
-                     where from_source.entity_id = relationship.from_entity_id
-                   )
-               and exists (
-                     select 1 from entity_source_documents to_source
-                     where to_source.entity_id = relationship.to_entity_id
-                   )
-           )::int as attributable,
-           count(*) filter (
-             where not exists (
-                     select 1 from kg_evidence evidence
-                     where evidence.stack_id = relationship.stack_id
-                       and evidence.candidate_kind = 'relationship'
-                       and ${evidenceResolvesToRow()}
-                   )
-           )::int as unevidenced
-    from ontology_relationships relationship
-    join ontology_entities from_entity on from_entity.id = relationship.from_entity_id
-    join ontology_entities to_entity on to_entity.id = relationship.to_entity_id
-    where relationship.stack_id = ${stackId}
-  `);
-  return rows[0] ?? { population: 0, attributable: 0, unevidenced: 0 };
+function candidateKey(row: RelationshipRow): string {
+  return [
+    normalizeCatalogName(row.from_name),
+    normalizeCatalogName(row.predicate ?? row.type),
+    normalizeCatalogName(row.to_name),
+  ].join("|");
 }
 
 /**
- * Name every relationship row that fails the transitively-attributable test.
+ * Which of these folded keys a `kg_evidence` ref resolves to.
  *
- * Only asked when the count is nonzero: the aggregate alone is what S4 forbids settling for,
- * and paying for identities on every health read of a fully covered graph is a cost with no
- * reader behind it. Endpoint names are joined in because an id alone tells a reader nothing
- * about WHICH side of the graph lost its provenance.
+ * The ref ENDS with the key — `right(e.candidate_ref, char_length(key) + 1) = ':' || key`, the
+ * predicate the shipped reader matches with (`routes/reclassify/select.ts:159-162`) — and not
+ * `like` on purpose, for the shipped reader's reason: a name may contain `%` or `_`, and a
+ * wildcard match would attribute one candidate's provenance to another row. SQL does only the
+ * SUFFIX match; the key itself is folded here, by `candidateKey`, so one fold exists.
+ *
+ * @param tx - Transaction or handle carrying the read.
+ * @param stackId - The Stack whose relationship candidates the keys describe.
+ * @param rows - The Stack's relationship rows, whose keys are asked about.
+ * @returns The keys at least one evidence ref resolved to.
+ */
+async function evidencedKeys(
+  tx: Database,
+  stackId: string,
+  rows: readonly RelationshipRow[],
+): Promise<ReadonlySet<string>> {
+  const found = new Set<string>();
+  const keys = [...new Set(rows.map(candidateKey))];
+  for (let start = 0; start < keys.length; start += EVIDENCE_KEY_BATCH) {
+    const batch = keys.slice(start, start + EVIDENCE_KEY_BATCH);
+    const matches = sql.join(
+      batch.map((key) => sql`right(e.candidate_ref, char_length(${key}) + 1) = ${":" + key}`),
+      sql` or `,
+    );
+    const refs = await tx.execute<{ candidate_ref: string }>(sql`
+      select distinct e.candidate_ref
+      from kg_evidence e
+      where e.stack_id = ${stackId}
+        and e.candidate_kind = 'relationship'
+        and (${matches})
+    `);
+    for (const ref of refs) {
+      const key = batch.find((candidate) => ref.candidate_ref.endsWith(`:${candidate}`));
+      if (key !== undefined) found.add(key);
+    }
+  }
+  return found;
+}
+
+/**
+ * Every relationship row of the Stack, with the endpoint coverage two of the axes ask about.
+ *
+ * ONE read produces the denominator and both numerators that depend on the rows: a separate
+ * `count(*)` and a separate read of the rows would be two snapshots of a table another writer
+ * can change between them, and the record would then state a numerator from one instant beside
+ * a denominator from another. Both `exists` subqueries are written positively — the coverage
+ * test is "has at least one source document", not "has no missing one" — so an entity with
+ * three documents and an entity with one are equally covered. The endpoint names and the verb
+ * come along because A1c folds them into candidate keys in TypeScript, which the database
+ * cannot do for it.
  *
  * @param tx - Transaction or handle carrying the read.
  * @param stackId - The Stack whose relationships are measured.
- * @returns One named item per unattributable row, in a stable order.
+ * @returns One row per relationship, in id order.
  */
-async function unattributableItems(
+async function relationshipRows(
   tx: Database,
   stackId: string,
-): Promise<readonly HealthNamedItem[]> {
-  const rows = await tx.execute<UnattributableRow>(sql`
+): Promise<readonly RelationshipRow[]> {
+  return tx.execute<RelationshipRow>(sql`
     select relationship.id::text as id,
            relationship.type::text as type,
+           relationship.predicate::text as predicate,
            from_entity.name::text as from_name,
            to_entity.name::text as to_name,
            exists (
@@ -311,59 +292,56 @@ async function unattributableItems(
     join ontology_entities from_entity on from_entity.id = relationship.from_entity_id
     join ontology_entities to_entity on to_entity.id = relationship.to_entity_id
     where relationship.stack_id = ${stackId}
-      and (
-        not exists (
-          select 1 from entity_source_documents from_source
-          where from_source.entity_id = relationship.from_entity_id
-        )
-        or not exists (
-          select 1 from entity_source_documents to_source
-          where to_source.entity_id = relationship.to_entity_id
-        )
-      )
     order by relationship.id
   `);
-  return rows.map((row) => ({
-    id: `ontology_relationships:${row.id}`,
-    detail: unattributableDetail(row),
-  }));
 }
 
 /**
- * Name every relationship row no evidence row resolved to.
+ * Every relationship row that fails the transitively-attributable test, named.
  *
- * Only asked when the count is nonzero, for the same reason the coverage items are: the
- * aggregate alone is what S4 forbids settling for, and paying for identities on every health
- * read of a fully evidenced graph is a cost with no reader behind it.
+ * The rows are already in hand, so this filters the one read rather than querying again — and
+ * it is one read and not two, so the count cannot disagree with the names it is reported
+ * beside. Endpoint names travel in the row because an id alone tells a reader nothing about
+ * WHICH side of the graph lost its provenance.
+ *
+ * @param rows - The Stack's relationship rows, in id order.
+ * @returns One named item per unattributable row, in the same order.
+ */
+function unattributableItems(rows: readonly RelationshipRow[]): readonly HealthNamedItem[] {
+  return rows
+    .filter((row) => !row.from_sourced || !row.to_sourced)
+    .map((row) => ({
+      id: `ontology_relationships:${row.id}`,
+      detail: unattributableDetail(row),
+    }));
+}
+
+/**
+ * Every relationship row no evidence ref resolved to, named.
+ *
+ * Only asked when the count is nonzero: the aggregate alone is what S4 forbids settling for,
+ * and paying for identities on every health read of a fully evidenced graph is a cost with no
+ * reader behind it.
  *
  * @param tx - Transaction or handle carrying the read.
  * @param stackId - The Stack whose relationships are measured.
- * @returns One named item per unevidenced row, in a stable order.
+ * @param rows - The Stack's relationship rows, in id order.
+ * @returns One named item per unevidenced row, in the same order.
  */
-async function unevidencedItems(tx: Database, stackId: string): Promise<readonly HealthNamedItem[]> {
-  const rows = await tx.execute<UnevidencedRow>(sql`
-    select relationship.id::text as id,
-           relationship.type::text as type,
-           from_entity.name::text as from_name,
-           to_entity.name::text as to_name
-    from ontology_relationships relationship
-    join ontology_entities from_entity on from_entity.id = relationship.from_entity_id
-    join ontology_entities to_entity on to_entity.id = relationship.to_entity_id
-    where relationship.stack_id = ${stackId}
-      and not exists (
-        select 1 from kg_evidence evidence
-        where evidence.stack_id = relationship.stack_id
-          and evidence.candidate_kind = 'relationship'
-          and ${evidenceResolvesToRow()}
-      )
-    order by relationship.id
-  `);
-  return rows.map((row) => ({
-    id: `ontology_relationships:${row.id}`,
-    detail:
-      `relationship "${row.type}" from "${row.from_name}" to "${row.to_name}" has no ` +
-      "kg_evidence row: no extraction ever recorded provenance for it",
-  }));
+async function unevidencedItems(
+  tx: Database,
+  stackId: string,
+  rows: readonly RelationshipRow[],
+): Promise<readonly HealthNamedItem[]> {
+  const evidenced = await evidencedKeys(tx, stackId, rows);
+  return rows
+    .filter((row) => !evidenced.has(candidateKey(row)))
+    .map((row) => ({
+      id: `ontology_relationships:${row.id}`,
+      detail:
+        `relationship "${row.type}" from "${row.from_name}" to "${row.to_name}" has no ` +
+        "kg_evidence row: no extraction ever recorded provenance for it",
+    }));
 }
 
 /**
@@ -372,7 +350,7 @@ async function unevidencedItems(tx: Database, stackId: string): Promise<readonly
  * @param row - The unattributable relationship row.
  * @returns A sentence naming the uncovered side, or both when neither is covered.
  */
-function unattributableDetail(row: UnattributableRow): string {
+function unattributableDetail(row: RelationshipRow): string {
   const named = `relationship "${row.type}" from "${row.from_name}" to "${row.to_name}"`;
   if (!row.from_sourced && !row.to_sourced) {
     return `${named} is not attributable: neither endpoint has a source document`;
@@ -390,8 +368,11 @@ function unattributableDetail(row: UnattributableRow): string {
  * Measure A1a, A1b and A1c over one Stack: the structural zero, the coverage ratio and the
  * evidence-presence count.
  *
- * One statement produces all three figures, so the three records state one snapshot and their
- * shared denominator cannot disagree with itself.
+ * ONE read of the Stack's relationship rows produces the denominator and the two numerators
+ * that depend on those rows, so the three records state one snapshot and their shared
+ * denominator cannot disagree with itself. A1c's presence question costs one more statement —
+ * the folded key it matches is computed here, not by the database — and it cannot move the
+ * denominator, because the denominator is the row count already read.
  *
  * @param tx - Transaction or handle carrying the read. Nothing is written through it.
  * @param stackId - The Stack to measure. An unknown id measures three empty populations,
@@ -405,32 +386,34 @@ export async function measureAttribution(
   tx: Database,
   stackId: string,
 ): Promise<readonly [HealthAxisRecord, HealthAxisRecord, HealthAxisRecord]> {
-  const totals = await countCoverage(tx, stackId);
-  const unattributable = totals.population - totals.attributable;
+  const rows = await relationshipRows(tx, stackId);
+  const population = rows.length;
+  const unattributable = unattributableItems(rows);
+  const unevidenced = await unevidencedItems(tx, stackId, rows);
   return [
     measuredAxis({
       axis: DIRECT_ATTRIBUTION_AXIS,
       count: 0,
-      population: totals.population,
+      population,
       populationLabel: ATTRIBUTION_POPULATION_LABEL,
       reason: DIRECT_ATTRIBUTION_REASON,
       items: [],
     }),
     measuredAxis({
       axis: TRANSITIVE_ATTRIBUTION_AXIS,
-      count: unattributable,
-      population: totals.population,
+      count: unattributable.length,
+      population,
       populationLabel: ATTRIBUTION_POPULATION_LABEL,
       reason: TRANSITIVE_ATTRIBUTION_REASON,
-      items: unattributable === 0 ? [] : await unattributableItems(tx, stackId),
+      items: unattributable,
     }),
     measuredAxis({
       axis: EVIDENCE_ATTRIBUTION_AXIS,
-      count: totals.unevidenced,
-      population: totals.population,
+      count: unevidenced.length,
+      population,
       populationLabel: ATTRIBUTION_POPULATION_LABEL,
       reason: EVIDENCE_ATTRIBUTION_REASON,
-      items: totals.unevidenced === 0 ? [] : await unevidencedItems(tx, stackId),
+      items: unevidenced,
     }),
   ];
 }

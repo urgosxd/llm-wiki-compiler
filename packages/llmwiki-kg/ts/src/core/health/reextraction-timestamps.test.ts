@@ -17,6 +17,11 @@
  * `consolidateEntityRows` / `consolidateRelationshipRows` pair the ingest path calls — and
  * read the columns back. Nothing is simulated with an inline `update`.
  *
+ * `registerDocumentRow` is a real production writer, but it is NOT the one the HTTP ingest
+ * route uses (`routes/documents/upload.ts:177`). What this file measures is the GRAPH writers,
+ * and those are the product's own `consolidateEntityRows` / `consolidateRelationshipRowsDetailed`,
+ * called by `routes/ingest/compile-chunks.ts:531` and `:533`.
+ *
  * ## The verdict these cases pin
  *
  * A re-extraction of the SAME document leaves `extracted_at` untouched on both tables, and on

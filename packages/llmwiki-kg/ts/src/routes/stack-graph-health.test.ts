@@ -74,8 +74,9 @@ const PINNED_SCOPE_STATEMENT =
   "even say when it last looked. Attribution is stated in three directions, none of them " +
   "ownership: the structural zero counts rows that have no document column at all, the " +
   "coverage ratio counts rows whose endpoints are each backed by a document SET, and the " +
-  "evidence-presence count says which rows carry at least one kg_evidence row — presence " +
-  "only, because evidence is recorded per candidate and one row may be merged from many " +
+  "evidence-presence count counts the relationship rows no kg_evidence row resolved to at " +
+  "all, so a zero there says every row is evidenced — presence only, never ownership, " +
+  "because evidence is recorded per candidate and one row may be merged from many " +
   "candidates, so a row with evidence came from a set of documents and never from exactly " +
   "one owning document.";
 
