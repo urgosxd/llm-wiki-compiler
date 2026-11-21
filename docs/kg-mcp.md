@@ -142,6 +142,38 @@ default differs, because the vendored AKS 0.1.0 relationship object is closed an
 carry the class, so a bundle holds the accepted class unless the caller asks for
 everything.
 
+### The health report: measured, wide, and HTTP-only today
+
+`GET /domain/kg/stacks/{stackId}/graph/health` is the third graph surface, and the only one
+that reports instead of returning rows. It is read-only, it takes no query parameters and no
+body, and it answers one envelope per Stack: a scope statement plus six axis records —
+attribution direct and transitive, staleness, endpoint integrity, and class composition per
+table — each carrying its count beside the population it was measured against, with the
+rows themselves named whenever there are any
+(`packages/llmwiki-kg/ts/src/core/health/report.ts`, registered as
+`STACK_GRAPH_HEALTH_PATH` in `packages/llmwiki-kg/ts/src/routes/stack_graph.ts`).
+
+**It takes no `accepted_only`, on purpose.** The complaint the report answers is that
+composition is invisible everywhere else — every graph reader filters by `ontology_verdict`
+and none of them counts the split — so a parameter that could hide one class would remove
+the only observability the report provides. Every figure it reports is the wide graph, and
+the scope statement says so in words, naming `GET /aks/v1/export` as the surface that
+defaults the other way so a reader is not left guessing which graph they are looking at.
+
+**Why it is HTTP-only, and what that costs.** This project is reached through the MCP server
+or the image, so an HTTP-only health report is invisible to the client that actually
+consumes the product, and that is not cosmetic. The MCP twin is a **named follow-up** in
+`odd/tasks/kg-graph-health.md` (T11), not part of this delivery: the MCP tool list is a
+consumer-visible surface of its own, and the report is not yet ruled stable enough to
+publish there. Until it ships, a client that only speaks MCP cannot ask this question at
+all.
+
+**What its numbers rest on.** The populations in a report are what a fixture produced: the
+reachable database was schema-only and empty, so no axis population here has been validated
+against a real Stack's data, and the bisected fixtures are the only source of real counts in
+this delivery. Read the figures as a measurement of the schema's shape and of what the
+database returns, not as a census of any production graph.
+
 ## One `/mcp`, one auth policy, and the operator consequence
 
 A single endpoint cannot carry two policies, so the one `/mcp` carries the graph's:

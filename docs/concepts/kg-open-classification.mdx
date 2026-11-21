@@ -369,6 +369,7 @@ back to the accepted class:
 | `GET /aks/v1/traverse` | `false` |
 | `POST /aks/v1/context` | `false` |
 | `GET /aks/v1/export` | **`true`** — the only surface that differs |
+| `GET /domain/kg/stacks/{stackId}/graph/health` | none — it takes no `accepted_only` and counts both classes |
 
 - **`accepted_only` is a boolean, and a value that cannot mean either boolean is
   refused.** `?accepted_only=maybe` answers `422` instead of being coerced, because
@@ -391,6 +392,12 @@ back to the accepted class:
   and return both classes unless it is `true`. `list_stacks` has no such argument, and
   cannot have one: it lists Stacks, whose rows come from the `stacks` table and carry no
   ontology verdict, so there is no class on that surface to narrow.
+- **The graph health report takes no `accepted_only` at all, and that is the point.** It
+  exists because no other surface counts the split between the two classes — every reader
+  filters by verdict and none reports the composition — so an argument that could hide one
+  of them would remove the only observability it provides. Every figure it reports is the
+  wide graph, and its two class-composition axes state the split rather than applying a
+  filter; its scope statement says so in words.
 
 Narrowing a read changes the answer, never the graph: the refused rows stay stored, and
 `accepted_only` removes them from one response rather than from the Stack.
