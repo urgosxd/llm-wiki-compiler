@@ -412,13 +412,13 @@ union; stdio `serve` with a key configured → the union, unaffected.
 
 ## `serve` (stdio): the graph listener the process binds for itself
 
-Five of the graph tools are HTTP clients of a graph API
+Four of the graph tools are HTTP clients of a graph API
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169` declares their whole dependency
-surface: `baseUrl`, `apiKey`, `fetchImpl` — no pool, no database handle). The sixth,
-`accept_finding`, is the other exception beside `lint_kg`: both read stored rows through the
+surface: `baseUrl`, `apiKey`, `fetchImpl` — no pool, no database handle). The other two,
+`lint_kg` and `accept_finding`, are the exceptions: both read stored rows through the
 package's own handle (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-71`,
 `packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:296-300`) and need no listener at all. For the
-five that do, a stdio process that bound nothing would advertise tools whose every call died
+four that do, a stdio process that bound nothing would advertise tools whose every call died
 at a socket, so `serve` binds one itself: `startGraphListener`
 (`packages/api/src/host/mcp-union.ts:220-241`) mounts `createApp()` alone on a loopback
 address (`:229` binds port `0`, `:247` is `127.0.0.1`) and dispatches **only**
