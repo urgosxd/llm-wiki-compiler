@@ -1,5 +1,5 @@
 /**
- * @file test/docs/kg-mcp-citations.test.ts
+ * @file packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts
  * @description Pins each line `docs/kg-mcp.md` cites to the token its claim depends on.
  *
  * WHY THIS EXISTS (S16). "A line number is a claim. Adding lines above it falsifies it and no
@@ -10,18 +10,20 @@
  * what holds them.
  *
  * WHAT IT IS NOT. Not a spelling test and not a prose linter: it never reads the sentence, it
- * asserts that the cited lines still carry the thing the page says they carry. Move a cited
- * line and this fails here, which is the point. If you edit a cited file, re-read the page; if
- * the page is right, move the row and the page together. If the row is right and the page
- * moved, the page's number is the thing to fix.
+ * asserts the cited lines still carry what the page says they carry. Move a cited line and this
+ * fails here — so re-read the page, then move whichever of the row and the number is wrong.
  *
+ * WHY IT SITS HERE. `test/**` is WIKI_SIDE, so importing kg from root-side code is a boundary
+ * reach; inside the package the import is internal and the directory attributes this file.
  * Unit tier: file reads and string containment. No database, no child process, no network.
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { deriveFindingId } from "../core/lint/finding-id.js";
 
 /** The page under guard. Every claim below is spelled in it with its full path. */
-const PAGE = readFileSync(new URL("../../docs/kg-mcp.md", import.meta.url), "utf8");
+const PAGE = readFileSync(new URL("../../../../../docs/kg-mcp.md", import.meta.url), "utf8");
 
 /** One citation: the range the page spells, and the tokens the claim depends on. */
 interface Claim {
@@ -41,6 +43,7 @@ const CLAIMS: readonly Claim[] = [
   { file: `${KG}/core/lint/lint-stack.ts`, lines: "102-112", tokens: ["axes: [", "relationshipComposition,"] },
   { file: `${KG}/core/lint/findings.ts`, lines: "129-142", tokens: ["export interface KgFinding", "readonly tier: KgTier"] },
   { file: `${KG}/core/lint/findings.ts`, lines: "156-159", tokens: ["export interface KgIdentifiedFinding", "readonly id: string"] },
+  { file: `${KG}/core/lint/finding-id.ts`, lines: "82", tokens: ["export function deriveFindingId"] },
   { file: `${KG}/mcp/dispatch.ts`, lines: "50-53", tokens: ['case "lint_kg":', "return lintKg(args, dependencies);"] },
   { file: `${KG}/mcp/dispatch.ts`, lines: "54-57", tokens: ['case "accept_finding":', "return acceptFinding(args, dependencies);"] },
   { file: `${KG}/mcp/tools.ts`, lines: "318-334", tokens: ["inputSchema: {", 'required: ["stackId", "findingId"],'] },
@@ -77,7 +80,7 @@ function bounds(lines: string): { readonly first: number; readonly last: number 
 function expectCitation(claim: Claim): void {
   const label = `${claim.file}:${claim.lines}`;
   expect(PAGE, `the page no longer spells ${label}`).toContain(label);
-  const source = readFileSync(new URL(`../../${claim.file}`, import.meta.url), "utf8").split("\n");
+  const source = readFileSync(new URL(`../../../../../${claim.file}`, import.meta.url), "utf8").split("\n");
   const { first, last } = bounds(claim.lines);
   expect(last, `${label} runs past the end of ${claim.file}`).toBeLessThanOrEqual(source.length);
   const cited = source.slice(first - 1, last).join("\n");
@@ -92,4 +95,25 @@ describe("docs/kg-mcp.md cites lines that still carry their claim (S16)", () => 
       expectCitation(claim);
     });
   }
+});
+
+// The id claim is spelled in PROSE as well as cited, so the row above cannot hold it.
+describe("the id the page documents is the id the function derives (S24)", () => {
+  it("derives `kgf:` and sixteen hex over the canonical array the page spells", () => {
+    const stackId = "stack-under-guard";
+    const finding = {
+      rule: "kg.orphan-entity",
+      severity: "warning",
+      tier: "deterministic",
+      class: "entity",
+      subject: "Unnamed",
+      message: "entity `Unnamed` is declared by no relationship",
+    } as const;
+    const id = deriveFindingId(stackId, finding, 0);
+    expect(id).toMatch(/^kgf:[0-9a-f]{16}$/);
+    const canonical = JSON.stringify([stackId, finding.rule, finding.class, finding.subject, finding.message, 0]);
+    const digest = createHash("sha256").update(canonical, "utf8").digest("hex").slice(0, 16);
+    expect(id, "the page's canonical array is not the one the function hashes").toBe(`kgf:${digest}`);
+    expect(deriveFindingId(stackId, finding, 1), "occurrence does not separate two findings").not.toBe(id);
+  });
 });
