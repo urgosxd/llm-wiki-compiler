@@ -28,17 +28,16 @@
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import type { HealthAxisRecord } from "@repo/foundation/health-report";
-
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
 import { relationRef } from "../../routes/ingest/candidates.js";
-import { withClient } from "../../testing/per-run-database.js";
+import {
+  countStoredRelationships,
+  measureEvidenceRecord,
+  withKgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
 import {
   ATTRIBUTION_POPULATION_LABEL,
   EVIDENCE_ATTRIBUTION_AXIS,
   EVIDENCE_ATTRIBUTION_REASON,
-  measureAttribution,
 } from "./attribution.js";
 
 /**
@@ -81,48 +80,6 @@ interface EvidenceFixture {
 }
 
 /**
- * Insert the Stack's entities, in the order the spec names them.
- *
- * @param client - Connection to the fixture database.
- * @param stackId - The Stack the entities belong to.
- * @param names - Entity names, unique per Stack.
- * @returns The ids the database minted, in spec order.
- */
-async function entityRows(
-  client: Sql,
-  stackId: string,
-  names: readonly string[],
-): Promise<readonly string[]> {
-  const ids: string[] = [];
-  for (const name of names) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type)
-      values (${stackId}, ${name}, 'SYSTEM') returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost the row named ${name}`);
-    ids.push(id);
-  }
-  return ids;
-}
-
-/**
- * Insert one document, which every evidence row of the fixture points at.
- *
- * @param client - Connection to the fixture database.
- * @param stackId - The Stack the document belongs to.
- * @returns The document id.
- */
-async function documentRow(client: Sql, stackId: string): Promise<string> {
-  const rows = await client<{ id: string }[]>`
-    insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash)
-    values (${stackId}, 'source.md', ${`${stackId}/source.md`}, 1024, ${`hash-${stackId}`})
-    returning id`;
-  const documentId = rows[0]?.id;
-  if (documentId === undefined) throw new Error("document insert returned no row");
-  return documentId;
-}
-
-/**
  * Write one `kg_evidence` row for a relationship candidate, through the real ref builder.
  *
  * @param client - Connection to the fixture database.
@@ -152,10 +109,9 @@ async function evidenceRow(
  * @returns The Stack id and its edge ids, in spec order.
  */
 async function fixture(spec: FixtureSpec): Promise<EvidenceFixture> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, spec.slug);
-    const entityIds = await entityRows(client, stackId, spec.names);
-    const documentId = await documentRow(client, stackId);
+  return await withKgAxisFixture(spec.slug, async ({ client, stackId, document, entities }) => {
+    const entityIds = await entities(spec.names.map((name) => ({ name })));
+    const documentId = await document();
     const edgeIds: string[] = [];
     for (const [index, [from, to, predicate]] of spec.edges.entries()) {
       const fromEntityId = entityIds[from];
@@ -177,25 +133,6 @@ async function fixture(spec: FixtureSpec): Promise<EvidenceFixture> {
       }
     }
     return { stackId, edgeIds };
-  });
-}
-
-/** The A1c record, measured the way the route will: one connection, one handle. */
-async function measureAxis(stackId: string): Promise<HealthAxisRecord> {
-  const records = await withClient(freshDatabaseUrl(), (client) =>
-    measureAttribution(createDatabase(client), stackId),
-  );
-  const axis = records[2];
-  if (axis === undefined) throw new Error("measureAttribution produced no A1c record");
-  return axis;
-}
-
-/** How many relationship rows `stackId` holds, counted without the axis. */
-async function storedEdges(stackId: string): Promise<number> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const rows = await client<{ count: number }[]>`
-      select count(*)::int as count from ontology_relationships where stack_id = ${stackId}`;
-    return rows[0]?.count ?? -1;
   });
 }
 
@@ -230,20 +167,20 @@ describe("A1c — a Stack whose every relationship carries evidence reports sile
   it("reports 0 unevidenced rows over the Stack's real relationship population", async () => {
     const { stackId } = await fixture(CLEAN);
 
-    const axis = await measureAxis(stackId);
+    const axis = await measureEvidenceRecord(stackId);
 
     expect(axis.axis).toBe(EVIDENCE_ATTRIBUTION_AXIS);
     expect(axis.state).toBe("measured");
     expect(axis.count).toBe(0);
     expect(axis.population).toBe(3);
-    expect(axis.population).toBe(await storedEdges(stackId));
+    expect(axis.population).toBe(await countStoredRelationships(stackId));
     expect(axis.items).toEqual([]);
   });
 
   it("labels the denominator and nothing else, with presence-not-ownership in `reason`", async () => {
     const { stackId } = await fixture({ ...CLEAN, slug: "a1c-clean-label" });
 
-    const axis = await measureAxis(stackId);
+    const axis = await measureEvidenceRecord(stackId);
 
     expect(axis.populationLabel).toBe(PINNED_POPULATION_LABEL);
     expect(axis.populationLabel).toBe(ATTRIBUTION_POPULATION_LABEL);
@@ -258,7 +195,7 @@ describe("A1c — a Stack whose every relationship carries evidence reports sile
   it("states presence, never ownership: per candidate, merged rows, not one document", async () => {
     const { stackId } = await fixture({ ...CLEAN, slug: "a1c-presence" });
 
-    const axis = await measureAxis(stackId);
+    const axis = await measureEvidenceRecord(stackId);
 
     expect(axis.reason).toContain("PRESENCE and never OWNERSHIP");
     expect(axis.reason).toContain("per CANDIDATE");
@@ -274,7 +211,7 @@ describe("A1c — a relationship no extraction recorded is named, over the same 
     const { stackId, edgeIds } = await fixture(DIRTY);
     const unevidencedId = edgeIds[2];
 
-    const axis = await measureAxis(stackId);
+    const axis = await measureEvidenceRecord(stackId);
 
     expect(axis.count).toBe(1);
     expect(axis.items).toHaveLength(1);
@@ -289,8 +226,8 @@ describe("A1c — a relationship no extraction recorded is named, over the same 
     const clean = await fixture({ ...CLEAN, slug: "a1c-denominator-clean" });
     const dirty = await fixture({ ...DIRTY, slug: "a1c-denominator-dirty" });
 
-    const cleanAxis = await measureAxis(clean.stackId);
-    const dirtyAxis = await measureAxis(dirty.stackId);
+    const cleanAxis = await measureEvidenceRecord(clean.stackId);
+    const dirtyAxis = await measureEvidenceRecord(dirty.stackId);
 
     expect(dirtyAxis.population).toBe(cleanAxis.population);
     expect(dirtyAxis.population).toBe(3);
@@ -307,18 +244,19 @@ describe("A1c — the resolution, read from the ref the ingest writer really com
     // form `relationRef` writes into the ref, so an exact-spelling match would find nothing.
     const { stackId } = await fixture({ ...CLEAN, slug: "a1c-fold" });
 
-    const axis = await measureAxis(stackId);
+    const axis = await measureEvidenceRecord(stackId);
 
     expect(axis.population).toBe(3);
     expect(axis.count).toBe(0);
   });
 
   it("measures empty rather than refusing, over a Stack with no relationship row", async () => {
-    const stackId = await withClient(freshDatabaseUrl(), (client) =>
-      newStack(client, "a1c-empty"),
+    const stackId = await withKgAxisFixture(
+      "a1c-empty",
+      async (fixture) => fixture.stackId,
     );
 
-    const axis = await measureAxis(stackId);
+    const axis = await measureEvidenceRecord(stackId);
 
     // Population 0 with count 0 is a SUCCESSFUL measurement of nothing (S5, D4), not a refusal.
     expect(axis.state).toBe("measured-empty");

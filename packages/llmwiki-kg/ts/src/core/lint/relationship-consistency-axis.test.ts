@@ -25,15 +25,16 @@
  * ontology and no relationship rows is a real measurement of nothing, and refusing it would tell an
  * operator the axis was never measured when it was.
  */
-import { sql } from "drizzle-orm";
-import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
 import type { HealthAxisRecord } from "@repo/foundation/health-report";
 
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import {
+  expectMeasuredEmpty,
+  expectMeasuredShape,
+  expectRefused,
+  withKgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
 import { detectRelationshipConsistency } from "./relationship-consistency.js";
 import {
   NO_CONSTRAINT_REASON,
@@ -74,55 +75,14 @@ interface Spec {
   readonly relationships: readonly (readonly [string, number, number])[];
 }
 
-/** Insert one entity per entry, in order, so a triple can name its endpoints by position. */
-async function entityIds(
-  client: Sql,
-  stackId: string,
-  types: readonly string[],
-): Promise<readonly string[]> {
-  const ids: string[] = [];
-  for (const [index, type] of types.entries()) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type)
-      values (${stackId}, ${`Entity ${String(index)}`}, ${type}) returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost the type ${type}`);
-    ids.push(id);
-  }
-  return ids;
-}
-
-/** Store one relationship per `[type, from index, to index]` triple the case declares. */
-async function relationshipRows(
-  client: Sql,
-  stackId: string,
-  ids: readonly string[],
-  triples: readonly (readonly [string, number, number])[],
-): Promise<void> {
-  for (const [type, fromIndex, toIndex] of triples) {
-    const from = ids[fromIndex];
-    const to = ids[toIndex];
-    if (from === undefined || to === undefined) {
-      throw new Error(`a fixture never inserted entity ${String(fromIndex)} or ${String(toIndex)}`);
-    }
-    await client`
-      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-      values (${stackId}, ${from}, ${to}, ${type})`;
-  }
-}
-
 /** Build the Stack a case describes, detect its findings, then measure the record over them. */
 async function measure(slug: string, spec: Spec): Promise<HealthAxisRecord> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, slug);
-    const db = createDatabase(client);
-    if (spec.ontology !== undefined) {
-      await db.execute(
-        sql`update stacks set ontology = ${JSON.stringify(spec.ontology)}::jsonb where id = ${stackId}`,
-      );
-    }
-    const ids = await entityIds(client, stackId, spec.entityTypes);
-    await relationshipRows(client, stackId, ids, spec.relationships);
+  return await withKgAxisFixture(slug, async ({ db, stackId, build }) => {
+    await build({
+      ontology: spec.ontology,
+      entityTypes: spec.entityTypes,
+      relationships: spec.relationships,
+    });
     const findings = await detectRelationshipConsistency(db, stackId);
     return await measureRelationshipConsistency(db, stackId, findings);
   });
@@ -155,9 +115,7 @@ describe("A9 — the violating pair, counted beside every relationship row", () 
           'permit: "EMPLOYS" allows domains [COMPANY, ORGANIZATION] and ranges [PERSON]',
       },
     ]);
-    expect(Object.keys(record).sort()).toEqual(
-      ["axis", "count", "items", "population", "populationLabel", "state"].sort(),
-    );
+    expectMeasuredShape(record);
   });
 });
 
@@ -188,12 +146,10 @@ describe("A9 — a Stack that declared no ontology refuses the record", () => {
     });
 
     expect(record.axis).toBe(PINNED_AXIS);
-    expect(record.state).toBe("no-verificado");
-    expect(record.count).toBe(0);
-    expect(record.population).toBe(0);
-    expect(record.reason).toBe(PINNED_NO_ONTOLOGY_REASON);
-    expect(record.reason).toBe(NO_ONTOLOGY_DOMAIN_RANGE_REASON);
-    expect(record.items).toEqual([]);
+    expectRefused([record], {
+      pinned: PINNED_NO_ONTOLOGY_REASON,
+      served: NO_ONTOLOGY_DOMAIN_RANGE_REASON,
+    });
   });
 });
 
@@ -205,12 +161,10 @@ describe("A9 — an ontology that constrains no relationship type refuses the re
       relationships: [["EMPLOYS", 0, 1]],
     });
 
-    expect(record.state).toBe("no-verificado");
-    expect(record.count).toBe(0);
-    expect(record.population).toBe(0);
-    expect(record.reason).toBe(PINNED_NO_CONSTRAINT_REASON);
-    expect(record.reason).toBe(NO_CONSTRAINT_REASON);
-    expect(record.items).toEqual([]);
+    expectRefused([record], {
+      pinned: PINNED_NO_CONSTRAINT_REASON,
+      served: NO_CONSTRAINT_REASON,
+    });
   });
 });
 
@@ -222,9 +176,6 @@ describe("A9 — a Stack with no relationship rows is measured, never refused", 
       relationships: [],
     });
 
-    expect(record.state).toBe("measured-empty");
-    expect(record.count).toBe(0);
-    expect(record.population).toBe(0);
-    expect(record.items).toEqual([]);
+    expectMeasuredEmpty(record);
   });
 });

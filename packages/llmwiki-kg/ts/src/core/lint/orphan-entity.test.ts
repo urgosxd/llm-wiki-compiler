@@ -26,11 +26,10 @@
  * two runs must not see churn because PostgreSQL returned a name in a different heap order. The
  * case therefore names its orphans out of alphabetical order and requires the ordered list.
  */
-import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
+import { freshDatabaseUrl } from "../../schema-open-classification-harness.js";
+import { kgAxisStack, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { withClient } from "../../testing/per-run-database.js";
 import type { KgFinding } from "./findings.js";
 import { KG_ORPHAN_ENTITY_RULE, detectOrphanEntities } from "./orphan-entity.js";
@@ -50,54 +49,20 @@ function orphan(name: string): KgFinding {
   };
 }
 
-/** Insert one entity per name, in order, so a pair can name its endpoints by position. */
-async function entityIds(
-  client: Sql,
-  stackId: string,
-  names: readonly string[],
-): Promise<readonly string[]> {
-  const ids: string[] = [];
-  for (const name of names) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type)
-      values (${stackId}, ${name}, 'SYSTEM') returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost ${name}`);
-    ids.push(id);
-  }
-  return ids;
-}
-
-/** Store one edge per `[fromIndex, toIndex]` pair, under `stackId`. */
-async function edges(
-  client: Sql,
-  stackId: string,
-  ids: readonly string[],
-  pairs: readonly (readonly [number, number])[],
-): Promise<void> {
-  for (const [index, [fromIndex, toIndex]] of pairs.entries()) {
-    const from = ids[fromIndex];
-    const to = ids[toIndex];
-    if (from === undefined || to === undefined) {
-      throw new Error(`a fixture never inserted entity ${String(fromIndex)} or ${String(toIndex)}`);
-    }
-    await client`
-      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-      values (${stackId}, ${from}, ${to}, ${`links-${String(index)}`})`;
-  }
-}
-
 /** Build the Stack a case describes and run the detector over it. */
 async function lint(
   slug: string,
   names: readonly string[],
   pairs: readonly (readonly [number, number])[],
 ): Promise<readonly KgFinding[]> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, slug);
-    const ids = await entityIds(client, stackId, names);
-    await edges(client, stackId, ids, pairs);
-    return await detectOrphanEntities(createDatabase(client), stackId);
+  return await withKgAxisFixture(slug, async ({ db, stackId, entities, relationships }) => {
+    const ids = await entities(names.map((name) => ({ name })));
+    // One edge per pair, typed by its position so two rows never share a type by accident.
+    await relationships(
+      ids,
+      pairs.map(([from, to], index) => [`links-${String(index)}`, from, to] as const),
+    );
+    return await detectOrphanEntities(db, stackId);
   });
 }
 
@@ -141,15 +106,15 @@ describe("A5 — determinism: one order, whatever the rows say", () => {
 describe("A5 — the Stack is the scope of the connection", () => {
   it("does not let another Stack's relationship row save an entity from being an orphan", async () => {
     const findings = await withClient(freshDatabaseUrl(), async (client) => {
-      const stackId = await newStack(client, "lint-orphan-scope-home");
-      const [home] = await entityIds(client, stackId, ["Ledger"]);
-      const otherStackId = await newStack(client, "lint-orphan-scope-other");
-      const source = await entityIds(client, otherStackId, ["Billing Service"]);
-      if (home === undefined || source[0] === undefined) throw new Error("fixture lost an entity");
+      const homeStack = await kgAxisStack(client, "lint-orphan-scope-home");
+      const otherStack = await kgAxisStack(client, "lint-orphan-scope-other");
+      const [home] = await homeStack.entities([{ name: "Ledger" }]);
+      const [source] = await otherStack.entities([{ name: "Billing Service" }]);
+      if (home === undefined || source === undefined) throw new Error("fixture lost an entity");
       await client`
         insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-        values (${otherStackId}, ${source[0]}, ${home}, 'foreign-edge')`;
-      return await detectOrphanEntities(createDatabase(client), stackId);
+        values (${otherStack.stackId}, ${source}, ${home}, 'foreign-edge')`;
+      return await detectOrphanEntities(homeStack.db, homeStack.stackId);
     });
 
     expect(findings).toEqual([orphan("Ledger")]);

@@ -76,7 +76,8 @@ import type { HealthAxisRecord } from "@repo/foundation/health-report";
 
 import { createDatabase } from "../../db.js";
 import { entityRef, relationRef } from "../../routes/ingest/candidates.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
+import { freshDatabaseUrl } from "../../schema-open-classification-harness.js";
+import { expectMeasured, idOf, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { withClient } from "../../testing/per-run-database.js";
 import { detectMissingRelations } from "../lint/missing-relation.js";
 import { measureMissingRelations } from "../lint/missing-relation-axis.js";
@@ -104,10 +105,9 @@ type EvidenceSpec =
 /** One edge, as `[fromName, toName, verdict]`, linked in declaration order. */
 type EdgeSpec = readonly [string, string, "accepted" | "rejected"];
 
-/** What a fixture created, so a case can assert on ids instead of on prose. */
+/** What a fixture created, so a case can assert on the Stack instead of on prose. */
 interface Fixture {
   readonly stackId: string;
-  readonly ids: Readonly<Record<string, string>>;
 }
 
 /** Run A6 over a Stack the way the lint does: detect first, then measure the findings. */
@@ -126,44 +126,6 @@ async function measureOrphans(stackId: string): Promise<HealthAxisRecord> {
     const findings = await detectOrphanEntities(db, stackId);
     return await measureOrphanEntities(db, stackId, findings);
   });
-}
-
-/** The entity id a fixture created under `name`, refusing a name it never used. */
-function idOf(ids: Readonly<Record<string, string>>, name: string): string {
-  const id = ids[name];
-  if (id === undefined) throw new Error(`the fixture created no entity named ${name}`);
-  return id;
-}
-
-/** Insert the one document every span of a fixture belongs to, and return its id. */
-async function insertDocument(client: Sql, stackId: string, slug: string): Promise<string> {
-  const rows = await client<{ id: string }[]>`
-    insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash)
-    values (${stackId}, ${`${slug}.md`}, ${`${stackId}/${slug}.md`}, ${1024},
-            ${`hash-${slug}`})
-    returning id`;
-  const id = rows[0]?.id;
-  if (id === undefined) throw new Error(`document insert lost ${slug}.md`);
-  return id;
-}
-
-/** Insert one entity with an EXPLICIT identity key, and return its id. */
-async function insertEntity(client: Sql, stackId: string, entity: EntitySpec): Promise<string> {
-  const rows =
-    entity.verdict === "rejected"
-      ? await client<{ id: string }[]>`
-          insert into ontology_entities
-            (stack_id, name, type, identity_key, ontology_verdict, ontology_rejection_reason)
-          values (${stackId}, ${entity.name}, 'SYSTEM', ${entity.identityKey}, 'rejected',
-                  'UNKNOWN_ENTITY_TYPE')
-          returning id`
-      : await client<{ id: string }[]>`
-          insert into ontology_entities (stack_id, name, type, identity_key)
-          values (${stackId}, ${entity.name}, 'SYSTEM', ${entity.identityKey})
-          returning id`;
-  const id = rows[0]?.id;
-  if (id === undefined) throw new Error(`entity insert lost ${entity.name}`);
-  return id;
 }
 
 /** Insert one `kg_evidence` row through the ref builder ingest uses for its kind. */
@@ -219,7 +181,7 @@ async function insertEdge(
  * @param entities - Each entity's name, identity key and verdict, in creation order.
  * @param evidence - One `kg_evidence` row per entry, all in the one document.
  * @param edges - Directed edges as `[fromName, toName, verdict]`, linked in order.
- * @returns The Stack id and the ids of every entity created, keyed by name.
+ * @returns The Stack id the case measures over.
  */
 async function fixture(
   slug: string,
@@ -227,20 +189,16 @@ async function fixture(
   evidence: readonly EvidenceSpec[],
   edges: readonly EdgeSpec[],
 ): Promise<Fixture> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, slug);
-    const documentId = await insertDocument(client, stackId, slug);
-    const ids: Record<string, string> = {};
-    for (const entity of entities) {
-      ids[entity.name] = await insertEntity(client, stackId, entity);
-    }
+  return await withKgAxisFixture(slug, async ({ client, stackId, document, namedEntities }) => {
+    const documentId = await document();
+    const ids = await namedEntities(entities);
     for (const spec of evidence) {
       await insertEvidence(client, stackId, documentId, spec);
     }
     for (const [index, [from, to, verdict]] of edges.entries()) {
       await insertEdge(client, stackId, idOf(ids, from), idOf(ids, to), `links-${String(index)}`, verdict);
     }
-    return { stackId, ids };
+    return { stackId };
   });
 }
 
@@ -265,9 +223,7 @@ describe("maintenance axes — an A6 self-pair guard over two evidence rows in o
     // One chunk, two DISTINCT entities: one pair, one missing relation — not two pairs and not
     // a pair whose halves are the same id. The item's id is the finding's SUBJECT, because the
     // measurement names what the detector reported and names it the way the detector did.
-    expect(axis.state).toBe("measured");
-    expect(axis.population).toBe(1);
-    expect(axis.count).toBe(1);
+    expectMeasured(axis, 1, 1);
     expect(axis.items).toHaveLength(1);
     const halves = (axis.items[0]?.id ?? "").split(" and ");
     expect(halves).toHaveLength(2);
@@ -333,9 +289,7 @@ describe("maintenance axes — an A6 fixture pinning chunk scope and a refused l
 
     // One pair — Alpha and Gamma sharing chunk 2 — and it is linked by the REFUSED edge, so the
     // count is zero over a population of one rather than a measurement of nothing.
-    expect(axis.state).toBe("measured");
-    expect(axis.population).toBe(1);
-    expect(axis.count).toBe(0);
+    expectMeasured(axis, 1, 0);
     expect(axis.items).toEqual([]);
   });
 });
@@ -364,9 +318,7 @@ describe("maintenance axes — A6 resolves evidence by exact ref equality", () =
 
     // One pair, not three: the phantom pair is absent AND the real one is present, so a guard
     // that silenced both would be a different bug wearing the same test.
-    expect(axis.state).toBe("measured");
-    expect(axis.population).toBe(1);
-    expect(axis.count).toBe(1);
+    expectMeasured(axis, 1, 1);
     expect(axis.items[0]?.id).toBe("'Contract Review' and 'Jordan Legal'");
     expect(axis.items[0]?.detail).toContain("Jordan Legal");
   });
@@ -393,8 +345,7 @@ describe("maintenance axes — no verdict filter on either side", () => {
 
     // One pair — chunk 0's two entities — and chunk 1's loner contributes none. A rejected entity
     // was extracted from its chunk like any other; its refusal is A4's finding, not a filter here.
-    expect(axis.population).toBe(1);
-    expect(axis.count).toBe(1);
+    expectMeasured(axis, 1, 1);
     expect(axis.items[0]?.detail).toContain("Rogue Import");
   });
 

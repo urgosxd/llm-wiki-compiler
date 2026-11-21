@@ -49,13 +49,11 @@ import { fileURLToPath } from "node:url";
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import type { HealthAxisRecord } from "@repo/foundation/health-report";
-
-import { createDatabase } from "../../db.js";
 import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
 import { relationRef } from "../../routes/ingest/candidates.js";
+import { expectMeasured, measureEvidenceRecord } from "../../testing/kg-axis-suite.js";
 import { withClient } from "../../testing/per-run-database.js";
-import { EVIDENCE_ATTRIBUTION_AXIS, measureAttribution } from "./attribution.js";
+import { EVIDENCE_ATTRIBUTION_AXIS } from "./attribution.js";
 
 /** One spelling the fold must treat as one label, and the plain label it is paired with. */
 interface Spelling {
@@ -132,16 +130,6 @@ async function evidencedFixture(slug: string, spelling: Spelling): Promise<strin
   });
 }
 
-/** The A1c record, measured the way the route does: one connection, one handle. */
-async function measureAxis(stackId: string): Promise<HealthAxisRecord> {
-  const records = await withClient(freshDatabaseUrl(), (client) =>
-    measureAttribution(createDatabase(client), stackId),
-  );
-  const axis = records[2];
-  if (axis === undefined) throw new Error("measureAttribution produced no A1c record");
-  return axis;
-}
-
 /** The path of the module whose source the structural block reads. */
 const ATTRIBUTION_SOURCE = fileURLToPath(new URL("./attribution.ts", import.meta.url));
 
@@ -153,14 +141,12 @@ describe("A1c resolves evidence through the one real fold, not a second one in S
         spelling,
       );
 
-      const axis = await measureAxis(stackId);
+      const axis = await measureEvidenceRecord(stackId);
 
       expect(axis.axis).toBe(EVIDENCE_ATTRIBUTION_AXIS);
-      expect(axis.state).toBe("measured");
       // An evidenced row owes silence. A count of 1 here is a FALSE finding: the row carries a
       // real kg_evidence row, written by the same ref constructor ingest uses.
-      expect(axis.count).toBe(0);
-      expect(axis.population).toBe(1);
+      expectMeasured(axis, 1, 0);
       expect(axis.items).toEqual([]);
     });
   }

@@ -40,10 +40,14 @@ import type { Sql } from "postgres";
 
 import type { HealthAxisRecord } from "@repo/foundation/health-report";
 
-import { createDatabase } from "../../db.js";
 import { entityRef } from "../../routes/ingest/candidates.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import {
+  type KgAxisFixture,
+  expectMeasured,
+  expectMeasuredEmpty,
+  expectMeasuredShape,
+  withKgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
 import {
   MISSING_RELATION_AXIS,
   MISSING_RELATION_POPULATION_LABEL,
@@ -98,36 +102,6 @@ const TWO_CHUNKS: readonly SpanSpec[] = [
   { identityKey: "ledger", chunkIndex: 1 },
 ];
 
-/** Insert the fixture's one document and answer its id. */
-async function seedDocument(client: Sql, stackId: string, slug: string): Promise<string> {
-  const document = await client<{ id: string }[]>`
-    insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash)
-    values (${stackId}, ${`${slug}.md`}, ${`${stackId}/${slug}.md`}, ${1024},
-            ${`hash-${slug}`})
-    returning id`;
-  const documentId = document[0]?.id;
-  if (documentId === undefined) throw new Error(`document insert lost ${slug}.md`);
-  return documentId;
-}
-
-/** Insert one entity row per spec and answer their ids, in insertion order. */
-async function seedEntities(
-  client: Sql,
-  stackId: string,
-  entities: readonly EntitySpec[],
-): Promise<readonly string[]> {
-  const ids: string[] = [];
-  for (const entity of entities) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type, identity_key)
-      values (${stackId}, ${entity.name}, 'SYSTEM', ${entity.identityKey}) returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost ${entity.name}`);
-    ids.push(id);
-  }
-  return ids;
-}
-
 /** Insert one evidence row per span, naming the entity by the identity key the span carries. */
 async function seedSpans(
   client: Sql,
@@ -159,25 +133,21 @@ async function seedSpans(
  * the fixture cannot seed evidence against the WRONG document: the document id never leaves this
  * function without the rows that reference it.
  *
- * @param client - The per-run client the fixture writes through.
- * @param stackId - The Stack every row belongs to.
- * @param slug - The case's slug; it names the document and its hash, keeping fixtures distinct.
+ * @param fixture - The Stack to fill; its own name names the document.
  * @param entities - One entity row per entry, named by position.
  * @param spans - One evidence row per entry: which entity read which chunk of the document.
  * @param linked - Whether to join the first two entities with a relationship row.
  * @returns The document every evidence row names.
  */
 async function seedChunkedStack(
-  client: Sql,
-  stackId: string,
-  slug: string,
+  fixture: KgAxisFixture,
   entities: readonly EntitySpec[],
   spans: readonly SpanSpec[],
   linked: boolean,
 ): Promise<{ documentId: string }> {
-  const documentId = await seedDocument(client, stackId, slug);
-  const ids = await seedEntities(client, stackId, entities);
-  await seedSpans(client, stackId, documentId, spans, ids, linked);
+  const documentId = await fixture.document();
+  const ids = await fixture.entities(entities);
+  await seedSpans(fixture.client, fixture.stackId, documentId, spans, ids, linked);
   return { documentId };
 }
 
@@ -188,15 +158,13 @@ async function measure(
   spans: readonly SpanSpec[],
   linked: boolean,
 ): Promise<Fixture> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, slug);
-    const { documentId } = await seedChunkedStack(client, stackId, slug, entities, spans, linked);
-    const db = createDatabase(client);
-    const findings = await detectMissingRelations(db, stackId);
+  return await withKgAxisFixture(slug, async (fixture) => {
+    const { documentId } = await seedChunkedStack(fixture, entities, spans, linked);
+    const findings = await detectMissingRelations(fixture.db, fixture.stackId);
     return {
       documentId,
       findings,
-      record: await measureMissingRelations(db, stackId, findings),
+      record: await measureMissingRelations(fixture.db, fixture.stackId, findings),
     };
   });
 }
@@ -220,10 +188,7 @@ describe("A6 — measured over the findings, under the shipped record's identity
 
     expect(fixture.record.axis).toBe(PINNED_AXIS);
     expect(fixture.record.axis).toBe(MISSING_RELATION_AXIS);
-    expect(fixture.record.state).toBe("measured");
-    expect(fixture.record.count).toBe(1);
-    expect(fixture.record.population).toBe(1);
-    expect(fixture.record.count).toBeLessThanOrEqual(fixture.record.population);
+    expectMeasured(fixture.record, 1, 1);
     expect(fixture.record.populationLabel).toBe(PINNED_POPULATION_LABEL);
     expect(fixture.record.populationLabel).toBe(MISSING_RELATION_POPULATION_LABEL);
     expect(fixture.record.reason).toBeUndefined();
@@ -233,19 +198,14 @@ describe("A6 — measured over the findings, under the shipped record's identity
         detail: messageOf(fixture.documentId, 0),
       },
     ]);
-    expect(Object.keys(fixture.record).sort()).toEqual(
-      ["axis", "count", "items", "population", "populationLabel", "state"].sort(),
-    );
+    expectMeasuredShape(fixture.record);
   });
 
   it("measures a linked pair as a zero over a real population, never as a refusal", async () => {
     const fixture = await measure("a6-axis-linked", PAIR, SAME_CHUNK, true);
 
-    expect(fixture.record.state).toBe("measured");
-    expect(fixture.record.count).toBe(0);
     // One pair, no relation joining it left missing: 0 of 1, not 0 of nothing.
-    expect(fixture.record.population).toBe(1);
-    expect(fixture.record.count).toBeLessThanOrEqual(fixture.record.population);
+    expectMeasured(fixture.record, 1, 0);
     expect(fixture.record.items).toEqual([]);
   });
 });
@@ -263,10 +223,7 @@ describe("A6 — a pair missing in several chunks is one subject", () => {
 
     // The record's unit: one subject, the unordered pair, counted once over the one pair the
     // shipped label counts once however many chunks it shares.
-    expect(fixture.record.state).toBe("measured");
-    expect(fixture.record.count).toBe(1);
-    expect(fixture.record.population).toBe(1);
-    expect(fixture.record.count).toBeLessThanOrEqual(fixture.record.population);
+    expectMeasured(fixture.record, 1, 1);
     expect(fixture.record.items).toEqual([
       {
         id: "'Billing Service' and 'Ledger'",
@@ -292,10 +249,7 @@ describe("A6 — distinct missing pairs stay distinct subjects", () => {
 
     // Pair (billing service, ledger) reads chunk 0; pair (invoice, ledger) reads chunk 1.
     expect(fixture.findings).toHaveLength(2);
-    expect(fixture.record.state).toBe("measured");
-    expect(fixture.record.count).toBe(2);
-    expect(fixture.record.population).toBe(2);
-    expect(fixture.record.count).toBeLessThanOrEqual(fixture.record.population);
+    expectMeasured(fixture.record, 2, 2);
     expect(fixture.record.items).toEqual([
       {
         id: "'Billing Service' and 'Ledger'",
@@ -313,11 +267,7 @@ describe("A6 — a Stack whose evidence co-observes no pair is measured, never r
   it("measures nothing as a measurement of nothing", async () => {
     const fixture = await measure("a6-axis-empty", PAIR, [], false);
 
-    expect(fixture.record.state).toBe("measured-empty");
-    expect(fixture.record.count).toBe(0);
-    expect(fixture.record.population).toBe(0);
-    expect(fixture.record.count).toBeLessThanOrEqual(fixture.record.population);
-    expect(fixture.record.items).toEqual([]);
+    expectMeasuredEmpty(fixture.record);
     expect(fixture.record.reason).toBeUndefined();
   });
 });

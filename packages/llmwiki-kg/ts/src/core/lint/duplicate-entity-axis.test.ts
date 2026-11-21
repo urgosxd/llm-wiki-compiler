@@ -21,9 +21,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import { expectRefusedShape, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import {
   DUPLICATE_ENTITY_AXIS,
   DUPLICATE_ENTITY_REASON,
@@ -59,24 +57,20 @@ const PINNED_REASON =
 
 describe("A7 — a duplicate entity is unrepresentable, so the record refuses", () => {
   it("reports no-verificado under the axis id the health report already serves", async () => {
-    const record = await withClient(freshDatabaseUrl(), async (client) =>
-      measureDuplicateEntities(createDatabase(client), "no-stack-is-read"),
+    // A Stack exists and is still not read: this refusal is knowledge about the schema, not a
+    // result about any data.
+    const record = await withKgAxisFixture("a7-refusal", async (fixture) =>
+      measureDuplicateEntities(fixture.db, "no-stack-is-read"),
     );
 
     expect(record.axis).toBe(PINNED_AXIS);
     expect(record.axis).toBe(DUPLICATE_ENTITY_AXIS);
-    expect(record.state).toBe("no-verificado");
-    expect(record.count).toBe(0);
-    expect(record.population).toBe(0);
-    expect(record.items).toEqual([]);
-    expect(Object.keys(record).sort()).toEqual(
-      ["axis", "count", "items", "population", "reason", "state"].sort(),
-    );
+    expectRefusedShape(record);
   });
 
   it("carries the shipped reason verbatim, never a second wording of it", async () => {
-    const record = await withClient(freshDatabaseUrl(), async (client) =>
-      measureDuplicateEntities(createDatabase(client), "no-stack-is-read"),
+    const record = await withKgAxisFixture("a7-reason", async (fixture) =>
+      measureDuplicateEntities(fixture.db, "no-stack-is-read"),
     );
 
     expect(record.reason).toBe(PINNED_REASON);

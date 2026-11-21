@@ -24,15 +24,16 @@
  * declared type's rows: it counts towards the population and towards neither the declared count
  * nor the items. A fold would make the two agree, and the campaign forbids a second fold.
  */
-import { sql } from "drizzle-orm";
-import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
 import type { HealthAxisRecord } from "@repo/foundation/health-report";
 
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import {
+  expectMeasuredShape,
+  expectRefused,
+  typeRows,
+  withKgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
 import * as compositionModule from "./type-composition-axis.js";
 import {
   ENTITY_COMPOSITION_AXIS,
@@ -64,58 +65,13 @@ interface Spec {
   readonly relationshipTypes?: readonly string[];
 }
 
-/** Insert one entity per type, named by position so two entities never share a name. */
-async function entityRows(
-  client: Sql,
-  stackId: string,
-  types: readonly string[],
-): Promise<readonly string[]> {
-  const ids: string[] = [];
-  for (const [index, type] of types.entries()) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type)
-      values (${stackId}, ${`Entity ${String(index)}`}, ${type}) returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost the type ${type}`);
-    ids.push(id);
-  }
-  return ids;
-}
-
-/** Store one relationship per type, between the fixture's first two entities. */
-async function relationshipRows(
-  client: Sql,
-  stackId: string,
-  entityIds: readonly string[],
-  types: readonly string[],
-): Promise<void> {
-  if (types.length === 0) return;
-  const from = entityIds[0];
-  const to = entityIds[1];
-  if (from === undefined || to === undefined) {
-    throw new Error("a fixture needs two entities before it can store a relationship row");
-  }
-  for (const type of types) {
-    await client`
-      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-      values (${stackId}, ${from}, ${to}, ${type})`;
-  }
-}
-
 /** Build the Stack a case describes, then measure both records over it. */
-async function measure(slug: string, spec: Spec): Promise<readonly [HealthAxisRecord, HealthAxisRecord]> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, slug);
-    const db = createDatabase(client);
-    if (spec.ontology !== undefined) {
-      // `JSON.stringify(...)::jsonb` is the index's own write idiom; a jsonb STRING instead of an
-      // object violates `valid_ontology_is_object`.
-      await db.execute(
-        sql`update stacks set ontology = ${JSON.stringify(spec.ontology)}::jsonb where id = ${stackId}`,
-      );
-    }
-    const entityIds = await entityRows(client, stackId, spec.entityTypes);
-    await relationshipRows(client, stackId, entityIds, spec.relationshipTypes ?? []);
+async function measure(
+  slug: string,
+  spec: Spec,
+): Promise<readonly [HealthAxisRecord, HealthAxisRecord]> {
+  return await withKgAxisFixture(slug, async ({ db, stackId, build }) => {
+    await build(typeRows({ ...spec, relationshipTypes: spec.relationshipTypes ?? [] }));
     return await measureTypeComposition(db, stackId);
   });
 }
@@ -183,14 +139,10 @@ describe("A11 — a Stack that declared no ontology refuses BOTH records", () =>
     expect(records).toHaveLength(2);
     expect(records[0]?.axis).toBe(ENTITY_COMPOSITION_AXIS);
     expect(records[1]?.axis).toBe(RELATIONSHIP_COMPOSITION_AXIS);
-    for (const record of records) {
-      expect(record.state).toBe("no-verificado");
-      expect(record.count).toBe(0);
-      expect(record.population).toBe(0);
-      expect(record.reason).toBe(PINNED_NO_ONTOLOGY_REASON);
-      expect(record.reason).toBe(NO_ONTOLOGY_COMPOSITION_REASON);
-      expect(record.items).toEqual([]);
-    }
+    expectRefused(records, {
+      pinned: PINNED_NO_ONTOLOGY_REASON,
+      served: NO_ONTOLOGY_COMPOSITION_REASON,
+    });
   });
 });
 
@@ -225,10 +177,7 @@ describe("A11 — a measurement, never a rule", () => {
     });
 
     for (const record of records) {
-      expect(Object.keys(record).sort()).toEqual(
-        ["axis", "count", "items", "population", "populationLabel", "state"].sort(),
-      );
-      expect(record).not.toHaveProperty("direction");
+      expectMeasuredShape(record);
       expect(record).not.toHaveProperty("rule");
       expect(record).not.toHaveProperty("severity");
     }

@@ -28,10 +28,12 @@
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import type { HealthAxisRecord } from "@repo/foundation/health-report";
-
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { createDatabase } from "../../db.js";
+import { freshDatabaseUrl } from "../../schema-open-classification-harness.js";
+import {
+  countStoredRelationships,
+  measureAttributionRecords,
+  withKgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
 import { withClient } from "../../testing/per-run-database.js";
 import {
   ATTRIBUTION_POPULATION_LABEL,
@@ -39,7 +41,6 @@ import {
   DIRECT_ATTRIBUTION_REASON,
   TRANSITIVE_ATTRIBUTION_AXIS,
   TRANSITIVE_ATTRIBUTION_REASON,
-  measureAttribution,
 } from "./attribution.js";
 
 /**
@@ -91,31 +92,6 @@ interface AttributionFixture {
 }
 
 /**
- * Insert one entity per name, returning their ids in the order the names were given.
- *
- * @param client - Connection to the fixture database.
- * @param stackId - The Stack the entities belong to.
- * @param names - Entity names, unique per Stack.
- * @returns The ids the database minted.
- */
-async function namedEntities(
-  client: Sql,
-  stackId: string,
-  names: readonly string[],
-): Promise<readonly string[]> {
-  const ids: string[] = [];
-  for (const name of names) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type)
-      values (${stackId}, ${name}, 'SYSTEM') returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost the row named ${name}`);
-    ids.push(id);
-  }
-  return ids;
-}
-
-/**
  * Give each indexed entity one source document, through ONE document row.
  *
  * One document mentions several entities, which is the ordinary case: the join table is
@@ -124,22 +100,17 @@ async function namedEntities(
  *
  * @param client - Connection to the fixture database.
  * @param stackId - The Stack the documents belong to.
+ * @param documentId - The one document {@link KgAxisFixture.document} stored.
  * @param entityIds - Every entity of the Stack, indexed as the spec names them.
  * @param sourced - Indexes of the entities a document fed.
  */
 async function sourceDocuments(
   client: Sql,
   stackId: string,
+  documentId: string,
   entityIds: readonly string[],
   sourced: readonly number[],
 ): Promise<void> {
-  if (sourced.length === 0) return;
-  const rows = await client<{ id: string }[]>`
-    insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash)
-    values (${stackId}, 'source.md', ${`${stackId}/source.md`}, 1024, ${`hash-${stackId}`})
-    returning id`;
-  const documentId = rows[0]?.id;
-  if (documentId === undefined) throw new Error("document insert returned no row");
   for (const index of sourced) {
     const entityId = entityIds[index];
     if (entityId === undefined) throw new Error(`fixture names entity ${String(index)} that it never created`);
@@ -185,33 +156,15 @@ async function edgeRow(
  * @returns The Stack id and the edge ids it created.
  */
 async function fixture(spec: FixtureSpec): Promise<AttributionFixture> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, spec.slug);
-    const entityIds = await namedEntities(client, stackId, spec.names);
-    await sourceDocuments(client, stackId, entityIds, spec.sourced);
+  return await withKgAxisFixture(spec.slug, async ({ client, stackId, document, entities }) => {
+    const entityIds = await entities(spec.names.map((name) => ({ name })));
+    const documentId = await document();
+    await sourceDocuments(client, stackId, documentId, entityIds, spec.sourced);
     const edgeIds: string[] = [];
     for (const edge of spec.edges) {
       edgeIds.push(await edgeRow(client, stackId, entityIds, edge));
     }
     return { stackId, edgeIds };
-  });
-}
-
-/** Both records, run the way the route will: one connection, one handle. */
-async function measure(
-  stackId: string,
-): Promise<readonly [HealthAxisRecord, HealthAxisRecord, HealthAxisRecord]> {
-  return await withClient(freshDatabaseUrl(), async (client) =>
-    measureAttribution(createDatabase(client), stackId),
-  );
-}
-
-/** How many relationship rows `stackId` holds, counted without the axis. */
-async function storedEdges(stackId: string): Promise<number> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const rows = await client<{ count: number }[]>`
-      select count(*)::int as count from ontology_relationships where stack_id = ${stackId}`;
-    return rows[0]?.count ?? -1;
   });
 }
 
@@ -257,20 +210,20 @@ describe("A1b — a Stack whose every edge is attributable reports silence, with
   it("reports 0 unattributable rows over the Stack's real relationship population", async () => {
     const { stackId } = await fixture(CLEAN);
 
-    const [, transitive] = await measure(stackId);
+    const [, transitive] = await measureAttributionRecords(stackId);
 
     expect(transitive.axis).toBe(TRANSITIVE_ATTRIBUTION_AXIS);
     expect(transitive.state).toBe("measured");
     expect(transitive.count).toBe(0);
     expect(transitive.population).toBe(3);
-    expect(transitive.population).toBe(await storedEdges(stackId));
+    expect(transitive.population).toBe(await countStoredRelationships(stackId));
     expect(transitive.items).toEqual([]);
   });
 
   it("labels the denominator and nothing else, with the caveat kept in `reason`", async () => {
     const { stackId } = await fixture({ ...CLEAN, slug: "a1b-clean-label" });
 
-    const [, transitive] = await measure(stackId);
+    const [, transitive] = await measureAttributionRecords(stackId);
 
     expect(transitive.populationLabel).toBe(PINNED_POPULATION_LABEL);
     expect(transitive.populationLabel).toBe(ATTRIBUTION_POPULATION_LABEL);
@@ -288,8 +241,8 @@ describe("A1b — a Stack whose every edge is attributable reports silence, with
     const clean = await fixture({ ...CLEAN, slug: "a1b-derived-clean" });
     const dirty = await fixture({ ...DIRTY, slug: "a1b-derived-dirty" });
 
-    const [, cleanTransitive] = await measure(clean.stackId);
-    const [, dirtyTransitive] = await measure(dirty.stackId);
+    const [, cleanTransitive] = await measureAttributionRecords(clean.stackId);
+    const [, dirtyTransitive] = await measureAttributionRecords(dirty.stackId);
 
     // `count` is the FINDING — the unattributable rows — so a clean fixture reads 0 of N
     // and the attributable figure is whatever the denominator has left over.
@@ -309,7 +262,7 @@ describe("A1b — a known unattributable edge is named, over the same denominato
     const { stackId, edgeIds } = await fixture(DIRTY);
     const unmatchedEdgeId = edgeIds[2];
 
-    const [, transitive] = await measure(stackId);
+    const [, transitive] = await measureAttributionRecords(stackId);
 
     expect(transitive.count).toBe(1);
     expect(transitive.items).toHaveLength(1);
@@ -324,8 +277,8 @@ describe("A1b — a known unattributable edge is named, over the same denominato
     const clean = await fixture({ ...CLEAN, slug: "a1b-denominator-clean" });
     const dirty = await fixture({ ...DIRTY, slug: "a1b-denominator-dirty" });
 
-    const [, cleanTransitive] = await measure(clean.stackId);
-    const [, dirtyTransitive] = await measure(dirty.stackId);
+    const [, cleanTransitive] = await measureAttributionRecords(clean.stackId);
+    const [, dirtyTransitive] = await measureAttributionRecords(dirty.stackId);
 
     expect(dirtyTransitive.population).toBe(cleanTransitive.population);
     expect(dirtyTransitive.population).toBe(3);
@@ -341,20 +294,20 @@ describe("A1a — direct attribution is structurally zero over a populated Stack
   it("reports 0 with the Stack's relationship population, and names nothing", async () => {
     const { stackId } = await fixture({ ...DIRTY, slug: "a1a-populated" });
 
-    const [direct] = await measure(stackId);
+    const [direct] = await measureAttributionRecords(stackId);
 
     expect(direct.axis).toBe(DIRECT_ATTRIBUTION_AXIS);
     expect(direct.state).toBe("measured");
     expect(direct.count).toBe(0);
     expect(direct.population).toBe(3);
-    expect(direct.population).toBe(await storedEdges(stackId));
+    expect(direct.population).toBe(await countStoredRelationships(stackId));
     expect(direct.items).toEqual([]);
   });
 
   it("says the 0 is structural, with the schema citation and no claim about the data", async () => {
     const { stackId } = await fixture({ ...DIRTY, slug: "a1a-reason" });
 
-    const [direct] = await measure(stackId);
+    const [direct] = await measureAttributionRecords(stackId);
 
     expect(direct.reason).toBe(PINNED_DIRECT_REASON);
     expect(direct.reason).toBe(DIRECT_ATTRIBUTION_REASON);

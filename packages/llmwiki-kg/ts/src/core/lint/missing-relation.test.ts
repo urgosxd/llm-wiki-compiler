@@ -30,10 +30,8 @@
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import { createDatabase } from "../../db.js";
 import { entityRef } from "../../routes/ingest/candidates.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import { idOf, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import type { KgFinding } from "./findings.js";
 import { detectMissingRelations } from "./missing-relation.js";
 
@@ -60,32 +58,6 @@ interface Fixture {
   readonly findings: readonly KgFinding[];
 }
 
-/** Insert the one document every span of a fixture belongs to, and return its id. */
-async function insertDocument(client: Sql, stackId: string, slug: string): Promise<string> {
-  const rows = await client<{ id: string }[]>`
-    insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash)
-    values (${stackId}, ${`${slug}.md`}, ${`${stackId}/${slug}.md`}, ${1024}, ${`hash-${slug}`})
-    returning id`;
-  const id = rows[0]?.id;
-  if (id === undefined) throw new Error(`document insert lost ${slug}.md`);
-  return id;
-}
-
-/** Insert one entity with an EXPLICIT identity key, and return its id. */
-async function insertEntity(
-  client: Sql,
-  stackId: string,
-  entity: EntitySpec,
-): Promise<string> {
-  const rows = await client<{ id: string }[]>`
-    insert into ontology_entities (stack_id, name, type, identity_key)
-    values (${stackId}, ${entity.name}, 'SYSTEM', ${entity.identityKey})
-    returning id`;
-  const id = rows[0]?.id;
-  if (id === undefined) throw new Error(`entity insert lost ${entity.name}`);
-  return id;
-}
-
 /** Insert the evidence rows one span declares, through the ref builder the ingest path uses. */
 async function insertEvidence(
   client: Sql,
@@ -109,27 +81,21 @@ async function lint(
   spans: readonly SpanSpec[],
   edges: readonly EdgeSpec[],
 ): Promise<Fixture> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, slug);
-    const documentId = await insertDocument(client, stackId, slug);
-    const ids = new Map<string, string>();
-    for (const entity of entities) {
-      ids.set(entity.name, await insertEntity(client, stackId, entity));
-    }
-    for (const span of spans) await insertEvidence(client, stackId, documentId, span);
-    for (const [from, to] of edges) {
-      const fromId = ids.get(from);
-      const toId = ids.get(to);
-      if (fromId === undefined || toId === undefined) {
-        throw new Error(`edge "${from}" -> "${to}" names an entity the fixture never created`);
+  return await withKgAxisFixture(
+    slug,
+    async ({ client, db, stackId, document, namedEntities }) => {
+      const documentId = await document();
+      const ids = await namedEntities(entities);
+      for (const span of spans) await insertEvidence(client, stackId, documentId, span);
+      for (const [from, to] of edges) {
+        await client`
+          insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
+          values (${stackId}, ${idOf(ids, from)}, ${idOf(ids, to)}, 'links')`;
       }
-      await client`
-        insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-        values (${stackId}, ${fromId}, ${toId}, 'links')`;
-    }
-    const findings = await detectMissingRelations(createDatabase(client), stackId);
-    return { documentId, findings };
-  });
+      const findings = await detectMissingRelations(db, stackId);
+      return { documentId, findings };
+    },
+  );
 }
 
 /** The two entities nearly every case measures, so a case names only what it changes. */

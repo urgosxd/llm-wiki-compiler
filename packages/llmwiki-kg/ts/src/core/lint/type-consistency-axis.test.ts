@@ -26,15 +26,16 @@
  * refusal is not being used as a catch-all is to measure a Stack with no rows against a
  * declaration: that is a real measurement of nothing, and it must not read as `no-verificado`.
  */
-import { sql } from "drizzle-orm";
-import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
 import type { HealthAxisRecord } from "@repo/foundation/health-report";
 
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import {
+  expectMeasuredShape,
+  expectRefused,
+  typeRows,
+  withKgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
 import type { KgFinding } from "./findings.js";
 import { detectTypeConsistency } from "./type-consistency.js";
 import {
@@ -75,58 +76,10 @@ interface Spec {
   readonly relationshipTypes: readonly string[];
 }
 
-/** Insert one entity per type, named by position so two entities never share a name. */
-async function entityRows(
-  client: Sql,
-  stackId: string,
-  types: readonly string[],
-): Promise<readonly string[]> {
-  const ids: string[] = [];
-  for (const [index, type] of types.entries()) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type)
-      values (${stackId}, ${`Entity ${String(index)}`}, ${type}) returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost the type ${type}`);
-    ids.push(id);
-  }
-  return ids;
-}
-
-/** Store one relationship per type, between the fixture's first two entities. */
-async function relationshipRows(
-  client: Sql,
-  stackId: string,
-  entityIds: readonly string[],
-  types: readonly string[],
-): Promise<void> {
-  if (types.length === 0) return;
-  const from = entityIds[0];
-  const to = entityIds[1];
-  if (from === undefined || to === undefined) {
-    throw new Error("a fixture needs two entities before it can store a relationship row");
-  }
-  for (const type of types) {
-    await client`
-      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-      values (${stackId}, ${from}, ${to}, ${type})`;
-  }
-}
-
 /** Build the Stack a case describes, detect its findings, then measure both records over them. */
 async function measure(slug: string, spec: Spec): Promise<Measured> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, slug);
-    const db = createDatabase(client);
-    if (spec.ontology !== undefined) {
-      // `JSON.stringify(...)::jsonb` is the index's own write idiom; a jsonb STRING instead of an
-      // object violates `valid_ontology_is_object`.
-      await db.execute(
-        sql`update stacks set ontology = ${JSON.stringify(spec.ontology)}::jsonb where id = ${stackId}`,
-      );
-    }
-    const entityIds = await entityRows(client, stackId, spec.entityTypes);
-    await relationshipRows(client, stackId, entityIds, spec.relationshipTypes);
+  return await withKgAxisFixture(slug, async ({ db, stackId, build }) => {
+    await build(typeRows(spec));
     const findings = await detectTypeConsistency(db, stackId);
     const records = await measureTypeConsistency(db, stackId, findings);
     return { findings, records };
@@ -197,13 +150,7 @@ describe("A8 — a Stack that declared no ontology refuses BOTH records", () => 
 
     // The detector said nothing, because there is nothing to compare (S3).
     expect(findings).toEqual([]);
-    for (const record of [undeclared, unused]) {
-      expect(record.state).toBe("no-verificado");
-      expect(record.count).toBe(0);
-      expect(record.population).toBe(0);
-      expect(record.reason).toBe(PINNED_NO_ONTOLOGY_REASON);
-      expect(record.items).toEqual([]);
-    }
+    expectRefused([undeclared, unused], { pinned: PINNED_NO_ONTOLOGY_REASON });
     expect(undeclared.axis).toBe(TYPE_UNDECLARED_AXIS);
     expect(unused.axis).toBe(TYPE_UNUSED_AXIS);
   });
@@ -237,10 +184,7 @@ describe("A8 — the record's shape carries no direction", () => {
     });
 
     for (const record of records) {
-      expect(Object.keys(record).sort()).toEqual(
-        ["axis", "count", "items", "population", "populationLabel", "state"].sort(),
-      );
-      expect(record).not.toHaveProperty("direction");
+      expectMeasuredShape(record);
     }
   });
 });

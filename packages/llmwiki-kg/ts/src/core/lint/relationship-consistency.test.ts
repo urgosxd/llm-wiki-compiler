@@ -25,13 +25,9 @@
  * write-time guard uses. A lint that compared the raw strings instead would report a violation the
  * ontology itself permits, so the case pins the reuse rather than leaving it to a future reader.
  */
-import { sql } from "drizzle-orm";
-import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import { withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import type { KgFinding } from "./findings.js";
 import { detectRelationshipConsistency } from "./relationship-consistency.js";
 
@@ -62,57 +58,14 @@ const EMPLOYS_VIOLATION: KgFinding = {
     '"EMPLOYS" allows domains [COMPANY, ORGANIZATION] and ranges [PERSON]',
 };
 
-/** Insert one entity per entry, in order, so a triple can name its endpoints by position. */
-async function entityIds(
-  client: Sql,
-  stackId: string,
-  types: readonly string[],
-): Promise<readonly string[]> {
-  const ids: string[] = [];
-  for (const [index, type] of types.entries()) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type)
-      values (${stackId}, ${`Entity ${String(index)}`}, ${type}) returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost the type ${type}`);
-    ids.push(id);
-  }
-  return ids;
-}
-
-/** Store one relationship per `[type, from index, to index]` triple the case declares. */
-async function relationshipRows(
-  client: Sql,
-  stackId: string,
-  ids: readonly string[],
-  triples: readonly (readonly [string, number, number])[],
-): Promise<void> {
-  for (const [type, fromIndex, toIndex] of triples) {
-    const from = ids[fromIndex];
-    const to = ids[toIndex];
-    if (from === undefined || to === undefined) {
-      throw new Error(`a fixture never inserted entity ${String(fromIndex)} or ${String(toIndex)}`);
-    }
-    await client`
-      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-      values (${stackId}, ${from}, ${to}, ${type})`;
-  }
-}
-
 /** Build the Stack a case describes and run the detector over it. */
 async function lint(slug: string, spec: Spec): Promise<readonly KgFinding[]> {
-  return await withClient(freshDatabaseUrl(), async (client) => {
-    const stackId = await newStack(client, slug);
-    const db = createDatabase(client);
-    if (spec.ontology !== undefined) {
-      // `JSON.stringify(...)::jsonb` is the index's own write idiom; a jsonb STRING violates
-      // `valid_ontology_is_object`.
-      await db.execute(
-        sql`update stacks set ontology = ${JSON.stringify(spec.ontology)}::jsonb where id = ${stackId}`,
-      );
-    }
-    const ids = await entityIds(client, stackId, spec.entityTypes);
-    await relationshipRows(client, stackId, ids, spec.relationships);
+  return await withKgAxisFixture(slug, async ({ db, stackId, build }) => {
+    await build({
+      ontology: spec.ontology,
+      entityTypes: spec.entityTypes,
+      relationships: spec.relationships,
+    });
     return await detectRelationshipConsistency(db, stackId);
   });
 }

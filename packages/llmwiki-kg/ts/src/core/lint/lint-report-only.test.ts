@@ -44,10 +44,9 @@ import { sql } from "drizzle-orm";
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import { createDatabase, type Database } from "../../db.js";
+import type { Database } from "../../db.js";
 import { entityRef } from "../../routes/ingest/candidates.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import { type KgAxisFixture, idOf, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { lintKgStack } from "./lint-stack.js";
 
 /**
@@ -159,45 +158,6 @@ async function fingerprint(db: Database, stackId: string): Promise<Record<string
   return Object.fromEntries(entries);
 }
 
-/** What a case needs back from its fixture: the Stack, and the row the mutation case retypes. */
-interface Seeded {
-  readonly stackId: string;
-  readonly ledgerId: string;
-}
-
-/** Insert one entity row per spec and answer their ids, keyed by name. */
-async function entitiesOf(
-  client: Sql,
-  stackId: string,
-  specs: readonly {
-    readonly name: string;
-    readonly type: string;
-    readonly identityKey: string;
-  }[],
-): Promise<Map<string, string>> {
-  const ids = new Map<string, string>();
-  for (const spec of specs) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type, identity_key)
-      values (${stackId}, ${spec.name}, ${spec.type}, ${spec.identityKey}) returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost ${spec.name}`);
-    ids.set(spec.name, id);
-  }
-  return ids;
-}
-
-/** Insert the fixture's one document and answer its id. */
-async function documentOf(client: Sql, stackId: string, slug: string): Promise<string> {
-  const document = await client<{ id: string }[]>`
-    insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash)
-    values (${stackId}, ${`${slug}.md`}, ${`${stackId}/${slug}.md`}, ${1024}, ${`hash-${slug}`})
-    returning id`;
-  const documentId = document[0]?.id;
-  if (documentId === undefined) throw new Error(`document insert lost ${slug}.md`);
-  return documentId;
-}
-
 /** Insert one evidence row per co-observed identity key, all on the document's chunk 0. */
 async function coObservedOf(
   client: Sql,
@@ -224,7 +184,7 @@ async function relationshipsOf(
   for (const [type, from, to] of triples) {
     await client`
       insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-      values (${stackId}, ${ids.get(from) ?? ""}, ${ids.get(to) ?? ""}, ${type})`;
+      values (${stackId}, ${idOf(ids, from)}, ${idOf(ids, to)}, ${type})`;
   }
 }
 
@@ -241,27 +201,23 @@ async function relationshipsOf(
  * sequence is the fixture's meaning (evidence before relationships, entities before both), and
  * nothing here branches.
  *
- * @param client - The Stack database's client.
- * @param slug - Name of the Stack, and the stem of its document.
- * @returns The Stack id and the `Ledger` row id.
+ * @param fixture - The Stack to fill: its own name is the Stack's and the document's.
+ * @returns The `Ledger` row id, the row the mutation half retypes.
  */
-async function seed(client: Sql, slug: string): Promise<Seeded> {
-  const stackId = await newStack(client, slug);
-  await client`update stacks set ontology = ${JSON.stringify(ONTOLOGY)}::jsonb where id = ${stackId}`;
-  const ids = await entitiesOf(client, stackId, ENTITIES);
-  const documentId = await documentOf(client, stackId, slug);
-  await coObservedOf(client, stackId, documentId, CO_OBSERVED);
-  await relationshipsOf(client, stackId, ids, RELATIONSHIPS);
-  const ledgerId = ids.get("Ledger");
-  if (ledgerId === undefined) throw new Error("fixture lost the Ledger row");
-  return { stackId, ledgerId };
+async function seed(fixture: KgAxisFixture): Promise<string> {
+  await fixture.ontology(ONTOLOGY);
+  const ids = await fixture.namedEntities(ENTITIES);
+  const documentId = await fixture.document();
+  await coObservedOf(fixture.client, fixture.stackId, documentId, CO_OBSERVED);
+  await relationshipsOf(fixture.client, fixture.stackId, ids, RELATIONSHIPS);
+  return idOf(ids, "Ledger");
 }
 
 describe("lint_kg is report-only", () => {
   it("leaves every read row byte-identical over a run that reports, and a write moves the print", async () => {
-    await withClient(freshDatabaseUrl(), async (client) => {
-      const db = createDatabase(client);
-      const { stackId, ledgerId } = await seed(client, "lint-report-only");
+    await withKgAxisFixture("lint-report-only", async (fixture) => {
+      const { client, db, stackId } = fixture;
+      const ledgerId = await seed(fixture);
       const before = await fingerprint(db, stackId);
 
       // A fingerprint over a table no row reached proves nothing, so none may be empty.

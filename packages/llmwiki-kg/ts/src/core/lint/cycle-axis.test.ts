@@ -19,9 +19,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import { expectRefused, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { GRAPH_CYCLES_AXIS, NO_ACYCLIC_TYPE_REASON, measureGraphCycles } from "./cycle-axis.js";
 
 /** The axis id A10 is served under, pinned VERBATIM. */
@@ -33,22 +31,14 @@ const PINNED_REASON =
 
 describe("A10 — no relationship type is declared acyclic, so the record refuses", () => {
   it("reports no-verificado under its own axis id, carrying the reason and no readable figure", async () => {
-    const record = await withClient(freshDatabaseUrl(), async (client) =>
-      measureGraphCycles(createDatabase(client), "no-stack-is-read"),
+    // A Stack exists and is still not read: this refusal is knowledge about the schema, not a
+    // result about any data.
+    const record = await withKgAxisFixture("a10-refusal", async (fixture) =>
+      measureGraphCycles(fixture.db, "no-stack-is-read"),
     );
 
     expect(record.axis).toBe(PINNED_AXIS);
     expect(record.axis).toBe(GRAPH_CYCLES_AXIS);
-    expect(record.state).toBe("no-verificado");
-    expect(record.count).toBe(0);
-    expect(record.population).toBe(0);
-    expect(record.items).toEqual([]);
-    // A refusal names no population: there is nothing it was measured against.
-    expect(record.populationLabel).toBeUndefined();
-    expect(record.reason).toBe(PINNED_REASON);
-    expect(record.reason).toBe(NO_ACYCLIC_TYPE_REASON);
-    expect(Object.keys(record).sort()).toEqual(
-      ["axis", "count", "items", "population", "reason", "state"].sort(),
-    );
+    expectRefused([record], { pinned: PINNED_REASON, served: NO_ACYCLIC_TYPE_REASON });
   });
 });

@@ -24,12 +24,14 @@
  * measured and found nothing, which is a real result. Refusing it would tell an operator the axis
  * was never measured when it was.
  */
-import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import { createDatabase } from "../../db.js";
-import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
-import { withClient } from "../../testing/per-run-database.js";
+import {
+  type KgAxisFixture,
+  expectMeasuredEmpty,
+  expectMeasuredShape,
+  withKgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
 import {
   ORPHAN_ENTITY_AXIS,
   ORPHAN_ENTITY_POPULATION_LABEL,
@@ -46,35 +48,21 @@ const PINNED_POPULATION_LABEL =
   "ontology entities in this Stack, every verdict class, counted once each and checked for a " +
   "relationship row on either side";
 
-/** Insert one entity per name, in order, and store one edge from the first to the second. */
-async function threeEntities(client: Sql, stackId: string): Promise<readonly KgFinding[]> {
+/** Store the three entities and one edge from the first to the second, then detect the orphans. */
+async function threeEntities(fixture: KgAxisFixture): Promise<readonly KgFinding[]> {
   const names = ["Billing Service", "Payment Gateway", "Ledger"];
-  const ids: string[] = [];
-  for (const name of names) {
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_entities (stack_id, name, type)
-      values (${stackId}, ${name}, 'SYSTEM') returning id`;
-    const id = rows[0]?.id;
-    if (id === undefined) throw new Error(`entity insert lost ${name}`);
-    ids.push(id);
-  }
-  const [from, to] = ids;
-  if (from === undefined || to === undefined) throw new Error("fixture lost an endpoint");
-  await client`
-    insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-    values (${stackId}, ${from}, ${to}, 'links-0')`;
-  return await detectOrphanEntities(createDatabase(client), stackId);
+  const ids = await fixture.entities(names.map((name) => ({ name })));
+  await fixture.relationships(ids, [["links-0", 0, 1]]);
+  return await detectOrphanEntities(fixture.db, fixture.stackId);
 }
 
 describe("A5 — measured over the findings its detector produced", () => {
   it("counts only the findings it was GIVEN, over the entity rows it reads for itself", async () => {
-    const { real, none } = await withClient(freshDatabaseUrl(), async (client) => {
-      const stackId = await newStack(client, "a5-lint-axis-derived");
-      const findings = await threeEntities(client, stackId);
-      const db = createDatabase(client);
+    const { real, none } = await withKgAxisFixture("a5-lint-axis-derived", async (fixture) => {
+      const findings = await threeEntities(fixture);
       return {
-        real: await measureOrphanEntities(db, stackId, findings),
-        none: await measureOrphanEntities(db, stackId, []),
+        real: await measureOrphanEntities(fixture.db, fixture.stackId, findings),
+        none: await measureOrphanEntities(fixture.db, fixture.stackId, []),
       };
     });
 
@@ -88,10 +76,9 @@ describe("A5 — measured over the findings its detector produced", () => {
   });
 
   it("serves the record under the axis id and population label the health report serves today", async () => {
-    const record = await withClient(freshDatabaseUrl(), async (client) => {
-      const stackId = await newStack(client, "a5-lint-axis-identity");
-      const findings = await threeEntities(client, stackId);
-      return await measureOrphanEntities(createDatabase(client), stackId, findings);
+    const record = await withKgAxisFixture("a5-lint-axis-identity", async (fixture) => {
+      const findings = await threeEntities(fixture);
+      return await measureOrphanEntities(fixture.db, fixture.stackId, findings);
     });
 
     expect(record.axis).toBe(PINNED_AXIS);
@@ -104,24 +91,18 @@ describe("A5 — measured over the findings its detector produced", () => {
     expect(record.items).toEqual([
       { id: "Ledger", detail: 'entity "Ledger" has no relationship in this index' },
     ]);
-    expect(Object.keys(record).sort()).toEqual(
-      ["axis", "count", "items", "population", "populationLabel", "state"].sort(),
-    );
+    expectMeasuredShape(record);
   });
 });
 
 describe("A5 — a Stack with no entity row is measured, never refused", () => {
   it("measures nothing as a measurement of nothing, and carries no reason", async () => {
-    const record = await withClient(freshDatabaseUrl(), async (client) => {
-      const stackId = await newStack(client, "a5-lint-axis-empty");
-      return await measureOrphanEntities(createDatabase(client), stackId, []);
-    });
+    const record = await withKgAxisFixture("a5-lint-axis-empty", async (fixture) =>
+      await measureOrphanEntities(fixture.db, fixture.stackId, []),
+    );
 
     expect(record).toBeDefined();
-    expect(record.state).toBe("measured-empty");
-    expect(record.count).toBe(0);
-    expect(record.population).toBe(0);
-    expect(record.items).toEqual([]);
+    expectMeasuredEmpty(record);
     expect(record.reason).toBeUndefined();
   });
 });
