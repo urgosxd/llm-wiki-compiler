@@ -38,10 +38,12 @@ import {
   withRawPageSource,
   withSourceDocuments,
 } from "../dimensions/wiki/page-source-seam.js";
-import { buildHealthReportV1, type HealthAxisIdV1, type HealthAxisMeasurementV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
+import { buildHealthReportV1, type HealthAxisEntryV1, type HealthAxisIdV1, type HealthAxisMeasurementV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
 import { measurePageSourceAxes, type PageSourceAxesV1 } from "./coverage.js";
 import { measureFreshness } from "./freshness-axis.js";
 import { measureBrokenWikilinks } from "./links-axis.js";
+import { measureExportAgreement } from "./export-axis.js";
+import { collectExportPages } from "../export/collect.js";
 
 /** Rule-only lint checks that don't depend on the schema layer. */
 /**
@@ -182,6 +184,14 @@ function sourceTextByFilename(
 interface ResolvedLintCorpus {
   readonly corpus: LintCorpus;
   readonly hasRecordedSources: boolean;
+  /**
+   * A5's entries: the derived view against what it derives from.
+   *
+   * NOT gated on recorded sources, deliberately: the export document is built from the pages
+   * the project has, so a file-backed project can measure it while its source-backed axes
+   * stay unknown (`packages/wiki/src/linter/export-axis.ts`).
+   */
+  readonly linkGraph: readonly HealthAxisEntryV1[];
 }
 
 /**
@@ -219,6 +229,15 @@ interface CollectedLintRun {
    * and the rule cannot claim two different truths about one Stack.
    */
   readonly links?: HealthAxisMeasurementV1;
+  /**
+   * A5's entries: the export document's references that no node in it declares, and the
+   * direction this repository cannot produce at all.
+   *
+   * Built from the REAL exporter (`packages/wiki/src/linter/export-axis.ts` calls
+   * `buildJsonLd`), never from a re-derived IRI: an axis about identity disagreement cannot
+   * hold a second opinion about identity.
+   */
+  readonly linkGraph?: readonly HealthAxisEntryV1[];
 }
 
 /**
@@ -234,13 +253,14 @@ interface CollectedLintRun {
  * @returns The health block, with an explicit state on every axis.
  */
 function healthFor(run: CollectedLintRun): HealthReportV1 {
-  const { hasRecordedSources, pageSources, freshness, links } = run;
+  const { hasRecordedSources, pageSources, freshness, links, linkGraph } = run;
   const measured: Partial<Record<HealthAxisIdV1, HealthAxisMeasurementsV1>> = {
     ...(pageSources === undefined
       ? {}
       : { "A1-coverage": pageSources.coverage, "A3-fake-source": pageSources.fakeSources }),
     ...(freshness === undefined ? {} : { "A2-freshness": freshness }),
     ...(links === undefined ? {} : { "A4-broken-wikilink": links }),
+    ...(linkGraph === undefined ? {} : { "A5-link-graph": linkGraph }),
   };
   if (Object.keys(measured).length === 0) return buildHealthReportV1({ hasRecordedSources });
   return buildHealthReportV1({ hasRecordedSources, measured });
@@ -273,6 +293,9 @@ async function resolveLintCorpus(
       return {
         corpus: { pages: (await collectAllPages(root, scope)).map((page) => ({ ...page })) },
         hasRecordedSources: false,
+        // A5 does not wait for a Stack: the export document is built from the pages this
+        // project has, and a file-backed project has them on disk.
+        linkGraph: measureExportAgreement(await collectExportPages(root, undefined, env)),
       };
     }
     // A Stack's citation targets are its `source_documents` rows. Without this the
@@ -285,9 +308,15 @@ async function resolveLintCorpus(
       // recorded source, so it must not be what makes a Stack look sourceless.
       return { count: rows.length, text: sourceTextByFilename(rows) };
     });
+    // The rows are read ONCE and handed to both consumers: the corpus the rules walk and the
+    // export the A5 axis reads. A second read could export a page set the rules never saw.
+    const rawPages = await source.collect();
     return {
-      corpus: corpusFromRawPages(await source.collect(), scope, documents?.text),
+      corpus: corpusFromRawPages(rawPages, scope, documents?.text),
       hasRecordedSources: (documents?.count ?? 0) > 0,
+      linkGraph: measureExportAgreement(
+        await collectExportPages(root, { collect: async () => rawPages }, env),
+      ),
     };
   });
 }
@@ -297,7 +326,7 @@ async function collectTieredGroups(
   scope: PageScope,
   env: NodeJS.ProcessEnv,
 ): Promise<CollectedLintRun> {
-  const { corpus, hasRecordedSources } = await resolveLintCorpus(root, scope, env);
+  const { corpus, hasRecordedSources, linkGraph } = await resolveLintCorpus(root, scope, env);
   // Sequential on purpose: one row-read seam, one open handle at a time, in an order
   // that keeps the page-source queries out of the corpus scope they do not read.
   const pageSources = await measurePageSourceAxes(env);
@@ -310,6 +339,7 @@ async function collectTieredGroups(
     pageSources,
     freshness: collected.freshness,
     links: collected.links,
+    linkGraph,
   };
 }
 

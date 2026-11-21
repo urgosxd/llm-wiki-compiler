@@ -133,8 +133,9 @@ export interface HealthAxisReportV1 {
    */
   readonly populationLabel?: string;
   /**
-   * REQUIRED when `state` is `no-verificado`: why nothing was measured, or which
-   * invariant a supplied measurement failed.
+   * REQUIRED when `state` is `no-verificado`: why nothing was measured, which invariant a
+   * supplied measurement failed, or which direction of the axis has no measurement and why
+   * ({@link HealthAxisUnmeasurableV1}).
    */
   readonly reason?: string;
   /** The named findings, not only their number. */
@@ -219,35 +220,12 @@ const AXES_NEEDING_RECORDED_SOURCES: Readonly<Record<HealthAxisIdV1, boolean>> =
 };
 
 /**
- * Why an axis still reports `no-verificado` when nothing registered it.
+ * Why an axis reports `no-verificado` when nothing registered a measurement for it.
  *
- * One entry per axis that HAS no check yet, deliberately: the reason names the axis it
- * belongs to, and a task that implements an axis DELETES ITS ENTRY rather than editing
- * a shared default, so the remaining unmeasured axes cannot be forgotten.
- *
- * A1's and A3's entries are gone because `packages/wiki/src/linter/coverage.ts` registers a
- * check for both, A2's is gone because `packages/wiki/src/linter/freshness-axis.ts` reports
- * it over the snapshot the existing staleness rule already consumes, and A4's is gone because
- * `packages/wiki/src/linter/links-axis.ts` reports it over the findings of the existing
- * broken-wikilink rule. NONE of them is therefore unreachable: on a file-backed project the
- * source-backed axes are still unknowns, and they say so through
- * {@link HEALTH_NO_RECORDED_SOURCES_REASON}, while a run that measured nothing falls to
- * {@link unregisteredReason} — which states the same unknown without claiming a check is
- * missing.
- *
- * A5's entry is the only one left, and it goes the same way when A5 lands.
- */
-const UNMEASURED_AXIS_REASONS: Readonly<Partial<Record<HealthAxisIdV1, string>>> = {
-  "A5-link-graph": "A5 link-graph integrity is not measured yet: no derived-view agreement check " +
-    "is registered.",
-};
-
-/**
- * What an axis says when nothing measured it AND no reason was recorded for it.
- *
- * Reachable only for an axis whose table entry was deleted by the task that measured it,
- * reached by a run that could not measure it. The axis still states an unknown, and
- * never a zero: a missing reason must not become a missing state.
+ * ONE REASON PER AXIS, and every axis now has a check, so this is the sentence a run
+ * reaches when a check exists but could not run: an axis whose table entry was deleted by
+ * the task that measured it, reached by a run that could not measure it. The axis still
+ * states an unknown, and never a zero: a missing reason must not become a missing state.
  *
  * @param axis - The axis nothing measured.
  * @returns The reason, naming the axis.
@@ -273,16 +251,41 @@ export type HealthAxisMeasurementV1 = Pick<
 };
 
 /**
- * One axis's measurements: a single object when the axis has one direction, or a list
- * when it has several (A1), one entry per direction.
+ * One axis's entries: a single one when the axis has one direction, or a list when it has
+ * several (A1, A5), one entry per direction.
  *
  * A union rather than "always a list" so an axis with a single direction keeps
  * supplying the plain object it always has, and its call sites do not learn a shape
  * that buys them nothing.
  */
 export type HealthAxisMeasurementsV1 =
-  | HealthAxisMeasurementV1
-  | readonly HealthAxisMeasurementV1[];
+  | HealthAxisEntryV1
+  | readonly HealthAxisEntryV1[];
+
+/**
+ * A direction this axis could NOT measure, stated with the reason why.
+ *
+ * WHY A DIRECTION NEEDS THIS AND NOT ONLY AN AXIS. `no-verificado` was expressible for a
+ * whole axis — a run registers no measurement for it and the report says so — but not for
+ * one DIRECTION of an axis whose other direction WAS measured. A5 is exactly that case: one
+ * of its directions has a state an export document can reach, and the other has no state at
+ * all that this repository's exporter can produce, so it is not clean but unreachable — and
+ * a measured zero over it would be a green that proves nothing.
+ *
+ * The reason is VERBATIM in the report, and it is the entry's whole content: a direction
+ * that measured nothing reports no count, no population and no label, because a demoted
+ * entry that still displays a figure is the same lie in a smaller font.
+ */
+export interface HealthAxisUnmeasurableV1 {
+  /**
+   * REQUIRED: why this direction has no measurement — the state it reports is unreachable,
+   * or the run could not read what it would take to measure it.
+   */
+  readonly unmeasurableReason: string;
+}
+
+/** One entry an axis registers: a measurement, or "this direction has none, because …". */
+export type HealthAxisEntryV1 = HealthAxisMeasurementV1 | HealthAxisUnmeasurableV1;
 
 /** What one run knows when it builds its health block. */
 export interface HealthRunV1 {
@@ -450,16 +453,41 @@ const REFUSAL_CHECKS: readonly RefusalCheck[] = [
 ];
 
 /**
- * The measurements this run registered for one axis, as a list.
+ * The entries this run registered for one axis, as a list.
  *
- * @param supplied - One measurement, a list of them, or nothing at all.
- * @returns The measurements, empty when the axis registered none.
+ * @param supplied - One entry, a list of them, or nothing at all.
+ * @returns The entries, empty when the axis registered none.
  */
 function measurementsOf(
   supplied: HealthAxisMeasurementsV1 | undefined,
-): readonly HealthAxisMeasurementV1[] {
+): readonly HealthAxisEntryV1[] {
   if (supplied === undefined) return [];
-  return Array.isArray(supplied) ? supplied : [supplied as HealthAxisMeasurementV1];
+  return Array.isArray(supplied) ? supplied : [supplied as HealthAxisEntryV1];
+}
+
+/**
+ * The reason an entry states for a direction that has no measurement, or `undefined` when
+ * the entry is a measurement.
+ *
+ * Checked BEFORE the measurement invariants, because an unmeasurable entry carries no count
+ * to check: sending it through them would report it as an empty population, which is a
+ * different defect from the one its own reason names.
+ *
+ * A blank reason is refused rather than obeyed: "this direction has no measurement", with no
+ * explanation, cannot be told apart from a check nobody wrote.
+ *
+ * @param axis - The axis the entry belongs to.
+ * @param entry - One registered entry.
+ * @returns The reason to report, or `undefined` when the entry is a measurement.
+ */
+function declaredUnmeasurableReason(
+  axis: HealthAxisIdV1,
+  entry: HealthAxisEntryV1,
+): string | undefined {
+  const declared = (entry as Partial<HealthAxisUnmeasurableV1>).unmeasurableReason;
+  if (declared === undefined) return undefined;
+  if (typeof declared === "string" && declared.trim() !== "") return declared;
+  return `${axis} was not measured: one of its directions states that it has no measurement and gives no reason, and an unexplained unknown cannot be told apart from an unchecked axis.`;
 }
 
 /**
@@ -491,20 +519,23 @@ function measuredEntry(
  * One entry of one axis: a measurement when the entry can stand on its own, an honest
  * unknown when it cannot.
  *
- * Each direction is judged SEPARATELY. A1's two directions read different tables, so a
- * run can measure one and not the other; demoting the whole axis because half of it was
- * unmeasurable would hide the half that was.
+ * Each direction is judged SEPARATELY. A1's two directions read different tables and A5's
+ * two read different halves of one document, so a run can measure one and not the other;
+ * demoting the whole axis because half of it was unmeasurable would hide the half that was.
  *
  * @param axis - The axis this entry belongs to.
- * @param measurement - What the check measured for this direction.
+ * @param entry - One registered entry: a measurement, or a declared absence.
  * @param severalDirections - True when the axis reports more than one entry.
  * @returns The entry, measured or `no-verificado`, never dropped and never a bare zero.
  */
 function entryReport(
   axis: HealthAxisIdV1,
-  measurement: HealthAxisMeasurementV1,
+  entry: HealthAxisEntryV1,
   severalDirections: boolean,
 ): HealthAxisReportV1 {
+  const declared = declaredUnmeasurableReason(axis, entry);
+  if (declared !== undefined) return unmeasured(axis, declared);
+  const measurement = entry as HealthAxisMeasurementV1;
   const refusal = refusalReason(axis, measurement)
     ?? directionReason(axis, measurement, severalDirections);
   if (refusal !== undefined) return unmeasured(axis, refusal);
@@ -524,10 +555,10 @@ function axisReports(axis: HealthAxisIdV1, run: HealthRunV1): readonly HealthAxi
   }
   const supplied = measurementsOf(run.measured?.[axis]);
   if (supplied.length === 0) {
-    return [unmeasured(axis, UNMEASURED_AXIS_REASONS[axis] ?? unregisteredReason(axis))];
+    return [unmeasured(axis, unregisteredReason(axis))];
   }
   const severalDirections = supplied.length > 1;
-  return supplied.map((measurement) => entryReport(axis, measurement, severalDirections));
+  return supplied.map((entry) => entryReport(axis, entry, severalDirections));
 }
 
 /**

@@ -29,6 +29,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHealthReportV1,
+  type HealthAxisEntryV1,
   type HealthAxisIdV1,
   type HealthAxisMeasurementV1,
   type HealthAxisReportV1,
@@ -185,7 +186,7 @@ const SOURCE_MEASUREMENT: HealthAxisMeasurementV1 = {
  * @param measurements - What the check claims it measured, per direction.
  * @returns A1's report entries, in the order the builder emitted them.
  */
-function a1Entries(measurements: readonly HealthAxisMeasurementV1[]): HealthAxisReportV1[] {
+function a1Entries(measurements: readonly HealthAxisEntryV1[]): HealthAxisReportV1[] {
   const report = buildHealthReportV1({
     hasRecordedSources: true,
     measured: { "A1-coverage": measurements },
@@ -350,5 +351,66 @@ describe("an axis whose reason entry was deleted still states an unknown", () =>
   it("does the same for A2, whose entry a later task deleted as well", () => {
     // `packages/wiki/src/linter/freshness-axis.ts` registers A2's check.
     expectUnregisteredReason("A2-freshness");
+  });
+
+  it("does the same for A5, the last axis to have no table entry of its own", () => {
+    // `packages/wiki/src/linter/export-axis.ts` registers A5's check, so the table holds no
+    // sentence for it any more: a run that measures nothing says so through the fallback.
+    expectUnregisteredReason("A5-link-graph");
+  });
+});
+
+/**
+ * A1's second direction, stated as one that has NO measurement.
+ *
+ * The shape exists because `no-verificado` was expressible for a whole axis but not for one
+ * direction of an axis whose other direction was measured (A5 needs exactly that).
+ */
+const UNMEASURABLE_DIRECTION = {
+  unmeasurableReason: "the state this direction reports is unreachable: no fixture can produce it.",
+};
+
+describe("a direction may state that it has no measurement, and why", () => {
+  it("reports that direction as an unknown carrying the reason verbatim, and no figure", () => {
+    const entries = a1Entries([PAGE_MEASUREMENT, UNMEASURABLE_DIRECTION]);
+    const [measured, unavailable] = entries;
+
+    // The declaration cannot pretend to be a measurement: it carries no count of its own.
+    expect(unavailable?.state).toBe("no-verificado");
+    expect(unavailable?.reason).toBe(UNMEASURABLE_DIRECTION.unmeasurableReason);
+    expect(unavailable?.count).toBe(0);
+    expect(unavailable?.population).toBe(0);
+    expect(unavailable?.populationLabel).toBeUndefined();
+    expect(unavailable?.items).toEqual([]);
+    // And the direction beside it survives: half an axis being unreachable must not erase
+    // the half that was measured.
+    expect(measured?.state).toBe("measured");
+    expect(measured?.direction).toBe(PAGE_SIDE.direction);
+  });
+
+  it("refuses a blank reason rather than reporting an unexplained unknown", () => {
+    const entries = a1Entries([
+      asSupplied({ unmeasurableReason: "   " }),
+      SOURCE_MEASUREMENT,
+    ]);
+
+    // "This direction has no measurement", with no explanation, cannot be told apart from a
+    // check nobody wrote — so it is refused, and it names the missing reason.
+    expect(entries.map((entry) => entry.state)).toEqual(["no-verificado", "measured"]);
+    expect(entries[0]?.reason).toMatch(/gives no reason/);
+  });
+
+  it("keeps a declaration that is the axis's only entry from becoming a zero", () => {
+    const report = buildHealthReportV1({
+      hasRecordedSources: true,
+      measured: { "A5-link-graph": [UNMEASURABLE_DIRECTION] },
+    });
+    const [entry] = report.axes.filter((axis) => axis.axis === "A5-link-graph");
+
+    expect(entry?.state).toBe("no-verificado");
+    expect(entry?.reason).toBe(UNMEASURABLE_DIRECTION.unmeasurableReason);
+    // No direction is invented for an entry that measured nothing (the report's own
+    // contract, stated on `HealthAxisReportV1.direction`).
+    expect(entry?.direction).toBeUndefined();
   });
 });

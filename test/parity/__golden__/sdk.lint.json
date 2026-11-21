@@ -41,9 +41,18 @@
       {
         "axis": "A5-link-graph",
         "count": 0,
+        "direction": "undeclared-iri",
+        "items": [],
+        "population": 1,
+        "populationLabel": "IRIs the export document references from concept pages: every @id inside a `mentions` entry of a node the document declares for a page under wiki/concepts, counted once per reference (one IRI referenced from two pages contributes two; `isBasedOn` values are not counted, because they are source-document filenames rather than page IRIs and no node declares them; mentions made by a query page's node are outside every axis and are not counted here)",
+        "state": "measured"
+      },
+      {
+        "axis": "A5-link-graph",
+        "count": 0,
         "items": [],
         "population": 0,
-        "reason": "A5 link-graph integrity is not measured yet: no derived-view agreement check is registered.",
+        "reason": "A5 link-graph integrity's duplicate-node-id direction was not measured: the export document cannot declare two nodes with the same @id, because a page is keyed by (page_directory, slug) on the row backend (packages/wiki/src/dimensions/wiki/schema.sql:106) and the disk collector reads at most one file per stem per directory, so a colliding @id is a state the exporter cannot reach rather than one it keeps clean — and a measured zero over it would be a green that proves nothing.",
         "state": "no-verificado"
       }
     ],
