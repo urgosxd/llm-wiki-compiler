@@ -52,7 +52,6 @@
 
 import path from "node:path";
 import { parseFrontmatter } from "../utils/markdown.js";
-import { QUERIES_DIR } from "../utils/constants.js";
 import { WIKILINK_PATTERN } from "./rules.js";
 import { findMatchesInContent, readLintPages, type PageScope } from "./rules-shared.js";
 import { linkTargetSlug, pageSlug } from "./link-resolution.js";
@@ -109,8 +108,9 @@ const MISSING_LINK_MATCHER =
 const MISSING_LINK_POPULATION_LABEL =
   "candidate pairs examined: every concept page paired with every other concept that has at " +
   `least one normalized name of ${MISSING_LINK_MIN_NAME_LENGTH} or more characters, each pair ` +
-  "counted once whatever the number of mentions it carries (query pages are outside every " +
-  "axis and are not counted here)";
+  "counted once whatever the number of mentions it carries (concepts is this wiki's only page " +
+  "category, so a leftover file in the retired wiki/queries directory is not a page and is " +
+  "counted nowhere)";
 
 /** A line that could open or close a code fence: up to three spaces, then three or more. */
 const FENCE_MARKER = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
@@ -186,14 +186,22 @@ export function searchableText(content: string): string {
  * Whether a page is a concept page — the population this axis is measured over.
  *
  * Derived with the same expression `measureBrokenWikilinks` and the orphan check use: the
- * containing directory decides, and anything that is not the queries directory is a concept
- * page. Two axes over one corpus must not disagree about which pages they are talking about.
+ * containing directory decides, and only `concepts` is a page category. Two axes over one
+ * corpus must not disagree about which pages they are talking about.
+ *
+ * THE COMPARISON SURVIVES THE CATEGORY'S REMOVAL ON PURPOSE. `concepts` is the only page
+ * category (`odd/tasks/wiki-concepts-only.md`, S2), yet a `wiki-wide` run walks every directory
+ * under `wiki/`, so a project compiled before the removal can still present a
+ * `wiki/queries/*.md` file. Such a file is not a page of this wiki: it enters neither the count
+ * nor the population, exactly as it did when that directory was still a category. The
+ * expression is kept verbatim, rather than narrowed to `=== "concepts"`, so this axis still
+ * agrees with `measureBrokenWikilinks` about every file a wide run hands it.
  *
  * @param filePath - A page's or a finding's path.
- * @returns True when the page is not a query page.
+ * @returns True when the page is not in the retired directory.
  */
 function isConceptPage(filePath: string): boolean {
-  return path.basename(path.dirname(filePath)) !== path.basename(QUERIES_DIR);
+  return path.basename(path.dirname(filePath)) !== "queries";
 }
 
 /**

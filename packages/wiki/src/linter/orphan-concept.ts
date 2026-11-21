@@ -23,17 +23,18 @@
  * string, not a concept: a link to a page nobody wrote leaves the page orphaned, because
  * counting it would let a typo hide an orphan. A page never connects to itself.
  *
- * CONCEPT PAGES ONLY, AND THE REPORT SAYS SO. The corpus a lint run reads also carries
- * query pages, whose links are outside every axis. Both the population and the graph are
- * restricted to concept pages, and {@link ORPHAN_CONCEPT_POPULATION_LABEL} states that in
- * words so the digits cannot be read as something they do not count.
+ * CONCEPT PAGES ONLY, AND THE REPORT SAYS SO. `concepts` is this wiki's only page category, so
+ * the corpus a lint run reads is concept pages; a `wiki-wide` run can still hand this axis a
+ * leftover file in the retired `wiki/queries` directory, whose links belong to no axis. Both
+ * the population and the graph are restricted to concept pages, and
+ * {@link ORPHAN_CONCEPT_POPULATION_LABEL} states that in words so the digits cannot be read as
+ * something they do not count.
  *
  * REPORT ONLY. Nothing here reads a page to correct it: the rule inspects content it is
  * handed, the measurement formats what the rule found, and no file is ever written (S2).
  */
 
 import path from "node:path";
-import { QUERIES_DIR } from "../utils/constants.js";
 import { WIKILINK_PATTERN } from "./rules.js";
 import { findMatchesInContent, readLintPages, type PageScope } from "./rules-shared.js";
 import { linkTargetSlug, pageSlug, pageSlugSet } from "./link-resolution.js";
@@ -61,27 +62,35 @@ const ORPHAN_CONCEPT_MESSAGE =
  * Exactly what this axis's population counts, in words, including what is left out.
  *
  * IT NAMES THE UNIT. "Concept pages" alone would leave open whether a page counts once or
- * once per link, and whether query pages are in; both are stated, because a population
+ * once per link, and whether a leftover file is in; both are stated, because a population
  * label nobody can check is the same lie as no label at all.
  */
 const ORPHAN_CONCEPT_POPULATION_LABEL =
-  "concept pages examined: every page that is not a query page, each counted once whatever " +
-  "the number of links it carries in either direction (query pages are outside every axis " +
-  "and are not counted here)";
+  "concept pages examined: every page of this wiki, each counted once whatever the number of " +
+  "links it carries in either direction (concepts is its only page category, so a leftover " +
+  "file in the retired wiki/queries directory is not a page and is counted nowhere)";
 
 /**
  * Whether a page is a concept page — the population this axis, and its graph, are limited to.
  *
  * Derived with the same expression `measureBrokenWikilinks` uses
- * (`packages/wiki/src/linter/links-axis.ts:74`): the containing directory decides, and
- * anything that is not the queries directory is a concept page. Two axes over one corpus
- * must not disagree about which pages they are talking about.
+ * (`packages/wiki/src/linter/links-axis.ts:78`): the containing directory decides, and only
+ * `concepts` is a page category. Two axes over one corpus must not disagree about which pages
+ * they are talking about.
+ *
+ * THE COMPARISON SURVIVES THE CATEGORY'S REMOVAL ON PURPOSE. `concepts` is the only page
+ * category (`odd/tasks/wiki-concepts-only.md`, S2), yet a `wiki-wide` run walks every directory
+ * under `wiki/`, so a project compiled before the removal can still present a
+ * `wiki/queries/*.md` file. Such a file is not a page of this wiki: it enters neither the count
+ * nor the population, exactly as it did when that directory was still a category. The
+ * expression is kept verbatim, rather than narrowed to `=== "concepts"`, so this axis still
+ * agrees with `measureBrokenWikilinks` about every file a wide run hands it.
  *
  * @param filePath - A page's or a finding's path.
- * @returns True when the page is not a query page.
+ * @returns True when the page is not in the retired directory.
  */
 function isConceptPage(filePath: string): boolean {
-  return path.basename(path.dirname(filePath)) !== path.basename(QUERIES_DIR);
+  return path.basename(path.dirname(filePath)) !== "queries";
 }
 
 /** One concept page's resolved connections, in both directions. */

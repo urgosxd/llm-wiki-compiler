@@ -29,8 +29,8 @@
  * errors by the rule and simultaneously refused a place in the population that measures them,
  * which rendered A8 `no-verificado` on a run carrying errors.
  *
- * So the population is every page the run examined — the same concept-and-query scope the other
- * axes are handed — each page counted once. No title is read here for any purpose: not to
+ * So the population is every page the run examined — the same scope the other axes are handed —
+ * each page counted once. No title is read here for any purpose: not to
  * compare, and not to admit or refuse a page. An axis measures what the report found; deciding
  * whether a finding "deserves" measuring is the second judgement the ruling deleted.
  *
@@ -70,27 +70,28 @@ const DUPLICATE_CONCEPT_RULE = "duplicate-concept";
 /**
  * Exactly what this axis's population counts, in words, including what is left out.
  *
- * IT NAMES BOTH DIRECTORY FAMILIES AND SAYS THAT NOTHING IS EXCLUDED BY ITS TITLE. "pages
- * examined" alone would leave open whether query pages are in and whether a page with an empty
+ * IT NAMES THE POPULATION AND SAYS THAT NOTHING IS EXCLUDED BY ITS TITLE. "pages examined"
+ * alone would leave open whether a leftover file is in and whether a page with an empty
  * normalized title was counted, so both are stated: the second one is precisely the fact this
  * axis used to get wrong (L14), and a population label nobody can check against the digits is
  * the same lie as no label at all.
  */
 const DUPLICATE_TITLE_POPULATION_LABEL =
-  "pages examined: every page the run read, concept pages and query pages together, each page " +
-  "counted once whatever the number of pages that share its title (no page is filtered out by " +
-  "its title here: a page whose title normalizes to an empty string is reported by the shipped " +
-  "rule like any other and is counted and measured on this axis like any other)";
+  "pages examined: every page the run read, each page counted once whatever the number of " +
+  "pages that share its title (concepts is this wiki's only page category, so a leftover file " +
+  "in the retired wiki/queries directory is not a page; no page is filtered out by its title " +
+  "here: a page whose title normalizes to an empty string is reported by the shipped rule like " +
+  "any other and is counted and measured on this axis like any other)";
 
 /**
  * A page's path as the report spells it: directory family, then file name.
  *
- * Derived from the path rather than hardcoded to `concepts/`, because this axis reads BOTH
- * directory families and an item naming the wrong one would point a reader at a file that does
- * no such thing.
+ * Derived from the path rather than hardcoded to `concepts/`, because a `wiki-wide` run can
+ * hand this axis a file from any directory under `wiki/` and an item naming the wrong one would
+ * point a reader at a file that does no such thing.
  *
  * @param filePath - A page's path as the lint run reports it.
- * @returns The report-relative path, for example `wiki/queries/delta.md`.
+ * @returns The report-relative path, for example `wiki/concepts/delta.md`.
  */
 function reportPath(filePath: string): string {
   return `wiki/${path.basename(path.dirname(filePath))}/${path.basename(filePath)}`;
