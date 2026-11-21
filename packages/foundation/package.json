@@ -13,7 +13,8 @@
     ".": "./src/index.ts",
     "./stack-id": "./src/stack-id.ts",
     "./stack-migration": "./src/stack-migration.ts",
-    "./extraction-request-cap": "./src/extraction-request-cap.ts"
+    "./extraction-request-cap": "./src/extraction-request-cap.ts",
+    "./health-report": "./src/health-report.ts"
   },
   "imports": {
     "#stack-id": "./src/stack-id.ts",
