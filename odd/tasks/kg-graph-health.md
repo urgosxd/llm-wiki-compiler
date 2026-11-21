@@ -112,8 +112,8 @@ Workspace layout established first: `pnpm-workspace.yaml:4-8` maps `@repo/kg` to
 | T2 | Declare the shared shape in `@repo/foundation` with its three states; pin field-for-field compatibility from `@repo/api` | S3-S8, S12, S17, S19 | `gentle-ai-worker`, test-first | `0d1240b3` + `1912795b` |
 | T3 | Axis A3 endpoint integrity: 0 whose reason is the foreign key | S3, S4, S6, S11 | `gentle-ai-worker`, test-first | `95561b20` |
 | T4 | Axis A4 class composition: accepted/rejected per table, both populations, rejected rows named | S3, S4, S6, S11 | `gentle-ai-worker`, test-first | `5719d4f0` |
-| T5 | Axes A1a and A1b as two records: structural 0, and transitive coverage | S3, S4, S6, S11, S16 | `gentle-ai-worker`, test-first | — |
-| T6 | Axis A2 staleness as `no-verificado` with its reason | S5, S6, S11 | `gentle-ai-worker`, test-first | — |
+| T5 | Axes A1a and A1b as two records: structural 0, and transitive coverage | S3, S4, S6, S11, S16 | `gentle-ai-worker`, test-first | `209fca73` |
+| T6 | Axis A2 staleness as `no-verificado` with its reason | S5, S6, S11 | `gentle-ai-worker`, test-first | `209fca73` |
 | T7 | The mutation pin: every axis over a fixture, graph tables byte-identical afterwards | S10 | `gentle-ai-worker` | — |
 | T8 | The read-only route on the stack-graph router | S2, S9 | `gentle-ai-worker` | — |
 | T9 | Help text and docs for the new route | S9 | `gentle-ai-worker` | — |
