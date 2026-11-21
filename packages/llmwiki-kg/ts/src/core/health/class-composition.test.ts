@@ -35,7 +35,7 @@
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
-import { freshDatabaseUrl, newStack, twoEntities } from "../../schema-open-classification-harness.js";
+import { freshDatabaseUrl, newStack } from "../../schema-open-classification-harness.js";
 import { createDatabase } from "../../db.js";
 import { withClient } from "../../testing/per-run-database.js";
 import {

@@ -223,7 +223,7 @@ async function documentRows(
   slug: string,
 ): Promise<readonly [string, string]> {
   const ids: string[] = [];
-  for (const [index, name] of ["alpha", "beta"].entries()) {
+  for (const [, name] of ["alpha", "beta"].entries()) {
     const rows = await client<{ id: string }[]>`
       insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash)
       values (${stackId}, ${`${name}.md`}, ${`${stackId}/${slug}-${name}.md`}, ${2048},
