@@ -111,16 +111,24 @@ Each task carries its own Allowed edit surfaces. Tests come with their behavior;
 
 Slice size is reported with the test / non-test split, measured from the commit diffs: a size that counts tests and prose as if they were behavior hides what a reviewer actually has to read.
 
-| slice | commit | non-test code lines | test lines | doc/snapshot lines |
-| --- | --- | --- | --- | --- |
-| 1 | 9cb83392 | 125 | 125 | 123 doc |
-| 2 | ff8ac710 | 350 | 342 | 6 doc |
-| 3 | 6733a9df | 485 | 316 | 12 doc |
-| 4 | 8073c5f6 | 322 | 252 | 6 doc |
-| 5 | de8d5b61 | 88 | 464 | 6 doc + 67 golden snapshot |
-| 6 | 75fc90be | 1 | 567 | 15 doc |
+| slice | commit | non-test code lines | test lines | doc lines | snapshot lines |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 9cb83392 | 125 | 125 | 123 | 0 |
+| 2 | ff8ac710 | 331 | 342 | 8 | 0 |
+| 3 | 6733a9df | 485 | 316 | 10 | 0 |
+| 4 | 8073c5f6 | 322 | 252 | 4 | 0 |
+| 5 | de8d5b61 | 76 | 457 | 4 | 66 |
+| 6 | 75fc90be | 0 | 561 | 0 | 0 |
+| 7 | fb5c4fcc | 24 | 30 | 66 | 0 |
+| 8 | bc20cca3 | 117 | 179 | 11 | 0 |
+| 9 | 5c692de5 | 18 | 64 | 3 | 0 |
+| 10 | df5f8a37 | 69 | 131 | 7 | 1 |
+| 11 | 4ad5a952 | 0 | 0 | 2 | 0 |
+| 12 | 65ed561e | 0 | 0 | 8 | 0 |
 
-Slice size is measured on non-test authored lines; only slice 3 exceeds 400, and its 485 lines include the module's comments, which is why the 400-line house rule (excluding comments) passes it.
+Slice size is measured on non-test authored lines; only slice 3 exceeds 400, and its 485 lines include the module's comments, which is why the 400-line house rule (excluding comments) passes it. That sentence survived the recount unchanged: slice 3 measures 485 non-test lines again, and the next largest slice is 331, so the count of slices over 400 is still one.
+
+The five later commits — the two documentation commits (fb5c4fcc, 4ad5a952), the two C3 commits (bc20cca3, 5c692de5) and the eval commit (df5f8a37) — are now rows 7 to 11, and the figures are measured from git numstat rather than carried forward. Two corrections of record, stated rather than absorbed: the branch range a8100a5f..HEAD holds twelve commits, not eleven, so the ledger commit itself (65ed561e) is row 12 and the reconciliation commit that writes this table is the one commit with no row, because a commit cannot measure itself from git before it exists; and the recount moved rows 5 and 6, which had been carried over unmeasured (88 / 464 / 6 doc / 67 golden and 1 / 567 / 15 doc) to their measured 76 / 457 / 4 / 66 and 0 / 561 / 0 / 0. Buckets: a path under test/ that is not under test/parity/__golden__/, or any .test.ts/.test.tsx path, is test; test/parity/__golden__/ is snapshot; any .md or .mdx path is doc; everything else is non-test code. Added lines only, per commit, so every row is checkable with `git show --numstat --format='' <sha>`.
 
 ## Follow-ups
 
@@ -170,3 +178,5 @@ L14 — Two leftovers of the restructure were closed, and a third was found by s
 L15 — A machine hold turned into a fact worth keeping. An acceptance run was aborted mid-flight and I assumed it had leaked a pgvector container; the audit found 36 containers before and 36 after, zero attributable to this branch, and six live vitest processes that belonged to a SIBLING branch's gate run — killing them would have corrupted the measurement the hold existed to protect, and the check that they were not ours was a pkill pattern that matched nothing rather than an assumption. The one pgvector container (0c9585ffd917, lucid_volhard, published on port 32944) is not a stray: it carries llmwiki.role=shared-test-db, was created roughly ten hours before any run of this branch could have started, and is the repository's long-lived shared test database, adopted through TESTCONTAINERS_REUSE_ENABLE. Recorded so the next branch does not spend the same twenty minutes: the container is ambient and legitimate, it is not attributable to any branch, and a test run must still refuse to adopt it unless TESTCONTAINERS_REUSE_ENABLE explicitly says otherwise.
 
 L16 — The ledger above names the commits that exist. It was rebased onto a8100a5f84ed311b30dc3a7a113f0abf91ed1e9d (previous base da749ef5eb44572e05e74f782950e1149774d351) with a file-set intersection of 2 files against the previous base — packages/wiki/src/linter/index.ts and packages/wiki/src/mcp/wiki-read-tools.ts — and each SHA in the table is the rebased twin of the pre-rebase commit that row used to cite, proven by patch-id rather than by reading the diffs: 65e4953e to 9cb83392, 8fe82204 to ff8ac710, b21ca2dd to 6733a9df, c059197b to 8073c5f6, 88431d6b to de8d5b61, and row 6's `this commit` placeholder to 75fc90be, the commit whose patch-id it carried. Only the SHA column changed; the size figures were carried over unmeasured and are not re-measured here, and the five commits after slice 6 (fb5c4fcc, bc20cca3, 5c692de5, df5f8a37, 4ad5a952) are not yet rows of this table.
+
+L17 — The slice ledger was reconciled against git instead of inherited. Row six had come to name a commit whose figures were never re-measured, and five commits had no row at all; a ledger whose numbers do not reconcile with its SHAs is worse than none, because it reads as a record. Every row is now measured from git show --numstat with the same four buckets, so the table can be checked against the history it describes.
