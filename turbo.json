@@ -38,15 +38,17 @@
   // `TESTCONTAINERS_REUSE_ENABLE` is here for the same reason, and the incident is
   // recorded because it is the one that produced worthless numbers: testcontainers reads
   // it in `generic-container.js:91` (`!== "false"`) to choose `reuseOrStartContainer`
-  // over `startContainer`, while `test/fixtures/testcontainers-postgres.ts` arms
-  // `.withReuse()` only when the run's own env enables it and so reaches that check only with
-  // reuse on. MEASURED: a comparison run that believed it had reuse
-  // disabled had the variable stripped here, ADOPTED a seven-day-old container instead of
-  // starting a cold one, and reported numbers that described the old container. A harness
-  // that cannot be told to own its database is green for a reason nobody chose — the same
-  // defect class as a suite reading a database it does not own. `--env-mode=loose` makes
-  // the variable reach the task too, which is exactly why the DECLARATION is what gets
-  // pinned: a flag is set by whoever remembers, this list is set by the graph.
+  // over `startContainer`. MEASURED before the default was flipped: a comparison run that
+  // believed it had reuse disabled had the variable stripped here — left UNSET, that is — the
+  // harness still armed `.withReuse()` because unset read like consent, the library found no
+  // `"false"` to stop it, and the run ADOPTED a seven-day-old container and reported numbers
+  // that described the old container. `test/fixtures/testcontainers-postgres.ts` now reads
+  // UNSET as "nobody asked", so a strip cannot produce that adoption any more: what the
+  // DECLARATION still buys is that a run's intent and the value `//#test` actually sees cannot
+  // disagree in silence — a stripped `"true"` is a cold run nobody asked for rather than a
+  // warm one somebody did. `--env-mode=loose` would make the variable reach the task too,
+  // which is exactly why the DECLARATION is what gets pinned: a flag is set by whoever
+  // remembers, this list is set by the graph.
   "globalPassThroughEnv": [
     "DATABASE_URL",
     "LLMWIKI_TEST_DATABASE_URL",

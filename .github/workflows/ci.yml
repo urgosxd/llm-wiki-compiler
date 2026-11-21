@@ -82,13 +82,15 @@ jobs:
       # not what makes this run own a fresh container: the line below is.
       #
       # That line is DECLARED, not left unset, and the reason is Quarkus Dev Services semantics:
-      # unconfigured means a FRESH container, but here unset is fresh only by the accident of an
-      # ephemeral runner having nothing to adopt. `test/fixtures/testcontainers-postgres.ts` arms
-      # `.withReuse()` only when the run's own `env` enables it, and testcontainers additionally
-      # requires this variable to pass its own `process.env` check, so a pipeline must never
-      # reuse one. Reuse saves ~1.4 s against this job's 6–7 minute gate — about 0.35% — which
-      # does not buy its residual risk. It stays available as an explicit local opt-in, where a
-      # restart is measured in a second and the schema-parity drift guard protects the reuse path.
+      # unconfigured means a FRESH container. Since `test/fixtures/testcontainers-postgres.ts`
+      # treats an UNSET switch as "nobody asked for reuse", unset is now fresh BY CONSTRUCTION
+      # rather than by the accident of an ephemeral runner having nothing to adopt, so this line
+      # declares the verdict instead of carrying it: a pipeline must never reuse one, and saying
+      # so here is what makes it visible in the job's own env block, where
+      # `test/control-gates.test.ts` holds every key to `turbo.json`'s declaration. Reuse saves
+      # ~1.4 s against this job's 6–7 minute gate — about 0.35% — which does not buy its residual
+      # risk. It stays available as an explicit local opt-in, where a restart is measured in a
+      # second and the schema-parity drift guard protects the reuse path.
       # `turbo.json`'s `globalPassThroughEnv` is what carries it to `//#test`, and
       # `test/control-gates.test.ts` fails closed on a job env key that list does not account for.
       TESTCONTAINERS_REUSE_ENABLE: "false"

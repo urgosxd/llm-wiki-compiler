@@ -81,6 +81,12 @@
  *
  * ## The run's `env` can VETO reuse, and it cannot GRANT it
  *
+ * UNSET is `false`: a run that says NOTHING about reuse adopts nothing, starts a container of its
+ * own and replays the schema on it. Only a DEFINED value that is not `"false"` enables reuse —
+ * `"true"`, `"1"` and even the empty string all mean what testcontainers means by them — so the
+ * harness and the library read the same vocabulary for every value somebody can actually write,
+ * and the only case this module decides on its own is the one nobody spoke about.
+ *
  * `containerBuilder` arms `.withReuse()` only when the `env` this run handed the harness enables
  * it, so with that switch off the library never looks for a candidate to hand back, whatever
  * `process.env` says in the process the harness happens to run in. The other direction is NOT
@@ -153,7 +159,7 @@ export const SHARED_POSTGRES_IMAGE = "pgvector/pgvector:pg16";
 /** The single documented opt-out: restores skip behavior instead of demanding a database. */
 export const DATABASE_OPT_OUT_ENV_VAR = "LLMWIKI_TEST_ALLOW_NO_DATABASE";
 
-/** Testcontainers' own reuse switch. Only `"false"` disables reuse. */
+/** Testcontainers' own reuse switch. UNSET means nobody asked for reuse; `"false"` means no. */
 const REUSE_DISABLED_ENV_VAR = "TESTCONTAINERS_REUSE_ENABLE";
 
 /** Label every container of this role carries, so debris is findable with one `docker ps`. */
@@ -187,9 +193,16 @@ export function databaseOptOut(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[DATABASE_OPT_OUT_ENV_VAR]?.trim() === "1";
 }
 
-/** True unless testcontainers' own switch turned reuse off. */
+/**
+ * True only when this run SAID something about reuse, and did not say `"false"`.
+ *
+ * Unset is `false`: reuse is opted INTO, never inherited from silence. Every value somebody can
+ * write keeps testcontainers' own reading (`!== "false"`), so the two readers agree wherever both
+ * are asked; this module only decides the case the library has no opinion about.
+ */
 function reuseEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[REUSE_DISABLED_ENV_VAR] !== "false";
+  const requested = env[REUSE_DISABLED_ENV_VAR];
+  return requested !== undefined && requested !== "false";
 }
 
 /**

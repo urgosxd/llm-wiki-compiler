@@ -282,13 +282,17 @@ describe("control gates — the codebase-health job shape", () => {
  * `node_modules/testcontainers/build/generic-container/generic-container.js:91` compares it
  * to `"false"` before choosing `reuseOrStartContainer` over `startContainer`, and
  * `test/fixtures/testcontainers-postgres.ts` arms `.withReuse()` only when the run's own
- * `env` enables it, and the library additionally requires its own `process.env` check to pass —
- * so this variable is the ONLY way a run can say "start cold". Measured on this branch: RUN 2
- * of a comparison believed it had reuse disabled, had it stripped before `//#test` by
- * turbo's strict env mode, silently adopted a seven-day-old container, and its numbers were
- * worthless. Same defect class as the shared-database findings: a harness that cannot be
- * told to own its state. `--env-mode=loose` reaches it too, which is why this is pinned as
- * a DECLARATION rather than trusted to a flag nobody sets.
+ * `env` names a value that is not `"false"`, and the library additionally requires its own
+ * `process.env` check to pass. So this variable is the explicit lever a job declares to say
+ * "start cold" — and since the harness reads an UNSET switch as "nobody asked for reuse",
+ * unset is ALSO cold, so what the declaration buys is not coldness but VISIBILITY: the job's
+ * stated intent sits in its own env block, where every key is held to `turbo.json`'s list,
+ * rather than depending on a variable nobody wrote. Measured on this branch BEFORE the default
+ * flipped: RUN 2 of a comparison believed it had reuse disabled, had it stripped before `//#test`
+ * by turbo's strict env mode — which left it UNSET — silently adopted a seven-day-old container,
+ * and its numbers were worthless. Same defect class as the shared-database findings: a harness
+ * that cannot be told to own its state. `--env-mode=loose` reaches it too, which is why this is
+ * pinned as a DECLARATION rather than trusted to a flag nobody sets.
  */
 const CONTAINER_REUSE_ENV = "TESTCONTAINERS_REUSE_ENABLE";
 

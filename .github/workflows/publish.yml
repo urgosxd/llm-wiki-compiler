@@ -190,13 +190,13 @@ jobs:
       # appear in a workflow (`AGENTS.md`).
       #
       # Reuse is DISABLED here too, and DECLARED rather than left unset: unconfigured means a FRESH
-      # container, but in this job unset is fresh only because an ephemeral runner has nothing to
-      # adopt, while `test/fixtures/testcontainers-postgres.ts` arms `.withReuse()` only when the
-      # run's own `env` enables it and testcontainers additionally requires this variable to pass
-      # its own `process.env` check. A release pipeline must never reuse one. Reuse saves ~1.4 s
-      # against a 6–7 minute gate — about 0.35% — which does not buy its residual risk. It stays
-      # available as an explicit local opt-in, where a restart is measured in a second and the
-      # schema-parity drift guard protects the reuse path.
+      # container, and since `test/fixtures/testcontainers-postgres.ts` treats an UNSET switch as
+      # "nobody asked for reuse", unset is now fresh BY CONSTRUCTION rather than only because an
+      # ephemeral runner has nothing to adopt. This line therefore declares the verdict instead of
+      # carrying it: a release pipeline must never reuse one. Reuse saves ~1.4 s against a 6–7
+      # minute gate — about 0.35% — which does not buy its residual risk. It stays available as an
+      # explicit local opt-in, where a restart is measured in a second and the schema-parity drift
+      # guard protects the reuse path.
       TESTCONTAINERS_REUSE_ENABLE: "false"
       #
       # `scripts/apply-schemas.sh` reads `DATABASE_URL` specifically (not the variables above), so

@@ -20,8 +20,11 @@
  * outcomes, checked without a daemon, and the behavioural half lives in
  * `reuse-opt-out-adoption.test.ts` against a real container.
  *
- * The accepted vocabulary is NOT pinned here beyond `false`: the harness keeps testcontainers' own
- * reading (`!== "false"`), and widening it would make the two disagree.
+ * The accepted vocabulary is NOT pinned here beyond `false`: for every value a run can WRITE the
+ * harness keeps testcontainers' own reading (`!== "false"`), so the two readers still agree.
+ * The one state the harness decides on its own is UNSET, and it decides `false`: reuse is opted
+ * INTO, never inherited from silence. That default is the case `reuse-opt-out-adoption.test.ts`
+ * pins against a real container, because a pure table cannot see a library reading `process.env`.
  */
 import { describe, expect, it } from "vitest";
 

@@ -1,7 +1,9 @@
 /**
  * @file test/fixtures/reuse-opt-out-adoption.test.ts
  * @description Pins, against a real Docker daemon, which server a run actually uses when
- * `TESTCONTAINERS_REUSE_ENABLE` is `false` and a reusable container is already running.
+ * `TESTCONTAINERS_REUSE_ENABLE` is `false` and a reusable container is already running, and the
+ * same question for a run whose switch is ABSENT entirely — nobody asked, so nothing is adopted.
+ * Adoption when the switch DOES ask is pinned by the reuse-on case below, not claimed here.
  *
  * ## The measured defect
  *
@@ -104,6 +106,17 @@ function harnessEnv(reuse: boolean): NodeJS.ProcessEnv {
   };
   delete env[TEST_DATABASE_URL_ENV_VAR];
   delete env[DATABASE_OPT_OUT_ENV_VAR];
+  return env;
+}
+
+/**
+ * The environment for a run that says NOTHING about reuse: the key is absent, not `"false"`.
+ *
+ * Derived from {@link harnessEnv} so the only difference from a reuse-ON run is the silence itself.
+ */
+function silentReuseEnv(): NodeJS.ProcessEnv {
+  const env = harnessEnv(true);
+  delete env[REUSE_ENV_VAR];
   return env;
 }
 
@@ -247,6 +260,42 @@ describe("with reuse off while the library itself would reuse", () => {
       STARTED_ANNOUNCEMENT,
     );
     expect(printed, "the adoption announcement must not appear with reuse off").not.toContain(
+      "adopted running",
+    );
+    expect(await runningNames(), "the candidate must be left running, untouched").toContain(
+      containerOf(first).name,
+    );
+  }, 120_000);
+});
+
+describe("with neither channel saying anything about reuse", () => {
+  // The state the default is about: this run's `env` has no reuse key, and the library's own
+  // `process.env` check has nothing to read either. Nobody asked, so nothing may be adopted.
+  beforeEach(() => {
+    vi.stubEnv(REUSE_ENV_VAR, undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("starts a server of its own instead of adopting the running candidate", async () => {
+    expect(process.env[REUSE_ENV_VAR], "the stubbed channel must be silent").toBeUndefined();
+    // Seed the candidate with reuse ON so it stays running, and make an adopted one identifiable.
+    const { handoff: first } = await publish(harnessEnv(true));
+    await createMarker(urlOf(first));
+    await releaseLastPublished();
+    const { handoff: second, printed } = await publish(silentReuseEnv());
+    await releaseLastPublished();
+    expect(second.reused, "nobody asked for reuse, so nothing may be adopted").toBe(false);
+    expect(second.source, "an unasked run must publish the container it created").toBe("container");
+    expect(containerOf(second).id, "the candidate must not become this run's server").not.toBe(
+      containerOf(first).id,
+    );
+    expect(printed, "the run must announce the container it started").toContain(
+      STARTED_ANNOUNCEMENT,
+    );
+    expect(printed, "a fresh database must have the schema replayed").toContain("schema replayed");
+    expect(printed, "the adoption announcement must not appear when nobody asked").not.toContain(
       "adopted running",
     );
     expect(await runningNames(), "the candidate must be left running, untouched").toContain(
