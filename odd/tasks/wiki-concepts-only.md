@@ -37,19 +37,19 @@ embedding refresh, no row — which is what S6's proof asserts case by case.
 
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | 88a8202c |
-| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | 7eba76a1 |
-| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | 7eba76a1 |
-| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | 88a8202c |
-| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | b74aec88 |
-| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | 0e2d00d3 |
-| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | 88a8202c + c3728d62 + dbb3ee2f |
-| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | f77ca673 |
-| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | 0e2d00d3 + f77ca673 |
-| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | cfe393ec |
-| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS (27.6 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at f130e4c9: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
-| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | ad90b9c7 + f130e4c9 (S6 refusal: message, code answers-not-persisted, no page, no row); 4e50f207 holds the refusal itself |
-| T13 | S2 | worker | Atlas index: drop the single `MCP resource: llmwiki://query/{slug}` entry from `docs/.atlas-analysis.json` by hand (the file has no generator), keeping its 29 other surface entries | f6a785bd |
+| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | da992459 |
+| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | dbb2c5b8 |
+| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | dbb2c5b8 |
+| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | da992459 |
+| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | 25ec5774 |
+| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | 1edd2b67 |
+| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | da992459 + 4a6982af + 4840e97b + b241ba03 (main's three new maintenance axes stop importing the retired constant, and their population sentences stop naming the category) |
+| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | 17f41fdf + f0ac3ae1 (main's maintenance corpus becomes four concept pages) + 76b29881 (main's three page-seam corpora) + b241ba03 (regenerated `sdk.lint.json`) |
+| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | 1edd2b67 + 17f41fdf |
+| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | 163bfc14 |
+| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS four times, latest at the fourth rebase (30.1 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at b43c98e9: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
+| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | d1efddb6 + b43c98e9 (S6 refusal: message, code answers-not-persisted, no page, no row); b31ee09c holds the refusal itself |
+| T13 | S2 | worker | Atlas index: drop the single `MCP resource: llmwiki://query/{slug}` entry from `docs/.atlas-analysis.json` by hand (the file has no generator), keeping its 29 other surface entries | 2f4167d7 |
 
 ## Log
 
@@ -325,3 +325,148 @@ conflicted files, and every check the hold forbids is DEFERRED.**
   left for a later slice rather than edited blind under a hold.
 - **This slice's commit:** `docs(odd): record the third rebase under the machine hold`, `Risk: none`
   — it records a rebase and touches no code. A commit cannot state its own sha.
+
+**L9 — the branch rebased onto main a FOURTH time (`7a4ca774`): zero TEXTUAL conflicts, and one
+conflict the replay could not see, because main's own new modules name the deleted constant.**
+- **Target and merge-base.** `git fetch origin && git rev-parse main` →
+  `7a4ca774d7b7ddae38907443d4788e9662ebcdf1`. `git merge-base HEAD 7a4ca774` →
+  `a8100a5f84ed311b30dc3a7a113f0abf91ed1e9d` — the third rebase's own base, which was main's
+  former tip. main added 52 commits over that point (`git rev-list --count a8100a5f..main` → `52`)
+  and the branch carried 21 (`git rev-list --count a8100a5f..<pre-rebase tip ae18303b>` → `21`).
+- **The replay stopped nowhere.** `git rebase 7a4ca774` → twenty-one picks and
+  `Successfully rebased and updated refs/heads/feat/wiki-concepts-only`. `git reflog`:
+  `rebase (start): checkout 7a4ca774` (HEAD@{22}), then 21 `rebase (pick)` entries, then
+  `rebase (finish)` (HEAD@{0}). No `rebase (continue)`, no conflict stop, no `--skip`, no `-X`.
+  **There is therefore no path · main wanted · we wanted · what I wrote table for a textual
+  conflict: there was none to resolve, and inventing one would be a false report.**
+- **Why "no textual conflict" is not "the trees agree".** The changed-path intersection is NINE
+  files (measured: main 128 paths over the span, ours 174, `comm -12` → 9): `docs/guides/sdk.mdx`,
+  `packages/wiki/src/linter/health.ts`, `packages/wiki/src/linter/rules.ts`,
+  `packages/wiki/src/mcp/wiki-read-tools.ts`, `test/lint-docs-contract.test.ts`,
+  `test/lint-health-report.test.ts`, `test/lint-report-only.test.ts`, `test/lint.test.ts`,
+  `test/parity/__golden__/sdk.lint.json`. Git merged all nine. What it could not see is that main
+  added three NEW modules over the same linter seam — `missing-link.ts` (+485),
+  `orphan-concept.ts` (+239), `duplicate-title.ts` (+158) — and two of them import `QUERIES_DIR`,
+  the constant `88a8202c` deleted. The replay is content-neutral per commit, so it kept the import
+  and produced a tree that does not compile. `pnpm exec tsc --noEmit` named it exactly:
+  `packages/wiki/src/linter/missing-link.ts(55,10): error TS2305: Module '"../utils/constants.js"'
+  has no exported member 'QUERIES_DIR'.` and `packages/wiki/src/linter/orphan-concept.ts(36,10)`
+  with the same code.
+- **The six regions that were in substance conflicts, resolved by hand under the standing policy**
+  (main wins on shared shape; this branch wins on the category). Every one is main-added or
+  main-rewritten code meeting a value this branch deleted, and none was fixed by taking a side
+  whole:
+  1. `packages/wiki/src/linter/missing-link.ts` and `packages/wiki/src/linter/orphan-concept.ts`,
+     `isConceptPage`. *Main* wanted `path.basename(path.dirname(filePath)) !==
+     path.basename(QUERIES_DIR)`. *We* wanted no second category, and the constant is gone.
+     *Written*: the same helper with the retired directory spelled `!== "queries"` and the doc
+     block main wrote, plus the sentence this branch already uses in `links-axis.ts` and
+     `freshness-axis.ts` ("the comparison survives the category's removal on purpose"). *Why*:
+     `!== "queries"` is kept VERBATIM rather than narrowed to `=== "concepts"` so A6 and A7 still
+     agree with A4 about every file a `wiki-wide` run hands them, `wiki/index.md` included — the
+     doc comments in those very modules state that two axes over one corpus must not disagree —
+     and a leftover `wiki/queries/*.md` file still enters neither count nor population.
+  2. `missing-link.ts`, `MISSING_LINK_POPULATION_LABEL`. *Main*: "(query pages are outside every
+     axis and are not counted here)". *We*: a payload sentence may not name the retired category
+     (S2, and L6 already rewrote A2/A4/A5 for the same reason). *Written*: "(concepts is this
+     wiki's only page category, so a leftover file in the retired wiki/queries directory is not a
+     page and is counted nowhere)". *Why*: no count, population or item moves; only the sentence.
+  3. `orphan-concept.ts`, `ORPHAN_CONCEPT_POPULATION_LABEL` and its module header. *Main*: "every
+     page that is not a query page … (query pages are outside every axis …)" and a header saying
+     the corpus "also carries query pages". *Written*: "every page of this wiki … (concepts is its
+     only page category, so a leftover file in the retired wiki/queries directory is not a page and
+     is counted nowhere)", with the header naming the leftover file instead of a second category.
+  4. `duplicate-title.ts`, `DUPLICATE_TITLE_POPULATION_LABEL`, the `reportPath` doc block and the
+     "concept-and-query scope" sentence. *Main*: "concept pages and query pages together", "reads
+     BOTH directory families", and `wiki/queries/delta.md` as the example path. *Written*: "every
+     page the run read … (concepts is this wiki's only page category, so a leftover file in the
+     retired wiki/queries directory is not a page; …)", `reportPath` still derived from the path
+     because a wide run can hand it any directory, and `wiki/concepts/delta.md` as the example.
+     *Why*: the empty-title clause (L14) and the `count <= population` construction are untouched.
+  5. `test/parity/__golden__/sdk.lint.json`. *Main*'s recording carried the three labels above and
+     `A8`'s population `7`. *We* pin the one-category truth. *Written*: regenerated through the
+     sanctioned path (`UPDATE_GOLDEN=1`, inside `test/parity/golden.ts`, never by hand) — four lines
+     moved, the three labels and `7 → 6`, the seventh page having been the `queries` page the
+     removed category used to bring to the parity corpus. **This is a baseline edit, and it is
+     named here as one.**
+  6. `test/fixtures/maintenance-checks.ts` and the five suites that read it or its constants.
+     *Main*: a four-page corpus — `alpha`, `beta`, `gamma` in `concepts`, `delta` in `queries` — so
+     the C3 title collision "crosses the `concepts`/`queries` boundary", seeded through the
+     product's write sink on the row backend. *We*: `queries` is refused by that sink
+     (`PageCategoryRefusedError: Page write refused: "queries" is not a wiki page category. The
+     wiki holds one category, 'concepts', stored under wiki/concepts/; 'queries' was removed with
+     it.`), and `f77ca673` deleted the `writeQuery` fixture helper two axis suites called.
+     *Written*: four CONCEPT pages (every body byte-identical, `delta` moved directory and its
+     summary sentence stopped calling itself the query half), `CONDITION_COUNTS` re-derived by hand
+     from the new list — orphans `3/3 → 4/4`, missing links `1/6 → 1/12`, `info 4 → 5`, A8's `2` of
+     `4` and the run's `2` errors unchanged — and the leftover-file case seeded the way this
+     feature already seeds that shape (`wiki/queries/gamma.md` written straight to disk, L6 item 1).
+- **RGB, observed, per adaptation and never blind.**
+  - `test/linter/ test/lint-*.test.ts` RED before any test edit: `4 failed | 22 passed` files,
+    `10 failed | 168 passed` tests — `lint-gate-invisibility` (4), `lint-report-only` (2),
+    `linter/duplicate-title` (3, `TypeError: write is not a function`) and
+    `linter/orphan-concept` (1, same). GREEN after: `26 passed` files, `178 passed` tests.
+  - `pnpm run typecheck:tests` RED before the seam corpora moved: 5 files added to the allowance
+    report, `234 → 242` diagnostics, six of them `TS2322: Type '"queries"' is not assignable to
+    type '"concepts"'`. GREEN after: `1873 files checked; 234 baseline diagnostics in 85 files; no
+    regression`.
+  - The seam corpora told the truth the hand edit could not guess, in a second observed round:
+    `3 failed | 201 passed` reporting the viewer's filesystem order (`alpha, beta, disk-only,
+    vector-db`) and `counts.concepts` `3 → 4`. Both fixed from the run, then `26 passed`.
+  - `test/parity-default.test.ts` RED on `sdk.lint` drift (three labels plus the A8 population),
+    GREEN after the sanctioned regeneration; the coverage-gate case it also reddened was a
+    consequence of the aborted capture, not a second defect.
+- **Populations run, each its own command, with its scope named** (all
+  `TESTCONTAINERS_REUSE_ENABLE=false`, Docker with `pgvector/pgvector:pg16`, never
+  `LLMWIKI_TEST_DATABASE_URL`, never `LLMWIKI_TEST_ALLOW_NO_DATABASE=1` as evidence):
+  `test/dimensions/` 96 files / 578 tests passed; `packages/wiki/src/citations/` 5 / 42;
+  `test/answer-*.test.ts` 10 / 128; `test/query-*.test.ts` 16 / 74; `test/mcp/` 33 / 154;
+  `test/viewer-*.test.ts test/viewer/` 75 / 805; `test/linter/ test/lint-*.test.ts` 26 / 178;
+  `test/parity-default.test.ts test/parity-edge.test.ts test/ranking-baseline.test.ts` 3 / 10;
+  `test/embeddings-*.test.ts` 27 / 232; `test/okf-*.test.ts test/export*.test.ts` 44 / 171;
+  `test/indexgen.test.ts test/link-repair.test.ts test/page-*.test.ts` 7 / 59; main's health-shape
+  pins as `git grep -ln "health-report" -- 'packages/**/*.test.ts' 'test/**/*.test.ts'` reports
+  them (10 files) 10 / 69; main's twelve added test files over the span 10 / 56; and the nineteen
+  branch-touched test files no named population covers (`test/freshness.test.ts`,
+  `test/eval-*.test.ts`, `test/search-*.test.ts`, `test/compile-write.test.ts`,
+  `test/mcp-server.test.ts`, `test/wiki-collect.test.ts`, `test/compounding.test.ts`,
+  `test/context-pack.test.ts`, `test/project-state.test.ts`, `test/concepts-only-producers.test.ts`,
+  `test/compiler/link-gate.test.ts`, `test/ranking-parity-v2-v3.test.ts`,
+  `test/sdk/search-embedding-source.test.ts`,
+  `packages/wiki/src/export/qualified-link-targets.test.ts`,
+  `packages/wiki/src/wiki-page-categories.test.ts`) 19 / 215. Every one exit 0.
+  **No population was sampled: each command names the glob or directory it ran.**
+- **STEP 2.4's derivation is empty BY CONSTRUCTION and that is stated rather than papered over.**
+  `git diff --name-only $(git merge-base HEAD 7a4ca774) 7a4ca774 -- packages/wiki/` → `0` paths,
+  because the merge-base IS the target: main's whole `packages/wiki/` slice arrived with the
+  rebase instead of sitting ahead of it. Substituted with the equivalent question — what main
+  ADDED over the span — `git diff --name-only --diff-filter=A a8100a5f 7a4ca774 -- 'test/**'` → 12
+  files, ten of them suites, all run above; main's added and changed `packages/wiki/` files are the
+  fifteen in `git diff --stat a8100a5f 7a4ca774 -- packages/wiki/` (`1405 insertions, 97
+  deletions`), whose readers are the linter, seam and parity populations listed above.
+- **The metric the Manager asked for, in exactly the requested form.**
+  `git diff --name-only main...HEAD | sort` → **184 paths**, and `git diff --stat main...HEAD` →
+  `184 files changed, 4247 insertions(+), 1980 deletions(-)`. No two-range `comm -12` is offered:
+  a changed-path set proves the two diffs do not overlap and **nothing** about whether the trees
+  agree — the gates are what show that, and all six passed.
+- **The post-rebase map: 21 pairs, every one verified by subject with `git log -1 --format=%s` on
+  BOTH sides** (`git log --format=%H%x09%s` over `a8100a5f..ae18303b` and `7a4ca774..HEAD`,
+  matched oldest to oldest: `0` mismatches): `b74aec88 → 25ec5774`, `7eba76a1 → dbb2c5b8`,
+  `88a8202c → da992459`, `0e2d00d3 → 1edd2b67`, `f77ca673 → 17f41fdf`, `cfe393ec → 163bfc14`,
+  `c3728d62 → 4a6982af`, `2ecf19a5 → cdaa3c33`, `6db2854d → 9b87505e`, `4e50f207 → b31ee09c`,
+  `ad90b9c7 → d1efddb6`, `f130e4c9 → b43c98e9`, `3213c047 → 90cf338e`, `971aeda9 → 9a23e8c0`,
+  `4ab318af → 5b318e38`, `0379b979 → b652b28a`, `aa908840 → 7d054245`, `f6a785bd → 2f4167d7`,
+  `dbb3ee2f → 4840e97b`, `2429f0b9 → 1f557b7c`, `ae18303b → c00845c3`. The T-rows above carry the
+  NEW side; L6, L7 and L8 keep the shas they were recorded with, and this map is what makes every
+  one of those recoverable.
+- **This slice's adaptation commits**, separate from the docs commit that records it:
+  `b241ba03` — `fix(lint): stop main's new axes importing the retired page category` (the two
+  `QUERIES_DIR` imports, the three population labels, the regenerated golden);
+  `f0ac3ae1` — `test(lint): adapt main's maintenance corpus to the one page category`;
+  `76b29881` — `test(parity): adapt the page-seam corpora to the single page category`. Every one
+  carries `Risk: none` with its reason, and the hook's own `fallow` gate passed on each.
+- **NOT run, explicitly.** The full suite in every form the hold names — `turbo run test --filter=//`,
+  bare `vitest run` with no filter, `pnpm test` — and with it `test:affected`; `pnpm run build`;
+  `pnpm run fallow:ci` and `pnpm run lint` as STANDALONE commands (both ran inside `gates:static`
+  and passed there); and, as on every rebase before this one, an independent verifier. The
+  concurrency-sensitive `test/module-graph-crawl.test.ts` was never selected by a named population.
