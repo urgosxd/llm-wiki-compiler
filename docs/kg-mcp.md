@@ -218,38 +218,75 @@ database returns, not as a census of any production graph.
 `lint_kg` is one of the graph's six MCP tools and the only one that returns findings
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:304-313`). It takes one required argument,
 `stackId`, and nothing else — no `accepted_only`, no `limit`, no filter — and it answers one
-JSON document: `findings` plus the nine axis records named above, serialised unchanged from
-the lint's own result (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:64-65`; the shape is
-`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:66-71`).
+JSON document with **three top-level keys, in this order: `findings`, `verdict`, `axes`**. The
+document is the lint's own result serialised whole rather than an envelope assembled field by
+field here (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-72`); the shape is `KgLintResult`
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:63-95`) and the literal it is built from
+(`:121-137`) fixes that key order, because the field order of the object it stringifies *is* the
+order on the wire. A document that listed the same fields in another order would be a second
+envelope around one result, free to drift the first time the result gained a field — and it
+gained one in this delivery.
+
+**The key order is the wire, so a client sees what it did not see before.** `verdict` arrives
+*between* `findings` and `axes` because that is where the result declares it
+(`lint-stack.ts:121-137`); the key is additive — no field was removed, renamed or retyped — and
+no test in this repository pinned the payload's key set before it landed (the tool's own test
+reads `findings` and `axes` by name). A client that validates the tool result strictly against a
+fixed list of keys will therefore see one key it has never seen; a client that reads named
+fields, which is what the tool description has always invited, is unaffected.
+
+**That `verdict` is computed and NOT enforced is the specification, not an omission.** It is a
+`LintVerdict<KgFinding>` (field at `lint-stack.ts:92`) — a discriminated union of three members,
+`{ decision: "proceed", causes: [] }`, `{ decision: "review", causes: [cause, ...rest] }` and
+`{ decision: "dismiss", causes: readonly T[] }`, so a verdict that looks enforced and names no
+cause cannot be constructed (`packages/foundation/src/lint-verdict.ts:82-99`). `lintVerdict`
+filters the findings whose threat is `HIGH` (`:117-119`): none means `proceed`, at least one
+means `review` with those findings as its causes, and `dismiss` has no producer at all until a
+review store exists (S5). **Nothing on the KG ingest path reads it, and nothing can**: the ingest
+commits entities and relationships (`prepareIngest`) at
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:266` and classifies them afterwards
+(`persistClassification`, `:271-285`), so a refusal after that commit would leave graph rows
+written while telling the caller the ingest did not complete — true in the wiki dimension and a
+lie in this one. Moving that earliest commit is its own unit, and an absence test pins the
+silence rather than the intention (S7).
+
+**`HIGH` is also unproduced in this dimension today.** No shipped KG rule declares a threat at
+all, so every finding takes the default its severity implies and the graph cannot reach the
+blocking tier; the mechanism is proven by a fixture, never by inventing a rule (S11).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
-`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:82`), which is
+`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:107`), which is
 the same function the health route calls
 (`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
 would be a second composer, free to decide a Stack was judged by fewer rules than the route
 judged it by. The dispatch hands it the **unresolved** dependencies, because this tool reads
 stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:50-53`).
 
-**One finding shape, and every field is required.** `rule`, `severity`, `tier`, `class`,
-`subject`, `message` (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:129-142`), plus the
-`id` the composed report stamps over them
-(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:156-159`) — the one value `accept_finding`
-accepts. `severity`
-is the wiki linter's three — `error`, `warning`, `info` (`:94`) — and is never a provenance
-tier. `class` is `entity` or `relationship` (`:114`), because this schema carries no
+**One finding shape: six required fields, one optional axis, and the id the report stamps.**
+`rule`, `severity`, `tier`, `class`, `subject`, `message` are required and readonly
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:120-147`, members at `:122-132`), and the
+composed report serves each of them as a `KgIdentifiedFinding` — the six fields unchanged plus
+the `id` `accept_finding` accepts
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:156-159`). `severity`
+is the wiki linter's three — `error`, `warning`, `info` (`:89`) — and is never a provenance
+tier. `class` is `entity` or `relationship` (`:109`), because this schema carries no
 discriminator column: a row's class is the table it lives in, and a count of "findings" over a
-graph with two classes is a number whose unit is unknown.
+graph with two classes is a number whose unit is unknown. The seventh, `threat`, is **optional
+on the type only** (`:146`): an absent value means "the default my severity implies", the
+blocking tier is reachable only by a rule that declares it, and because `JSON.stringify` omits
+a field that is not there, no finding in this payload carries `threat` today — no shipped rule
+declares one.
 
 **Every finding carries a `tier`, and today every finding is `deterministic`.** The tier
 answers a different question from the severity: not how bad the finding is but whether it can
 be reproduced. `deterministic` means it follows from stored rows alone, with no model in the
 loop; `provider-judgement` and `derived-view` are named in the union and emitted by nothing
-yet (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:105`). The field is required rather than
-optional (`:135`) because a missing tier reads as "unknown provenance" in a report where every
+yet (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:100`). The field is required rather than
+optional (`:126`) because a missing tier reads as "unknown provenance" in a report where every
 other finding has one.
 
 **The nine records, in this order**
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:102-112`): `A5-orphan-entity`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:126-136`): `A5-orphan-entity`,
 `A6-missing-relation`, `A7-duplicate-entity`, `A8-type-undeclared`, `A8-type-unused`,
 `A9-relationship-domain-range`, `A10-graph-cycles`, `A11-type-composition/entities`,
 `A11-type-composition/relationships`. Each carries its `count`, the `population` it was
