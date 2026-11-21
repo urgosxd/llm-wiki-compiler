@@ -43,6 +43,15 @@
  * schema and a gap in the model, not an absence of findings. The two facts are the same
  * digits and different meanings, and only `reason` separates them.
  *
+ * ## Why the attributable figure is derived and never stated twice
+ *
+ * `count` is the FINDING — the relationship rows that fail the test — so a clean graph
+ * reads 0 of N and that zero is the answer, not a gap. The attributable figure is
+ * therefore `population - count`, and it gets no field and no sentence of its own: a second
+ * copy of a derivable number is a number that can disagree with the first one without any
+ * reader noticing, and `populationLabel`'s job is to describe the DENOMINATOR, not to carry
+ * a numerator wearing a denominator's clothes.
+ *
  * Read-only, deterministic, no model call (S2): every statement is a `select`.
  */
 import { sql } from "drizzle-orm";
@@ -59,11 +68,13 @@ export const DIRECT_ATTRIBUTION_AXIS = "A1a-direct-attribution";
 export const TRANSITIVE_ATTRIBUTION_AXIS = "A1b-transitive-attribution";
 
 /**
- * What both populations counted, in words.
+ * What both populations counted, in words — the denominator, and only the denominator.
  *
  * The denominator is the same row set for both directions, described the same way, so the
  * two records are comparable without the reader wondering whether one counted edges and the
- * other counted something else.
+ * other counted something else. It states no figure at all: the attributable figure is
+ * `population - count`, and a digit in this label could drift from the population it claims
+ * to describe.
  */
 export const ATTRIBUTION_POPULATION_LABEL = "ontology relationship rows in this Stack";
 
@@ -218,31 +229,15 @@ function unattributableDetail(row: UnattributableRow): string {
 }
 
 /**
- * State the coverage in words, so the ratio is readable without subtracting.
- *
- * The attributable figure is not `count` — `count` is the finding — so it is stated here
- * beside the denominator it belongs to. A reader who had to compute it from two axes would
- * be reading a subtraction, not a measurement.
- *
- * @param totals - The population and its attributable subset.
- * @returns The sentence a report carries as A1b's population label.
- */
-function coverageLabel(totals: CoverageTotals): string {
-  return (
-    `${String(totals.population)} ontology relationship rows in this Stack: ` +
-    `${String(totals.attributable)} attributable through their endpoints' source documents, ` +
-    `${String(totals.population - totals.attributable)} not.`
-  );
-}
-
-/**
  * Measure A1a and A1b over one Stack: the structural zero, and the coverage ratio.
  *
  * @param tx - Transaction or handle carrying the read. Nothing is written through it.
  * @param stackId - The Stack to measure. An unknown id measures two empty populations,
  *   which is `measured-empty` — a measurement of nothing, not a refusal.
  * @returns Two records in the fixed order `[direct, transitive]`; the direct 0 is stated
- *   first because it explains the shape the transitive one works around.
+ *   first because it explains the shape the transitive one works around. Both state the
+ *   same denominator label, and the attributable figure travels only as the difference
+ *   between `population` and `count`.
  */
 export async function measureAttribution(
   tx: Database,
@@ -263,7 +258,7 @@ export async function measureAttribution(
       axis: TRANSITIVE_ATTRIBUTION_AXIS,
       count: unattributable,
       population: totals.population,
-      populationLabel: coverageLabel(totals),
+      populationLabel: ATTRIBUTION_POPULATION_LABEL,
       reason: TRANSITIVE_ATTRIBUTION_REASON,
       items: unattributable === 0 ? [] : await unattributableItems(tx, stackId),
     }),

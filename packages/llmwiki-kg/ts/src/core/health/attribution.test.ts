@@ -35,6 +35,7 @@ import { freshDatabaseUrl, newStack } from "../../schema-open-classification-har
 import { createDatabase } from "../../db.js";
 import { withClient } from "../../testing/per-run-database.js";
 import {
+  ATTRIBUTION_POPULATION_LABEL,
   DIRECT_ATTRIBUTION_AXIS,
   DIRECT_ATTRIBUTION_REASON,
   TRANSITIVE_ATTRIBUTION_AXIS,
@@ -64,6 +65,15 @@ const PINNED_TRANSITIVE_REASON =
   "count is the rows that fail that test. The union is coverage, never ownership: a " +
   "cross-document edge's union is not a single owning document, so this axis says which " +
   "documents an edge came from, not which one owns it.";
+
+/**
+ * The denominator sentence, pinned verbatim: it describes the population, and only that.
+ *
+ * The attributable figure is NOT in this string and has no field of its own. It is
+ * `population - count`, and a second stated copy of it would be a number that can disagree
+ * with the first one without any reader noticing.
+ */
+const PINNED_POPULATION_LABEL = "ontology relationship rows in this Stack";
 
 /** One fixture Stack: which entities exist, which of them have a source document, its edges. */
 interface FixtureSpec {
@@ -256,17 +266,40 @@ describe("A1b — a Stack whose every edge is attributable reports silence, with
     expect(transitive.items).toEqual([]);
   });
 
-  it("states the covered figure in words, so the ratio is readable without subtracting", async () => {
+  it("labels the denominator and nothing else, with the caveat kept in `reason`", async () => {
     const { stackId } = await fixture({ ...CLEAN, slug: "a1b-clean-label" });
 
     const [, transitive] = await measure(stackId);
 
-    expect(transitive.populationLabel).toBe(
-      "3 ontology relationship rows in this Stack: 3 attributable through their endpoints' " +
-        "source documents, 0 not.",
-    );
+    expect(transitive.populationLabel).toBe(PINNED_POPULATION_LABEL);
+    expect(transitive.populationLabel).toBe(ATTRIBUTION_POPULATION_LABEL);
+    // The label's job is to say WHAT the denominator counted. A figure inside it is a
+    // second copy of a derivable number, and a digit in it is a number that can drift
+    // away from the population it claims to describe.
+    expect(transitive.populationLabel).not.toContain("attributable");
+    expect(transitive.populationLabel).not.toMatch(/[0-9]/);
     expect(transitive.reason).toBe(PINNED_TRANSITIVE_REASON);
     expect(transitive.reason).toBe(TRANSITIVE_ATTRIBUTION_REASON);
+    expect(transitive.reason).toContain("coverage, never ownership");
+  });
+
+  it("states the attributable figure as the derivation population minus count", async () => {
+    const clean = await fixture({ ...CLEAN, slug: "a1b-derived-clean" });
+    const dirty = await fixture({ ...DIRTY, slug: "a1b-derived-dirty" });
+
+    const [, cleanTransitive] = await measure(clean.stackId);
+    const [, dirtyTransitive] = await measure(dirty.stackId);
+
+    // `count` is the FINDING — the unattributable rows — so a clean fixture reads 0 of N
+    // and the attributable figure is whatever the denominator has left over.
+    expect(cleanTransitive.count).toBe(0);
+    expect(cleanTransitive.population - cleanTransitive.count).toBe(3);
+    expect(dirtyTransitive.count).toBe(1);
+    expect(dirtyTransitive.population - dirtyTransitive.count).toBe(2);
+    // Derived, never stored: a field for it would be a second number that can silently
+    // disagree with the two it is computed from.
+    expect(cleanTransitive).not.toHaveProperty("attributable");
+    expect(dirtyTransitive).not.toHaveProperty("attributable");
   });
 });
 
@@ -295,10 +328,11 @@ describe("A1b — a known unattributable edge is named, over the same denominato
 
     expect(dirtyTransitive.population).toBe(cleanTransitive.population);
     expect(dirtyTransitive.population).toBe(3);
-    expect(dirtyTransitive.populationLabel).toBe(
-      "3 ontology relationship rows in this Stack: 2 attributable through their endpoints' " +
-        "source documents, 1 not.",
-    );
+    expect(dirtyTransitive.count).not.toBe(cleanTransitive.count);
+    // The label describes the denominator, so it is identical on both halves while the
+    // numerator moves — which is the whole reason it may not carry the numerator.
+    expect(dirtyTransitive.populationLabel).toBe(cleanTransitive.populationLabel);
+    expect(dirtyTransitive.populationLabel).toBe(PINNED_POPULATION_LABEL);
   });
 });
 
