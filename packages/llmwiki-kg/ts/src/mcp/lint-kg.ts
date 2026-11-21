@@ -32,21 +32,17 @@ import { db } from "../db.js";
 import type { Database } from "../db.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
 import type { McpDependencies } from "./handlers.js";
-import {
-  MISSING_STACK_ERROR,
-  errorResult,
-  malformedStackIdRefusal,
-  textResult,
-} from "./handlers.js";
-import { asText } from "./narrow.js";
+import { checkedStackId, textResult } from "./handlers.js";
 
 /**
  * Lint one Stack and answer with the composition, as JSON.
  *
- * The refusals come first and come from the shared wording: an absent `stackId` is
- * {@link MISSING_STACK_ERROR} and a malformed one is the sentence `stackIdProblem` produces, so
- * this tool refuses in the same words as every other graph tool instead of inventing a third
- * phrasing for one argument. Only a well-formed id reaches the database.
+ * The refusals come first and come from the shared prologue: {@link checkedStackId} answers an
+ * absent `stackId` with the wording every graph tool uses and a malformed one with the sentence
+ * `stackIdProblem` produces, so this tool refuses in the same words as its siblings instead of
+ * inventing a third phrasing for one argument — and shares that prologue with the one other tool
+ * that reads stored rows, `accept_finding`, rather than keeping a second copy of it. Only a
+ * well-formed id reaches the database.
  *
  * The answer is the lint's own result, serialised unchanged: `findings` in rule order and `axes`
  * in the lint's fixed order. A payload assembled field by field here would be a second envelope
@@ -60,14 +56,11 @@ export async function lintKg(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  if (!("stackId" in args)) {
-    return errorResult(MISSING_STACK_ERROR);
-  }
-  const malformed = malformedStackIdRefusal(args["stackId"]);
-  if (malformed !== undefined) {
-    return errorResult(malformed);
+  const checked = checkedStackId(args);
+  if (checked.refusal !== undefined) {
+    return checked.refusal;
   }
   const database: Database = dependencies.database ?? db;
-  const lint = await lintKgStack(database, asText(args["stackId"]));
+  const lint = await lintKgStack(database, checked.stackId);
   return textResult(JSON.stringify(lint));
 }

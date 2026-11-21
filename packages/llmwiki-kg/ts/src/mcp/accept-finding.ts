@@ -58,6 +58,7 @@ import { sql } from "drizzle-orm";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { lintKgStack } from "../core/lint/lint-stack.js";
+import type { KgIdentifiedFinding } from "../core/lint/findings.js";
 import { KG_MISSING_RELATION_RULE } from "../core/lint/missing-relation.js";
 import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../core/lint/relationship-consistency.js";
@@ -69,22 +70,16 @@ import {
 import { db } from "../db.js";
 import type { Database } from "../db.js";
 import type { McpDependencies } from "./handlers.js";
-import {
-  MISSING_STACK_ERROR,
-  errorResult,
-  malformedStackIdRefusal,
-  textResult,
-} from "./handlers.js";
-import { asText } from "./narrow.js";
+import { checkedStackId, errorResult, textResult } from "./handlers.js";
 
 /** No finding in the recomputed report carries the id: the data moved, or the id is not ours. */
-export const FINDING_NOT_FOUND = "finding_not_found";
+const FINDING_NOT_FOUND = "finding_not_found";
 
 /** The rule anchors to rows, but its subject names zero rows or more than one of them. */
-export const SUBJECT_AMBIGUOUS = "subject_ambiguous";
+const SUBJECT_AMBIGUOUS = "subject_ambiguous";
 
 /** The rule anchors to exactly one row, and this unit has no store in which to record it. */
-export const ACCEPTANCE_UNAVAILABLE = "acceptance_unavailable";
+const ACCEPTANCE_UNAVAILABLE = "acceptance_unavailable";
 
 /** The prefix of the refusal a rule whose subject is not a row identity earns. */
 const UNSUPPORTED_RULE_PREFIX = "unsupported_finding_rule:";
@@ -98,7 +93,7 @@ const UNSUPPORTED_RULE_PREFIX = "unsupported_finding_rule:";
  * @param rule - The finding's rule id, as the report spelled it.
  * @returns The refusal code, `unsupported_finding_rule:<rule>`.
  */
-export function unsupportedFindingRule(rule: string): string {
+function unsupportedFindingRule(rule: string): string {
   return `${UNSUPPORTED_RULE_PREFIX}${rule}`;
 }
 
@@ -139,7 +134,7 @@ interface RuleAnchor {
  * The keys are the detectors' own exported rule ids rather than repeats of those strings, so a
  * renamed rule cannot leave this map silently describing a rule the lint no longer emits.
  */
-export const RULE_ANCHORS: Readonly<Record<string, RuleAnchor>> = {
+const RULE_ANCHORS: Readonly<Record<string, RuleAnchor>> = {
   [KG_ORPHAN_ENTITY_RULE]: {
     rowAnchored: true,
     anchor: "an entity name that ontology_entities rows carry",
@@ -196,7 +191,7 @@ const UNRESOLVABLE_ANCHOR: RuleAnchor = {
  * distinguishable: `accepted` increments `acceptedCount` while `findingCount` stays, and `repaired`
  * leaves both unchanged with the finding absent from the next report.
  */
-export interface FindingRefusal {
+interface FindingRefusal {
   /** Always `refused` in this unit: nothing was accepted, so nothing may be reported as accepted. */
   readonly outcome: "refused";
   /** The id the call carried, echoed so a caller can match the answer to its request. */
@@ -270,8 +265,162 @@ function unsupportedMessage(rule: string, anchor: RuleAnchor): string {
   return `${rule} cannot be accepted: its subject is ${anchor.anchor}, so ${anchor.why}, and nothing was recorded`;
 }
 
+/** A well-formed acceptance request: the two values this surface reads, and nothing else. */
+interface Acceptance {
+  readonly stackId: string;
+  readonly findingId: string;
+}
+
+/** What {@link checkedAcceptance} answers: the request, or the argument refusal it earned first. */
+type CheckedAcceptance =
+  | { readonly acceptance: Acceptance; readonly refusal?: undefined }
+  | { readonly acceptance?: undefined; readonly refusal: CallToolResult };
+
+/**
+ * The two argument guards, in the one order they must run, and the request they accept.
+ *
+ * The Stack comes first and then the id: a call that got both wrong learns about the Stack, in
+ * the same two sentences `lint_kg` answers with, because the prologue is {@link checkedStackId}
+ * rather than a second copy of it. Both are argument errors, so both stay {@link errorResult}
+ * (S27): a call that named no subject was never a question about a report.
+ *
+ * @param args - The tool arguments; only `stackId` and `findingId` are read.
+ * @returns The validated request, or the refusal result to answer with.
+ */
+function checkedAcceptance(args: Record<string, unknown>): CheckedAcceptance {
+  const stack = checkedStackId(args);
+  if (stack.refusal !== undefined) return { refusal: stack.refusal };
+  const checked = checkedFindingId(args);
+  if ("refusal" in checked) return { refusal: errorResult(checked.refusal) };
+  return { acceptance: { stackId: stack.stackId, findingId: checked.findingId } };
+}
+
+/** The report a refusal is about: its findings, and how many it held. */
+interface RecomputedReport {
+  readonly findings: readonly KgIdentifiedFinding[];
+  readonly findingCount: number;
+}
+
+/**
+ * The report the call is about, recomputed exactly as `lint_kg` computes it.
+ *
+ * No finding object is received: the writer runs the same aggregate entry point over the same rows
+ * and looks the id up in what comes back (S3, S5). The count is the report's own length, so a
+ * caller can compare it against its own `lint_kg` answer without trusting this surface's opinion.
+ *
+ * @param database - Handle carrying the read.
+ * @param stackId - The Stack whose report is recomputed, already validated.
+ * @returns The findings, and how many there are.
+ */
+async function recomputedReport(database: Database, stackId: string): Promise<RecomputedReport> {
+  const lint = await lintKgStack(database, stackId);
+  return { findings: lint.findings, findingCount: lint.findings.length };
+}
+
+/** The refusal for an id that no finding of the recomputed report carries. */
+function notFoundRefusal(findingId: string, findingCount: number): CallToolResult {
+  return refusalResult({
+    outcome: "refused",
+    findingId,
+    rule: null,
+    reason: FINDING_NOT_FOUND,
+    findingCount,
+    acceptedCount: 0,
+    message:
+      `no finding in this Stack's current report carries the id ${findingId}, so there is` +
+      " nothing to accept: recompute the report with lint_kg and name an id from it",
+  });
+}
+
+/** The refusal for a rule whose subject is not a row identity; `anchor` unset if unclassified. */
+function unsupportedRefusal(
+  finding: KgIdentifiedFinding,
+  anchor: RuleAnchor | undefined,
+  findingCount: number,
+): CallToolResult {
+  return refusalResult({
+    outcome: "refused",
+    findingId: finding.id,
+    rule: finding.rule,
+    reason: unsupportedFindingRule(finding.rule),
+    findingCount,
+    acceptedCount: 0,
+    message: unsupportedMessage(finding.rule, anchor ?? UNRESOLVABLE_ANCHOR),
+  });
+}
+
+/** The refusal for a row-anchored rule whose subject resolves to zero rows or more than one. */
+function ambiguousRefusal(
+  finding: KgIdentifiedFinding,
+  named: number,
+  findingCount: number,
+): CallToolResult {
+  return refusalResult({
+    outcome: "refused",
+    findingId: finding.id,
+    rule: finding.rule,
+    reason: SUBJECT_AMBIGUOUS,
+    findingCount,
+    acceptedCount: 0,
+    message:
+      `${finding.rule} names the entity "${finding.subject}", which ${String(named)} rows of` +
+      " this Stack carry, so an acceptance has no single row to record against",
+  });
+}
+
+/** The refusal for a row-anchored rule that resolves to one row, with no store to record it. */
+function unavailableRefusal(finding: KgIdentifiedFinding, findingCount: number): CallToolResult {
+  return refusalResult({
+    outcome: "refused",
+    findingId: finding.id,
+    rule: finding.rule,
+    reason: ACCEPTANCE_UNAVAILABLE,
+    findingCount,
+    acceptedCount: 0,
+    message:
+      `${finding.rule} names the entity "${finding.subject}", which exactly one row carries, but` +
+      " this unit has no acceptance store, so nothing was recorded",
+  });
+}
+
+/**
+ * Which of S25's four codes one well-formed request earns, and the payload that says so.
+ *
+ * The branches are ordered by what each one can already know: an id the report does not carry is
+ * refused before any rule is named, a rule with no row identity is refused before a row is looked
+ * for, and only the one row-anchored rule reaches the ambiguity count. Each branch builds its
+ * payload through its own named builder, so the key order S26 pins is written once per code and
+ * no branch can spell the envelope differently from its siblings.
+ *
+ * @param database - Handle carrying the ambiguity count.
+ * @param acceptance - The validated request.
+ * @param report - The report it is about, already recomputed.
+ * @returns The refusal result; never a success, because this unit accepts nothing.
+ */
+async function findingRefusal(
+  database: Database,
+  acceptance: Acceptance,
+  report: RecomputedReport,
+): Promise<CallToolResult> {
+  const finding = report.findings.find((candidate) => candidate.id === acceptance.findingId);
+  if (finding === undefined) return notFoundRefusal(acceptance.findingId, report.findingCount);
+  const anchor = RULE_ANCHORS[finding.rule];
+  if (anchor === undefined || !anchor.rowAnchored) {
+    return unsupportedRefusal(finding, anchor, report.findingCount);
+  }
+  const named = await rowsNamed(database, acceptance.stackId, finding.subject);
+  return named === 1
+    ? unavailableRefusal(finding, report.findingCount)
+    : ambiguousRefusal(finding, named, report.findingCount);
+}
+
 /**
  * Refuse one well-formed request, having recomputed the report it is about.
+ *
+ * Three small steps and no fourth: the arguments are checked, the report is recomputed from the
+ * rows the detector would read, and the refusal is classified. Nothing is written at any step
+ * (S28), and the answer is never a success, because this unit has no store in which to record an
+ * acceptance.
  *
  * @param args - The tool arguments; only `stackId` and `findingId` are read.
  * @param dependencies - Where the reads go through; the package's pool when none is injected.
@@ -282,70 +431,9 @@ export async function acceptFinding(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  if (!("stackId" in args)) {
-    return errorResult(MISSING_STACK_ERROR);
-  }
-  const malformed = malformedStackIdRefusal(args["stackId"]);
-  if (malformed !== undefined) {
-    return errorResult(malformed);
-  }
-  const checked = checkedFindingId(args);
-  if ("refusal" in checked) {
-    return errorResult(checked.refusal);
-  }
-  const findingId = checked.findingId;
+  const checked = checkedAcceptance(args);
+  if (checked.refusal !== undefined) return checked.refusal;
   const database: Database = dependencies.database ?? db;
-  const lint = await lintKgStack(database, asText(args["stackId"]));
-  const findingCount = lint.findings.length;
-  const finding = lint.findings.find((candidate) => candidate.id === findingId);
-  if (finding === undefined) {
-    return refusalResult({
-      outcome: "refused",
-      findingId,
-      rule: null,
-      reason: FINDING_NOT_FOUND,
-      findingCount,
-      acceptedCount: 0,
-      message:
-        `no finding in this Stack's current report carries the id ${findingId}, so there is` +
-        " nothing to accept: recompute the report with lint_kg and name an id from it",
-    });
-  }
-  const anchor = RULE_ANCHORS[finding.rule];
-  if (anchor === undefined || !anchor.rowAnchored) {
-    return refusalResult({
-      outcome: "refused",
-      findingId,
-      rule: finding.rule,
-      reason: unsupportedFindingRule(finding.rule),
-      findingCount,
-      acceptedCount: 0,
-      message: unsupportedMessage(finding.rule, anchor ?? UNRESOLVABLE_ANCHOR),
-    });
-  }
-  const named = await rowsNamed(database, asText(args["stackId"]), finding.subject);
-  if (named !== 1) {
-    return refusalResult({
-      outcome: "refused",
-      findingId,
-      rule: finding.rule,
-      reason: SUBJECT_AMBIGUOUS,
-      findingCount,
-      acceptedCount: 0,
-      message:
-        `${finding.rule} names the entity "${finding.subject}", which ${String(named)} rows of` +
-        " this Stack carry, so an acceptance has no single row to record against",
-    });
-  }
-  return refusalResult({
-    outcome: "refused",
-    findingId,
-    rule: finding.rule,
-    reason: ACCEPTANCE_UNAVAILABLE,
-    findingCount,
-    acceptedCount: 0,
-    message:
-      `${finding.rule} names the entity "${finding.subject}", which exactly one row carries, but` +
-      " this unit has no acceptance store, so nothing was recorded",
-  });
+  const report = await recomputedReport(database, checked.acceptance.stackId);
+  return findingRefusal(database, checked.acceptance, report);
 }

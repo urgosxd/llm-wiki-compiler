@@ -148,6 +148,40 @@ async function seedSixRules(fixture: KgAxisFixture): Promise<void> {
   }
 }
 
+/**
+ * Run one case over a Stack that fires all six rules, with its report already read.
+ *
+ * Both of this file's six-rule cases open the same way — seed the fixture, connect the client,
+ * read the report — and one copy of that prologue per case is a drift nobody needs: the fixture
+ * name is the only thing that differs between them, so it is the only argument. The client is
+ * closed on every path, including a failing assertion.
+ *
+ * @param name - The fixture name, unique per case so two cases never share stored rows.
+ * @param body - The case, handed the connected client, the Stack id and the report.
+ */
+async function withSeededReport(
+  name: string,
+  body: (context: {
+    readonly client: Client;
+    readonly stackId: string;
+    readonly report: Report;
+  }) => Promise<void>,
+): Promise<void> {
+  await withKgAxisFixture(name, async (fixture) => {
+    await seedSixRules(fixture);
+    const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
+    try {
+      await body({
+        client: mcp.client,
+        stackId: fixture.stackId,
+        report: await reportOf(mcp.client, fixture.stackId),
+      });
+    } finally {
+      await mcp.close();
+    }
+  });
+}
+
 describe("accept_finding — the surface it advertises", () => {
   it("declares exactly stackId and findingId, and never reuses the lint's own sentence", async () => {
     const { client, close } = await connectMcpClient({}, CLIENT_NAME);
@@ -165,7 +199,9 @@ describe("accept_finding — the surface it advertises", () => {
       await close();
     }
   });
+});
 
+describe("accept_finding — a malformed argument", () => {
   it("refuses a malformed argument before it reads anything, and never resolves an object", async () => {
     const { client, close } = await connectMcpClient({}, CLIENT_NAME);
     try {
@@ -201,34 +237,27 @@ describe("accept_finding — the surface it advertises", () => {
 
 describe("accept_finding — every rule reaches the writer", () => {
   it("answers a named refusal for all six rule ids, and none of them is a success", async () => {
-    await withKgAxisFixture("accept-six-rules", async (fixture) => {
-      await seedSixRules(fixture);
-      const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
-      try {
-        const report = await reportOf(mcp.client, fixture.stackId);
-        // One finding per rule, so the walk below visits each rule once and no rule twice.
-        expect(report.findings.map((finding) => finding.rule)).toEqual([...RULES]);
-        const answers = [];
-        for (const rule of RULES) {
-          answers.push(await refusalFor(mcp.client, fixture.stackId, idFor(report, rule)));
-        }
-        const payloads = answers.map((entry) => entry.payload);
-        // Nothing is accepted in this unit (S26, S28), and no answer is an error envelope (S27).
-        expect(payloads.map((payload) => payload.outcome)).toEqual(RULES.map(() => "refused"));
-        expect(payloads.map((payload) => payload.acceptedCount)).toEqual(RULES.map(() => 0));
-        expect(payloads.map((payload) => payload.rule)).toEqual([...RULES]);
-        expect(answers.filter((entry) => entry.flagged === true)).toEqual([]);
-        // The five rules whose subject is not a row identity, each refused by name (S25).
-        for (const rule of UNSUPPORTED_RULES) {
-          const payload = payloads.find((entry) => entry.rule === rule);
-          expect(payload?.reason).toBe(`unsupported_finding_rule:${rule}`);
-          expect(payload?.message).toContain(rule);
-        }
-        // The orphan finding resolves to exactly one row, so acceptance is representable and absent.
-        expect(payloads[0]?.reason).toBe("acceptance_unavailable");
-      } finally {
-        await mcp.close();
+    await withSeededReport("accept-six-rules", async ({ client, stackId, report }) => {
+      // One finding per rule, so the walk below visits each rule once and no rule twice.
+      expect(report.findings.map((finding) => finding.rule)).toEqual([...RULES]);
+      const answers = [];
+      for (const rule of RULES) {
+        answers.push(await refusalFor(client, stackId, idFor(report, rule)));
       }
+      const payloads = answers.map((entry) => entry.payload);
+      // Nothing is accepted in this unit (S26, S28), and no answer is an error envelope (S27).
+      expect(payloads.map((payload) => payload.outcome)).toEqual(RULES.map(() => "refused"));
+      expect(payloads.map((payload) => payload.acceptedCount)).toEqual(RULES.map(() => 0));
+      expect(payloads.map((payload) => payload.rule)).toEqual([...RULES]);
+      expect(answers.filter((entry) => entry.flagged === true)).toEqual([]);
+      // The five rules whose subject is not a row identity, each refused by name (S25).
+      for (const rule of UNSUPPORTED_RULES) {
+        const payload = payloads.find((entry) => entry.rule === rule);
+        expect(payload?.reason).toBe(`unsupported_finding_rule:${rule}`);
+        expect(payload?.message).toContain(rule);
+      }
+      // The orphan finding resolves to exactly one row, so acceptance is representable and absent.
+      expect(payloads[0]?.reason).toBe("acceptance_unavailable");
     });
   });
 });
@@ -292,29 +321,22 @@ describe("accept_finding — a subject that names more than one row", () => {
 
 describe("accept_finding — the counts a later store must satisfy", () => {
   it("reports the report's own finding count and an acceptedCount of zero, in a fixed order", async () => {
-    await withKgAxisFixture("accept-counts", async (fixture) => {
-      await seedSixRules(fixture);
-      const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
-      try {
-        const report = await reportOf(mcp.client, fixture.stackId);
-        const { payload } = await refusalFor(mcp.client, fixture.stackId, "kgf:0000000000000000");
-        // S26: `accepted` will be findingCount unchanged + acceptedCount 1; `repaired` both
-        // unchanged and the finding absent next run. The pair has to exist to be told apart.
-        expect(Object.keys(payload)).toEqual([
-          "outcome",
-          "findingId",
-          "rule",
-          "reason",
-          "findingCount",
-          "acceptedCount",
-          "message",
-        ]);
-        expect(payload.findingCount).toBe(report.findings.length);
-        expect(payload.findingCount).toBeGreaterThan(0);
-        expect(payload.acceptedCount).toBe(0);
-      } finally {
-        await mcp.close();
-      }
+    await withSeededReport("accept-counts", async ({ client, stackId, report }) => {
+      const { payload } = await refusalFor(client, stackId, "kgf:0000000000000000");
+      // S26: `accepted` will be findingCount unchanged + acceptedCount 1; `repaired` both
+      // unchanged and the finding absent next run. The pair has to exist to be told apart.
+      expect(Object.keys(payload)).toEqual([
+        "outcome",
+        "findingId",
+        "rule",
+        "reason",
+        "findingCount",
+        "acceptedCount",
+        "message",
+      ]);
+      expect(payload.findingCount).toBe(report.findings.length);
+      expect(payload.findingCount).toBeGreaterThan(0);
+      expect(payload.acceptedCount).toBe(0);
     });
   });
 });

@@ -98,7 +98,9 @@ describe("S24 — the id a finding carries", () => {
       expect(second).toEqual(first);
     });
   });
+});
 
+describe("S24 — two findings with identical content", () => {
   it("gives two content-identical findings two ids, and reproduces both on a second run", async () => {
     await withKgAxisFixture("finding-id-homonym", async (fixture) => {
       await fixture.entities([
@@ -119,7 +121,9 @@ describe("S24 — the id a finding carries", () => {
       expect(idsOf(second)).toEqual(idsOf(first));
     });
   });
+});
 
+describe("S24 — an id derived from content, not from position", () => {
   it("keeps a finding's id when another finding is composed ahead of it", async () => {
     await withKgAxisFixture("finding-id-position", async (fixture) => {
       await fixture.entities([{ name: "Mango" }, { name: "Zebra" }]);
@@ -153,7 +157,9 @@ describe("S24 — the id a finding carries", () => {
       expect(after[1]?.id).toBe(before[1]?.id);
     });
   });
+});
 
+describe("S24 — the canonical array the id hashes", () => {
   it("hashes the canonical array the spec names, not some other spelling of it", async () => {
     await withKgAxisFixture("finding-id-derivation", async (fixture) => {
       await fixture.entities([{ name: "Ledger" }]);

@@ -52,7 +52,7 @@ import { createHash } from "node:crypto";
 import type { KgFinding, KgIdentifiedFinding } from "./findings.js";
 
 /** The prefix every finding id carries, so an id is recognisable out of context. */
-export const FINDING_ID_PREFIX = "kgf:";
+const FINDING_ID_PREFIX = "kgf:";
 
 /** How many hex characters of the digest an id keeps. */
 const FINDING_ID_HEX_LENGTH = 16;

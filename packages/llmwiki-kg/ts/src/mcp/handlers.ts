@@ -54,7 +54,7 @@ export function errorResult(text: string): CallToolResult {
  * `stackId` is a refusal rather than a request for "some" Stack. It is answered
  * with {@link errorResult}, so the envelope itself marks the call as failed.
  */
-export const MISSING_STACK_ERROR = "Error: 'stackId' must be provided.";
+const MISSING_STACK_ERROR = "Error: 'stackId' must be provided.";
 
 /**
  * The refusal for an `accepted_only` argument that is not a boolean.
@@ -232,9 +232,45 @@ function checkedStackArgs(args: Record<string, unknown>): CheckedStackArgs {
  * @param value - The value the call carried under `stackId`.
  * @returns The refusal text, or `undefined` when the id is well formed.
  */
-export function malformedStackIdRefusal(value: unknown): string | undefined {
+function malformedStackIdRefusal(value: unknown): string | undefined {
   const problem = stackIdProblem(typeof value === "string" ? value : asText(value));
   return problem === undefined ? undefined : `Error: ${problem}`;
+}
+
+/**
+ * What {@link checkedStackId} answers: the validated Stack id, or the refusal to return instead
+ * of reading anything.
+ */
+type StackIdCheck =
+  | { readonly stackId: string; readonly refusal?: undefined }
+  | { readonly stackId?: undefined; readonly refusal: CallToolResult };
+
+/**
+ * The `stackId` prologue the two row-reading tools run before they touch the database.
+ *
+ * `lint_kg` and `accept_finding` both answer from stored rows rather than from a request, so both
+ * must refuse an absent or malformed Stack before any read, in the same two sentences and in the
+ * same order. The order is the contract: an absent id is refused before its shape is judged
+ * (there is no id to judge), and the wording is {@link MISSING_STACK_ERROR} then
+ * {@link malformedStackIdRefusal}, never a third phrasing. This prologue was written twice, once
+ * per tool, and two copies of one refusal contract drift a case at a time; it is stated here
+ * once instead.
+ *
+ * It is deliberately not {@link checkedStackArgs}: these two tools take no `domain` and no
+ * `accepted_only`, so they must not answer a refusal for an argument they do not have.
+ *
+ * @param args - The tool arguments.
+ * @returns The validated Stack id, already narrowed to text, or the refusal result to answer with.
+ */
+export function checkedStackId(args: Record<string, unknown>): StackIdCheck {
+  if (!("stackId" in args)) {
+    return { refusal: errorResult(MISSING_STACK_ERROR) };
+  }
+  const malformed = malformedStackIdRefusal(args["stackId"]);
+  if (malformed !== undefined) {
+    return { refusal: errorResult(malformed) };
+  }
+  return { stackId: asText(args["stackId"]) };
 }
 
 /**
