@@ -38,8 +38,8 @@ import {
   withRawPageSource,
   withSourceDocuments,
 } from "../dimensions/wiki/page-source-seam.js";
-import { buildHealthReportV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
-import { measureCoverage } from "./coverage.js";
+import { buildHealthReportV1, type HealthAxisIdV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
+import { measurePageSourceAxes, type PageSourceAxesV1 } from "./coverage.js";
 
 /** Rule-only lint checks that don't depend on the schema layer. */
 /**
@@ -189,31 +189,38 @@ interface CollectedLintRun {
   readonly groups: TieredResultGroupV1[];
   readonly hasRecordedSources: boolean;
   /**
-   * A1's measurements, one per direction, resolved from the Stack's compile state.
+   * The page-to-source axes, resolved from the Stack's pages, documents and compile state.
    *
-   * A list because A1 measures two populations: the pages a compile named that record no
-   * source, and the compiled sources that produced no page. Absent entirely on a
-   * file-backed project, which has no `wiki.source_compile_state` rows to measure: there
-   * the axis stays `no-verificado` rather than reporting a coverage nobody measured.
+   * ONE object, not two imports at the call site, because ONE Stack resolution produced it:
+   * A1's two directions and A3's single measurement all join `wiki.pages` against the source
+   * rows of the same tenant, and reading them from two resolutions would let them disagree
+   * about which rows exist. Absent entirely on a file-backed project, which has no rows to
+   * measure: there those axes stay `no-verificado` rather than reporting a coverage nobody
+   * measured.
    */
-  readonly coverage?: HealthAxisMeasurementsV1;
+  readonly pageSources?: PageSourceAxesV1;
 }
 
 /**
  * The health block for one run.
  *
- * A1 rides in only when the run resolved a Stack, and it rides in through the
- * `measured` input rather than being written into the report here: the substrate owns
- * what a measurement must prove, and this function must not be able to hand it one that
- * does not.
+ * Only the axes this run MEASURED ride in, and they ride in through the `measured` input rather
+ * than being written into the report here: the substrate owns what a measurement must prove, and
+ * this function must not be able to hand it one that does not. An axis nothing measured is still
+ * reported — as `no-verificado`, with its own reason — because {@link buildHealthReportV1} always
+ * lists all five.
  *
  * @param run - What this run collected.
  * @returns The health block, with an explicit state on every axis.
  */
 function healthFor(run: CollectedLintRun): HealthReportV1 {
-  const { hasRecordedSources, coverage } = run;
-  if (coverage === undefined) return buildHealthReportV1({ hasRecordedSources });
-  return buildHealthReportV1({ hasRecordedSources, measured: { "A1-coverage": coverage } });
+  const { hasRecordedSources, pageSources } = run;
+  if (pageSources === undefined) return buildHealthReportV1({ hasRecordedSources });
+  const measured: Partial<Record<HealthAxisIdV1, HealthAxisMeasurementsV1>> = {
+    "A1-coverage": pageSources.coverage,
+    "A3-fake-source": pageSources.fakeSources,
+  };
+  return buildHealthReportV1({ hasRecordedSources, measured });
 }
 
 /**
@@ -269,10 +276,10 @@ async function collectTieredGroups(
 ): Promise<CollectedLintRun> {
   const { corpus, hasRecordedSources } = await resolveLintCorpus(root, scope, env);
   // Sequential on purpose: one row-read seam, one open handle at a time, in an order
-  // that keeps the coverage query out of the corpus scope it does not read.
-  const coverage = await measureCoverage(env);
+  // that keeps the page-source queries out of the corpus scope they do not read.
+  const pageSources = await measurePageSourceAxes(env);
   const groups = await withLintCorpus(corpus, () => collectGroupsInScope(root, scope, env));
-  return { groups, hasRecordedSources, coverage };
+  return { groups, hasRecordedSources, pageSources };
 }
 
 /** The rule fan-out itself, run with a corpus already in scope. */

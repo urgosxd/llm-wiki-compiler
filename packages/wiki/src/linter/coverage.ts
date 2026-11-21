@@ -1,15 +1,27 @@
 /**
  * @file src/linter/coverage.ts
- * @description A1 coverage, BOTH directions (`odd/tasks/wiki-health-lint.md` T2/T3, S3 A1,
- * S12, S1): a concept page a COMPILE NAMED as its own output that records no source, and a
- * compiled source document that produced no concept page.
+ * @description The page-to-source axes that read the SAME rows through one access point
+ * (`odd/tasks/wiki-health-lint.md` T2/T3/T4, S3 A1/A3, S12, S1):
  *
- * WHY TWO ENTRIES AND NOT ONE NUMBER. The two directions read different tables and divide by
- * different denominators: the page side counts pages a compile named, the source side counts
- * compiled documents. Blending them would report one count over a population that is neither
- * of the two — the omission the health axis exists to remove — so each direction supplies its
- * own `count`, `population`, label and direction, and the substrate refuses an entry that
- * cannot state its own (`packages/wiki/src/linter/health.ts`).
+ *  - A1 coverage, BOTH directions: a concept page a COMPILE NAMED as its own output that
+ *    records no source, and a compiled source document that produced no concept page.
+ *  - A3 fake source: a concept page whose `source_identity` resolves to no source document
+ *    of this Stack at all.
+ *
+ * WHY A1 AND A3 LIVE IN ONE MODULE. Both ask a question about the SAME pair of tables —
+ * `wiki.pages.source_identity` against `wiki.source_documents` — and they are the two halves
+ * of one distinction: a page that names nothing (A1, and a deliberate NULL at that) versus a
+ * page that names something that does not exist (A3). Reading them through one SELECT batch
+ * and one Stack resolution is what keeps them from disagreeing about which rows exist; a
+ * second resolution would be a second answer to one question, and nothing would fail if the
+ * two drifted apart.
+ *
+ * WHY A1 HAS TWO ENTRIES AND NOT ONE NUMBER. The two directions read different tables and
+ * divide by different denominators: the page side counts pages a compile named, the source
+ * side counts compiled documents. Blending them would report one count over a population that
+ * is neither of the two — the omission the health axis exists to remove — so each direction
+ * supplies its own `count`, `population`, label and direction, and the substrate refuses an
+ * entry that cannot state its own (`packages/wiki/src/linter/health.ts`).
  *
  * WHAT "CLAIMS A COMPILATION" MEANS, AND WHY IT IS NOT READ FROM `wiki.pages`.
  * `wiki.pages` records no compilation marker at all: its columns are `page_directory`, `slug`,
@@ -27,6 +39,12 @@
  * would flag every authored page as a defect, which is the false-positive machine S12 forbids.
  * Requiring a compile claim is what separates "invented from nothing" from "authored on purpose".
  *
+ * AND THAT IS WHY A3'S POPULATION IS THE COMPLEMENT, NOT THE SAME SET. A3 can only judge a page
+ * that NAMES a source: a page naming none has no reference that could fail to resolve, and
+ * reporting a deliberate NULL as a dangling reference would be S12's false-positive machine
+ * wearing A3's name. So A3's denominator is exactly `source_identity IS NOT NULL`, and its label
+ * says that a page naming no source is not counted there.
+ *
  * WHY DIRECTION 2's POPULATION IS "COMPILED SOURCE DOCUMENTS", NOT "SOURCES". A document with no
  * `wiki.source_compile_state` row was never compiled, which is a DIFFERENT FACT from a document
  * that compiled to nothing: the first has no outcome to judge, the second has a bad one. Counting
@@ -39,7 +57,7 @@
  * slug must resolve to a page under `wiki/concepts`. A named slug that backs no page at all is
  * also "no concept page", which is the dropped page direction 1 deliberately leaves here.
  *
- * REPORT ONLY. Two SELECTs, inside the tenant transaction every row read in this package uses,
+ * REPORT ONLY. Three SELECTs, inside the tenant transaction every row read in this package uses,
  * resolved once through {@link readCoverage}. No INSERT, UPDATE or DELETE appears in this file,
  * and nothing here corrects a page or a source: a finding is a name and an identifier.
  */
@@ -108,6 +126,35 @@ type CompiledSource = {
   readonly filename: string | null;
   /** True when at least one slug this source produced resolves to a concept page. */
   readonly has_concept_page: boolean;
+};
+
+/**
+ * Exactly what {@link fakeSourceMeasurement}'s population counts, in words — including the
+ * exclusion that keeps A3 off A1's population.
+ *
+ * THAT EXCLUSION IS THE LOAD-BEARING HALF. `source_identity IS NULL` is deliberate and
+ * documented (`schema.sql:87`), so a page naming no source has no reference that could fail to
+ * resolve; counting it here would report every authored page as a fake source. The label says
+ * whose population that page belongs to instead, so a reader is not left believing the axis
+ * silently skipped it.
+ */
+const FAKE_SOURCE_POPULATION_LABEL =
+  "concept pages that name a source: pages under wiki/concepts whose " +
+  "wiki.pages.source_identity is not NULL (a page that names no source at all is not " +
+  "counted here — its NULL is deliberate and belongs to A1's population, not to A3's)";
+
+/**
+ * One concept page that NAMES a source, and whether that reference resolves.
+ *
+ * A type ALIAS for the reason {@link NamedConceptPage} is one: `tx.execute` constrains its
+ * row type to `Record<string, unknown>`.
+ */
+type NamedSourcePage = {
+  readonly slug: string;
+  /** `wiki.pages.source_identity`, exactly as stored — it is the thing a finding names. */
+  readonly source_identity: string;
+  /** True when some `wiki.source_documents` row of this Stack holds this identity. */
+  readonly resolves: boolean;
 };
 
 /**
@@ -182,6 +229,75 @@ async function compiledSources(
 }
 
 /**
+ * Every concept page of this Stack that NAMES a source, and whether that reference resolves.
+ *
+ * The population is decided by SQL and not by the caller: `source_identity is not null` is
+ * exactly A3's denominator, and `page_directory = 'concepts'` keeps a query page out of it even
+ * when that query page names a dead reference (S1). `stack_id` is explicit because RLS is inert
+ * under a bypassing owner, so a query relying on the policy alone would answer for every Stack.
+ *
+ * `exists` rather than a join, because a page must be counted whether or not its reference
+ * resolves: an INNER join would return only the resolvable rows — a clean report assembled out
+ * of the pages that were never in doubt.
+ *
+ * @param tx - Handle bound to the Stack's tenant transaction.
+ * @param stackId - The Stack whose pages and documents are compared.
+ * @returns One row per concept page naming a source, ordered for a reproducible report.
+ */
+async function conceptPagesNamingSource(
+  tx: DatabaseHandle,
+  stackId: string,
+): Promise<NamedSourcePage[]> {
+  return await tx.execute<NamedSourcePage>(sql`
+    select p.slug as slug,
+           p.source_identity as source_identity,
+           exists (
+             select 1
+               from wiki.source_documents d
+              where d.stack_id = p.stack_id
+                and d.source_identity = p.source_identity
+           ) as resolves
+      from wiki.pages p
+     where p.stack_id = ${stackId}
+       and p.page_directory = 'concepts'
+       and p.source_identity is not null
+     order by p.slug asc
+  `);
+}
+
+/**
+ * A3's measurement: concept pages whose named source resolves to no document of this Stack.
+ *
+ * `count` is derived from `items`, so the substrate's "a positive count must name its findings"
+ * invariant cannot be satisfied by accident, and the population is every page that named a
+ * source — the findings are a subset of it, never a separate list. An empty population (no
+ * concept page names a source at all) is passed through untouched: the builder refuses it as
+ * `no-verificado`, which is the one place that judgement belongs.
+ *
+ * THE DETAIL CARRIES THE REFERENCE VERBATIM. A page named alone sends the reader looking for
+ * which of its sources failed to resolve; the identity is the thing they will grep for, so it
+ * appears exactly as stored — not shortened, not paraphrased.
+ *
+ * @param rows - The Stack's concept pages that name a source.
+ * @returns A3's measurement, findings named.
+ */
+function fakeSourceMeasurement(rows: readonly NamedSourcePage[]): HealthAxisMeasurementV1 {
+  const items = rows
+    .filter((row) => !row.resolves)
+    .map((row) => ({
+      id: `concepts/${row.slug}`,
+      detail: `wiki/concepts/${row.slug}.md names source ${row.source_identity}, ` +
+        "which resolves to no source document in this Stack",
+    }));
+  return {
+    count: items.length,
+    population: rows.length,
+    populationLabel: FAKE_SOURCE_POPULATION_LABEL,
+    items,
+  };
+}
+
+/**
  * Direction 1's measurement: named concept pages that record no source.
  *
  * `count` is derived from `items` rather than from a second tally, so the substrate's "a
@@ -238,23 +354,42 @@ function sourceSideMeasurement(rows: readonly CompiledSource[]): HealthAxisMeasu
 }
 
 /**
- * Measure both directions of A1 for this run, or report that there is nothing to measure them on.
+ * The page-to-source axes of one run: A1's directions, and A3's single measurement.
  *
- * A file-backed project has no Stack and therefore no `wiki.source_compile_state` rows, so it
- * answers `undefined` and the substrate keeps A1 `no-verificado` with the no-recorded-sources
- * reason — an unknown coverage, never a clean one.
+ * One object because ONE Stack resolution produced them. A caller must not be able to consume
+ * half of it: an A1 count reported beside an A3 count read from a DIFFERENT resolution would be
+ * two answers about one Stack, which is the defect this file's single access point prevents.
+ */
+export interface PageSourceAxesV1 {
+  /** A1's measurements, one per direction, page side first. */
+  readonly coverage: readonly HealthAxisMeasurementV1[];
+  /** A3's measurement: a named reference that resolves to nothing. */
+  readonly fakeSources: HealthAxisMeasurementV1;
+}
+
+/**
+ * Measure A1 (both directions) and A3 for this run, or report that there is nothing to measure
+ * them on.
  *
- * ORDER IS THE CONTRACT and it is visible here: the page-side direction first, the source side
- * second, both adjacent, exactly as `HEALTH_AXIS_IDS` documents for the report.
+ * A file-backed project has no Stack and therefore no `wiki.source_compile_state` or
+ * `wiki.source_documents` rows, so it answers `undefined` and the substrate keeps these axes
+ * `no-verificado` with the no-recorded-sources reason — an unknown coverage, never a clean one.
+ *
+ * ORDER IS PART OF THE CONTRACT for A1's list and it is visible here: the page-side direction
+ * first, the source side second, both adjacent, exactly as `HEALTH_AXIS_IDS` documents. A3 is a
+ * separate axis and carries no direction, because it has only one thing to say.
  *
  * @param env - Environment naming the Stack and its database.
- * @returns A1's measurements, page side first, or `undefined` when this run has no Stack.
+ * @returns The axes, or `undefined` when this run has no Stack.
  */
-export async function measureCoverage(
+export async function measurePageSourceAxes(
   env: NodeJS.ProcessEnv = process.env,
-): Promise<readonly HealthAxisMeasurementV1[] | undefined> {
-  return await readCoverage(env, async (tx, stackId) => [
-    pageSideMeasurement(await namedConceptPages(tx, stackId)),
-    sourceSideMeasurement(await compiledSources(tx, stackId)),
-  ]);
+): Promise<PageSourceAxesV1 | undefined> {
+  return await readCoverage(env, async (tx, stackId) => ({
+    coverage: [
+      pageSideMeasurement(await namedConceptPages(tx, stackId)),
+      sourceSideMeasurement(await compiledSources(tx, stackId)),
+    ],
+    fakeSources: fakeSourceMeasurement(await conceptPagesNamingSource(tx, stackId)),
+  }));
 }

@@ -72,6 +72,15 @@ const NEVER_COMPILED_SOURCE = "https://example.test/never-compiled";
 const QUERY_ONLY_SOURCE = "https://example.test/query-only";
 
 /**
+ * A reference that resolves to NO document of this Stack — A3's defect.
+ *
+ * Deliberately long and path-shaped: the report has to name it exactly as stored, so a
+ * truncation or a paraphrase anywhere in the detail fails the assertion below.
+ */
+const DANGLING_SOURCE =
+  "https://example.test/absent/a-long/dotted/path/that/must/survive/intact/in/a3-detail.md";
+
+/**
  * One source document a fixture records, and what its compile produced.
  *
  * `concepts: null` means the document was stored and never compiled — the state this
@@ -158,12 +167,17 @@ async function seedPage(
  * @param slug - The concept page whose source is being recorded.
  * @param source - The source identity to record.
  */
-async function recordSource(stack: ProbeStack, slug: string, source: string): Promise<void> {
+async function recordSource(
+  stack: ProbeStack,
+  slug: string,
+  source: string,
+  directory: "concepts" | "queries" = "concepts",
+): Promise<void> {
   const { db, stackId } = stack.harness;
   await withTenant(db, stackId, async (tx) => {
     await tx.execute(sql`
       update wiki.pages set source_identity = ${source}
-      where stack_id = ${stackId} and page_directory = 'concepts' and slug = ${slug}
+      where stack_id = ${stackId} and page_directory = ${directory} and slug = ${slug}
     `);
   });
 }
@@ -221,6 +235,77 @@ function sourceSideOf(summary: LintSummary): HealthAxisReportV1 {
 }
 
 /**
+ * The A3 axis of one lint run.
+ *
+ * A3 is a separate axis, not a direction of A1: it reports a reference that resolves to
+ * nothing, which is a different defect from a page that records no source at all.
+ *
+ * @param summary - What `lint()` returned.
+ * @returns A3's report.
+ */
+function a3Of(summary: LintSummary): HealthAxisReportV1 {
+  const axis = healthOf(summary).axes.find((entry) => entry.axis === "A3-fake-source");
+  if (axis === undefined) throw new Error("the report dropped A3");
+  return axis;
+}
+
+/**
+ * Assert A3 measured, over concept pages THAT NAME A SOURCE, with a label that says so.
+ *
+ * The exclusion is the half a reader cannot infer from the digits: a page naming no source
+ * is outside this denominator by design, and that NULL belongs to A1's population — keeping
+ * it here would report a deliberate NULL as a dangling reference.
+ *
+ * @param entry - A3's report.
+ * @param count - References expected to resolve to nothing.
+ * @param population - Pages naming a source, expected in the denominator.
+ */
+function expectA3Measured(entry: HealthAxisReportV1, count: number, population: number): void {
+  expectStandsMeasured(entry, count, population);
+  expect(entry.populationLabel).toMatch(/concept pages/);
+  expect(entry.populationLabel).toMatch(/name a source/);
+  expect(entry.populationLabel).toMatch(/not counted here/);
+  expect(entry.populationLabel).toMatch(/A1/);
+}
+
+/**
+ * Assert an axis entry reports the count and population a case seeded, as a measurement.
+ *
+ * The half every measured entry shares: a state, a numerator and its denominator. What the
+ * population CONTAINS is per axis, and belongs to the caller.
+ *
+ * @param entry - The axis entry under test.
+ * @param count - Findings expected.
+ * @param population - Entries expected in the denominator.
+ */
+function expectStandsMeasured(entry: HealthAxisReportV1, count: number, population: number): void {
+  expect(entry.state).toBe("measured");
+  expect(entry.count).toBe(count);
+  expect(entry.population).toBe(population);
+}
+
+/**
+ * Seed one concept page that NAMES a source, plus the recorded document it resolves against.
+ *
+ * The document half is not decoration: A3 is unmeasurable on a Stack with no recorded source
+ * rows, so a fixture that skipped it would exercise the no-recorded-sources path instead of
+ * the reference-resolution one.
+ *
+ * @param stack - The Stack that owns the rows.
+ * @param slug - The concept page's slug.
+ * @param source - The identity the page records.
+ */
+async function seedNamedSourcePage(
+  stack: ProbeStack,
+  slug: string,
+  source: string,
+): Promise<void> {
+  await seedPage(stack, "concepts", slug);
+  await recordSource(stack, slug, source);
+  await saveSourceDocument(stack.harness.db, stack.harness.stackId, SOURCE_DOCUMENT);
+}
+
+/**
  * Assert A1's source-side direction measured, with a label that says what it counted AND
  * what it left out.
  *
@@ -233,9 +318,7 @@ function sourceSideOf(summary: LintSummary): HealthAxisReportV1 {
  * @param population - Compiled sources expected in the denominator.
  */
 function expectSourceSideMeasured(entry: HealthAxisReportV1, count: number, population: number): void {
-  expect(entry.state).toBe("measured");
-  expect(entry.count).toBe(count);
-  expect(entry.population).toBe(population);
+  expectStandsMeasured(entry, count, population);
   expect(entry.direction).toMatch(/produced no concept page/);
   expect(entry.populationLabel).toMatch(/compiled source documents/);
   expect(entry.populationLabel).toMatch(/compile-state row/);
@@ -384,6 +467,70 @@ describe("A1 coverage, direction 2: what it refuses to guess", () => {
     expectSourceSideMeasured(sourceSide, 1, 1);
     expect(sourceSide.items).toEqual([{ id: QUERY_ONLY_SOURCE, detail: "beta.md" }]);
     expect(JSON.stringify(a1Directions(summary))).not.toContain("queries/");
+  });
+});
+
+describe("A3 fake source: the defect, bisected", () => {
+  it("names the page and the reference exactly as stored, unresolvable", async () => {
+    const { stack, root } = await requireStack();
+    await seedNamedSourcePage(stack, "dangling", DANGLING_SOURCE);
+
+    const a3 = a3Of(await lint(root, stack.env()));
+
+    expectA3Measured(a3, 1, 1);
+    const [item] = a3.items;
+    expect(item?.id).toBe("concepts/dangling");
+    // The reference VERBATIM, untruncated: a reader must be able to grep for it.
+    expect(item?.detail).toContain(DANGLING_SOURCE);
+    // And the page it belongs to, so the finding is actionable on its own.
+    expect(item?.detail).toContain("dangling.md");
+  });
+
+  it("reports a clean zero over a population of one when the reference resolves", async () => {
+    const { stack, root } = await requireStack();
+    await seedNamedSourcePage(stack, "resolved", SOURCE_IDENTITY);
+
+    const a3 = a3Of(await lint(root, stack.env()));
+
+    // Not "0 of 0": there was a page naming a source to check.
+    expectA3Measured(a3, 0, 1);
+    expect(a3.items).toEqual([]);
+  });
+});
+
+describe("A3 fake source: what it refuses to guess", () => {
+  it("reports an unknown, not a clean zero, when no concept page names a source", async () => {
+    const { stack, root } = await requireStack();
+    // A page whose NULL source is DELIBERATE (authored): A1's population, never A3's,
+    // because calling a page that names nothing a dangling reference is the false
+    // positive S12 forbids.
+    await seedPage(stack, "concepts", "authored");
+    await saveSourceDocument(stack.harness.db, stack.harness.stackId, SOURCE_DOCUMENT);
+
+    const a3 = a3Of(await lint(root, stack.env()));
+
+    expect(a3.state).toBe("no-verificado");
+    expect(a3.population).toBe(0);
+    expect(a3.count).toBe(0);
+    expect(a3.items).toEqual([]);
+    expect(a3.populationLabel).toBeUndefined();
+    // Refused by the substrate's own empty-population invariant, not special-cased here.
+    expect(a3.reason).toMatch(/population is 0/);
+  });
+
+  it("counts concept pages only: a query page naming a dead reference stays out", async () => {
+    const { stack, root } = await requireStack();
+    await seedNamedSourcePage(stack, "dangling", DANGLING_SOURCE);
+    await seedPage(stack, "queries", "query-page");
+    await recordSource(stack, "query-page", DANGLING_SOURCE, "queries");
+
+    const a3 = a3Of(await lint(root, stack.env()));
+
+    // ONE, not two: both rows carry the same unresolvable identity, and only the concept
+    // page is in this axis's population.
+    expectA3Measured(a3, 1, 1);
+    expect(a3.items.map((entry) => entry.id)).toEqual(["concepts/dangling"]);
+    expect(JSON.stringify(a3)).not.toContain("queries/");
   });
 });
 

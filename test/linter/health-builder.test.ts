@@ -318,3 +318,26 @@ describe("a population must say what it counted", () => {
     }
   });
 });
+
+/**
+ * An axis whose `UNMEASURED_AXIS_REASONS` entry a task DELETED, reached by a run that
+ * could not measure it.
+ *
+ * The table is partial on purpose — each task deletes its own axis's entry — so the
+ * fallback has to carry the state itself: an axis with no entry and no measurement must
+ * still say UNKNOWN, never `measured`, and never a zero.
+ */
+describe("an axis whose reason entry was deleted still states an unknown", () => {
+  it("falls back to the unregistered reason when nothing measured it", () => {
+    const report = buildHealthReportV1({ hasRecordedSources: true });
+    // A3's entry is gone: `packages/wiki/src/linter/coverage.ts` registers its check, and
+    // this run handed the builder no measurement for it.
+    const a3 = report.axes.filter((entry) => entry.axis === "A3-fake-source");
+
+    expect(a3).toHaveLength(1);
+    expect(a3[0]?.state).toBe("no-verificado");
+    expect(a3[0]?.reason).toMatch(/no check registered a measurement/);
+    expect(a3[0]?.count).toBe(0);
+    expect(a3[0]?.population).toBe(0);
+  });
+});
