@@ -17,15 +17,17 @@
  *
  * ## Why the title collision differs by an internal space
  *
- * C3 normalizes with `normalizeForMatching` — Unicode lowercase, trim, and internal whitespace
- * runs collapsed to one space — which is deliberately WIDER than S4's "case and surrounding
- * whitespace" (`packages/wiki/src/linter/duplicate-title.ts`). The shipped `duplicate-concept`
- * rule normalizes with `toLowerCase().trim()` only (`packages/wiki/src/linter/rules.ts:199`)
- * and reports the collision it finds at severity `error`. Writing the collision as
- * `Shared Title` versus `Shared  Title` is therefore the ONE shape that C3 sees and the
- * pre-existing error rule does not, which is what lets the gate-invisibility suite state
- * `errors === 0` over a fixture that genuinely carries a collision — and the same suite pins
- * the verbatim case separately, so the choice is measured rather than hidden.
+ * The collision is written as `Shared Title` versus `Shared  Title` because that is the shape
+ * NOTHING reports today: the shipped `duplicate-concept` rule normalizes with
+ * `toLowerCase().trim()` only (`packages/wiki/src/linter/rules.ts:199`), and A8 no longer
+ * compares titles at all — it measures that rule's findings (owner ruling, L12). So the
+ * fixture carries a real collision that the lint does not see, A8 reports `0` over the four
+ * pages it examined, and the run stays at `errors: 0`. The verbatim half is pinned separately
+ * by the gate-invisibility suite, so the choice is measured rather than hidden.
+ *
+ * The gap itself is the second commit of this unit (L12, L13): the shipped rule's comparison
+ * gains the shared normalizer, and the numbers below become `errors: 2` and
+ * "2 of 4" for A8.
  *
  * ## Why nothing in it is linked
  *
@@ -115,25 +117,33 @@ export const MAINTENANCE_PAGES: readonly MaintenancePage[] = [
  * - A7 counts (page, concept) candidate pairs: each of the 3 concept pages paired with each of
  *   the other 2, every one of them carrying a name of at least the declared minimum length. 6.
  *   Exactly one pair is unlinked — `alpha` names `beta` — so its count is 1.
- * - A8 counts pages whose title survives normalization, concepts and queries together: 4. Two
- *   of them share a title, so its count is 2.
+ * - A8 counts pages whose title survives normalization, concepts and queries together: 4. It
+ *   measures the `duplicate-concept` findings of the run, and that rule does not report this
+ *   pair, so its count is 0 — the axis is measured and says so, which is not the same fact as
+ *   a collision nobody measured.
  */
 export const CONDITION_COUNTS = {
   /** A6 orphan concept: 3 orphans over the 3 concept pages examined. */
   orphans: { count: 3, population: 3 },
   /** A7 missing link: 1 unlinked pair over the 6 candidate pairs examined. */
   missingLinks: { count: 1, population: 6 },
-  /** A8 duplicate title: 2 colliding pages over the 4 pages examined. */
-  duplicateTitles: { count: 2, population: 4 },
-  /** The whole run's error count: none of the three conditions is an error. */
+  /** A8 duplicate title: no `duplicate-concept` finding, over the 4 pages examined. */
+  duplicateTitles: { count: 0, population: 4 },
+  /** The whole run's error count: the shipped rule does not report this collision either. */
   errors: 0,
-  /** Severity totals the fixture produces: one info finding per C1 and C2 finding, two warnings. */
+  /** Severity totals the fixture produces: four `info` findings and no warning at all. */
   info: 4,
-  warnings: 2,
+  warnings: 0,
 } as const;
 
-/** The rules whose findings make up the maintenance findings, by the ids they report. */
-export const MAINTENANCE_RULE_IDS = ["orphan-concept", "missing-link", "duplicate-title"] as const;
+/**
+ * The rule ids whose findings are the MAINTENANCE findings, by the ids they report.
+ *
+ * Two, not three: C3 has no rule of its own any more. Duplication reaches the report through the
+ * shipped `duplicate-concept` rule, whose findings are errors and belong to that rule, not to
+ * this feature (L12).
+ */
+export const MAINTENANCE_RULE_IDS = ["orphan-concept", "missing-link"] as const;
 
 /**
  * Write the condition fixture as files under `root/wiki/`.

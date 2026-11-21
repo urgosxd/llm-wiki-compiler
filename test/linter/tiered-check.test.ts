@@ -142,10 +142,11 @@ describe("every rule's tier is pinned", () => {
       // judgement about a page, and it must not depend on a profile being installed.
       { rule: "checkEventChain", tier: "deterministic" },
       { rule: "checkPendingEmbeddings", tier: "derived-view" },
-      // The three maintenance checks: deterministic observations over the pages themselves.
+      // The two maintenance RULES: deterministic observations over the pages themselves.
+      // C3 has none of its own — A8 measures `checkDuplicateConcepts`' findings, already listed
+      // above, so a second detector beside it is not registered (L12).
       { rule: "checkOrphanConcepts", tier: "deterministic" },
       { rule: "checkMissingLinks", tier: "deterministic" },
-      { rule: "checkDuplicateTitles", tier: "deterministic" },
       { rule: "checkSchemaCrossLinks", tier: "deterministic" },
       { rule: "checkStalePages", tier: "derived-view" },
     ]);

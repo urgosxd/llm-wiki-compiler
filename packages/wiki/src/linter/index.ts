@@ -46,7 +46,7 @@ import { measureFreshness } from "./freshness-axis.js";
 import { measureBrokenWikilinks } from "./links-axis.js";
 import { checkOrphanConcepts, measureOrphanConcepts } from "./orphan-concept.js";
 import { checkMissingLinks, measureMissingLinks } from "./missing-link.js";
-import { checkDuplicateTitles, measureDuplicateTitles } from "./duplicate-title.js";
+import { measureDuplicateTitles } from "./duplicate-title.js";
 import { measureExportAgreement } from "./export-axis.js";
 import { collectExportPages } from "../export/collect.js";
 
@@ -107,12 +107,16 @@ const RULES_WITHOUT_SCHEMA: ReadonlyArray<RegisteredPlainRule> = [
   { rule: checkEventChain, tier: "deterministic" },
   // Embeddings not yet computed: a derived view is behind, nothing is wrong.
   { rule: checkPendingEmbeddings, tier: "derived-view" },
-  // The three maintenance checks of `odd/tasks/wiki-maintenance-checks.md`: deterministic
-  // observations over the pages themselves, each measured on its own axis (A6-A8). They are
+  // The maintenance checks of `odd/tasks/wiki-maintenance-checks.md` that are RULES: deterministic
+  // observations over the pages themselves, each measured on its own axis (A6, A7). They are
   // appended so the registry order the frozen parity suites pin cannot shift beneath them.
+  //
+  // C3 IS NOT HERE AND NEVER WILL BE. A8 measures the findings the SHIPPED
+  // `checkDuplicateConcepts` above already produces, because a second detector beside a shipped
+  // one is the defect the owner ruled on (`odd/tasks/wiki-maintenance-checks.md` L12): one
+  // detector, one severity, one set of findings, one measurement.
   { rule: checkOrphanConcepts, tier: "deterministic" },
   { rule: checkMissingLinks, tier: "deterministic" },
-  { rule: checkDuplicateTitles, tier: "deterministic" },
 ];
 
 /** Lint rules that need the resolved schema to know per-kind expectations. */
@@ -256,11 +260,11 @@ interface CollectedLintRun {
    */
   readonly missingLinks?: HealthAxisMeasurementV1;
   /**
-   * A8's measurement: the colliding titles, over the pages this run could compare.
+   * A8's measurement: the `duplicate-concept` findings, over every page whose title this run
+   * could compare.
    *
-   * One measurement, not one per page directory: the collision is representable across
-   * directories, so a per-directory comparison would never see it
-   * (`packages/wiki/src/linter/duplicate-title.ts`).
+   * The axis DETECTS NOTHING: the shipped rule owns the comparison, so no second normalizer can
+   * disagree with it inside one report (`packages/wiki/src/linter/duplicate-title.ts`, L12).
    */
   readonly duplicateTitles?: HealthAxisMeasurementV1;
   /**
@@ -425,7 +429,7 @@ interface CollectedGroups {
   readonly orphans: HealthAxisMeasurementV1;
   /** A7, measured over the candidate pairs those pages put in front of the matcher. */
   readonly missingLinks: HealthAxisMeasurementV1;
-  /** A8, measured over the pages this run could compare by title. */
+  /** A8, measured over the shipped rule's findings on the pages this run could compare. */
   readonly duplicateTitles: HealthAxisMeasurementV1;
 }
 

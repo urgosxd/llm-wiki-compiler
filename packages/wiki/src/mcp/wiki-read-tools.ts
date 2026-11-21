@@ -372,10 +372,13 @@ function registerLintTool(server: McpServer, root: string): void {
         "empty pages, broken citations). Returns structured diagnostics plus a `health` " +
         "block of eight axes: coverage, freshness, fake source, broken wikilinks, " +
         "link-graph integrity, orphan concepts, missing links and duplicate titles. The " +
-        "last three are the maintenance axes, and they are observations rather than " +
-        "defects: `orphan-concept` and `missing-link` findings are `info`, a " +
-        "`duplicate-title` finding is a `warning`, and none of them is an error, so none " +
-        "of the three can fail anything. Each measured axis reports its count, the " +
+        "last three are the maintenance axes. `orphan-concept` and `missing-link` are the " +
+        "two rules among them and both report `info`; A8 duplicate title DETECTS NOTHING, " +
+        "it measures the findings the shipped `duplicate-concept` rule already reports, " +
+        "which are errors and were failing this lint before the axis existed. The new " +
+        "axes emit no findings of their own, so their counts cannot enter any failure " +
+        "path, and duplication reaches the aggregation because an existing error rule " +
+        "already did, before this unit existed. Each measured axis reports its count, the " +
         "population it was measured against and a sentence naming that population; an " +
         "axis that could not be measured comes back with `state: \"no-verificado\"` and " +
         "a `reason`, and its `count` and `population` are `0` figures that must not be " +

@@ -1,9 +1,10 @@
 /**
  * @file test/lint-gate-invisibility.test.ts
- * @description The gate-invisibility pin for the three maintenance checks
+ * @description The gate-invisibility pin for the maintenance checks
  * (`odd/tasks/wiki-maintenance-checks.md` S2 acceptance, S3, S4, S8; task T5b): over the
- * PUBLIC summary, C1 and C2 cannot fail anything, and C3's warning reaches the one
- * aggregation path that filters on severity while contributing no error.
+ * PUBLIC summary, C1 and C2 cannot fail anything, and duplication reaches the one
+ * aggregation path that filters on severity through the EXISTING error rule — never through
+ * a finding A8 produced, because A8 produces none.
  *
  * ## What the severity counts actually are, quoted from the code
  *
@@ -24,10 +25,9 @@
  *     info: countBySeverity(results, "info"),
  * ```
  *
- * So the ONLY route from a finding to `summary.errors` is its `severity` field: an `info`
- * finding is counted in `info` and nowhere else, which is what makes "an orphan is a
- * maintenance observation, never an error" (S2, campaign ruling: "Esta campaña ya decidió
- * que huérfano NO es un defecto") a checkable property rather than a comment.
+ * So the ONLY route from a finding to `summary.errors` is its `severity` field, which is what
+ * makes "an orphan is a maintenance observation, never an error" (S2, campaign ruling: "Esta
+ * campaña ya decidió que huérfano NO es un defecto") a checkable property rather than a comment.
  *
  * ## What the aggregation path filters, quoted
  *
@@ -40,15 +40,19 @@
  *     .filter((r) => r.severity === "error" || r.severity === "warning")
  * ```
  *
- * ## The asymmetry, stated instead of smoothed over
+ * ## Why the maintenance checks can never appear there, stated as the structural fact it is
  *
- * C1 and C2 are `info`, so they pass straight through that filter and reach NO aggregated
- * row — the last two cases assert that rather than describing it. C3 is a `warning`, so it
- * DOES reach that path: a warning is a warning, and the persisted per-rule breakdown carries
- * a `duplicate-title` row. That asymmetry is the honest outcome of the severities this
- * feature declared, and it is exactly what S4 asked for ("A severity chosen to keep a test
- * green is a severity that means nothing"): C3 was not lowered to `info` to make this suite
- * tidier, and this suite asserts the `warning` instead of wishing it away.
+ * After the owner's ruling (L12) the three maintenance checks are MEASUREMENTS: `orphan-concept`
+ * and `missing-link` are the two rules that remain, both at severity `info`, and A8 emits no
+ * findings at all because it measures the findings `duplicate-concept` already produced. So no
+ * finding from this feature reaches either filter — there is no third severity to lower and no
+ * warning to explain.
+ *
+ * Duplication does reach the aggregation, and it did so BEFORE this unit existed: the shipped
+ * `duplicate-concept` rule (`packages/wiki/src/linter/rules.ts:193-224`) reports a verbatim title
+ * collision as an `error`, and `aggregateRules` keeps it. The last case measures exactly that,
+ * through the public cache path, and pins that the error count is the shipped rule's and not this
+ * feature's.
  *
  * ## Why there is no exit-status assertion anywhere in this file
  *
@@ -84,7 +88,7 @@ import { tempRootTracker } from "./temp-roots.js";
 const tracker = tempRootTracker();
 afterEach(() => tracker.cleanup());
 
-/** Findings of the three maintenance rules, by the ids the rules report. */
+/** Findings of the two maintenance RULES, by the ids they report. */
 function maintenanceFindings(summary: LintSummary): LintResult[] {
   return summary.results.filter((result) =>
     (MAINTENANCE_RULE_IDS as readonly string[]).includes(result.rule));
@@ -130,61 +134,40 @@ function expectAxisMeasured(
   expect(entry?.items).toHaveLength(expected.count);
 }
 
-describe("the three maintenance findings cannot fail anything", () => {
-  it("counts every one of them below error, and the summary's error count is 0", async () => {
+describe("the maintenance findings cannot fail anything", () => {
+  it("counts every one of them in `info`, and the run reports no warning and no error", async () => {
     const { summary } = await lintConditionFixture();
     const maintenance = maintenanceFindings(summary);
 
-    // The fixture is LIVE, not inert: all three conditions fired. A gate-invisibility
-    // assertion over a fixture that triggered nothing would state nothing.
+    // The fixture is LIVE, not inert: both remaining maintenance conditions fired. A
+    // gate-invisibility assertion over a fixture that triggered nothing would state nothing.
     expect(maintenance.length).toBe(
-      CONDITION_COUNTS.orphans.count + CONDITION_COUNTS.missingLinks.count
-      + CONDITION_COUNTS.duplicateTitles.count,
+      CONDITION_COUNTS.orphans.count + CONDITION_COUNTS.missingLinks.count,
     );
+    for (const finding of maintenance) expect(finding.severity).toBe("info");
     // The one route to `errors` is the severity field (`index.ts:129-134`).
     expect(maintenance.filter((finding) => finding.severity === "error")).toEqual([]);
+    expect(maintenance.filter((finding) => finding.severity === "warning")).toEqual([]);
     expect(summary.errors).toBe(CONDITION_COUNTS.errors);
     expect(summary.errors).toBe(summary.results.filter((r) => r.severity === "error").length);
-  });
-
-  it("counts the C1 and C2 findings in the info bucket", async () => {
-    const { summary } = await lintConditionFixture();
-    const orphans = findingsOf(summary, "orphan-concept");
-    const missingLinks = findingsOf(summary, "missing-link");
-
-    expect(orphans).toHaveLength(CONDITION_COUNTS.orphans.count);
-    expect(missingLinks).toHaveLength(CONDITION_COUNTS.missingLinks.count);
-    for (const finding of [...orphans, ...missingLinks]) expect(finding.severity).toBe("info");
-
-    // The bucket IS the severity count, so the two assertions below say both halves: the
-    // count is faithful to the results, and it carries exactly these info findings.
-    expect(summary.info).toBe(summary.results.filter((r) => r.severity === "info").length);
+    // The bucket IS the severity count, so this says both halves: the count is faithful to the
+    // results, and it carries exactly these info findings.
     expect(summary.info).toBe(CONDITION_COUNTS.info);
-    // And none of them reached the warning headline either.
-    expect(summary.warnings).toBe(
-      summary.results.filter((r) => r.severity === "warning").length,
-    );
+    expect(summary.info).toBe(summary.results.filter((r) => r.severity === "info").length);
+    expect(summary.warnings).toBe(CONDITION_COUNTS.warnings);
   });
 
-  it("keeps C3 a warning — it reaches the warning total and the aggregated rows", async () => {
-    const { root, summary } = await lintConditionFixture();
-    const duplicates = findingsOf(summary, "duplicate-title");
+  it("has no finding of its own for duplication — the rule that reports it is shipped, not new", async () => {
+    const { summary } = await lintConditionFixture();
 
-    expect(duplicates).toHaveLength(CONDITION_COUNTS.duplicateTitles.count);
-    for (const finding of duplicates) expect(finding.severity).toBe("warning");
-    expect(summary.warnings).toBe(CONDITION_COUNTS.warnings);
-
-    // The asymmetry, measured through the public cache path (`writeLintCache` ->
-    // `readLintCache`), not asserted in a comment: `cache.ts:143-145` keeps error and
-    // warning findings and drops info ones. So C3's warning is the ONE maintenance finding
-    // that becomes an aggregated row, and C1's and C2's info findings become none.
-    await writeLintCache(root, summary);
-    const persisted = await readLintCache(root);
-    const rows = (persisted?.rules ?? []).map((row) => row.rule);
-
-    expect(rows).toContain("duplicate-title");
-    expect(rows).not.toContain("orphan-concept");
-    expect(rows).not.toContain("missing-link");
+    // The rule this feature used to ship is gone, and this is read through the PUBLIC report:
+    // a rule id that no longer exists cannot report a finding, and a feature whose duplication
+    // half is a measurement must not appear in the results at all.
+    expect(findingsOf(summary, "duplicate-title")).toEqual([]);
+    // The fixture's pair differs only by an internal whitespace run, which the shipped rule's
+    // `toLowerCase().trim()` does not collapse, so nothing reports it and A8 measures that
+    // absence over its four examined pages — a measured zero, not an unmeasured one.
+    expectAxisMeasured(summary, "A8-duplicate-title", CONDITION_COUNTS.duplicateTitles);
   });
 });
 
@@ -197,12 +180,13 @@ describe("the report states each condition over its own population", () => {
   });
 });
 
-describe("a verbatim title collision is an error from the SHIPPED rule, never from C3", () => {
+describe("duplication reaches the aggregation through the EXISTING error rule", () => {
   /**
    * The same collision spelled identically in both directories, which is the shape the
    * pre-existing `duplicate-concept` rule sees (`rules.ts:193-224`, `toLowerCase().trim()`,
-   * severity `error`). C3's normalization collapses internal whitespace, so the condition
-   * fixture's `Shared Title` / `Shared  Title` pair is the one shape only C3 reports.
+   * severity `error`). The gate this suite pins is not "duplication never aggregates" — it
+   * aggregated before this feature existed — it is "duplication aggregates because that rule
+   * reported it, not because an axis did".
    *
    * @returns A root whose two pages carry byte-identical titles.
    */
@@ -212,7 +196,7 @@ describe("a verbatim title collision is an error from the SHIPPED rule, never fr
     const query = MAINTENANCE_PAGES.find((page) => page.slug === "delta");
     if (query === undefined) throw new Error("the condition fixture no longer carries a `delta` page");
     // Written over the doubled space, so the two titles are byte-identical after the
-    // pre-existing rule's `toLowerCase().trim()` as well as after C3's normalizer.
+    // pre-existing rule's `toLowerCase().trim()`.
     await writeFile(
       path.join(root, "wiki", "queries", "delta.md"),
       query.content.replace("title: Shared  Title", "title: Shared Title"),
@@ -221,21 +205,38 @@ describe("a verbatim title collision is an error from the SHIPPED rule, never fr
     return root;
   }
 
-  it("reports the error under `duplicate-concept` and keeps `duplicate-title` a warning", async () => {
+  it("reports the error under `duplicate-concept`, aggregates it, and measures it on A8", async () => {
     const root = await verbatimCollision();
     const summary = await lint(root);
 
     const errors = summary.results.filter((result) => result.severity === "error");
     // EXACTLY the two pages the shipped rule collides, and every one of those errors is the
-    // shipped rule's: not one of the three maintenance checks contributed to `errors` even on
-    // the corpus where an error does exist.
-    expect(errors).toHaveLength(CONDITION_COUNTS.duplicateTitles.count);
+    // shipped rule's: not one maintenance finding contributed to `errors` even on the corpus
+    // where an error does exist.
+    expect(errors).toHaveLength(2);
     for (const error of errors) expect(error.rule).toBe("duplicate-concept");
-    // C3 did not become an error to match it: the severity it declared is the severity it
-    // reports, on the same corpus where the shipped rule errors.
-    const duplicates = findingsOf(summary, "duplicate-title");
-    expect(duplicates.length).toBeGreaterThan(0);
-    for (const finding of duplicates) expect(finding.severity).toBe("warning");
     expect(summary.errors).toBe(errors.length);
+    // And the maintenance findings stayed where they were: two orphans and one unlinked
+    // mention, all `info`, plus the collision's own error.
+    expect(maintenanceFindings(summary).every((finding) => finding.severity === "info")).toBe(true);
+
+    // The aggregation, measured through the public cache path (`writeLintCache` ->
+    // `readLintCache`), not asserted in a comment: `cache.ts:143-145` keeps error and warning
+    // findings and drops info ones. So the shipped rule's error is the ONE maintenance-class
+    // finding that becomes an aggregated row, and the two new rules' info findings become none.
+    await writeLintCache(root, summary);
+    const persisted = await readLintCache(root);
+    const rows = (persisted?.rules ?? []).map((row) => row.rule);
+    expect(rows).toContain("duplicate-concept");
+    expect(rows).not.toContain("orphan-concept");
+    expect(rows).not.toContain("missing-link");
+
+    // A8 measures those two findings rather than re-detecting them: the count is the rule's
+    // finding count, and the items name the pages the rule reported.
+    const a8 = (summary.health?.axes ?? []).find((entry) => entry.axis === "A8-duplicate-title");
+    expect({ state: a8?.state, count: a8?.count, population: a8?.population })
+      .toEqual({ state: "measured", count: 2, population: CONDITION_COUNTS.duplicateTitles.population });
+    expect(a8?.items.map((item) => item.id).sort())
+      .toEqual(["concepts/gamma", "queries/delta"]);
   });
 });
