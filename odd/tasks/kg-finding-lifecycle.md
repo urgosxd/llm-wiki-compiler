@@ -86,7 +86,7 @@ Status: Phase 1 accepted; Phase 2 in progress — design ruled, behaviour being 
 - [x] T3 — introduce `findingId`: `core/lint/finding-id.ts`, `id` on `KgFinding` (`core/lint/findings.ts`), stamped in `core/lint/lint-stack.ts`; test-first (S24) (route: `gentle-ai-worker`) (commit: `99e441e5`)
 - [x] T4 — `accept_finding` MCP tool: handler, registry, dispatch, refusal vocabulary, counts; test-first (S25, S26, S27, S29) (route: pending parent routing) (commit: `5d8859f8`)
 - [x] T5 — extend the report-only pin to the writer family (S30) (route: pending parent routing) (commit: `5d8859f8`)
-- [ ] T6 — gates: focused tests + `pnpm run gates:static`, each reported separately (S18, S31) (route: parent — the gate of record is parent-serialised per S10) (commit: pending)
+- [x] T6 — gates: focused tests + `pnpm run gates:static`, each reported separately (S18, S31) (route: parent — the gate of record is parent-serialised per S10) (commit: the `docs(kg)` commit that carries L5 — a hash cannot contain itself)
 
 ## Deferred
 
@@ -292,3 +292,84 @@ concurrent-suite pressure that predates this branch, not a regression introduced
 **S7 is deliberately unimplemented, by ruling.** L2 R2 refused `verified` as the acceptance store,
 so "read the existing verdict" has no compliant implementation in this unit. Its successor is named
 in `## Follow-ups`: the `lint_findings` store, `Risk: item 1`, its own unit.
+
+### L5
+
+The citations the last fix round's own insertion moved, and a pin so the class stops recurring.
+
+**The six `STATIC_GATES` at `c46bf090`, named rather than counted (S17), each reported
+separately (S18):** `tsc`, `typecheck:tests`, `typecheck:kg`, `lint`, `fallow:ci`, `fallow:kg` —
+all six green. `fallow:ci` genuinely compared the changeset rather than passing vacuously: its
+comparison base is local `main` = `7a4ca774`, `merge-base(refs/heads/main, HEAD)` on this branch
+is that same `7a4ca774` and is not HEAD, and `scripts/fallow-ci.sh`'s `refuse_vacuous_base`
+printed no WARNING — so the audit attributed findings against a real base and answered `0
+dead-code, 0 complexity, 0 duplication introduced since main (verdict pass; 0 dead-code, 0
+complexity, 0 duplication inherited, not counted)`. `fallow:kg` answered `"verdict": "pass"` with
+`dead_code_introduced: 0`, `complexity_introduced: 0`, `duplication_introduced: 0`
+(`duplication_inherited: 5`, not counted). `lint`: `ESLint ratchet: 1957 files scanned; 556
+baseline violations in 394 files across 421 rule/file entries; no regression.`
+`typecheck:tests`: `Test type-check: 1872 files checked; 237 baseline diagnostics in 85 files; no
+regression.` `tsc` and `typecheck:kg` were the two this round did not re-run; their green is the
+verification round's.
+
+**Every `handlers.ts` citation re-read against the file, and every one of them was wrong.**
+`d49f6ca8` inserted ~36 lines into `packages/llmwiki-kg/ts/src/mcp/handlers.ts`, where the page
+cites that file in nine paragraphs, and some numbers were already stale at baseline `7a4ca774` —
+a number that was wrong before the insertion is wrong, not preserved. **Fourteen citation sites
+were corrected (thirteen distinct claims; `:369` is cited twice)**, and not one was adjusted to
+fit a sentence: where the sentence had stopped describing the file it was rewritten instead.
+
+| Cited as (`handlers.ts`) | Corrected to | The line read |
+| --- | --- | --- |
+| `:369` | `:622` | `const response = await deps.fetchImpl(…baseUrl}/stacks…, {` — the `list_stacks` proxy |
+| `:399-401` | `:481-485` | `payload["accepted_only"] = args["accepted_only"];` … `…/aks/v1/context…` |
+| `:478-480` | `:553-557` | `params["accepted_only"] = booleanParam(args, "accepted_only");` … `"/aks/v1/traverse"` |
+| `:517-519` | `:585-589` | the same `params["accepted_only"]` line … `"/aks/v1/entities"` |
+| `:68` | `:69` | `const ACCEPTED_ONLY_TYPE_ERROR = "Error: 'accepted_only' must be a boolean.";` |
+| `:76-79` | `:77-80` | `function acceptedOnlyRefusal(args: Record<string, unknown>): string \| undefined {` |
+| `:391` | `:472` | `const checked = checkedStackArgs(args);` in `queryStack` |
+| `:462` | `:536` | the same line in `traverseStack` |
+| `:501` | `:568` | the same line in `getEntities` |
+| `:420-440` | `:391-407` + `:422-439` | `async function refuseEdgeIndex(` … `function refusedEdgeKeys(body, labels): RefusedEdges` |
+| `:165-169` | `:302-306` + `:287-300` | `interface ResolvedDependencies { baseUrl; apiKey; fetchImpl }`, and `McpDependencies`' optional `readonly database?: Database` — **sentence rewritten**: "no pool, no database handle" is true of the resolved surface the four HTTP tools receive, not of the injectable one, and `:165-169` is `stackSelection`, which declares no dependency at all |
+| `:324` | `:589` | `return graphRead(deps, "/aks/v1/entities", …)` |
+| `:279` | `:557` | `return graphRead(deps, "/aks/v1/traverse", …)` |
+| `:369` | `:622` | the `list_stacks` proxy, second site |
+
+**The same insertion displaced nine more citations into two other files, and they were corrected
+too (six distinct claims)** — they are the same defect on the same page, and leaving them would
+have meant publishing a page known wrong: `lint-kg.ts:70-72` → `:64-65` (`return
+textResult(JSON.stringify(lint));`), `lint-kg.ts:70-71` → `:63-64` (`dependencies.database ?? db`
+then the aggregate call), `lint-kg.ts:59-73` → `:55-66` (the whole `lintKg`; the file is 66 lines,
+so the old range ran past EOF), `accept-finding.ts:296-300` (three sites) → `:315-318`
+(`async function recomputedReport(`) and `:436-437` (`const database: Database =
+dependencies.database ?? db;`), `accept-finding.ts:199-214` (two sites) → `:194-209` (`interface
+FindingRefusal` with `readonly outcome: "refused"` and `readonly acceptedCount: number`), and the
+four reason tokens `:81`, `:84`, `:87`, `:90` → `:76-85` (`FINDING_NOT_FOUND`, `SUBJECT_AMBIGUOUS`,
+`ACCEPTANCE_UNAVAILABLE`, `UNSUPPORTED_RULE_PREFIX`).
+
+**And the pin, so that a number cannot rot unobserved again.**
+`test/docs/kg-mcp-citations.test.ts` is a table of twenty-eight claims — the `lintKgStack` entry
+point, the finding shape and the stamped `id`, both dispatch arms, the `accept_finding` schema
+range, three `kg-app.test.ts` test names, and the `accepted_only` forwarding, the
+`ACCEPTED_ONLY_TYPE_ERROR` constant, the refusal, the `checkedStackArgs` call site, the refused-edge
+resolvers, the `list_stacks` proxy and both dependency interfaces in `handlers.ts`. Each row names a
+file and the range the page spells, and the test asserts that the page still spells it AND that
+those lines still carry the tokens the claim depends on — so a line inserted above a cited one
+fails the token assertion even when the page and the table agree. Both were observed red before the
+green: a page citation broken to the stale `:399-401` failed with `the page no longer spells …`,
+and a range drifted to `:479-483` (page and table together, the exact S16 shape) failed with
+`no longer carries "/aks/v1/context"`. It is a citation guard, not a spelling test, and it needs
+no database.
+
+**Two things the last verification could NOT prove, stated plainly.** First, **the flake rate**:
+`one-image-both-mcp-surfaces.test.ts` → `keeps a wiki tool answering after a KG tool fails`
+reproduced 3 of 7 concurrent runs at baseline and 0 of 4 serial runs, so "it is concurrent-suite
+pressure" is the shape of the evidence and not a rate — it was not reproduced serially, and nothing
+here measures how often it fires under the gate of record. Second, **"nothing pushed"**: the
+remote-side absence is unproven offline, and all this branch has is local evidence —
+`git for-each-ref refs/remotes/origin/feat/kg-finding-lifecycle` returns nothing,
+`git for-each-ref refs/remotes | grep -c kg-finding` is `0`, and `git rev-parse --abbrev-ref
+--symbolic-full-name @{u}` answers `fatal: no upstream configured for branch
+'feat/kg-finding-lifecycle'`. A local branch with no upstream and no remote-tracking ref is
+consistent with never having been pushed; it is not a remote read.

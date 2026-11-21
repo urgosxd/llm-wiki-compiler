@@ -86,7 +86,7 @@ surface while the graph's `list_stacks` does not. The **wiki** implementation an
    this image is calling the wiki's `list_stacks`.
 2. The wiki implementation reads the wiki stack store the client already sees; the graph
    one proxies `GET ${baseUrl}/stacks`
-   (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:369`), an HTTP hop per listing.
+   (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:622`), an HTTP hop per listing.
 3. That hop would also make a listing depend on the graph REST surface being up, which S7
    exists to prevent.
 
@@ -105,9 +105,9 @@ the three that do not say why.
 
 | Tool | `accepted_only` in the advertised `inputSchema` | Forwarded as | Position |
 | --- | --- | --- | --- |
-| `query_stack` | `"type": "boolean"`, `default: false` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:193-197`) | the `accepted_only` field of the `POST /aks/v1/context` body (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:399-401`) | carries it |
-| `traverse_stack` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:232-236`) | `?accepted_only=` on `GET /aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:478-480`) | carries it |
-| `get_entities` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:271-275`) | `?accepted_only=` on `GET /aks/v1/entities` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:517-519`) | carries it |
+| `query_stack` | `"type": "boolean"`, `default: false` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:193-197`) | the `accepted_only` field of the `POST /aks/v1/context` body (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:481-485`) | carries it |
+| `traverse_stack` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:232-236`) | `?accepted_only=` on `GET /aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:553-557`) | carries it |
+| `get_entities` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:271-275`) | `?accepted_only=` on `GET /aks/v1/entities` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:585-589`) | carries it |
 | `list_stacks` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:284-300` is its whole schema) | — | excluded, with the projection that decides it |
 | `lint_kg` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:304-313` is its whole schema) | — | reports both classes and returns no rows to narrow; each finding names its own class |
 | `accept_finding` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:318-334` is its whole schema) | — | takes an id, never a class: it recomputes the report, looks the finding up by id and refuses, and returns no rows to narrow |
@@ -122,17 +122,20 @@ rejected item is marked as such in the rendered text.
 `"type": "boolean"`, and a model hands over `"false"` as text — which a truthiness test
 reads as true. A present-but-non-boolean argument is therefore refused before any
 request is built, with `Error: 'accepted_only' must be a boolean.`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:68`, the refusal at `:76-79`, called from
-`:391`, `:462` and `:501`). An **absent** argument is not a refusal: it is the wide
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:69`, the refusal itself at
+`packages/llmwiki-kg/ts/src/mcp/handlers.ts:77-80`, called from the `checkedStackArgs` call
+sites at `packages/llmwiki-kg/ts/src/mcp/handlers.ts:472`, `:536` and `:568`). An **absent**
+argument is not a refusal: it is the wide
 default, and only a present one is forwarded, so a caller that omits it inherits the
 route's own default instead of a value the tool invented.
 
 **The class of a refused edge is not in the AKS payload**, so `query_stack` resolves
 refused edges from the Stack's graph projection when `accepted_only` is not `true`, and
 appends `UNRESOLVED_CLASS_DISCLOSURE` when that resolution was incomplete
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:420-440`,
-`packages/llmwiki-kg/ts/src/mcp/format.ts:49-52`). With `accepted_only: true` the second
-read is not paid for at all, because every refused edge is already gone upstream.
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:391-407` is the projection read, and the keys it
+resolves are `packages/llmwiki-kg/ts/src/mcp/handlers.ts:422-439`;
+`packages/llmwiki-kg/ts/src/mcp/format.ts:49-52` is the disclosure). With `accepted_only: true`
+the second read is not paid for at all, because every refused edge is already gone upstream.
 
 **`list_stacks` has no `accepted_only`, and the projection is the reason.** The listing
 is the `stacks` table — `STACK_COLUMNS` at `packages/llmwiki-kg/ts/src/routes/stacks.ts:66-67`,
@@ -216,7 +219,7 @@ database returns, not as a census of any production graph.
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:304-313`). It takes one required argument,
 `stackId`, and nothing else — no `accepted_only`, no `limit`, no filter — and it answers one
 JSON document: `findings` plus the nine axis records named above, serialised unchanged from
-the lint's own result (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-72`; the shape is
+the lint's own result (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:64-65`; the shape is
 `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:66-71`).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
@@ -229,7 +232,8 @@ stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispa
 
 **One finding shape, and every field is required.** `rule`, `severity`, `tier`, `class`,
 `subject`, `message` (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:129-142`), plus the
-`id` the composed report stamps over them (`:156-159`) — the one value `accept_finding`
+`id` the composed report stamps over them
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:156-159`) — the one value `accept_finding`
 accepts. `severity`
 is the wiki linter's three — `error`, `warning`, `info` (`:94`) — and is never a provenance
 tier. `class` is `entity` or `relationship` (`:114`), because this schema carries no
@@ -327,14 +331,16 @@ description ends on the wiki dimension's sentence, unchanged: `No LLM call, and 
 the id is the only value that crosses from the report to the repair path. Like `lint_kg` it is
 served from the Stack's stored rows and not from `baseUrl`: the dispatch hands it the raw
 dependencies (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:54-57`) and it recomputes the report
-with the same aggregate entry point through the package's own handle
-(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:296-300`).
+with the same aggregate entry point (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:315-318`)
+through the handle the caller injected or the package's own pool
+(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:436-437`).
 
 **It refuses every well-formed request today, and that is what the description says.** No
 acceptance store exists in this package, so the handler finds the id among the findings it just
 composed and answers `outcome: "refused"` with `acceptedCount: 0` every time
-(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:199-214`). The four reasons, each an exact
-token (`:81`, `:84`, `:87`, `:90`):
+(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:194-209`, the payload interface that fixes
+both). The four reasons, each an exact token with its own named constant
+(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:76-85`):
 
 | Reason | When it is answered |
 | --- | --- |
@@ -354,7 +360,7 @@ composed list is stamped once, after every rule has spoken
 finding rather than a different one, and the answer is `finding_not_found`.
 
 **`repaired` and `accepted` stay distinguishable before either exists.** The payload carries
-`findingCount` beside `acceptedCount` (`:199-214`): an accepted finding will increment
+`findingCount` beside `acceptedCount` (`:194-209`): an accepted finding will increment
 `acceptedCount` while `findingCount` stays what the report said, and a repaired one leaves both
 unchanged with the finding absent from the next run. A store that could only say "gone" could
 not tell those apart, which is why the pair is served before the store is.
@@ -412,12 +418,14 @@ union; stdio `serve` with a key configured → the union, unaffected.
 
 ## `serve` (stdio): the graph listener the process binds for itself
 
-Four of the graph tools are HTTP clients of a graph API
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169` declares their whole dependency
-surface: `baseUrl`, `apiKey`, `fetchImpl` — no pool, no database handle). The other two,
-`lint_kg` and `accept_finding`, are the exceptions: both read stored rows through the
-package's own handle (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-71`,
-`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:296-300`) and need no listener at all. For the
+Four of the graph tools are HTTP clients of a graph API. What they are handed is
+`ResolvedDependencies` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:302-306`), and it is
+exactly `baseUrl`, `apiKey` and `fetchImpl` — no pool, no database handle. The wider
+`McpDependencies` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:287-300`) is what a caller
+injects, and its optional `database` belongs to the two row-reading tools; the HTTP four
+never read it. Those two, `lint_kg` and `accept_finding`, read stored rows through the
+package's own handle (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:63-64`,
+`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:436-437`) and need no listener at all. For the
 four that do, a stdio process that bound nothing would advertise tools whose every call died
 at a socket, so `serve` binds one itself: `startGraphListener`
 (`packages/api/src/host/mcp-union.ts:220-241`) mounts `createApp()` alone on a loopback
@@ -653,12 +661,12 @@ not call a provider.** A credential that is present and wrong passes this gate.
 
 Five of the graph's six MCP tools call no provider at all — three read the graph through
 the HTTP API and two read the stored rows: `get_entities` proxies `/aks/v1/entities`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:324`), `traverse_stack` proxies
-`/aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:279`), and
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:589`), `traverse_stack` proxies
+`/aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:557`), and
 `list_stacks` proxies `/stacks`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:369`), while `lint_kg` and `accept_finding` run
-no provider at all (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:59-73`,
-`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:296-300`). Those five therefore inherit a boot
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:622`), while `lint_kg` and `accept_finding` run
+no provider at all (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:55-66`,
+`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:430-439`). Those five therefore inherit a boot
 gate they do not need.
 
 **This applies to the reference composition only** — the published image starts
