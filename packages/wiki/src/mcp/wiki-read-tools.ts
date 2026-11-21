@@ -372,7 +372,13 @@ function registerLintTool(server: McpServer, root: string): void {
       title: "Lint Wiki",
       description:
         "Run rule-based quality checks (broken wikilinks, orphans, duplicates, " +
-        "empty pages, broken citations). Returns structured diagnostics. No LLM call. " +
+        "empty pages, broken citations). Returns structured diagnostics plus a `health` " +
+        "block of five axes: coverage, freshness, fake source, broken wikilinks and " +
+        "link-graph integrity. Each measured axis reports its count, the population it " +
+        "was measured against and a sentence naming that population; an axis that could " +
+        "not be measured says so with `state: \"no-verificado\"` and a reason instead of " +
+        "reporting a zero, so an absent figure means unverified rather than clean. No " +
+        "LLM call, and nothing is written. " +
         STACK_ARG_REQUIRED_NOTE,
       inputSchema: { stackId: STACK_ID_SCHEMA },
     },
