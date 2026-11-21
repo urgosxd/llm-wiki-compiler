@@ -68,10 +68,7 @@ import { publishLockRecord, type LockPublicationHooks } from "./lock-publication
 import { acquireKeyedFifo } from "./keyed-fifo.js";
 import * as output from "./output.js";
 import { tryAcquirePostgresLock, lockRegistry, type HeldPostgresLock } from "./lock-postgres.js";
-import { AKS_STACK_ID_ENV_VAR } from "../dimensions/activation.js";
-
-/** Environment variable carrying the lock database connection string. */
-const AKS_DATABASE_URL_ENV_VAR = "AKS_DATABASE_URL";
+import { AKS_STACK_ID_ENV_VAR, configuredDatabaseUrl } from "../dimensions/activation.js";
 
 /**
  * Derive the lock file path inside an already-confined private dir.
@@ -332,20 +329,31 @@ async function lockKeyFor(root: string, env: NodeJS.ProcessEnv): Promise<string>
 }
 
 /**
- * The connection string to lock on, or undefined when no database is configured.
+ * The connection string to lock on, or undefined when the environment names none.
  *
- * Gated on `AKS_STACK_ID` rather than the DSN alone. `config.ts` defaults the DSN
- * to a production localhost port, so a project with no Stack would otherwise try to
- * lock against a database it never uses -- and, worse, succeed against the default
- * one.
+ * TWO FACTS, and only one of them is this function's.
+ *
+ * The GATE is lock policy: gated on `AKS_STACK_ID` rather than the DSN alone, because
+ * `config.ts` defaults the DSN to a production localhost port, so a project with no
+ * Stack would otherwise try to lock against a database it never uses -- and, worse,
+ * succeed against the default one. A lock in a database nothing else touches excludes
+ * nobody, which is why this function answers "no database" and the caller takes the
+ * file lock instead.
+ *
+ * The PRECEDENCE is not policy, and this function expresses none of its own. It used
+ * to read `AKS_DATABASE_URL` and nothing else, while the work it guards resolved
+ * `DATABASE_URL` first -- so a process with both names set locked one database and
+ * wrote to another, which is no lock at all. The DSN now comes from the resolver's
+ * `configuredDatabaseUrl`, the same one the compile's writes dial, and it comes through
+ * `dimensions/activation.js` because that edge already exists and this module holds no
+ * `@repo/kg` boundary allowance of its own.
  *
  * @param env - Environment to read; defaults to `process.env`.
  * @returns The DSN, or undefined for the file-backed path.
  */
 function databaseUrlFor(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if (stackIdOf(env) === undefined) return undefined;
-  const configured = (env[AKS_DATABASE_URL_ENV_VAR] ?? "").trim();
-  return configured === "" ? undefined : configured;
+  return configuredDatabaseUrl(env);
 }
 
 /** Options for {@link acquireLock}. `quiet` suppresses the busy warning. */

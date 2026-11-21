@@ -109,6 +109,7 @@ export type { Config as KgConfig } from "./config.js";
 // allowance names. One publication point keeps that at one import per file without
 // anyone having to remember the rule.
 export {
+  configuredDatabaseUrl,
   DATABASE_URL_ENV_VARS,
   DEFAULT_DATABASE_URL,
   resolveDatabaseUrl,

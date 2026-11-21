@@ -5,7 +5,7 @@ import {
   readPresent,
   WIKI_CHAT_MODEL_VARIABLE,
 } from "./wiki-credential-fallback.js";
-import { DEFAULT_DATABASE_URL, resolveDatabaseUrl } from "./database-url.js";
+import { configuredDatabaseUrl, DEFAULT_DATABASE_URL, resolveDatabaseUrl } from "./database-url.js";
 import { z } from "zod";
 
 /**
@@ -477,4 +477,4 @@ function lazyConfig(): Config {
  * package's `exports` map. One definition, published where its callers already
  * look.
  */
-export { DEFAULT_DATABASE_URL, resolveDatabaseUrl };
+export { configuredDatabaseUrl, DEFAULT_DATABASE_URL, resolveDatabaseUrl };

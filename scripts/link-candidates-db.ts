@@ -50,20 +50,11 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import type { DatabaseHandle } from "@repo/foundation";
 
+import { configuredDatabaseUrl } from "../packages/wiki/src/dimensions/activation.js";
 import { rankChunksInSql } from "../packages/wiki/src/utils/embeddings-rank-sql.js";
 import { bindStack } from "../packages/wiki/src/utils/embeddings-tenant.js";
 import { testDatabaseUrl } from "../test/fixtures/test-database.js";
 import type { RawCandidatePair } from "./link-candidates.js";
-
-/**
- * The variable the whole application reads its DSN from.
- *
- * Restated rather than imported so this module's import graph stays shallow: the
- * only module that exports it (`dimensions/activation.ts`) pulls the entire
- * dimension stack in for a ten-character constant, and `utils/lock.ts` already keeps
- * its own private copy for the same reason.
- */
-const AKS_DATABASE_URL_ENV_VAR = "AKS_DATABASE_URL";
 
 /** Seconds to wait for a connection before failing, matching `createDimensionsDatabase`. */
 const DB_CONNECT_TIMEOUT_SECONDS = 10;
@@ -165,18 +156,29 @@ export function redactSecrets(text: string): string {
 }
 
 /**
- * The DSN to measure against: the application's own variable, else the test fixture's default.
+ * The DSN to measure against: the one the product resolves, else the test fixture's default.
  *
- * The fallback is `testDatabaseUrl`, the project's single resolver for this question
- * — it is never the empty string, and it never resolves to the production port, both
- * of which are properties a second copy of this logic would have to re-earn.
+ * The PRECEDENCE is not this file's. It used to be a second `resolveDatabaseUrl` with
+ * the opposite rule — `AKS_DATABASE_URL` only, and the test fixture's DSN when that was
+ * blank — so a measurement could open a session on a database the product never
+ * consults, and two functions with one name and different rules is how the next caller
+ * picks the wrong one. It now delegates to `configuredDatabaseUrl`, the resolver's
+ * "did the operator name one" entry point, and keeps only its own FALLBACK: with no
+ * name set anywhere, a measurement runs against the local-dev database rather than the
+ * product's vendored production port.
+ *
+ * The import route is the wiki seam (`dimensions/activation.ts`) rather than `@repo/kg`,
+ * for the reason that deleted constant gave in reverse: `scripts/` is inside the wiki
+ * boundary zone, so a new `@repo/kg` specifier here would be a new boundary violation,
+ * and this module already reaches the wiki tree directly. The cost is the one that
+ * comment named — the import graph is deeper — and it is the right trade: a script pays
+ * a few milliseconds at startup, a second copy of the precedence is the defect.
  *
  * @param env - Environment to read; defaults to `process.env`.
  * @returns A non-empty connection string.
  */
 export function resolveDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = (env[AKS_DATABASE_URL_ENV_VAR] ?? "").trim();
-  return configured === "" ? testDatabaseUrl(env) : configured;
+  return configuredDatabaseUrl(env) ?? testDatabaseUrl(env);
 }
 
 /**

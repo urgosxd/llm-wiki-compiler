@@ -54,6 +54,7 @@
  */
 
 import {
+  configuredDatabaseUrl,
   createClient,
   createDatabase,
   DATABASE_URL_ENV_VARS as RESOLVER_DATABASE_URL_ENV_VARS,
@@ -97,6 +98,28 @@ export const AKS_DATABASE_URL_ENV_VAR = "AKS_DATABASE_URL";
  * list, which is what makes the export survive bundling.
  */
 export const DATABASE_URL_ENV_VARS = RESOLVER_DATABASE_URL_ENV_VARS;
+
+/**
+ * The resolver's answer for the OTHER question, republished on the same seam.
+ *
+ * `resolveDatabaseUrl` always answers a DSN, because a connection needs somewhere to go.
+ * A caller that must not invent a destination — the compilation lock, which locks where
+ * the work writes and whose own comment says a default would "succeed against the default
+ * one" — needs the operator's answer instead, and it is `configuredDatabaseUrl`'s.
+ *
+ * Republished through this module because it is the wiki side's environment seam: a wiki
+ * module reaches the resolver through here, and `utils/lock.ts` already imports this file
+ * for `AKS_STACK_ID_ENV_VAR`. `scripts/link-candidates-db.ts` takes the same route.
+ *
+ * SOURCE-LESS ON PURPOSE, and it survives bundling for a reason the republication above
+ * did not have: its consumer is `utils/lock.ts`, which imports this name from THIS module
+ * and calls it, so the bundler sees a value use inside the bundle. `DATABASE_URL_ENV_VARS`
+ * had no internal consumer at all, which is why that one needed a real read to survive.
+ * The sourced form (`export … from "@repo/kg"`) is still refused: it would be a second
+ * `@repo/kg` specifier in this file, and the boundary ratchet counts specifiers per file,
+ * so it would turn a frozen allowance into a regression.
+ */
+export { configuredDatabaseUrl };
 
 /** The dimension enabled when the switch is absent. */
 const DEFAULT_DIMENSION: DimensionName = "wiki";

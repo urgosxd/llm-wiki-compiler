@@ -31,6 +31,21 @@
  * resolved the other way round was answering a different question than the one
  * their entrypoint promised. The direction is a published contract, not a
  * preference, so it is implemented once and never re-decided per caller.
+ *
+ * ## Why TWO entry points and ONE resolution
+ *
+ * {@link resolveDatabaseUrl} always answers a string, because a database connection
+ * needs somewhere to go; {@link configuredDatabaseUrl} answers the different question
+ * the callers that must not invent a destination are asking: did the operator NAME
+ * one? The compilation lock is the case that made the difference dangerous. Locking
+ * against a vendored default would, in the lock's own words, "succeed against the
+ * default one" — a lock taken in a database nothing else touches, which excludes
+ * nobody while the code around it believes it holds exclusivity.
+ *
+ * So the pair is deliberately not two resolutions: {@link resolveDatabaseUrl} is
+ * `configuredDatabaseUrl(env) ?? DEFAULT_DATABASE_URL`, and nothing else. The
+ * precedence, the trimming and the empty-means-absent rule live in ONE loop, so the
+ * two questions cannot answer differently about which name wins.
  */
 
 /**
@@ -75,6 +90,28 @@ function present(env: NodeJS.ProcessEnv, name: string): string | undefined {
 }
 
 /**
+ * The graph's connection string as the ENVIRONMENT named it, or `undefined`.
+ *
+ * The same loop as {@link resolveDatabaseUrl} and nothing else besides, because the
+ * callers that must not default are asking the same precedence question: the
+ * compilation lock (which must lock where the work writes, and whose own comment says
+ * a default would "succeed against the default one") and
+ * `isDatabaseConfigured` (which asks whether the operator answered, where the vendored
+ * default is exactly the wrong answer). A caller that needs a destination calls
+ * {@link resolveDatabaseUrl}; a caller that needs the operator's answer calls this.
+ *
+ * @param env - Environment to read; never modified. Defaults to `process.env`.
+ * @returns The trimmed DSN the environment names, or `undefined` when it names none.
+ */
+export function configuredDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  for (const name of DATABASE_URL_ENV_VARS) {
+    const value = present(env, name);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+/**
  * The graph's connection string: the first name in
  * {@link DATABASE_URL_ENV_VARS} that names something, else {@link DEFAULT_DATABASE_URL}.
  *
@@ -92,9 +129,5 @@ function present(env: NodeJS.ProcessEnv, name: string): string | undefined {
  * @returns The trimmed DSN the caller must dial.
  */
 export function resolveDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  for (const name of DATABASE_URL_ENV_VARS) {
-    const value = present(env, name);
-    if (value !== undefined) return value;
-  }
-  return DEFAULT_DATABASE_URL;
+  return configuredDatabaseUrl(env) ?? DEFAULT_DATABASE_URL;
 }
