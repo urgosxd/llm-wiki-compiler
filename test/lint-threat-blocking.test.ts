@@ -226,6 +226,38 @@ describe("a HIGH threat refuses the ingest (S6, S11)", () => {
   });
 });
 
+describe("a classifier that throws is a failure, not a refusal", () => {
+  it("rejects with the classifier's own error, and still discards every prepared write", async () => {
+    const { db, record, wanted, dimensions, input } = harness();
+    const marker = new Error("fixture classifier exploded");
+
+    const settled = await ingestDimensions(db, STACK_ID, input, dimensions, {
+      classifyThreats: () => {
+        throw marker;
+      },
+    }).then(
+      (outcome) => ({ rejected: false as const, outcome }),
+      (error: unknown) => ({ rejected: true as const, error }),
+    );
+
+    if (!settled.rejected) {
+      throw new Error(
+        `expected the classifier's error, the ingest completed with ${JSON.stringify(settled.outcome)}`,
+      );
+    }
+    // The ORIGINAL error, unchanged and unwrapped. A classifier that threw reached NO verdict, so
+    // there is nothing to attach one to: a refusal here would be a refusal with no reason, and the
+    // diagnostic the caller needs is the classifier's own error, not a report about it.
+    expect(settled.error).toBe(marker);
+    // A throwing `prepare` already discards what the other dimensions prepared; a throwing
+    // classifier must leave the run in the same state, or the handles `prepare` allocated outside
+    // the transaction leak.
+    expect(wanted.discards).toEqual(["kg", "wiki"]);
+    expect(wanted.commits).toEqual([]);
+    expect(record.transactions).toBe(0);
+  });
+});
+
 /** What a run that must NOT be refused recorded, in the terms the yellow-tier cases assert. */
 interface CompletedRun {
   /** Dimensions whose `commit` ran, in call order. */

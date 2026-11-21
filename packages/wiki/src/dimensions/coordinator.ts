@@ -586,6 +586,9 @@ function runReportsOf(runs: readonly DimensionRun[]): DimensionRunReport[] {
  * @throws {IngestBlockedByThreat} when `options.classifyThreats` returns a `HIGH`-threat
  *   finding: no transaction is opened, the prepared writes are discarded, and the verdict
  *   that refused the run names its causes.
+ * @throws The classifier's OWN error, unwrapped, when `options.classifyThreats` throws. A
+ *   classifier that failed reached no verdict, so the run is not refused: it failed exactly as a
+ *   throwing `prepare` fails, and the prepared writes are discarded on the way out.
  *
  * The coordinator takes a Stack rather than a project root because an ingest
  * belongs to a Stack: both dimensions are bound to it, and the tenant binding is
@@ -612,7 +615,19 @@ export async function ingestDimensions(
   // Default behaviour is byte-identical to the run before this check existed: no classifier
   // means `[]`, `[]` means a `proceed` verdict, and `proceed` falls straight through to the
   // commit below. Nothing new blocks while no production caller supplies a classifier.
-  const findings = options.classifyThreats?.(input) ?? [];
+  let findings: readonly LintResult[];
+  try {
+    findings = options.classifyThreats?.(input) ?? [];
+  } catch (error) {
+    // A classifier that threw is a FAILURE, not a refusal, and it must leave the run in the
+    // state a throwing `prepare` leaves it in: the handles the other dimensions prepared are
+    // discarded, and the caller gets the classifier's own error, unwrapped and with no verdict
+    // attached - it reached none, and a refusal that cannot name its cause is not a refusal.
+    // Without this the exception would escape past the discard above and leak whatever
+    // `prepare` allocated outside the transaction.
+    await discardPreparedWrites(runs);
+    throw error;
+  }
   const verdict = lintVerdict(findings);
   if (verdict.decision === "review") {
     // The refusal reuses the rollback that already exists instead of adding a second one:
