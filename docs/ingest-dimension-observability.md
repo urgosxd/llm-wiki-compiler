@@ -43,7 +43,7 @@ The dimension-coordinating ingest is a **different surface**: `POST /api/ingest`
 (`packages/api/src/host/api.ts:453`, dispatched at `:865`) → `requireDimensionsPort(…,
 INGEST_DIMENSIONS)` (`:463`, and the async route requires the same port at `:270`) →
 `INGEST_DIMENSIONS = ["wiki","kg"]` (`packages/wiki/src/services/ingest/service.ts:92`) →
-`ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:525-531`).
+`ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:598-604`).
 
 So the wiki dimension was **not skipped — it was never invoked**, because the route the corpus
 took does not compose dimensions at all. Distinguishing the two matters because the remedies
@@ -59,16 +59,16 @@ wrong place. Both now land in the report described below; neither writes a line 
    emits nothing. With `LLMWIKI_DIMENSIONS` resolving to `["wiki"]` on this deployment while
    `INGEST_DIMENSIONS` asks for `["wiki","kg"]`, the `kg` dimension is dropped in silence on the
    api-host path. A run in that configuration reports it as `skipped` / `disabled`.
-2. `packages/wiki/src/dimensions/coordinator.ts:228` — a dimension whose `prepare` returned
+2. `packages/wiki/src/dimensions/coordinator.ts:295` — a dimension whose `prepare` returned
    `null` is skipped during commit, also with no message. This is the defensive branch of the
    loop, not a state either shipped dimension reaches. A run that hit it reports
-   `skipped` / `declined`. The discard path that undoes those preparations is at `:194`.
+   `skipped` / `declined`. The discard path that undoes those preparations is at `:256-270`.
 
 ## What the process emits — and what now answers the silence
 
 The only diagnostic the dimension code writes to the process is
-`packages/wiki/src/dimensions/coordinator.ts:323`, a `process.stderr.write` inside
-`reportIngestFailure` (`:309-327`). The line it writes is the JSON literal at `:314-321`:
+`packages/wiki/src/dimensions/coordinator.ts:390`, a `process.stderr.write` inside
+`reportIngestFailure` (`:376-394`). The line it writes is the JSON literal at `:381-388`:
 
 ```json
 {"event":"ingest_failed","outcome":"failed","source":"<identity>","dimensions":["<name>","<name>"],"attempts":2,"error":"<message>"}
@@ -80,7 +80,7 @@ nothing at all on a run that does not throw.
 
 **The failure half is the whole of the stderr story, and the skip paths are still mute there:**
 nothing is written when `LLMWIKI_DIMENSIONS` filters a name out (`activation.ts:337`), and nothing
-is written when a dimension's `prepare` returned `null` (`coordinator.ts:228`).
+is written when a dimension's `prepare` returned `null` (`coordinator.ts:295`).
 
 **The silence is now answered where an operator actually looks.** Two read surfaces report every
 dimension a run knew about: a settled ingest job carries a per-dimension report, and `POST
@@ -152,15 +152,15 @@ one outcome per known dimension, and a dimension missing from the report is a bu
 statement.
 
 **`succeeded` — it ran and committed.** The `summary` is the dimension's own string: the value that
-`commit` returned, recorded per run by `reportOf` (`coordinator.ts:492-499`), which is the same
-value `IngestOutcome.summaries` carries (`summariesOf`, `:440`). Real examples: the wiki reports
+`commit` returned, recorded per run by `reportOf` (`coordinator.ts:559-564`), which is the same
+value `IngestOutcome.summaries` carries (`summariesOf`, `:507-514`). Real examples: the wiki reports
 `wiki:created`, `wiki:updated` or `wiki:unchanged` (`store-dimension.ts:379`), and the KG reports
 its counts, for example `kg:6 chunks, 12 entities`, followed by a note per degradation
 (`packages/wiki/src/dimensions/kg/index.ts:353-357`). A kg document that extracted no chunks
 still commits, and says so: `kg:dry-run(0 chunks, 0 entities)` (`kg/index.ts:696`).
 
 **`failed` — it ran and threw.** `error` carries the message, the one part that survives the wire
-(`coordinator.ts:290-292`). On a rolled-back transaction the job record reports `failed` for
+(`coordinator.ts:357-359`). On a rolled-back transaction the job record reports `failed` for
 every dimension the run touched, because after the rollback none of their work exists — including
 one that had committed before a sibling threw (`run.ts:260-275`).
 
@@ -288,7 +288,7 @@ against each.
   whole job record, including `dimensions` — one entry per dimension with its outcome and reason.
   "Never invoked" and "skipped" are different values instead of identical emptiness.
 - **Emit the skip.** SHIPPED, but not on stderr. Rather than widen the failure-only channel at
-  `coordinator.ts:323`, the skip is recorded in the report a consumer reads
+  `coordinator.ts:390`, the skip is recorded in the report a consumer reads
   (`skipped` / `not-in-route` / `disabled` / `declined` / `not-attempted`), which reaches the
   HTTP job read and the MCP job tools. stderr still carries only the failure line.
 - **Record a stage key per dimension** in `public.stack_documents.audit`, which already carries

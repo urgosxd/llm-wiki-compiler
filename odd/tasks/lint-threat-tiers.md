@@ -15,7 +15,7 @@ S4. A verdict type lives in `@repo/foundation` and is PARAMETERISED over the dim
 
 S5. In this unit a lint run produces only two decisions: `proceed` (no `HIGH` threat among the findings) and `review` (at least one `HIGH` threat). `dismiss` is declared and has NO producer until the review store exists (see Deferred). It is recorded as unproduced, never aliased onto `review`.
 
-S6. The linter classifies; the ingest enforces. In the wiki dimension the enforcement point is the row-backed ingest chokepoint `packages/wiki/src/dimensions/coordinator.ts:540-541` - `prepareEveryDimension` before `commitOrReport`. A `review` verdict there makes the ingest NOT complete and writes nothing; the abort reuses the existing rollback path at `packages/wiki/src/dimensions/coordinator.ts:404-424` (`IngestDimensionFailure`, prepared writes discarded) rather than adding a second refusal mechanism.
+S6. The linter classifies; the ingest enforces. In the wiki dimension the enforcement point is the row-backed ingest chokepoint `packages/wiki/src/dimensions/coordinator.ts:613-641` - `prepareEveryDimension` before `commitOrReport`. A `review` verdict there makes the ingest NOT complete and writes nothing; the abort reuses the existing rollback path at `packages/wiki/src/dimensions/coordinator.ts:471-492` (`IngestDimensionFailure`, prepared writes discarded) rather than adding a second refusal mechanism.
 
 Exact emitted string, declared once as the single constant for it:
 ```text
@@ -42,7 +42,7 @@ T2. Threat taxonomy in both dimensions: `threat` stored on the wiki finding (`pa
 
 T3. Verdict type in `@repo/foundation` per S4-S5, plus the api parity extension per S10. Route: gentle-ai-worker. Commit: `feat(foundation): add the parameterised lint verdict`.
 
-T4. Wiki enforcement at the `coordinator.ts:540-541` chokepoint per S6, with the S11 fixture rule and the writes-nothing assertion. Route: gentle-ai-worker. Commit: `feat(wiki): block the ingest on a review verdict`.
+T4. Wiki enforcement at the `coordinator.ts:613-641` chokepoint per S6, with the S11 fixture rule and the writes-nothing assertion. Route: gentle-ai-worker. Commit: `feat(wiki): block the ingest on a review verdict`.
 
 T5. KG verdict computed, not enforced per S7, with the test that pins the absence of enforcement. Route: gentle-ai-worker. Commit: `feat(kg): compute the lint verdict without enforcing it`.
 

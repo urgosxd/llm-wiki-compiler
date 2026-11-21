@@ -52,7 +52,7 @@
  * The coordinator's contract is prepare-then-commit across EVERY dimension, and
  * dimensions commit in a fixed order inside ONE shared transaction: `commit`
  * receives the coordinator's handle as `scope.tx` and joins it
- * (`src/dimensions/coordinator.ts:176-190`), so this dimension and the KG one
+ * (`src/dimensions/coordinator.ts:285-306`), so this dimension and the KG one
  * commit or roll back as a unit.
  *
  * `prepare` stays OUTSIDE that transaction, and the reason is the provider calls,
