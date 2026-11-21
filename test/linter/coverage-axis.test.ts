@@ -135,13 +135,19 @@ function expectMeasured(a1: HealthAxisReportV1, count: number, population: numbe
 /**
  * Store one page as a ROW, through the sink the compile itself uses.
  *
+ * `concepts` is the only accepted directory, and the parameter says so: the sink refuses
+ * anything else (`page-write-sink.ts:91`) and `wiki.pages.page_directory` is CHECKed to
+ * `'concepts'` (`packages/wiki/src/dimensions/wiki/schema.sql:78`). It used to accept
+ * `"queries"` and fail at run time, which is how three cases in this suite kept seeding a
+ * page category the wiki no longer has.
+ *
  * @param stack - The Stack that owns the page.
- * @param directory - `concepts` or `queries`.
+ * @param directory - `concepts`, the wiki's only page category.
  * @param slug - The page's slug.
  */
 async function seedPage(
   stack: ProbeStack,
-  directory: "concepts" | "queries",
+  directory: "concepts",
   slug: string,
 ): Promise<void> {
   await createPageWriteSink(stack.harness.db, stack.harness.stackId)({
@@ -171,13 +177,12 @@ async function recordSource(
   stack: ProbeStack,
   slug: string,
   source: string,
-  directory: "concepts" | "queries" = "concepts",
 ): Promise<void> {
   const { db, stackId } = stack.harness;
   await withTenant(db, stackId, async (tx) => {
     await tx.execute(sql`
       update wiki.pages set source_identity = ${source}
-      where stack_id = ${stackId} and page_directory = ${directory} and slug = ${slug}
+      where stack_id = ${stackId} and page_directory = 'concepts' and slug = ${slug}
     `);
   });
 }
@@ -452,18 +457,22 @@ describe("A1 coverage, direction 2: what it refuses to guess", () => {
     expect(sourceSide.reason).toMatch(/population is 0/);
   });
 
-  it("reports a source that compiled only onto a query page as producing no concept page", async () => {
+  it("reports a source whose compile claim resolved to no concept page as producing none", async () => {
     const { stack, root } = await requireStack();
-    await seedPage(stack, "queries", "beta");
+    // THE SECOND CATEGORY IS GONE FROM THIS FIXTURE, and what replaced the `queries` seed is
+    // the fact that seed stood for: a non-empty `concept_slugs` array that lands on no concept
+    // page. `queries` cannot be seeded at all now — the sink refuses the directory and
+    // `wiki.pages.page_directory` is CHECKed to `'concepts'` — so `beta` names a page that
+    // does not exist, which is the other route this SQL takes to the same verdict.
     await recordSources(stack, [
-      { source: QUERY_ONLY_SOURCE, title: "Beta", document: "---\ntitle: Beta\n---\n\nonly a query page.\n", concepts: ["beta"] },
+      { source: QUERY_ONLY_SOURCE, title: "Beta", document: "---\ntitle: Beta\n---\n\nonly a compile claim, no page.\n", concepts: ["beta"] },
     ]);
 
     const summary = await lint(root, stack.env());
     const sourceSide = sourceSideOf(summary);
 
-    // This direction counts SOURCES, so a slug that resolves to a query page is not a
-    // concept page: the source produced no concept page, and is named as such.
+    // This direction counts SOURCES, so a slug backing no concept page produced no concept
+    // page: the source is named as producing none.
     expectSourceSideMeasured(sourceSide, 1, 1);
     expect(sourceSide.items).toEqual([{ id: QUERY_ONLY_SOURCE, detail: "beta.md" }]);
     expect(JSON.stringify(a1Directions(summary))).not.toContain("queries/");
@@ -518,20 +527,12 @@ describe("A3 fake source: what it refuses to guess", () => {
     expect(a3.reason).toMatch(/population is 0/);
   });
 
-  it("counts concept pages only: a query page naming a dead reference stays out", async () => {
-    const { stack, root } = await requireStack();
-    await seedNamedSourcePage(stack, "dangling", DANGLING_SOURCE);
-    await seedPage(stack, "queries", "query-page");
-    await recordSource(stack, "query-page", DANGLING_SOURCE, "queries");
-
-    const a3 = a3Of(await lint(root, stack.env()));
-
-    // ONE, not two: both rows carry the same unresolvable identity, and only the concept
-    // page is in this axis's population.
-    expectA3Measured(a3, 1, 1);
-    expect(a3.items.map((entry) => entry.id)).toEqual(["concepts/dangling"]);
-    expect(JSON.stringify(a3)).not.toContain("queries/");
-  });
+  // ONE CASE LEFT THIS SUITE WITH THE CATEGORY, and nothing repeats it: "a query page naming
+  // a dead reference stays out" needed a `queries` ROW, and a second `page_directory` is now
+  // unrepresentable — the sink refuses it (`page-write-sink.ts:91`, pinned by
+  // `test/concepts-only-producers.test.ts` R4) and the CHECK refuses it
+  // (`test/dimensions/wiki-concepts-only-migration.test.ts`). A3's exclusion is the schema's
+  // guarantee rather than a filter this suite could still seed a counter-example for.
 });
 
 describe("A1 coverage, direction 1: what stays out", () => {
@@ -554,13 +555,14 @@ describe("A1 coverage, direction 1: what stays out", () => {
     expect(a1.reason).toMatch(/population is 0/);
   });
 
-  it("counts concept pages only: a named query page and a named slug with no page stay out", async () => {
+  it("counts concept pages only: a named slug with no page stays out", async () => {
     const { stack, root } = await requireStack();
     await seedPage(stack, "concepts", "compiled-without-source");
-    await seedPage(stack, "queries", "query-page");
-    // `query-page` is a real page, but a QUERY one; `ghost` is a slug nothing backs.
-    // Both are named by a compile state and neither belongs to this axis.
-    await recordCompileState(stack, ["compiled-without-source", "query-page", "ghost"]);
+    // `ghost` is a slug nothing backs. The named `queries` page this case used to carry is
+    // gone with the category — a second page category is unrepresentable now — so the half
+    // that survives is the one the SQL actually tests: a compile state naming a slug that
+    // resolves to no concept page is not a page of this axis.
+    await recordCompileState(stack, ["compiled-without-source", "ghost"]);
 
     const a1 = a1Of(await lint(root, stack.env()));
 

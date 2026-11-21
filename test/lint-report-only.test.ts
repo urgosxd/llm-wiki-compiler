@@ -17,11 +17,13 @@
  * on a Stack leaves every byte on disk untouched, so the file snapshot alone would
  * report a clean run for the corpus that actually changed.
  *
- * AND THE `queries` CASE IS DURABLE. Scope is concept pages only (S1, S10): a query
- * page present in the fixture must produce no finding and no count in any axis. The
- * assertion is not "the axis measured nothing" — that would only hold while no axis
- * is measured — it is "no axis item may name a page under `wiki/queries/`", which
- * must keep holding when the axes start reporting.
+ * AND THE `queries` CASE IS DURABLE. Scope is concept pages only (S1, S10): a LEFTOVER file
+ * in the retired `wiki/queries` directory must produce no finding and no count in any axis.
+ * It is written straight to disk, because `queries` is no longer a page category — and it is
+ * read by NO rule, which is the second half of the same fact. The assertion is not "the axis
+ * measured nothing" — that would only hold while no axis is measured — it is "no rule reports
+ * a file under `wiki/queries`, and no axis item may name one", which must keep holding when
+ * the axes start reporting.
  *
  * AND IT PINS THE COUNT HALF IN THE SAME PIN. "No finding and no count" has two halves,
  * and an items-only assertion covers the first: a numerator could count a query page's
@@ -70,7 +72,7 @@ afterEach(() => tracker.cleanup());
 const CONCEPT_BODY =
   "---\ntitle: Alpha\nsummary: A page.\n---\n\nAlpha explains things well enough to pass the empty-page check.\n";
 
-/** A query page body SHORT enough that the existing rules do see it, with a dangling link. */
+/** A leftover query-file body: short enough that a rule WOULD report its dangling link. */
 const QUERY_BODY = "---\ntitle: Beta\nsummary: q\n---\n\nq [[Nope]]\n";
 
 /** The source identity the Stack fixture records, in both documents and state. */
@@ -216,8 +218,8 @@ function healthOf(summary: LintSummary): HealthReportV1 {
   return summary.health;
 }
 
-describe("a query page is silent in every axis", () => {
-  /** A wiki carrying one concept page AND one query page. */
+describe("a leftover query file is silent in every axis", () => {
+  /** A wiki carrying one concept page AND one leftover file in the retired category. */
   async function wikiWithQueryPage(): Promise<string> {
     const root = await fileBackedWiki();
     await mkdir(path.join(root, "wiki", "queries"), { recursive: true });
@@ -231,9 +233,11 @@ describe("a query page is silent in every axis", () => {
         const root = await wikiWithQueryPage();
         const summary = await entry.summary(root);
 
-        // The fixture is not inert: the EXISTING rules do read the query page, so the
-        // silence below is a scope decision and not a page nothing ever looked at.
-        expect(summary.results.some((result) => result.file.includes("queries/"))).toBe(true);
+        // THE FIXTURE IS NOT INERT, AND THE RULE IS NOT BLIND TO IT: the body's link is
+        // dangling, so a rule that read this file WOULD report it. No rule does, because the
+        // generic corpus walks `wiki/concepts` only (rules-shared.ts:116-117) — so the
+        // silence below is a fact about scope, asserted positively rather than assumed.
+        expect(summary.results.some((result) => result.file.includes("queries/"))).toBe(false);
         // The durable rule, and it has to keep holding once the axes start measuring.
         expect(axisItemsNamingQueries(healthOf(summary))).toEqual([]);
         // The count half, pinned in this same pin: `count`, `population` and

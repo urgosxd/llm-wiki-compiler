@@ -176,21 +176,31 @@ describe("A5 link-graph integrity: the direction this repository cannot produce"
 });
 
 describe("A5 link-graph integrity: what it refuses to guess", () => {
-  it("counts concept pages only: a query page's undeclared mention enters neither number", async () => {
+  it("counts concept pages only: a leftover query file's undeclared mention enters neither number", async () => {
     const root = await emptyWiki();
     await writePage(root, "concepts", "alpha", ["beta"]);
     await writePage(root, "concepts", "beta");
-    // The exporter DOES declare a node for this page, and its mention targets nothing —
-    // both outside every axis (S1).
+    // A LEFTOVER FILE, written straight to disk — what a project compiled before the category
+    // was removed still holds. Nothing reads it: the export collector walks `wiki/concepts`
+    // only (`packages/wiki/src/wiki/collect.ts` `collectRawWikiPages`), so the document
+    // declares no node for it, and the generic rule corpus walks `wiki/concepts` only
+    // (`packages/wiki/src/linter/rules-shared.ts:116-117`), so its dangling `[[Ghost Page]]`
+    // is reported by no rule either.
     await writePage(root, "queries", "gamma", ["Ghost Page"]);
 
     const summary = await lint(root);
     const [measured] = a5Entries(summary);
 
-    // The run READS the query page — the existing rules report its dangling link — so the
-    // silence asserted below is a scope decision, not a page nothing ever looked at.
-    expect(summary.results.filter((result) => result.rule === "broken-wikilink")).toHaveLength(1);
-    // ONE reference examined, from the concept page; the query page's is out of both numbers.
+    // THE RULE IS SILENT FOR TWO REASONS, and both are asserted rather than assumed. The first
+    // is a fact about this fixture: alpha's only link resolves to `beta`, so the concept side
+    // has nothing to report — the zero below is not the rule being vacuous.
+    expect(summary.results.filter((result) => result.rule === "broken-wikilink")).toHaveLength(0);
+    // The second is the claim this case makes: the leftover file's DANGLING link produces no
+    // finding, and the run names nothing under that directory at all. `concepts` is the only
+    // page category, so `wiki/queries` is outside the wiki rather than unexamined.
+    expect(summary.results.filter((result) => result.file.includes(`queries${path.sep}`)))
+      .toHaveLength(0);
+    // ONE reference examined, from the concept page; the leftover file's is out of both numbers.
     expectMeasured(measured, 0, 1);
     expect(JSON.stringify(measured)).not.toContain("urn:llmwiki:queries");
     expect(JSON.stringify(measured)).not.toContain("ghost-page");
