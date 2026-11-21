@@ -234,13 +234,16 @@ describe("S2 and S5 — each timestamp citation sits in the table it is about", 
 
 describe("S2 — no migration gives a relationship row an extraction-side stamp", () => {
   it("adds neither last_seen_at nor updated_at to ontology_relationships", () => {
+    // Case-insensitive and whitespace-tolerant on purpose: the guard is about what the DDL says,
+    // not about how it is typed. A by-hand uppercase paste or a re-indented migration must be
+    // caught exactly like a house-style lowercase line.
     const additions = DDL.filter((line) =>
-      /^alter table ontology_relationships add column/.test(line.trimStart()),
+      /^alter\s+table\s+ontology_relationships\s+add\s+column/i.test(line.trimStart()),
     );
     // Non-vacuity: the filter must be reading the migration block, not an empty list.
     expect(additions.length).toBeGreaterThan(0);
     const forbidden = additions.filter((line) =>
-      /add column (?:if not exists )?(?:last_seen_at|updated_at)\s/.test(line),
+      /add\s+column\s+(?:if\s+not\s+exists\s+)?(?:last_seen_at|updated_at)\s/i.test(line),
     );
     expect(forbidden).toEqual([]);
   });
@@ -249,8 +252,8 @@ describe("S2 — no migration gives a relationship row an extraction-side stamp"
     // This is what makes "Nothing on a relationship row says when the edge was last EXTRACTED"
     // fail loudly: an extraction-side stamp added by a future migration breaks this pin.
     const stamps = DDL.filter((line) =>
-      /^alter table ontology_relationships add column .* timestamptz/.test(line.trimStart()),
-    ).map((line) => /add column (?:if not exists )?(\w+) timestamptz/.exec(line)?.[1]);
+      /^alter\s+table\s+ontology_relationships\s+add\s+column.*timestamptz/i.test(line.trimStart()),
+    ).map((line) => /add\s+column\s+(?:if\s+not\s+exists\s+)?(\w+)\s+timestamptz/i.exec(line)?.[1]);
     expect(stamps).toEqual(["jev_classified_at", "classification_updated_at"]);
   });
 });
