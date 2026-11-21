@@ -93,57 +93,80 @@ async function counts(): Promise<{ primary: number; fallback: number }> {
   };
 }
 
+/**
+ * Acquire under `env`, assert the lock landed in the database `held` names, then
+ * release and assert NEITHER database holds anything.
+ *
+ * The release half is not decoration: a lock left behind in the other database is the
+ * same defect seen from the other side. Every case below is this ONE shape with
+ * different inputs, which is also why it is a helper rather than five copies.
+ */
+async function expectLockIn(
+  checkout: string,
+  env: NodeJS.ProcessEnv,
+  held: { primary: number; fallback: number },
+): Promise<void> {
+  expect(await acquireLock(checkout, { quiet: true, env })).toBe(true);
+  expect(await counts()).toEqual(held);
+
+  await releaseLock(checkout, env);
+  expect(await counts()).toEqual({ primary: 0, fallback: 0 });
+}
+
+let root: string;
+
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(path.join(tmpdir(), "lock-parity-")));
+});
+
+afterEach(async () => {
+  // Released HERE, not only in the test body: an assertion that fails before its own
+  // `releaseLock` would otherwise leave the session holding a lock in the database the
+  // NEXT test counts, and that test would fail for a reason that reads like a product
+  // bug. The registry is process-global, so it is emptied in the same place.
+  for (const held of lockRegistry.values()) await held.release();
+  lockRegistry.clear();
+  await rm(root, { recursive: true, force: true });
+});
+
+afterAll(async () => {
+  await PRIMARY.drop();
+  await FALLBACK.drop();
+});
+
 describe("the compilation lock and the work resolve one database", () => {
-  let root: string;
-
-  beforeEach(async () => {
-    root = await realpath(await mkdtemp(path.join(tmpdir(), "lock-parity-")));
-  });
-
-  afterEach(async () => {
-    // Released HERE, not only in the test body: an assertion that fails before its own
-    // `releaseLock` would otherwise leave the session holding a lock in the database the
-    // NEXT test counts, and that test would fail for a reason that reads like a product
-    // bug. The registry is process-global, so it is emptied in the same place.
-    for (const held of lockRegistry.values()) await held.release();
-    lockRegistry.clear();
-    await rm(root, { recursive: true, force: true });
-  });
-
-  afterAll(async () => {
-    await PRIMARY.drop();
-    await FALLBACK.drop();
-  });
-
   it("takes the lock in the DATABASE_URL database, not the AKS_DATABASE_URL one", async () => {
-    const env = bothNames(randomUUID());
+    await expectLockIn(root, bothNames(randomUUID()), { primary: 1, fallback: 0 });
+  });
 
-    expect(await acquireLock(root, { quiet: true, env })).toBe(true);
-    expect(await counts()).toEqual({ primary: 1, fallback: 0 });
+  it("locks the database named by `DATABASE_URL` alone, with no fallback name set", async () => {
+    // S3 in its literal shape: ONE name present. Under the pre-change `AKS`-only
+    // resolver this case took a FILE lock, so the database the work uses held NO lock.
+    const env = { DATABASE_URL: PRIMARY.url, AKS_STACK_ID: randomUUID() } as NodeJS.ProcessEnv;
 
-    await releaseLock(root, env);
-    expect(await counts()).toEqual({ primary: 0, fallback: 0 });
+    await expectLockIn(root, env, { primary: 1, fallback: 0 });
+  });
+
+  it("treats a whitespace `DATABASE_URL` as absent and locks `AKS_DATABASE_URL`", async () => {
+    // The trim boundary the whole precedence rests on: a blank primary name is NOT a
+    // configured database, so the fallback wins rather than the lock dialling nothing.
+    const env = {
+      DATABASE_URL: "   ",
+      AKS_DATABASE_URL: FALLBACK.url,
+      AKS_STACK_ID: randomUUID(),
+    } as NodeJS.ProcessEnv;
+
+    await expectLockIn(root, env, { primary: 0, fallback: 1 });
   });
 
   it("still reaches the fallback name when it is the only one naming a database", async () => {
     const env = { AKS_STACK_ID: randomUUID(), AKS_DATABASE_URL: FALLBACK.url } as NodeJS.ProcessEnv;
 
-    expect(await acquireLock(root, { quiet: true, env })).toBe(true);
-    expect(await advisoryLocksIn(FALLBACK.url)).toBe(1);
-    expect(await advisoryLocksIn(PRIMARY.url)).toBe(0);
-
-    await releaseLock(root, env);
-    expect(await advisoryLocksIn(FALLBACK.url)).toBe(0);
+    await expectLockIn(root, env, { primary: 0, fallback: 1 });
   });
 
   it("takes no database lock when the environment names no Stack", async () => {
-    const env = bothNames(undefined);
-
     // The file lock, by design: a project with no Stack is not cross-host protected.
-    expect(await acquireLock(root, { quiet: true, env })).toBe(true);
-    expect(await advisoryLocksIn(PRIMARY.url)).toBe(0);
-    expect(await advisoryLocksIn(FALLBACK.url)).toBe(0);
-
-    await releaseLock(root, env);
+    await expectLockIn(root, bothNames(undefined), { primary: 0, fallback: 0 });
   });
 });
