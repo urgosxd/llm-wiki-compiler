@@ -69,7 +69,7 @@ import type { Database } from "../../db.js";
 import type { Ontology } from "../ontology.js";
 import { readStackOntology } from "../stack_ontology.js";
 import { CLASS_TABLES } from "./classes.js";
-import type { KgFinding, KgFindingClass } from "./findings.js";
+import { sortFindings, type KgFinding, type KgFindingClass } from "./findings.js";
 
 /** The undeclared direction's rule id: a value the rows hold that the declaration does not name. */
 export const KG_TYPE_UNDECLARED_RULE = "kg.type-undeclared";
@@ -222,37 +222,6 @@ function acyclicityFinding(): KgFinding {
 }
 
 /**
- * Compare two strings by code unit, so the order is a property of the data and not of a locale.
- *
- * @param left - First string.
- * @param right - Second string.
- * @returns A negative, zero or positive number, as a comparator requires.
- */
-function compareText(left: string, right: string): number {
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
-}
-
-/**
- * Put findings in the one order the lint reports them.
- *
- * Sorted by rule, then class, then subject — never by the order rows arrived in, which is a
- * property of PostgreSQL's heap and not of the graph. Two runs over unchanged data therefore
- * produce identical lists, which is what makes a diff between two lints mean something.
- *
- * @param findings - The findings to order.
- * @returns A new, ordered list.
- */
-function sorted(findings: readonly KgFinding[]): readonly KgFinding[] {
-  return [...findings].sort(
-    (left, right) =>
-      compareText(left.rule, right.rule) ||
-      compareText(left.class, right.class) ||
-      compareText(left.subject, right.subject),
-  );
-}
-
-/**
  * Detect every A8 finding for one Stack, plus the ontology's acyclicity silence (S5a).
  *
  * Findings only: this function builds no axis record, states no count and names no population —
@@ -273,7 +242,7 @@ export async function detectTypeConsistency(
   const ontology = await readStackDeclaration(tx, stackId);
   if (ontology === undefined) return [];
   const used = await readUsedTypes(tx, stackId);
-  return sorted([
+  return sortFindings([
     ...difference(used.entity, ontology.entityTypes).map((type) => undeclaredFinding("entity", type)),
     ...difference(used.relationship, ontology.relationshipTypes).map((type) =>
       undeclaredFinding("relationship", type),

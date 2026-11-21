@@ -66,6 +66,17 @@
  * The subject is the identity a reader recognizes: the type value a rule judged, and — for a
  * rule about a relationship — the type plus its endpoints. An opaque uuid would make a finding
  * that a human must act on by editing a declaration unreadable without a second query.
+ *
+ * ## Why the reported order is declared here too
+ *
+ * Every rule's list is sorted by rule, then class, then subject, and never by the order rows
+ * arrived in — that order is a property of PostgreSQL's heap and not of the graph, so a lint
+ * that inherited it would report churn over unchanged data and a diff between two lints would
+ * stop meaning anything. The key belongs to the finding's shape, not to any one rule, so it is
+ * declared once here beside the shape and every rule sorts with it rather than writing its own
+ * copy: four private copies of one comparator are four chances to disagree about what "the
+ * report's order" is. Where one subject legitimately carries several findings, the message is
+ * the final key and {@link sortFindingsByMessage} states that variant once.
  */
 
 /** How loudly a finding speaks, in the wiki linter's vocabulary — never a provenance tier. */
@@ -113,4 +124,64 @@ export interface KgFinding {
   readonly subject: string;
   /** What the rule found, in one sentence, naming the subject and the declaration it judged. */
   readonly message: string;
+}
+
+/**
+ * Compare two strings by code unit, so the order is a property of the data and not of a locale.
+ *
+ * @param left - First string.
+ * @param right - Second string.
+ * @returns A negative, zero or positive number, as a comparator requires.
+ */
+export function compareText(left: string, right: string): number {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+/**
+ * Compare two findings on the three keys every rule shares: rule, then class, then subject.
+ *
+ * @param left - First finding.
+ * @param right - Second finding.
+ * @returns A negative, zero or positive number, as a comparator requires.
+ */
+function compareFindings(left: KgFinding, right: KgFinding): number {
+  return (
+    compareText(left.rule, right.rule) ||
+    compareText(left.class, right.class) ||
+    compareText(left.subject, right.subject)
+  );
+}
+
+/**
+ * Put findings in the one order the lint reports them.
+ *
+ * Sorted by rule, then class, then subject, so two runs over unchanged data produce identical
+ * lists and a diff between two lints means something. One subject is deliberately NOT unique: two
+ * entities of one Stack can carry the same name while holding distinct identity keys, and their
+ * two findings are then indistinguishable — which is the honest statement, since the rule's
+ * subject is the name.
+ *
+ * @param findings - The findings to order.
+ * @returns A new, ordered list.
+ */
+export function sortFindings(findings: readonly KgFinding[]): readonly KgFinding[] {
+  return [...findings].sort(compareFindings);
+}
+
+/**
+ * The same order, with the message as the final key.
+ *
+ * For a rule whose findings share a subject: one pair carries one A6 finding per chunk, and one A9
+ * relationship type may connect several pairs the declaration forbids. A subject is then not
+ * unique, so the message decides between findings the three shared keys cannot tell apart, and two
+ * runs over unchanged data still produce the same list.
+ *
+ * @param findings - The findings to order.
+ * @returns A new, ordered list.
+ */
+export function sortFindingsByMessage(findings: readonly KgFinding[]): readonly KgFinding[] {
+  return [...findings].sort(
+    (left, right) => compareFindings(left, right) || compareText(left.message, right.message),
+  );
 }

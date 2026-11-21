@@ -51,7 +51,7 @@
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
-import type { KgFinding } from "./findings.js";
+import { compareText, sortFindingsByMessage, type KgFinding } from "./findings.js";
 
 /** S7's rule id: a pair that shares a chunk with no relationship joining it. */
 export const KG_MISSING_RELATION_RULE = "kg.missing-relation";
@@ -222,18 +222,6 @@ async function linkedPairKeys(tx: Database, stackId: string): Promise<ReadonlySe
 }
 
 /**
- * Compare two strings by code unit, so the order is a property of the data and not of a locale.
- *
- * @param left - First string.
- * @param right - Second string.
- * @returns A negative, zero or positive number, as a comparator requires.
- */
-function compareText(left: string, right: string): number {
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
-}
-
-/**
  * The pair's two names in the subject's order: lexicographic by name, then by id.
  *
  * The name decides so the subject reads alphabetically for a human; the id breaks the tie two
@@ -274,26 +262,6 @@ function missingRelationFinding(unit: ChunkUnit, pair: Pair): KgFinding {
       `entities "${left}" and "${right}" co-occur in document ${unit.documentId} chunk ` +
       `${String(unit.chunkIndex)} but no relationship connects them`,
   };
-}
-
-/**
- * Put findings in the one order the lint reports them.
- *
- * Sorted by rule, then class, then subject, then message — never by the order rows arrived in,
- * which is a property of PostgreSQL's heap and not of the graph. The message is the final key
- * because one pair carries one finding per chunk, so its subject is deliberately not unique here.
- *
- * @param findings - The findings to order.
- * @returns A new, ordered list.
- */
-function sorted(findings: readonly KgFinding[]): readonly KgFinding[] {
-  return [...findings].sort(
-    (left, right) =>
-      compareText(left.rule, right.rule) ||
-      compareText(left.class, right.class) ||
-      compareText(left.subject, right.subject) ||
-      compareText(left.message, right.message),
-  );
 }
 
 /**
@@ -346,5 +314,5 @@ export async function detectMissingRelations(
       findings.push(missingRelationFinding(unit, pair));
     }
   }
-  return sorted(findings);
+  return sortFindingsByMessage(findings);
 }
