@@ -106,6 +106,7 @@ Status: Phase 1 accepted; Phase 2 in progress — design ruled, behaviour being 
 - The wiki has no `accept_finding` and no `override_page` in source — `git log -S'accept_finding' --all` is empty on every ref, and `override_page` is a deferred plan (`odd/tasks/page-override-layer.md:5`, `:158`). There is no sibling shape to pin against.
 - `oracle/aks-specification-v0.1.0/SCHEMA.json:254` says `verified` "Drives scope graduation"; no code reads `verified` to admit or graduate anything (`grep -rni graduat` → comments only). Documented meaning and actual behaviour disagree.
 - The api-side shape pin `packages/api/src/kg-lint-shape-compatibility.test.ts:142` types its literal as `KgFinding` and pins six field names while the live `lint_kg` payload now carries a seventh (`id`, from `KgIdentifiedFinding`) — the declared shape and the served payload disagree, so decide whether that pin tracks the payload.
+- The `lint` ratchet's emitted failure message advises "refresh with pnpm run lint:update", but `--update` is reduction-only unless the configuration digest moved (`scripts/lint-ratchet.ts:32-35`), so following the message cannot record a legitimate new allowance — the advice and the doctrine disagree, and this unit hit it with a real violation. (AGENTS.md already names the gap; this records a measured instance.)
 
 ## Log
 
@@ -349,12 +350,15 @@ four reason tokens `:81`, `:84`, `:87`, `:90` → `:76-85` (`FINDING_NOT_FOUND`,
 `ACCEPTANCE_UNAVAILABLE`, `UNSUPPORTED_RULE_PREFIX`).
 
 **And the pin, so that a number cannot rot unobserved again.**
-`test/docs/kg-mcp-citations.test.ts` is a table of twenty-eight claims — the `lintKgStack` entry
-point, the finding shape and the stamped `id`, both dispatch arms, the `accept_finding` schema
-range, three `kg-app.test.ts` test names, and the `accepted_only` forwarding, the
+`packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts` is a table of twenty-nine claims plus an id
+test, thirty tests in all — the `lintKgStack` entry point, the finding shape and the stamped `id`,
+both dispatch arms, the `accept_finding` schema range, three `kg-app.test.ts` test names, and the
+`accepted_only` forwarding, the
 `ACCEPTED_ONLY_TYPE_ERROR` constant, the refusal, the `checkedStackArgs` call site, the refused-edge
-resolvers, the `list_stacks` proxy and both dependency interfaces in `handlers.ts`. Each row names a
-file and the range the page spells, and the test asserts that the page still spells it AND that
+resolvers, the `list_stacks` proxy and both dependency interfaces in `handlers.ts`. It no longer
+lives under `test/docs/` because `test/**` is `WIKI_SIDE` (`eslint.config.mjs:90`), so importing
+`@repo/kg` from it is a boundary reach and a reachable pin would have had to be frozen as debt.
+Each row names a file and the range the page spells, and the test asserts that the page still spells it AND that
 those lines still carry the tokens the claim depends on — so a line inserted above a cited one
 fails the token assertion even when the page and the table agree. Both were observed red before the
 green: a page citation broken to the stale `:399-401` failed with `the page no longer spells …`,
@@ -373,3 +377,47 @@ remote-side absence is unproven offline, and all this branch has is local eviden
 --symbolic-full-name @{u}` answers `fatal: no upstream configured for branch
 'feat/kg-finding-lifecycle'`. A local branch with no upstream and no remote-tracking ref is
 consistent with never having been pushed; it is not a remote read.
+
+### L6
+
+The gate of record, run twice, what the second run settled, and the two things it did not.
+
+**Run 1 of the gate of record, at `163a0d52`: NOT GREEN.** Exit `1`. Turbo reported `Tasks: 0
+successful, 1 total` and `Failed: //#test`; vitest reported `Test Files 1 failed | 1022 passed | 5
+skipped (1028)`, `Tests 1 failed | 7391 passed | 12 skipped (7404)`, `Duration 1465.88s` (24m27s
+serial). The failure was deterministic, not the flake: `test/package-selection-union.test.ts >
+freezes the orphan ratchet so a new unreachable test cannot slip in silently` — `expected [ …(36) ]
+to deeply equal [ …(35) ]`, because the new `test/docs/kg-mcp-citations.test.ts` reached no
+repository module. Serialisation held: turbo echoed `vitest run --no-file-parallelism
+--maxWorkers=1` and the whole run used one vitest worker. The known flaky test `keeps a wiki tool
+answering after a KG tool fails` ran uncontended and passed.
+
+**Why it was fixed by attribution rather than by pasting.** The ratchet's own comment
+(`test/package-selection-union.test.ts:74-82`) says a name appearing in that list "is a REGRESSION
+TO INVESTIGATE, not a line to paste", and `kg-config-laziness` was admitted only because its
+specifier must stay computed. This file's subject is the KG package, so a direct import was
+available. But `test/**` is `WIKI_SIDE`, so the import itself would have been a boundary reach — and
+`pnpm run lint:update` is reduction-only by design (`scripts/lint-ratchet.ts:32-35`), so it could not
+record the allowance either. Hence the file moved into the package, to
+`packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts`, importing `../core/lint/finding-id.js`
+internally and attributed by directory clause: the ratchet is back to 35, `@repo/kg` is 731, and
+neither `eslint-baseline.json` nor `eslint.config.mjs` was touched.
+
+**Run 2 of the gate of record, at `22840905`: GREEN.** Exit `0`. Turbo reported `Tasks: 1 successful,
+1 total`, `Time: 22m29.432s`, and no `Failed:` line; vitest reported `Test Files 1023 passed | 5
+skipped (1028)`, `Tests 7394 passed | 12 skipped (7406)`, `Duration 1348.27s`. Zero failures. All 12
+skips are expected groups: the `TYPESAFE_API_KEY` vendor contract (7, printed as "the vendor contract
+is UNVERIFIED in this run"), three `AKS_TEST_GATEWAY` suites (4), and the hatch worker-env probe (1);
+**zero** `LLMWIKI_TEST_ALLOW_NO_DATABASE` skips. The container printed `started … schema replayed` on
+the run's own container, no stale adoption. The orphan ratchet printed `orphan=35 uncovered=0`.
+
+**The population figure did not reconcile, stated rather than explained away.** The gate was
+specified against `1020` files / `7351` tests; this branch's base already carried `1025` files /
+`7364` tests, and the branch adds three test files (6 + 6 + 30 = 42 tests). Measured at HEAD: `1028`
+files / `7406` tests. The `1020/7351` figure therefore predates this branch's base by 5 files and 13
+tests, and it could not be reconstructed where it was taken.
+
+**Two things still unproven.** Remote-side "nothing pushed" — offline evidence only: no
+`refs/remotes/origin/feat/kg-finding-lifecycle`, no upstream configured. And the flake rate: the test
+passed serially in both runs and fails 3 of 7 concurrent runs at baseline `7a4ca774`, but the rate
+itself was never re-measured.
