@@ -183,7 +183,7 @@ function idOf(ids: EntityIds, name: string): string {
   return id;
 }
 
-describe("A5 — orphan entity: entities with no edge on either side", () => {
+describe("A5 — orphan entity: the finding, named beside its denominator", () => {
   it("names the edgeless entity beside the population it was measured over", async () => {
     const { stackId, ids } = await graphFixture(
       "a5-positive",
@@ -210,7 +210,9 @@ describe("A5 — orphan entity: entities with no edge on either side", () => {
     expect(axis.items[0]?.detail).toContain("Ledger");
     expect(axis.items[0]?.detail).toContain("no relationship row on either side");
   });
+});
 
+describe("A5 — orphan entity: what counts as connected", () => {
   it("counts both directions, so an entity reachable only as to_entity_id is no orphan", async () => {
     const { stackId, ids } = await graphFixture(
       "a5-directions",
@@ -252,7 +254,9 @@ describe("A5 — orphan entity: entities with no edge on either side", () => {
     expect(axis.population).toBe(2);
     expect(axis.items).toEqual([]);
   });
+});
 
+describe("A5 — orphan entity: a refused edge is a stored edge, over any verdict", () => {
   it("treats a REFUSED edge as a connection, so neither of its endpoints is an orphan", async () => {
     // The report states the graph before any verdict filter: a refused row is a STORED row, so
     // it connects what it touches, and the refusal is A4's finding rather than this axis's
@@ -298,7 +302,9 @@ describe("A5 — orphan entity: entities with no edge on either side", () => {
     expect(axis.items.map((item) => item.id)).toEqual([stack.rejectedEntityId]);
     expect(axis.items[0]?.detail).toContain("Rejected Entity");
   });
+});
 
+describe("A5 — orphan entity: the empty measurement, and the record's shape", () => {
   it("measures nothing as a measurement of nothing when the Stack has no entity at all", async () => {
     const { stackId } = await graphFixture("a5-empty", [], []);
 
@@ -337,7 +343,9 @@ describe("A5 — orphan entity: entities with no edge on either side", () => {
       ["axis", "count", "items", "population", "populationLabel", "state"].sort(),
     );
   });
+});
 
+describe("A5 — orphan entity: the Stack is the scope of the count", () => {
   it("does not let another Stack's relationship row save an entity from being an orphan", async () => {
     // `from_entity_id` and `to_entity_id` are foreign keys into `ontology_entities(id)`, not
     // into the pair (stack, id), so an edge stored under another Stack CAN name this Stack's

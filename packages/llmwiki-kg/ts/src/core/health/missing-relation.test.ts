@@ -225,7 +225,7 @@ const SAME_CHUNK: readonly SpanSpec[] = [
   { identityKey: "ledger", chunkIndex: 0 },
 ];
 
-describe("A6 — missing relation: co-occurring entity pairs with no relationship row", () => {
+describe("A6 — missing relation: the pair, named, and silence when it is linked", () => {
   it("names the pair that shares a chunk and carries no relationship", async () => {
     const { stackId, ids } = await chunkFixture("a6-positive", PAIR, SAME_CHUNK, []);
 
@@ -263,7 +263,9 @@ describe("A6 — missing relation: co-occurring entity pairs with no relationshi
     expect(axis.population).toBe(1);
     expect(axis.items).toEqual([]);
   });
+});
 
+describe("A6 — missing relation: either direction, and any verdict, links the pair", () => {
   it("treats a relationship row that runs the other way as linked", async () => {
     // Ledger -> Billing Service, and the evidence names them the other way round. A pair has
     // no orientation, so one direction is enough to join it.
@@ -298,7 +300,9 @@ describe("A6 — missing relation: co-occurring entity pairs with no relationshi
     expect(axis.population).toBe(1);
     expect(axis.items).toEqual([]);
   });
+});
 
+describe("A6 — missing relation: exact ref equality, so a bare key absorbs nothing", () => {
   it("does not let a bare identity key absorb the evidence of an anchored one", async () => {
     // `legal` is the tail of `jordan#ctx:legal`, so a suffix comparison reads the anchored
     // ref as evidence for BOTH and invents a pair in a chunk the bare-keyed entity never
@@ -330,7 +334,9 @@ describe("A6 — missing relation: co-occurring entity pairs with no relationshi
     expect(item?.detail).toContain("Contract Review");
     expect(item?.id).toContain(idOf(ids, "Jordan Legal"));
   });
+});
 
+describe("A6 — missing relation: one pair counted once, and one chunk per pair", () => {
   it("counts one pair once when it co-occurs in two chunks", async () => {
     const { stackId } = await chunkFixture(
       "a6-dedup",
@@ -374,7 +380,9 @@ describe("A6 — missing relation: co-occurring entity pairs with no relationshi
     expect(axis.population).toBe(0);
     expect(axis.state).toBe("measured-empty");
   });
+});
 
+describe("A6 — missing relation: a rejected entity is co-observed, and emptiness is measured", () => {
   it("pairs a rejected entity that shares a chunk with an accepted one", async () => {
     // The inverted half of the old population filter: a rejected entity was extracted from the
     // same chunk, so it is co-observed like any other and the pair is real. Dropping the
@@ -414,7 +422,9 @@ describe("A6 — missing relation: co-occurring entity pairs with no relationshi
     expect(axis.population).toBe(0);
     expect(axis.items).toEqual([]);
   });
+});
 
+describe("A6 — missing relation: the record's shape", () => {
   it("states the class it counted in words, and carries no severity and no reason", async () => {
     const { stackId } = await chunkFixture("a6-shape", PAIR, SAME_CHUNK, []);
 

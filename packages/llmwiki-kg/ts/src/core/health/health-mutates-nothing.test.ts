@@ -68,6 +68,29 @@ async function bracketRun(stackId: string): Promise<BracketRun> {
   });
 }
 
+/**
+ * Require that not one graph table moved between two fingerprints.
+ *
+ * The per-table loop is what makes a failure name the table that moved; it lives here so each
+ * case can spend its own budget on its fixture and its figures, and so no case can compare only
+ * the tables it happened to think of.
+ *
+ * @param before - The fingerprint taken before the measurement.
+ * @param after - The fingerprint taken after it.
+ */
+function expectNoTableMoved(before: HealthFingerprint, after: HealthFingerprint): void {
+  expect(divergedTables(before, after)).toEqual([]);
+  expect(after).toEqual(before);
+  for (const table of HEALTH_FINGERPRINT_TABLES) {
+    expect(after[table].rows, `${table} lost or gained rows during the health run`).toBe(
+      before[table].rows,
+    );
+    expect(after[table].digest, `${table} changed content during the health run`).toBe(
+      before[table].digest,
+    );
+  }
+}
+
 describe("the health report — every axis over a populated Stack writes nothing", () => {
   it("leaves all five graph tables byte-identical, with the population that makes it meaningful", async () => {
     const stack = await createPopulatedStack("health-pin-populated");
@@ -94,16 +117,7 @@ describe("the health report — every axis over a populated Stack writes nothing
       "measured-empty",
     ]);
 
-    expect(divergedTables(before, after)).toEqual([]);
-    expect(after).toEqual(before);
-    for (const table of HEALTH_FINGERPRINT_TABLES) {
-      expect(after[table].rows, `${table} lost or gained rows during the health run`).toBe(
-        before[table].rows,
-      );
-      expect(after[table].digest, `${table} changed content during the health run`).toBe(
-        before[table].digest,
-      );
-    }
+    expectNoTableMoved(before, after);
     // The digest is over every column of every row, so a rewrite of any one value shows up.
     expect(before.document_chunks.rows).toBe(4);
     expect(before.stack_documents.rows).toBe(2);

@@ -216,7 +216,7 @@ async function fixture(
   });
 }
 
-describe("maintenance axes — A5 and A6 over fixtures the shared harness cannot build", () => {
+describe("maintenance axes — an A6 self-pair guard over two evidence rows in one chunk", () => {
   it("A6 does not pair an entity with itself when it carries two evidence rows in one chunk", async () => {
     const { stackId, ids } = await fixture(
       "maintenance-self-pair",
@@ -246,7 +246,9 @@ describe("maintenance axes — A5 and A6 over fixtures the shared harness cannot
     expect(halves).toContain(idOf(ids, "Alpha"));
     expect(halves).toContain(idOf(ids, "Beta"));
   });
+});
 
+describe("maintenance axes — an A5 fixture carrying both endpoint columns in one Stack", () => {
   it("A5 counts both endpoint columns, so only the two untouched entities are orphans", async () => {
     const orphans = ["Accepted Orphan", "Rejected Orphan"] as const;
     const { stackId, ids } = await fixture(
@@ -275,7 +277,9 @@ describe("maintenance axes — A5 and A6 over fixtures the shared harness cannot
     expect(axis.count).toBe(2);
     expect(axis.items.map((item) => item.id)).toEqual([idOf(ids, orphans[0]), idOf(ids, orphans[1])]);
   });
+});
 
+describe("maintenance axes — an A6 fixture pinning chunk scope and a refused link", () => {
   it("A6 scopes co-occurrence to one chunk and reads a refused edge as a link", async () => {
     const { stackId } = await fixture(
       "maintenance-chunk-scope",
