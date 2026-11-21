@@ -5,10 +5,13 @@
  *
  * ## The defect this closes
  *
- * Every rule reads pages through `collectAllPages`, which walks `wiki/concepts`
- * and `wiki/queries` on disk. A Stack-backed project has neither: its corpus is
- * `wiki.pages`. So on a Stack the linter walked an empty tree and answered
- * "nothing is wrong" — not because the wiki was clean, but because it saw nothing.
+ * Every rule reads pages through `collectAllPages`, which walks `wiki/concepts` for
+ * a generic rule and the whole `wiki/` tree for a wiki-wide one. `concepts` is this
+ * wiki's only page category, so a leftover `wiki/queries/*.md` file is not a page: a
+ * wiki-wide walk can still reach the file, and every axis that reads it filters it
+ * out by category. A Stack-backed project has no such tree at all — its corpus is
+ * `wiki.pages`. So on a Stack the linter walked an empty tree and answered "nothing
+ * is wrong" — not because the wiki was clean, but because it saw nothing.
  *
  * ## Why a scope instead of a parameter
  *

@@ -16,10 +16,10 @@
  * cannot tell them apart. Every axis therefore reports `count` beside
  * `population`, and names the items it found rather than only how many.
  *
- * AND A POPULATION WITH NO LABEL IS THE SAME LIE. "0 of 300" over concept pages is
- * a different fact from "0 of 300" over concept pages AND query pages: same digits,
- * different denominator, and a reader cannot tell which one they were handed. So a
- * measurement also carries `populationLabel`, one sentence naming exactly what was
+ * AND A POPULATION WITH NO LABEL IS THE SAME LIE. "0 of 300" over every concept page
+ * is a different fact from "0 of 300" over the concept pages that name a source: same
+ * digits, different denominator, and a reader cannot tell which one they were handed.
+ * So a measurement also carries `populationLabel`, one sentence naming exactly what was
  * counted, and the substrate refuses a population nobody described.
  *
  * WHY `no-verificado` EXISTS. A Stack with no recorded sources has UNKNOWN

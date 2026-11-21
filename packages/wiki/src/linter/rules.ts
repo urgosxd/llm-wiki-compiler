@@ -135,9 +135,10 @@ export async function checkOrphanedPages(root: string): Promise<LintResult[]> {
  * deleted but no compile has cleaned the page up yet). Pages already flagged
  * `orphaned: true` in frontmatter are left to {@link checkOrphanedPages} so the
  * two rules never double-report. `fresh` and `unverified` are not findings —
- * unverified covers legitimately unowned pages (query pages, hand-authored
- * content) that should not warn. Receives the shared freshness snapshot so the
- * source-hash pass happens once per lint run.
+ * unverified covers legitimately unowned pages (hand-authored content, a page
+ * migrated without frontmatter) that should not warn: a leftover
+ * `wiki/queries/*.md` file is not a page and neither rule reads it. Receives the
+ * shared freshness snapshot so the source-hash pass happens once per lint run.
  */
 export async function checkStalePages(root: string, snapshot: FreshnessSnapshot): Promise<LintResult[]> {
   const pages = await readLintPages(root);

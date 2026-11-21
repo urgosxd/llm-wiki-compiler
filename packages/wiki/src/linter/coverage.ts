@@ -51,11 +51,13 @@
  * the first here would report work never attempted as a finding, so the label says so in words.
  *
  * AND "PRODUCED NO CONCEPT PAGE" IS NOT "THE ARRAY IS EMPTY". A slug in `concept_slugs` may name
- * a query page — the direction-1 fixture in `test/linter/coverage-axis.test.ts` names one — so a
- * source whose every slug resolves to a query page produced no CONCEPT page even though its array
- * is non-empty. The test is therefore made in SQL, on the concept side of the join: at least one
- * slug must resolve to a page under `wiki/concepts`. A named slug that backs no page at all is
- * also "no concept page", which is the dropped page direction 1 deliberately leaves here.
+ * no page at all — the direction-1 fixture in `test/linter/coverage-axis.test.ts` names exactly
+ * that — because `concepts` is this wiki's only page category and a leftover `wiki/queries/*.md`
+ * file is not a page a slug can land on. So a source whose every slug resolves to nothing
+ * produced no CONCEPT page even though its array is non-empty. The test is therefore made in SQL,
+ * on the concept side of the join: at least one slug must resolve to a page under `wiki/concepts`.
+ * A named slug that backs no page at all is also "no concept page", which is the dropped page
+ * direction 1 deliberately leaves here.
  *
  * REPORT ONLY. Three SELECTs, inside the tenant transaction every row read in this package uses,
  * resolved once through {@link readCoverage}. No INSERT, UPDATE or DELETE appears in this file,
@@ -162,10 +164,11 @@ type NamedSourcePage = {
  *
  * The join goes through `concept_slugs` — a text array, so `= any(...)` — and every predicate
  * is load-bearing: `stack_id` is explicit because RLS is inert under a bypassing owner,
- * `page_directory = 'concepts'` keeps a query page out of the population even when a slug is
- * shared, and the INNER join drops a named slug that has no page (a dropped page belongs to
- * direction 2, not here). `distinct` because two sources may name the same page, and a page
- * counted twice would inflate the denominator.
+ * `page_directory = 'concepts'` pins the join to the one category the schema admits
+ * (`schema.sql:78` CHECKs that column to `'concepts'` and nothing else), so no page from a second
+ * directory can enter it, and the INNER join drops a named slug that has no page (a dropped page
+ * belongs to direction 2, not here). `distinct` because two sources may name the same page, and a
+ * page counted twice would inflate the denominator.
  *
  * @param tx - Handle bound to the Stack's tenant transaction.
  * @param stackId - The Stack whose compile state and pages are joined.
@@ -193,8 +196,9 @@ async function namedConceptPages(
  * The population is the compile-state table itself: a row there means a compile ran. The
  * `exists` subquery answers "did any slug this source produced land under `wiki/concepts`",
  * which is why it runs in SQL rather than by testing `cardinality(concept_slugs) = 0`: a source
- * whose slugs all resolve to query pages produced no concept page either, and an empty array is
- * only the simplest way to produce none.
+ * whose slugs all name pages that do not exist produced no concept page either — `concepts` is
+ * the only category a slug can land in — and an empty array is only the simplest way to produce
+ * none.
  *
  * A LEFT join to `wiki.source_documents` for the label, not an INNER one: a compile state whose
  * document row is gone is still a compiled source that produced no page, and dropping it would
@@ -232,9 +236,11 @@ async function compiledSources(
  * Every concept page of this Stack that NAMES a source, and whether that reference resolves.
  *
  * The population is decided by SQL and not by the caller: `source_identity is not null` is
- * exactly A3's denominator, and `page_directory = 'concepts'` keeps a query page out of it even
- * when that query page names a dead reference (S1). `stack_id` is explicit because RLS is inert
- * under a bypassing owner, so a query relying on the policy alone would answer for every Stack.
+ * exactly A3's denominator, and `page_directory = 'concepts'` pins it to the one category this
+ * wiki stores (`schema.sql:78` CHECKs it to `'concepts'`), so nothing outside that category can
+ * be counted here — a leftover `wiki/queries/*.md` file is not a page and is counted by no axis.
+ * `stack_id` is explicit because RLS is inert under a bypassing owner, so a query relying on the
+ * policy alone would answer for every Stack.
  *
  * `exists` rather than a join, because a page must be counted whether or not its reference
  * resolves: an INNER join would return only the resolvable rows — a clean report assembled out
