@@ -109,22 +109,24 @@ Each task carries its own Allowed edit surfaces. Tests come with their behavior;
 
 ## Slices
 
-Slice size is reported with the test / non-test split, measured from the commit diffs: a size that counts tests and prose as if they were behavior hides what a reviewer actually has to read.
+Slice size is reported with the test / non-test split, measured from the commit diffs: a size that counts tests and prose as if they were behavior hides what a reviewer actually has to read. The current base is 56a28e08d93b81589f252b659e9653783055ff59, and each commit cell carries the current short SHA beside the stable patch-id that survives a rebase.
 
-| slice | commit | non-test code lines | test lines | doc lines | snapshot lines |
+| slice | commit (short SHA / stable patch-id) | non-test code lines | test lines | doc lines | snapshot lines |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 9cb83392 | 125 | 125 | 123 | 0 |
-| 2 | ff8ac710 | 331 | 342 | 8 | 0 |
-| 3 | 6733a9df | 485 | 316 | 10 | 0 |
-| 4 | 8073c5f6 | 322 | 252 | 4 | 0 |
-| 5 | de8d5b61 | 76 | 457 | 4 | 66 |
-| 6 | 75fc90be | 0 | 561 | 0 | 0 |
-| 7 | fb5c4fcc | 24 | 30 | 66 | 0 |
-| 8 | bc20cca3 | 117 | 179 | 11 | 0 |
-| 9 | 5c692de5 | 18 | 64 | 3 | 0 |
-| 10 | df5f8a37 | 69 | 131 | 7 | 1 |
-| 11 | 4ad5a952 | 0 | 0 | 2 | 0 |
-| 12 | 65ed561e | 0 | 0 | 8 | 0 |
+| 1 | 76b3e36f / 773f78122b16cfdfa9b369e841eb3906e36afc4f | 125 | 125 | 123 | 0 |
+| 2 | 64937916 / 96f7238acea76fcc1e78cb4cf8b2e53e67ccdf40 | 331 | 342 | 8 | 0 |
+| 3 | a5d30523 / a626ab275b469a8bcc3e4022adf82458b9adb2b7 | 485 | 316 | 10 | 0 |
+| 4 | fefec16d / aa2bd5c028ce63c09aa22beb6f4a2b17bf297e77 | 322 | 252 | 4 | 0 |
+| 5 | a020f39d / ef76b56474ead54c6585ac893acb1a1e79db3c54 | 76 | 457 | 4 | 66 |
+| 6 | 40fdb0e1 / 5e1dc31ef88176264a08395c5af6efac9b8abd02 | 0 | 561 | 0 | 0 |
+| 7 | 848af66c / 856d14222f625baa58b9afecc5953328eef69067 | 24 | 30 | 66 | 0 |
+| 8 | 7b71694a / ba51e2d065e9cf6cf89bd1f9a5ea6a6d7be3274a | 117 | 179 | 11 | 0 |
+| 9 | e2c2f2b4 / 8db3237d455ae5e62f12811172d711636e5e46b4 | 18 | 64 | 3 | 0 |
+| 10 | 1be1cc3f / 0cb3c42bf89e7b86584babc8bda15b557de87705 | 69 | 131 | 7 | 1 |
+| 11 | 09fe1aab / 4a3c666a95231a0910f2398c1a4595052f480352 | 0 | 0 | 2 | 0 |
+| 12 | 7628bae2 / fccd4b1c6cedb155f185d5de36239fdd8924e20f | 0 | 0 | 8 | 0 |
+
+A commit SHA is only valid until the next rebase, while its patch-id survives it, so the patch-id is what makes a row checkable later: `git show <sha> | git patch-id --stable` reproduces the value in the cell even when the SHA it was measured against no longer exists on the branch.
 
 Slice size is measured on non-test authored lines; only slice 3 exceeds 400, and its 485 lines include the module's comments, which is why the 400-line house rule (excluding comments) passes it. That sentence survived the recount unchanged: slice 3 measures 485 non-test lines again, and the next largest slice is 331, so the count of slices over 400 is still one.
 
@@ -188,3 +190,26 @@ Claim one, stated from the numbers and only from the numbers. `git rev-parse ori
 Claim two, the inherited bucket, read from the tee'd gate output of the previous run rather than by re-running the gates, plus scripts/fallow-ci.sh and what it invokes (scripts/check-fallow-report.mjs). Fallow's own printed wording, verbatim: `Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since main (verdict pass; 2 dead-code, 0 complexity, 1 duplication inherited, not counted)`. What that bucket counts is findings whose structural key was already present at the comparison base, flagged per finding: node_modules/fallow/types/output-contract.d.ts:191-199 — "`true` means the finding's structural key was not present at the base ref (introduced by the current changeset); `false` means it was inherited." Its population is the audit's analyzed file set, which is the changeset and not the whole tree: `audit` only analyzes files in the changeset (scripts/fallow-ci.sh header), and the report states that set as `changed_files_count` (31 here, matching `git diff --name-only main...HEAD | wc -l`). So a finding counted as inherited can live in a file the changeset touched, but it cannot have been created by it — the flag is decided by comparing the finding against the base ref, and the consumer is the `new-only` gate: scripts/check-fallow-report.mjs requires `attribution.gate === "new-only"` (fail-closed, exit 2 otherwise) and sums only the three `*_introduced` counters, while the `*_inherited` counters are printed and never counted. The repo's own measured evidence for that rule is docs/fallow-gates.md, run 3: baseline removed, five pre-existing exports in a touched file came back as `dead_code_inherited: 5`, `dead_code_introduced: 0`. The three inherited findings reported here (2 dead-code, 1 duplication) are therefore pre-existing debt inside the analyzed set, not work this branch introduced and not a pass the branch earned.
 
 Gate evidence for the rebased tree, read from the same tee'd output and not re-run for this entry: `gates:static` ran and all six members passed individually — tsc (ok 8.7 s, `(no output)`, so no file count is reported), typecheck:tests (ok 21.1 s, `1825 files checked; 237 baseline diagnostics in 85 files; no regression`), typecheck:kg (ok 8.3 s, `415 files checked; 0 diagnostics baselined across 0 entries in packages/llmwiki-kg/ts/tsconfig.json; no regression`), lint (ok 15.0 s, `1910 files scanned; 556 baseline violations in 394 files across 421 rule/file entries; no regression`), fallow:ci (ok 2.7 s, the introduced/inherited line quoted above) and fallow:kg (ok 1.1 s, `changed_files_count: 31`, `duplication.stats.total_files: 394`, attribution all zero, verdict `pass`), closing with `static gates: all 6 passed in 32.0 s`. fallow:ci compared a real changeset and said so: `Running fallow audit --gate new-only against its own base ref (local main), not the origin/main merge-base 6b1144cc`, 13 commits and 31 changed files against local main, with NO vacuous-base warning — the warning that fires when merge-base(main, HEAD) is HEAD and the gate would have compared nothing. What this establishes is bounded, and is stated as bounded: type and lint compatibility of the two-file auto-merge onto a8100a5f (packages/wiki/src/linter/index.ts and packages/wiki/src/mcp/wiki-read-tools.ts, L16) — NOT behavior. No type-check, ratchet or duplication audit observes whether these three checks still report what T2, T3 and T4 made them report; that is the acceptance run's job, and it passed above.
+
+L19 — The acceptance run's evidence class, measured while its witness still exists. The owner asked whether a run with TESTCONTAINERS_REUSE_ENABLE=false can adopt the ambient shared database. It cannot, and this run did not: the run's own handoff record, .llmwiki/test-database.json, says source container, reused false, container sleepy_beaver on port 33711, and that container is gone after teardown while the ambient :32944 shared database was never touched. The code decides it in three places: adoption is armed only when reuseEnabled() is true, reuseEnabled() returns env[TESTCONTAINERS_REUSE_ENABLE] !== "false", so an unarmed builder never asks testcontainers for a candidate; a belt-and-braces adoptionOutcome() refuses a container the library hands back anyway; and documentedServerRefusal() rejects even a server answering on the documented port. The uncomfortable half, and the reason this is written down: THE DEFAULT IS REUSE. Anything other than the exact string false — unset, empty, "0", "true" — arms withReuse(), and a run that does not set the variable adopts the ten-hour-old shared database and validates its schema instead of replaying it. A green run under an adopted database is still a green; it is a weaker evidence class, and it is now readable from two places: the log word started versus adopted running, and the reused flag with the container id in the handoff record.
+
+The handoff record, quoted whole and verbatim as it stood when this entry was written (the path is gitignored and the next test run overwrites it):
+
+```json
+{
+  "version": 1,
+  "token": "ede6521e2d232bf8",
+  "createdAt": "2026-11-21T07:14:10.282Z",
+  "source": "container",
+  "url": "postgres://test:test@localhost:33711/test",
+  "container": {
+    "id": "fc01bd644e3580dd9617317067813d60fbc68de499c6524aebb56953382aab9a",
+    "name": "sleepy_beaver"
+  },
+  "reused": false
+}
+```
+
+The three decision sites, re-read in this tree rather than quoted from memory: test/fixtures/testcontainers-postgres.ts:249 (reuse is ARMED only when this run said so: `return reuseEnabled(env) ? builder.withReuse() : builder`), :191-193 (`return env[REUSE_DISABLED_ENV_VAR] !== "false"`), :210-213 (`adoptionOutcome` returns `refused` for a handed-back container when reuse is off) and :403-421 (`documentedServerRefusal` refuses a server answering on the documented port, with the message that names it as neither created nor owned by this run).
+
+Third rebase and its measurement: rebased onto 56a28e08d93b81589f252b659e9653783055ff59, file-set intersection with the previous base a8100a5f measured as 0 of 31 branch files against 12 base files, all fourteen patch-ids identical before and after.
