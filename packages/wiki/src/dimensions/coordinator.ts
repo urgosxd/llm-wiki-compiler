@@ -71,10 +71,16 @@
  *                                                 error rethrown.
  *   - the process dies at any point            -> the transaction never committed,
  *                                                 so Postgres leaves nothing behind.
+ *   - the verdict is `review`                  -> nothing committed and nothing written:
+ *                                                 no transaction is opened, the prepared
+ *                                                 handles are discarded, and the run
+ *                                                 throws {@link IngestBlockedByThreat},
+ *                                                 which names the findings that refused it.
  */
 
 import { sql } from "drizzle-orm";
-import type { DatabaseHandle } from "@repo/foundation";
+import { lintVerdict, type DatabaseHandle, type LintVerdict } from "@repo/foundation";
+import type { LintResult } from "../linter/types.js";
 import type { AfterCommitEffect, CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
 import type { DimensionRunReport } from "./report.js";
@@ -114,15 +120,36 @@ interface DimensionRun {
  * would then record timestamps from a source the caller cannot control. The CLI and
  * the MCP server pass nothing at all and behave exactly as before.
  *
- * Nothing here can change the run's outcome. An observer that throws is the
- * observer's bug, not the ingest's failure, and `service.ts` is what guarantees
- * that by wrapping every call.
+ * The OBSERVERS here cannot change the run's outcome, and that stays true: an
+ * observer that throws is the observer's bug, not the ingest's failure, and
+ * `service.ts` is what guarantees that by wrapping every call. The one member that is
+ * not an observer is {@link IngestDimensionsOptions.classifyThreats}: it is the
+ * classifier whose verdict can refuse the run, which is the whole point of a blocking
+ * tier (see below for why nothing supplies it yet).
  */
 export interface IngestDimensionsOptions {
   /** Observe the transaction's retry attempts. */
   readonly attempts?: AttemptReporter;
   /** ISO-8601 clock, injected so a test can pin attempt timestamps. */
   readonly now?: () => string;
+  /**
+   * Classify this ingest's findings into the verdict the ingest acts on.
+   *
+   * NO PRODUCTION CALLER SUPPLIES THIS IN THIS UNIT, and the reason is measured, not
+   * pending work: no production rule produces a `HIGH` threat (the threat axis defaults
+   * `error` to the yellow `MEDIUM`), and no document-level linter runs on the ingest path
+   * at all, so no production finding is available at this chokepoint to classify. Its only
+   * supplier today is the fixture rule in `test/lint-threat-blocking.test.ts`, and the first
+   * production supplier is the contradiction engine. Until one of those two arrives, the
+   * absent field means `[]`, `[]` means a `proceed` verdict, and `proceed` means this run is
+   * byte-identical to the one before the field existed.
+   *
+   * The classifier CLASSIFIES and never writes: it receives the input and returns findings.
+   * {@link ingestDimensions} is what turns a `review` verdict into a refusal, which is the
+   * one-detector-one-decision split - a lint surface that could refuse on its own would be a
+   * second gate with its own idea of what blocks.
+   */
+  readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
 }
 
 /** Result of a successful two-dimension ingest. */
@@ -166,6 +193,46 @@ export class IngestDimensionFailure extends Error {
   ) {
     super(message, options);
     this.name = "IngestDimensionFailure";
+  }
+}
+
+/**
+ * The one spelling of the refusal a `review` verdict produces.
+ *
+ * Declared once, as a constant, because three parties name this string and none of them may own
+ * its wording: the error's message, a test that asserts it character for character, and an
+ * operator reading a log. A refusal whose reason lives in two spellings is a reason that starts
+ * disagreeing with itself.
+ *
+ * It says what happened and what unblocks it, and it deliberately carries no count: how many
+ * findings caused the refusal is named by {@link IngestBlockedByThreat.verdict}, which the caller
+ * holds, so a count in the prose would be a second copy of a value that is already there.
+ */
+export const INGEST_BLOCKED_BY_THREAT_MESSAGE =
+  "ingest blocked: a high threat requires human review";
+
+/**
+ * A refused ingest: the lint verdict said `review`, so no dimension was allowed to complete.
+ *
+ * A SUBCLASS of {@link IngestDimensionFailure} rather than a new error shape, because the refusal
+ * is the same kind of event the coordinator already reports - a run that did not complete, whose
+ * rows are gone and whose only remaining fact is the per-dimension state - and a second, parallel
+ * failure type would be a second thing every caller has to learn to catch. A caller that catches
+ * `IngestDimensionFailure` therefore keeps working unchanged and simply sees a more specific
+ * instance; a caller that needs to tell "a dimension broke" from "a verdict refused it" catches
+ * this class.
+ *
+ * The {@link verdict} is what makes the refusal a REASON instead of a complaint: it names the
+ * findings that caused it, so a caller does not have to re-run the detectors and is free to
+ * disagree with them the second time.
+ */
+export class IngestBlockedByThreat extends IngestDimensionFailure {
+  constructor(
+    readonly verdict: LintVerdict<LintResult>,
+    dimensionRuns: readonly DimensionRunReport[],
+  ) {
+    super(INGEST_BLOCKED_BY_THREAT_MESSAGE, {}, dimensionRuns);
+    this.name = "IngestBlockedByThreat";
   }
 }
 
@@ -516,6 +583,9 @@ function runReportsOf(runs: readonly DimensionRun[]): DimensionRunReport[] {
  * @returns What each dimension reported, plus any projection outcome.
  * @throws {IngestDimensionFailure} when any dimension fails; carries the per-run
  *   state it recorded, and the transaction rolls back as a unit.
+ * @throws {IngestBlockedByThreat} when `options.classifyThreats` returns a `HIGH`-threat
+ *   finding: no transaction is opened, the prepared writes are discarded, and the verdict
+ *   that refused the run names its causes.
  *
  * The coordinator takes a Stack rather than a project root because an ingest
  * belongs to a Stack: both dimensions are bound to it, and the tenant binding is
@@ -538,6 +608,21 @@ export async function ingestDimensions(
   const now = options.now ?? (() => new Date().toISOString());
 
   await prepareEveryDimension(runs, input);
+
+  // Default behaviour is byte-identical to the run before this check existed: no classifier
+  // means `[]`, `[]` means a `proceed` verdict, and `proceed` falls straight through to the
+  // commit below. Nothing new blocks while no production caller supplies a classifier.
+  const findings = options.classifyThreats?.(input) ?? [];
+  const verdict = lintVerdict(findings);
+  if (verdict.decision === "review") {
+    // The refusal reuses the rollback that already exists instead of adding a second one:
+    // the prepared handles are discarded exactly as a failed attempt discards them, and the
+    // throw is the same failure record with a verdict attached. No transaction is opened, so
+    // there is nothing for Postgres to undo either.
+    await discardPreparedWrites(runs);
+    throw new IngestBlockedByThreat(verdict, runReportsOf(runs));
+  }
+
   await commitOrReport(db, stackId, runs, input, options.attempts, now);
 
   const projected = await runProjections(runs);

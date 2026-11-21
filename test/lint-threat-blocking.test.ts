@@ -1,0 +1,324 @@
+/**
+ * @file test/lint-threat-blocking.test.ts
+ * @description T4 of `odd/tasks/lint-threat-tiers.md` (S6, S11): a `review` verdict makes the wiki
+ * ingest NOT complete, and the refusal WRITES NOTHING.
+ *
+ * ## Why the assertions are recorders and not row counts
+ *
+ * "Writes nothing" is the half of the requirement a row count proves weakly. A transactional write
+ * that rolled back also leaves no rows, so a count of rows cannot tell "never opened a transaction"
+ * from "opened one, wrote, and rolled it back" - and the second is the failure this file exists for:
+ * a refusal that has already written. So the fake `DatabaseHandle` below counts the calls the
+ * coordinator makes on it, each fake dimension records whether its `commit` ever ran, and the
+ * refusal is asserted as "no commit ran and no transaction was opened" rather than as an absence of
+ * rows. `DatabaseHandle` is a structural interface - `execute` and `transaction` - so a recorder
+ * satisfies it with no cast and no database.
+ *
+ * ## Why the blocking producer is a fixture
+ *
+ * No production rule produces a `HIGH` threat (S3, S11): the shipped `error` rules report real
+ * defects and are not refusals, and the first production producer is the contradiction engine,
+ * which does not exist. A blocking tier with no rule that can produce it is untestable, so the
+ * mechanism is proven here by `fixture-high-threat`, a rule name that exists ONLY in this file. The
+ * last case scans the wiki sources for that name, which is what keeps the fixture honest: the day a
+ * production rule declares `HIGH`, the evidence a human reviews is a rule, not this fixture.
+ *
+ * ## Why the MEDIUM cases are here rather than in a rule's own suite
+ *
+ * The yellow tier is the human's requirement, not an implementation detail: a medium threat still
+ * completes the ingest and still commits. Both spellings of "medium" are pinned - a rule that
+ * declares `threat: "MEDIUM"`, and an `error` finding that declares nothing and takes the default
+ * (`@repo/foundation`'s `threatOf`) - because the second is what every shipped rule produces.
+ */
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import type { DatabaseHandle, Threat } from "@repo/foundation";
+import {
+  INGEST_BLOCKED_BY_THREAT_MESSAGE,
+  IngestBlockedByThreat,
+  IngestDimensionFailure,
+  ingestDimensions,
+} from "../packages/wiki/src/dimensions/coordinator.js";
+import type {
+  Dimension,
+  DimensionInput,
+  DimensionName,
+} from "../packages/wiki/src/dimensions/types.js";
+import type { LintResult } from "../packages/wiki/src/linter/types.js";
+
+/** A real Stack id, so the fake handle is handed what production hands a real one. */
+const STACK_ID = "11111111-1111-4111-8111-111111111111";
+
+/** The rule name that produces the blocking class. It exists in this file and nowhere else (S11). */
+const FIXTURE_HIGH_THREAT = "fixture-high-threat";
+
+/** The yellow sibling: a finding that declares the medium class explicitly. */
+const FIXTURE_MEDIUM_THREAT = "fixture-medium-threat";
+
+/**
+ * One fixture finding.
+ *
+ * @param rule - The fixture rule's name, which is also the identity the causes are asserted against.
+ * @param threat - The declared class; omitted means "take the default for my severity".
+ * @returns A finding shaped like the wiki lint surface produces.
+ */
+function fixtureFinding(rule: string, threat?: Threat): LintResult {
+  return {
+    rule,
+    severity: "error",
+    file: "sources/fixture.md",
+    message: `${rule} says so`,
+    ...(threat === undefined ? {} : { threat }),
+  };
+}
+
+/** What the fake handle recorded. Both counters must stay at zero for a refusal. */
+interface DatabaseRecord {
+  /** How many transactions were opened. */
+  transactions: number;
+  /** How many statements were issued. */
+  statements: number;
+}
+
+/**
+ * A `DatabaseHandle` that records instead of writing.
+ *
+ * @param record - The counters to increment, read by the caller afterwards.
+ * @returns A handle `ingestDimensions` cannot tell from a real one.
+ */
+function recordingDatabase(record: DatabaseRecord): DatabaseHandle {
+  const handle: DatabaseHandle = {
+    execute: () => {
+      record.statements += 1;
+      return Promise.resolve([] as never);
+    },
+    transaction: <T>(run: (tx: DatabaseHandle) => Promise<T>): Promise<T> => {
+      record.transactions += 1;
+      return run(handle);
+    },
+  };
+  return handle;
+}
+
+/** The two facts a dimension records about its own write, by dimension name. */
+interface DimensionRecord {
+  /** Dimensions whose `commit` ran, in call order. */
+  readonly commits: DimensionName[];
+  /** Dimensions whose `discard` ran, in call order. */
+  readonly discards: DimensionName[];
+}
+
+/**
+ * A dimension that prepares a handle and records what the coordinator asked it to do.
+ *
+ * @param name - Which dimension this is.
+ * @param record - The recorder to append to.
+ * @returns A dimension satisfying the port, with no storage behind it.
+ */
+function recordingDimension(name: DimensionName, record: DimensionRecord): Dimension {
+  return {
+    name,
+    prepare: () => Promise.resolve({ unchanged: false, handle: { dimension: name } }),
+    commit: () => {
+      record.commits.push(name);
+      return Promise.resolve({ idempotencyKey: `${name}-key`, summary: `${name} committed` });
+    },
+    discard: () => {
+      record.discards.push(name);
+      return Promise.resolve();
+    },
+    forget: () => Promise.resolve(),
+  };
+}
+
+/** One ingest's fixtures: the handle, the recorder, the dimensions, and the input they share. */
+interface Harness {
+  readonly record: DatabaseRecord;
+  readonly db: DatabaseHandle;
+  readonly dimensions: readonly Dimension[];
+  readonly wanted: DimensionRecord;
+  readonly input: DimensionInput;
+}
+
+/**
+ * Build one ingest's fixtures, fresh per case.
+ *
+ * @returns The harness a case drives.
+ */
+function harness(): Harness {
+  const record: DatabaseRecord = { transactions: 0, statements: 0 };
+  const wanted: DimensionRecord = { commits: [], discards: [] };
+  return {
+    record,
+    db: recordingDatabase(record),
+    dimensions: [recordingDimension("wiki", wanted), recordingDimension("kg", wanted)],
+    wanted,
+    input: {
+      source: "sources/fixture.md",
+      title: "Fixture",
+      document: "# Fixture\n",
+      body: "Fixture\n",
+    },
+  };
+}
+
+/**
+ * Run the ingest and return the refusal it produced.
+ *
+ * @param run - The promise `ingestDimensions` returned.
+ * @returns The refusal, narrowed, so the assertions read the verdict rather than a message.
+ * @throws When the run did NOT refuse, which is the failure the caller's case exists for.
+ */
+async function refusalOf(run: Promise<unknown>): Promise<IngestBlockedByThreat> {
+  const settled = await run.then(
+    (outcome) => ({ refused: false as const, outcome }),
+    (error: unknown) => ({ refused: true as const, error }),
+  );
+  if (!settled.refused) {
+    throw new Error(`expected a refusal, the ingest completed with ${JSON.stringify(settled.outcome)}`);
+  }
+  if (!(settled.error instanceof IngestBlockedByThreat)) {
+    throw new Error(`expected an IngestBlockedByThreat, received ${String(settled.error)}`);
+  }
+  return settled.error;
+}
+
+describe("a HIGH threat refuses the ingest (S6, S11)", () => {
+  it("rejects with the named refusal, and the verdict names the fixture finding alone", async () => {
+    const { db, dimensions, input } = harness();
+    const high = fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH");
+    const medium = fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM");
+
+    const error = await refusalOf(
+      ingestDimensions(db, STACK_ID, input, dimensions, {
+        classifyThreats: () => [medium, high],
+      }),
+    );
+
+    // The declared string, character for character, and the same string on the error itself.
+    expect(INGEST_BLOCKED_BY_THREAT_MESSAGE).toBe(
+      "ingest blocked: a high threat requires human review",
+    );
+    expect(error.message).toBe(INGEST_BLOCKED_BY_THREAT_MESSAGE);
+    // The refusal reuses the existing failure record rather than adding a second one (S6).
+    expect(error).toBeInstanceOf(IngestDimensionFailure);
+    expect(error.verdict.decision).toBe("review");
+    // The cause is NAMED: the high finding, and not the medium one beside it.
+    expect(error.verdict.causes).toHaveLength(1);
+    expect(error.verdict.causes[0]).toBe(high);
+    expect(error.verdict.causes).not.toContain(medium);
+  });
+
+  it("writes nothing: no dimension commits, and no transaction is ever opened", async () => {
+    const { db, record, wanted, dimensions, input } = harness();
+
+    await refusalOf(
+      ingestDimensions(db, STACK_ID, input, dimensions, {
+        classifyThreats: () => [fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH")],
+      }),
+    );
+
+    expect(wanted.commits).toEqual([]);
+    expect(record.transactions).toBe(0);
+    // The prepared handles are discarded through the rollback that already existed (S6).
+    expect(wanted.discards).toEqual(["kg", "wiki"]);
+  });
+});
+
+/** What a run that must NOT be refused recorded, in the terms the yellow-tier cases assert. */
+interface CompletedRun {
+  /** Dimensions whose `commit` ran, in call order. */
+  readonly commits: DimensionName[];
+  /** Dimensions whose `discard` ran: a completed run discards nothing. */
+  readonly discards: DimensionName[];
+  /** How many transactions were opened. */
+  readonly transactions: number;
+  /** What each dimension reported about itself, in canonical run order. */
+  readonly dimensionStates: readonly string[];
+  /** Dimensions that produced a summary. */
+  readonly summaries: readonly string[];
+}
+
+/**
+ * Run one ingest that must COMPLETE, and report what it recorded.
+ *
+ * The option is omitted entirely when no classifier is given, rather than passed as `undefined`:
+ * "no classifier" is the default path this suite pins, and it has to be the path a caller that
+ * passes nothing actually takes.
+ *
+ * @param classifyThreats - The classifier to inject, or `undefined` to omit the option.
+ * @returns The facts the completed path leaves behind.
+ */
+async function completedIngest(
+  classifyThreats?: (input: DimensionInput) => readonly LintResult[],
+): Promise<CompletedRun> {
+  const { db, record, wanted, dimensions, input } = harness();
+  const options = classifyThreats === undefined ? {} : { classifyThreats };
+  const outcome = await ingestDimensions(db, STACK_ID, input, dimensions, options);
+  return {
+    commits: wanted.commits,
+    discards: wanted.discards,
+    transactions: record.transactions,
+    dimensionStates: outcome.dimensionRuns.map((runState) => runState.state),
+    summaries: [...outcome.summaries.keys()],
+  };
+}
+
+describe("a MEDIUM threat does not block (the yellow tier)", () => {
+  it("completes and commits for a finding that declares MEDIUM", async () => {
+    const run = await completedIngest(() => [fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM")]);
+
+    expect(run.commits).toEqual(["wiki", "kg"]);
+    expect(run.discards).toEqual([]);
+    expect(run.dimensionStates).toEqual(["committed", "committed"]);
+  });
+
+  it("completes and commits for an error-severity finding left at its default", async () => {
+    // No `threat` field at all: the default for `error` is MEDIUM, and every shipped rule looks
+    // like this, so a default that blocked would refuse every ingest in production.
+    const run = await completedIngest(() => [fixtureFinding(FIXTURE_MEDIUM_THREAT)]);
+
+    expect(run.commits).toEqual(["wiki", "kg"]);
+    expect(run.transactions).toBe(1);
+    expect(run.summaries).toEqual(["wiki", "kg"]);
+  });
+});
+
+describe("no classifier means today's behaviour", () => {
+  it("completes and commits exactly as before the option existed", async () => {
+    const run = await completedIngest();
+
+    expect(run.commits).toEqual(["wiki", "kg"]);
+    expect(run.discards).toEqual([]);
+    expect(run.transactions).toBe(1);
+  });
+});
+
+describe("the blocking producer is a fixture, not a production rule (S11)", () => {
+  it("finds no non-test file under packages/wiki/src naming the fixture rule", async () => {
+    // The tree a production rule lives in. A test file is not a rule, so its fixture may name
+    // anything it needs; every OTHER `.ts` file here may not.
+    const tree = path.resolve("packages/wiki/src");
+    const entries = await readdir(tree, { recursive: true, withFileTypes: true });
+    const rules = entries.filter(
+      (entry) =>
+        entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts"),
+    );
+
+    const offenders: string[] = [];
+    for (const entry of rules) {
+      const file = path.join(entry.parentPath, entry.name);
+      if ((await readFile(file, "utf8")).includes(FIXTURE_HIGH_THREAT)) {
+        offenders.push(path.relative(process.cwd(), file));
+      }
+    }
+
+    // A scan over no files would pass forever, which is the vacuous form of this pin.
+    expect(rules.length).toBeGreaterThan(0);
+    // The file list, not a match count: a failure names the file that stopped being a fixture.
+    expect(offenders, `production file(s) naming the fixture rule:\n${offenders.join("\n")}`).toEqual(
+      [],
+    );
+  });
+});
