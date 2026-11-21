@@ -25,6 +25,18 @@
  * one report and distinct in the next. The finding states the normalization it used, so no reader
  * has to infer which one ran.
  *
+ * WHY THIS IS NOT THE ERROR-LEVEL RULE, AND DOES NOT REPLACE IT. A shipped rule already reports a
+ * collision in this class: `duplicate-concept` (`packages/wiki/src/linter/rules.ts:193-224`,
+ * severity `error`) fails on a VERBATIM title collision — it compares `title.toLowerCase().trim()`
+ * and nothing else. C3 is therefore STRICTLY LESS SEVERE than shipped behavior, and adds exactly
+ * one half: the shared normalizer also collapses internal whitespace runs, so `Shared Title` and
+ * `Shared  Title` collide here and do not collide there. C3 never fires INSTEAD of that error
+ * rule — both run in the same report, and a verbatim collision is reported by both (an `error`
+ * from `duplicate-concept`, a `warning` from `duplicate-title`) — so this is not the discovery of
+ * a new category, it is a wider normalizer BESIDE a shipped error. The severity is the Manager's
+ * ruling and is not changed here; the relation is recorded in
+ * `odd/tasks/wiki-maintenance-checks.md` L11.
+ *
  * AND A PAGE WHOSE NORMALIZED TITLE IS EMPTY IS NOT A CANDIDATE. A whitespace-only title
  * normalizes to `""`, and every such title equals every other — so an unguarded comparison
  * reports every un-titled pair in the corpus as a duplicate of itself. The guard therefore

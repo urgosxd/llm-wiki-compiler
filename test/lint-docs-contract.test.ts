@@ -35,7 +35,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
-import { HEALTH_SCOPE_STATEMENT } from "../packages/wiki/src/linter/health.js";
+import { HEALTH_AXIS_IDS, HEALTH_SCOPE_STATEMENT } from "../packages/wiki/src/linter/health.js";
 import { buildServer } from "./fixtures/mcp-test-env.js";
 import { scratchProjectRoot } from "./fixtures/host-scratch.js";
 
@@ -44,6 +44,19 @@ const GUIDE = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "docs", "guides", "sdk.mdx"),
   "utf8",
 );
+
+/**
+ * How many axes the description says the report carries, as the WORD it must spell.
+ *
+ * Indexed by `HEALTH_AXIS_IDS.length`, so the count in the prose is computed from the union that
+ * defines it instead of being retyped: the description told every agent the report carried "five
+ * axes" long after it carried eight, and nothing recomputed the number. An axis added to the
+ * union without the description updated now fails the assertion below.
+ */
+const AXIS_COUNT_WORDS = [
+  "zero", "one", "two", "three", "four", "five", "six", "seven",
+  "eight", "nine", "ten", "eleven", "twelve",
+] as const;
 
 describe("the guide quotes the report's scope contract", () => {
   it("carries HEALTH_SCOPE_STATEMENT verbatim, character for character", () => {
@@ -105,6 +118,22 @@ describe("the lint_wiki description says what an unverified axis reports", () =>
     expect(description).toContain("`count` and `population` are `0`");
     expect(description).toContain("must not be read as a measurement");
     expect(description).toContain("no `populationLabel` is issued");
+  });
+});
+
+describe("the lint_wiki description counts the axes the report actually carries", () => {
+  it("spells the count from the axis union and names the three maintenance axes", async () => {
+    const description = await lintWikiDescription();
+    // Derived, not retyped: an axis added to the union without the description updated fails
+    // here. The text said "five axes" while the report carried eight - a count in prose that
+    // nothing recomputed, which is exactly the drift this assertion ends.
+    expect(description).toContain(`${AXIS_COUNT_WORDS[HEALTH_AXIS_IDS.length]} axes`);
+    // The stale claim itself, asserted absent so the old wording cannot come back silently.
+    expect(description).not.toContain("five axes");
+    // And the axes the count grew by are NAMED, so a count alone cannot be right by accident.
+    expect(description).toContain("orphan concepts");
+    expect(description).toContain("missing links");
+    expect(description).toContain("duplicate titles");
   });
 });
 

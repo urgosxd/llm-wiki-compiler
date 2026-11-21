@@ -103,6 +103,21 @@ Each task carries its own Allowed edit surfaces. Tests come with their behavior;
 - T5 — Integration and consumer-visible surfaces: axis union and dispatch, scope statements, docs describing the axes, golden snapshot regeneration, the gate-invisibility test proving these findings never reach the summary's error count or an aggregation path (there is no lint exit-status site: see S2 and L6), and the report-only pin extension. Specs S5, S6, S8. Surfaces: packages/wiki/src/linter/, docs/, test/, test/linter/, test/fixtures/. T5a landed: A6/A7/A8 in the union, HEALTH_AXIS_IDS and AXES_NEEDING_RECORDED_SOURCES, the three rules registered, the three measurements dispatched through the A4 shape, the golden regenerated, and test/lint.test.ts's clean-wiki fixture moved to two mutually linked pages because under S2 a lone page is an observed orphan.
 - T6 — Close the feature: full gate set per Pre-Commit Checks, deferred list re-verified against the code (nothing scaffolded), release notes line if the repo keeps them. Spec S1, S9. Surfaces: packages/wiki/src/linter/, docs/, test/.
 
+## Slices
+
+Slice size is reported with the test / non-test split, measured from the commit diffs: a size that counts tests and prose as if they were behavior hides what a reviewer actually has to read.
+
+| slice | commit | non-test code lines | test lines | doc/snapshot lines |
+| --- | --- | --- | --- | --- |
+| 1 | 65e4953e | 125 | 125 | 123 doc |
+| 2 | 8fe82204 | 350 | 342 | 6 doc |
+| 3 | b21ca2dd | 485 | 316 | 12 doc |
+| 4 | c059197b | 322 | 252 | 6 doc |
+| 5 | 88431d6b | 88 | 464 | 6 doc + 67 golden snapshot |
+| 6 | this commit | 1 | 567 | 15 doc |
+
+Slice size is measured on non-test authored lines; only slice 3 exceeds 400, and its 485 lines include the module's comments, which is why the 400-line house rule (excluding comments) passes it.
+
 ## Follow-ups
 
 - WIKILINK_PATTERN does not split the display half: packages/wiki/src/linter/rules.ts:58 (/\[\[([^\]]+)\]\]/g captures target and display together) versus packages/wiki/src/wiki/collect.ts:38 (/\[\[([^\]|]+)(?:\|([^\]]+))?\]/g splits them). Corrected during T2: the pattern is blind but its consumer is not — the shipped rule already stripped the display half itself. The strip now lives in one exported place, packages/wiki/src/linter/link-resolution.ts (linkTargetSlug: split on the pipe, trim, then slugify), which checkBrokenWikilinks, C1 and C2 all call, so no check can inherit the blindness and none can drift. The pattern itself is still NOT changed: verbatim, "do not fix it here, because changing the pattern changes what the shipped A4 reports."
@@ -118,7 +133,7 @@ Each task carries its own Allowed edit surfaces. Tests come with their behavior;
 
 ## Log
 
-L1 — Human, verbatim: "adoptá lo que dijiste, y si queremos contradiction, será un fix aparte"
+L1 — Human, verbatim: "adoptá lo que dijiste, y si queremos contradiction, será un fix aparte" Pinned against the committed brief: grep -F 'adoptá lo que dijiste, y si queremos contradiction, será un fix aparte' odd/tasks/wiki-maintenance-checks.brief.md exits 0. A digest over a slice of a file is evidence about the window, not the content, so the pin is a diff-able file and an exact-string search, never a hash.
 
 L2 — Manager assignment, verbatim scope lines: "**So: exactly three checks, and nothing else. No contradiction detection, no NLI, no DeBERTa, no Ragas, no MiniCheck, no embeddings, no threshold, no provider call.** **Do not scaffold for any of them.** **Name them as deferred with the reason and stop.**"
 
@@ -137,3 +152,5 @@ L8 — Independent verification of T3 found a blocking design defect before the 
 L9 — T4 delivered. Exact equality only, on the one shared normalizer, with no slug check because the primary key makes a duplicate slug unrepresentable. Two traps closed by asserting numbers rather than silence: a whitespace-only title is dropped before grouping AND before counting (the case writes three pages and asserts a population of 1 with a count of 0, so the two excluded pages are provably out of the denominator rather than merely absent from a silent result), and a concept page and a query page sharing a title are reported, which pins that the comparison is not scoped per directory — the schema allows the same title in two directories precisely because no unique constraint on title exists. Slices so far: 9e1a1ab (plan and page identity), b2ab5144 (shared link resolution and C1), 942002ae (C2), this commit (C3).
 
 L10 — T5a wired the three checks into the report and an independent read-only verification passed every item. The decisive question was whether the golden's four new orphan findings are true positives: the verifier materialised the parity corpus and listed every wikilink in it — the four pages carry none, nothing reaches them, and the corpus's only concept-to-concept link resolves to beta. The baseline was therefore accepted rather than frozen on the author's word. Containment was measured: errors and warnings unchanged, the five pre-existing axis entries byte-identical, and the single deletion is the info count moving 0 to 4. A7's denominator was re-derived from the fixtures (5 eligible concepts x 4 others plus the one page whose names are too short to be anyone's candidate, 25) instead of being taken on trust. Three surprises in the shipped shape, all of them now known: wiring one axis means three edit sites, not one — the union, an exhaustive record whose false entry decides whether an axis renders unmeasurable on a source-less stack, and a measurement carried through two interfaces; and an axis wired without its rule registered measures zero over a real population forever, which is the clean zero this substrate exists to prevent. Slices, corrected: 65e4953e (plan and page identity), 8fe82204 (shared link resolution and C1), b21ca2dd (C2), c059197b (C3), this commit (wiring). Still open under T5b: the docs describing the axes, the report-only pin extension, and the gate-invisibility test.
+
+L11 — Two standards adopted campaign-wide and applied here: slice size is reported with the test/non-test split, and a verbatim pin is a committed file plus an exact-string search, never a digest over a window. One finding raised rather than absorbed: rule duplicate-concept (packages/wiki/src/linter/rules.ts:193-224) already emits an ERROR on a verbatim title collision, so C3 is the less severe, wider-normalized observation beside a shipped error rather than the discovery of a new category. C3 stands as a warning because the Manager ruled the severity, but no reader should now think A8 replaced the error-level rule. Also closed here: the lint_wiki tool description still advertised five axes to every agent that read it, and a description that is false is a defect in the same report.

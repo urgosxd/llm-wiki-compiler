@@ -370,13 +370,17 @@ function registerLintTool(server: McpServer, root: string): void {
       description:
         "Run rule-based quality checks (broken wikilinks, orphans, duplicates, " +
         "empty pages, broken citations). Returns structured diagnostics plus a `health` " +
-        "block of five axes: coverage, freshness, fake source, broken wikilinks and " +
-        "link-graph integrity. Each measured axis reports its count, the population it " +
-        "was measured against and a sentence naming that population; an axis that could " +
-        "not be measured comes back with `state: \"no-verificado\"` and a `reason`, and " +
-        "its `count` and `population` are `0` figures that must not be read as a " +
-        "measurement — the `state` is what tells them apart, and no `populationLabel` " +
-        "is issued. No LLM call, and nothing is written. " +
+        "block of eight axes: coverage, freshness, fake source, broken wikilinks, " +
+        "link-graph integrity, orphan concepts, missing links and duplicate titles. The " +
+        "last three are the maintenance axes, and they are observations rather than " +
+        "defects: `orphan-concept` and `missing-link` findings are `info`, a " +
+        "`duplicate-title` finding is a `warning`, and none of them is an error, so none " +
+        "of the three can fail anything. Each measured axis reports its count, the " +
+        "population it was measured against and a sentence naming that population; an " +
+        "axis that could not be measured comes back with `state: \"no-verificado\"` and " +
+        "a `reason`, and its `count` and `population` are `0` figures that must not be " +
+        "read as a measurement — the `state` is what tells them apart, and no " +
+        "`populationLabel` is issued. No LLM call, and nothing is written. " +
         STACK_ARG_REQUIRED_NOTE,
       inputSchema: { stackId: STACK_ID_SCHEMA },
     },

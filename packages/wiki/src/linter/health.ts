@@ -577,7 +577,7 @@ function axisReports(axis: HealthAxisIdV1, run: HealthRunV1): readonly HealthAxi
 /**
  * Build the health block for one lint run.
  *
- * Always lists ALL five axes, in {@link HEALTH_AXIS_IDS} order, with an axis repeated
+ * Always lists ALL eight axes, in {@link HEALTH_AXIS_IDS} order, with an axis repeated
  * ADJACENTLY once per direction it reports (A1 can report two; see that constant).
  * Nothing here reads or writes a page: it formats what the checks measured, and states
  * plainly what they did not.
