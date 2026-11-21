@@ -160,6 +160,30 @@ c60b22ec feat(lint): add the threat axis with MEDIUM as the error default
 6f3f3e27 docs(odd): track the lint threat tiers
 ```
 
+**The reviewable unit, measured against LOCAL `main` and not against `origin/main`.** At `a838b4ad`, the head immediately below the commit that carries this paragraph, `git rev-list --count main..HEAD` prints `17` and `git diff --shortstat main..HEAD` prints ` 24 files changed, 1997 insertions(+), 52 deletions(-)`; the commit that carries this paragraph adds itself as the eighteenth, so a reader measuring at the tip sees the range grow by that commit alone. That range is what a reviewer is being asked to read. It is deliberately not a comparison against `origin/main`: `origin/main` is an ancestor of local `main` and at this head is `135` commits behind it (`git rev-list --count origin/main..main` -> `135`), so a figure taken against `origin/main` credits this branch with work this branch did not do. `git log --oneline main..HEAD` reports seventeen commits — the fifteen in the block above, which was copied at `80e24446`, plus the two that follow it: `c5af75e1 docs(odd): correct the citation count and close the threat tiers record` and `a838b4ad docs(odd): record the lint-kg description repair in L14`. Per commit, `git log --format='%h %s' --shortstat 6f3f3e27^..HEAD`, newest first as git prints it:
+
+```text
+a838b4ad   1 file changed, 1 insertion(+), 1 deletion(-)
+c5af75e1   1 file changed, 46 insertions(+), 2 deletions(-)
+80e24446   3 files changed, 4 insertions(+), 4 deletions(-)
+7627f5fb   3 files changed, 24 insertions(+), 6 deletions(-)
+8f984578   1 file changed, 33 insertions(+), 1 deletion(-)
+1e047e95   2 files changed, 28 insertions(+), 3 deletions(-)
+bdd461b2   1 file changed, 18 insertions(+), 6 deletions(-)
+35df11a5   1 file changed, 49 insertions(+), 12 deletions(-)
+92965ff9   1 file changed, 1 insertion(+), 1 deletion(-)
+370b9d5e   2 files changed, 258 insertions(+), 2 deletions(-)
+de016d33   3 files changed, 13 insertions(+), 13 deletions(-)
+aaa524d2   2 files changed, 48 insertions(+), 1 deletion(-)
+36b9b1ab   2 files changed, 413 insertions(+), 4 deletions(-)
+f6bd5270   5 files changed, 509 insertions(+), 2 deletions(-)
+d860632b   6 files changed, 103 insertions(+), 28 deletions(-)
+c60b22ec   5 files changed, 406 insertions(+)
+6f3f3e27   1 file changed, 77 insertions(+)
+```
+
+Those per-commit figures do not add up to the range totals and are not supposed to: summing them gives 2031 insertions and 86 deletions against the range's 1997 and 52, because a line inserted by one commit and rewritten by a later one is counted by both, and a file touched by two commits is counted twice.
+
 **T1 through T7 are complete, and every task's commit is recorded in `## Tasks`.** T1 `6f3f3e27`; T2 `c60b22ec` + `d860632b`; T3 `f6bd5270`; T4 `36b9b1ab` + `aaa524d2` + `de016d33`; T5 `370b9d5e` + `92965ff9`; T6 `35df11a5` + `bdd461b2`; T7 `1e047e95` + `8f984578`. The three commits above T7's record are documentation repairs, not additional tasks: `7627f5fb` and `80e24446` repaired citations and one tool docblock (L14), and the commit carrying this line corrects L13 and closes the record.
 
 **The gates, each run separately, carried from L12 with nothing upgraded.** Every one ran in the foreground under `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH"`, none through `pnpm run gates:static`.
@@ -169,7 +193,7 @@ c60b22ec feat(lint): add the threat axis with MEDIUM as the error default
 - `pnpm run typecheck:kg` — passed. Exit 0: `KG package type-check: 450 files checked; 0 diagnostics baselined across 0 entries in packages/llmwiki-kg/ts/tsconfig.json; no regression.`
 - `pnpm run lint` — passed. Exit 0: `ESLint ratchet: 1958 files scanned; 556 baseline violations in 394 files across 421 rule/file entries; no regression.`
 - `pnpm run fallow:ci` — exit 0, and NOT fully green. Its verdict line reads `Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since main (verdict pass; 0 dead-code, 0 complexity, 0 duplication inherited, not counted)`, but it also prints `WARN Skipped 13 package.json entry points outside project root or containing parent directory traversal: ../../scripts/package-tasks.ts (9x), ../../../scripts/package-tasks.ts (4x)`. Thirteen entry points of the dead-code scan were never walked, so its "0 dead-code introduced" is a verdict about a partial graph. This record does not call it green.
-- `pnpm run fallow:kg` — exit 0, and NOT fully green for the same reason. The JSON document it prints says `"verdict": "pass"` with `changed_files_count: 21`, `head_sha: 1e047e95`, `gate: new-only` and every `*_introduced` counter at 0, while its stderr carries `WARN Skipped 4 package.json entry points outside project root or containing parent directory traversal: ../../../scripts/package-tasks.ts (4x)`. Four entry points were skipped, so the same caveat applies. Not called green either.
+- `pnpm run fallow:kg` — exit 0, and NOT fully green for the same reason. The JSON document it prints says `"verdict": "pass"` with `changed_files_count: 21`, `head_sha: 1e047e95`, `gate: new-only` and every `*_introduced` counter at 0, while its stderr carries `WARN Skipped 4 package.json entry points outside project root or containing parent directory traversal: ../../../scripts/package-tasks.ts (4x)`. Four entry points were skipped, so the same caveat applies. Not called green either. Both fallow gates exited 0 while skipping `package.json` entry points — 13 for `fallow:ci` and 4 for `fallow:kg` — so their "0 introduced" verdict covers a dependency graph that was only partly walked, and dead-code coverage is **partial at this head**, not complete.
 - `pnpm run build` — passed. Exit 0. Tail: `ESM dist/index.js 1.03 MB`, `ESM dist/api.js 1.47 MB`, `DTS Build success in 6344ms`, `DTS dist/index.d.ts 38.96 KB`, `DTS dist/compiler-sdk.d.ts 311.00 B`. The pre-existing `"configuredDatabaseUrl" is imported from external module "@repo/kg" but never used in "packages/wiki/src/dimensions/activation.ts"` warning rides along unchanged.
 - `pnpm run test:affected` — exited `78`, which is the DECLINE: neither a pass nor a failure. It computed suite-wide reach, printed the command the full tier wants, and did not run it.
 
