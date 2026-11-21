@@ -260,11 +260,13 @@ interface CollectedLintRun {
    */
   readonly missingLinks?: HealthAxisMeasurementV1;
   /**
-   * A8's measurement: the `duplicate-concept` findings, over every page whose title this run
-   * could compare.
+   * A8's measurement: the `duplicate-concept` findings, over every page this run examined.
    *
    * The axis DETECTS NOTHING: the shipped rule owns the comparison, so no second normalizer can
    * disagree with it inside one report (`packages/wiki/src/linter/duplicate-title.ts`, L12).
+   * Its population carries no title filter either (L14): the pages the rule reported are pages
+   * this run read, and an axis that refused one of them for being named nothing would go dark on
+   * a run that had already reported it.
    */
   readonly duplicateTitles?: HealthAxisMeasurementV1;
   /**
@@ -429,7 +431,7 @@ interface CollectedGroups {
   readonly orphans: HealthAxisMeasurementV1;
   /** A7, measured over the candidate pairs those pages put in front of the matcher. */
   readonly missingLinks: HealthAxisMeasurementV1;
-  /** A8, measured over the shipped rule's findings on the pages this run could compare. */
+  /** A8, measured over the shipped rule's findings on every page this run examined. */
   readonly duplicateTitles: HealthAxisMeasurementV1;
 }
 

@@ -1,8 +1,8 @@
 /**
  * @file test/linter/duplicate-title.test.ts
  * @description A8 duplicate title as an AXIS over the shipped `duplicate-concept` findings
- * (`odd/tasks/wiki-maintenance-checks.md` S4, S5, S5a; task T4): the axis reports what that rule
- * reported, over the pages whose title could be compared at all.
+ * (`odd/tasks/wiki-maintenance-checks.md` S4, S5, S5a, L14; task T4): the axis reports what that
+ * rule reported, over every page the run examined.
  *
  * WHY THIS SUITE READS THE PUBLIC REPORT AND NOT THE MODULE. The axis used to have a detector of
  * its own, and a suite that called that detector directly could not tell the difference between
@@ -95,6 +95,31 @@ function reportedByTheRule(summary: LintSummary): string[] {
     .sort();
 }
 
+/**
+ * The assertions every measured A8 entry owes, in one place: the axis measured, the count it
+ * reported, the population it was measured against, the subset relation the substrate refuses to
+ * break (S5a), and items that are exactly the pages the rule reported — never a page invented from
+ * a title comparison of the axis's own.
+ *
+ * @param summary - What `lint` returned.
+ * @param expected - The count and population this corpus must produce.
+ * @returns A8's entry, for the assertions only one case makes.
+ */
+function expectMeasuredOverCorpus(
+  summary: LintSummary,
+  expected: { readonly count: number; readonly population: number },
+): HealthAxisReportV1 {
+  const entry = a8Of(summary);
+  expect({ state: entry.state, count: entry.count, population: entry.population }).toEqual({
+    state: "measured",
+    count: expected.count,
+    population: expected.population,
+  });
+  expect(entry.count).toBeLessThanOrEqual(entry.population);
+  expect([...entry.items.map((item) => item.id)].sort()).toEqual(reportedByTheRule(summary));
+  return entry;
+}
+
 describe("A8 measures the duplicate-concept findings", () => {
   it("reports the pages the shipped rule collided, over a non-empty population", async () => {
     const summary = await lintWiki([
@@ -103,17 +128,10 @@ describe("A8 measures the duplicate-concept findings", () => {
       { directory: "concepts", slug: "graph", title: "Graph" },
     ]);
 
-    const entry = a8Of(summary);
+    const entry = expectMeasuredOverCorpus(summary, { count: 2, population: 3 });
 
-    // (i) a verbatim collision is reported, and the population is a real denominator.
-    expect(entry.state).toBe("measured");
-    expect(entry.count).toBeGreaterThanOrEqual(1);
-    expect(entry.population).toBeGreaterThan(0);
-    // (iii) the count can never exceed the population it was measured against (S5a).
-    expect(entry.count).toBeLessThanOrEqual(entry.population);
-    // (iv) the items name exactly the pages the rule reported — not the page that only shares
-    // the corpus, and not a page invented from a title comparison of the axis's own.
-    expect([...entry.items.map((item) => item.id)].sort()).toEqual(reportedByTheRule(summary));
+    // The items name the two pages the rule collided and NOT the third page, which only shares
+    // the corpus: a page invented from a comparison of the axis's own would appear here.
     expect(entry.items.map((item) => item.id).sort())
       .toEqual(["concepts/transformer", "queries/transformer-notes"]);
   });
@@ -125,13 +143,34 @@ describe("A8 measures the duplicate-concept findings", () => {
       { directory: "concepts", slug: "graph", title: "Graph" },
     ]);
 
-    const entry = a8Of(summary);
-
-    expect(entry.state).toBe("measured");
-    expect(entry.count).toBe(0);
     // Not "0 of 0": three pages were examined and no two titles agree.
-    expect(entry.population).toBe(3);
+    const entry = expectMeasuredOverCorpus(summary, { count: 0, population: 3 });
     expect(entry.items).toEqual([]);
     expect(reportedByTheRule(summary)).toEqual([]);
+  });
+});
+
+/**
+ * The inconsistency this case pins (L14), kept in its own block because it is a different fact
+ * from the two above: `duplicate-concept` groups by NORMALIZED title, so two titles that
+ * normalize to `""` are one title to it and both of their pages are reported as errors. An axis
+ * that dropped those pages from its population measured nothing and rendered `no-verificado`
+ * while the run carried two errors — an axis declining to measure what the report demonstrably
+ * found. The population is therefore every page the run read, whatever its title normalizes to.
+ */
+describe("A8 over pages whose title normalizes to nothing", () => {
+  it("counts them, because the shipped rule reported them", async () => {
+    const summary = await lintWiki([
+      { directory: "concepts", slug: "blank-a", title: "   " },
+      { directory: "queries", slug: "blank-b", title: "    " },
+    ]);
+
+    // The shipped rule reports them, and it is the only detector in the report.
+    expect(reportedByTheRule(summary)).toEqual(["concepts/blank-a", "queries/blank-b"]);
+    expect(summary.errors).toBe(2);
+
+    // The axis MEASURES what is there instead of re-deciding what deserves measuring: both pages
+    // are in the population, so the two findings are reported over two pages and not over none.
+    expectMeasuredOverCorpus(summary, { count: 2, population: 2 });
   });
 });

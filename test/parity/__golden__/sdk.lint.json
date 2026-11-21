@@ -93,7 +93,7 @@
         "count": 0,
         "items": [],
         "population": 7,
-        "populationLabel": "pages examined: every page the run read, concept pages and query pages together, whose title is not empty after normalization, each page counted once whatever the number of pages that share its title (a page whose title normalizes to an empty string is not a candidate and is not counted here)",
+        "populationLabel": "pages examined: every page the run read, concept pages and query pages together, each page counted once whatever the number of pages that share its title (no page is filtered out by its title here: a page whose title normalizes to an empty string is reported by the shipped rule like any other and is counted and measured on this axis like any other)",
         "state": "measured"
       }
     ],

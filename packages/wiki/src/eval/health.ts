@@ -3,8 +3,9 @@
  *
  * Aggregates the output of all 10+ lint rules into a single 0–100 score.
  * Errors on critical rules (broken links/citations, duplicates) cost 4 pts
- * each; contradicted pages cost 2 pts; all other warnings/info cost 1 pt each.
- * The final score is clamped to [0, 100].
+ * each; contradicted pages cost 2 pts; all other warnings/info cost 1 pt each,
+ * except the maintenance OBSERVATIONS named in OBSERVATION_RULES, which cost
+ * nothing. The final score is clamped to [0, 100].
  */
 
 import {
@@ -38,8 +39,25 @@ const ERROR_RULES = new Set([
   "duplicate-concept",
 ]);
 
+/**
+ * Rules whose findings are MAINTENANCE OBSERVATIONS rather than page-quality defects: their
+ * severity is `info`, and their purpose is to be COUNTED in the lint health report
+ * (`lint().health`, axes A6 and A7) — never to score a page. An orphan article is not a defect
+ * (Wikipedia is full of them), and a lexical missing-link hit is an observation, because the
+ * matcher cannot disambiguate homonyms.
+ *
+ * Excluded BY RULE ID, not by severity, and deliberately so. What an `info` finding costs in
+ * general is a product decision this list does not make: `pending-target` is an info-severity
+ * shipped rule with its own named zero, and a future info rule inherits the default rather than
+ * arriving free by accident. These two ids were registered by the maintenance-checks feature and
+ * charged one point each only because the default says "any non-error costs 1" — which silently
+ * moved every score of a corpus carrying an orphan or an unlinked mention.
+ */
+const OBSERVATION_RULES = new Set(["orphan-concept", "missing-link"]);
+
 /** Compute the point deduction for a single lint result. */
 export function deductionFor(result: LintResult): number {
+  if (OBSERVATION_RULES.has(result.rule)) return 0;
   if (result.rule === "pending-target") return 0;
   if (ERROR_RULES.has(result.rule)) return ERROR_DEDUCTION;
   if (result.rule === "contradicted-page") return CONTRADICTED_DEDUCTION;

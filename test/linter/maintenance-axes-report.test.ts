@@ -194,7 +194,7 @@ describe("the ordinary lint report carries the three maintenance axes", () => {
       population: 12,
       ids: ["concepts/alpha-subject", "concepts/twin-one", "concepts/twin-two"],
     });
-    // A8: both halves of the collision, over every page with a comparable title.
+    // A8: both halves of the collision, over every page the run read.
     expectMeasuredAxis(health, "A8-duplicate-title", {
       count: 2,
       population: 4,

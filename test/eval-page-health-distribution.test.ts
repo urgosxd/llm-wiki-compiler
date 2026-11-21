@@ -72,6 +72,23 @@ describe("evaluatePageHealthDistribution", () => {
     expect(result.perPage[0].tier).toBe("broken");
   });
 
+  it("scores a page carrying only maintenance observations as a healthy 100", async () => {
+    // Each page names the other without linking it, and links nothing at all, so every finding
+    // on it is a maintenance observation: one `orphan-concept` and one `missing-link`.
+    await env.writeConcept("alpha-subject", fm("Alpha Subject") +
+      "This page discusses Beta Subject at length and never links it.\n");
+    await env.writeConcept("beta-subject", fm("Beta Subject") +
+      "This page discusses Alpha Subject at length and never links it.\n");
+    const result = await evaluatePageHealthDistribution(env.dir);
+    const alpha = result.perPage.find((p) => p.slug === "concepts/alpha-subject");
+    // Neither observation is charged to the page, so its score is what it was before these two
+    // rules existed. They are still REPORTED as its issues — an observation scores nothing and
+    // hides nothing.
+    expect(alpha?.score).toBe(100);
+    expect(alpha?.tier).toBe("healthy");
+    expect(alpha?.topIssues.sort()).toEqual(["missing-link", "orphan-concept"]);
+  });
+
   it("sorts perPage worst first", async () => {
     await env.writeConcept("good", fm("Good") + "Clean page content.\n");
     await env.writeConcept("bad", fm("Bad") +

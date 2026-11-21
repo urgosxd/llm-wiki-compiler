@@ -115,7 +115,7 @@ export const MAINTENANCE_PAGES: readonly MaintenancePage[] = [
  * - A7 counts (page, concept) candidate pairs: each of the 3 concept pages paired with each of
  *   the other 2, every one of them carrying a name of at least the declared minimum length. 6.
  *   Exactly one pair is unlinked — `alpha` names `beta` — so its count is 1.
- * - A8 counts pages whose title survives normalization, concepts and queries together: 4. It
+ * - A8 counts every page the run read, concepts and queries together, with no title filter: 4.
  *   measures the `duplicate-concept` findings of the run, and the shipped rule reports both
  *   halves of the `Shared Title` / `Shared  Title` collision as errors, so its count is 2 —
  *   the measurements are the rule's findings, never a comparison of the axis's own.

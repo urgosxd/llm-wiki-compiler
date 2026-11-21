@@ -8,6 +8,11 @@ import { evaluateHealth } from "../packages/wiki/src/eval/health.js";
 import { seedPendingCandidate } from "./fixtures/candidate-queue.js";
 import { useLintTempRoot } from "./fixtures/lint-temp-root.js";
 
+/** A concept page with complete frontmatter and enough body to pass the length rules. */
+function page(title: string, body: string): string {
+  return `---\ntitle: ${title}\nsources: []\nsummary: A concept.\ncreatedAt: 2024-01-01\nupdatedAt: 2024-01-01\n---\n\n${body}\n`;
+}
+
 describe("evaluateHealth", () => {
   const env = useLintTempRoot("eval-health");
 
@@ -103,6 +108,57 @@ describe("evaluateHealth", () => {
 
     const result = await evaluateHealth(env.dir);
     expect(result.pendingReviews).toBe(1);
+    expect(result.score).toBe(100);
+  });
+});
+
+/**
+ * The two maintenance rules are OBSERVATIONS, not page-quality defects: severity `info`, and
+ * their purpose is to be counted in the lint health report (`lint().health`), not to score a
+ * page. Registering them moved every eval score of a corpus carrying one, because the score
+ * charges a point to every non-error finding — a delta this feature caused, closed here by
+ * excluding the two rule ids by name. Every existing score must be exactly what it was before
+ * these rules existed (odd/tasks/wiki-maintenance-checks.md L14).
+ */
+describe("evaluateHealth over maintenance observations", () => {
+  const env = useLintTempRoot("eval-health-observations");
+
+  it("scores a page whose only finding is an orphan concept at 100", async () => {
+    await env.writeConcept(
+      "loner",
+      page("Loner Concept", "This page has enough body to avoid the empty-page threshold."),
+    );
+
+    const result = await evaluateHealth(env.dir);
+    // The observation is still REPORTED — it is a finding of the run, not a silent page — and
+    // only its price is zero.
+    const orphan = result.rules.find((r) => r.rule === "orphan-concept");
+    expect(orphan?.count).toBe(1);
+    expect(orphan?.deduction).toBe(0);
+    expect(result.score).toBe(100);
+  });
+
+  it("scores a corpus whose only findings are orphan concepts and missing links at 100", async () => {
+    await env.writeConcept(
+      "alpha-subject",
+      page("Alpha Subject", "This page discusses Beta Subject at length and never links it."),
+    );
+    await env.writeConcept(
+      "beta-subject",
+      page("Beta Subject", "This page discusses Alpha Subject at length and never links it."),
+    );
+
+    const result = await evaluateHealth(env.dir);
+    // The deduction list for this corpus contains no maintenance rule: every entry that is one
+    // costs nothing, and no non-error rule was re-weighted to make that true.
+    const observations = result.rules
+      .filter((r) => r.rule === "orphan-concept" || r.rule === "missing-link")
+      .map((r) => `${r.rule} count=${r.count} deduction=${r.deduction}`)
+      .sort();
+    expect(observations).toEqual([
+      "missing-link count=2 deduction=0",
+      "orphan-concept count=2 deduction=0",
+    ]);
     expect(result.score).toBe(100);
   });
 });
