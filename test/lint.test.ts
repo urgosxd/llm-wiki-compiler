@@ -263,7 +263,15 @@ describe("checkBrokenCitations", () => {
 describe("lint orchestrator", () => {
   it("returns a summary with zero counts for a clean wiki", async () => {
     const longBody = "This is a sufficiently long body that exceeds the minimum character threshold for content.";
-    await writeConcept("clean", `---\ntitle: Clean Page\nsummary: A clean page.\n---\n${longBody}`);
+    // TWO pages that link EACH OTHER, and the second one is what makes the fixture clean.
+    // Under S2 of `odd/tasks/wiki-maintenance-checks.md` a concept page connected to no other
+    // concept page is an observed orphan — a maintenance observation, not a defect — so a single
+    // unlinked page is no longer a clean wiki and this fixture would be asserting a premise that
+    // stopped being true. Cleanliness now means CONNECTED: each page links the other, which the
+    // orphan axis counts as a connection in both directions, so the zero counts below stay the
+    // fact this case was written for instead of being relaxed to tolerate a finding.
+    await writeConcept("clean", `---\ntitle: Clean Page\nsummary: A clean page.\n---\n${longBody} See [[clean-peer|the peer page]].`);
+    await writeConcept("clean-peer", `---\ntitle: Clean Peer\nsummary: A clean peer page.\n---\n${longBody} Back to [[clean]].`);
 
     const summary = await lint(tmpDir);
     expect(summary.errors).toBe(0);

@@ -69,12 +69,12 @@ function collapseAdjacent(ids: readonly HealthAxisIdV1[]): HealthAxisIdV1[] {
 }
 
 describe("the health block is part of the ordinary lint report", () => {
-  it("lists all five axes, in the documented A1..A5 order", async () => {
+  it("lists all eight axes, in the documented A1..A8 order", async () => {
     const health = healthOf(await lint(await fileBackedWiki()));
     const ids = health.axes.map((axis) => axis.axis);
 
     // Coverage FIRST, and every axis present exactly once once its adjacent repeats are
-    // collapsed: A1 may report one entry per direction, A2..A5 report one each.
+    // collapsed: A1 may report one entry per direction, A2..A8 report one each.
     expect(ids[0]).toBe("A1-coverage");
     expect(collapseAdjacent(ids)).toEqual([...HEALTH_AXIS_IDS]);
   });

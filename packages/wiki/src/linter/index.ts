@@ -44,6 +44,9 @@ import { buildHealthReportV1, type HealthAxisEntryV1, type HealthAxisIdV1, type 
 import { measurePageSourceAxes, type PageSourceAxesV1 } from "./coverage.js";
 import { measureFreshness } from "./freshness-axis.js";
 import { measureBrokenWikilinks } from "./links-axis.js";
+import { checkOrphanConcepts, measureOrphanConcepts } from "./orphan-concept.js";
+import { checkMissingLinks, measureMissingLinks } from "./missing-link.js";
+import { checkDuplicateTitles, measureDuplicateTitles } from "./duplicate-title.js";
 import { measureExportAgreement } from "./export-axis.js";
 import { collectExportPages } from "../export/collect.js";
 
@@ -104,6 +107,12 @@ const RULES_WITHOUT_SCHEMA: ReadonlyArray<RegisteredPlainRule> = [
   { rule: checkEventChain, tier: "deterministic" },
   // Embeddings not yet computed: a derived view is behind, nothing is wrong.
   { rule: checkPendingEmbeddings, tier: "derived-view" },
+  // The three maintenance checks of `odd/tasks/wiki-maintenance-checks.md`: deterministic
+  // observations over the pages themselves, each measured on its own axis (A6-A8). They are
+  // appended so the registry order the frozen parity suites pin cannot shift beneath them.
+  { rule: checkOrphanConcepts, tier: "deterministic" },
+  { rule: checkMissingLinks, tier: "deterministic" },
+  { rule: checkDuplicateTitles, tier: "deterministic" },
 ];
 
 /** Lint rules that need the resolved schema to know per-kind expectations. */
@@ -232,6 +241,29 @@ interface CollectedLintRun {
    */
   readonly links?: HealthAxisMeasurementV1;
   /**
+   * A6's measurement: the orphan concepts, over the concept pages this run examined.
+   *
+   * The rule decides which pages are orphans and this axis counts what it reported against the
+   * pages it read (`packages/wiki/src/linter/orphan-concept.ts`), so the axis and the rule
+   * cannot claim two different truths about one Stack.
+   */
+  readonly orphans?: HealthAxisMeasurementV1;
+  /**
+   * A7's measurement: the unlinked mentions, over the candidate pairs this run examined.
+   *
+   * The population is PAIRS, not pages: the count is one finding per (page, concept) pair, and a
+   * page count could not bound it (`packages/wiki/src/linter/missing-link.ts`, S5a).
+   */
+  readonly missingLinks?: HealthAxisMeasurementV1;
+  /**
+   * A8's measurement: the colliding titles, over the pages this run could compare.
+   *
+   * One measurement, not one per page directory: the collision is representable across
+   * directories, so a per-directory comparison would never see it
+   * (`packages/wiki/src/linter/duplicate-title.ts`).
+   */
+  readonly duplicateTitles?: HealthAxisMeasurementV1;
+  /**
    * A5's entries: the export document's references that no node in it declares, and the
    * direction this repository cannot produce at all.
    *
@@ -249,13 +281,16 @@ interface CollectedLintRun {
  * than being written into the report here: the substrate owns what a measurement must prove, and
  * this function must not be able to hand it one that does not. An axis nothing measured is still
  * reported — as `no-verificado`, with its own reason — because {@link buildHealthReportV1} always
- * lists all five.
+ * lists all eight.
  *
  * @param run - What this run collected.
  * @returns The health block, with an explicit state on every axis.
  */
 function healthFor(run: CollectedLintRun): HealthReportV1 {
-  const { hasRecordedSources, pageSources, freshness, links, linkGraph } = run;
+  const {
+    hasRecordedSources, pageSources, freshness, links, orphans, missingLinks, duplicateTitles,
+    linkGraph,
+  } = run;
   const measured: Partial<Record<HealthAxisIdV1, HealthAxisMeasurementsV1>> = {
     ...(pageSources === undefined
       ? {}
@@ -263,6 +298,9 @@ function healthFor(run: CollectedLintRun): HealthReportV1 {
     ...(freshness === undefined ? {} : { "A2-freshness": freshness }),
     ...(links === undefined ? {} : { "A4-broken-wikilink": links }),
     ...(linkGraph === undefined ? {} : { "A5-link-graph": linkGraph }),
+    ...(orphans === undefined ? {} : { "A6-orphan-concept": orphans }),
+    ...(missingLinks === undefined ? {} : { "A7-missing-link": missingLinks }),
+    ...(duplicateTitles === undefined ? {} : { "A8-duplicate-title": duplicateTitles }),
   };
   if (Object.keys(measured).length === 0) return buildHealthReportV1({ hasRecordedSources });
   return buildHealthReportV1({ hasRecordedSources, measured });
@@ -369,6 +407,9 @@ async function collectTieredGroups(
     pageSources,
     freshness: collected.freshness,
     links: collected.links,
+    orphans: collected.orphans,
+    missingLinks: collected.missingLinks,
+    duplicateTitles: collected.duplicateTitles,
     linkGraph,
   };
 }
@@ -380,6 +421,12 @@ interface CollectedGroups {
   readonly freshness: HealthAxisMeasurementV1;
   /** A4, measured over the pages this run examined and the findings its rule reported. */
   readonly links: HealthAxisMeasurementV1;
+  /** A6, measured over the same pages and the same findings object, in the same run. */
+  readonly orphans: HealthAxisMeasurementV1;
+  /** A7, measured over the candidate pairs those pages put in front of the matcher. */
+  readonly missingLinks: HealthAxisMeasurementV1;
+  /** A8, measured over the pages this run could compare by title. */
+  readonly duplicateTitles: HealthAxisMeasurementV1;
 }
 
 /** The rule fan-out itself, run with a corpus already in scope. */
@@ -417,10 +464,18 @@ async function collectGroupsInScope(
     Promise.all(RULES_WITH_FRESHNESS.map(async (entry) => ({ tier: entry.tier, results: await entry.rule(root, freshness) }))),
   ]);
   const defaultResults = [...plain, ...schemaGroups, ...freshnessGroups];
-  // A4 reads the findings THIS run produced, so its numerator cannot describe a different
-  // execution than the one whose rules reported them.
-  const linksAxis = measureBrokenWikilinks(pages, defaultResults.flatMap((group) => group.results));
-  return { groups: defaultResults, freshness: freshnessAxis, links: linksAxis };
+  // A4 and the three maintenance axes read the findings THIS run produced and the pages THIS run
+  // read, so no axis can describe a different execution than the one whose rules reported them.
+  const findings = defaultResults.flatMap((group) => group.results);
+  const linksAxis = measureBrokenWikilinks(pages, findings);
+  return {
+    groups: defaultResults,
+    freshness: freshnessAxis,
+    links: linksAxis,
+    orphans: measureOrphanConcepts(pages, findings),
+    missingLinks: measureMissingLinks(pages, findings),
+    duplicateTitles: measureDuplicateTitles(pages, findings),
+  };
 }
 
 /**

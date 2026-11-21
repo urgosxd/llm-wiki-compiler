@@ -142,6 +142,10 @@ describe("every rule's tier is pinned", () => {
       // judgement about a page, and it must not depend on a profile being installed.
       { rule: "checkEventChain", tier: "deterministic" },
       { rule: "checkPendingEmbeddings", tier: "derived-view" },
+      // The three maintenance checks: deterministic observations over the pages themselves.
+      { rule: "checkOrphanConcepts", tier: "deterministic" },
+      { rule: "checkMissingLinks", tier: "deterministic" },
+      { rule: "checkDuplicateTitles", tier: "deterministic" },
       { rule: "checkSchemaCrossLinks", tier: "deterministic" },
       { rule: "checkStalePages", tier: "derived-view" },
     ]);

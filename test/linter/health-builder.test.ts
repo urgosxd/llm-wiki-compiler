@@ -59,6 +59,18 @@ function asSupplied(measurement: Record<string, unknown>): HealthAxisMeasurement
   return measurement as unknown as HealthAxisMeasurementV1;
 }
 
+/**
+ * The whole axis list in documented order, as the report must emit it for a run that
+ * registered two A1 directions: A1 adjacent and first, then A2..A8 one entry each.
+ *
+ * A module constant rather than an inline array so the pin stays one assertion a reader can
+ * check against `HEALTH_AXIS_IDS` without the case growing past the function length ratchet.
+ */
+const REPORT_AXIS_ORDER: readonly HealthAxisIdV1[] = [
+  "A1-coverage", "A1-coverage", "A2-freshness", "A3-fake-source", "A4-broken-wikilink", "A5-link-graph",
+  "A6-orphan-concept", "A7-missing-link", "A8-duplicate-title",
+];
+
 /** The A1 report the builder produces for one supplied measurement. */
 function a1(measurement: HealthAxisMeasurementV1): HealthAxisReportV1 {
   const report = buildHealthReportV1({
@@ -245,10 +257,8 @@ describe("several directions stay adjacent, and a single-direction axis gains no
       measured: { "A1-coverage": [PAGE_MEASUREMENT, SOURCE_MEASUREMENT] },
     });
 
-    // A1's entries are ADJACENT and first, then A2..A5 in documented order.
-    expect(report.axes.map((entry) => entry.axis)).toEqual([
-      "A1-coverage", "A1-coverage", "A2-freshness", "A3-fake-source", "A4-broken-wikilink", "A5-link-graph",
-    ]);
+    // A1's entries are ADJACENT and first, then A2..A8 in documented order.
+    expect(report.axes.map((entry) => entry.axis)).toEqual([...REPORT_AXIS_ORDER]);
     const [pageSide, sourceSide] = report.axes;
     // Each entry states its own direction, count and denominator: two facts, two entries.
     expect([pageSide, sourceSide].map((entry) => ({

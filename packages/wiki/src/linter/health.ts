@@ -57,13 +57,14 @@
 
 import { measureAttribution, type HealthAttributionV1 } from "./attribution-axis.js";
 
-/** The five health axes, in the order the report lists them. */
+/** The eight health axes, in the order the report lists them. */
 export type HealthAxisIdV1 =
   | "A1-coverage" | "A2-freshness" | "A3-fake-source"
-  | "A4-broken-wikilink" | "A5-link-graph";
+  | "A4-broken-wikilink" | "A5-link-graph"
+  | "A6-orphan-concept" | "A7-missing-link" | "A8-duplicate-title";
 
 /**
- * The axis ids in documented order (A1…A5).
+ * The axis ids in documented order (A1…A8).
  *
  * ORDER IS THE CONTRACT: the report lists the axes in exactly this order, so a
  * consumer that reads `axes[0]` reads coverage and nothing else.
@@ -73,7 +74,7 @@ export type HealthAxisIdV1 =
  * both of its entries are adjacent, in this position, in a fixed order — the
  * page-side direction (concept pages a compile named that record no source) FIRST,
  * then the source-side direction (compiled source documents that produced no concept
- * page). A2, A3, A4 and A5 have one direction each, so each appears exactly once,
+ * page). A2, A3, A4, A5, A6, A7 and A8 have one direction each, so each appears exactly once,
  * after A1's block. A consumer that wants "the axis" must therefore collect every
  * entry with that id; a consumer that reads `axes[0]` still reads A1's first
  * direction and nothing else.
@@ -84,6 +85,9 @@ export const HEALTH_AXIS_IDS: readonly HealthAxisIdV1[] = [
   "A3-fake-source",
   "A4-broken-wikilink",
   "A5-link-graph",
+  "A6-orphan-concept",
+  "A7-missing-link",
+  "A8-duplicate-title",
 ];
 
 /**
@@ -208,8 +212,10 @@ export { HEALTH_ATTRIBUTION_REASON } from "./attribution-axis.js";
  * A1 asks whether a page has a source and whether a source produced a page; A2
  * asks whether the page still matches the source's content; A3 asks whether the
  * page's source reference resolves. With no recorded sources all three are
- * unmeasurable, while A4 (a wikilink target in this Stack) and A5 (a derived view
- * versus what it derives from) are page-level questions that do not need them.
+ * unmeasurable, while A4 (a wikilink target in this Stack), A5 (a derived view
+ * versus what it derives from) and the maintenance axes A6-A8 (connections, unlinked
+ * mentions and shared titles, all read from the pages themselves) are page-level
+ * questions that do not need them.
  */
 const AXES_NEEDING_RECORDED_SOURCES: Readonly<Record<HealthAxisIdV1, boolean>> = {
   "A1-coverage": true,
@@ -217,6 +223,9 @@ const AXES_NEEDING_RECORDED_SOURCES: Readonly<Record<HealthAxisIdV1, boolean>> =
   "A3-fake-source": true,
   "A4-broken-wikilink": false,
   "A5-link-graph": false,
+  "A6-orphan-concept": false,
+  "A7-missing-link": false,
+  "A8-duplicate-title": false,
 };
 
 /**

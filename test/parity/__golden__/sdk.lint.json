@@ -54,6 +54,47 @@
         "population": 0,
         "reason": "A5 link-graph integrity's duplicate-node-id direction was not measured: the export document cannot declare two nodes with the same @id, because a page is keyed by (page_directory, slug) on the row backend (packages/wiki/src/dimensions/wiki/schema.sql:106) and the disk collector reads at most one file per stem per directory, so a colliding @id is a state the exporter cannot reach rather than one it keeps clean — and a measured zero over it would be a green that proves nothing.",
         "state": "no-verificado"
+      },
+      {
+        "axis": "A6-orphan-concept",
+        "count": 4,
+        "items": [
+          {
+            "detail": "wiki/concepts/Foo Bar.md is connected to no other concept page in this Stack",
+            "id": "concepts/Foo Bar"
+          },
+          {
+            "detail": "wiki/concepts/empty-edge.md is connected to no other concept page in this Stack",
+            "id": "concepts/empty-edge"
+          },
+          {
+            "detail": "wiki/concepts/orphan.md is connected to no other concept page in this Stack",
+            "id": "concepts/orphan"
+          },
+          {
+            "detail": "wiki/concepts/研究.md is connected to no other concept page in this Stack",
+            "id": "concepts/研究"
+          }
+        ],
+        "population": 6,
+        "populationLabel": "concept pages examined: every page that is not a query page, each counted once whatever the number of links it carries in either direction (query pages are outside every axis and are not counted here)",
+        "state": "measured"
+      },
+      {
+        "axis": "A7-missing-link",
+        "count": 0,
+        "items": [],
+        "population": 25,
+        "populationLabel": "candidate pairs examined: every concept page paired with every other concept that has at least one normalized name of 4 or more characters, each pair counted once whatever the number of mentions it carries (query pages are outside every axis and are not counted here)",
+        "state": "measured"
+      },
+      {
+        "axis": "A8-duplicate-title",
+        "count": 0,
+        "items": [],
+        "population": 7,
+        "populationLabel": "pages examined: every page the run read, concept pages and query pages together, whose title is not empty after normalization, each page counted once whatever the number of pages that share its title (a page whose title normalizes to an empty string is not a candidate and is not counted here)",
+        "state": "measured"
       }
     ],
     "scope": {
@@ -65,7 +106,7 @@
       "statement": "Health axes measure concept pages only; query pages are not counted in any axis. The errors, warnings and info totals above come from the existing rules, which cover both concept pages and query pages."
     }
   },
-  "info": 0,
+  "info": 4,
   "results": [
     {
       "file": "<ROOT>/wiki/concepts/orphan.md",
@@ -90,6 +131,30 @@
       "message": "Page body is empty or too short (< 50 chars)",
       "rule": "empty-page",
       "severity": "warning"
+    },
+    {
+      "file": "<ROOT>/wiki/concepts/Foo Bar.md",
+      "message": "Orphan concept — no wikilink to another concept page, and no other concept page links to it.",
+      "rule": "orphan-concept",
+      "severity": "info"
+    },
+    {
+      "file": "<ROOT>/wiki/concepts/empty-edge.md",
+      "message": "Orphan concept — no wikilink to another concept page, and no other concept page links to it.",
+      "rule": "orphan-concept",
+      "severity": "info"
+    },
+    {
+      "file": "<ROOT>/wiki/concepts/orphan.md",
+      "message": "Orphan concept — no wikilink to another concept page, and no other concept page links to it.",
+      "rule": "orphan-concept",
+      "severity": "info"
+    },
+    {
+      "file": "<ROOT>/wiki/concepts/研究.md",
+      "message": "Orphan concept — no wikilink to another concept page, and no other concept page links to it.",
+      "rule": "orphan-concept",
+      "severity": "info"
     },
     {
       "file": "<ROOT>/wiki/concepts/beta.md",
