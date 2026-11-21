@@ -226,13 +226,14 @@ const AXES_NEEDING_RECORDED_SOURCES: Readonly<Record<HealthAxisIdV1, boolean>> =
  * a shared default, so the remaining unmeasured axes cannot be forgotten.
  *
  * A1's and A3's entries are gone because `packages/wiki/src/linter/coverage.ts` registers a
- * check for both. Neither is therefore unreachable: on a file-backed project they are still
- * unknowns, and they say so through {@link HEALTH_NO_RECORDED_SOURCES_REASON}, while a run
- * that resolved a Stack but measured nothing falls to {@link unregisteredReason} — which
- * states the same unknown without claiming a check is missing.
+ * check for both, and A2's is gone because `packages/wiki/src/linter/freshness-axis.ts`
+ * reports it over the snapshot the existing staleness rule already consumes. NONE of them
+ * is therefore unreachable: on a file-backed project they are still unknowns, and they say
+ * so through {@link HEALTH_NO_RECORDED_SOURCES_REASON}, while a run that resolved a Stack
+ * but measured nothing falls to {@link unregisteredReason} — which states the same unknown
+ * without claiming a check is missing.
  */
 const UNMEASURED_AXIS_REASONS: Readonly<Partial<Record<HealthAxisIdV1, string>>> = {
-  "A2-freshness": "A2 freshness is not measured yet: no page-versus-source comparison is registered.",
   "A4-broken-wikilink": "A4 broken wikilink is not reported as an axis yet: the existing rule " +
     "reports findings without a population.",
   "A5-link-graph": "A5 link-graph integrity is not measured yet: no derived-view agreement check " +

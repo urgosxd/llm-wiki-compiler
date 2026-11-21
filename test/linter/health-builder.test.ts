@@ -29,6 +29,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHealthReportV1,
+  type HealthAxisIdV1,
   type HealthAxisMeasurementV1,
   type HealthAxisReportV1,
 } from "../../packages/wiki/src/linter/health.js";
@@ -320,24 +321,34 @@ describe("a population must say what it counted", () => {
 });
 
 /**
- * An axis whose `UNMEASURED_AXIS_REASONS` entry a task DELETED, reached by a run that
- * could not measure it.
+ * Assert an axis whose `UNMEASURED_AXIS_REASONS` entry was DELETED still states an unknown.
  *
- * The table is partial on purpose — each task deletes its own axis's entry — so the
- * fallback has to carry the state itself: an axis with no entry and no measurement must
- * still say UNKNOWN, never `measured`, and never a zero.
+ * The table is partial on purpose — each task deletes its own axis's entry — so the fallback
+ * has to carry the state itself: an axis with no entry and no measurement must still say
+ * UNKNOWN, never `measured`, and never a zero.
+ *
+ * @param axis - The axis whose reason entry a task removed.
  */
-describe("an axis whose reason entry was deleted still states an unknown", () => {
-  it("falls back to the unregistered reason when nothing measured it", () => {
-    const report = buildHealthReportV1({ hasRecordedSources: true });
-    // A3's entry is gone: `packages/wiki/src/linter/coverage.ts` registers its check, and
-    // this run handed the builder no measurement for it.
-    const a3 = report.axes.filter((entry) => entry.axis === "A3-fake-source");
+function expectUnregisteredReason(axis: HealthAxisIdV1): void {
+  const report = buildHealthReportV1({ hasRecordedSources: true });
+  const entries = report.axes.filter((entry) => entry.axis === axis);
 
-    expect(a3).toHaveLength(1);
-    expect(a3[0]?.state).toBe("no-verificado");
-    expect(a3[0]?.reason).toMatch(/no check registered a measurement/);
-    expect(a3[0]?.count).toBe(0);
-    expect(a3[0]?.population).toBe(0);
+  expect(entries).toHaveLength(1);
+  expect(entries[0]?.state).toBe("no-verificado");
+  expect(entries[0]?.reason).toMatch(/no check registered a measurement/);
+  expect(entries[0]?.count).toBe(0);
+  expect(entries[0]?.population).toBe(0);
+}
+
+describe("an axis whose reason entry was deleted still states an unknown", () => {
+  it("falls back to the unregistered reason for A3, whose check is registered", () => {
+    // `packages/wiki/src/linter/coverage.ts` measures A3, and this run handed the builder
+    // no measurement for it.
+    expectUnregisteredReason("A3-fake-source");
+  });
+
+  it("does the same for A2, whose entry a later task deleted as well", () => {
+    // `packages/wiki/src/linter/freshness-axis.ts` registers A2's check.
+    expectUnregisteredReason("A2-freshness");
   });
 });

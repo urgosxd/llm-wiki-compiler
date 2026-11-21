@@ -31,15 +31,16 @@ import {
   tieredReport, type LintTierV1, type TieredLintReportV1, type TieredResultGroupV1,
 } from "./tiers.js";
 import { checkEventChain } from "./rules-events.js";
-import { collectAllPages, type PageScope } from "./rules-shared.js";
+import { collectAllPages, readLintPages, type PageScope } from "./rules-shared.js";
 import { corpusFromRawPages, withLintCorpus, type LintCorpus } from "./corpus.js";
 import {
   readStateClassifiedFor,
   withRawPageSource,
   withSourceDocuments,
 } from "../dimensions/wiki/page-source-seam.js";
-import { buildHealthReportV1, type HealthAxisIdV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
+import { buildHealthReportV1, type HealthAxisIdV1, type HealthAxisMeasurementV1, type HealthAxisMeasurementsV1, type HealthReportV1 } from "./health.js";
 import { measurePageSourceAxes, type PageSourceAxesV1 } from "./coverage.js";
+import { measureFreshness } from "./freshness-axis.js";
 
 /** Rule-only lint checks that don't depend on the schema layer. */
 /**
@@ -199,6 +200,15 @@ interface CollectedLintRun {
    * measured.
    */
   readonly pageSources?: PageSourceAxesV1;
+  /**
+   * A2's measurement: the stale concept pages, over the pages the snapshot compared.
+   *
+   * A VIEW of the freshness snapshot the existing `stale-page` rule consumed in this same
+   * run, never a second comparison: `packages/wiki/src/linter/freshness-axis.ts` derives
+   * both its numerator and its denominator from that one {@link FreshnessSnapshot} object,
+   * so the axis and the rule cannot claim two different truths about one Stack.
+   */
+  readonly freshness?: HealthAxisMeasurementV1;
 }
 
 /**
@@ -214,12 +224,14 @@ interface CollectedLintRun {
  * @returns The health block, with an explicit state on every axis.
  */
 function healthFor(run: CollectedLintRun): HealthReportV1 {
-  const { hasRecordedSources, pageSources } = run;
-  if (pageSources === undefined) return buildHealthReportV1({ hasRecordedSources });
+  const { hasRecordedSources, pageSources, freshness } = run;
   const measured: Partial<Record<HealthAxisIdV1, HealthAxisMeasurementsV1>> = {
-    "A1-coverage": pageSources.coverage,
-    "A3-fake-source": pageSources.fakeSources,
+    ...(pageSources === undefined
+      ? {}
+      : { "A1-coverage": pageSources.coverage, "A3-fake-source": pageSources.fakeSources }),
+    ...(freshness === undefined ? {} : { "A2-freshness": freshness }),
   };
+  if (Object.keys(measured).length === 0) return buildHealthReportV1({ hasRecordedSources });
   return buildHealthReportV1({ hasRecordedSources, measured });
 }
 
@@ -278,8 +290,17 @@ async function collectTieredGroups(
   // Sequential on purpose: one row-read seam, one open handle at a time, in an order
   // that keeps the page-source queries out of the corpus scope they do not read.
   const pageSources = await measurePageSourceAxes(env);
-  const groups = await withLintCorpus(corpus, () => collectGroupsInScope(root, scope, env));
-  return { groups, hasRecordedSources, pageSources };
+  const { groups, freshness } = await withLintCorpus(
+    corpus, () => collectGroupsInScope(root, scope, env),
+  );
+  return { groups, hasRecordedSources, pageSources, freshness };
+}
+
+/** One rule fan-out's findings, and the axis measurements that read the same run's data. */
+interface CollectedGroups {
+  readonly groups: TieredResultGroupV1[];
+  /** A2, measured over the freshness snapshot this run built for its rule. */
+  readonly freshness: HealthAxisMeasurementV1;
 }
 
 /** The rule fan-out itself, run with a corpus already in scope. */
@@ -287,7 +308,7 @@ async function collectGroupsInScope(
   root: string,
   scope: PageScope,
   env: NodeJS.ProcessEnv,
-): Promise<TieredResultGroupV1[]> {
+): Promise<CollectedGroups> {
   const schema = await loadSchema(root);
   // BOTH halves of the snapshot resolve from `env`, for the reason `status` records at
   // its own call site: the corpus is the Stack's SOURCE DOCUMENTS (a Stack's source
@@ -298,6 +319,13 @@ async function collectGroupsInScope(
   // request env — reported that page stale. Same rows, two answers.
   const classified = await readStateClassifiedFor(root, env);
   const freshness = await buildProjectFreshnessSnapshot(root, classified, undefined, env);
+  // A2 rides on THE SAME snapshot OBJECT the rule below is handed, deliberately: two builds
+  // in one run can legitimately disagree if the tree changes between them, and two answers
+  // for one run is the defect this repository already fixed once for `env`. The pages come
+  // from the corpus in scope, so the axis and the rule inspect the same page set. Those
+  // reads are sequential because an axis reading pages needs the corpus already in scope and
+  // the corpus is not async-safe to interleave with the rule fan-out it also serves.
+  const freshnessAxis = measureFreshness(freshness, await readLintPages(root, scope));
   const [plain, schemaGroups, freshnessGroups] = await Promise.all([
     Promise.all(RULES_WITHOUT_SCHEMA.map(async (entry) => ({
       tier: entry.tier,
@@ -307,7 +335,7 @@ async function collectGroupsInScope(
     Promise.all(RULES_WITH_FRESHNESS.map(async (entry) => ({ tier: entry.tier, results: await entry.rule(root, freshness) }))),
   ]);
   const defaultResults = [...plain, ...schemaGroups, ...freshnessGroups];
-  return defaultResults;
+  return { groups: defaultResults, freshness: freshnessAxis };
 }
 
 /**
