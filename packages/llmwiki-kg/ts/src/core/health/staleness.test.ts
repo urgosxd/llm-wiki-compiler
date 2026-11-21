@@ -46,13 +46,18 @@ import { STALENESS_AXIS, STALENESS_REASON, measureStaleness } from "./staleness.
 const PINNED_REASON =
   "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate " +
   "came from, entity and relationship alike (db/schema.sql:588-609), so a relationship " +
-  "candidate's source document is known. What is absent is a version hash of that input — a " +
-  "relationship row keeps WHEN it was extracted (extracted_at, db/schema.sql:194) but no hash " +
-  "taken at extraction time exists to compare against the document's current " +
-  "stack_documents.source_hash (db/schema.sql:61) or the chunk's content_hash " +
-  "(db/schema.sql:101) — so no comparison is possible. Staleness is therefore not a computable " +
-  "measurement, and this axis refuses to approximate it with updated_at or ingested_at: a " +
-  "timestamp comparison would report re-ingestion as drift and untouched documents as fresh.";
+  "candidate's source document is known. Two things a comparison would need are absent. No " +
+  "version hash of that input was taken — a relationship row keeps WHEN it was extracted " +
+  "(extracted_at, db/schema.sql:194) but no hash taken at extraction time exists to compare " +
+  "against the document's current stack_documents.source_hash (db/schema.sql:61) or the chunk's " +
+  "content_hash (db/schema.sql:101) — so there is nothing to compare a current hash with. And " +
+  "no timestamp that a re-extraction advances is recorded either: extracted_at keeps the FIRST " +
+  "extraction, and a re-extraction of an unchanged document leaves it untouched on entities and " +
+  "relationships alike, as does a second document corroborating the same row (measured in " +
+  "core/health/reextraction-timestamps.test.ts), so the graph cannot even say when it last " +
+  "looked. Staleness is therefore not a computable measurement, and this axis refuses to " +
+  "approximate it with updated_at or ingested_at: a timestamp comparison would report " +
+  "re-ingestion as drift and untouched documents as fresh.";
 
 /** A Stack id, and the row ids a staleness fixture created. */
 interface StaleFixture {
@@ -158,6 +163,11 @@ describe("A2 — a graph stale by every recorded timestamp is still not measurab
     expect(axis.reason).toBe(STALENESS_REASON);
     expect(axis.reason).toContain("extracted_at");
     expect(axis.reason).toContain("stack_documents.source_hash");
+    // The second absent signal, measured rather than argued: the instant the row keeps is the
+    // FIRST extraction's, and a re-extraction does not move it.
+    expect(axis.reason).toContain("a re-extraction of an unchanged document leaves it untouched");
+    expect(axis.reason).toContain("core/health/reextraction-timestamps.test.ts");
+    expect(axis.reason).toContain("cannot even say when it last looked");
     // The shortcut this pin exists to stop, named in the reason itself.
     expect(axis.reason).toContain("ingested_at");
   });

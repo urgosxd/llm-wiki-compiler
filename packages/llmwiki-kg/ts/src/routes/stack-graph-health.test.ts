@@ -68,7 +68,9 @@ const PINNED_SCOPE_STATEMENT =
   "kg_evidence keeps the document and chunk each candidate came from, entity and relationship " +
   "alike (db/schema.sql:588-609) — while no version hash of that input is, so there is no " +
   "hash taken at extraction time to compare the document's current source_hash or the chunk's " +
-  "content_hash against, and no comparison is possible. Attribution coverage is coverage, " +
+  "content_hash against, and no timestamp a re-extraction advances exists either, because a " +
+  "re-extraction leaves extracted_at where the first extraction put it, so the graph cannot " +
+  "even say when it last looked. Attribution coverage is coverage, " +
   "never ownership: a relationship counted as attributable came from a SET of documents, " +
   "never from one owning document.";
 

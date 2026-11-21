@@ -70,8 +70,9 @@ export async function graphHealthAxes(
  *    the two.
  * 3. **What could not be measured, and what could.** Staleness is `no-verificado`, and the
  *    clause says why in the same breath — naming the record that DOES exist (`kg_evidence`)
- *    and the one value that does not (an extraction-time version hash) — so the refusal
- *    cannot be read as a clean zero, and cannot be read as an empty schema either.
+ *    and the two values that do not (an extraction-time version hash, and a timestamp a
+ *    re-extraction advances) — so the refusal cannot be read as a clean zero, and cannot be
+ *    read as an empty schema either.
  * 4. **What attribution coverage means.** Coverage of a SET of documents, never ownership
  *    by one document.
  *
@@ -89,7 +90,9 @@ export const HEALTH_SCOPE_STATEMENT =
   "kg_evidence keeps the document and chunk each candidate came from, entity and relationship " +
   "alike (db/schema.sql:588-609) — while no version hash of that input is, so there is no " +
   "hash taken at extraction time to compare the document's current source_hash or the chunk's " +
-  "content_hash against, and no comparison is possible. Attribution coverage is coverage, " +
+  "content_hash against, and no timestamp a re-extraction advances exists either, because a " +
+  "re-extraction leaves extracted_at where the first extraction put it, so the graph cannot " +
+  "even say when it last looked. Attribution coverage is coverage, " +
   "never ownership: a relationship counted as attributable came from a SET of documents, " +
   "never from one owning document.";
 

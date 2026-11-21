@@ -132,3 +132,30 @@ describe("S6 and S16 — the staleness reason narrows its absence the same way",
     expect(STALENESS_REASON).toContain("ingested_at");
   });
 });
+
+/** The suite that MEASURES the re-extraction fact the reason now rests on. */
+const REEXTRACTION_MEASUREMENT = "reextraction-timestamps.test.ts";
+
+/** The verdict sentence: absent, not merely uncompared. */
+const LAST_LOOKED_CLAUSE = "cannot even say when it last looked";
+
+describe("S21 — the reason names the second absent signal, the timestamp nobody advances", () => {
+  it("says a re-extraction does not move the instant it keeps", () => {
+    expect(STALENESS_REASON).toContain("a re-extraction");
+    expect(STALENESS_REASON).toContain("extracted_at");
+    // The verdict: the graph has no record of when it last looked, which is the defect worth
+    // reporting — not only that one comparison is unavailable.
+    expect(STALENESS_REASON).toContain(LAST_LOOKED_CLAUSE);
+  });
+
+  it("cites the measurement the claim was read from, so the sentence cannot rot on its own", () => {
+    expect(STALENESS_REASON).toContain(REEXTRACTION_MEASUREMENT);
+  });
+
+  it("keeps the record that DOES exist and the shortcut it refuses, both mentioned", () => {
+    expect(STALENESS_REASON).toContain(EVIDENCE_TABLE);
+    expect(STALENESS_REASON).toContain(EVIDENCE_CITATION);
+    expect(STALENESS_REASON).toContain("ingested_at");
+    expect(STALENESS_REASON).toContain("updated_at");
+  });
+});

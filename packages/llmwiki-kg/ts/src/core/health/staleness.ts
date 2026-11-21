@@ -20,6 +20,22 @@
  * values to compare: the extraction-time hash does not exist, and no later hash can stand in
  * for it, because comparing a current hash with itself is not a comparison.
  *
+ * ## The second absent signal, MEASURED rather than argued
+ *
+ * One absence would still leave the axis arguable: if a re-extraction refreshed
+ * `extracted_at`, then "this row was extracted before the document last changed" would be a
+ * comparison of two real instants, and the axis would have to report it. It is not. A
+ * re-extraction of an unchanged document leaves `extracted_at` exactly where the first
+ * extraction put it — on entities and relationships alike — and a second document corroborating
+ * the same row leaves it untouched too, so no writer in this schema ever moves it
+ * (`core/health/reextraction-timestamps.test.ts` drives `registerDocumentRow` and the same
+ * `consolidateEntityRows` / `consolidateRelationshipRows` pair ingest calls, and reads the
+ * columns back). The graph therefore cannot even say when it last looked, which is the defect
+ * worth reporting: an instant that only ever records a first sighting is not a staleness signal.
+ *
+ * A shortcut built on that instant does not merely approximate: it measures nothing and reports
+ * a number anyway, which is why the refusal below is a refusal and not a cautious estimate.
+ *
  * ## The shortcut this axis refuses, by name
  *
  * Timestamps are right there and they are tempting: a relationship extracted before its
@@ -48,25 +64,35 @@ import type { Database } from "../../db.js";
 export const STALENESS_AXIS = "A2-staleness";
 
 /**
- * Why staleness could not be measured — the absent SIGNAL, not merely the absent comparison.
+ * Why staleness could not be measured — the TWO absent signals, not merely the absent
+ * comparison.
  *
- * The refusal names the fact that IS stored before the one that is not, because the previous
+ * The refusal names the fact that IS stored before the ones that are not, because an earlier
  * wording claimed the schema records nothing about what fed an extraction, and `kg_evidence`
  * records exactly that. Overstating an absence is not a safe simplification: it tells a reader
- * the provenance does not exist when the remaining gap is one value — a hash taken at
- * extraction time — which is what makes the refusal actionable and a future migration
- * obviously sufficient.
+ * the provenance does not exist when the remaining gap is two values — a hash taken at
+ * extraction time, and a timestamp a re-extraction advances — which is what makes the refusal
+ * actionable and a future migration obviously sufficient.
+ *
+ * The second gap is stated as a MEASURED fact with its suite named, because "no writer
+ * refreshes `extracted_at`" is a claim about every write path and not about one statement: a
+ * reader who doubts it can run the suite instead of re-reading the upserts.
  */
 export const STALENESS_REASON =
   "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate " +
   "came from, entity and relationship alike (db/schema.sql:588-609), so a relationship " +
-  "candidate's source document is known. What is absent is a version hash of that input — a " +
-  "relationship row keeps WHEN it was extracted (extracted_at, db/schema.sql:194) but no hash " +
-  "taken at extraction time exists to compare against the document's current " +
-  "stack_documents.source_hash (db/schema.sql:61) or the chunk's content_hash " +
-  "(db/schema.sql:101) — so no comparison is possible. Staleness is therefore not a computable " +
-  "measurement, and this axis refuses to approximate it with updated_at or ingested_at: a " +
-  "timestamp comparison would report re-ingestion as drift and untouched documents as fresh.";
+  "candidate's source document is known. Two things a comparison would need are absent. No " +
+  "version hash of that input was taken — a relationship row keeps WHEN it was extracted " +
+  "(extracted_at, db/schema.sql:194) but no hash taken at extraction time exists to compare " +
+  "against the document's current stack_documents.source_hash (db/schema.sql:61) or the chunk's " +
+  "content_hash (db/schema.sql:101) — so there is nothing to compare a current hash with. And " +
+  "no timestamp that a re-extraction advances is recorded either: extracted_at keeps the FIRST " +
+  "extraction, and a re-extraction of an unchanged document leaves it untouched on entities and " +
+  "relationships alike, as does a second document corroborating the same row (measured in " +
+  "core/health/reextraction-timestamps.test.ts), so the graph cannot even say when it last " +
+  "looked. Staleness is therefore not a computable measurement, and this axis refuses to " +
+  "approximate it with updated_at or ingested_at: a timestamp comparison would report " +
+  "re-ingestion as drift and untouched documents as fresh.";
 
 /**
  * Measure A2 over one Stack: always a refusal, never a zero.
