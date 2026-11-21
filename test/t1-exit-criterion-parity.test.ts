@@ -41,11 +41,11 @@
  *
  * The shared pages are materialized ONCE with the product's own `buildFrontmatter` and
  * written twice: as real `.md` files, and through the production row sink. Each backend
- * ALSO holds a `queries/` page the other one does not, which is the guard that makes a
+ * ALSO holds a page the other one does not, which is the guard that makes a
  * consumer's answer evidence: a consumer that resolved its own backend instead of taking
- * the resolved one would answer with the other corpus and fail. The exclusive pages are
- * deliberately QUERY pages, so every concept-scoped measurement (A5) is defined over the
- * same pages on both sides.
+ * the resolved one would answer with the other corpus and fail. The exclusive pages live in
+ * `concepts` like every page of this wiki, so the concept-scoped measurements (A5) stay
+ * defined over the same pages on both sides.
  *
  * ## No RED was available for the linter migration, and here is what this file pins instead
  *
@@ -127,7 +127,7 @@ const PAGES: readonly FixturePage[] = [
     brokenTarget: "no-such-vector",
   },
   {
-    pageDirectory: "queries",
+    pageDirectory: "concepts",
     slug: "beta",
     title: "Beta",
     summary: "About beta.",
@@ -136,15 +136,15 @@ const PAGES: readonly FixturePage[] = [
   },
 ];
 
-/** A QUERY page only the FILE backend holds: a consumer that re-resolves reads rows here. */
+/** A page only the FILE backend holds: a consumer that re-resolves reads rows here. */
 const DISK_ONLY: FixturePage = {
-  pageDirectory: "queries", slug: "disk-only", title: "Disk Only", summary: "Only on disk.",
+  pageDirectory: "concepts", slug: "disk-only", title: "Disk Only", summary: "Only on disk.",
   body: "Disk only points at [[no-such-disk-only]].\n", brokenTarget: "no-such-disk-only",
 };
 
-/** A QUERY page only the ROW backend holds: the mirror of {@link DISK_ONLY}. */
+/** A page only the ROW backend holds: the mirror of {@link DISK_ONLY}. */
 const STACK_ONLY: FixturePage = {
-  pageDirectory: "queries", slug: "stack-only", title: "Stack Only", summary: "Only in rows.",
+  pageDirectory: "concepts", slug: "stack-only", title: "Stack Only", summary: "Only in rows.",
   body: "Stack only points at [[no-such-stack-only]].\n", brokenTarget: "no-such-stack-only",
 };
 
@@ -516,16 +516,22 @@ it("computes the A5 axis and the rule corpus over the same page set on a stack-b
     (entry) => entry.axis === A5 && entry.direction === UNDECLARED_IRI,
   );
   // The struck criterion (S14), pinned as the property it was reaching for: the axis and
-  // the rules read ONE page set. Every concept page carries exactly one unresolvable link,
-  // so the axis's population must equal the number of concept pages the rule corpus holds
-  // AND name each one's leaked IRI. An axis that read the other backend reports a disk
-  // walk over an empty `wiki/` — no population at all — and fails here.
-  const conceptPages = PAGES.filter((page) => page.pageDirectory === "concepts");
+  // the rules read ONE page set. `concepts` is this wiki's only page category, so the run's
+  // corpus is EVERY fixture page the row backend holds — the shared ones and the one only that
+  // backend has — and each of them carries exactly one target nothing declares. An axis that
+  // read the other backend reports a disk walk over an empty `wiki/` — no population at all —
+  // and fails here.
+  const corpusPages = [...PAGES, STACK_ONLY];
+  /** Every wikilink target one page's body carries, in the order it writes them. */
+  const targetsOf = (page: FixturePage): string[] =>
+    [...page.body.matchAll(/\[\[([^\]]+)\]\]/g)].map((match) => match[1] as string);
   expect(measured?.state).toBe("measured");
-  expect(measured?.population).toBe(conceptPages.length);
-  expect(measured?.count).toBe(conceptPages.length);
+  // The denominator is every IRI these pages reference, RESOLVED OR NOT — `beta` links `alpha`,
+  // which is a declared node, so the population exceeds the page count by that one reference.
+  expect(measured?.population).toBe(corpusPages.flatMap(targetsOf).length);
+  expect(measured?.count).toBe(corpusPages.length);
   expect(measured?.items.map((item) => item.id).sort()).toEqual(
-    conceptPages.map((page) => `urn:llmwiki:${page.brokenTarget}`).sort(),
+    corpusPages.map((page) => `urn:llmwiki:${page.brokenTarget}`).sort(),
   );
   // ...and the rule corpus those pages came from is the SAME set, not a parallel read.
   expect(lintCorpusKeys(rowRoot, run.findings)).toEqual(

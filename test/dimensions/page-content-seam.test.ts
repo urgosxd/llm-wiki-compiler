@@ -66,11 +66,11 @@ interface FixturePage {
   readonly body: string;
 }
 
-/** Several pages across BOTH wiki directories, one of them title-shaped. */
+/** Several pages of the one page category, one of them title-shaped. */
 const PAGES: readonly FixturePage[] = [
   { pageDirectory: "concepts", slug: "alpha", title: "Alpha", summary: "About alpha.", body: "Alpha body.\n" },
   { pageDirectory: "concepts", slug: "vector-db", title: "Vector DB", summary: "About vectors.", body: "Vector body.\n" },
-  { pageDirectory: "queries", slug: "beta", title: "Beta", summary: "About beta.", body: "Beta body.\n" },
+  { pageDirectory: "concepts", slug: "beta", title: "Beta", summary: "About beta.", body: "Beta body.\n" },
 ];
 
 /** A page that exists ONLY on disk, used to make the two backends DISAGREE. */
@@ -95,7 +95,7 @@ const TITLE_SHAPED: FixturePage = {
 };
 
 /** The page key set {@link PAGES} must produce, sorted. */
-const PAGE_KEYS = ["concepts/alpha", "concepts/vector-db", "queries/beta"];
+const PAGE_KEYS = ["concepts/alpha", "concepts/beta", "concepts/vector-db"];
 
 const harness = await createKgPostgresHarness("page-content-seam");
 const diskRoot = await realpath(await mkdtemp(path.join(os.tmpdir(), "pcs-disk-")));
@@ -249,7 +249,7 @@ it("get() returns null for a page neither backend has", async () => {
   await materialize(diskRoot, PAGES);
   await materializeRows();
   for (const authority of [FILE_AUTHORITY, STACK_AUTHORITY]) {
-    const missing = await withSeam(diskRoot, authority, async (seam) => await seam.get("queries", "gone"));
+    const missing = await withSeam(diskRoot, authority, async (seam) => await seam.get("concepts", "gone"));
     expect(missing).toBeNull();
   }
 });

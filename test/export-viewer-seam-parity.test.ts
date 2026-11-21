@@ -82,7 +82,7 @@ const PAGES: readonly FixturePage[] = [
     body: "Vectors, in one page.\n",
     aliases: ["Vector Database"],
   },
-  { pageDirectory: "queries", slug: "beta", title: "Beta", summary: "About beta.", body: "Beta links back to [[alpha]].\n" },
+  { pageDirectory: "concepts", slug: "beta", title: "Beta", summary: "About beta.", body: "Beta links back to [[alpha]].\n" },
 ];
 
 /**
@@ -250,9 +250,9 @@ it("decorates the same viewer pages as the pre-seam row path", async () => {
   // order is the row backend's own and pinning it here would pin a coincidence of insertion.
   const ids = new Set(before.map((page) => page.id));
   expect(ids).toEqual(new Set([
-    "concepts/alpha", "concepts/stack-only", "concepts/vector-db", "queries/beta",
+    "concepts/alpha", "concepts/beta", "concepts/stack-only", "concepts/vector-db",
   ]));
-  expect(before.find((page) => page.slug === "alpha")?.outgoingLinks).toEqual(["queries/beta"]);
+  expect(before.find((page) => page.slug === "alpha")?.outgoingLinks).toEqual(["concepts/beta"]);
   expect(migrated).toEqual(before);
 });
 
@@ -261,7 +261,7 @@ it("decorates the same viewer pages on the file backend through the seam", async
   await writeFileCorpus(diskRoot, [...PAGES, DISK_ONLY]);
   const before = await collectViewerPages(diskRoot);
   const migrated = await seamViewerPages(diskRoot, FILE_AUTHORITY);
-  expect(slugsOf(before)).toEqual(["alpha", "disk-only", "vector-db", "beta"]);
+  expect(slugsOf(before)).toEqual(["alpha", "beta", "disk-only", "vector-db"]);
   expect(migrated).toEqual(before);
 });
 
@@ -276,8 +276,10 @@ it("serves the viewer snapshot from the backend the seam resolved, not one it re
   expect(slugsOf(fromRows.pages)).toContain("stack-only");
   expect(slugsOf(fromRows.pages)).not.toContain("disk-only");
   // The counts follow the same corpus: the envelope's numbers describe the pages it serves.
-  expect(fromDisk.counts.concepts).toBe(3);
-  expect(fromRows.counts.concepts).toBe(3);
+  // Four, because `concepts` is this wiki's only page category and the exclusive page this
+  // backend holds is one of them.
+  expect(fromDisk.counts.concepts).toBe(4);
+  expect(fromRows.counts.concepts).toBe(4);
 });
 
 it("exports the corpus the seam resolved, not one the consumer resolves itself", async () => {
