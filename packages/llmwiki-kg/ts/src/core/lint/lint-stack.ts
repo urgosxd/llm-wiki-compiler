@@ -44,7 +44,15 @@
  *
  * Read-only and deterministic (S1): every detector and every measurement issues `select`s and this
  * module issues none of its own.
+ *
+ * ## Why the result carries a verdict this package does not enforce
+ *
+ * See the `verdict` field of {@link KgLintResult}: the decision is computed here, in the one place
+ * the result is assembled, and read by nothing on the ingest path — deliberately, because that
+ * path commits before it classifies.
  */
+import type { LintVerdict } from "@repo/foundation";
+import { lintVerdict } from "@repo/foundation";
 import type { HealthAxisRecord } from "@repo/foundation/health-report";
 
 import type { Database } from "../../db.js";
@@ -66,6 +74,32 @@ import { measureTypeComposition } from "./type-composition-axis.js";
 export interface KgLintResult {
   /** Every finding, concatenated in the axis order below, each carrying its own id (S24). */
   readonly findings: readonly KgIdentifiedFinding[];
+  /**
+   * What the findings decide about an ingest: `proceed`, or `review` naming its `HIGH` causes.
+   *
+   * Computed by `lintVerdict` over {@link KgLintResult.findings}, with the KG's own finding type,
+   * so no wiki type is named — the shared type is parameterised for exactly this. There is ONE
+   * producer of this field and it is the entry point below: a caller that built its own verdict
+   * would be free to disagree with the findings it was handed.
+   *
+   * COMPUTED AND NOT ENFORCED, and that is the specification rather than an omission. Nothing on
+   * the KG ingest path reads this field: `routes/ingest/compile-chunks.ts:266` commits entities and
+   * relationships (`prepareIngest`) BEFORE classification at `:271-285` (`persistClassification`),
+   * so a refusal at `finishCompile` would leave graph rows committed while the caller was told the
+   * ingest did not complete — a promise that is true in the wiki dimension and would be a lie in
+   * this one. Moving that earliest commit is its own unit; until it moves, this dimension reports
+   * its decision and enforces nothing.
+   *
+   * `HIGH` also has NO PRODUCTION RULE yet: every shipped KG rule declares no threat and takes the
+   * default its severity implies, which caps this dimension at the yellow `MEDIUM` tier. So the
+   * blocking tier is proven by a fixture in `lint-verdict.test.ts`, never invented as a rule
+   * (S11), and the first production producer is the contradiction engine.
+   *
+   * The absence of enforcement is pinned rather than promised: that test scans every non-test file
+   * under `routes/` and under the wiki's `dimensions/kg/` and fails, naming the file, if one starts
+   * reading this vocabulary.
+   */
+  readonly verdict: LintVerdict<KgIdentifiedFinding>;
   /** The nine records, in the report's fixed order. */
   readonly axes: readonly HealthAxisRecord[];
 }
@@ -75,7 +109,8 @@ export interface KgLintResult {
  *
  * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
  * @param stackId - The Stack whose stored rows are judged.
- * @returns The findings and the nine axis records, both in the report's fixed order.
+ * @returns The findings and the nine axis records, both in the report's fixed order, and the
+ *   verdict those findings decide.
  * @throws {OntologyError} When the stored declaration is present but malformed: a lint that
  *   skipped an unreadable declaration would report a clean graph it never compared.
  */
@@ -92,13 +127,17 @@ export async function lintKgStack(tx: Database, stackId: string): Promise<KgLint
   const pairs = await measureRelationshipConsistency(tx, stackId, pairFindings);
   const cycles = measureGraphCycles(tx, stackId);
   const [entityComposition, relationshipComposition] = await measureTypeComposition(tx, stackId);
+  const findings = stampFindingIds(stackId, [
+    ...orphanFindings,
+    ...missingFindings,
+    ...typeFindings,
+    ...pairFindings,
+  ]);
   return {
-    findings: stampFindingIds(stackId, [
-      ...orphanFindings,
-      ...missingFindings,
-      ...typeFindings,
-      ...pairFindings,
-    ]),
+    findings,
+    // The ONE place a KG verdict is produced, and the last place that reads it: see the field doc
+    // for why the ingest path deliberately does not.
+    verdict: lintVerdict(findings),
     axes: [
       orphans,
       missing,
