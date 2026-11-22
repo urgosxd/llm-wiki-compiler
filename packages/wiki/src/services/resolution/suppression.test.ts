@@ -158,7 +158,7 @@ function recordingDimension(root: string, stackId: string, log: RunLog): Dimensi
     discard: async (): Promise<void> => {
       log.discards += 1;
     },
-    forget: () => inner.forget(),
+    forget: (source: string): Promise<void> => inner.forget(source),
   };
 }
 

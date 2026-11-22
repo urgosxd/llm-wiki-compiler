@@ -195,7 +195,7 @@ function recordingDimension(inner: Dimension, log: RunLog): Dimension {
       return inner.commit(prepared, scope);
     },
     discard: () => inner.discard({ unchanged: false, handle: HELD_ARTIFACT }),
-    forget: () => inner.forget(),
+    forget: (source: string): Promise<void> => inner.forget(source),
   };
 }
 
