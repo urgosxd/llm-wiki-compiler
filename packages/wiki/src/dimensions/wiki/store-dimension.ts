@@ -84,8 +84,16 @@ import type { DatabaseHandle } from "@repo/foundation";
 /** Directory compiled concept pages live in. */
 const CONCEPTS_DIRECTORY = "concepts";
 
-/** What `prepare` worked out; carried to `commit` as the opaque handle. */
-interface StoredWikiWrite {
+/**
+ * What `prepare` worked out; carried to `commit` as the opaque handle.
+ *
+ * Exported because a blocked ingest HOLDS this value on disk (`services/resolution`): the
+ * prepared write is plain JSON (`{ input, slug, writeStatus }`), so it can be persisted and
+ * committed later by a decision that arrives out of band. This interface stays the single truth
+ * for that shape — a second declaration would let the held copy drift from the one `commit`
+ * actually reads.
+ */
+export interface StoredWikiWrite {
   readonly input: DimensionInput;
   readonly slug: string;
   readonly writeStatus: WriteStatus;

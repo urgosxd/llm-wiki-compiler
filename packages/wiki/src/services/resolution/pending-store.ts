@@ -1,0 +1,468 @@
+/**
+ * @file packages/wiki/src/services/resolution/pending-store.ts
+ * @description The durable store of blocked ingests: one JSON record per token under
+ * `.llmwiki/pending-resolutions/`, expiring on a TTL (S8, S12).
+ *
+ * ## Why the record is durable on DISK
+ *
+ * S4: "the justification may arrive via api or mcp", so it cannot be a held-open transaction. By
+ * the time the blocked response is written there is no transaction, no lock and no database
+ * handle left to hold — the only thing that can carry the block forward is a file. This store
+ * writes that file BEFORE returning, through the shared atomic writer with its durability flag on,
+ * so a torn or half-published record is impossible: a reader sees the whole record or nothing.
+ * A process restart between the block and the decision therefore loses nothing.
+ *
+ * ## Why the artifact is HELD, not recomputed
+ *
+ * S11: the compile is non-deterministic. A justify that re-ran it would commit a document the
+ * human never saw, so the prepared write is captured as plain JSON (`StoredWikiWrite`) and
+ * replayed verbatim. This module never inspects the artifact beyond checking that its fields are
+ * the right kinds on read: it is a payload in transit, and anything else it did with the value
+ * would be a second opinion about a shape it does not own.
+ *
+ * ## The token is a FILENAME, so it is validated before it is joined
+ *
+ * `readPendingResolution(root, "../../etc/passwd")` must never reach `path.join` — a storage
+ * surface that accepts an unvalidated name is a local file-read primitive reachable from whatever
+ * authenticated the caller least. Every entry point therefore refuses a token that does not match
+ * {@link TOKEN_PATTERN} with {@link InvalidPendingResolutionTokenError} before any path is built,
+ * and the refusal creates nothing. Minting is internal (`res_` + the shared ULID), so a caller
+ * cannot even ask for a token of its own choosing.
+ *
+ * ## Confinement, and what a hostile leaf can and cannot do
+ *
+ * The directory is resolved through the same confined resolvers the other `.llmwiki` stores use
+ * (`resolveConfinedPrivateDir` on write, the no-mkdir sibling on read), so a planted
+ * `.llmwiki` → out-of-tree symlink fails closed instead of redirecting a write. Leaves are opened
+ * with `O_NOFOLLOW` and read only when they are regular files under
+ * {@link MAX_PENDING_RESOLUTION_BYTES}, mirroring the pending-embeddings marker: `.llmwiki` is
+ * local/sync-controllable, so an oversize or symlinked leaf is reported as "no record" rather than
+ * slurped.
+ *
+ * ## Nothing here writes to the wiki
+ *
+ * Holding a record is not a write to the compiled output, and expiring one discards only this
+ * file. The commit of a held artifact belongs to the justify path (S2), not to the store.
+ */
+
+import { constants as fsConstants } from "node:fs";
+import { readdir, unlink } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
+import path from "node:path";
+
+import { atomicWrite } from "../../utils/atomic-write.js";
+import {
+  DEFAULT_PENDING_RESOLUTION_TTL_MS,
+  PENDING_RESOLUTIONS_DIR,
+  PENDING_RESOLUTION_TTL_ENV_VAR,
+} from "../../utils/constants.js";
+import { openFileNoFollow } from "../../utils/no-follow-open.js";
+import {
+  resolveConfinedPrivateDir,
+  resolveExistingConfinedPrivateDir,
+} from "../../utils/private-dir.js";
+import { ulid } from "../../utils/ulid.js";
+import type { StoredWikiWrite } from "../../dimensions/wiki/store-dimension.js";
+import type { FindingRemediation, PendingResolution, PendingResolutionStatus } from "./types.js";
+
+/** Prefix every pending-resolution token carries, mirroring the `ing_` job convention. */
+const TOKEN_PREFIX = "res_";
+
+/**
+ * What a token may contain: URL-safe characters only, and nothing else.
+ *
+ * Deliberately a whitelist. A token is joined into a path, so a denylist would have to enumerate
+ * every way a name can escape (`..`, an absolute path, a separator, a NUL, a Windows drive) and
+ * would stay one encoding trick away from missing one. The minted tokens (`res_` + Crockford
+ * base32) always pass, and a caller has no reason to supply anything else.
+ */
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/** Suffix of a stored record, so a directory listing can be filtered. */
+const RECORD_SUFFIX = ".json";
+
+/**
+ * Resource cap on ONE record read, mirroring the pending-embeddings marker's bound.
+ *
+ * `.llmwiki` is local/sync-controllable and this read runs on a resolution surface the human is
+ * waiting on, so an oversize leaf (or a `/dev/zero` symlink target) is reported as "no record"
+ * instead of being slurped. 16 MiB sits far above a legitimate record — the held artifact carries
+ * one source document, itself capped well below this — and still bounds the read.
+ */
+const MAX_PENDING_RESOLUTION_BYTES = 16 * 1024 * 1024;
+
+/** Every lifecycle state a stored record may carry; see {@link PendingResolutionStatus}. */
+const STATUSES: readonly PendingResolutionStatus[] = ["pending", "resolved", "rejected", "expired"];
+
+/** What a caller must supply to hold a blocked ingest on disk. */
+export interface CreatePendingResolutionInput {
+  /** Absolute project root. */
+  readonly root: string;
+  /** The Stack the blocked ingest was writing to. */
+  readonly stackId: string;
+  /** The key the decision will be recorded under (S7). */
+  readonly resolutionKey: string;
+  /** The stamped finding identities the decision will cover. */
+  readonly findingIds: readonly string[];
+  /** Per-finding text carried to the decision surface unchanged (S9). */
+  readonly remediation: readonly FindingRemediation[];
+  /** The prepared write, held so justify commits exactly what the human saw (S11). */
+  readonly artifact: StoredWikiWrite;
+  /** The block's instant; defaults to now. Injected so a case never races the clock. */
+  readonly now?: Date;
+  /** Environment the TTL override is read from; defaults to this process's own. */
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Raised when a token cannot safely become a filename.
+ *
+ * A typed error rather than a silent `null`, because "this name is not a token at all" and "no
+ * record exists under this token" are different answers: the second is a normal miss on a
+ * well-formed request, and the first is a caller (or an attacker) asking for something this store
+ * will never do. A storage surface must not blur the two.
+ */
+export class InvalidPendingResolutionTokenError extends Error {
+  /**
+   * @param token - The refused token. Carried in the message so a surface can name it, and only
+   * in the message: the value is never used to build a path, not even for reporting.
+   */
+  constructor(token: string) {
+    super(`invalid pending resolution token: ${token}`);
+    this.name = "InvalidPendingResolutionTokenError";
+  }
+}
+
+/**
+ * How long a newly blocked ingest stays resolvable (S12).
+ *
+ * Same parsing rule as the provider timeouts and the ingest job bounds
+ * (`resolveMirrorFlushTimeoutMs`, `resolveIngestJobStuckAfterMs`): unset, empty, non-numeric, zero
+ * and negative all fall back to the named default rather than inventing a second convention. A
+ * zero would expire every record before the response carrying its token was even sent, so falling
+ * back is the only safe reading of a nonsensical override.
+ *
+ * @param env - Environment to read; defaults to this process's own.
+ * @returns A positive TTL in milliseconds.
+ */
+export function resolvePendingResolutionTtlMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env[PENDING_RESOLUTION_TTL_ENV_VAR]?.trim();
+  const parsed = raw === undefined || raw === "" ? Number.NaN : Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_PENDING_RESOLUTION_TTL_MS;
+  return Math.trunc(parsed);
+}
+
+/** Refuse a token that is not one, before any path is derived from it. */
+function assertSafeToken(token: string): void {
+  if (!TOKEN_PATTERN.test(token)) throw new InvalidPendingResolutionTokenError(token);
+}
+
+/**
+ * The one place a record's path is derived, inside an already-confined private dir.
+ *
+ * SINGLE source of the derivation, mirroring `pendingFileIn` in `utils/pending-embeddings.ts`: a
+ * second copy of this join is the copy that forgets the token check.
+ */
+function recordPathIn(privateDir: string, token: string): string {
+  assertSafeToken(token);
+  return path.join(privateDir, path.basename(PENDING_RESOLUTIONS_DIR), `${token}${RECORD_SUFFIX}`);
+}
+
+/**
+ * Mint a token, hold the blocked ingest on disk, and return the record.
+ *
+ * The write is atomic and durable, so the record a caller is handed is already the record a later
+ * decision will read: there is no window in which a token exists but its artifact does not.
+ *
+ * @param input - Everything the record must carry; see {@link CreatePendingResolutionInput}.
+ * @returns The record exactly as it was persisted.
+ */
+export async function createPendingResolution(
+  input: CreatePendingResolutionInput,
+): Promise<PendingResolution> {
+  const token = `${TOKEN_PREFIX}${ulid()}`;
+  const blockedAt = input.now ?? new Date();
+  const ttlMs = resolvePendingResolutionTtlMs(input.env);
+  const record: PendingResolution = {
+    token,
+    stackId: input.stackId,
+    createdAt: blockedAt.toISOString(),
+    expiresAt: new Date(blockedAt.getTime() + ttlMs).toISOString(),
+    status: "pending",
+    resolutionKey: input.resolutionKey,
+    findingIds: [...input.findingIds],
+    remediation: input.remediation.map((entry) => ({ ...entry })),
+    artifact: input.artifact,
+  };
+  const privateDir = await resolveConfinedPrivateDir(input.root);
+  await atomicWrite(recordPathIn(privateDir, token), JSON.stringify(record), {
+    confineRoot: path.dirname(privateDir),
+    durable: true,
+  });
+  return record;
+}
+
+/**
+ * Read one record, or answer `null` when there is none to read.
+ *
+ * `null` covers every "nothing here" case a caller must treat the same way: no `.llmwiki`, no
+ * record for this token, an unreadable or oversize leaf, corrupt JSON, and a record whose own
+ * `token` disagrees with the file it was found in (a renamed file is not that token's record).
+ * A token that is not a token at all is REFUSED instead — see
+ * {@link InvalidPendingResolutionTokenError}.
+ *
+ * @param root - Absolute project root.
+ * @param token - The token the blocked response returned.
+ * @returns The persisted record, or `null`.
+ */
+export async function readPendingResolution(
+  root: string,
+  token: string,
+): Promise<PendingResolution | null> {
+  assertSafeToken(token);
+  const privateDir = await resolveExistingConfinedPrivateDir(root);
+  if (privateDir === null) return null;
+  const record = await readRecordFile(recordPathIn(privateDir, token));
+  return record !== null && record.token === token ? record : null;
+}
+
+/**
+ * Every retained record, oldest first.
+ *
+ * Unreadable or malformed files are SKIPPED rather than failing the whole listing: one corrupt
+ * record must not hide the decisions pending on the others. A project with no `.llmwiki` has no
+ * records, which is an empty list and not an error.
+ *
+ * @param root - Absolute project root.
+ * @returns The readable records, ordered by creation then token so the order is stable.
+ */
+export async function listPendingResolutions(root: string): Promise<readonly PendingResolution[]> {
+  const privateDir = await resolveExistingConfinedPrivateDir(root);
+  if (privateDir === null) return [];
+  const dir = path.join(privateDir, path.basename(PENDING_RESOLUTIONS_DIR));
+  const entries = await readDirEntries(dir);
+  const records: PendingResolution[] = [];
+  for (const entry of entries) {
+    const token = tokenOfEntry(entry);
+    if (token === null) continue;
+    const record = await readRecordFile(path.join(dir, `${token}${RECORD_SUFFIX}`));
+    if (record !== null && record.token === token) records.push(record);
+  }
+  return records.sort(byCreation);
+}
+
+/**
+ * Discard one record: the decision was taken, or it expired.
+ *
+ * Best-effort and idempotent — a record already gone is exactly the state this asks for. The
+ * token is still validated first, because `unlink` on a joined path is the same escape as a read.
+ *
+ * @param root - Absolute project root.
+ * @param token - The token of the record to drop.
+ */
+export async function discardPendingResolution(root: string, token: string): Promise<void> {
+  assertSafeToken(token);
+  const privateDir = await resolveExistingConfinedPrivateDir(root);
+  if (privateDir === null) return;
+  await unlink(recordPathIn(privateDir, token)).catch(() => undefined);
+}
+
+/**
+ * Discard every record past its `expiresAt` (S12), and report how many went.
+ *
+ * Past the TTL the held artifact is no longer something a human is looking at, so a later
+ * justification would commit a document nobody reviewed; the document has to be re-ingested. The
+ * sweep is EXPLICIT and caller-driven rather than a timer, matching the job registry's lazy
+ * expiry: a background interval would keep a one-shot CLI process alive.
+ *
+ * @param root - Absolute project root.
+ * @param now - The instant to judge against; defaults to now, injected so a case never races it.
+ * @returns How many records were discarded.
+ */
+export async function expirePendingResolutions(root: string, now: Date = new Date()): Promise<number> {
+  const records = await listPendingResolutions(root);
+  let discarded = 0;
+  for (const record of records) {
+    if (!isExpired(record, now)) continue;
+    await discardPendingResolution(root, record.token);
+    discarded += 1;
+  }
+  return discarded;
+}
+
+/**
+ * True when a record is past its TTL and must no longer be resolved.
+ *
+ * The boundary is INCLUSIVE: at exactly `expiresAt` the record is done, which is the reading that
+ * makes the persisted deadline the deadline. An unparseable `expiresAt` counts as expired (fail
+ * closed) — a record whose lifetime cannot be established must not be treated as immortal.
+ *
+ * @param record - The record to judge.
+ * @param now - The instant to judge against; defaults to now.
+ * @returns True when the record may no longer be resolved.
+ */
+export function isExpired(record: PendingResolution, now: Date = new Date()): boolean {
+  const expiresAt = Date.parse(record.expiresAt);
+  return !Number.isFinite(expiresAt) || expiresAt <= now.getTime();
+}
+
+/** Read one leaf under `O_NOFOLLOW` and the size cap, or answer `null`. */
+async function readLeafCapped(filePath: string): Promise<string | null> {
+  let handle: FileHandle;
+  try {
+    handle = await openFileNoFollow(filePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+  } catch {
+    return null; // absent, symlinked, non-regular — all "no record here"
+  }
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.size > MAX_PENDING_RESOLUTION_BYTES) return null;
+    return await handle.readFile("utf-8");
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+/** Read and shape-check one record file, or answer `null` for anything unusable. */
+async function readRecordFile(filePath: string): Promise<PendingResolution | null> {
+  const body = await readLeafCapped(filePath);
+  if (body === null) return null;
+  try {
+    return coerceRecord(JSON.parse(body));
+  } catch {
+    return null; // corrupt bytes are a missing record, never a thrown read
+  }
+}
+
+/** A directory listing, or an empty one when the directory does not exist yet. */
+async function readDirEntries(dir: string): Promise<readonly string[]> {
+  try {
+    return await readdir(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** The token a directory entry names, or `null` when the entry is not a record file. */
+function tokenOfEntry(entry: string): string | null {
+  if (!entry.endsWith(RECORD_SUFFIX)) return null;
+  const token = entry.slice(0, -RECORD_SUFFIX.length);
+  return TOKEN_PATTERN.test(token) ? token : null;
+}
+
+/** Stable order for a listing: creation instant, then token for ties. */
+function byCreation(left: PendingResolution, right: PendingResolution): number {
+  const byTime = left.createdAt.localeCompare(right.createdAt);
+  return byTime === 0 ? left.token.localeCompare(right.token) : byTime;
+}
+
+/** A non-empty string, the only thing that may become an identity field. */
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+/** The lifecycle state a stored record carries, or `null` when it is not one of them. */
+function parseStatus(value: unknown): PendingResolutionStatus | null {
+  if (typeof value !== "string") return null;
+  const known = STATUSES.find((status) => status === value);
+  return known ?? null;
+}
+
+/** Every element a non-empty string, or `null`. */
+function parseStringArray(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.every(isNonEmptyString) ? value : null;
+}
+
+/** One finding's held remediation text, re-read as its own shape. */
+function parseRemediationEntry(value: unknown): FindingRemediation | null {
+  if (typeof value !== "object" || value === null) return null;
+  const entry = value as Partial<Record<keyof FindingRemediation, unknown>>;
+  if (!isNonEmptyString(entry.findingId)) return null;
+  if (typeof entry.whatIsWrong !== "string" || typeof entry.whatMustChange !== "string") return null;
+  return { findingId: entry.findingId, whatIsWrong: entry.whatIsWrong, whatMustChange: entry.whatMustChange };
+}
+
+/** The whole remediation payload, or `null` when any entry is not one. */
+function parseRemediation(value: unknown): readonly FindingRemediation[] | null {
+  if (!Array.isArray(value)) return null;
+  const parsed: FindingRemediation[] = [];
+  for (const entry of value) {
+    const one = parseRemediationEntry(entry);
+    if (one === null) return null;
+    parsed.push(one);
+  }
+  return parsed;
+}
+
+/** The write outcome a held artifact records, or `null` when it is not one of them. */
+function parseWriteStatus(value: unknown): StoredWikiWrite["writeStatus"] | null {
+  if (value === "created" || value === "updated" || value === "unchanged") return value;
+  return null;
+}
+
+/** A held artifact's `input`: its source identity, title and text, all required strings. */
+function parseArtifactInput(value: unknown): StoredWikiWrite["input"] | null {
+  if (typeof value !== "object" || value === null) return null;
+  const input = value as Record<string, unknown>;
+  const source = input["source"];
+  const title = input["title"];
+  const document = input["document"];
+  const body = input["body"];
+  if (!isNonEmptyString(source) || !isNonEmptyString(title)) return null;
+  if (typeof document !== "string" || typeof body !== "string") return null;
+  return { source, title, document, body };
+}
+
+/** The held prepared write, re-read as the exact shape `commit` consumes. */
+function parseArtifact(value: unknown): StoredWikiWrite | null {
+  if (typeof value !== "object" || value === null) return null;
+  const artifact = value as { input?: unknown; slug?: unknown; writeStatus?: unknown };
+  const input = parseArtifactInput(artifact.input);
+  const writeStatus = parseWriteStatus(artifact.writeStatus);
+  if (input === null || writeStatus === null) return null;
+  if (typeof artifact.slug !== "string") return null;
+  return { input, slug: artifact.slug, writeStatus };
+}
+
+/** The identity fields every record must carry, kept a named shape rather than positionals. */
+type RecordIdentity = Pick<
+  PendingResolution,
+  "token" | "stackId" | "createdAt" | "expiresAt" | "resolutionKey"
+>;
+
+/** The record's five identity fields, or `null` when any of them is missing or empty. */
+function readRecordIdentity(record: Record<string, unknown>): RecordIdentity | null {
+  const token = record["token"];
+  const stackId = record["stackId"];
+  const createdAt = record["createdAt"];
+  const expiresAt = record["expiresAt"];
+  const resolutionKey = record["resolutionKey"];
+  if (!isNonEmptyString(token) || !isNonEmptyString(stackId)) return null;
+  if (!isNonEmptyString(createdAt) || !isNonEmptyString(expiresAt)) return null;
+  if (!isNonEmptyString(resolutionKey)) return null;
+  return { token, stackId, createdAt, expiresAt, resolutionKey };
+}
+
+/**
+ * Validate one parsed record into a {@link PendingResolution}, or `null`.
+ *
+ * Every field is re-checked because the file is local and sync-controllable: a hand-edited record
+ * must not reach a decision surface as a half-record. The artifact's `input` is required in full —
+ * a held write missing its document could not be committed, and reporting it as resolvable would
+ * hand the human a token that fails at commit time instead of at read time.
+ */
+function coerceRecord(raw: unknown): PendingResolution | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const record = raw as Record<string, unknown>;
+  const identity = readRecordIdentity(record);
+  if (identity === null) return null;
+  const status = parseStatus(record["status"]);
+  const findingIds = parseStringArray(record["findingIds"]);
+  const remediation = parseRemediation(record["remediation"]);
+  const artifact = parseArtifact(record["artifact"]);
+  if (status === null || findingIds === null || remediation === null || artifact === null) return null;
+  return { ...identity, status, findingIds, remediation, artifact };
+}

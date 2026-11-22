@@ -457,6 +457,41 @@ export const MAX_PENDING_EMBEDDING_IDS = 5000;
 export const MAX_PENDING_EMBEDDING_ATTEMPTS = 5;
 
 /**
+ * Directory of the durable pending-resolution records: ONE file per blocked ingest, named
+ * after its own token (`.llmwiki/pending-resolutions/<token>.json`).
+ *
+ * A DIRECTORY rather than a single list file, because the records have independent
+ * lifetimes: each one holds a compiled artifact from a different ingest, is resolved by a
+ * different human decision, and expires on its own clock. A shared list would make every
+ * creation rewrite every other record and would put one unreadable entry in the path of a
+ * decision about a different document. Lives under `.llmwiki/`, so it is never emitted into
+ * `wiki/` output. Mirrors {@link PENDING_EMBEDDINGS_FILE}.
+ */
+export const PENDING_RESOLUTIONS_DIR = ".llmwiki/pending-resolutions";
+
+/**
+ * Env var that overrides how long an unresolved pending-resolution record stays resolvable.
+ *
+ * S12: an unresolved record must not leak. A human decision may arrive out of band (S4), so
+ * the record waits on disk — but not forever: past this bound the held artifact is stale
+ * enough that committing it would publish a document nobody reviewed, and the document must be
+ * re-ingested instead.
+ */
+export const PENDING_RESOLUTION_TTL_ENV_VAR = "LLMWIKI_PENDING_RESOLUTION_TTL_MS";
+
+/**
+ * Default lifetime of a pending-resolution record (24 hours), as S12 names it.
+ *
+ * A day is the window in which a blocked ingest is still worth answering: long enough that a
+ * decision taken the next morning still lands on the artifact the human was looking at, short
+ * enough that a forgotten block does not linger as a stale artifact a later justification would
+ * commit silently. Overridable through {@link PENDING_RESOLUTION_TTL_ENV_VAR}; an invalid or
+ * non-positive override falls back to THIS number rather than to zero, because a zero TTL would
+ * expire every record before the response that carries its token.
+ */
+export const DEFAULT_PENDING_RESOLUTION_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Resource cap on a single workflow run record file under
  * `.llmwiki/workflows/runs/<runId>.json`. Run state is local/sync-controllable
  * (a synced checkout or a teammate can replace a run file), and the read path
