@@ -40,10 +40,27 @@
  * persisted in the record and is copied into the acceptance unchanged, so the decision covers exactly
  * the evidence the human was shown. Recomputing it would mean classifying findings again, which is
  * the compile this feature exists to avoid running twice.
+ *
+ * ## Why a justify takes the project lock, and a reject does not
+ *
+ * A justify WRITES the wiki: it replays the held artifact through the dimension's own commit, which
+ * is the same mutation an ingest performs, so it excludes every other mutation of the project the
+ * way an ingest does — through the one lock the mutation path already owns, not a second scheme of
+ * its own. Without it two concurrent justifies of the same token could both read a record that says
+ * `pending` and both commit, leaving the exactly-once guarantee (S2) resting on commit idempotency
+ * alone. With it, the second call finds the lock occupied (a `LockBusyError`, the codebase's retry
+ * signal) or, once the first has committed, a record that is no longer `pending`.
+ *
+ * A reject writes nothing at all — no commit, no page, no acceptance — so it needs no lock to keep
+ * that property: there is no write for a concurrent mutation to interleave with. Taking the lock
+ * there would only make a refusal wait behind a compile it is not touching.
  */
 import type { DimensionsPort } from "../../sdk/core-types.js";
 import type { Dimension } from "../../dimensions/types.js";
-import { CONTRADICTION_KEY_PREFIX, evidenceFingerprint } from "../../linter/contradiction-key.js";
+import { EMPTY_EVIDENCE_FINGERPRINT } from "../../dimensions/review-hold.js";
+import { CONTRADICTION_KEY_PREFIX } from "../../linter/contradiction-key.js";
+import { tryWithOrdinaryMutationLock } from "../../utils/mutation-lock.js";
+import { LockBusyError } from "../../utils/lock.js";
 import type { WriteStatus } from "../../utils/types.js";
 import { commitHeldWikiArtifact } from "../ingest/service.js";
 import { recordAcceptance } from "./acceptance-store.js";
@@ -72,14 +89,11 @@ const NO_FINGERPRINT_SENTINEL = "";
  * What a `wf:` fallback decision covers. The record carries the empty-string sentinel there, because
  * S10 fingerprints a CONTRADICTION's evidence and a finding with none has nothing to fingerprint —
  * but an acceptance must still say what it covered, so the decision records the empty set's own
- * fingerprint rather than a blank that no reader could distinguish from a bug.
+ * fingerprint rather than a blank that no reader could distinguish from a bug. Derived in
+ * `review-hold.ts` beside the comparison a later compilation performs, so the value a justify WRITES
+ * and the value a suppression LOOKS UP cannot be two hashes that happen to agree.
  */
-const NO_EVIDENCE_FINGERPRINT = evidenceFingerprint({
-  sides: [
-    { identity: "", evidence: [] },
-    { identity: "", evidence: [] },
-  ],
-});
+const NO_EVIDENCE_FINGERPRINT = EMPTY_EVIDENCE_FINGERPRINT;
 
 /**
  * The step a rejection leaves to the caller, stated as part of the outcome (S3).
@@ -347,10 +361,16 @@ async function acceptKey(
  * See the file header for the order and for why it cannot be rearranged. On success the record is
  * `resolved`, so the same token can never commit again (S2).
  *
+ * The refusal path is checked BEFORE the lock is taken, which is why the record is read twice: a
+ * token that names nothing is refused without creating a `.llmwiki` directory for a project that
+ * holds no record, and the authoritative check runs again inside the lock, where a concurrent
+ * justify can no longer interleave between the check and the commit.
+ *
  * @param root - Absolute project root.
  * @param request - The token, the motive, and the seams a caller owns; see {@link JustifyRequest}.
  * @returns What was published and which acceptances were recorded.
  * @throws {ResolutionRefusedError} when the decision may not be taken.
+ * @throws {LockBusyError} when another mutation holds the project lock; retry.
  * @throws {HeldArtifactCommitError} when the held artifact cannot be published.
  */
 export async function justifyPendingResolution(
@@ -358,6 +378,33 @@ export async function justifyPendingResolution(
   request: JustifyRequest,
 ): Promise<JustifyOutcome> {
   const motive = requireMotive(request.motive);
+  await requirePendingRecord(root, request.token, request.now);
+  const locked = await tryWithOrdinaryMutationLock(
+    root,
+    () => justifyUnderLock(root, request, motive),
+    request.env === undefined ? {} : { env: request.env },
+  );
+  if (locked.busy) throw new LockBusyError(0);
+  return locked.value;
+}
+
+/**
+ * The justify body, run while the project lock is held.
+ *
+ * The record is re-read HERE and not reused from the pre-lock check: between the two reads another
+ * justify may have resolved the token, and committing an artifact whose record already carries a
+ * decision is exactly the second commit S2 forbids.
+ *
+ * @param root - Absolute project root.
+ * @param request - The token, the motive, and the seams a caller owns.
+ * @param motive - The motive, already trimmed and non-blank.
+ * @returns What was published and which acceptances were recorded.
+ */
+async function justifyUnderLock(
+  root: string,
+  request: JustifyRequest,
+  motive: string,
+): Promise<JustifyOutcome> {
   const record = await requirePendingRecord(root, request.token, request.now);
   const fingerprints = fingerprintsOf(record);
   const committed = await commitHeldWikiArtifact(root, {

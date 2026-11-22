@@ -81,14 +81,17 @@
 import { sql } from "drizzle-orm";
 import { lintVerdict, type DatabaseHandle, type LintVerdict } from "@repo/foundation";
 import type { LintResult } from "../linter/types.js";
+import { stampLintFindingIds, type IdentifiedLintResult } from "../linter/finding-id.js";
 import type { AfterCommitEffect, CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
 import type { DimensionRunReport } from "./report.js";
 import {
   buildReviewHold,
+  buildReviewHoldFromStamped,
   type HoldForReview,
   type ReviewHoldPending,
   type ReviewHoldResult,
+  type SuppressResolved,
 } from "./review-hold.js";
 import type { AttemptReporter } from "../services/ingest/jobs/types.js";
 
@@ -171,6 +174,25 @@ export interface IngestDimensionsOptions {
    * the commit path is still never reached, in either shape.
    */
   readonly holdForReview?: HoldForReview;
+  /**
+   * Drop the findings a human has already resolved, before the verdict is computed (S5).
+   *
+   * The symmetric seam to {@link IngestDimensionsOptions.holdForReview}, and inverted for the same
+   * reason: the coordinator is storage-agnostic — it cannot read an acceptance store and names
+   * none — so the caller that owns the decisions answers which of these findings are already
+   * resolved. The coordinator STAMPS the findings once before calling it and computes the verdict
+   * on exactly what comes BACK, which is why a hook that returns an empty list lets the ingest
+   * commit: that is the whole point of S5, and the reason this runs BEFORE `lintVerdict` instead
+   * of after it.
+   *
+   * The hook READS decisions that already exist and filters a list. It never writes, commits or
+   * classifies: a suppressor that could persist something would be a second writer on the path a
+   * human's decision already owns.
+   *
+   * ABSENT means today's behaviour, unchanged: the verdict is computed over the classifier's own
+   * list, which is neither stamped nor filtered on this path.
+   */
+  readonly suppressResolved?: SuppressResolved;
 }
 
 /** Result of a successful two-dimension ingest. */
@@ -521,6 +543,57 @@ async function commitOrReport(
 }
 
 /**
+ * What the verdict is computed over, and the findings already stamped when a hook produced them.
+ *
+ * `stamped` is present only when a suppression pass ran, and that distinction is the whole reason
+ * this shape exists: the hold must be built from the findings the report was STAMPED with, and
+ * stamping again would renumber occurrences within a filtered subset (S6). `undefined` therefore
+ * means "the classifier's own list, not stamped" — the path with no suppressor, which must stay
+ * byte-identical to what it was before the seam existed.
+ */
+interface ReviewedFindings {
+  readonly findings: readonly LintResult[];
+  readonly stamped: readonly IdentifiedLintResult[] | undefined;
+}
+
+/**
+ * Run the caller's suppression filter over the report, if there is one.
+ *
+ * The report is stamped HERE, once, and the survivor list is the same stamped list filtered — so
+ * every id in it was computed against the WHOLE report's occurrence numbering. A supplier is never
+ * called for an empty report: there is nothing to look up, and reading a decision store to filter
+ * nothing would put a filesystem read on every ordinary ingest.
+ *
+ * A supplier that throws FAILS CLOSED, exactly as a throwing classifier does: no verdict was
+ * reached about findings nobody could check, so the prepared handles are released and the supplier's
+ * own error reaches the caller unwrapped — it is the diagnostic.
+ *
+ * @param stackId - The Stack this ingest was writing to.
+ * @param findings - The classifier's own report, in its own order.
+ * @param suppressResolved - The caller's filter hook, or `undefined` for no filtering at all.
+ * @param runs - Dimensions this ingest touched, in canonical order.
+ * @returns The list the verdict is computed over, plus the stamped list when one was produced.
+ */
+async function reviewedFindings(
+  stackId: string,
+  findings: readonly LintResult[],
+  suppressResolved: SuppressResolved | undefined,
+  runs: readonly DimensionRun[],
+): Promise<ReviewedFindings> {
+  if (suppressResolved === undefined || findings.length === 0) {
+    return { findings, stamped: undefined };
+  }
+  const stamped = stampLintFindingIds(stackId, findings);
+  try {
+    const kept = await suppressResolved({ stackId, findings: stamped });
+    return { findings: kept, stamped: kept };
+  } catch (error) {
+    await discardPreparedWrites(runs);
+    throw error;
+  }
+}
+
+/**
  * Turn a `review` verdict into the refusal, holding the write when a hook is supplied.
  *
  * Two shapes, and neither one commits:
@@ -537,7 +610,7 @@ async function commitOrReport(
  * with a report about the store.
  *
  * @param stackId - The Stack this ingest was writing to.
- * @param findings - The findings that refused the run.
+ * @param reviewed - The list the verdict was computed over, stamped when a filter produced it.
  * @param verdict - The `review` verdict those findings produced.
  * @param runs - Dimensions this ingest touched, in canonical order.
  * @param holdForReview - The caller's hold hook, or `undefined` for the unheld refusal.
@@ -545,7 +618,7 @@ async function commitOrReport(
  */
 async function blockOnVerdict(
   stackId: string,
-  findings: readonly LintResult[],
+  reviewed: ReviewedFindings,
   verdict: LintVerdict<LintResult>,
   runs: readonly DimensionRun[],
   holdForReview: HoldForReview | undefined,
@@ -554,7 +627,9 @@ async function blockOnVerdict(
     await discardPreparedWrites(runs);
     throw new IngestBlockedByThreat(verdict, runReportsOf(runs));
   }
-  const hold = buildReviewHold(stackId, findings, runs);
+  const hold = reviewed.stamped === undefined
+    ? buildReviewHold(stackId, reviewed.findings, runs)
+    : buildReviewHoldFromStamped(stackId, reviewed.stamped, runs);
   let held: ReviewHoldResult;
   try {
     held = await holdForReview(hold);
@@ -669,6 +744,8 @@ function runReportsOf(runs: readonly DimensionRun[]): DimensionRunReport[] {
  * @throws The classifier's OWN error, unwrapped, when `options.classifyThreats` throws. A
  *   classifier that failed reached no verdict, so the run is not refused: it failed exactly as a
  *   throwing `prepare` fails, and the prepared writes are discarded on the way out.
+ * @throws The suppressor's OWN error, unwrapped, when `options.suppressResolved` throws: no verdict
+ *   could be reached about findings nobody could check, so the run fails rather than publishing.
  *
  * The coordinator takes a Stack rather than a project root because an ingest
  * belongs to a Stack: both dimensions are bound to it, and the tenant binding is
@@ -708,14 +785,15 @@ export async function ingestDimensions(
     await discardPreparedWrites(runs);
     throw error;
   }
-  const verdict = lintVerdict(findings);
+  const reviewed = await reviewedFindings(stackId, findings, options.suppressResolved, runs);
+  const verdict = lintVerdict(reviewed.findings);
   if (verdict.decision === "review") {
     // The refusal reuses the rollback that already exists instead of adding a second one:
     // the prepared handles are discarded exactly as a failed attempt discards them, and the
     // throw is the same failure record with a verdict attached. No transaction is opened, so
     // there is nothing for Postgres to undo either. When a hold hook is supplied the refusal is
     // first made durable as a resolvable record - still with nothing committed either way.
-    await blockOnVerdict(stackId, findings, verdict, runs, options.holdForReview);
+    await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
   }
 
   await commitOrReport(db, stackId, runs, input, options.attempts, now);

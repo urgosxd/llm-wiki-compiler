@@ -40,6 +40,7 @@ import type {
   DimensionName,
   DimensionOutcome,
   DimensionsDatabase,
+  IngestDimensionsOptions,
   IngestOutcome,
 } from "../../dimensions/index.js";
 import type { HeldArtifact, HoldForReview, ReviewHold, ReviewHoldResult } from "../../dimensions/review-hold.js";
@@ -52,6 +53,7 @@ import {
   expirePendingResolutions,
 } from "../resolution/pending-store.js";
 import { resolveStackAuthority } from "../../dimensions/stack-authority.js";
+import { suppressAccepted } from "../resolution/suppression.js";
 import { projectSourceMarkdown } from "../../dimensions/wiki/source-projection.js";
 import { LockBusyError } from "../../utils/lock.js";
 import { appendLog } from "../../utils/activity-log.js";
@@ -540,6 +542,37 @@ async function writeToDimensions(
 }
 
 /**
+ * What this service says to the coordinator about one run, in one place.
+ *
+ * Both hooks are supplied ALWAYS and neither is a producer: the hold owns the durability of a
+ * refusal (S1, S4) and the suppressor owns the memory of a decision (S5), and both belong to this
+ * layer because it is the one that owns the stores. The coordinator only awaits them.
+ *
+ * @param root - Project root the pending records and acceptances live under.
+ * @param observer - The job observer, when a job is driving this run.
+ * @param runOptions - What the caller says about this run's findings.
+ * @returns The options `ingestDimensions` is called with.
+ */
+function coordinatorOptions(
+  root: string,
+  observer: IngestJobObserver | undefined,
+  runOptions: IngestRunOptions,
+): IngestDimensionsOptions {
+  return {
+    attempts: observer?.attempts,
+    holdForReview: holdPendingResolution(root),
+    // S5: the other half of the same ownership. This layer owns the acceptance store, so it is the
+    // one that can answer "was this contradiction already justified"; the coordinator stamps the
+    // report and runs the verdict on what comes back, so an accepted finding stops refusing an
+    // ingest of a different source while a stale one still does.
+    suppressResolved: suppressAccepted(root),
+    ...(runOptions.classifyThreats === undefined
+      ? {}
+      : { classifyThreats: runOptions.classifyThreats }),
+  };
+}
+
+/**
  * Write one document to the dimensions of ONE Stack, through the coordinator.
  *
  * ABSENT PORT MEANS RESOLVE INTERNALLY -- not "throw", not "write to nothing". The two
@@ -589,17 +622,7 @@ async function ingestIntoStack(
     stackId,
     input,
     resolved,
-    {
-      attempts: observer?.attempts,
-      // S1, S4: the hold ALWAYS exists on this path. The coordinator builds it out of what it
-      // already holds and hands it here, which is the only layer that can serialize a prepared
-      // write and write the record; without it a `review` verdict would discard the write and
-      // leave the human with a dead end instead of a question.
-      holdForReview: holdPendingResolution(root),
-      ...(runOptions.classifyThreats === undefined
-        ? {}
-        : { classifyThreats: runOptions.classifyThreats }),
-    },
+    coordinatorOptions(root, observer, runOptions),
   );
   return {
     ...(outcome.artifactPath === undefined ? {} : { artifactPath: outcome.artifactPath }),

@@ -23,8 +23,15 @@
  */
 import { describe, expect, it } from "vitest";
 import type { DatabaseHandle } from "@repo/foundation";
-import { IngestBlockedByThreat, ingestDimensions } from "./coordinator.js";
-import { buildReviewHold, type HeldRun, type HoldForReview, type ReviewHold } from "./review-hold.js";
+import { IngestBlockedByThreat, ingestDimensions, type IngestDimensionsOptions } from "./coordinator.js";
+import {
+  buildReviewHold,
+  type HeldRun,
+  type HoldForReview,
+  type ReviewHold,
+  type SuppressionContext,
+  type SuppressResolved,
+} from "./review-hold.js";
 import type { Dimension, DimensionInput, DimensionName } from "./types.js";
 import { contradictionKey, evidenceFingerprint } from "../linter/contradiction-key.js";
 import { stampLintFindingIds } from "../linter/finding-id.js";
@@ -176,6 +183,55 @@ function preparedRuns(): readonly HeldRun[] {
   ];
 }
 
+/** What one refusal recorded: the error itself, the holds the hook received, and the timeline. */
+interface HeldRefusal {
+  readonly error: IngestBlockedByThreat;
+  readonly holds: readonly ReviewHold[];
+  readonly timeline: Timeline;
+}
+
+/**
+ * Run one ingest that MUST refuse with a holding hook attached, and report what it recorded.
+ *
+ * Several cases start from the same three lines — the fixture, the recording hook and the refusal —
+ * and vary only in what the report and the hooks are, so the shared part lives here instead of being
+ * copied beside each of them.
+ *
+ * @param options - The findings the classifier reports, and the suppressor when a case supplies one.
+ * @returns The refusal, the holds the hook received, and the timeline every fake appended to.
+ */
+async function heldRefusal(options: {
+  readonly findings: readonly LintResult[];
+  readonly suppressResolved?: SuppressResolved;
+}): Promise<HeldRefusal> {
+  const { db, dimensions, input, timeline } = harness();
+  const { hook, holds } = holdingHook(timeline);
+  const error = await refusalOf(
+    ingestDimensions(db, STACK_ID, input, dimensions, {
+      classifyThreats: () => options.findings,
+      holdForReview: hook,
+      ...(options.suppressResolved === undefined ? {} : { suppressResolved: options.suppressResolved }),
+    }),
+  );
+  return { error, holds, timeline };
+}
+
+/**
+ * Assert a hook that threw failed CLOSED: the run rejected with the hook's OWN error, every prepared
+ * handle was released, and nothing was committed or written.
+ *
+ * @param options - The coordinator options whose hook must throw.
+ * @param marker - The error the hook throws, which must reach the caller unchanged.
+ */
+async function expectHookFailure(options: IngestDimensionsOptions, marker: Error): Promise<void> {
+  const { db, dimensions, input, timeline } = harness();
+  const settled = await settledOf(ingestDimensions(db, STACK_ID, input, dimensions, options));
+  if (settled.ok) throw new Error(`expected the hook's error, got ${JSON.stringify(settled.value)}`);
+  expect(settled.error).toBe(marker);
+  expect(afterPrepare(timeline)).toEqual(["kg:discard", "wiki:discard"]);
+  expectNoWrite(timeline);
+}
+
 describe("the hold carries what a later decision needs (S1, S4)", () => {
   it("stamps every finding and keeps its resolution key in report order, deduped, primary first", () => {
     const report = [CONTRADICTED, PLAIN, CONTRADICTED];
@@ -224,15 +280,7 @@ describe("the hold carries what a later decision needs (S1, S4)", () => {
 
 describe("a review verdict holds the write instead of dead-ending (S1, S4)", () => {
   it("throws the named refusal carrying the token, the keys and the remediation", async () => {
-    const { db, dimensions, input, timeline } = harness();
-    const { hook, holds } = holdingHook(timeline);
-
-    const error = await refusalOf(
-      ingestDimensions(db, STACK_ID, input, dimensions, {
-        classifyThreats: () => [CONTRADICTED, PLAIN],
-        holdForReview: hook,
-      }),
-    );
+    const { error, holds, timeline } = await heldRefusal({ findings: [CONTRADICTED, PLAIN] });
 
     expect(error.name).toBe("IngestBlockedByThreat");
     expect(error.pending?.token).toBe(TOKEN);
@@ -247,15 +295,7 @@ describe("a review verdict holds the write instead of dead-ending (S1, S4)", () 
   });
 
   it("hands the hook the hold BEFORE discarding, and discards every handle after", async () => {
-    const { db, dimensions, input, timeline } = harness();
-    const { hook } = holdingHook(timeline);
-
-    await refusalOf(
-      ingestDimensions(db, STACK_ID, input, dimensions, {
-        classifyThreats: () => [CONTRADICTED],
-        holdForReview: hook,
-      }),
-    );
+    const { timeline } = await heldRefusal({ findings: [CONTRADICTED] });
 
     // The hold is durable before the handles are released, so a process that died between the two
     // still left the record the decision will read (S4).
@@ -266,20 +306,12 @@ describe("a review verdict holds the write instead of dead-ending (S1, S4)", () 
 
 describe("a hook that throws fails closed", () => {
   it("propagates the hook's own error, still discards, and commits nothing", async () => {
-    const { db, dimensions, input, timeline } = harness();
     const marker = new Error("the pending store refused the record");
 
-    const settled = await settledOf(
-      ingestDimensions(db, STACK_ID, input, dimensions, {
-        classifyThreats: () => [CONTRADICTED],
-        holdForReview: () => Promise.reject(marker),
-      }),
+    await expectHookFailure(
+      { classifyThreats: () => [CONTRADICTED], holdForReview: () => Promise.reject(marker) },
+      marker,
     );
-
-    if (settled.ok) throw new Error(`expected the hook's error, got ${JSON.stringify(settled.value)}`);
-    expect(settled.error).toBe(marker);
-    expect(afterPrepare(timeline)).toEqual(["kg:discard", "wiki:discard"]);
-    expectNoWrite(timeline);
   });
 });
 
@@ -293,6 +325,106 @@ describe("without a hook the refusal is what it was before the seam", () => {
 
     expect(error.pending).toBeUndefined();
     expect(error.verdict.decision).toBe("review");
+    expect(afterPrepare(timeline)).toEqual(["kg:discard", "wiki:discard"]);
+    expectNoWrite(timeline);
+  });
+});
+
+describe("a suppressor filters the report the verdict is computed over (S5)", () => {
+  it("commits when the suppressor drops every finding, and hands it stamped findings", async () => {
+    const { db, dimensions, input, timeline } = harness();
+    const contexts: SuppressionContext[] = [];
+
+    const outcome = await ingestDimensions(db, STACK_ID, input, dimensions, {
+      classifyThreats: () => [CONTRADICTED, PLAIN],
+      suppressResolved: (context) => {
+        contexts.push(context);
+        return Promise.resolve([]);
+      },
+    });
+
+    // The supplier that owns the store reads identity, so the report arrives with its ids already
+    // on it (S6) and the coordinator is the ONE party that stamped them.
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0]?.stackId).toBe(STACK_ID);
+    expect(contexts[0]?.findings.map((finding) => finding.id)).toEqual(
+      stampLintFindingIds(STACK_ID, [CONTRADICTED, PLAIN]).map((finding) => finding.id),
+    );
+    // An emptied report is a `proceed`: the ingest commits exactly as it does with no findings.
+    expect(outcome.dimensionRuns.map((run) => run.state)).toEqual(["committed", "committed"]);
+    expect(timeline.filter((entry) => entry === "transaction")).toHaveLength(1);
+  });
+
+  it("blocks on what the suppressor RETURNED, and the hold keeps only the remaining finding", async () => {
+    const { error, holds, timeline } = await heldRefusal({
+      findings: [CONTRADICTED, PLAIN],
+      suppressResolved: ({ findings }) =>
+        Promise.resolve(findings.filter((finding) => finding.rule === PLAIN.rule)),
+    });
+
+    expect(error.pending?.resolutionKeys).toEqual([fallbackKeyOf(PLAIN)]);
+    expect(holds[0]?.findings.map((finding) => finding.id)).toEqual([fallbackKeyOf(PLAIN)]);
+    expect(error.pending?.remediation).toHaveLength(1);
+    expectNoWrite(timeline);
+  });
+});
+
+describe("the report is stamped once, before the filter runs (S6)", () => {
+  it("stamps once, so a kept finding keeps the occurrence it was stamped with (S6)", async () => {
+    // Two indistinguishable rows differ ONLY by occurrence, which is what a second stamp over a
+    // SUBSET would renumber — and the human's justification would then name a finding nobody saw.
+    const stampedIds = stampLintFindingIds(STACK_ID, [PLAIN, PLAIN]).map((finding) => finding.id);
+    expect(stampedIds[0]).not.toBe(stampedIds[1]);
+
+    const { error, holds } = await heldRefusal({
+      findings: [PLAIN, PLAIN],
+      suppressResolved: ({ findings }) => Promise.resolve(findings.slice(1)),
+    });
+
+    expect(holds[0]?.findings.map((finding) => finding.id)).toEqual([stampedIds[1]]);
+    expect(error.pending?.resolutionKeys).toEqual([stampedIds[1]]);
+  });
+
+  it("never calls the suppressor for a report with no findings", async () => {
+    const { db, dimensions, input, timeline } = harness();
+    const calls: SuppressionContext[] = [];
+
+    const outcome = await ingestDimensions(db, STACK_ID, input, dimensions, {
+      classifyThreats: () => [],
+      suppressResolved: (context) => {
+        calls.push(context);
+        return Promise.resolve([]);
+      },
+    });
+
+    expect(calls).toEqual([]);
+    expect(outcome.dimensionRuns.map((run) => run.state)).toEqual(["committed", "committed"]);
+  });
+});
+
+describe("a suppressor that throws fails closed", () => {
+  it("propagates its own error, discards every handle, and commits nothing", async () => {
+    const marker = new Error("the acceptance store could not be read");
+
+    await expectHookFailure(
+      { classifyThreats: () => [CONTRADICTED], suppressResolved: () => Promise.reject(marker) },
+      marker,
+    );
+  });
+});
+
+describe("without a suppressor the verdict is computed on the classifier's own list", () => {
+  it("keeps the very objects the classifier returned, as it did before the seam", async () => {
+    const { db, dimensions, input, timeline } = harness();
+    const high = highFinding();
+
+    const error = await refusalOf(
+      ingestDimensions(db, STACK_ID, input, dimensions, { classifyThreats: () => [high] }),
+    );
+
+    // Reference equality: no stamping and no filtering happened on this path, so a caller holding
+    // its own finding object still receives that object in the verdict.
+    expect(error.verdict.causes[0]).toBe(high);
     expect(afterPrepare(timeline)).toEqual(["kg:discard", "wiki:discard"]);
     expectNoWrite(timeline);
   });

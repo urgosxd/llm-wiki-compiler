@@ -33,6 +33,17 @@
  * decisions the human may answer differently. The keys therefore travel as a list in report order
  * with the primary finding's first, deduped: the same contradiction detected twice in one report
  * is ONE decision, and a store keyed on a single key could not express a second one at all.
+ *
+ * ## Why the SYMMETRIC seam lives here too
+ *
+ * S5 asks that a resolved contradiction stop being reported, so the coordinator needs a second hook
+ * beside the hold: a FILTER that removes the findings a human already decided. It is declared in
+ * this module for the same reason the hold is — both are the coordinator's ports to the party that
+ * owns storage — and it exists so the coordinator never learns what an acceptance is. The two
+ * derivations a filter needs (the key a stamped finding resolves by, and the fingerprint it stands
+ * on RIGHT NOW) are the ones this module already performs for the hold, exported rather than
+ * re-derived, because a second definition of either would be free to disagree with the record the
+ * human actually signed.
  */
 import { evidenceFingerprint, resolutionKey } from "../linter/contradiction-key.js";
 import { stampLintFindingIds, type IdentifiedLintResult } from "../linter/finding-id.js";
@@ -128,6 +139,34 @@ export interface ReviewHoldResult {
 export type HoldForReview = (hold: ReviewHold) => Promise<ReviewHoldResult>;
 
 /**
+ * What a filter is handed: the Stack, and its report with every finding already identified (S6).
+ *
+ * Stamped findings and not raw ones, because the filter's whole question is "was this decided"
+ * and the answer is looked up by IDENTITY — the `cck:` key a contradiction resolves by, or the
+ * `wf:` id of a finding that names none (S7). A hook handed unstamped findings would have to
+ * re-derive identity, which would be a second definition of it.
+ */
+export interface SuppressionContext {
+  /** The Stack the report belongs to; decisions are looked up inside it and no other. */
+  readonly stackId: string;
+  /** The report, in its own order, each finding carrying the id stamping gave it. */
+  readonly findings: readonly IdentifiedLintResult[];
+}
+
+/**
+ * Remove the findings a human has already resolved, and answer with the rest (S5).
+ *
+ * Supplied by the caller that owns the acceptance store: the coordinator is storage-agnostic and
+ * names no decision, so the party that can read one is the party that answers. It must not WRITE,
+ * commit or classify anything — it reads decisions that already exist and filters a list — and it
+ * must answer with findings from the context it was given, because those are the ones carrying the
+ * occurrence the report was stamped with.
+ */
+export type SuppressResolved = (
+  context: SuppressionContext,
+) => Promise<readonly IdentifiedLintResult[]>;
+
+/**
  * What the refusal carries beside its verdict, so a caller can show and later resolve the block.
  *
  * Derived from {@link ReviewHold} and {@link ReviewHoldResult} rather than re-declared: the token
@@ -146,11 +185,15 @@ export type ReviewHoldPending = Pick<ReviewHold, "resolutionKeys" | "remediation
  * content-identical findings would collapse onto one key. The ordinal is passed as `0` for the
  * contradiction branch, where `resolutionKey` ignores it by definition.
  *
+ * Exported because the suppression seam must answer the SAME question for the same finding: a
+ * filter that derived a key of its own could disagree with the record a justify wrote, and the
+ * disagreement would be invisible — the finding would simply re-report.
+ *
  * @param stackId - The Stack the report belongs to.
  * @param stamped - One finding, already carrying its id.
  * @returns The `cck:` key for a contradiction, else the finding's `wf:` id.
  */
-function keyOf(stackId: string, stamped: IdentifiedLintResult): string {
+export function resolutionKeyOf(stackId: string, stamped: IdentifiedLintResult): string {
   if (stamped.contradiction === undefined) return stamped.id;
   return resolutionKey(stackId, stamped, 0);
 }
@@ -167,6 +210,37 @@ function keyOf(stackId: string, stamped: IdentifiedLintResult): string {
  * have to keep in step with.
  */
 const NO_CONTRADICTION_EVIDENCE_FINGERPRINT = "";
+
+/**
+ * The `ev1:` fingerprint of an EMPTY evidence set.
+ *
+ * What a `wf:` fallback stands on, and therefore what BOTH ends of a fallback decision must agree
+ * on: a justify records this for a key that names no contradiction, and a suppression lookup
+ * compares a later report against it. Declared once so the two ends cannot agree by coincidence on
+ * a hash they each computed.
+ */
+export const EMPTY_EVIDENCE_FINGERPRINT = evidenceFingerprint({
+  sides: [
+    { identity: "", evidence: [] },
+    { identity: "", evidence: [] },
+  ],
+});
+
+/**
+ * The fingerprint a stamped finding stands on RIGHT NOW (S10).
+ *
+ * Derived from the contradiction in hand and never from the one stored: the record's fingerprint is
+ * the evidence the human's decision COVERED, so comparing it with itself would answer "was this
+ * accepted" and never "is it still accepted". Comparing the CURRENT value with the recorded one is
+ * what makes a grown evidence population re-report instead of hiding behind an older decision.
+ *
+ * @param stamped - One finding, already carrying its id and its contradiction when it has one.
+ * @returns Its `ev1:` fingerprint, or the empty-set fingerprint for a `wf:` fallback.
+ */
+export function findingEvidenceFingerprint(stamped: IdentifiedLintResult): string {
+  if (stamped.contradiction === undefined) return EMPTY_EVIDENCE_FINGERPRINT;
+  return evidenceFingerprint(stamped.contradiction);
+}
 
 /** What one report resolves by: its keys and each key's evidence fingerprint, aligned. */
 interface ReportResolutions {
@@ -204,7 +278,7 @@ function resolutionsOf(stackId: string, stamped: readonly IdentifiedLintResult[]
   const evidenceFingerprints: string[] = [];
   const seen = new Set<string>();
   for (const finding of stamped) {
-    const key = keyOf(stackId, finding);
+    const key = resolutionKeyOf(stackId, finding);
     if (seen.has(key)) continue;
     seen.add(key);
     keys.push(key);
@@ -250,7 +324,28 @@ export function buildReviewHold(
   findings: readonly LintResult[],
   runs: readonly HeldRun[],
 ): ReviewHold {
-  const stamped = stampLintFindingIds(stackId, findings);
+  return buildReviewHoldFromStamped(stackId, stampLintFindingIds(stackId, findings), runs);
+}
+
+/**
+ * Build the hold out of findings that ALREADY carry their ids.
+ *
+ * The shape a suppression pass leaves behind: the report was stamped once, before the filter ran,
+ * and the survivors must keep the ids and occurrences that stamping gave them. Stamping the
+ * survivors again would re-count occurrences within a SUBSET, so a kept finding that shared its
+ * content with a filtered one would arrive under the id of the finding nobody was shown — an
+ * identity the human's decision could then never match.
+ *
+ * @param stackId - The Stack this ingest was writing to.
+ * @param stamped - The findings that refused the run, already identified, in report order.
+ * @param runs - Dimensions this ingest touched, in canonical run order.
+ * @returns The hold a store can persist; see {@link ReviewHold}.
+ */
+export function buildReviewHoldFromStamped(
+  stackId: string,
+  stamped: readonly IdentifiedLintResult[],
+  runs: readonly HeldRun[],
+): ReviewHold {
   const resolutions = resolutionsOf(stackId, stamped);
   return {
     stackId,

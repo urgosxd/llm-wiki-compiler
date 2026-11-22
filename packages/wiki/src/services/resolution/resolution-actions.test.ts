@@ -40,6 +40,8 @@ import { contradictionKey, evidenceFingerprint } from "../../linter/contradictio
 import type { Contradiction } from "../../linter/types.js";
 import type { DimensionsPort } from "../../sdk/core-types.js";
 import { PENDING_RESOLUTIONS_DIR } from "../../utils/constants.js";
+import { LockBusyError } from "../../utils/lock.js";
+import { tryWithOrdinaryMutationLock } from "../../utils/mutation-lock.js";
 import { findAcceptance } from "./acceptance-store.js";
 import {
   InvalidPendingResolutionInputError,
@@ -296,6 +298,33 @@ describe("a decision is taken exactly once per token (S2)", () => {
     expect(error.reason).toBe("not-pending");
     expect(log.commits).toBe(1);
     expect(await sourceFiles(root)).toEqual(["held-doc.md"]);
+  }, 30_000);
+
+  it("refuses a concurrent justify as busy while the mutation lock is held, and consumes nothing", async () => {
+    const root = await makeRoot();
+    const record = await blockedRecord(root);
+    const { port, log } = wikiPort(root);
+
+    // The justify runs while ANOTHER mutation of the same project holds the lock, which is the
+    // window in which two justifies would otherwise both read `pending` and both commit.
+    const held = await tryWithOrdinaryMutationLock(root, () =>
+      justifyPendingResolution(root, { token: record.token, motive: MOTIVE, port }).then(
+        () => null,
+        (thrown: unknown) => thrown,
+      ),
+    );
+    if (held.busy) throw new Error("the outer holder could not take the project lock");
+
+    expect(held.value).toBeInstanceOf(LockBusyError);
+    // A busy refusal consumed nothing: the token still says `pending`, and no page was published —
+    // the decision was deferred, not taken.
+    expect([log.commits, await sourceFiles(root)]).toEqual([0, []]);
+    expect((await readPendingResolution(root, record.token))?.status).toBe("pending");
+
+    // And once the lock is free the very same decision goes through, exactly once.
+    const outcome = await justifyPendingResolution(root, { token: record.token, motive: MOTIVE, port });
+    await expectPublished(root, outcome);
+    expect(log.commits).toBe(1);
   }, 30_000);
 });
 
