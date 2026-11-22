@@ -81,16 +81,17 @@ INITIALIZE_REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"pro
 INITIALIZED_NOTIFICATION='{"jsonrpc":"2.0","method":"notifications/initialized"}'
 TOOLS_LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
-# The 18 names the one published image's MCP surface must advertise: the wiki's 14 plus
-# the four the graph contributes, one of which (`lint_kg`) is the report-only KG lint.
+# The 21 names the one published image's MCP surface must advertise: the wiki's 16 plus
+# the six the graph contributes, one of which (`lint_kg`) is the report-only KG lint.
 # `list_stacks` exists in BOTH surfaces and is resolved
 # in favour of the wiki implementation, so it is counted ONCE — a duplicated name in one
 # `tools/list` is a defect, not a union. Written as a literal list on purpose: a gate
 # that derives its expectation from the code it checks asserts nothing about that code.
 UNION_TOOL_NAMES=(
   compile_wiki export_okf get_context_pack ingest_job_delete ingest_job_status
-  ingest_jobs_list ingest_source lint_wiki list_stacks query_wiki read_page run_eval
-  search_pages wiki_status query_stack traverse_stack get_entities lint_kg
+  ingest_jobs_list ingest_source lint_wiki list_pending_resolutions list_stacks query_wiki
+  read_page resolve_pending_resolution run_eval search_pages wiki_status query_stack
+  traverse_stack get_entities lint_kg accept_finding
 )
 
 fail() {

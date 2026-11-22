@@ -734,15 +734,15 @@ image in `host` mode against the viewer's origin gate and in `serve` mode over o
 MCP session, asserting `initialize` and then that `tools/list` advertises all 21 names with
 `list_stacks` exactly once.
 
-**Two gates still carry the previous inventory, and naming that is more useful than a
-number that reads true.** `test/mcp/union-inventory.ts` (`EXPECTED_UNION_TOOLS`) is a
-19-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
-compare with `toEqual`, and `.github/scripts/docker-images-check.sh`
-(`UNION_TOOL_NAMES`, written out at `:90`) is an 18-name literal that asserts each name is
-PRESENT rather than that the set is exact. Neither was updated when
-`list_pending_resolutions` and `resolve_pending_resolution` were added, so the exact-set
-gates do not describe the surface this page describes until they are. This page records
-the divergence; it does not claim the gates already agree with it.
+**Both gates carry this inventory now, and saying how each one checks is what makes the
+agreement mean something.** `test/mcp/union-inventory.ts` (`EXPECTED_UNION_TOOLS`) is a
+21-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
+compare with `toEqual`, so a missing name, an extra name and a changed order each fail
+there; `.github/scripts/docker-images-check.sh` (`UNION_TOOL_NAMES`, written out at `:90`)
+is the same 21 names but asserts each one is PRESENT in the container's `tools/list`
+rather than that the set is exact, because the image gate answers over a real socket and
+its job is to prove every advertised name is reachable, not to re-assert the suite's
+ordering. The suite is the exactness gate; the container script is the reachability gate.
 
 A negative control belongs with that: an unmatched path such as `/mcp-nope` must answer
 the router-never-ran body `{"detail":"Not Found"}`, which is what
