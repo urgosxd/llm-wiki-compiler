@@ -31,6 +31,7 @@
  */
 
 import type { StoredWikiWrite } from "../../dimensions/wiki/store-dimension.js";
+import type { FindingRemediation } from "../../linter/remediation.js";
 
 /**
  * Where a pending record stands in its lifecycle.
@@ -45,22 +46,13 @@ export type PendingResolutionStatus = "pending" | "resolved" | "rejected" | "exp
 /**
  * What is wrong with ONE finding, and what that document must change to pass (S9, T5).
  *
- * Two fields, never one, because the two answers are different questions: "why is this blocked"
- * explains the disagreement, and "what must change" is the edit the document needs. A single
- * message field would collapse them into the unhelpful sentence the ingest error carries today
- * (`INGEST_BLOCKED_BY_THREAT_MESSAGE`), which is neither actionable nor per-finding.
- *
- * Defined here, in the persisted record's own types, because this is a PAYLOAD: T5 fills the
- * text, and this store's only job is to carry it to and from disk unchanged.
+ * Re-exported rather than declared here. It is a PAYLOAD this record carries to and from disk
+ * unchanged, but its DEFINITION belongs to the module that authors the text
+ * (`linter/remediation.ts`): two declarations of one shape would let the writer and the store
+ * disagree about a field the store then parses into being, so there is exactly one — the writer's
+ * — and every importer here keeps compiling against it.
  */
-export interface FindingRemediation {
-  /** The stamped finding identity (`wf:`) this text is about. */
-  readonly findingId: string;
-  /** Why this finding blocks the ingest. */
-  readonly whatIsWrong: string;
-  /** What this document must change for the finding to stop reporting. */
-  readonly whatMustChange: string;
-}
+export type { FindingRemediation };
 
 /**
  * One blocked ingest, waiting for a human decision.
