@@ -159,6 +159,8 @@ One line per task: ID, linked specs, route, commit.
 | T7b | 87eb7bed | feat(ingest): expose justify and reject over api and mcp |
 | T8 | a3b9d327 | feat(ingest): suppress resolved contradictions across sources |
 | T3 fix | 92189373 | fix(test): split an over-long pending-resolution test |
+| T9 | 11e962bc | docs: document the HIGH resolution flow and its named gaps |
+| T9 fix | 87b8181f | fix(test): align the mcp tool inventory with the resolution tools |
 
 - Correction: `pnpm run lint` caught a 40-line test arrow at T3's `pending-store.test.ts:160`. It was fixed at the source in 92189373 without any `eslint-disable`; the ratchet cannot record a new allowance, so no rebaseline was attempted.
 
@@ -226,3 +228,11 @@ Docs delivered with this task: `docs/high-threat-resolutions.md` (new, the flow 
 `docs/kg-mcp.md` and `docs/kg-mcp-stdio-entrypoint.md` (16 wiki tools, 21 in the union), `README.md`.
 One route list that had become incomplete was repaired where it lives:
 `packages/api/src/host/api.ts:2-8`.
+
+### L8 — gate of record
+
+- `corepack pnpm exec turbo run test --filter=//` on 87b8181f: EXIT=0, `Tasks: 1 successful, 1 total`, `Cached: 0 cached`, 7m36s.
+- `Test Files 1038 passed | 5 skipped (1043)`, `Tests 7550 passed | 12 skipped (7562)`, 0 failed.
+- Delta accounted: the stated baseline 1027 files / 7430 tests + 1 test from pre-existing commit 9793bf4b = 1027 / 7431 at the head this feature started from; this feature added 11 test files and 119 tests (11 new files + test/mcp-server.test.ts modified) = 1038 / 7550. Zero residual.
+- `packages/llmwiki-kg/ts/src/core/jev/vendor-contract.test.ts` reported SKIPPED (7 tests) naming TYPESAFE_API_KEY: the vendor contract is UNVERIFIED in this run, as intended. CI must never be given that key.
+- Follow-ups NOT closed here: `test/mcp/stdio-self-served-kg.test.ts:348` test title and `test/mcp/mcp-auth-policy.test.ts:28` comment still say "19-name"; `.github/scripts/docker-images-check.sh` was not executed (needs a Docker image build); `packages/wiki/src/mcp/server.ts` `instructions` does not mention the two new tools.
