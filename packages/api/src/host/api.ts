@@ -74,7 +74,6 @@ import {
 import type { StackRefusal } from "@repo/wiki/viewer-respond";
 import { INGEST_DIMENSIONS, ingestSource } from "@repo/wiki/ingest-service";
 import { compileAndReport } from "@repo/wiki/compiler";
-import { LockBusyError } from "@repo/wiki/utils-lock";
 import { applySecurityHeaders, validateOriginHeaders } from "@repo/wiki/viewer-server";
 import type { ViewerServerConfig } from "@repo/wiki/viewer-server";
 import type { JobRegistry, RecoverableJobRegistry } from "@repo/wiki/job-registry";
@@ -94,6 +93,12 @@ import { createDimensionsDatabase, isDatabaseConfigured } from "@repo/wiki/dimen
 import { stackResolution } from "@repo/wiki/stack-store";
 import type { createDimensionsPort } from "../dimensions/port.js";
 import { compileReportOf } from "./compile-report.js";
+import {
+  handleResolutionRequest,
+  isResolutionRequest,
+  readJsonBody,
+  respondToThrow,
+} from "./api-resolutions.js";
 
 /**
  * The dimensions port this mount threads to the ingest service.
@@ -103,9 +108,6 @@ import { compileReportOf } from "./compile-report.js";
  * dimension type.
  */
 export type IngestDimensionsPort = ReturnType<typeof createDimensionsPort>;
-
-/** Largest request body these endpoints accept, in bytes. */
-const MAX_BODY_BYTES = 1024 * 64;
 
 /** What the ingest endpoint accepts. */
 interface IngestRequest {
@@ -130,58 +132,6 @@ interface IngestRequest {
    */
   readonly stackId?: string;
 }
-
-/**
- * Read and parse a JSON body, bounded.
- *
- * A cap is not optional here: these endpoints mutate the project and a caller can
- * stream an unbounded body, so the limit is what keeps one request from consuming
- * the process. Rejecting oversized input is a 413, not a silent truncation.
- *
- * @param req - Incoming request.
- * @returns The parsed body, or an error describing why it was refused.
- */
-async function readJsonBody(
-  req: IncomingMessage,
-): Promise<{ ok: true; value: unknown } | { ok: false; status: number; message: string }> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buf = chunk as Buffer;
-    size += buf.length;
-    if (size > MAX_BODY_BYTES) {
-      return { ok: false, status: 413, message: `body exceeds ${MAX_BODY_BYTES} bytes` };
-    }
-    chunks.push(buf);
-  }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  if (raw.trim() === "") return { ok: true, value: undefined };
-  try {
-    return { ok: true, value: JSON.parse(raw) };
-  } catch {
-    return { ok: false, status: 400, message: "body is not valid JSON" };
-  }
-}
-
-/**
- * Handle a service throw by mapping it onto the right status.
- *
- * Lock contention is the one case a caller must distinguish: it is not a failure
- * of the request, it is a retry signal, so it answers 409 rather than 500.
- *
- * @param res - Response to write.
- * @param root - Project root, for the message.
- * @param error - Whatever the service threw.
- */
-function respondToThrow(res: ServerResponse, root: string, error: unknown): void {
-  if (error instanceof LockBusyError) {
-    writeJsonError(res, 409, "busy", `another mutation holds the lock for ${root}; retry`);
-    return;
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  writeJsonError(res, 500, "internal_error", message);
-}
-
 
 /**
  * Dependencies the mutation mount may be given.
@@ -870,6 +820,13 @@ export async function handleApiRequest(
   if (req.method === "POST" && pathname === "/api/compile") {
     if (!passesOriginPolicy(req, res, deps)) return true;
     await handleCompile(root, req, res);
+    return true;
+  }
+  // The pending-resolution surface is its own module: it is claimed here so this file stays the
+  // single dispatch point for the mount, and the origin policy runs before any of its routes.
+  if (isResolutionRequest(req, pathname)) {
+    if (!passesOriginPolicy(req, res, deps)) return true;
+    await handleResolutionRequest(root, req, res, pathname);
     return true;
   }
   return handleRecoveryRoute(root, req, res, pathname, deps);

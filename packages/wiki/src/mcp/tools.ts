@@ -15,6 +15,7 @@ import { generateAnswer } from "../commands/query.js";
 import { compileAndReport } from "../compiler/index.js";
 import { buildContextPack } from "../context/build.js";
 import { createDimensionsDatabase } from "../dimensions/activation.js";
+import { IngestBlockedByThreat } from "../dimensions/coordinator.js";
 import type { Dimension } from "../dimensions/index.js";
 import {
   withEmbeddingStoreSource,
@@ -39,12 +40,14 @@ import {
 } from "../utils/provider-guard.js";
 import { jsonResult, errorResult } from "./result.js";
 import { registerJobTools } from "./job-tools.js";
+import { registerResolutionTools } from "./resolution-tools.js";
+import { ingestBlockedRefusal } from "./resolution-tools.js";
 import { registerStackTools } from "./stack-tools.js";
 import { registerWikiReadTools } from "./wiki-read-tools.js";
 import { STACK_ARG_REQUIRED_NOTE, STACK_ID_SCHEMA } from "./stack-arg.js";
 import { isRefusal, refusalResult, withRequestEnv } from "./tenant-db.js";
 
-/** Register all 10 wiki tools on the given MCP server instance. */
+/** Register all 12 wiki tools on the given MCP server instance. */
 export function registerWikiTools(
   server: McpServer,
   root: string,
@@ -56,6 +59,7 @@ export function registerWikiTools(
   registerEvalTool(server, root);
   registerJobTools(server);
   registerStackTools(server);
+  registerResolutionTools(server, root);
 }
 
 function registerIngestTool(
@@ -88,11 +92,19 @@ function registerIngestTool(
       // server: the caller that owns the join resolves them, and this tool only
       // forwards them. Omitted means the service resolves them internally, which is
       // why a directly-constructed server still ingests.
-      const result = await withRequestEnv(stackId, (env) =>
-        ingestSource(root, source, undefined, env, { stackId }, dimensionsPort),
-      );
-      if (isRefusal(result)) return refusalResult(result);
-      return jsonResult(result);
+      try {
+        const result = await withRequestEnv(stackId, (env) =>
+          ingestSource(root, source, undefined, env, { stackId }, dimensionsPort),
+        );
+        if (isRefusal(result)) return refusalResult(result);
+        return jsonResult(result);
+      } catch (error) {
+        // S1, S4: a blocked ingest is a QUESTION, and the token that answers it must reach the
+        // caller. Letting it propagate would have the SDK report it as `IngestBlockedByThreat: …`
+        // — an error a client can show and cannot act on.
+        if (error instanceof IngestBlockedByThreat) return ingestBlockedRefusal(error);
+        throw error;
+      }
     },
   );
 }
