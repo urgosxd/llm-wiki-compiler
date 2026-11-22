@@ -157,7 +157,7 @@ describe("a pending resolution round trips through the disk", () => {
   });
 });
 
-describe("expiry discards only what is past its TTL", () => {
+describe("a record's expiry is stamped from the TTL configuration", () => {
   it("takes expiresAt from the 24 h default when no override is set", async () => {
     const { root } = await makeRoot();
     const created = await createPendingResolution(input(root));
@@ -185,7 +185,9 @@ describe("expiry discards only what is past its TTL", () => {
     expect(resolvePendingResolutionTtlMs({})).toBe(DEFAULT_PENDING_RESOLUTION_TTL_MS);
     expect(resolvePendingResolutionTtlMs({ [PENDING_RESOLUTION_TTL_ENV_VAR]: "900000" })).toBe(900_000);
   });
+});
 
+describe("expiry discards only what is past its TTL", () => {
   it("leaves a live record alone and discards an expired one", async () => {
     const { root } = await makeRoot();
     const created = await createPendingResolution(
