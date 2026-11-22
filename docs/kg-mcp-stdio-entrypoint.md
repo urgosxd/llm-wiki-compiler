@@ -11,8 +11,8 @@ are labelled as measurements.
 ## The current shape, in one paragraph
 
 `serve` (`node /app/dist/api.js serve`, which is what `docker run <tag>` runs —
-`docker/entry.sh:104`) starts the **union** server: the wiki's 14 tools plus `query_stack`,
-`traverse_stack`, `get_entities` and `lint_kg`, with `list_stacks` advertised once
+`docker/entry.sh:104`) starts the **union** server: the wiki's 16 tools plus
+`query_stack`, `traverse_stack`, `get_entities` and `lint_kg`, with `list_stacks` advertised once
 (`packages/api/src/host/mcp-union.ts:93`). Four of the graph tools are HTTP clients of a
 graph API rather than database clients
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169`); the fifth, `lint_kg`, reads stored
@@ -76,7 +76,7 @@ so tests can import `createMcpServer` without starting a transport.
 It is uncalled by any entrypoint, and **that is no longer a gap to close**: `serve` is the
 stdio entrypoint a client should use, and it serves the graph tools plus the wiki's tools
 from one session. Wiring `runStdio` to a subcommand would ship a second, narrower stdio
-surface — five tools where the image already answers 18 — so it stays where it is.
+surface — five tools where the image already answers 21 — so it stays where it is.
 
 **Nothing about the graph's stdio path ships in a second image.** An earlier version of this
 page said the compiled graph server "already ships in the image" and cited
@@ -155,7 +155,7 @@ about the **reference recipe's** `CMD`, which was then believed to be a shipped 
 ## Options considered and rejected, kept because the reasoning still holds
 
 **A — wire a subcommand to the existing `runStdio()`.** Rejected: it would ship a narrower
-stdio surface (five tools) beside the one `serve` already provides (18), and imply a service
+stdio surface (five tools) beside the one `serve` already provides (21), and imply a service
 dependency had been removed when it had only been relocated.
 
 **B — an in-process fetch adapter**, so stdio dispatches into the app without a socket.

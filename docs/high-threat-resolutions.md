@@ -1,0 +1,360 @@
+# A blocked ingest: the `HIGH` resolution flow
+
+Maintainer reference. Repo-facing (plain `.md`, not on the Mintlify site), like
+`ingest-dimension-observability.md` beside it. Every route, status code, field and
+`path:line` below was read from the source in this tree; nothing here is inferred from a
+plan.
+
+**Status, stated first because it changes how you read the rest.** The mechanism is live
+and nothing in the shipped rules exercises it. No production lint rule emits `HIGH`
+today: `threatForSeverity` (`packages/foundation/src/lint-threat.ts:89-96`) maps
+`info -> LOW` and both `warning` and `error -> MEDIUM`, and deliberately says so — "`error`
+deliberately does NOT map to `HIGH`" (`:79-80`). So a `HIGH` reaches the gate only from a
+finding that declares it: an explicit `threat` override (no shipped rule declares one) or a
+caller-supplied `classifyThreats` (`coordinator.ts:777`, and nothing in this repository
+passes one). Today only tests do either. So a reader should not expect a `HIGH` block in a
+normal run: what follows is the path a future contradiction engine will take, proven by
+fixtures and integration tests rather than by a rule.
+
+## The gate
+
+`lintVerdict` turns a report into a decision, and the decision `review` stops the ingest
+(`packages/wiki/src/dimensions/coordinator.ts:789-796`):
+
+```ts
+const verdict = lintVerdict(reviewed.findings);
+if (verdict.decision === "review") {
+  await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
+}
+```
+
+`blockOnVerdict` (`coordinator.ts:619-646`) is the whole refusal, and its ORDER is the
+contract:
+
+1. The findings that refused the run are stamped (`wf:` identities) and turned into a
+   hold — the keys the block resolves by, the per-finding remediation text, the evidence
+   fingerprints captured right now, and the prepared writes of every dimension that
+   prepared one (`buildReviewHold` / `buildReviewHoldFromStamped`,
+   `packages/wiki/src/dimensions/review-hold.ts:322`, `:344`).
+2. `holdForReview` is awaited, so the pending record is durable on disk BEFORE anything
+   else happens. Its answer is the token.
+3. `discardPreparedWrites(runs)` releases every in-process prepared handle.
+4. Only then the `IngestBlockedByThreat` is thrown (`coordinator.ts:646`).
+
+That ordering is what makes an out-of-band decision safe: nothing stays open, no lock
+survives the response, and a process restart between the block and the decision loses
+nothing because the record is already written. The refusal is not a 500 — it is a
+question, and it carries the token that answers it.
+
+The gate is not reached on every ingest path; see [named gaps](#named-gaps-do-not-read-this-as-full-coverage).
+
+## What a blocked ingest answers
+
+`POST /api/ingest` answers **409** with the code, the message and what is pending
+(`packages/api/src/host/api-resolutions.ts:117-125`):
+
+```json
+{
+  "code": "ingest_blocked_by_threat",
+  "message": "ingest blocked: a high threat requires human review",
+  "pending": {
+    "token": "res_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+    "resolutionKeys": ["cck:1f0a9c3b7d24e586", "wf:6b31d0c8f4a97e25"],
+    "remediation": [
+      {
+        "findingId": "wf:6b31d0c8f4a97e25",
+        "whatIsWrong": "…",
+        "whatMustChange": "…"
+      }
+    ]
+  }
+}
+```
+
+- `message` is the error's own constant, `INGEST_BLOCKED_BY_THREAT_MESSAGE`
+  (`coordinator.ts:254-255`). It says an ingest stopped and a human has to look; it is not
+  per finding and never was.
+- `resolutionKeys` is the list of keys the decision will be recorded under, deduped, in
+  report order with the primary finding's key first. A `cck:` key resolves a
+  contradiction; a `wf:` key is the fallback for a `HIGH` that names none.
+- `remediation` is per finding: `whatIsWrong` (the defect) and `whatMustChange` (the edit
+  that clears it) are two different fields by construction
+  (`packages/wiki/src/linter/remediation.ts`, `FindingRemediation`).
+- `pending` is `null`, never omitted, when the block was raised with no hold
+  (`coordinator.ts:626-628`). The shipped ingest service always supplies the hold hook
+  (`packages/wiki/src/services/ingest/service.ts:563`), so a real blocked ingest carries a
+  token — but the field stays `null`-able because a client that read a missing field as
+  "approved" would believe an unpublished document had been published.
+
+A job (`POST /api/ingest` with `"async": true`) is the exception: it records the block as
+a failed ingest with that message only (`packages/wiki/src/services/ingest/jobs/run.ts:260-271`),
+so the token is NOT in the job payload. The pending record is durable regardless — read the
+token from the listing route below.
+
+## The three routes
+
+They live in their own module (`packages/api/src/host/api-resolutions.ts`) and are
+dispatched from the mutation mount (`packages/api/src/host/api.ts:827-831`) behind the same
+origin policy as `POST /api/ingest`.
+
+| Route | Body | Effect |
+| --- | --- | --- |
+| `GET /api/ingest/resolutions?stackId=<stack>` | — | the Stack's decisions still waiting, oldest first — **never** the held artifact |
+| `POST /api/ingest/resolutions/<token>/justify` | `{"motive": "<why>"}` | publishes the held artifact exactly as it was held, records the acceptance, closes the record as `resolved` |
+| `POST /api/ingest/resolutions/<token>/reject` | `{"motive": "<why>"}` | publishes nothing, records nothing, returns per finding `whatMustChange` plus `nextStep`, closes the record as `rejected` |
+
+`stackId` is required on the listing and its SHAPE is checked before the store is read, so
+a malformed id answers `400` instead of an empty list (`api-resolutions.ts:198-210`). The
+token is checked against the store's own filename grammar before the body is read and
+before any record is touched (`:61`, `:277-280`).
+
+### `GET` — what is waiting
+
+```json
+{
+  "pending": [
+    {
+      "token": "res_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+      "stackId": "01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+      "createdAt": "2026-01-01T10:00:00.000Z",
+      "expiresAt": "2026-01-02T10:00:00.000Z",
+      "resolutionKeys": ["cck:1f0a9c3b7d24e586"],
+      "findingIds": ["wf:6b31d0c8f4a97e25"],
+      "remediation": [{ "findingId": "wf:…", "whatIsWrong": "…", "whatMustChange": "…" }]
+    }
+  ]
+}
+```
+
+Only records that are still `pending` and still inside their TTL are listed: a record that
+already carries a decision is not a question, and an expired one cannot be answered
+(`packages/wiki/src/services/resolution/resolution-actions.ts:484-494`). The view has no
+`artifact` field on purpose — a listing is not a place to ship a source document, and the
+held artifact is reached only by the justify that publishes it (`viewOf`, same file).
+
+### `POST …/justify` — it commits
+
+```json
+{
+  "outcome": "justified",
+  "token": "res_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+  "stackId": "01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+  "artifactPath": "/work/sources/superseded-claim.md",
+  "writeStatus": "created",
+  "accepted": [{ "resolutionKey": "cck:1f0a9c3b7d24e586", "evidenceFingerprint": "ev1:94c2ab7f0d1835e6" }],
+  "findingIds": ["wf:6b31d0c8f4a97e25"]
+}
+```
+
+**No compile runs.** The held artifact is replayed verbatim through the wiki dimension's
+own commit (`commitHeldWikiArtifact`, `resolution-actions.ts:410-415`). The human approved
+THAT document; re-running would publish another one, because the compile is a model call
+and a model is non-deterministic.
+
+The order inside a justify is: refuse anything that is not a resolvable decision → commit
+→ record one acceptance per resolution key with the fingerprint captured at block time →
+close the record as `resolved` (file header, `resolution-actions.ts`). The commit is inside
+the project mutation lock, so two concurrent justifies of one token cannot both commit; the
+second finds a record that is no longer `pending` and is refused. That is how "exactly
+once" is enforced — the token is not consumed, its status moves on.
+
+### `POST …/reject` — it does not commit, and names the change
+
+```json
+{
+  "outcome": "rejected",
+  "token": "res_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+  "stackId": "01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+  "resolutionKeys": ["cck:1f0a9c3b7d24e586"],
+  "findingIds": ["wf:6b31d0c8f4a97e25"],
+  "remediation": [{ "findingId": "wf:…", "whatIsWrong": "…", "whatMustChange": "…" }],
+  "nextStep": "A rejection publishes nothing and discards the held artifact: edit the document so each `whatMustChange` holds, then re-ingest that document."
+}
+```
+
+No commit, no page, no source file, no acceptance — the absence IS the requirement, and a
+rejection records no acceptance because S5 is about contradictions that were RESOLVED
+(`resolution-actions.ts:442-458`). `nextStep` is a constant, quoted verbatim above
+(`REJECT_NEXT_STEP`, same file).
+
+## Refusals
+
+A decision may be refused. The wire body is flat and the reason is a closed set
+(`api-resolutions.ts:218-227`):
+
+```json
+{ "code": "resolution_refused", "reason": "not-pending", "message": "that pending resolution was already resolved, and a token is resolved exactly once" }
+```
+
+| `reason` | HTTP status | When |
+| --- | --- | --- |
+| `malformed-token` | `400` | the token cannot name a record |
+| `missing-motive` | `400` | the decision states no motive |
+| `unresolvable-record` | `404` | the token names nothing, or the record holds no artifact |
+| `expired` | `409` | the record is past its TTL |
+| `not-pending` | `409` | the token was already answered, or rejected |
+| `missing-fingerprint` | `409` | a `cck:` key whose evidence the record cannot name |
+
+The status table is `REFUSAL_HTTP` (`api-resolutions.ts:70-77`); the reasons are
+`ResolutionRefusalReason` (`resolution-actions.ts:117-123`).
+
+Two request mistakes answer a DIFFERENT envelope, `{"error": {"code", "message"}}`
+(`packages/wiki/src/viewer/respond.ts:28-35`): a missing or malformed `stackId`, a body
+that is not valid JSON, a body over 64 KiB (`413`), and — over HTTP — a blank or
+non-string `motive`, which is refused before the action runs with code `invalid_request`.
+So over HTTP you will not see `reason: "missing-motive"`; over MCP you will, because the
+tool schema accepts any string and the domain action is what refuses a blank one.
+
+A refused request writes nothing: the store and the wiki are exactly as they were found,
+which the route tests compare entry by entry.
+
+## The MCP surface
+
+Two tools, registered on the wiki server (`packages/wiki/src/mcp/resolution-tools.ts:157`,
+`:182`) and therefore present on both the standalone and the union `tools/list`:
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `list_pending_resolutions` | `stackId` | the same view as the `GET` route, held artifact excluded |
+| `resolve_pending_resolution` | `stackId`, `token`, `action` (`"justify"` \| `"reject"`), `motive` | `{ "outcome": "justified" \| "rejected", … }`, the same outcomes as the routes |
+
+There is no `token` argument anywhere else: the decision is addressed by the token the
+block returned, and the token names ONE held artifact while the decisions are recorded
+under the resolution keys.
+
+A refusal over MCP is a RESULT, not a thrown error: `isError: true` with
+`structuredContent.result` carrying `{"code": "resolution_refused", "reason", "message"}`
+(`resolution-tools.ts:92-99`). A thrown error would reach the client as
+`IngestBlockedByThreat: …` prose with the token buried inside it.
+
+`ingest_source` answers a blocked ingest the same way (`packages/wiki/src/mcp/tools.ts:101-105`):
+`{"code": "ingest_blocked_by_threat", "message", "pending"}` in
+`structuredContent.result`, plus text naming the tool to call next. With `pending: null` the
+text says instead that nothing was held and the document must be corrected and ingested
+again (`resolution-tools.ts:72-94`).
+
+## The lifecycle, in the order a reader needs it
+
+1. **A `HIGH` blocks.** `lintVerdict(...).decision === "review"`
+   (`coordinator.ts:789-790`). A `HIGH` is blocked whether or not it is a contradiction —
+   the user is always asked.
+2. **Already-decided findings are removed first.** The suppression filter runs BEFORE the
+   verdict, on the stamped report (`coordinator.ts:577-595`, `:788`), so an accepted
+   contradiction never even reaches the gate.
+3. **The prepared artifact is held and every connection is closed.** The record is written
+   before the throw; the prepared handles are discarded after it is durable
+   (`coordinator.ts:632-646`). No transaction, no lock and no open handle survives the
+   response.
+4. **The human is asked out of band.** The record is
+   `.llmwiki/pending-resolutions/<token>.json` (`packages/wiki/src/utils/constants.ts:470`),
+   the token is `res_` plus the shared ULID (`resolution-actions` counterpart
+   `pending-store.ts:253`). The client is free to show the remediation, ask a person and
+   come back in another request or another process.
+5. **Justify commits the exact artifact they were shown** — no re-run, because the model is
+   non-deterministic — or **reject names what must change** and publishes nothing.
+6. **An acceptance is recorded per contradiction key**, with the evidence fingerprint it
+   covered (`recordAcceptance`, `acceptance-store.ts:124`). Acceptances are durable and
+   live in ONE document, `.llmwiki/acceptances.json`
+   (`constants.ts:507`): a decision outlives every token and every artifact.
+7. **Later compilations of OTHER sources stay silent while that fingerprint holds**, and
+   re-report the moment the evidence grows. The comparison is stored-versus-current: the
+   record holds the fingerprint the human approved, the finding in hand carries the
+   population as it stands NOW, and only equality keeps it quiet
+   (`suppression.ts:69-88`, `acceptanceState` at `acceptance-store.ts:209`,
+   `findingEvidenceFingerprint` at `review-hold.ts:240`).
+8. **An acceptance in another Stack never applies.** The lookup is scoped to one Stack
+   (`listAcceptances(root, stackId)`, `suppression.ts:74`), because the same `cck:` key
+   legitimately exists in more than one Stack and a decision taken in one says nothing
+   about the other.
+9. **An unresolved record expires.** Default TTL 24 hours
+   (`DEFAULT_PENDING_RESOLUTION_TTL_MS`, `constants.ts:492`), overridable with
+   `LLMWIKI_PENDING_RESOLUTION_TTL_MS` (`:480`; a missing, non-numeric, zero or negative
+   value falls back to the default, `pending-store.ts:191-195`). Expired records are swept
+   when an ingest starts (`packages/wiki/src/services/ingest/service.ts:389`, `:496`), a
+   decision past `expiresAt` is refused with `expired`, and the document must be ingested
+   again — the held artifact is no longer something a human is looking at.
+
+## Why the contradiction key is order-free
+
+The key a contradiction resolves by is `cck:` plus the first 16 hex characters of the
+sha256 over the two sides' identities **sorted** (`contradiction-key.ts:110-113`). A
+contradiction is reported by whichever source arrived second, and "second" is not a
+property of the disagreement: ingesting A-then-B and B-then-A yield the same key.
+
+An order-dependent key fails in two directions, and both are silent:
+
+- **a duplicate re-report.** The human justifies the disagreement seen as A-then-B; a later
+  B-then-A mints a different key, no acceptance matches it, and the ingest is blocked again
+  for a decision that was already taken;
+- **a false "already resolved".** The same defect with the sides swapped the other way: a
+  key computed over the wrong arrangement matches nothing it should, and the suppression is
+  announced as stale or as resolved when it is neither.
+
+Sorting happens over the IDENTITIES, never over the sides: a side carries evidence that
+grows, and sorting on a growing field would reorder the pair mid-life. The comparator is a
+plain code-unit comparison, not `localeCompare`, so two hosts cannot disagree about a key.
+
+The key deliberately does NOT cover evidence. Evidence is the population that grows as
+sources accumulate, and a key that moved with it would make every new source a new
+disagreement — the opposite of what suppression is for. Its CHANGE is what staleness
+means, so it gets its own derivation: `evidenceFingerprint` (`contradiction-key.ts:165-168`)
+hashes the sorted, deduped union of both sides' evidence identities.
+
+A `HIGH` with no contradiction resolves on its `wf:` finding id instead
+(`resolutionKey`, `contradiction-key.ts:130-133`): the user is always asked, and a
+non-contradiction must not become an unresolvable dead end. The two families are told apart
+by prefix — `cck:` never equals a `wf:` id.
+
+## Where the state lives
+
+| Path | Lifetime | Written by |
+| --- | --- | --- |
+| `.llmwiki/pending-resolutions/<token>.json` | transient, TTL-bound | the hold hook on a blocked ingest |
+| `.llmwiki/acceptances.json` | durable, one document, upsert per key | a justify, one record per resolution key |
+
+Both are project-local and never emitted into `wiki/`; both are resolved through the
+existing trust-boundary helpers and written with the shared hardened atomic write.
+
+## Named gaps (do not read this as full coverage)
+
+Three gaps are named rather than closed. Each is a deliberate boundary of this mechanism,
+not an oversight.
+
+### 1. The file-authority ingest path has no gate and no suppression
+
+`packages/wiki/src/services/ingest/service.ts:521` is
+`if (authority.kind === "file") return await ingestAsFiles(root, input);`, and
+`ingestAsFiles` (`service.ts:417`) projects straight through `projectSourceMarkdown` with
+no classification. On that path there is no `lintVerdict`, no hold and no suppression
+filter: the source lands on disk. Covering it means building a classification stage where
+none exists — that is the future contradiction engine's work, not this store's.
+
+(The feature document cites `:302` and `:228-232` for this branch; the code moved, and the
+line numbers above are the current ones.)
+
+### 2. KG enforces nothing today, and that is deliberate
+
+`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:85-91` states it: the decision is
+"COMPUTED AND NOT ENFORCED", and until the graph's earliest commit moves, "this dimension
+reports its decision and enforces nothing". KG is not covered by the hold, the resolution
+store or the acceptance store. Do not read the wiki flow above as graph enforcement.
+
+### 3. `accept_finding` is still a deliberate no-op stub
+
+`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:49-55` is the section titled "No store,
+no write": it adds no table, no column and no assertion, issues only `select`s, and refuses
+every request it is asked today. It is KG-scoped, takes only `stackId` + `findingId`, and
+RECOMPUTES the report — the opposite of hold-and-commit.
+
+This feature does not change it. The wiki-side acceptance store
+(`.llmwiki/acceptances.json`) is the natural future backend for that stub — a real store
+that can record "this finding is accepted, against this evidence" — but it is NOT wired to
+it: nothing in `accept_finding` reads or writes it. That wiring is follow-up work.
+
+## Related
+
+- `docs/guides/http-ingest-jobs.mdx` — the HTTP ingest routes and their status codes.
+- `docs/guides/mcp-agent-integration.mdx` — the MCP tool surface.
+- `docs/ingest-dimension-observability.md` — what each dimension reports during an ingest.
+- `odd/tasks/lint-resolution-store.md` — the feature document: specs, tasks, and the
+  verified delivery evidence.

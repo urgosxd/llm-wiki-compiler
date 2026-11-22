@@ -152,5 +152,77 @@ One line per task: ID, linked specs, route, commit.
 | T2 | fa762752 | feat(lint): derive order-independent contradiction keys |
 | T3 | f179664d | feat(ingest): persist pending resolutions with a token and TTL |
 | T4 | 6b479be6 | feat(ingest): record acceptances with an evidence fingerprint |
+| T5 | 65f948dc | feat(lint): add per-finding remediation text |
+| T6a | 42a7f386 | feat(ingest): hold the prepared write when a HIGH blocks ingest |
+| T6b | d92e6bc8 | feat(ingest): persist a pending resolution when ingest blocks |
+| T7a | 6451010b | feat(ingest): justify commits the held artifact and reject names the change |
+| T7b | 87eb7bed | feat(ingest): expose justify and reject over api and mcp |
+| T8 | a3b9d327 | feat(ingest): suppress resolved contradictions across sources |
+| T3 fix | 92189373 | fix(test): split an over-long pending-resolution test |
 
 - Correction: `pnpm run lint` caught a 40-line test arrow at T3's `pending-store.test.ts:160`. It was fixed at the source in 92189373 without any `eslint-disable`; the ratchet cannot record a new allowance, so no rebaseline was attempted.
+
+### L6 — named gaps carried forward
+
+Each gap below was re-read at T9 and its CURRENT `path:line` is the one written here. The
+`## Specs` S13 citations above are the ones the specs were accepted with; three of them moved
+(`service.ts:302` -> `:521`, `:228-232` -> `:417`, `accept-finding.ts:5-44` -> `:49-55`), and the
+specs are left as written rather than reflowed. `docs/high-threat-resolutions.md` states the same
+three gaps with the current lines, so the public claim and the internal record agree.
+
+1. **The file-authority ingest path has no gate and no suppression.**
+   `packages/wiki/src/services/ingest/service.ts:521` is
+   `if (authority.kind === "file") return await ingestAsFiles(root, input);`, and `ingestAsFiles`
+   is `service.ts:417`. That path projects through `projectSourceMarkdown` with no classification,
+   so it has no `lintVerdict`, no hold and no suppression filter. Classifying it is the future
+   contradiction engine's work. Pinned as deliberately unchanged by
+   `packages/wiki/src/services/ingest/resolution-hold.test.ts:343-357` ("the file-authority ingest
+   path (S13 gap, deliberately unchanged)").
+2. **KG enforces nothing today, and that is deliberate.**
+   `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:85-91` reads "COMPUTED AND NOT ENFORCED",
+   and says why: the graph's earliest commit precedes classification, so a refusal at
+   `finishCompile` would leave rows committed under a refusal. This feature did not extend KG and
+   does not claim KG enforcement.
+3. **`accept_finding` remains a deliberate no-op stub with no acceptance store.**
+   `packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:49-55` is the section "No store, no write
+   (S28)": no table, no column, only `select`s, and a refusal on every request it is asked today.
+   It is unchanged by this feature. The wiki-side acceptance store
+   (`.llmwiki/acceptances.json`, `packages/wiki/src/services/resolution/acceptance-store.ts`) is
+   the natural future backend for that stub — it is NOT wired to it, and that wiring is follow-up,
+   not delivered work.
+
+Carried with the three: **no production lint rule emits `HIGH` yet.** `threatForSeverity`
+(`packages/foundation/src/lint-threat.ts:89-96`) maps `info -> LOW` and both `warning` and
+`error -> MEDIUM`, and says so at `:79-80` ("`error` deliberately does NOT map to `HIGH`"). The
+mechanism is live and unexercised by any shipped rule: it is proven by fixtures and integration
+tests, so a reader must not conclude that a `HIGH` exists in the tree today.
+
+### L7 — status
+
+One line per spec. `covered` means implemented and pinned by a test; `covered-in-part` means
+delivered with a named part left open; `not-covered` would mean undelivered. No spec is
+`not-covered`.
+
+| Spec | Status | Evidence |
+| --- | --- | --- |
+| S1 — the user is always asked | covered | `blockOnVerdict` holds on every `review` (`packages/wiki/src/dimensions/coordinator.ts:619-646`); the `wf:` fallback key (`packages/wiki/src/linter/contradiction-key.ts:130-133`); `review-hold.test.ts:281-306`, `resolution-hold.test.ts:256-301`, `resolution-actions.test.ts:268`, `suppression.test.ts:393` |
+| S2 — justify commits, exactly once | covered | `justifyPendingResolution` (`packages/wiki/src/services/resolution/resolution-actions.ts:376-397`), one acceptance per key then `resolved` (`:410-431`); `resolution-actions.test.ts:238-330`, `api-resolutions.test.ts:264`, `mcp/resolutions.test.ts:205-231` |
+| S3 — reject does not commit and names the change | covered | `rejectPendingResolution` (`resolution-actions.ts:442-458`) and `REJECT_NEXT_STEP`; per-finding text from `packages/wiki/src/linter/remediation.ts:376`; `resolution-actions.test.ts:331`, `api-resolutions.test.ts:293-306`, `mcp/resolutions.test.ts:233` |
+| S4 — the justification arrives out of band | covered | record durable BEFORE the throw, handles discarded after (`coordinator.ts:632-646`); `packages/wiki/src/services/resolution/pending-store.ts` owns the file; routes `packages/api/src/host/api-resolutions.ts:198-215`, `:271-280`; MCP transport `packages/wiki/src/mcp/resolution-tools.ts:72-99`; `review-hold.test.ts:297`, `resolution-hold.test.ts:257-289` |
+| S5 — a resolved contradiction stays resolved across other sources | covered | `packages/wiki/src/services/resolution/suppression.ts:51-88`, wired at `packages/wiki/src/services/ingest/service.ts:568`; `suppression.test.ts:314-330`, `:353`, `:380`, `:417`; `review-hold.test.ts:333-357` |
+| S6 — stable wiki finding identity | covered | `packages/wiki/src/linter/finding-id.ts:136-175` (`wf:` + 16 hex, `threat` excluded); `finding-id.test.ts:35-75` |
+| S7 — a contradiction key distinct from the finding id | covered | `contradiction-key.ts:110-133` (`cck:` over the SORTED identities, `wf:` fallback); `contradiction-key.test.ts:56-104` |
+| S8 — durable pending record with a token | covered | `packages/wiki/src/services/resolution/types.ts` (`PendingResolution`, held artifact = `StoredWikiWrite`), `pending-store.ts`; `pending-store.test.ts:143-181`, `resolution-hold.test.ts:402` |
+| S9 — remediation text per finding | covered | `packages/wiki/src/linter/remediation.ts:376` (`FindingRemediation` with `findingId` / `whatIsWrong` / `whatMustChange`), carried on the record; `remediation.test.ts:75-122` |
+| S10 — staleness by evidence fingerprint | covered | `contradiction-key.ts:165-168` (`ev1:` over the sorted, deduped union), `acceptance-store.ts:209` (`live` / `stale` / `absent`), compared stored-versus-current at `suppression.ts:69-88`; `acceptance-store.test.ts:149`, `suppression.test.ts:330`, `resolution-actions.test.ts:255` |
+| S11 — the constraints that must not be broken | covered | the linter modules this feature added import `node:crypto` and local types only (`finding-id.ts:60-62`, `remediation.ts:49-50`); no wiki↔kg import was added; justify replays the held write through `commit` (`packages/wiki/src/services/ingest/service.ts:353-365`) and prepares nothing (`resolution-actions.test.ts:239`); `LintVerdict<T>` untouched |
+| S12 — expiry | covered | `packages/wiki/src/utils/constants.ts:480-492` (env var, 24 h default), `pending-store.ts:191-196` (parse + fallback), `:460-478` (sweep, `isExpired`), swept at ingest start (`service.ts:389`, `:496`); `pending-store.test.ts:193-220`, `resolution-actions.test.ts:352`, `resolution-hold.test.ts:327` |
+| S13 — named gaps | covered-in-part | all three gaps named with verified `path:line` (L6, and `docs/high-threat-resolutions.md`); the file-authority path is named and pinned, not closed (`resolution-hold.test.ts:343-357`); KG enforcement and `accept_finding` are deliberately untouched. Naming is delivered; the three gaps themselves stay open by design |
+
+Docs delivered with this task: `docs/high-threat-resolutions.md` (new, the flow end to end),
+`docs/guides/http-ingest-jobs.mdx` (the 409 and the three routes), `docs/guides/mcp-agent-integration.mdx`
+(the two new tools, the structured refusal, the corrected counts),
+`docs/configuration/environment-variables.mdx` (`LLMWIKI_PENDING_RESOLUTION_TTL_MS`),
+`docs/kg-mcp.md` and `docs/kg-mcp-stdio-entrypoint.md` (16 wiki tools, 21 in the union), `README.md`.
+One route list that had become incomplete was repaired where it lives:
+`packages/api/src/host/api.ts:2-8`.

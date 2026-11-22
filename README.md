@@ -75,6 +75,7 @@ If an agent is scanning this README, these are the high-signal entry points:
 |---|---|
 | Create a wiki from one source and inspect it | `createWiki({ root })`, then `ingest({ source })` and `compile()` |
 | Add more files or URLs | `wiki.ingest({ source })`, or MCP `ingest_source` |
+| Answer an ingest blocked by a `HIGH` threat | `GET /api/ingest/resolutions?stackId=<id>`, then MCP `resolve_pending_resolution` (justify or reject) — see [`docs/high-threat-resolutions.md`](docs/high-threat-resolutions.md) |
 | Ingest raw text with no network fetch | `wiki.ingestText({ title, text })` |
 | Compile or recompile changed sources | `wiki.compile()`, or MCP `compile_wiki` |
 | Add project-specific writing guidance | `wiki.compile({ systemPolicy })` |
@@ -271,6 +272,7 @@ The full docs site source is in [`docs/`](docs/):
 - Profile templates (not part of this build): [`docs/configuration/profile-templates.mdx`](docs/configuration/profile-templates.mdx)
 - Open Knowledge Format: [`docs/guides/open-knowledge-format.mdx`](docs/guides/open-knowledge-format.mdx)
 - MCP integration: [`docs/guides/mcp-agent-integration.mdx`](docs/guides/mcp-agent-integration.mdx)
+- A blocked ingest: the `HIGH` resolution flow: [`docs/high-threat-resolutions.md`](docs/high-threat-resolutions.md)
 - SDK: [`docs/guides/sdk.mdx`](docs/guides/sdk.mdx)
 - SDK packages and upgrade notes: [`docs/guides/sdk-packages.mdx`](docs/guides/sdk-packages.mdx), [`docs/guides/sdk-upgrade.mdx`](docs/guides/sdk-upgrade.mdx)
 - Architecture and ownership boundaries: [`ARCHITECTURE.md`](ARCHITECTURE.md)

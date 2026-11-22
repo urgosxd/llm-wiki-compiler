@@ -1,8 +1,11 @@
 /**
  * @file src/host/api.ts
  * @description The official mutation endpoints: `POST /api/ingest`,
- * `POST /api/compile`, and the two job-recovery routes `DELETE /api/ingest/jobs/:jobId`
- * and `POST /api/ingest/jobs/:jobId/retry`.
+ * `POST /api/compile`, the two job-recovery routes `DELETE /api/ingest/jobs/:jobId`
+ * and `POST /api/ingest/jobs/:jobId/retry`, and the pending-resolution surface —
+ * `GET /api/ingest/resolutions`, `POST /api/ingest/resolutions/:token/justify` and
+ * `POST /api/ingest/resolutions/:token/reject` — which is dispatched here and implemented in
+ * `./api-resolutions.ts`.
  *
  * ## Why these are the official surface
  *

@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 19 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 21 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,10 +67,12 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 19 tools, and `list_stacks` answered by the wiki
+## The union: 21 tools, and `list_stacks` answered by the wiki
 
-The surface is the union of the wiki's 14 tools and the graph's six, minus the name both
-declare: **19 names**, with `list_stacks` advertised **once**. Two of the six graph tools read
+The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's six (`MCP_TOOLS`,
+`packages/llmwiki-kg/ts/src/mcp/tools.ts:185-354`), minus the name both
+declare: **21 names**, with `list_stacks` advertised **once**. Two of the six graph tools read
 the Stack's stored rows instead of calling the graph API: `lint_kg`, the detector
 ([below](#lint_kg-the-report-only-lint-and-the-six-rules-it-can-fire)), and `accept_finding`,
 the repair surface — served from those rows, writing nothing, and refusing every request it is
@@ -82,7 +84,7 @@ contribution is `MCP_TOOLS` filtered on it (`packages/llmwiki-kg/ts/src/mcp/unio
 so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg` and `accept_finding` join the
 surface while the graph's `list_stacks` does not. The **wiki** implementation answers, for three reasons:
 
-1. The 14 existing tools must not change behaviour, and the client that already talks to
+1. The 16 existing tools must not change behaviour, and the client that already talks to
    this image is calling the wiki's `list_stacks`.
 2. The wiki implementation reads the wiki stack store the client already sees; the graph
    one proxies `GET ${baseUrl}/stacks`
@@ -144,7 +146,7 @@ plus its own metadata. The verdicts live per row in `ontology_entities` and
 `ontology_relationships` (`packages/llmwiki-kg/db/schema.sql:403-404`, `:424-425`), so a
 Stack listing has no class to narrow. The argument is absent rather than accepted and
 ignored, and this is the same implementation the union yields
-([above](#the-union-19-tools-and-list_stacks-answered-by-the-wiki)).
+([above](#the-union-21-tools-and-list_stacks-answered-by-the-wiki)).
 
 Two graph surfaces are not MCP tools and keep their own positions, both stated at their
 own declaration rather than inherited: `GET /domain/kg/stacks/{stackId}/graph` defaults to
@@ -448,7 +450,7 @@ it is a graph route outside `isMcpHttpPath`.
 
 Measured, six request outcomes against a spawned `dist/api.js host --port 0`
 (`test/mcp/mcp-auth-policy.test.ts`, 6/6): no header with a key configured → `401` with
-those exact bytes; correct header → `200` and the whole 19-name union; **wrong** header →
+those exact bytes; correct header → `200` and the whole union; **wrong** header →
 the same `401` and the same bytes (so the check is real rather than "a header is present");
 `/health` without a header in the same child → `200`; no key configured → `200` and the
 union; stdio `serve` with a key configured → the union, unaffected.
@@ -717,8 +719,8 @@ not a zero-cost change and is a decision for whoever retires the recipe.
 The acceptance criterion has two parts, and the second one is the one that catches a
 wrong answer:
 
-1. `tools/list` on the **built artifact** enumerates the 19 names, with `list_stacks` once
-   — the count and the exact set, not "more than 14".
+1. `tools/list` on the **built artifact** enumerates the 21 names, with `list_stacks` once
+   — the count and the exact set, not "more than 16".
 2. One real `tools/call` succeeds end to end through the same transport a client uses.
 
 Enumeration alone is not evidence: a surface can advertise a tool whose every call dies at
@@ -729,8 +731,18 @@ self-served listener, its stderr announcement, and an `AKS_BASE_URL` that wins a
 nothing) and `test/mcp/mcp-auth-policy.test.ts` (the six request outcomes above). The
 container-level gate is `.github/scripts/docker-images-check.sh`: it runs the built root
 image in `host` mode against the viewer's origin gate and in `serve` mode over one stdio
-MCP session, asserting `initialize` and then that `tools/list` advertises all 19 names with
+MCP session, asserting `initialize` and then that `tools/list` advertises all 21 names with
 `list_stacks` exactly once.
+
+**Two gates still carry the previous inventory, and naming that is more useful than a
+number that reads true.** `test/mcp/union-inventory.ts` (`EXPECTED_UNION_TOOLS`) is a
+19-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
+compare with `toEqual`, and `.github/scripts/docker-images-check.sh`
+(`UNION_TOOL_NAMES`, written out at `:90`) is an 18-name literal that asserts each name is
+PRESENT rather than that the set is exact. Neither was updated when
+`list_pending_resolutions` and `resolve_pending_resolution` were added, so the exact-set
+gates do not describe the surface this page describes until they are. This page records
+the divergence; it does not claim the gates already agree with it.
 
 A negative control belongs with that: an unmatched path such as `/mcp-nope` must answer
 the router-never-ran body `{"detail":"Not Found"}`, which is what

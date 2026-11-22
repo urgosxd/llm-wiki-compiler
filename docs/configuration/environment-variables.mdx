@@ -250,6 +250,18 @@ Non-numeric, zero, or negative values are silently ignored and the next source i
 
 ---
 
+## Pending resolutions
+
+The bound that governs a blocked ingest's held artifact lives in its own section rather than under Timeouts, because it measures how long a decision stays ANSWERABLE, not how long a request may run.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LLMWIKI_PENDING_RESOLUTION_TTL_MS` | 24 hours (`DEFAULT_PENDING_RESOLUTION_TTL_MS`) | How long a blocked ingest stays answerable. A `HIGH` threat stops an ingest and holds the prepared write under `.llmwiki/pending-resolutions/<token>.json`; the human's justify or reject may arrive later, by API or by MCP, so the record waits on disk for this long. Past it the held artifact is no longer something a person is looking at, a decision is refused with `expired`, and the document must be ingested again rather than resolved. Expired records are swept when the next ingest starts |
+
+`LLMWIKI_PENDING_RESOLUTION_TTL_MS` also follows the timeout parsing rule: unset, empty, non-numeric, zero or negative falls back to the 24-hour default. A zero would expire every record before the response carrying its token was ever sent.
+
+---
+
 ## Compile
 
 | Variable | Default | Description |

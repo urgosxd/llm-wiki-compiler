@@ -92,7 +92,7 @@ This guide walks you through starting the server, wiring it into Claude Desktop 
 
 ### Tools
 
-The server exposes seventeen tools: the wiki's fourteen below, plus three that read the Stack's knowledge graph (`query_stack`, `traverse_stack` and `get_entities`), documented in the next section. Every tool takes a required `stackId` naming the Stack it reads or writes: there is no default Stack and no fallback, so a call that omits the argument is refused at validation instead of inheriting a Stack from the server's environment. `list_stacks` is the single exemption, marked in the table below. Read-only tools work without provider credentials; tools that invoke the LLM pipeline require a configured provider in the `env` block.
+The server exposes nineteen tools: the wiki's sixteen below, plus three that read the Stack's knowledge graph (`query_stack`, `traverse_stack` and `get_entities`), documented in the next section. Every tool takes a required `stackId` naming the Stack it reads or writes: there is no default Stack and no fallback, so a call that omits the argument is refused at validation instead of inheriting a Stack from the server's environment. `list_stacks` is the single exemption, marked in the table below. Read-only tools work without provider credentials; tools that invoke the LLM pipeline require a configured provider in the `env` block.
 
 | Tool | What it does | Credentials required |
 |------|--------------|:--------------------:|
@@ -106,6 +106,8 @@ The server exposes seventeen tools: the wiki's fourteen below, plus three that r
 | `ingest_job_status` | Read one async ingest job by id from the durable record the host writes: both halves (ingest and compile), their stages, the transaction attempts so far, and `dimensions` — one entry per dimension (`wiki`, `kg`) that succeeded, failed, or was skipped with its reason | No |
 | `ingest_jobs_list` | List this Stack's recent async ingest jobs, newest transition first, with each job's ingest and compile status and its per-dimension report (`dimensions`) | No |
 | `ingest_job_delete` | Remove one async ingest job record from the Stack named by `stackId`, so a job that can never finish stops appearing in the listing. Allowed while the job has settled, or once it has made no progress for longer than the stuck bound; a job that is still working is refused and its stored record is left exactly as it was | No |
+| `list_pending_resolutions` | List the ingest blocks of one Stack that are still waiting on a human decision: the token, when the decision stops being answerable, the resolution keys it will be recorded under, and — per finding — what is wrong and what the document must change. The held artifact is deliberately not included; `resolve_pending_resolution` is what publishes it | No |
+| `resolve_pending_resolution` | Answer one blocked ingest. `action: "justify"` publishes the artifact that was held when the ingest was blocked, exactly as the human saw it, and records the acceptance with the motive; the same token is answered exactly once. `action: "reject"` publishes nothing, records nothing, and returns per finding what that document must change plus the step that follows | No |
 | `get_context_pack` | Build a token-budgeted evidence pack (primary pages, chunks, graph neighbors, citations, freshness, warnings, suggested actions) | No |
 | `run_eval` | Score wiki quality - fast suite is credential-free; full suite LLM-judges citation samples | Fast: No / Full: Yes |
 | `export_okf` | Export the wiki as an Open Knowledge Format bundle under a project-confined output path | No |
@@ -135,7 +137,7 @@ Where the class appears depends on what the response object can carry. An entity
 
 **`list_stacks` does not take the argument, and does not need it.** This surface answers `list_stacks` with the wiki's implementation, and what it lists are Stacks - a declaration plus its own metadata - not graph rows. The verdicts live per row in the graph's entity and relationship tables, so a Stack listing has no class to narrow: there is nothing on that surface for the argument to exclude. It is absent rather than accepted and ignored.
 
-A deployment started with `--no-graph` mounts no graph surface and registers these three tools not at all, so a client on such an image sees the wiki's fourteen names and none of these.
+A deployment started with `--no-graph` mounts no graph surface and registers these three tools not at all, so a client on such an image sees the wiki's sixteen names and none of these.
 
 If you also read the graph over HTTP, one surface defaults the other way: `GET /aks/v1/export` ships `accepted_only` set to `true`. That is a deliberate decision rather than an inconsistency, because a bundle is validated against a contract that admits no class marker and so cannot tell its reader which rows were refused; returning both classes by default would hand unmarked refused rows to the consumer least able to notice them. `?accepted_only=false` opts into them. Every other graph surface, this MCP one included, returns both classes by default.
 
@@ -158,6 +160,7 @@ Resources are passive read views of the wiki that agents can attach as context w
 The server starts without credentials. Provider credentials are read from the `env` block in your MCP config and forwarded to each pipeline call:
 
 - **Read-only and filesystem-only tools** (`read_page`, `lint_wiki`, `wiki_status`, `ingest_source`, `export_okf`) - always work, no credentials needed.
+- **Pending-resolution tools** (`list_pending_resolutions`, `resolve_pending_resolution`) - always work, no credentials needed: a justify publishes the artifact that was already prepared when the ingest was blocked, so it runs no model.
 - **LLM-dependent tools** (`compile_wiki`, `query_wiki`, `search_pages`) - require a valid provider credential (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.) in the environment at call time.
 - **`get_context_pack`** - credential-free by default. When embeddings are available and provider credentials are present, semantic retrieval is used. Without credentials or an embedding store, the tool falls back to lexical ranking and surfaces an `embedding-store-missing` or `query-embedding-unavailable` warning in the response - it does not fail.
 - **`run_eval`** - the `fast` suite (health score, citation coverage, corpus stats) runs without any credentials. The `full` suite adds LLM-judged citation scoring and requires a provider.
@@ -179,6 +182,30 @@ The server starts without credentials. Provider credentials are read from the `e
 ## Using `ingest_source` safely
 
 `ingest_source` accepts a URL or an absolute local file path. Because it performs a server-side fetch and local file read, it is a **trusted-input-only** primitive - pass only URLs and paths you control. For untrusted or user-supplied content, use the SDK's `ingestText` instead (see the [SDK guide](/guides/sdk)).
+
+### When an ingest is blocked
+
+An ingest can stop on a `HIGH` threat finding: the source was classified, nothing was written, and a person has to decide. That is not reported as a transport error, because the refusal carries the token the caller needs to continue. `ingest_source` returns `isError: true` with `structuredContent.result` set to:
+
+```json
+{
+  "code": "ingest_blocked_by_threat",
+  "message": "ingest blocked: a high threat requires human review",
+  "pending": {
+    "token": "res_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+    "resolutionKeys": ["cck:1f0a9c3b7d24e586"],
+    "remediation": [
+      { "findingId": "wf:6b31d0c8f4a97e25", "whatIsWrong": "…", "whatMustChange": "…" }
+    ]
+  }
+}
+```
+
+The text beside it names the next tool: `resolve_pending_resolution` with that `token` and either `action: "justify"` (publishes the held artifact, no recompile) or `action: "reject"` (publishes nothing and returns what must change). With `"pending": null` nothing was held, so the text says instead that the document must be corrected and ingested again.
+
+A refused decision comes back the same way, with `{"code": "resolution_refused", "reason", "message"}` - the reason is one of `malformed-token`, `missing-motive`, `unresolvable-record`, `expired`, `not-pending` or `missing-fingerprint`. Over MCP every one of those is reachable; over HTTP a blank `motive` is refused earlier with a different envelope.
+
+A block that arrives through the async job route (`POST /api/ingest` with `"async": true`) is reported as a failed job with that same message; the token is not part of the job payload, so read it with `list_pending_resolutions`. The pending record survives a restart and expires after 24 hours by default (`LLMWIKI_PENDING_RESOLUTION_TTL_MS`). `docs/high-threat-resolutions.md` covers the whole flow, including why the resolution key is order-free.
 
 ## OKF tools
 

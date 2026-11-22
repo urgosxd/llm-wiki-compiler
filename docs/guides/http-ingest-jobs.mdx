@@ -196,6 +196,84 @@ A refusal writes nothing: the stored row is byte-identical afterwards, and a ref
 
 ---
 
+## A blocked ingest answers `409`, and it is answerable
+
+An ingest can stop on a `HIGH` threat finding: the source was classified, nothing was written, and a person has to decide. That is a QUESTION, not a server fault, so it does not answer `500`. `POST /api/ingest` answers **`409`** with the token that resolves it:
+
+```json
+{
+  "code": "ingest_blocked_by_threat",
+  "message": "ingest blocked: a high threat requires human review",
+  "pending": {
+    "token": "res_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+    "resolutionKeys": ["cck:1f0a9c3b7d24e586"],
+    "remediation": [
+      { "findingId": "wf:6b31d0c8f4a97e25", "whatIsWrong": "…", "whatMustChange": "…" }
+    ]
+  }
+}
+```
+
+`pending` is `null`, never absent, when nothing was held — a client that read a missing field as "approved" would believe an unpublished document had been published. `remediation` is per finding and its two fields answer different questions: `whatIsWrong` is the defect, `whatMustChange` is the edit that clears it.
+
+The held artifact is written to `.llmwiki/pending-resolutions/<token>.json` BEFORE the response is sent, so no transaction, lock or open handle survives it, and a process restart loses nothing. A decision can therefore arrive in another request or another process.
+
+### The three resolution routes
+
+They sit in the same mutation mount behind the same origin policy as `POST /api/ingest`.
+
+| Route | Body | Effect |
+| --- | --- | --- |
+| `GET /api/ingest/resolutions?stackId=<id>` | — | the Stack's decisions still waiting, oldest first; `stackId` is required and its shape is checked before the store is read. The held artifact is **never** listed |
+| `POST /api/ingest/resolutions/<token>/justify` | `{"motive": "<why>"}` | publishes the held artifact exactly as it was held — **no recompile**, because the compile is a model call and a re-run would publish a document the human never saw — records the acceptance, and closes the record as `resolved` |
+| `POST /api/ingest/resolutions/<token>/reject` | `{"motive": "<why>"}` | publishes nothing, records nothing, and returns per finding what that document must change plus `nextStep` |
+
+```bash
+curl -sS 'http://127.0.0.1:4173/api/ingest/resolutions?stackId=<id>'
+curl -sS -X POST http://127.0.0.1:4173/api/ingest/resolutions/res_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B/justify \
+  -H 'content-type: application/json' -d '{"motive": "the newer source supersedes the claim"}'
+```
+
+A justify answers `200` with the publish and the decisions it recorded:
+
+```json
+{
+  "outcome": "justified",
+  "token": "res_01J8Z4Q7X3KQ9V6M2R8T5W1Y4B",
+  "stackId": "<id>",
+  "artifactPath": "/work/sources/superseded-claim.md",
+  "writeStatus": "created",
+  "accepted": [{ "resolutionKey": "cck:1f0a9c3b7d24e586", "evidenceFingerprint": "ev1:94c2ab7f0d1835e6" }],
+  "findingIds": ["wf:6b31d0c8f4a97e25"]
+}
+```
+
+A reject answers `200` with `"outcome": "rejected"`, the record's keys and finding ids, the per-finding `remediation`, and a `nextStep` that says the corrected document has to be ingested again.
+
+### Status codes
+
+| Route | Status | Meaning |
+| --- | --- | --- |
+| `POST /api/ingest` | `409` `ingest_blocked_by_threat` | a `HIGH` threat stopped the ingest; the body carries the token |
+| `GET …/resolutions` | `400` `invalid_request` | missing or malformed `stackId` |
+| both `POST …/{justify,reject}` | `200` | the decision was taken |
+| both | `400` `resolution_refused` / `malformed-token` | the token cannot name a record |
+| both | `400` `invalid_request` | the body is not `{"motive": "<non-blank>"}`, or it is not valid JSON |
+| both | `404` `resolution_refused` / `unresolvable-record` | the token names nothing usable |
+| both | `409` `resolution_refused` / `expired` | the record is past its TTL; ingest the document again |
+| both | `409` `resolution_refused` / `not-pending` | the token was already answered — a token resolves exactly once |
+| both | `409` `resolution_refused` / `missing-fingerprint` | a contradiction key whose evidence the record cannot name |
+| both | `409` `busy` | another mutation holds the project lock; retry (a justify writes, so it takes the lock) |
+| both | `413` `invalid_request` | the body exceeds 64 KiB |
+
+An `ingest_blocked_by_threat` or `resolution_refused` body is flat — `{"code", "reason", "message"}` — while a request mistake uses the `{"error": {"code", "message"}}` envelope the other routes use. A refused request writes nothing: the pending record, the source directory and the acceptance document are byte-identical afterwards.
+
+An unresolved record expires (24 hours by default, `LLMWIKI_PENDING_RESOLUTION_TTL_MS`) and expired records are swept when the next ingest starts; past that point the document must be ingested again rather than resolved.
+
+`docs/high-threat-resolutions.md` covers the whole flow: the lifecycle, the order-free contradiction key, the acceptance record, and the paths this mechanism deliberately does not cover.
+
+---
+
 ## Progress is never invented
 
 There is **no percentage field**. `progress` is either `null` or an exact pair:
