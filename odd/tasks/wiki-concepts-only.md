@@ -37,19 +37,19 @@ embedding refresh, no row — which is what S6's proof asserts case by case.
 
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | da992459 |
-| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | dbb2c5b8 |
-| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | dbb2c5b8 |
-| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | da992459 |
-| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | 25ec5774 |
-| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | 1edd2b67 |
-| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | da992459 + 4a6982af + 4840e97b + b241ba03 (main's three new maintenance axes stop importing the retired constant, and their population sentences stop naming the category) |
-| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | 17f41fdf + f0ac3ae1 (main's maintenance corpus becomes four concept pages) + 76b29881 (main's three page-seam corpora) + b241ba03 (regenerated `sdk.lint.json`) |
-| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | 1edd2b67 + 17f41fdf |
-| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | 163bfc14 |
-| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS four times, latest at the fourth rebase (30.1 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at b43c98e9: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
-| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | d1efddb6 + b43c98e9 (S6 refusal: message, code answers-not-persisted, no page, no row); b31ee09c holds the refusal itself |
-| T13 | S2 | worker | Atlas index: drop the single `MCP resource: llmwiki://query/{slug}` entry from `docs/.atlas-analysis.json` by hand (the file has no generator), keeping its 29 other surface entries | 2f4167d7 |
+| T1 | S2 | worker | Freeze the surface: one test file asserting the category set is `["concepts"]` across the declaration sites — RED before any edit | 4871bf3b |
+| T2 | S2, S3 | worker | Narrow the SQL CHECK on `wiki.pages.page_directory` (and `wiki_candidates.target_directory`) in a new migration; shape fixed by the S3 ruling | 0cfabcf4 |
+| T3 | S3 | worker | Row migration for existing `queries` rows — delete or reclassify, per the S3 ruling | 0cfabcf4 |
+| T4 | S2, S5 | worker | Collapse the types and constants: `PageDirectory`, `AnswerCitation`/`okf/types`, `CompilePageNamespace`, `MarpSource`/`MARP_SOURCES`, `RESERVED_NAMESPACES`, the five directory arrays, `QUERIES_DIR`, profile default | 4871bf3b |
+| T5 | S2 | worker | Producers stop minting `queries`: `commands/query-save.ts`, `import/run.ts` + `import/okf-map.ts`, the compile write sink | 0706000d |
+| T6 | S2, S5 | worker | Answer pipeline: manifest, publication, and citation index stop requiring and retaining `queries` | cf697a9d |
+| T7 | S2 | worker | Readers: `read_page` + MCP resources, llms.txt, OKF index/type, GraphML, JSON-LD, viewer counts, retrieval namespaces, freshness, embeddings tables, linter, indexgen/status | 4871bf3b + 19f32880 + 9afaffa5 + 5425892f (main's three new maintenance axes stop importing the retired constant, and their population sentences stop naming the category) |
+| T8 | S2 | worker | Fixtures and goldens: the eight `queries` fixture builders and the four parity goldens holding `queries/what-is-alpha`; the pre-parity SQL snapshot keeps pinning the old constraint | 8637ef23 + 2f1c361d (main's maintenance corpus becomes four concept pages) + 4e62c880 (main's three page-seam corpora) + 5425892f (regenerated `sdk.lint.json`) |
+| T9 | S4 | worker | Wikilink policy for the fifteen `[[queries/…]]` test bodies, per the S4 ruling | cf697a9d + 8637ef23 |
+| T10 | S2 | worker | Docs: the `queries` text in README, `docs/concepts/wiki-model.mdx:38-39`, `docs/guides/open-knowledge-format.mdx` (4 `queries/` hits), the profiles docs, CHANGELOG | 03152a5f |
+| T11 | S2 | worker | Gates: `tsc`, `typecheck:tests`, `build`, `test:affected`, `fallow:ci`, `lint` | gates:static all 6 PASS five times, latest at the fifth rebase (30.5 s); build PASS; test:affected exit 78 (full unit tier, ran nothing); gate of record at 093fb8dc: 969 files, 964 passed, 5 skipped, 0 failed, exit 0 (492 s) |
+| T12 | S6 | worker | Saved-answer destination: `query --save` is REFUSED (not redirected), the destination requirement and the `queries/<slug>` id minting are deleted, and the refusal's four effects are asserted per case (exit code, exact message, byte-identical `wiki/` tree, unchanged row count) | c57cb511 + 093fb8dc (S6 refusal: message, code answers-not-persisted, no page, no row); 67df6dde holds the refusal itself |
+| T13 | S2 | worker | Atlas index: drop the single `MCP resource: llmwiki://query/{slug}` entry from `docs/.atlas-analysis.json` by hand (the file has no generator), keeping its 29 other surface entries | bb32ed2c |
 
 ## Log
 
@@ -470,3 +470,119 @@ conflict the replay could not see, because main's own new modules name the delet
   `pnpm run fallow:ci` and `pnpm run lint` as STANDALONE commands (both ran inside `gates:static`
   and passed there); and, as on every rebase before this one, an independent verifier. The
   concurrency-sensitive `test/module-graph-crawl.test.ts` was never selected by a named population.
+
+**L10 — the branch rebased onto main a FIFTH time (`d27d6a2a`): zero conflicts, nothing broken,
+one warning the next reader needs about this campaign's recon reports.**
+- **Target and merge-base.** `git fetch origin && git rev-parse main` →
+  `d27d6a2a7684a5abf00cbb5cbb480b8e11fd424d`. `git merge-base HEAD d27d6a2a` →
+  `7a4ca774d7b7ddae38907443d4788e9662ebcdf1` — the FOURTH rebase's own base, which was main's
+  former tip. main added 50 commits over that point (`git rev-list --count 7a4ca774..d27d6a2a` →
+  `50`) and the branch carried 25 (`git rev-list --count 7a4ca774..b43dce6f` → `25`, unchanged
+  after the rebase).
+- **The replay stopped NOWHERE, and that is the whole conflict table.** `git rebase d27d6a2a` →
+  twenty-five picks and `Successfully rebased and updated refs/heads/feat/wiki-concepts-only`.
+  `git reflog`: `rebase (start): checkout d27d6a2a` (HEAD@{26}), then 25 `rebase (pick)` entries,
+  then `rebase (finish)` (HEAD@{0}). No `rebase (continue)`, no conflict stop, no `--skip`, no
+  `-X ours/theirs`, no whole-file `checkout --ours/--theirs`, no `--no-verify`. **There is
+  therefore no path · main wanted · we wanted · WINNER · what I wrote table for this rebase:
+  there was no conflict to resolve, and inventing one would be a false report.** The stated
+  priority rule — the threat gate (`packages/wiki/src/dimensions/coordinator.ts`, `873f3dfd`) and
+  the `holdForReview` / `suppressResolved` seams and pending-resolution record from `d27d6a2a`
+  WIN, the concepts-only narrowing adapts to them, never the reverse, and `feat/kg-ontology-health`
+  (`fa240cd2`) shape wins wherever it collides — was never invoked, because Git found no region
+  where the two sides disagree. **It still holds for any later rebase.**
+- **What main's slice actually is, and why it did not collide.** main's 50 commits are the
+  threat-gate / resolution flow: `packages/wiki/src/dimensions/coordinator.ts`,
+  `dimensions/review-hold.ts`, `services/resolution/*` (acceptance store, pending store,
+  resolution actions, suppression, types), `services/ingest/service.ts`,
+  `mcp/resolution-tools.ts`, `mcp/tool-names.ts`, `mcp/tools.ts`, `linter/{contradiction-key,
+  finding-id,remediation,types}.ts`, `foundation/src/lint-{threat,verdict}.ts`, plus the api and
+  kg counterparts. None of those files is one this branch edits.
+- **The changed-path intersection is FOUR files, measured.** `comm -12` of
+  `git diff --name-only 7a4ca774 d27d6a2a` (85 paths) with `git diff --name-only 7a4ca774
+  b43dce6f` (184 paths) → `docs/guides/mcp-agent-integration.mdx`,
+  `packages/wiki/src/utils/constants.ts`, `README.md`, `test/mcp-server.test.ts`. And a zero- or
+  small-intersection figure means only that the diffs are disjoint per path — it does **not** mean
+  the trees agree; the gates below are what say they do. `packages/wiki/src/utils/constants.ts` is
+  the one that mattered: main appended `PENDING_RESOLUTIONS_DIR`, `PENDING_RESOLUTION_TTL_ENV_VAR`,
+  `DEFAULT_PENDING_RESOLUTION_TTL_MS`, `ACCEPTANCES_FILE` and `MAX_ACCEPTANCES_BYTES` BELOW the
+  region this branch trimmed, so both sides landed and no constant was resurrected. The README and
+  docs hunks are main's two added pointers to `docs/high-threat-resolutions.md`.
+- **The failure mode the fourth rebase found did NOT recur, and it was checked rather than
+  assumed.** L9's defect was main adding modules that import a constant this branch deleted
+  (`QUERIES_DIR`), which the content-neutral replay preserves into a tree that does not compile.
+  So the same question was asked first this time, before any other check:
+  `git diff --name-only --diff-filter=A 7a4ca774 d27d6a2a` → 37 added files, filtered through
+  `grep -ln "QUERIES_DIR\|'queries'\|\"queries\""` → **no match**. No main-added file names the
+  retired constant or the retired category. `pnpm exec tsc --noEmit` → **exit 0**, confirming it.
+- **Nothing needed adapting, so there is no RGB of an adaptation to report — and no RED was
+  invented.** The one thing that could have broken the category (`queries` reappearing as a
+  declared category, a CHECK, a scan loop, a fixture seed, a payload sentence, a published id, or
+  a save destination) was checked by grep over main's added files and by the compile, and it did
+  not happen. **This entry claims no test passed because of a change made here: no source line was
+  edited for this rebase.** The commit it adds is this document, plus the rewritten Commit cells.
+- **Populations run, each its own command, scope named, `TESTCONTAINERS_REUSE_ENABLE=false`,
+  Docker `pgvector/pgvector:pg16`, never `LLMWIKI_TEST_DATABASE_URL`, never
+  `LLMWIKI_TEST_ALLOW_NO_DATABASE=1` as evidence.** `pnpm exec tsc --noEmit` exit 0.
+  `pnpm run typecheck:tests` → `1904 files checked; 234 baseline diagnostics in 85 files; no
+  regression`, exit 0. `pnpm run gates:static` → all 6 gates PASS in 30.5 s, exit 0 (tsc 7.8 s,
+  typecheck:kg 8.2 s, typecheck:tests 19.9 s, fallow:ci 3.3 s, fallow:kg 1.1 s, lint 14.5 s).
+  `test/linter/ test/lint-*.test.ts` 27 files / 185 tests passed — one file and seven tests above
+  L9's 26/178, main's `test/lint-threat-blocking.test.ts` being new. `test/dimensions/` 96 / 578.
+  `test/mcp/ test/mcp-server.test.ts` 34 / 178. `test/answer-*.test.ts test/query-*.test.ts
+  packages/wiki/src/citations/` 31 / 244. `test/parity-default.test.ts test/parity-edge.test.ts
+  test/ranking-baseline.test.ts test/parity/` 3 / 10 (the regenerated `sdk.lint.json` golden still
+  matches). main's resolution and threat suites, which are the only place its slice meets this
+  tree: `packages/wiki/src/services/resolution/ packages/wiki/src/dimensions/review-hold.test.ts
+  packages/wiki/src/services/ingest/resolution-hold.test.ts
+  packages/wiki/src/mcp/resolutions.test.ts` 7 / 80; and
+  `packages/api/src/host/api-resolutions.test.ts packages/api/src/lint-threat-axis.test.ts
+  packages/api/src/lint-verdict.test.ts packages/api/src/kg-lint-shape-compatibility.test.ts
+  test/control-gates.test.ts packages/wiki/src/linter/` 8 / 94. This feature's own pins
+  (`test/concepts-only-producers.test.ts`, `packages/wiki/src/wiki-page-categories.test.ts`,
+  `test/wiki-collect.test.ts`, `test/compile-write.test.ts`) 4 / 43. Every one exit 0. **The full
+  suite was NOT run** — it is the Lead's, on the head handed off.
+- **STEP 2's conflicted-path derivation is empty BY CONSTRUCTION, stated rather than papered
+  over.** `git diff --name-only $(git merge-base HEAD d27d6a2a) d27d6a2a` uses a merge-base that
+  IS the target (`d27d6a2a`), so it returns 0 paths: main's entire slice arrived with the rebase
+  instead of sitting ahead of it. Substituted with the equivalent question — what main added over
+  the span, 37 files, none of them naming the retired constant or category (see above) — and with
+  the four-file intersection that IS non-empty.
+- **WARNING for the next reader: four recon reports in this campaign cited paths that do not
+  exist, and the reports are unreliable.** The paths were `packages/viewer/path-safety.ts`,
+  `packages/tonal/tonal-base/graph/knowledge-graph.ts`,
+  `packages/query/tensordomain/sync-knowledge-graph.ts` and
+  `packages/word/count/word-embedding.ts`; one of them carried plausible line numbers, which is
+  what made it dangerous. All four are absent, verified here rather than remembered:
+  `ls` on each returns `No such file or directory`, `git ls-files` over
+  `packages/viewer/path-safety.ts packages/tonal/* packages/query/* packages/word/*` returns 0
+  paths, and `ls packages/` lists exactly `api foundation llmwiki-kg wiki` — there is no `viewer`,
+  `tonal`, `query` or `word` package in this tree at all. Every one of those claims was
+  **discarded**, not reconciled. Treat any recon premise in this campaign as unverified until a
+  command reproduces it, `path:line` or nothing.
+- **The migration file, quoted for the record because it is the one artifact the data ruling
+  rests on.** `packages/wiki/src/dimensions/wiki/migration_wiki_concepts_only.sql` is 141 lines,
+  its last statement is `commit;` at line 141, and it is the file's only `commit;`
+  (`grep -nc "commit;"` → `1`). It has **no `down` section anywhere**: `grep -ni "down"` → no
+  match (exit 1), `grep -nc "rollback"` → `0`, and `grep -ni "down\|rollback\|restore"` matches
+  only two PROSE lines, 67 and 122, both containing "restored" in the sense of row-level-security
+  `FORCE` being put back inside the transaction — not a reversal step. There is no second phase,
+  no revert path, and no target the file defines for undoing itself.
+- **The post-rebase map: 25 pairs, every one verified by subject on BOTH sides.** Command:
+  `paste <(git log --reverse --format='%h%x09%s' 7a4ca774..b43dce6f) <(git log --reverse
+  --format='%h%x09%s' d27d6a2a..HEAD)`, matched oldest to oldest, `0` mismatches:
+  `25ec5774 → 0706000d`, `dbb2c5b8 → 0cfabcf4`, `da992459 → 4871bf3b`, `1edd2b67 → cf697a9d`,
+  `17f41fdf → 8637ef23`, `163bfc14 → 03152a5f`, `4a6982af → 19f32880`, `cdaa3c33 → 42dfcfbe`,
+  `9b87505e → b3a753e6`, `b31ee09c → 67df6dde`, `d1efddb6 → c57cb511`, `b43c98e9 → 093fb8dc`,
+  `90cf338e → 51f85e04`, `9a23e8c0 → 802e883b`, `5b318e38 → 31292eae`, `b652b28a → f34c0f20`,
+  `7d054245 → 47fa3639`, `2f4167d7 → bb32ed2c`, `4840e97b → 9afaffa5`, `1f557b7c → 026d2108`,
+  `c00845c3 → 33cf4a13`, `b241ba03 → 5425892f`, `f0ac3ae1 → 2f1c361d`, `76b29881 → 4e62c880`,
+  `b43dce6f → a8a228b9`. **Every T-row Commit cell above was rewritten from this map**, and each
+  pair was confirmed by comparing `%s` on both sides — the subject, not the sha, is the identity.
+  L6–L9 keep the shas they were recorded with; this map is what makes every one recoverable.
+- **This slice's commit:** `docs(odd): record the fifth rebase`, `Risk: none` — it records a
+  rebase and rewrites a table, and touches no source. A commit cannot state its own sha.
+- **NOT run, explicitly.** `turbo run test --filter=//` in every form, bare `vitest run` with no
+  filter, `pnpm test`, `test:affected`, `pnpm run build`, and an independent verifier. The
+  concurrency-sensitive `test/module-graph-crawl.test.ts` was not selected by any named
+  population.
