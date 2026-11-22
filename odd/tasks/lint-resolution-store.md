@@ -142,3 +142,15 @@ One line per task: ID, linked specs, route, commit.
 - Two stores, not one: pending resolutions (transient, TTL) and acceptances (durable, fingerprinted). They have different lifetimes and different writers.
 - KG is **not** extended: its enforce-nothing stance is documented, and `accept_finding` stays the honest no-op it is. Named as an open gap in S13.
 - The `authority.kind === "file"` path is **not** covered here and is reported as an explicit out-of-scope gap with its `path:line`.
+
+### L5 — verified delivery evidence
+
+| Task | Commit | Subject |
+| --- | --- | --- |
+| T0 | 0150b168 | docs(odd): add lint-resolution-store feature document |
+| T1 | 66961005 | feat(lint): stamp stable wiki finding identities |
+| T2 | fa762752 | feat(lint): derive order-independent contradiction keys |
+| T3 | f179664d | feat(ingest): persist pending resolutions with a token and TTL |
+| T4 | 6b479be6 | feat(ingest): record acceptances with an evidence fingerprint |
+
+- Correction: `pnpm run lint` caught a 40-line test arrow at T3's `pending-store.test.ts:160`. It was fixed at the source in 92189373 without any `eslint-disable`; the ratchet cannot record a new allowance, so no rebaseline was attempted.
