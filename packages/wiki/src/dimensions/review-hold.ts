@@ -34,7 +34,7 @@
  * with the primary finding's first, deduped: the same contradiction detected twice in one report
  * is ONE decision, and a store keyed on a single key could not express a second one at all.
  */
-import { resolutionKey } from "../linter/contradiction-key.js";
+import { evidenceFingerprint, resolutionKey } from "../linter/contradiction-key.js";
 import { stampLintFindingIds, type IdentifiedLintResult } from "../linter/finding-id.js";
 import { remediationsFor, type FindingRemediation } from "../linter/remediation.js";
 import type { LintResult } from "../linter/types.js";
@@ -91,6 +91,22 @@ export interface ReviewHold {
   readonly resolutionKeys: readonly string[];
   /** Per-finding text naming the defect and the edit that clears it (S9), in report order. */
   readonly remediation: readonly FindingRemediation[];
+  /**
+   * The `ev1:` fingerprint of the evidence each key stands on (S10), aligned index for index with
+   * {@link ReviewHold.resolutionKeys}.
+   *
+   * Captured HERE, at block time, because a justify must never re-run the lint to find it out:
+   * recomputing it later would mean classifying findings again, which is the compile S11 forbids.
+   * The value travels into the pending record and, on justify, into the acceptance verbatim, so the
+   * human's decision covers exactly the evidence the human was shown.
+   *
+   * A key derived from a finding that names no contradiction carries
+   * {@link NO_CONTRADICTION_EVIDENCE_FINGERPRINT}: S10 fingerprints a CONTRADICTION's evidence, and
+   * a `wf:` fallback has none to fingerprint. The sentinel is the empty string so it can never be
+   * mistaken for a fingerprint, and the resolution action is what turns it into a real value when a
+   * fallback decision is recorded.
+   */
+  readonly evidenceFingerprints: readonly string[];
   /** One artifact per run that prepared a write, in canonical run order. */
   readonly artifacts: readonly HeldArtifact[];
 }
@@ -140,27 +156,61 @@ function keyOf(stackId: string, stamped: IdentifiedLintResult): string {
 }
 
 /**
- * Every key a report is resolved by, deduped, in report order.
+ * The evidence fingerprint of a finding that names no contradiction.
+ *
+ * Empty by construction, so it can never be read as an `ev1:` value: S10 fingerprints a
+ * contradiction's evidence set, and a finding without one has nothing to fingerprint. The
+ * resolution action replaces it with the empty-set fingerprint when a fallback decision is
+ * recorded, which is where an acceptance needs a value a human decision can actually cover.
+ * Deliberately NOT exported: the sentinel is this module's own encoding, and the resolution action
+ * identifies it by its shape (no `ev1:` prefix) rather than by importing a constant it would then
+ * have to keep in step with.
+ */
+const NO_CONTRADICTION_EVIDENCE_FINGERPRINT = "";
+
+/** What one report resolves by: its keys and each key's evidence fingerprint, aligned. */
+interface ReportResolutions {
+  readonly keys: readonly string[];
+  readonly evidenceFingerprints: readonly string[];
+}
+
+/**
+ * The evidence fingerprint one stamped finding stands on (S10).
+ *
+ * @param stamped - One finding, already carrying its id and its contradiction when it has one.
+ * @returns Its `ev1:` fingerprint, or {@link NO_CONTRADICTION_EVIDENCE_FINGERPRINT}.
+ */
+function fingerprintOf(stamped: IdentifiedLintResult): string {
+  if (stamped.contradiction === undefined) return NO_CONTRADICTION_EVIDENCE_FINGERPRINT;
+  return evidenceFingerprint(stamped.contradiction);
+}
+
+/**
+ * Every key a report is resolved by, deduped, with each key's evidence fingerprint aligned to it.
  *
  * Deduped because one report may detect the same contradiction twice (two pages of one source
  * disagreeing), and that is ONE decision the human has to take, not two. The order is the report's
  * own, so the primary finding's key comes first and a caller reading the list sees the block's
- * main reason before its siblings.
+ * main reason before its siblings. The fingerprints are collected in the SAME pass, so a key and
+ * its fingerprint cannot drift apart: the first finding that contributes a key also contributes the
+ * evidence the decision will cover.
  *
  * @param stackId - The Stack the report belongs to.
  * @param stamped - The report's findings, already identified, in report order.
- * @returns The distinct keys, primary first.
+ * @returns The distinct keys, primary first, and their fingerprints.
  */
-function keysOf(stackId: string, stamped: readonly IdentifiedLintResult[]): readonly string[] {
+function resolutionsOf(stackId: string, stamped: readonly IdentifiedLintResult[]): ReportResolutions {
   const keys: string[] = [];
+  const evidenceFingerprints: string[] = [];
   const seen = new Set<string>();
   for (const finding of stamped) {
     const key = keyOf(stackId, finding);
     if (seen.has(key)) continue;
     seen.add(key);
     keys.push(key);
+    evidenceFingerprints.push(fingerprintOf(finding));
   }
-  return keys;
+  return { keys, evidenceFingerprints };
 }
 
 /**
@@ -201,11 +251,13 @@ export function buildReviewHold(
   runs: readonly HeldRun[],
 ): ReviewHold {
   const stamped = stampLintFindingIds(stackId, findings);
+  const resolutions = resolutionsOf(stackId, stamped);
   return {
     stackId,
     findings: stamped,
-    resolutionKeys: keysOf(stackId, stamped),
+    resolutionKeys: resolutions.keys,
     remediation: remediationsFor(stackId, stamped),
+    evidenceFingerprints: resolutions.evidenceFingerprints,
     artifacts: artifactsOf(runs),
   };
 }

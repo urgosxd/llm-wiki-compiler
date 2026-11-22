@@ -83,6 +83,19 @@ export interface PendingResolution {
    * primary finding's key — the block's main reason.
    */
   readonly resolutionKeys: readonly string[];
+  /**
+   * The `ev1:` evidence fingerprint each key stands on (S10), aligned index for index with
+   * {@link PendingResolution.resolutionKeys}.
+   *
+   * Captured when the block happened and stored beside the key it belongs to, because the justify
+   * that records the acceptance must not recompute it: recomputing means classifying findings
+   * again, and the whole point of holding the artifact is that no compile runs after the block
+   * (S11). A `wf:` fallback key carries the empty-string sentinel instead of a fingerprint, since
+   * S10 fingerprints a contradiction's evidence and a finding without one has none; the store
+   * requires the two arrays to be the SAME length, so a record can never be read with a key whose
+   * evidence is unknown.
+   */
+  readonly evidenceFingerprints: readonly string[];
   /** The stamped finding identities this decision covers. */
   readonly findingIds: readonly string[];
   /** Per-finding text naming what is wrong and what must change (S9). */

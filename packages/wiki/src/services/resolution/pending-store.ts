@@ -102,6 +102,18 @@ export interface CreatePendingResolutionInput {
   readonly stackId: string;
   /** The keys the decisions will be recorded under (S7), report order, primary first. */
   readonly resolutionKeys: readonly string[];
+  /**
+   * The evidence fingerprint each key stands on (S10), aligned with
+   * {@link CreatePendingResolutionInput.resolutionKeys}.
+   *
+   * REQUIRED ALIGNMENT, supplied by the service from the hold it was handed. OPTIONAL on the TYPE
+   * only, so a caller that predates S10 keeps creating records: an absent list is filled with one
+   * {@link NO_EVIDENCE_FINGERPRINT} per key, which states the truth about such a record — it holds
+   * no evidence — instead of dropping the field and leaving the alignment invariant unexpressible.
+   * A list of any OTHER length is refused by name, because a record whose fingerprints do not line
+   * up with its keys cannot answer which evidence a decision covered.
+   */
+  readonly evidenceFingerprints?: readonly string[] | undefined;
   /** The stamped finding identities the decision will cover. */
   readonly findingIds: readonly string[];
   /** Per-finding text carried to the decision surface unchanged (S9). */
@@ -258,6 +270,42 @@ function recordPathIn(privateDir: string, token: string): string {
 }
 
 /**
+ * One evidence fingerprint, or the empty-string sentinel for a key that covers no evidence.
+ *
+ * Blankness is ALLOWED here and nowhere else in this store: the sentinel is how a `wf:` fallback
+ * key says "S10 does not apply to me", and it is distinguished from a real `ev1:` value by its own
+ * shape rather than by a second field.
+ */
+const NO_EVIDENCE_FINGERPRINT = "";
+
+/**
+ * The fingerprint list a record will be persisted with: aligned with its keys, or a refusal.
+ *
+ * The alignment is the invariant a decision depends on. A justify records one acceptance per key, so
+ * a list shorter than the keys would leave a decision covering evidence nobody recorded, and a longer
+ * one would carry evidence belonging to no key. Both are refused HERE, where the caller can still be
+ * named, and the same rule is applied on read.
+ *
+ * @param fingerprints - What the caller supplied, possibly nothing at all.
+ * @param keyCount - How many keys the record resolves.
+ * @returns One fingerprint per key.
+ * @throws {InvalidPendingResolutionInputError} when a supplied list has the wrong length.
+ */
+function requireFingerprints(
+  fingerprints: readonly string[] | undefined,
+  keyCount: number,
+): readonly string[] {
+  if (fingerprints === undefined) return Array.from({ length: keyCount }, () => NO_EVIDENCE_FINGERPRINT);
+  if (fingerprints.length !== keyCount) {
+    throw new InvalidPendingResolutionInputError("evidenceFingerprints");
+  }
+  for (const value of fingerprints) {
+    if (typeof value !== "string") throw new InvalidPendingResolutionInputError("evidenceFingerprints");
+  }
+  return [...fingerprints];
+}
+
+/**
  * Mint a token, hold the blocked ingest on disk, and return the record.
  *
  * The write is atomic and durable, so the record a caller is handed is already the record a later
@@ -273,6 +321,7 @@ export async function createPendingResolution(
   requireResolutionKeys(input.resolutionKeys);
   requireEachText(input.findingIds, "findingIds");
   for (const entry of input.remediation) requireRemediationEntry(entry);
+  const evidenceFingerprints = requireFingerprints(input.evidenceFingerprints, input.resolutionKeys.length);
   const artifact = requireArtifact(input.artifact);
   const token = mintToken();
   const blockedAt = input.now ?? new Date();
@@ -284,6 +333,7 @@ export async function createPendingResolution(
     expiresAt: new Date(blockedAt.getTime() + ttlMs).toISOString(),
     status: "pending",
     resolutionKeys: [...input.resolutionKeys],
+    evidenceFingerprints,
     findingIds: [...input.findingIds],
     remediation: input.remediation.map((entry) => ({ ...entry })),
     artifact,
@@ -343,6 +393,36 @@ export async function listPendingResolutions(root: string): Promise<readonly Pen
     if (record !== null && record.token === token) records.push(record);
   }
   return records.sort(byCreation);
+}
+
+/**
+ * Record where a decision left a pending resolution, and answer with the record as persisted.
+ *
+ * A resolved or rejected record is KEPT rather than deleted, and that is what makes "exactly once"
+ * observable instead of merely true: a second decision on the same token finds a record whose
+ * status is no longer `pending` and is refused BY NAME, rather than finding nothing and having to
+ * guess whether the record ever existed. It still expires with everything else (S12), so keeping it
+ * cannot leak: the next sweep discards it like any other.
+ *
+ * @param root - Absolute project root.
+ * @param token - The token whose record is being stamped.
+ * @param status - The lifecycle state the decision leaves it in.
+ * @returns The updated record, or `null` when the token names nothing readable.
+ */
+export async function markPendingResolutionStatus(
+  root: string,
+  token: string,
+  status: PendingResolutionStatus,
+): Promise<PendingResolution | null> {
+  const record = await readPendingResolution(root, token);
+  if (record === null) return null;
+  const next: PendingResolution = { ...record, status };
+  const privateDir = await resolveConfinedPrivateDir(root);
+  await atomicWrite(recordPathIn(privateDir, token), JSON.stringify(next), {
+    confineRoot: path.dirname(privateDir),
+    durable: true,
+  });
+  return next;
 }
 
 /**
@@ -543,10 +623,42 @@ export function asStoredWikiWrite(value: unknown): StoredWikiWrite | null {
   return { input, slug: artifact.slug, writeStatus };
 }
 
-/** The identity fields every record must carry, kept a named shape rather than positionals. */
+/** Every element a string, blank ones included, or `null`. */
+function parseFingerprintArray(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.every((entry): entry is string => typeof entry === "string") ? value : null;
+}
+
+/**
+ * The fingerprints a stored record resolves by, or `null` when they cannot be trusted.
+ *
+ * ABSENT is not a refusal, and that asymmetry with a present-but-wrong list is deliberate: a record
+ * written before S10 existed holds no fingerprints, and answering it with the sentinels states what
+ * is true about it (it recorded no evidence) instead of hiding a record a human may still need to
+ * reject. A list that IS there and does not align with the keys is a different answer — someone
+ * wrote a record no decision can resolve — so it is refused.
+ *
+ * @param value - The stored field, if any.
+ * @param keyCount - How many keys the record resolves.
+ * @returns One fingerprint per key, or `null`.
+ */
+function readFingerprints(value: unknown, keyCount: number): readonly string[] | null {
+  if (value === undefined) return Array.from({ length: keyCount }, () => NO_EVIDENCE_FINGERPRINT);
+  const parsed = parseFingerprintArray(value);
+  return parsed !== null && parsed.length === keyCount ? parsed : null;
+}
+
+/**
+ * The identity fields every record must carry, kept a named shape rather than positionals.
+ *
+ * `evidenceFingerprints` belongs here rather than beside the payload fields because its LENGTH is
+ * part of the record's identity: a record whose fingerprints do not align with its keys is not a
+ * record any decision surface can resolve, so it is refused with the same "unusable" answer as a
+ * record missing a token.
+ */
 type RecordIdentity = Pick<
   PendingResolution,
-  "token" | "stackId" | "createdAt" | "expiresAt" | "resolutionKeys"
+  "token" | "stackId" | "createdAt" | "expiresAt" | "resolutionKeys" | "evidenceFingerprints"
 >;
 
 /** The record's identity fields, or `null` when any of them is missing or unusable. */
@@ -559,7 +671,9 @@ function readRecordIdentity(record: Record<string, unknown>): RecordIdentity | n
   if (!isNonEmptyString(token) || !isNonEmptyString(stackId)) return null;
   if (!isNonEmptyString(createdAt) || !isNonEmptyString(expiresAt)) return null;
   if (resolutionKeys === null) return null;
-  return { token, stackId, createdAt, expiresAt, resolutionKeys };
+  const evidenceFingerprints = readFingerprints(record["evidenceFingerprints"], resolutionKeys.length);
+  if (evidenceFingerprints === null) return null;
+  return { token, stackId, createdAt, expiresAt, resolutionKeys, evidenceFingerprints };
 }
 
 /**

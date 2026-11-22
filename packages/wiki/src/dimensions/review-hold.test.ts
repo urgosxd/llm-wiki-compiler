@@ -26,7 +26,7 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { IngestBlockedByThreat, ingestDimensions } from "./coordinator.js";
 import { buildReviewHold, type HeldRun, type HoldForReview, type ReviewHold } from "./review-hold.js";
 import type { Dimension, DimensionInput, DimensionName } from "./types.js";
-import { contradictionKey } from "../linter/contradiction-key.js";
+import { contradictionKey, evidenceFingerprint } from "../linter/contradiction-key.js";
 import { stampLintFindingIds } from "../linter/finding-id.js";
 import type { Contradiction, LintResult } from "../linter/types.js";
 
@@ -190,6 +190,15 @@ describe("the hold carries what a later decision needs (S1, S4)", () => {
     expect(hold.resolutionKeys).toEqual([contradictionKey(CONTRADICTION), fallbackKeyOf(PLAIN)]);
     expect(hold.resolutionKeys[0]).toMatch(/^cck:[0-9a-f]{16}$/);
     expect(hold.resolutionKeys[1]).toMatch(/^wf:[0-9a-f]{16}$/);
+  });
+
+  it("carries one evidence fingerprint per key, aligned index-for-index (S10)", () => {
+    const hold = buildReviewHold(STACK_ID, [CONTRADICTED, PLAIN, CONTRADICTED], preparedRuns());
+
+    // The contradiction's own fingerprint, and the sentinel for the `wf:` fallback: S10 concerns
+    // contradictions, and a finding with none covers no evidence set to fingerprint.
+    expect(hold.evidenceFingerprints).toEqual([evidenceFingerprint(CONTRADICTION), ""]);
+    expect(hold.evidenceFingerprints).toHaveLength(hold.resolutionKeys.length);
   });
 
   it("carries one remediation per finding, each anchored to that finding's stamped id", () => {

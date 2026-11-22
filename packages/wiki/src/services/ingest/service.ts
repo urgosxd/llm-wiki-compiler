@@ -27,6 +27,7 @@ import { tryWithOrdinaryMutationLock } from "../../utils/mutation-lock.js";
 import path from "path";
 import { createHash } from "node:crypto";
 import type { DimensionsPort } from "../../sdk/core-types.js";
+import type { DatabaseHandle } from "@repo/foundation";
 import {
   createDimensionsDatabase,
   describeDimensionOutcomes,
@@ -43,6 +44,7 @@ import type {
 } from "../../dimensions/index.js";
 import type { HeldArtifact, HoldForReview, ReviewHold, ReviewHoldResult } from "../../dimensions/review-hold.js";
 import type { StoredWikiWrite } from "../../dimensions/wiki/store-dimension.js";
+import { requireStackId } from "../../dimensions/stack-authority.js";
 import type { LintResult } from "../../linter/types.js";
 import {
   asStoredWikiWrite,
@@ -244,12 +246,130 @@ function holdPendingResolution(root: string): HoldForReview {
       root,
       stackId: hold.stackId,
       resolutionKeys: hold.resolutionKeys,
+      evidenceFingerprints: hold.evidenceFingerprints,
       findingIds: hold.findings.map((finding) => finding.id),
       remediation: hold.remediation,
       artifact: heldArtifactOf(hold.artifacts),
     });
     return { token: record.token };
   };
+}
+
+/**
+ * What a justify hands the commit path: the artifact to replay, and where to replay it.
+ *
+ * The Stack is named rather than derived because a pending record already carries it, and the
+ * dimensions must be bound to the SAME Stack the block was held for — a commit into another one
+ * would publish a page in a tenant whose reviewer never saw it.
+ */
+export interface CommitHeldArtifactRequest {
+  /** The Stack the block was held for. */
+  readonly stackId: string;
+  /** The prepared write the record holds, replayed verbatim (S11). */
+  readonly artifact: StoredWikiWrite;
+  /** Environment the dimensions read; defaults to this process's own. */
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  /** The dimensions, injected by a caller that owns them; absent means resolve internally. */
+  readonly port?: DimensionsPort<Dimension> | undefined;
+}
+
+/** Where a held artifact landed, once it was committed. */
+export interface HeldArtifactCommit {
+  /** Absolute path of the projected source, `sources/<slug>.md`. */
+  readonly artifactPath: string;
+  /** Created / updated / unchanged, as the commit and its projection reported it. */
+  readonly writeStatus: WriteStatus;
+}
+
+/**
+ * Raised when a held artifact cannot be committed as the record describes it.
+ *
+ * Typed rather than a bare `Error`, because a resolution surface must be able to tell "this artifact
+ * cannot be published" from a storage fault: the first means the human's decision cannot be carried
+ * out as taken, and the second is a transient failure worth retrying.
+ */
+export class HeldArtifactCommitError extends Error {
+  /**
+   * @param message - What could not be committed, and why.
+   */
+  constructor(message: string) {
+    super(message);
+    this.name = "HeldArtifactCommitError";
+  }
+}
+
+/**
+ * The wiki dimension to commit a held artifact with, resolved the way an ingest resolves it.
+ *
+ * `only: ["wiki"]` and not the ingest route's ceiling: a held artifact IS the wiki write, and
+ * building the other dimensions would ask them to prepare work this commit does not have. The
+ * construction is the same `resolveDimensions` call an ingest makes, so the commit runs over one
+ * dimension definition and not a second one written here.
+ */
+function heldWikiDimension(request: {
+  readonly root: string;
+  readonly stackId: string;
+  readonly db: DatabaseHandle;
+  readonly env: NodeJS.ProcessEnv;
+  readonly port: DimensionsPort<Dimension> | undefined;
+}): Dimension {
+  const only: readonly DimensionName[] = ["wiki"];
+  const dimensions = request.port === undefined
+    ? resolveDimensions({ root: request.root, db: request.db, env: request.env, stackId: request.stackId, only })
+    : request.port.resolve({ only, env: request.env, root: request.root, db: request.db, stackId: request.stackId });
+  const wiki = dimensions.find((dimension) => dimension.name === "wiki");
+  if (wiki === undefined) {
+    throw new HeldArtifactCommitError(`no wiki dimension is enabled for this run, so ${request.stackId} cannot receive a held artifact`);
+  }
+  return wiki;
+}
+
+/**
+ * Commit a held wiki artifact WITHOUT re-running the compile (S2, S11).
+ *
+ * The whole point of holding the prepared write is that the human approved THAT document. The
+ * compile is a language-model call and therefore non-deterministic, so re-running it would publish
+ * an artifact the human never saw. This function therefore does exactly three things — resolves the
+ * Stack authority, constructs the wiki dimension the ingest path constructs, and commits the held
+ * handle followed by its `afterCommit` projection — and nothing else: no model call, no compile, no
+ * re-ingest, no lookup of the source to re-derive what it said.
+ *
+ * `unchanged: false` because a held artifact is always something the human decided to publish; the
+ * reported idempotency belongs to `commit` itself, which is idempotent by contract and reuses the
+ * record's own `writeStatus`. A REPEAT commit of the same artifact therefore writes the same bytes
+ * as an upsert: the source document row is keyed by source identity and reports `unchanged` for
+ * identical content, the page row is an `on conflict do update` of the same values, and the
+ * projection finds the file already current and reports `unchanged` without rewriting it. No
+ * duplicate page, no forked slug, no second file. "Exactly once" is enforced at the record's status
+ * by the caller, so this function never needs an idempotency mechanism of its own.
+ *
+ * @param root - Project root; `sources/` is resolved against it.
+ * @param request - The Stack, the artifact, and the environment/dimensions to commit with.
+ * @returns Where the artifact landed and its write status.
+ * @throws {HeldArtifactCommitError} when there is no wiki dimension or no projected path.
+ */
+export async function commitHeldWikiArtifact(
+  root: string,
+  request: CommitHeldArtifactRequest,
+): Promise<HeldArtifactCommit> {
+  const env = request.env ?? process.env;
+  const dimensionsDb = createDimensionsDatabase(env);
+  try {
+    const authority = await resolveStackAuthority({ stackId: request.stackId, env, db: dimensionsDb.db });
+    const stackId = requireStackId(authority, "committing a held wiki artifact");
+    const dimension = heldWikiDimension({ root, stackId, db: dimensionsDb.db, env, port: request.port });
+    const committed = await dimension.commit({ unchanged: false, handle: request.artifact });
+    const effect = await committed.afterCommit?.({ tx: undefined });
+    if (effect?.artifactPath === undefined) {
+      throw new HeldArtifactCommitError(`the wiki dimension committed ${request.artifact.slug} without projecting a source path`);
+    }
+    return {
+      artifactPath: effect.artifactPath,
+      writeStatus: effect.writeStatus ?? committed.writeStatus ?? request.artifact.writeStatus,
+    };
+  } finally {
+    await dimensionsDb.close();
+  }
 }
 
 /**
