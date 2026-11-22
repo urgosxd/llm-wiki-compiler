@@ -5,6 +5,32 @@
  */
 import type { Threat } from "@repo/foundation";
 
+/**
+ * One side of a disagreement a finding reports (S7).
+ *
+ * The identity is canonical: it names the assertion or claim itself, not the document that stated
+ * it, because the same disagreement must be recognisable when a LATER source re-detects it. The
+ * evidence is what backs the side and GROWS as sources accumulate, which is why it is not part of
+ * the contradiction key and is fingerprinted separately (S10) to decide staleness.
+ */
+export interface ContradictionSide {
+  /** Canonical identity of one side of the contradiction. */
+  readonly identity: string;
+  /** Identities of the assertions/evidence backing this side. Grows as sources accumulate. */
+  readonly evidence: readonly string[];
+}
+
+/**
+ * A disagreement between exactly two sides, as S7 defines it.
+ *
+ * A tuple, not a list: a contradiction is pairwise by definition, and a shape that admitted three
+ * sides would leave the key's derivation — hash the two sides sorted — undefined for the input it
+ * was handed.
+ */
+export interface Contradiction {
+  readonly sides: readonly [ContradictionSide, ContradictionSide];
+}
+
 export interface LintResult {
   rule: string;
   severity: "error" | "warning" | "info";
@@ -32,6 +58,18 @@ export interface LintResult {
    * and the frozen parity goldens stay byte-identical: JSON omits a field that is not there.
    */
   readonly threat?: Threat;
+  /**
+   * The two conflicting sides, when this finding IS a contradiction (S7).
+   *
+   * Carried so the human's decision can survive later compilations of OTHER sources: a `HIGH` that
+   * is a contradiction resolves on the contradiction key derived from these two sides, which is the
+   * same key no matter which source reported it or in what order, whereas the per-occurrence
+   * finding id would name one report row and a re-report from another source would be a new row.
+   *
+   * Optional on the TYPE only, so every existing producer keeps building a `LintResult` unchanged
+   * and the frozen parity goldens stay byte-identical: JSON omits a field that is not there.
+   */
+  readonly contradiction?: Contradiction;
 }
 
 export interface LintSummary {
