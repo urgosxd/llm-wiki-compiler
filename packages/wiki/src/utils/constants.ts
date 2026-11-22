@@ -492,6 +492,31 @@ export const PENDING_RESOLUTION_TTL_ENV_VAR = "LLMWIKI_PENDING_RESOLUTION_TTL_MS
 export const DEFAULT_PENDING_RESOLUTION_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * The single JSON document that holds every recorded acceptance (S10).
+ *
+ * ONE file for all decisions, unlike {@link PENDING_RESOLUTIONS_DIR}, because the lifetimes are
+ * opposite: a pending record is transient and dropped on its own clock, while an acceptance is the
+ * durable answer the next compilation of another source reads to stay silent (S5). Acceptances are
+ * few and are read on every evaluation, so a single document is one read instead of a listing — and
+ * a decision is an upsert into it, never a new entry beside the one it replaces.
+ *
+ * Lives in `.llmwiki/` for the same reasons as the other stores there: it is never emitted into
+ * `wiki/`, it is resolved through the trust-boundary helpers rather than a raw path join, and it is
+ * written with the shared hardened atomic write. Mirrors {@link CURATED_LINKS_FILE}.
+ */
+export const ACCEPTANCES_FILE = ".llmwiki/acceptances.json";
+
+/**
+ * Resource cap on a read of {@link ACCEPTANCES_FILE}.
+ *
+ * `.llmwiki` is local/sync-controllable, and the read runs on the evaluation path of every later
+ * compilation, so an oversize or symlinked document is reported as "no acceptances" instead of
+ * being slurped. 4 MiB sits far above a legitimate document — one record is a few hundred bytes,
+ * so this bounds tens of thousands of decisions — and still caps the read.
+ */
+export const MAX_ACCEPTANCES_BYTES = 4 * 1024 * 1024;
+
+/**
  * Resource cap on a single workflow run record file under
  * `.llmwiki/workflows/runs/<runId>.json`. Run state is local/sync-controllable
  * (a synced checkout or a teammate can replace a run file), and the read path

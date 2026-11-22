@@ -90,3 +90,46 @@ export interface PendingResolution {
   /** The prepared write, held as data so justify can commit exactly this artifact (S11). */
   readonly artifact: StoredWikiWrite;
 }
+
+/**
+ * A human's decision about one contradiction, and the evidence it was taken against (S10, S5).
+ *
+ * This is the record that makes an accepted contradiction stay accepted when OTHER sources compile
+ * later (S5): the next evaluation finds this record by {@link AcceptanceRecord.resolutionKey} in the
+ * same Stack and stays silent. It is deliberately separate from {@link PendingResolution}, which is
+ * a transient hold on one artifact: an acceptance outlives every artifact and every token, which is
+ * exactly why it has to carry the fingerprint below.
+ *
+ * {@link AcceptanceRecord.evidenceFingerprint} is the `ev1:` value `evidenceFingerprint` derived at
+ * the moment of the decision. Without it an accept would permanently silence a contradiction that
+ * keeps GROWING behind it — an accept that outlives its justification. With it, a changed evidence
+ * population makes the record {@link AcceptanceState} `stale` and the finding reports again.
+ */
+export interface AcceptanceRecord {
+  /** The key the decision is taken under: the `cck:` contradiction key, or a `wf:` fallback (S7). */
+  readonly resolutionKey: string;
+  /**
+   * The Stack the decision was taken in.
+   *
+   * Part of the identity, not decoration: `contradictionKey` hashes only the two side identities
+   * and excludes the Stack (S7), so the same key legitimately exists in more than one Stack and
+   * the two are different decisions. A lookup that ignored this field would suppress a finding
+   * nobody in the other Stack ever accepted, silently.
+   */
+  readonly stackId: string;
+  /** The human's justification, non-empty: what makes the decision theirs (S2). */
+  readonly motive: string;
+  /** When the decision was taken, ISO-8601. */
+  readonly acceptedAt: string;
+  /** The `ev1:` evidence fingerprint covered at acceptance (S10). */
+  readonly evidenceFingerprint: string;
+}
+
+/**
+ * How far an acceptance still covers what a later compilation claims.
+ *
+ * `absent` is not an error: most contradictions have never been accepted. `stale` is the one that
+ * matters — the human accepted a contradiction standing on one evidence set, and the evidence has
+ * since moved, so the decision no longer covers it and the finding re-reports (S10).
+ */
+export type AcceptanceState = "live" | "stale" | "absent";
