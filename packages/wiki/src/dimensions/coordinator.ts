@@ -84,6 +84,12 @@ import type { LintResult } from "../linter/types.js";
 import type { AfterCommitEffect, CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
 import type { DimensionRunReport } from "./report.js";
+import {
+  buildReviewHold,
+  type HoldForReview,
+  type ReviewHoldPending,
+  type ReviewHoldResult,
+} from "./review-hold.js";
 import type { AttemptReporter } from "../services/ingest/jobs/types.js";
 
 /** How many times the transaction body is attempted before the ingest fails. */
@@ -150,6 +156,21 @@ export interface IngestDimensionsOptions {
    * second gate with its own idea of what blocks.
    */
   readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
+  /**
+   * Hold a refused run's prepared write so a human can justify or reject it later (S1, S4).
+   *
+   * The coordinator cannot persist a decision itself and must stay report-only: it is
+   * dimension-agnostic, so it cannot serialize a concrete `PreparedWrite` handle, and it names no
+   * storage. The caller that owns the pending-resolution store supplies this hook instead. It is
+   * called with everything the record needs (the stamped findings, the resolution keys, the
+   * remediation text and one artifact per prepared run) and must have written the record DURABLY
+   * before it resolves: the coordinator discards the prepared handles and throws straight after.
+   *
+   * ABSENT means today's behaviour, unchanged: the verdict discards the prepared writes and the
+   * refusal carries no pending payload at all. PRESENT means the block becomes resolvable — and
+   * the commit path is still never reached, in either shape.
+   */
+  readonly holdForReview?: HoldForReview;
 }
 
 /** Result of a successful two-dimension ingest. */
@@ -227,9 +248,17 @@ export const INGEST_BLOCKED_BY_THREAT_MESSAGE =
  * disagree with them the second time.
  */
 export class IngestBlockedByThreat extends IngestDimensionFailure {
+  /**
+   * @param verdict - The findings that refused the run.
+   * @param dimensionRuns - Per-dimension state, exactly as before this payload existed.
+   * @param pending - The durable record's token, keys and remediation, when the run was HELD.
+   * Omitted when no hold hook was supplied, so every refusal that existed before the hold seam
+   * keeps its shape and a caller that reads only `verdict` is unaffected.
+   */
   constructor(
     readonly verdict: LintVerdict<LintResult>,
     dimensionRuns: readonly DimensionRunReport[],
+    readonly pending?: ReviewHoldPending,
   ) {
     super(INGEST_BLOCKED_BY_THREAT_MESSAGE, {}, dimensionRuns);
     this.name = "IngestBlockedByThreat";
@@ -492,6 +521,57 @@ async function commitOrReport(
 }
 
 /**
+ * Turn a `review` verdict into the refusal, holding the write when a hook is supplied.
+ *
+ * Two shapes, and neither one commits:
+ *
+ *   - no hook: the prepared handles are discarded and the refusal is exactly what it was before
+ *     the seam existed (no `pending` payload);
+ *   - a hook: the hold is built, the hook is awaited so the record is durable BEFORE the throw
+ *     (S4), the handles are discarded because the in-process resources must be released even
+ *     though the serializable handle now lives in the record, and the refusal carries the token.
+ *
+ * A hook that throws FAILS CLOSED: the hold never became durable, so nothing may commit and every
+ * prepared handle is released before the hook's own error reaches the caller. That error is
+ * propagated unwrapped — it is the diagnostic, and wrapping it would replace the store's reason
+ * with a report about the store.
+ *
+ * @param stackId - The Stack this ingest was writing to.
+ * @param findings - The findings that refused the run.
+ * @param verdict - The `review` verdict those findings produced.
+ * @param runs - Dimensions this ingest touched, in canonical order.
+ * @param holdForReview - The caller's hold hook, or `undefined` for the unheld refusal.
+ * @throws {IngestBlockedByThreat} Always, once nothing is left to release.
+ */
+async function blockOnVerdict(
+  stackId: string,
+  findings: readonly LintResult[],
+  verdict: LintVerdict<LintResult>,
+  runs: readonly DimensionRun[],
+  holdForReview: HoldForReview | undefined,
+): Promise<never> {
+  if (holdForReview === undefined) {
+    await discardPreparedWrites(runs);
+    throw new IngestBlockedByThreat(verdict, runReportsOf(runs));
+  }
+  const hold = buildReviewHold(stackId, findings, runs);
+  let held: ReviewHoldResult;
+  try {
+    held = await holdForReview(hold);
+  } catch (error) {
+    await discardPreparedWrites(runs);
+    throw error;
+  }
+  await discardPreparedWrites(runs);
+  const pending: ReviewHoldPending = {
+    token: held.token,
+    resolutionKeys: hold.resolutionKeys,
+    remediation: hold.remediation,
+  };
+  throw new IngestBlockedByThreat(verdict, runReportsOf(runs), pending);
+}
+
+/**
  * Collect what each dimension that reported a commit said about itself.
  *
  * A dimension whose commit never returned has nothing to report, and is skipped
@@ -633,9 +713,9 @@ export async function ingestDimensions(
     // The refusal reuses the rollback that already exists instead of adding a second one:
     // the prepared handles are discarded exactly as a failed attempt discards them, and the
     // throw is the same failure record with a verdict attached. No transaction is opened, so
-    // there is nothing for Postgres to undo either.
-    await discardPreparedWrites(runs);
-    throw new IngestBlockedByThreat(verdict, runReportsOf(runs));
+    // there is nothing for Postgres to undo either. When a hold hook is supplied the refusal is
+    // first made durable as a resolvable record - still with nothing committed either way.
+    await blockOnVerdict(stackId, findings, verdict, runs, options.holdForReview);
   }
 
   await commitOrReport(db, stackId, runs, input, options.attempts, now);

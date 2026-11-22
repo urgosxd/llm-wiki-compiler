@@ -100,8 +100,8 @@ export interface CreatePendingResolutionInput {
   readonly root: string;
   /** The Stack the blocked ingest was writing to. */
   readonly stackId: string;
-  /** The key the decision will be recorded under (S7). */
-  readonly resolutionKey: string;
+  /** The keys the decisions will be recorded under (S7), report order, primary first. */
+  readonly resolutionKeys: readonly string[];
   /** The stamped finding identities the decision will cover. */
   readonly findingIds: readonly string[];
   /** Per-finding text carried to the decision surface unchanged (S9). */
@@ -189,7 +189,7 @@ export async function createPendingResolution(
     createdAt: blockedAt.toISOString(),
     expiresAt: new Date(blockedAt.getTime() + ttlMs).toISOString(),
     status: "pending",
-    resolutionKey: input.resolutionKey,
+    resolutionKeys: [...input.resolutionKeys],
     findingIds: [...input.findingIds],
     remediation: input.remediation.map((entry) => ({ ...entry })),
     artifact: input.artifact,
@@ -376,6 +376,17 @@ function parseStringArray(value: unknown): readonly string[] | null {
   return value.every(isNonEmptyString) ? value : null;
 }
 
+/** A non-empty list of non-empty strings, or `null`.
+ *
+ * The keys a record resolves are the ONE list here that may not be empty: a record covering no key
+ * could never be found by the decision that resolves it, so it would pin a held artifact forever
+ * and answer no lookup. Refusing it on read is what keeps such a record out of a decision surface.
+ */
+function parseKeyList(value: unknown): readonly string[] | null {
+  const parsed = parseStringArray(value);
+  return parsed !== null && parsed.length > 0 ? parsed : null;
+}
+
 /** One finding's held remediation text, re-read as its own shape. */
 function parseRemediationEntry(value: unknown): FindingRemediation | null {
   if (typeof value !== "object" || value === null) return null;
@@ -430,20 +441,20 @@ function parseArtifact(value: unknown): StoredWikiWrite | null {
 /** The identity fields every record must carry, kept a named shape rather than positionals. */
 type RecordIdentity = Pick<
   PendingResolution,
-  "token" | "stackId" | "createdAt" | "expiresAt" | "resolutionKey"
+  "token" | "stackId" | "createdAt" | "expiresAt" | "resolutionKeys"
 >;
 
-/** The record's five identity fields, or `null` when any of them is missing or empty. */
+/** The record's identity fields, or `null` when any of them is missing or unusable. */
 function readRecordIdentity(record: Record<string, unknown>): RecordIdentity | null {
   const token = record["token"];
   const stackId = record["stackId"];
   const createdAt = record["createdAt"];
   const expiresAt = record["expiresAt"];
-  const resolutionKey = record["resolutionKey"];
+  const resolutionKeys = parseKeyList(record["resolutionKeys"]);
   if (!isNonEmptyString(token) || !isNonEmptyString(stackId)) return null;
   if (!isNonEmptyString(createdAt) || !isNonEmptyString(expiresAt)) return null;
-  if (!isNonEmptyString(resolutionKey)) return null;
-  return { token, stackId, createdAt, expiresAt, resolutionKey };
+  if (resolutionKeys === null) return null;
+  return { token, stackId, createdAt, expiresAt, resolutionKeys };
 }
 
 /**

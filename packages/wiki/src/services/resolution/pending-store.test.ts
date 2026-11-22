@@ -16,7 +16,7 @@
  * The traversal case is the security pin: the token becomes a FILENAME, so a token that is
  * refused must also be a token that created nothing anywhere on disk.
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -76,12 +76,45 @@ function recordPath(root: string, token: string): string {
   return path.join(root, PENDING_RESOLUTIONS_DIR, `${token}.json`);
 }
 
+/** A token that is a valid filename, so only the record's CONTENT can be what is refused. */
+const WELL_FORMED_TOKEN = "res_00000000000000000000000000";
+
+/**
+ * Plant one record file by hand, so a case can control the bytes a reader is handed.
+ *
+ * `.llmwiki` is local and sync-controllable, so a hand-edited record is a real input, and the
+ * read path must refuse it rather than hand a half-record to a decision surface.
+ */
+async function plantRecord(root: string, body: unknown): Promise<void> {
+  const dir = path.join(root, PENDING_RESOLUTIONS_DIR);
+  await mkdir(dir, { recursive: true });
+  await writeFile(recordPath(root, WELL_FORMED_TOKEN), JSON.stringify(body), "utf8");
+}
+
+/** One complete, readable record body, so each planting case varies only the field it names. */
+function plantedBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    token: WELL_FORMED_TOKEN,
+    stackId: "stack-a",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2026-01-02T00:00:00.000Z",
+    status: "pending",
+    resolutionKeys: ["cck:0123456789abcdef"],
+    findingIds: ["wf:00000000000000a1"],
+    remediation: [
+      { findingId: "wf:00000000000000a1", whatIsWrong: "wrong", whatMustChange: "change it" },
+    ],
+    artifact: ARTIFACT,
+    ...overrides,
+  };
+}
+
 /** One complete creation input, so each case varies only the field it names. */
 function input(root: string, overrides: Partial<CreatePendingResolutionInput> = {}): CreatePendingResolutionInput {
   return {
     root,
     stackId: "stack-a",
-    resolutionKey: "cck:0123456789abcdef",
+    resolutionKeys: ["cck:0123456789abcdef", "wf:00000000000000a2"],
     findingIds: ["wf:00000000000000a1", "wf:00000000000000a2"],
     remediation: [
       {
@@ -101,7 +134,7 @@ function input(root: string, overrides: Partial<CreatePendingResolutionInput> = 
 function expectFullRecord(record: PendingResolution): void {
   expect(record.stackId).toBe("stack-a");
   expect(record.status).toBe("pending");
-  expect(record.resolutionKey).toBe("cck:0123456789abcdef");
+  expect(record.resolutionKeys).toEqual(["cck:0123456789abcdef", "wf:00000000000000a2"]);
   expect(record.findingIds).toEqual(["wf:00000000000000a1", "wf:00000000000000a2"]);
   expect(record.remediation).toHaveLength(1);
   expect(record.artifact).toEqual(ARTIFACT);
@@ -204,6 +237,41 @@ describe("expiry discards only what is past its TTL", () => {
     expect(await expirePendingResolutions(root, past)).toBe(1);
     await expect(stat(recordPath(root, created.token))).rejects.toThrow();
     expect(await listPendingResolutions(root)).toEqual([]);
+  });
+});
+
+describe("a record is resolved by EVERY contradiction key it covers, so the list is validated", () => {
+  it("reads a record that covers exactly one key", async () => {
+    const { root } = await makeRoot();
+    await plantRecord(root, plantedBody());
+
+    const read = await readPendingResolution(root, WELL_FORMED_TOKEN);
+    expect(read?.resolutionKeys).toEqual(["cck:0123456789abcdef"]);
+  });
+
+  it("refuses a record whose key list is empty", async () => {
+    const { root } = await makeRoot();
+    await plantRecord(root, plantedBody({ resolutionKeys: [] }));
+
+    expect(await readPendingResolution(root, WELL_FORMED_TOKEN)).toBeNull();
+    expect(await listPendingResolutions(root)).toEqual([]);
+  });
+
+  it("refuses a record holding a key that is not a non-empty string", async () => {
+    const { root } = await makeRoot();
+    for (const bad of [[], [""], [7], [null], "cck:0123456789abcdef"]) {
+      await plantRecord(root, plantedBody({ resolutionKeys: bad }));
+      expect(await readPendingResolution(root, WELL_FORMED_TOKEN)).toBeNull();
+    }
+    expect(await listPendingResolutions(root)).toEqual([]);
+  });
+
+  it("refuses a record that still carries only the singular resolution key", async () => {
+    const { root } = await makeRoot();
+    const { resolutionKeys, ...legacy } = plantedBody();
+    await plantRecord(root, { ...legacy, resolutionKey: resolutionKeys });
+
+    expect(await readPendingResolution(root, WELL_FORMED_TOKEN)).toBeNull();
   });
 });
 

@@ -58,8 +58,8 @@ export type { FindingRemediation };
  * One blocked ingest, waiting for a human decision.
  *
  * Identified by {@link PendingResolution.token} on the wire and stored under it on disk, but
- * RESOLVED by {@link PendingResolution.resolutionKey}: the token names one held artifact, while
- * the decision is about a contradiction that outlives any single compilation (S7). Both are
+ * RESOLVED by {@link PendingResolution.resolutionKeys}: the token names one held artifact, while
+ * the decisions are about contradictions that outlive any single compilation (S7). Both are
  * carried so the decision surface never has to derive one from the other.
  */
 export interface PendingResolution {
@@ -73,8 +73,16 @@ export interface PendingResolution {
   readonly expiresAt: string;
   /** Where this record stands; see {@link PendingResolutionStatus}. */
   readonly status: PendingResolutionStatus;
-  /** The key the acceptance will be recorded under (S7's `cck:`, or a `wf:` fallback). */
-  readonly resolutionKey: string;
+  /**
+   * Every key this block is resolved by (S7), in report order, primary first and deduped.
+   *
+   * A LIST rather than one key, because one verdict can refuse an ingest for several `HIGH`
+   * findings at once and each contradiction is a decision the human may answer differently (S5):
+   * a record carrying a single key could not express the second one, and the ignore-the-rest
+   * shape would silently drop a decision nobody was ever asked about. The first entry is the
+   * primary finding's key — the block's main reason.
+   */
+  readonly resolutionKeys: readonly string[];
   /** The stamped finding identities this decision covers. */
   readonly findingIds: readonly string[];
   /** Per-finding text naming what is wrong and what must change (S9). */
