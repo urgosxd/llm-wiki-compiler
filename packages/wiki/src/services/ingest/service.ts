@@ -35,11 +35,20 @@ import {
 } from "../../dimensions/index.js";
 import type {
   Dimension,
+  DimensionInput,
   DimensionName,
   DimensionOutcome,
   DimensionsDatabase,
   IngestOutcome,
 } from "../../dimensions/index.js";
+import type { HeldArtifact, HoldForReview, ReviewHold, ReviewHoldResult } from "../../dimensions/review-hold.js";
+import type { StoredWikiWrite } from "../../dimensions/wiki/store-dimension.js";
+import type { LintResult } from "../../linter/types.js";
+import {
+  asStoredWikiWrite,
+  createPendingResolution,
+  expirePendingResolutions,
+} from "../resolution/pending-store.js";
 import { resolveStackAuthority } from "../../dimensions/stack-authority.js";
 import { projectSourceMarkdown } from "../../dimensions/wiki/source-projection.js";
 import { LockBusyError } from "../../utils/lock.js";
@@ -60,6 +69,25 @@ import type { IngestResult, SourceType, WriteStatus } from "../../utils/types.js
 
 /** Input shape for raw-text ingestion. */
 export interface IngestTextInput { title: string; text: string; source?: string }
+
+/**
+ * What a caller may say about the FINDINGS of one ingest run.
+ *
+ * S1 needs the ingest to refuse on a threat, and the thing that produces threats is a classifier —
+ * the coordinator's own `classifyThreats` option, forwarded here through one pass-through seam so a
+ * caller can supply findings without this service knowing how they are produced.
+ *
+ * NO PRODUCTION CALLER SUPPLIES IT TODAY, and the seam is deliberately not a producer: the wiki
+ * linter is an asynchronous whole-wiki pass and `classifyThreats` is synchronous over one
+ * `DimensionInput`, so the two do not fit together and forcing them would run a whole-corpus lint
+ * inside one document's write. The first production supplier is the contradiction engine; its only
+ * supplier today is a test. ABSENT means `[]`, `[]` means `proceed`, and `proceed` means this run is
+ * byte-identical to the one before the field existed.
+ */
+export interface IngestRunOptions {
+  /** Classify this ingest's findings into the verdict the ingest acts on. */
+  readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
+}
 
 /**
  * A Stack a caller ALREADY named, for a surface that resolves none for itself.
@@ -183,6 +211,68 @@ interface IngestWriteOutcome {
 }
 
 /**
+ * The held write a pending record must carry, or `undefined` when there is none.
+ *
+ * The `wiki` dimension's prepared write is preferred because it is the one a justify replays (S11);
+ * another dimension's is used only when `wiki` prepared nothing, because a block with no artifact
+ * at all still has to reach the human as a decision. The handle is a dimension's OPAQUE value, so it
+ * is narrowed here — the ONE shape check both this service and the store use — and never trusted.
+ *
+ * @param artifacts - One held artifact per dimension run that prepared a write.
+ * @returns The prepared write, or `undefined` when none of the handles is one.
+ */
+function heldArtifactOf(artifacts: readonly HeldArtifact[]): StoredWikiWrite | undefined {
+  const held = artifacts.find((artifact) => artifact.dimension === "wiki") ?? artifacts[0];
+  return held === undefined ? undefined : (asStoredWikiWrite(held.handle) ?? undefined);
+}
+
+/**
+ * Persist a refused ingest and answer with the token that names it (S1, S4).
+ *
+ * Called BY the coordinator, which awaits it before it discards the prepared handles and throws: by
+ * the time the blocked response exists the record is already durable, so the out-of-band decision
+ * the human makes later ("via api or mcp") cannot lose it. Nothing here keeps a handle, a
+ * transaction or a connection alive — the record holds plain JSON and the caller closes the pool on
+ * its own way out.
+ *
+ * @param root - Project root; the record lives under `.llmwiki/` inside it.
+ * @returns The hook the coordinator awaits, which answers with the token naming the record.
+ */
+function holdPendingResolution(root: string): HoldForReview {
+  return async (hold) => {
+    const record = await createPendingResolution({
+      root,
+      stackId: hold.stackId,
+      resolutionKeys: hold.resolutionKeys,
+      findingIds: hold.findings.map((finding) => finding.id),
+      remediation: hold.remediation,
+      artifact: heldArtifactOf(hold.artifacts),
+    });
+    return { token: record.token };
+  };
+}
+
+/**
+ * Discard every pending record past its TTL, once per ingest attempt (S12).
+ *
+ * Run on the way IN, before the lock and before any dimension is built, for two reasons that both
+ * have to hold: a record is swept even when the attempt is about to be refused (nothing else would
+ * ever run it), and a sweep that fails or is slow cannot touch the transaction that follows — it
+ * neither holds the lock nor leaves a half state an ingest could inherit. The failure is swallowed
+ * deliberately: this is housekeeping, and a leftover record costs one future sweep, while a
+ * propagating error would turn a perfectly good ingest into a failed one.
+ *
+ * @param root - Project root the pending records live under.
+ */
+async function sweepExpiredResolutions(root: string): Promise<void> {
+  try {
+    await expirePendingResolutions(root);
+  } catch {
+    // Intentionally swallowed; see the doc comment.
+  }
+}
+
+/**
  * Write one source into `sources/`, for the named mode where this wiki has no database.
  *
  * S2 of `odd/tasks/single-stack-authority.md`: "a wiki with no database at all is a
@@ -259,6 +349,8 @@ async function ingestAsFiles(
  *   which require a port and raise `MissingDimensionsPortError` when they were not
  *   given one; a shared function that threw on omission would break every caller
  *   that legitimately has no port (the SDK facade, the published surface).
+ * @param runOptions - What the CALLER says about this run's findings, forwarded to the
+ *   coordinator unchanged; see {@link IngestRunOptions}.
  * @returns The written path, its write status, and the per-dimension report when the
  *   row-backed path ran. The report is built HERE because this is the only place that knows
  *   both what the route composes ({@link INGEST_DIMENSIONS}) and which dimensions the
@@ -274,7 +366,12 @@ async function writeToDimensions(
   env: NodeJS.ProcessEnv = process.env,
   explicitStackId?: string,
   port?: DimensionsPort<Dimension>,
+  runOptions: IngestRunOptions = {},
 ): Promise<IngestWriteOutcome> {
+  // S12: housekeeping FIRST, and once per attempt. It runs before the lock, so a sweep that is
+  // slow cannot extend the lock's hold, and before any dimension exists, so a sweep that fails
+  // cannot reach a transaction that is already open; its own failure is swallowed there.
+  await sweepExpiredResolutions(root);
   // Built for this operation and released right after, because an unclosed pool keeps
   // the event loop alive. Building it in the named file mode is harmless and measured,
   // not assumed: the pool is LAZY, so a run that never queries opens no socket. The mode
@@ -292,16 +389,16 @@ async function writeToDimensions(
   // same position, that the rest of this transaction already uses; no second resolution.
   const locked = await tryWithOrdinaryMutationLock(root, async () => {
     try {
-      const authority = await resolveStackAuthority({
-        stackId: explicitStackId,
-        env,
-        db: dimensionsDb.db,
-      });
+      const authority = await resolveStackAuthority({ stackId: explicitStackId, env, db: dimensionsDb.db });
       // NO DATABASE CONFIGURED AT ALL: the source lands on disk and no row-shaped
       // dimension runs. `ingestDimensions` is keyed by a Stack, so it is not reached.
+      // S13: THIS PATH HAS NO GATE AT ALL, and that stays true here. Covering it means
+      // building a classification stage where none exists, which is the future contradiction
+      // engine's work rather than this store's; the gap is named in the feature document and
+      // pinned by a test rather than quietly half-closed.
       if (authority.kind === "file") return await ingestAsFiles(root, input);
       observer?.ingest.stage("committing");
-      return await ingestIntoStack(dimensionsDb, authority.stackId, { root, input, env, observer, port });
+      return await ingestIntoStack(dimensionsDb, authority.stackId, { root, input, env, observer, port, runOptions });
     } finally {
       await dimensionsDb.close();
     }
@@ -339,7 +436,8 @@ async function writeToDimensions(
  * @param dimensionsDb - The handle the caller opened, and closes.
  * @param stackId - The Stack the authority resolved.
  * @param request - Project root, source input, the one environment this run reads, the
- *   job observer, and the caller's dimensions port when it supplied one.
+ *   job observer, the caller's dimensions port when it supplied one, and what the caller
+ *   says about this run's findings.
  * @returns What the coordinator wrote, plus the report built from the per-run state it
  *   recorded and the `enabled` list this run actually resolved.
  */
@@ -352,9 +450,10 @@ async function ingestIntoStack(
     readonly env: NodeJS.ProcessEnv;
     readonly observer: IngestJobObserver | undefined;
     readonly port: DimensionsPort<Dimension> | undefined;
+    readonly runOptions: IngestRunOptions;
   },
 ): Promise<WrittenSource> {
-  const { root, input, env, observer, port } = request;
+  const { root, input, env, observer, port, runOptions } = request;
   // The resolved list is held in a variable because it answers TWO questions that must not
   // be answered twice: which dimensions to write, and which of them this run ENABLED.
   // Re-deriving the second from the environment at report time would be a second reading of
@@ -370,7 +469,17 @@ async function ingestIntoStack(
     stackId,
     input,
     resolved,
-    { attempts: observer?.attempts },
+    {
+      attempts: observer?.attempts,
+      // S1, S4: the hold ALWAYS exists on this path. The coordinator builds it out of what it
+      // already holds and hands it here, which is the only layer that can serialize a prepared
+      // write and write the record; without it a `review` verdict would discard the write and
+      // leave the human with a dead end instead of a question.
+      holdForReview: holdPendingResolution(root),
+      ...(runOptions.classifyThreats === undefined
+        ? {}
+        : { classifyThreats: runOptions.classifyThreats }),
+    },
   );
   return {
     ...(outcome.artifactPath === undefined ? {} : { artifactPath: outcome.artifactPath }),
@@ -435,6 +544,8 @@ function ingestResultOf(
  *   is missing, when it names none and a database is configured.
  * @param port - The dimensions, injected by the caller that owns them. Omitted means
  *   "resolve internally", exactly as before; see {@link writeToDimensions}.
+ * @param runOptions - What this run's caller says about its findings; forwarded unchanged and
+ *   absent for every caller that has nothing to say.
  * @returns The saved filename, character count and write status, plus the report when
  *   dimensions ran. `dimensions` is absent in the file-authority mode, which performs no
  *   dimension commit and therefore reports nothing rather than inventing a reason.
@@ -447,6 +558,7 @@ export async function ingestSourceWithDimensions(
   env: NodeJS.ProcessEnv = process.env,
   stack: IngestStackArgument = {},
   port?: DimensionsPort<Dimension>,
+  runOptions: IngestRunOptions = {},
 ): Promise<{ result: IngestResult; dimensions?: readonly DimensionOutcome[] }> {
   observer?.ingest.stage("detecting");
   const sourceType = await detectSourceType(source);
@@ -466,7 +578,7 @@ export async function ingestSourceWithDimensions(
     source,
     document,
     body: result.content,
-  }, observer, env, stack.stackId, port);
+  }, observer, env, stack.stackId, port, runOptions);
   verbose(`saved: ${savedPath} (${result.content.length} chars extracted)`);
 
   // Journal only real writes — a no-op re-ingest must not append a log line.

@@ -106,8 +106,16 @@ export interface CreatePendingResolutionInput {
   readonly findingIds: readonly string[];
   /** Per-finding text carried to the decision surface unchanged (S9). */
   readonly remediation: readonly FindingRemediation[];
-  /** The prepared write, held so justify commits exactly what the human saw (S11). */
-  readonly artifact: StoredWikiWrite;
+  /**
+   * The prepared write, held so justify commits exactly what the human saw (S11).
+   *
+   * OPTIONAL on the TYPE only, and never acceptable when absent: a caller that could not
+   * serialize the held write has no artifact to hold, and the creation is REFUSED by name rather
+   * than persisted as a record a justify could only fail on. It stays optional so the refusal is
+   * the store's own decision instead of a caller's silent omission — the write path and the read
+   * path then answer "this record is unusable" the same way.
+   */
+  readonly artifact?: StoredWikiWrite | undefined;
   /** The block's instant; defaults to now. Injected so a case never races the clock. */
   readonly now?: Date;
   /** Environment the TTL override is read from; defaults to this process's own. */
@@ -130,6 +138,29 @@ export class InvalidPendingResolutionTokenError extends Error {
   constructor(token: string) {
     super(`invalid pending resolution token: ${token}`);
     this.name = "InvalidPendingResolutionTokenError";
+  }
+}
+
+/**
+ * Raised when a record this store was asked to CREATE could never be used.
+ *
+ * The read path already refuses such a record (`coerceRecord` answers `null` for one), and refusing
+ * only on read was half a guard: a caller could write a record no decision surface would ever find —
+ * a token minted for nothing, holding an artifact nobody could commit. Creation is where an
+ * unusable record is still the caller's mistake, so it refuses HERE, naming the field, and writes
+ * nothing.
+ *
+ * A typed error rather than a silent skip for the reason the token error is typed: "this input is
+ * unusable" and "no record exists" are different answers, and a storage surface must not blur
+ * them.
+ */
+export class InvalidPendingResolutionInputError extends Error {
+  /**
+   * @param field - The input field that is unusable, so a caller can fix the right one.
+   */
+  constructor(readonly field: string) {
+    super(`invalid pending resolution input: ${field}`);
+    this.name = "InvalidPendingResolutionInputError";
   }
 }
 
@@ -157,6 +188,64 @@ function assertSafeToken(token: string): void {
   if (!TOKEN_PATTERN.test(token)) throw new InvalidPendingResolutionTokenError(token);
 }
 
+/** A string a record can carry, or a refusal naming the field that held none. */
+function requireText(value: string, field: string): void {
+  if (value.trim() === "") throw new InvalidPendingResolutionInputError(field);
+}
+
+/** Every entry of a list a non-blank string, or a refusal naming the list. */
+function requireEachText(values: readonly string[], field: string): void {
+  for (const value of values) requireText(value, field);
+}
+
+/**
+ * The keys a record is resolved by: at least one, each non-blank (S7).
+ *
+ * The same rule `parseKeyList` applies on read, applied where it can still name the caller: a
+ * record covering no key can never be found by the decision that resolves it, so holding one pins
+ * an artifact forever and answers no lookup.
+ */
+function requireResolutionKeys(keys: readonly string[]): void {
+  if (keys.length === 0) throw new InvalidPendingResolutionInputError("resolutionKeys");
+  requireEachText(keys, "resolutionKeys");
+}
+
+/** One remediation entry: all three fields are text a human will read (S9). */
+function requireRemediationEntry(entry: FindingRemediation): void {
+  requireText(entry.findingId, "remediation");
+  requireText(entry.whatIsWrong, "remediation");
+  requireText(entry.whatMustChange, "remediation");
+}
+
+/**
+ * The held artifact, re-shaped exactly as a read re-shapes it, or a refusal.
+ *
+ * Re-shaped rather than trusted, and that is the ONE place a caller-supplied value is narrowed: the
+ * prepared write arrives as an opaque dimension handle, so the store checks it is a
+ * {@link StoredWikiWrite} before it is ever persisted or committed.
+ */
+function requireArtifact(value: StoredWikiWrite | undefined): StoredWikiWrite {
+  const artifact = value === undefined ? null : asStoredWikiWrite(value);
+  if (artifact === null) throw new InvalidPendingResolutionInputError("artifact");
+  return artifact;
+}
+
+/**
+ * Mint the token that becomes a record's FILENAME, refusing a mint that is not one.
+ *
+ * The suffix is checked as well as the whole token: `res_` with nothing after it matches
+ * {@link TOKEN_PATTERN}, so a minter that produced nothing would name a record any later mint could
+ * overwrite — two decisions sharing one file, silently.
+ */
+function mintToken(): string {
+  const token = `${TOKEN_PREFIX}${ulid()}`;
+  if (token.slice(TOKEN_PREFIX.length).trim() === "") {
+    throw new InvalidPendingResolutionInputError("token");
+  }
+  assertSafeToken(token);
+  return token;
+}
+
 /**
  * The one place a record's path is derived, inside an already-confined private dir.
  *
@@ -180,7 +269,12 @@ function recordPathIn(privateDir: string, token: string): string {
 export async function createPendingResolution(
   input: CreatePendingResolutionInput,
 ): Promise<PendingResolution> {
-  const token = `${TOKEN_PREFIX}${ulid()}`;
+  requireText(input.stackId, "stackId");
+  requireResolutionKeys(input.resolutionKeys);
+  requireEachText(input.findingIds, "findingIds");
+  for (const entry of input.remediation) requireRemediationEntry(entry);
+  const artifact = requireArtifact(input.artifact);
+  const token = mintToken();
   const blockedAt = input.now ?? new Date();
   const ttlMs = resolvePendingResolutionTtlMs(input.env);
   const record: PendingResolution = {
@@ -192,7 +286,7 @@ export async function createPendingResolution(
     resolutionKeys: [...input.resolutionKeys],
     findingIds: [...input.findingIds],
     remediation: input.remediation.map((entry) => ({ ...entry })),
-    artifact: input.artifact,
+    artifact,
   };
   const privateDir = await resolveConfinedPrivateDir(input.root);
   await atomicWrite(recordPathIn(privateDir, token), JSON.stringify(record), {
@@ -427,8 +521,19 @@ function parseArtifactInput(value: unknown): StoredWikiWrite["input"] | null {
   return { source, title, document, body };
 }
 
-/** The held prepared write, re-read as the exact shape `commit` consumes. */
-function parseArtifact(value: unknown): StoredWikiWrite | null {
+/**
+ * The held prepared write, re-shaped as the exact shape `commit` consumes, or `null`.
+ *
+ * EXPORTED because the ingest service is the party that receives a dimension's OPAQUE prepared
+ * handle and must narrow it before the store persists it: the coordinator never interprets a
+ * handle, and a second copy of this shape check there would be free to drift from the one the read
+ * path applies. One definition, both directions — a value that passes here is a value a justify can
+ * commit.
+ *
+ * @param value - The opaque handle, or anything else a caller offered.
+ * @returns The artifact, or `null` when it is not one.
+ */
+export function asStoredWikiWrite(value: unknown): StoredWikiWrite | null {
   if (typeof value !== "object" || value === null) return null;
   const artifact = value as { input?: unknown; slug?: unknown; writeStatus?: unknown };
   const input = parseArtifactInput(artifact.input);
@@ -473,7 +578,7 @@ function coerceRecord(raw: unknown): PendingResolution | null {
   const status = parseStatus(record["status"]);
   const findingIds = parseStringArray(record["findingIds"]);
   const remediation = parseRemediation(record["remediation"]);
-  const artifact = parseArtifact(record["artifact"]);
+  const artifact = asStoredWikiWrite(record["artifact"]);
   if (status === null || findingIds === null || remediation === null || artifact === null) return null;
   return { ...identity, status, findingIds, remediation, artifact };
 }
