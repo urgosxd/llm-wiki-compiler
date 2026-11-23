@@ -24,13 +24,14 @@ Feature of branch `feat/rdf-shacl-adapter`. Delivers a read-only RDF projection,
 
 | ID | Specs | Route | What | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S6, S7 | gentle-ai-worker | Feature document plus `n3` and `@types/n3` declared following the pattern of a library `@repo/kg` imports at runtime. | e5980284 |
-| T2 | S1 | gentle-ai-worker | Read-only projection `core/rdf/projection.ts` (stack rows plus declared ontology to RDF/JS quads) and its round-trip parity test over a named population. | bed6d1c8+34ea5fd9 |
+| T1 | S1, S6, S7 | gentle-ai-worker | Feature document plus `n3` and `@types/n3` declared following the pattern of a library `@repo/kg` imports at runtime. | 68760c39 |
+| T2 | S1 | gentle-ai-worker | Read-only projection `core/rdf/projection.ts` (stack rows plus declared ontology to RDF/JS quads) and its round-trip parity test over a named population. | ff2d7ca6+34ea5fd9 |
 | T2b | S1 | gentle-ai-worker | Split the projection's entity and relationship type IRIs into two namespaces, so no shape can reach the other kind through RDF punning. | 34ea5fd9 |
 | T2c | S1 | gentle-ai-worker | Count the RDF projection among the superseded readers the served-prose pin accounts for. | 4505dccb |
 | T3 | S3 | gentle-ai-worker | `KgFinding` gains `engine` and `assumption`; every producer states them; finding ids stay stable for unchanged inputs. | 878b69eb |
-| T4 | S2, S5, S6 | gentle-ai-worker | First SHACL shapes for declared types and domain/range; A9 re-implemented on the SHACL engine and its TypeScript comparison deleted in the same commit. | f4a4b7e7+c1313eb6 |
-| T5 | S4 | gentle-ai-worker | Free-form stack pin: no declarations means no shapes and no new findings; superseded rows keep participating as the SQL path does today. | pending |
+| T4 | S2, S5, S6 | gentle-ai-worker | First SHACL shapes for declared types and domain/range; A9 re-implemented on the SHACL engine and its TypeScript comparison deleted in the same commit. | f4a4b7e7+f7611852 |
+| T4b | S7 | gentle-ai-worker | Bring the tests T4 added inside the house-rule lint ratchet, so the new files meet the size rules the gate enforces rather than freezing a violation. | 5a8eb9ad |
+| T5 | S4 | gentle-ai-worker | Free-form stack pin: no declarations means no shapes and no new findings; superseded rows keep participating as the SQL path does today. | b45cae1f |
 | T6 | S5, S6, S7 | gentle-ai-worker | Documentation for the new engine/assumption fields and the shape set, plus the OWL axiom proposals section (proposals only, nothing applied). | pending |
 | T7 | S7, S8 | gentle-ai-verify | Gate of record on the handed-off head with per-file delta accounting. | pending |
 
@@ -59,7 +60,32 @@ Read from npm registry metadata: `n3@2.13.12` 930 KiB, 11 packages, no shipped t
 
 **L4 — OWL axiom proposals (never applied in this unit, per S5).**
 
-Empty at the start. Any axiom a task author believes obviously correct is written here as a proposal with its evidence, and not declared.
+One proposal is recorded and nothing is applied: no axiom is declared, no reasoner is invoked, and the
+shapes graph states no hierarchy the declaration does not already carry.
+
+- **P1 — transitivity for a dependency-like relationship.** The one axiom worth naming, and the one
+the human already ruled on. Their warning, verbatim from L1: *"esta regla solo debe declararse si tu
+dominio realmente considera transitiva la relación. La dependencia indirecta de un servicio no
+siempre debe interpretarse como una dependencia directa."* What the tree holds at this head: a
+constraint is `{ type, domains, ranges }` and no more (`core/ontology.ts:66-74`), so nothing in a
+declaration can name a type transitive, symmetric or inverse — `core/lint/cycle-axis.ts:8-13` states
+the same fact from the rule that has to refuse because of it, and `assertNoCycle` walks the
+declaration's own subtype hierarchy, never graph data. **Evidence needed before this could be
+declared**, all of it domain evidence rather than code evidence: (a) a named relationship type in a
+real Stack whose declaration asks for transitivity per type, not as a default for every relationship;
+(b) a measurement over that Stack's rows of what the closure would add — how many direct edges the
+entailment asserts that no source document ever stated — because each invented edge is a claim the
+wiki cannot cite, and `kg_evidence` records per candidate while a relationship row is the merge of
+every candidate that asserted it (so provenance could not say where the edge came from); (c) the
+human's ruling that a chain of that relation IS a direct assertion of it, which is the only authority
+that can settle a domain question; and (d) a consumer that reads the closure, because an entailment
+nothing reads is a cost with no evidence behind it.
+- **P2 — none.** No other axiom is obviously correct on the evidence this unit read, and that is
+recorded here rather than filled with one. The declaration vocabulary carries no cardinality, no
+inverse, no disjointness and no symmetry, and nothing in the repository states any of them; proposing
+one would be an implementer inventing a domain claim, which is what S5 forbids. The one hierarchy
+that does exist — declared `subtypes` — is reproduced as `rdfs:subClassOf` for the shapes engine
+(`core/rdf/shapes.ts:215`) and reproducing a declaration is not proposing an axiom.
 
 **L5 — rulings after T1, and the projection's scope.**
 
@@ -77,3 +103,21 @@ Empty at the start. Any axiom a task author believes obviously correct is writte
 - Measured, not assumed: `rdf-validate-shacl` evaluates `sh:class` closure in the **data** graph, not the shapes graph. With the hierarchy only in the shapes graph, one false `ex:from` violation appears on a subtype-permitted row; with it in the data graph, none. So the subtype quads are emitted into both, from one function.
 - The differential over one shared corpus produced **3 findings from each implementation, node for node identical** (`rule|class|subject|severity|tier|message`), 0 unattributed; the only difference is `engine`. The differential harness is deleted with the TypeScript comparison it validated, in the same commit; the corpus survives as the surviving engine's fixture.
 - An unattributable `sh:ValidationResult` no longer disappears into a counter: it surfaces.
+
+---APPEND-BEGIN---
+**L7 — the corpus wrote what the served sentence denies.**
+
+- `core/rdf/differential-corpus.ts` (T4a) issued `update ontology_relationships set superseded_at = …` from the production source tree, so the served health sentence — "Nothing ever writes it: no statement in this codebase marks a row superseded" — became literally false, and the pin that protects it (`core/health/served-prose-citations.test.ts`) reported six naming sources where it accounts for five. The pin did its job: it reopened the sentence instead of letting it rot.
+- Ruling: neither widen the pin nor rewrite the served prose. Seeding a row is test work, so the corpus now **describes** the superseded edge (`RETIRED_AT`, `SeededCorpus.retiredRelationshipId`) and the consuming **test** issues the one write. The served sentence is true again with its expectations untouched, and the only non-test sources naming the designation are the two schema maps declaring it and `projection.ts` reading it.
+- Consequence measured while doing it: with the production write removed, every other case stayed green — nothing else would have noticed the lost stamp. So the proof that supersession is not deletion became two assertions in one case: the row is the one stamped in storage, **and** its violation is still judged. Findings alone cannot show it, because the shapes engine filters nothing by supersession and a current row yields the identical finding.
+- S4's pins were stated as S4's pins at the level of the shape set, the serialised Turtle, the engine report, the findings and the NULL-ontology stack. They went green on first run: the behaviour they pin was implemented in T4, so no RED was observable for that half — recorded as a gap rather than dressed up as a failing-first test.
+---APPEND-END---
+
+**T6's reconciliation of the records above (appended with L7):** every commit in the Tasks table was
+re-measured against `git log --oneline` on this branch and each was confirmed an ancestor of the
+tip, because the branch was rebased after the table was first written and three of the recorded
+shas named commits that are no longer in it. Corrected: **T1** `e5980284` -> `68760c39`; **T2**
+`bed6d1c8` -> `ff2d7ca6` (its rebased twin, same subject; `34ea5fd9` was already right); **T4**
+`c1313eb6` -> `f7611852` (same subject, rebased; `f4a4b7e7` was already right); **T5** `pending` ->
+`b45cae1f`, because T5 ran and its commit is on the branch. **Added:** T4b, the house-rule lint
+repair `5a8eb9ad`, which was in the history and in no row. T6 and T7 stay `pending`.
