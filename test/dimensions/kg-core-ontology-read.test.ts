@@ -87,7 +87,12 @@ const DECLARATION = {
 };
 
 /** A validated ontology, in the shape `readStackOntology` returns. */
-const ONTOLOGY = { ...DECLARATION, parentsOf: new Map(), constraintsOf: new Map() };
+const ONTOLOGY = {
+  ...DECLARATION,
+  parentsOf: new Map(),
+  constraintsOf: new Map(),
+  acyclicRelationshipTypes: [],
+};
 
 const INPUT = { source: "src/a.md", title: "A", body: "body" };
 
@@ -199,7 +204,12 @@ describe("kg dimension ontology wiring", () => {
 
   it("prefers an explicitly supplied ontology over the stored one", async () => {
     const loadOntology = vi.fn(async () => undefined);
-    const explicit = { ...DECLARATION, parentsOf: new Map(), constraintsOf: new Map() };
+    const explicit = {
+      ...DECLARATION,
+      parentsOf: new Map(),
+      constraintsOf: new Map(),
+      acyclicRelationshipTypes: [],
+    };
 
     await createKgDimension({
       stackId: "s",

@@ -46,6 +46,18 @@ function expectValueError(
 
 const CREATE_BODY = { name: "S", domain: "s-slug" };
 
+/**
+ * The storable form of a declaration: every optional collection is present.
+ *
+ * Asserted exactly rather than partially, because the stored document is the contract the
+ * ingest path re-validates: a key missing here means "no declaration" on the next read.
+ */
+const STORED_SHAPE = {
+  subtypes: [],
+  relationships: [],
+  acyclicRelationshipTypes: [],
+};
+
 describe("OntologyInput", () => {
   it("accepts a valid declaration and emits the storable shape", () => {
     // `subtypes` is always present in the stored document, as `[]` when the
@@ -53,7 +65,19 @@ describe("OntologyInput", () => {
     // missing key would make the same declaration mean two things depending on
     // which path read it.
     const parsed = parseOk(StackCreate, { ...CREATE_BODY, ontology: DECLARATION });
-    expect(parsed.ontology).toEqual({ ...DECLARATION, subtypes: [], relationships: [] });
+    expect(parsed.ontology).toEqual({ ...DECLARATION, ...STORED_SHAPE });
+  });
+
+  it("carries an acyclicity declaration into the stored document", () => {
+    const parsed = parseOk(StackCreate, {
+      ...CREATE_BODY,
+      ontology: { ...DECLARATION, acyclicRelationshipTypes: ["works at"] },
+    });
+    expect(parsed.ontology).toEqual({
+      ...DECLARATION,
+      ...STORED_SHAPE,
+      acyclicRelationshipTypes: ["WORKS_AT"],
+    });
   });
 
   it("keeps absence distinct from an explicit null", () => {
@@ -114,8 +138,7 @@ describe("OntologyInput", () => {
     expect(parsed.ontology).toEqual({
       entityTypes: ["ORGANIC_ORGANIZATION"],
       relationshipTypes: ["WORKS_AT"],
-      subtypes: [],
-      relationships: [],
+      ...STORED_SHAPE,
     });
   });
 
@@ -127,8 +150,7 @@ describe("OntologyInput", () => {
     expect(parsed.ontology).not.toHaveProperty("parentsOf");
     expect(JSON.parse(JSON.stringify(parsed.ontology))).toEqual({
       ...DECLARATION,
-      subtypes: [],
-      relationships: [],
+      ...STORED_SHAPE,
     });
   });
 });

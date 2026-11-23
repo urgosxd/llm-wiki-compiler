@@ -36,6 +36,12 @@ const MINIMAL = {
   subtypes: [{ child: "COMPANY", parent: "ORGANIZATION" }],
 };
 
+/** Two relationship types, so an acyclicity declaration has something to name. */
+const TWO_RELATIONSHIPS = {
+  entityTypes: ["ORGANIZATION", "COMPANY"],
+  relationshipTypes: ["DEPENDS_ON", "PART_OF"],
+};
+
 describe("validateOntology", () => {
   it("accepts a well-formed ontology", () => {
     const ontology = validateOntology(MINIMAL);
@@ -95,6 +101,41 @@ describe("validateOntology", () => {
         ],
       }),
     ).toThrow(/cycle/i);
+  });
+});
+
+/**
+ * Acyclicity is declared per relationship type and opt-in, so "not declared" has to
+ * be a value rather than an absence: the linter's refusal depends on it.
+ */
+describe("validateOntology acyclicRelationshipTypes", () => {
+  it("declares nothing acyclic when the key is absent", () => {
+    const ontology = validateOntology(MINIMAL);
+    expect(ontology.acyclicRelationshipTypes).toEqual([]);
+  });
+
+  it("reads the declared acyclic relationship types in declaration order", () => {
+    const ontology = validateOntology({
+      ...TWO_RELATIONSHIPS,
+      acyclicRelationshipTypes: ["DEPENDS_ON", "PART_OF"],
+    });
+    expect(ontology.acyclicRelationshipTypes).toEqual(["DEPENDS_ON", "PART_OF"]);
+  });
+
+  it("rejects an acyclic declaration naming a relationship type nobody declared", () => {
+    expect(() =>
+      validateOntology({ ...TWO_RELATIONSHIPS, acyclicRelationshipTypes: ["SUPPLIES"] }),
+    ).toThrow(
+      'ontology "acyclicRelationshipTypes" declares "SUPPLIES", which is not declared in "relationshipTypes"',
+    );
+  });
+
+  it("dedupes a type declared acyclic twice, normalising first", () => {
+    const ontology = validateOntology({
+      ...TWO_RELATIONSHIPS,
+      acyclicRelationshipTypes: ["DEPENDS_ON", "depends on"],
+    });
+    expect(ontology.acyclicRelationshipTypes).toEqual(["DEPENDS_ON"]);
   });
 });
 

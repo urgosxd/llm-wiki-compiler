@@ -87,6 +87,21 @@ export interface Ontology {
    * "what does `EMPLOYS` require", not "walk every constraint".
    */
   readonly constraintsOf: ReadonlyMap<string, RelationshipConstraint>;
+  /**
+   * Relationship types this declaration asserts are acyclic, in declaration order.
+   *
+   * An AXIOM, so deliberately not a {@link RelationshipConstraint}: that type binds a
+   * relationship to a domain/range pair, while acyclicity says nothing about which
+   * endpoints an edge may connect. Expressing the axiom through `constraintsOf` would
+   * force a domain/range declaration to exist in order to state it, and would let the
+   * pair enforcer apply a predicate it has no rule for.
+   *
+   * Empty means nothing is declared acyclic, which is the DEFAULT and not a
+   * permission: a linter that reads an empty list as "no cycles were found, so the
+   * type must be acyclic" turns absence of evidence into an axiom. Every consumer must
+   * treat an absent type as unknown, never as acyclic.
+   */
+  readonly acyclicRelationshipTypes: readonly string[];
 }
 
 /** Why a triplet was turned away. */
@@ -216,6 +231,20 @@ export function normalizeType(raw: string): string {
   return raw.trim().replaceAll(" ", "_").toUpperCase();
 }
 
+/**
+ * Reads one declared name: a non-empty string, normalised, or the caller's error.
+ *
+ * Every list in the declaration refuses a bad entry the same way, so the rule lives here
+ * once rather than in each reader. The message is a parameter because it is the part that
+ * names the offending field, and that is what a hand-edited file needs to be told.
+ */
+function requireName(entry: unknown, message: string): string {
+  if (typeof entry !== "string" || entry.trim() === "") {
+    throw new OntologyError(message);
+  }
+  return normalizeType(entry.trim());
+}
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined;
@@ -238,12 +267,9 @@ function readTypeList(source: Record<string, unknown>, field: string): readonly 
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new OntologyError(`ontology field "${field}" must be a non-empty array of type names`);
   }
-  const names = raw.map((entry) => {
-    if (typeof entry !== "string" || entry.trim() === "") {
-      throw new OntologyError(`ontology field "${field}" contains a non-string or empty type name`);
-    }
-    return normalizeType(entry.trim());
-  });
+  const names = raw.map((entry) =>
+    requireName(entry, `ontology field "${field}" contains a non-string or empty type name`),
+  );
   const duplicate = names.find((name, index) => names.indexOf(name) !== index);
   if (duplicate !== undefined) {
     throw new OntologyError(`ontology field "${field}" declares "${duplicate}" more than once`);
@@ -254,9 +280,7 @@ function readTypeList(source: Record<string, unknown>, field: string): readonly 
 /** Reads the optional `subtypes` list, tolerating its absence. */
 function readSubtypes(source: Record<string, unknown>): readonly SubtypeEdge[] {
   const raw = source["subtypes"];
-  if (raw === undefined) {
-    return [];
-  }
+  if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
     throw new OntologyError('ontology field "subtypes" must be an array');
   }
@@ -264,9 +288,8 @@ function readSubtypes(source: Record<string, unknown>): readonly SubtypeEdge[] {
     const record = asRecord(entry);
     const child = record?.["child"];
     const parent = record?.["parent"];
-    if (typeof child !== "string" || typeof parent !== "string") {
+    if (typeof child !== "string" || typeof parent !== "string")
       throw new OntologyError('each entry of "subtypes" must have string "child" and "parent"');
-    }
     return { child: normalizeType(child), parent: normalizeType(parent) };
   });
 }
@@ -282,9 +305,7 @@ function readSubtypes(source: Record<string, unknown>): readonly SubtypeEdge[] {
  */
 function readConstraints(source: Record<string, unknown>): readonly RelationshipConstraint[] {
   const raw = source["relationships"];
-  if (raw === undefined) {
-    return [];
-  }
+  if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
     throw new OntologyError('ontology field "relationships" must be an array');
   }
@@ -302,22 +323,53 @@ function readConstraints(source: Record<string, unknown>): readonly Relationship
   });
 }
 
-/** Reads an optional list of normalised type names, where absent means "any". */
-function readTypeNameArray(raw: unknown, field: string): readonly string[] {
-  if (raw === undefined) {
-    return [];
-  }
+/**
+ * Reads an optional list of normalised type names, where absent means "any".
+ *
+ * `owner` names the declaration the list belongs to, because the same reader serves a pair
+ * constraint's `domains`/`ranges` and the acyclicity axiom list: one spelling of "this entry
+ * is not a type name" is what keeps an error message pointing at the right key.
+ */
+function readTypeNameArray(
+  raw: unknown,
+  field: string,
+  owner = `"relationships" field`,
+): readonly string[] {
+  if (raw === undefined) return [];
   if (!Array.isArray(raw)) {
-    throw new OntologyError(`ontology "relationships" field "${field}" must be an array`);
+    throw new OntologyError(`ontology ${owner} "${field}" must be an array`);
   }
-  return raw.map((entry) => {
-    if (typeof entry !== "string" || entry.trim() === "") {
-      throw new OntologyError(
-        `ontology "relationships" field "${field}" contains a non-string or empty type name`,
-      );
-    }
-    return normalizeType(entry.trim());
-  });
+  return raw.map((entry) =>
+    requireName(entry, `ontology ${owner} "${field}" contains a non-string or empty type name`),
+  );
+}
+
+/**
+ * Reads the optional `acyclicRelationshipTypes` axiom list.
+ *
+ * Absent means nothing is declared acyclic, which is the empty list and not an error: the
+ * axiom is opt-in per relationship type, so a declaration written before this key existed
+ * keeps the behaviour it had. Duplicates are folded rather than refused, unlike the two
+ * required allowlists: a name repeated declares the same axiom twice, so there is nothing
+ * for the author to fix and the second occurrence carries no information.
+ *
+ * A name outside `relationshipTypes` IS refused, because a declaration for an undeclared
+ * type declares nothing while looking like it declared something: no edge of that type is
+ * ever admitted, so the axiom can never be violated and the graph would be reported as
+ * acyclic for a type that does not exist.
+ */
+function readAcyclicTypes(
+  source: Record<string, unknown>,
+  relationshipTypes: readonly string[],
+): readonly string[] {
+  const names = readTypeNameArray(source["acyclicRelationshipTypes"], "acyclicRelationshipTypes", "field");
+  const undeclared = names.find((name) => !relationshipTypes.includes(name));
+  if (undeclared !== undefined) {
+    throw new OntologyError(
+      `ontology "acyclicRelationshipTypes" declares "${undeclared}", which is not declared in "relationshipTypes"`,
+    );
+  }
+  return [...new Set(names)];
 }
 
 /**
@@ -441,9 +493,7 @@ function buildParentIndex(subtypes: readonly SubtypeEdge[]): Map<string, readonl
  */
 export function validateOntology(input: unknown): Ontology {
   const source = asRecord(input);
-  if (source === undefined) {
-    throw new OntologyError("ontology must be a JSON object");
-  }
+  if (source === undefined) throw new OntologyError("ontology must be a JSON object");
   const entityTypes = readTypeList(source, "entityTypes");
   const relationshipTypes = readTypeList(source, "relationshipTypes");
   const subtypes = readSubtypes(source);
@@ -457,6 +507,7 @@ export function validateOntology(input: unknown): Ontology {
     subtypes,
     parentsOf: buildParentIndex(subtypes),
     constraintsOf: buildConstraintIndex(constraints),
+    acyclicRelationshipTypes: readAcyclicTypes(source, relationshipTypes),
   };
 }
 

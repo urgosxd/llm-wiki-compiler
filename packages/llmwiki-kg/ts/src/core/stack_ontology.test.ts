@@ -65,6 +65,7 @@ describe("toStoredOntology", () => {
       relationshipTypes: ["SUPPLIES"],
       subtypes: [],
       relationships: [],
+      acyclicRelationshipTypes: [],
     });
   });
 
@@ -77,5 +78,43 @@ describe("toStoredOntology", () => {
     const read = readStackOntology(stored);
     expect(read?.entityTypes).toEqual(["ORGANIZATION", "COMPANY"]);
     expect(read?.subtypes).toEqual([{ child: "COMPANY", parent: "ORGANIZATION" }]);
+  });
+});
+
+/**
+ * The acyclicity declaration has to reach the column, not just the validator.
+ * `validateOntology` ignores unknown top-level keys, so a declaration that passes
+ * validation and is then dropped on the way into `stacks.ontology` would look
+ * exactly like one that worked.
+ */
+describe("acyclicity declaration through the column", () => {
+  it("still reads a stored declaration that carries no acyclicity key", () => {
+    const ontology = readStackOntology(STORED);
+    expect(ontology?.acyclicRelationshipTypes).toEqual([]);
+    expect(ontology?.entityTypes).toEqual(["ORGANIZATION", "COMPANY"]);
+    expect(ontology?.relationshipTypes).toEqual(["SUPPLIES"]);
+    expect(ontology?.subtypes).toEqual([{ child: "COMPANY", parent: "ORGANIZATION" }]);
+  });
+
+  it("stores the declared acyclic types and reads them back intact", () => {
+    const stored = toStoredOntology({
+      entityTypes: ["SERVICE"],
+      relationshipTypes: ["DEPENDS_ON", "PART_OF"],
+      acyclicRelationshipTypes: ["depends on"],
+    });
+
+    expect(stored.acyclicRelationshipTypes).toEqual(["DEPENDS_ON"]);
+    const storedJson = JSON.parse(JSON.stringify(stored)) as unknown;
+    expect(readStackOntology(storedJson)?.acyclicRelationshipTypes).toEqual(["DEPENDS_ON"]);
+  });
+
+  it("refuses to store an acyclicity declaration naming an undeclared type", () => {
+    expect(() =>
+      toStoredOntology({
+        entityTypes: ["SERVICE"],
+        relationshipTypes: ["PART_OF"],
+        acyclicRelationshipTypes: ["DEPENDS_ON"],
+      }),
+    ).toThrow(/DEPENDS_ON/);
   });
 });

@@ -37,8 +37,13 @@ const DECLARATION = {
   relationshipTypes: ["WORKS_AT"],
 };
 
-/** The stored form of {@link DECLARATION}: `subtypes` is always present. */
-const STORED_DECLARATION = { ...DECLARATION, subtypes: [], relationships: [] };
+/** The stored form of {@link DECLARATION}: every optional collection is present. */
+const STORED_DECLARATION = {
+  ...DECLARATION,
+  subtypes: [],
+  relationships: [],
+  acyclicRelationshipTypes: [],
+};
 
 describe.skipIf(skipReason !== false)("/stacks ontology (live database)", () => {
   beforeEach(deleteFixtureRows);

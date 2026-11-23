@@ -76,6 +76,21 @@ export interface StoredOntology {
     readonly domains: readonly string[];
     readonly ranges: readonly string[];
   }[];
+  /**
+   * Relationship types the declaration asserts are acyclic, or an empty list.
+   *
+   * Always present, for the same reason as `relationships`: a caller reading the column
+   * must not have to distinguish "nothing is declared acyclic" from "this field was
+   * written before the key existed". Both load as an empty list, so the reader's answer
+   * is the same either way — the explicit list only keeps the stored shape uniform.
+   *
+   * This is the field that makes the declaration reach the column at all.
+   * `validateOntology` ignores unknown top-level keys and returns a derived
+   * {@link Ontology}, so re-serialising that value field by field is exactly where a new
+   * key gets dropped: a declaration that validated and then vanished would be
+   * indistinguishable from one that worked.
+   */
+  readonly acyclicRelationshipTypes: readonly string[];
 }
 
 /**
@@ -116,5 +131,6 @@ export function toStoredOntology(declaration: unknown): StoredOntology {
       domains: constraint.domains,
       ranges: constraint.ranges,
     })),
+    acyclicRelationshipTypes: ontology.acyclicRelationshipTypes,
   };
 }
