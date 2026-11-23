@@ -57,7 +57,7 @@ One line per task: ID, linked specs, route, commit. `Surfaces:` is the task's al
   Surfaces: `packages/llmwiki-kg/ts/src/core/registry/**` (new directory)
   Done when: ingesting A-then-B and B-then-A in one Stack yields the identical case id and identical `cck:` (both directions pinned); the six states exist and every transition is append-recorded with a non-empty reason; no delete path exists.
 
-- **T4** — S4 — worker — commit `_pending_`
+- **T4** — S4 — worker — commit `da2ba81a`
   Surfaces: `packages/llmwiki-kg/ts/src/core/registry/**`
   Done when: an acceptance records the sorted deduped evidence identity set it covered plus the derived fingerprint; adding one evidence identity makes that acceptance stale and the finding re-reports; an unchanged set stays accepted.
 
