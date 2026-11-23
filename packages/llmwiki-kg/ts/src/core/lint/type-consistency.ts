@@ -23,15 +23,20 @@
  * say so once. So the detector returns an empty list, and the operator learns the truth from the
  * axis rather than from a graph full of warnings nobody should act on.
  *
- * ## Why acyclicity is one finding per Stack
+ * ## Why acyclicity is one finding per Stack, and only while nothing is declared
  *
- * The ontology declares nothing about acyclicity: `RelationshipConstraint` carries only `type`,
- * `domains` and `ranges`, the only cycle guard in the package is `assertNoCycle` over the
- * ontology's own SUBTYPE hierarchy, and no field names a type acyclic, symmetric, transitive or
- * inverse. Cycle validation over graph data is therefore unavailable — a fact about the
- * DECLARATION, stated once. One finding per relationship type would say the same thing N times
- * and would grow with the Stack rather than with the defect, so the subject is the declaration
- * (`ontology:acyclicity`), never a type.
+ * A declaration may assert relationship types acyclic, per type and opt-in
+ * (`Ontology.acyclicRelationshipTypes`, empty when the key is absent). While it names none, nothing
+ * selects which types a cycle could be judged over, so cycle validation over graph data is
+ * unavailable — a fact about the DECLARATION, stated once. One finding per relationship type would
+ * say the same thing N times and would grow with the Stack rather than with the defect, so the
+ * subject is the declaration (`ontology:acyclicity`), never a type.
+ *
+ * The finding is therefore CONDITIONAL on that emptiness, not unconditional: once a type is
+ * declared acyclic, `no relationship type is declared acyclic` is false, and a report cannot say it
+ * in the same breath as `A10` measuring the declaration. Nothing positive is emitted in its place:
+ * the affirmative fact about a declaration already reaches the report through `A10`, and a second
+ * claim about the same declaration here would be two reports of one fact, free to disagree.
  *
  * ## Why the reads are exported
  *
@@ -77,7 +82,13 @@ export const KG_TYPE_UNDECLARED_RULE = "kg.type-undeclared";
 /** The unused direction's rule id: a declared type no row of this Stack uses. */
 export const KG_TYPE_UNUSED_RULE = "kg.type-unused";
 
-/** S5a's rule id: the ontology declares no relationship type acyclic, so cycles cannot be judged. */
+/**
+ * S5a's rule id: the ontology declares no relationship type acyclic, so cycles cannot be judged.
+ *
+ * Fires only while no type is declared acyclic — see {@link acyclicityFindings}. The id, the class,
+ * the severity and the message are unchanged by that condition, so a consumer keyed on this rule
+ * keeps the rule it already had.
+ */
 export const KG_ONTOLOGY_ACYCLICITY_RULE = "kg.ontology-acyclicity-undeclared";
 
 /** The subject of S5a's finding: the DECLARATION, never a type, so it cannot repeat per type. */
@@ -237,6 +248,23 @@ function acyclicityFinding(): KgFinding {
 }
 
 /**
+ * The acyclicity silence, emitted only while the declaration names no acyclic relationship type.
+ *
+ * The condition is the emptiness of `acyclicRelationshipTypes`, and it is not a judgement about the
+ * graph: a type the declaration leaves undeclared is unknown, never acyclic (S1), so silence about
+ * acyclicity is reported verbatim — and the moment one type IS declared, the same sentence becomes
+ * a false statement about a declaration `A10` is measuring. Empty list and absent key are one state,
+ * because `validateOntology` fills an absent key with `[]`.
+ *
+ * @param ontology - The validated declaration this Stack stored.
+ * @returns The one silence finding when nothing is declared acyclic, otherwise no finding — never a
+ *   positive one in its place.
+ */
+function acyclicityFindings(ontology: Ontology): readonly KgFinding[] {
+  return ontology.acyclicRelationshipTypes.length === 0 ? [acyclicityFinding()] : [];
+}
+
+/**
  * Detect every A8 finding for one Stack, plus the ontology's acyclicity silence (S5a).
  *
  * Findings only: this function builds no axis record, states no count and names no population —
@@ -247,7 +275,8 @@ function acyclicityFinding(): KgFinding {
  * @param stackId - The Stack whose stored rows are judged.
  * @returns The findings, ordered by rule, class and subject; an empty list when the Stack
  *   declared no ontology, because there is nothing to compare and no silence to report about a
- *   declaration that does not exist.
+ *   declaration that does not exist. The acyclicity silence appears only when the declaration names
+ *   no acyclic relationship type.
  * @throws {OntologyError} When the stored declaration is present but malformed.
  */
 export async function detectTypeConsistency(
@@ -266,6 +295,6 @@ export async function detectTypeConsistency(
     ...difference(ontology.relationshipTypes, used.relationship).map((type) =>
       unusedFinding("relationship", type),
     ),
-    acyclicityFinding(),
+    ...acyclicityFindings(ontology),
   ]);
 }

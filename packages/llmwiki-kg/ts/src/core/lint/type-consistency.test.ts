@@ -2,7 +2,8 @@
  * @file packages/llmwiki-kg/ts/src/core/lint/type-consistency.test.ts
  * @description S3, A8's detector: the type values a Stack's rows actually hold, compared with
  * the type values its ontology declares, in both directions, plus S5a's single per-Stack
- * finding recording that the ontology declares no relationship type acyclic.
+ * finding recording that the ontology declares no relationship type acyclic — emitted only while
+ * the declaration names none (see the `S5a — the silence is reported only while…` cases).
  *
  * ## Why the fixture varies ONE thing per case
  *
@@ -53,6 +54,18 @@ const ACYCLICITY: KgFinding = {
   class: "relationship",
   subject: "ontology:acyclicity",
   message: "no relationship type is declared acyclic, so cycle validation is unavailable",
+  engine: "typescript",
+  assumption: "closed-world",
+};
+
+/** A8's undeclared entity type, verbatim: the one finding a declared-acyclicity Stack keeps. */
+const ALIEN_UNDECLARED: KgFinding = {
+  rule: "kg.type-undeclared",
+  severity: "warning",
+  tier: "deterministic",
+  class: "entity",
+  subject: "ALIEN_CONSTRUCT",
+  message: 'entity type "ALIEN_CONSTRUCT" is not declared in the index ontology',
   engine: "typescript",
   assumption: "closed-world",
 };
@@ -198,6 +211,54 @@ describe("A8 — determinism: one order, whatever the rows say", () => {
       ["kg.type-unused", "entity", "ORGANIZATION"],
       ["kg.type-unused", "relationship", "SUPPLIES"],
     ]);
+  });
+});
+
+describe("S5a — the silence is reported only while the ontology declares nothing acyclic", () => {
+  it("does not report it when the ontology declares an acyclic relationship type (S1)", async () => {
+    const fixture = await lint("lint-acyclicity-declared", {
+      ontology: {
+        entityTypes: ["ORGANIZATION"],
+        relationshipTypes: ["SUPPLIES"],
+        acyclicRelationshipTypes: ["SUPPLIES"],
+      },
+      entityTypes: ["ORGANIZATION", "ALIEN_CONSTRUCT"],
+      relationshipTypes: ["SUPPLIES"],
+    });
+
+    // The declaration is no longer silent, so the sentence `no relationship type is declared
+    // acyclic` would be false in the same report where A10 measures the declaration. What must
+    // survive is A8 itself, and only that: the list is the undeclared type's warning and nothing
+    // else — no silence, and no positive finding minted to replace it.
+    expect(fixture.findings).toEqual([ALIEN_UNDECLARED]);
+  });
+
+  it("still reports it when the ontology declares relationship types but none acyclic", async () => {
+    const fixture = await lint("lint-acyclicity-key-absent", {
+      ontology: { entityTypes: ["ORGANIZATION"], relationshipTypes: ["SUPPLIES"] },
+      entityTypes: ["ORGANIZATION", "ORGANIZATION"],
+      relationshipTypes: ["SUPPLIES"],
+    });
+
+    // The refusal stays the default (S1), asserted exactly as before the axiom existed: same id,
+    // same message, same severity, same subject, same engine pair.
+    expect(fixture.findings).toEqual([ACYCLICITY]);
+  });
+
+  it("treats an empty acyclicRelationshipTypes list as nothing declared", async () => {
+    const fixture = await lint("lint-acyclicity-key-empty", {
+      ontology: {
+        entityTypes: ["ORGANIZATION"],
+        relationshipTypes: ["SUPPLIES"],
+        acyclicRelationshipTypes: [],
+      },
+      entityTypes: ["ORGANIZATION", "ORGANIZATION"],
+      relationshipTypes: ["SUPPLIES"],
+    });
+
+    // The key being PRESENT is not a declaration: an empty list names no type, which is the same
+    // state as the key being absent, and the finding cannot depend on how the JSON was spelled.
+    expect(fixture.findings).toEqual([ACYCLICITY]);
   });
 });
 
