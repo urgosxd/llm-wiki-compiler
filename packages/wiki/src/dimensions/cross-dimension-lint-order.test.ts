@@ -31,11 +31,12 @@
  * this file carries the same count-and-md5 shape as {@link stackState} over the same tables the KG's
  * `FINGERPRINT_TABLES` names, through the fixture's own handle.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { sql } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
@@ -45,6 +46,7 @@ import {
   wikiReachable,
   type ProvisionedStack,
 } from "../../../../test/fixtures/stack-harness.js";
+import { stripComments } from "../../../../test/fixtures/strip-comments.js";
 import {
   INGEST_BLOCKED_BY_THREAT_MESSAGE,
   IngestBlockedByThreat,
@@ -60,6 +62,17 @@ const FIXTURE_HIGH_THREAT = "fixture-cross-dimension-high";
 
 /** A Stack id the fake handle is given, so it is handed what production hands a real one. */
 const FAKE_STACK_ID = "22222222-2222-4222-8222-222222222222";
+
+/**
+ * The `forget` both doubles below carry, and why it does nothing.
+ *
+ * The port's `forget` retires a source that no longer EXISTS, and it asks of an implementation only
+ * that it be idempotent and tolerate a source it never knew. Neither double writes anything before
+ * its `commit` and neither case below measures a removal, so the honest implementation is the one
+ * the shipped wiki dimension also chooses (`wiki/store-dimension.ts:411-417`): nothing to retire.
+ * A throwaway here would be a fake asserting a behaviour no case reads.
+ */
+const NOTHING_TO_RETIRE = async (): Promise<void> => {};
 
 /**
  * Every table either dimension's `commit` writes on this path, named as the fingerprint reads them.
@@ -149,6 +162,7 @@ function graphWritingDimension(
       };
     },
     discard: async () => {},
+    forget: NOTHING_TO_RETIRE,
   };
 }
 
@@ -162,6 +176,7 @@ function healthyDimension(name: "wiki" | "kg", calls: string[]): Dimension {
       return { idempotencyKey: `${name}:key`, summary: `${name}:committed` };
     },
     discard: async () => {},
+    forget: NOTHING_TO_RETIRE,
   };
 }
 
@@ -292,7 +307,14 @@ function refusedIngest(stack: ProvisionedStack, root: string): Promise<unknown> 
 async function refusalOf(failure: Promise<unknown>): Promise<IngestBlockedByThreat> {
   await expect(failure).rejects.toBeInstanceOf(IngestBlockedByThreat);
   await expect(failure).rejects.toThrow(INGEST_BLOCKED_BY_THREAT_MESSAGE);
-  return await failure.catch((error: unknown) => error as IngestBlockedByThreat);
+  // Narrowed rather than asserted: `Promise<unknown>.catch` recovers the thrown value as `unknown`,
+  // and an `as` here would let a payload of the wrong class reach the case's own assertions - the
+  // two `expect`s above already fail the case, so this branch is a type guard, not a second check.
+  const refusal: unknown = await failure.catch((thrown: unknown) => thrown);
+  if (!(refusal instanceof IngestBlockedByThreat)) {
+    throw new Error(`ingest did not refuse with an IngestBlockedByThreat: ${String(refusal)}`);
+  }
+  return refusal;
 }
 
 /** The probe that decides whether this environment can answer the question at all. */
@@ -431,5 +453,59 @@ describe("the pre-existing classifier refusal", () => {
     expect(refusal.pending).toBeUndefined();
     expect(record.transactions).toBe(0);
     expect(calls).toEqual([]);
+  });
+});
+
+/**
+ * The directory a wiki module ships from: `packages/wiki/src`, one level above this suite.
+ *
+ * Resolved from this file rather than from the process cwd so the scan reads the same sources
+ * whichever directory the runner is started in.
+ */
+const WIKI_SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+/**
+ * Every module the wiki package ships, as written on disk.
+ *
+ * `.test.ts` files are excluded because a suite is exactly where a `HIGH` fixture is legitimate -
+ * {@link FIXTURE_HIGH_THREAT} above is one - and a scan that counted suites would forbid the double
+ * the other cases need. What ships is what can block.
+ *
+ * @returns Each module's path relative to {@link WIKI_SOURCE_ROOT}, and its source.
+ */
+async function shippedWikiSources(): Promise<ReadonlyArray<{ file: string; source: string }>> {
+  const sources: Array<{ file: string; source: string }> = [];
+  const walk = async (directory: string): Promise<void> => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory()) await walk(file);
+      else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) {
+        sources.push({
+          file: path.relative(WIKI_SOURCE_ROOT, file),
+          source: await readFile(file, "utf8"),
+        });
+      }
+    }
+  };
+  await walk(WIKI_SOURCE_ROOT);
+  return sources;
+}
+
+describe("S4: a wiki-only change can never block", () => {
+  it("declares no threat HIGH in any module the wiki package ships", async () => {
+    const sources = await shippedWikiSources();
+    // A scan over an empty list reports no offender for the wrong reason. The pin is the only guard
+    // standing between a future wiki rule and a blocking class the wiki was never meant to reach,
+    // so it fails loudly if it ever stops reading files.
+    expect(sources.length).toBeGreaterThan(0);
+
+    // Comments are blanked first and string literals are kept: `coordinator.ts` DOCUMENTS the
+    // absence of a wiki `HIGH` producer in prose that spells the literal out, and a guard that read
+    // that prose would forbid the sentence explaining why there is nothing to find.
+    const offenders = sources
+      .filter(({ source }) => /threat:\s*["'`]HIGH["'`]/.test(stripComments(source)))
+      .map(({ file }) => file);
+
+    expect(offenders).toEqual([]);
   });
 });
