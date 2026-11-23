@@ -1722,7 +1722,7 @@
       "JobLintState": {
         "type": "object",
         "description": "The lint phase, as the job can observe it — which is only ever a verdict that REFUSED the run.\n\nWHY ONLY A REFUSAL. The single chokepoint where a run's findings are classified is `options.classifyThreats?.(input) ?? []` in packages/wiki/src/dimensions/coordinator.ts, and no production caller supplies that classifier yet: no shipped wiki rule declares a HIGH threat (the default table maps error to MEDIUM), and its only supplier is a test fixture. So on a run that COMPLETES, a pass is indistinguishable from a lint run that never happened, and a carried proceed would assert one that did not. A refusal IS observable from the job side — the run throws IngestBlockedByThreat and its verdict is a public member — so that is the one instant this record can state the lint phase truthfully, and the only instant it exists.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:284",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:285",
         "x-source-anchor": "export interface JobLintState {",
         "required": [
           "verdict",
@@ -1738,58 +1738,53 @@
               "dismiss"
             ],
             "description": "What the verdict decided, which is never `proceed`: a passing verdict is not carried here, so the type cannot express one. `review` is the member this API produces today; `dismiss` belongs to the review store that does not exist yet, declared so a client branching on the vocabulary is right about the values it can receive.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:292",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:293",
             "x-source-anchor": "readonly verdict: Exclude<LintDecision, \"proceed\">;"
           },
           "findingsByThreat": {
             "type": "object",
-            "description": "How many findings the refusal NAMES, per threat class. Counted from the verdict's own causes through `threatOf` and never from `LintResult.threat` directly, because an absent threat means \"the default for MY severity\" and the raw field would call every shipped error finding threatless. Every class is present, zero included, so a client never has to tell \"no finding of this class\" from \"the key is missing\". A refusing verdict's causes are its HIGH findings alone (LintVerdict filters to them), so MEDIUM and LOW are 0 here by construction: the non-blocking findings a run may also have produced are not part of the verdict the refusal carries, and a client that must show them calls POST /api/lint.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:300",
-            "x-source-anchor": "readonly findingsByThreat: Readonly<Record<Threat, number>>;",
-            "required": [
-              "HIGH",
-              "MEDIUM",
-              "LOW"
-            ],
+            "description": "How many findings the refusal NAMES, per threat class — and only the levels it actually carries: an absent level means not reported, never \"no finding of that class\", so a level the verdict did not carry is OMITTED rather than written as 0. The difference matters because a client that renders 0 as \"no medium finding exists\" states something false: a refusal's causes are its HIGH findings alone, while the classifier may well have returned medium ones, and HIGH is the only level this revision reports. Counted from the verdict's own causes through `threatOf` and never from `LintResult.threat` directly, because an absent threat means \"the default for MY severity\" and the raw field would call every shipped error finding threatless. A per-run total of EVERY finding is therefore still a separate request, POST /api/lint, until the follow-up that lets the coordinator report every finding lands; that follow-up fills this same map with every level it carries and changes no shape here.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:313",
+            "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;",
             "properties": {
               "HIGH": {
                 "type": "integer",
-                "description": "Findings the refusal names in the blocking class — the ones that caused it.",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:300",
-                "x-source-anchor": "readonly findingsByThreat: Readonly<Record<Threat, number>>;"
+                "description": "Findings the refusal names in the blocking class — the ones that caused it. Present whenever the verdict carries one, which is every refusal this API produces.",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:313",
+                "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               },
               "MEDIUM": {
                 "type": "integer",
-                "description": "Findings the refusal names in the yellow class. Always 0: a MEDIUM finding never blocks, so it is never one of a refusal's causes.",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:300",
-                "x-source-anchor": "readonly findingsByThreat: Readonly<Record<Threat, number>>;"
+                "description": "Findings the verdict names in the yellow class, present only when it carries at least one. ABSENT in this revision, and absence means NOT REPORTED rather than \"none found\": a medium finding never blocks, so it is never one of a refusal's causes, and the medium findings a run did produce are reached through POST /api/lint.",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:313",
+                "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               },
               "LOW": {
                 "type": "integer",
-                "description": "Findings the refusal names in the informational class. Always 0, for the same reason as MEDIUM.",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:300",
-                "x-source-anchor": "readonly findingsByThreat: Readonly<Record<Threat, number>>;"
+                "description": "Findings the verdict names in the informational class, present only when it carries at least one. ABSENT in this revision, and absence means NOT REPORTED rather than \"none found\", for the same reason as MEDIUM.",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:313",
+                "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               }
             }
           },
           "findingCount": {
             "type": "integer",
             "description": "How many findings the refusal names in total: the sum of findingsByThreat.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:315",
             "x-source-anchor": "readonly findingCount: number;"
           },
           "blocked": {
             "type": "boolean",
             "description": "Whether lint refused this run. Always true where this object is present, because only a refusal carries it — stated rather than left to be derived from `verdict` because \"did lint block this\" is the question a client renders first, and `ingest.status: failed` does not answer it: an unreadable source settles exactly the same way.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:311",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:324",
             "x-source-anchor": "readonly blocked: boolean;"
           }
         }
       },
       "IngestJob": {
         "type": "object",
-        "description": "One job, as every read of it answers. Immutable: every transition replaces the snapshot.\n\nS1 — THE LINT PHASE IS CARRIED ONLY WHEN A VERDICT REFUSED THE RUN. The `lint` property says whether linting blocked this ingest, what the verdict decided and how many findings it named per threat class — and it is present ONLY on a refusal. A proceed verdict is NOT carried, and the reason is measured rather than pending: the one chokepoint where a run's findings are classified is options.classifyThreats.(input) in packages/wiki/src/dimensions/coordinator.ts, NO production caller supplies that classifier, and no shipped wiki rule declares a HIGH threat (the default table maps error to MEDIUM), so on a completing run a pass cannot be told apart from a lint run that never happened — carrying one would assert a lint run that did not. A REFUSAL is observable, because the run throws IngestBlockedByThreat and its verdict is a public member; that is where this field is filled. Reporting whether lint RAN, with a proceed verdict, for EVERY ingest needs a classifier at that chokepoint and is a declared follow-up, not a field invented here. The findings a refusal does not name — the MEDIUM and LOW ones the run may also have produced — are not part of the verdict it carries, so they are not counted here: a client that must show every finding calls POST /api/lint, a separate request, before, during or after a job.\n\nS12 — THE COMPILED ARTIFACT IS NOT CARRIED. This response exposes statuses, stages, counts and failure text; it does not expose pages, findings, a diff or a preview, so a client cannot show a user what a pending decision is about from it. The artifact EXISTS before the decision but is persisted rather than carried: PendingResolution.artifact holds the prepared write on disk (packages/wiki/src/services/resolution/types.ts:103-104) and the listing deliberately strips it. A client gets an artifact path only AFTER a decision commits (JustifyOutcome.artifactPath), and the KG answers its committed result only after its write. What a client CAN get before a decision: the extraction plan (?dryRun= on the KG compile) and the findings themselves from POST /api/lint. Neither is the compiled artifact.\n\nHOW FAILURE IS REPORTED: ingest.status failed with ingest.error; compile.status failed with compile.error and compile.message; a compile that never started records skipped (or busy under lock contention) with a message, never a frozen queued; and statusReason {reason, kind} says whether the code OBSERVED that or DERIVED it.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:315",
+        "description": "One job, as every read of it answers. Immutable: every transition replaces the snapshot.\n\nS1 — THE LINT PHASE IS CARRIED ONLY WHEN A VERDICT REFUSED THE RUN. The `lint` property says whether linting blocked this ingest, what the verdict decided and how many findings it named per threat class — and it is present ONLY on a refusal. A proceed verdict is NOT carried, and the reason is measured rather than pending: the one chokepoint where a run's findings are classified is options.classifyThreats.(input) in packages/wiki/src/dimensions/coordinator.ts, NO production caller supplies that classifier, and no shipped wiki rule declares a HIGH threat (the default table maps error to MEDIUM), so on a completing run a pass cannot be told apart from a lint run that never happened — carrying one would assert a lint run that did not. A REFUSAL is observable, because the run throws IngestBlockedByThreat and its verdict is a public member; that is where this field is filled. Reporting whether lint RAN, with a proceed verdict, for EVERY ingest needs a classifier at that chokepoint and is a declared follow-up, not a field invented here. The findings a refusal does not name — the MEDIUM and LOW ones the run may also have produced — are not part of the verdict it carries, so their LEVELS ARE ABSENT from the count map rather than present as 0: an absent level means not reported, never \"none found\", and HIGH is the level a refusal carries today. A client that must show every finding, or a per-run total of them, calls POST /api/lint, a separate request, before, during or after a job.\n\nS12 — THE COMPILED ARTIFACT IS NOT CARRIED. This response exposes statuses, stages, counts and failure text; it does not expose pages, findings, a diff or a preview, so a client cannot show a user what a pending decision is about from it. The artifact EXISTS before the decision but is persisted rather than carried: PendingResolution.artifact holds the prepared write on disk (packages/wiki/src/services/resolution/types.ts:103-104) and the listing deliberately strips it. A client gets an artifact path only AFTER a decision commits (JustifyOutcome.artifactPath), and the KG answers its committed result only after its write. What a client CAN get before a decision: the extraction plan (?dryRun= on the KG compile) and the findings themselves from POST /api/lint. Neither is the compiled artifact.\n\nHOW FAILURE IS REPORTED: ingest.status failed with ingest.error; compile.status failed with compile.error and compile.message; a compile that never started records skipped (or busy under lock contention) with a message, never a frozen queued; and statusReason {reason, kind} says whether the code OBSERVED that or DERIVED it.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:328",
         "x-source-anchor": "export interface IngestJob {",
         "required": [
           "id",
@@ -1803,33 +1798,33 @@
           "id": {
             "type": "string",
             "description": "ing_<ULID>.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:317",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:330",
             "x-source-anchor": "readonly id: string;"
           },
           "source": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:319",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:332",
             "x-source-anchor": "readonly source: string;"
           },
           "createdAt": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:321",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:334",
             "x-source-anchor": "readonly createdAt: string;"
           },
           "updatedAt": {
             "type": "string",
             "description": "The last transition. A read sorts on it.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:323",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:336",
             "x-source-anchor": "readonly updatedAt: string;"
           },
           "ingest": {
             "$ref": "#/components/schemas/IngestDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:324",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:337",
             "x-source-anchor": "readonly ingest: IngestDimensionState;"
           },
           "compile": {
             "$ref": "#/components/schemas/CompileDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:325",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:338",
             "x-source-anchor": "readonly compile: CompileDimensionState;"
           },
           "dimensions": {
@@ -1838,31 +1833,31 @@
               "type": "object"
             },
             "description": "What EACH dimension did on this run: ran and succeeded, was skipped and why, or failed. Absent — not empty — on a file-authority run that performed no dimension work.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:356",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:369",
             "x-source-anchor": "readonly dimensions?: readonly DimensionOutcome[];"
           },
           "lint": {
             "$ref": "#/components/schemas/JobLintState",
             "description": "The lint phase, carried ONLY when a verdict refused this run. Absent — not empty — on every other run, a successful one included: see this schema's description for why a passing verdict cannot be carried.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:337",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:350",
             "x-source-anchor": "readonly lint?: JobLintState;"
           },
           "statusReason": {
             "type": "object",
             "description": "{reason, kind} where kind is \"observed\" (a pipeline reported this) or \"derived\" (this read inferred it from an old timestamp). Attached by the read, never stored.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:366",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:379",
             "x-source-anchor": "readonly statusReason?: JobStatusReason;"
           },
           "stalledSince": {
             "type": "string",
             "description": "The instant a non-terminal, silent row last moved, past the stuck bound. A separate fact from statusReason because a row can be both failed and silent.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:376",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:389",
             "x-source-anchor": "readonly stalledSince?: string;"
           },
           "abandonedAt": {
             "type": "string",
             "description": "Set by the reaper when it concluded the owning process stopped. The machine-readable provenance of the failure sentence: a read that classified by matching the text would call an inference an observation.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:392",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:405",
             "x-source-anchor": "readonly abandonedAt?: string;"
           }
         }
@@ -1870,7 +1865,7 @@
       "IngestJobAccepted": {
         "type": "object",
         "description": "The 202 body. It carries both dimensions at creation time so a client never has to make a second request just to learn the job's identity and starting point.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:417",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:430",
         "x-source-anchor": "export interface IngestJobAccepted {",
         "required": [
           "jobId",
@@ -1882,28 +1877,28 @@
         "properties": {
           "jobId": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:418",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:431",
             "x-source-anchor": "readonly jobId: string;"
           },
           "status": {
             "$ref": "#/components/schemas/IngestStatus",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:419",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:432",
             "x-source-anchor": "readonly status: IngestStatus;"
           },
           "stage": {
             "type": "string",
             "description": "An IngestStage, or \"queued\" before the pipeline starts.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:420",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:433",
             "x-source-anchor": "readonly stage: IngestStage | \"queued\";"
           },
           "ingest": {
             "$ref": "#/components/schemas/IngestDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:421",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:434",
             "x-source-anchor": "readonly ingest: IngestDimensionState;"
           },
           "compile": {
             "$ref": "#/components/schemas/CompileDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:422",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:435",
             "x-source-anchor": "readonly compile: CompileDimensionState;"
           }
         }

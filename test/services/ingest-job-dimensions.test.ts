@@ -336,13 +336,18 @@ describe("the lint phase a settled job carries (S1)", () => {
     // A refused run writes nothing.
     expect(commits).toEqual([]);
     // And the job can now SAY all of that without a second request. The counts are the CAUSES
-    // the verdict names: the medium finding was seen and did not block, so it is not a cause.
+    // the verdict names: the medium finding was seen and did not block, so it is not a cause —
+    // and its level is ABSENT rather than `0`, because "MEDIUM: 0" would tell a client that no
+    // medium finding exists, which is exactly what the classifier just contradicted.
     expect(settled?.lint).toEqual({
       verdict: "review",
-      findingsByThreat: { HIGH: 1, MEDIUM: 0, LOW: 0 },
+      findingsByThreat: { HIGH: 1 },
       findingCount: 1,
       blocked: true,
     });
+    // Stated again through KEY PRESENCE: a zero is the shape that must not come back, and an
+    // absent level is only observable as an absent key.
+    expect(Object.keys(settled?.lint?.findingsByThreat ?? {})).toEqual(["HIGH"]);
   }, 30_000);
 
   it("carries NO lint state on a run no verdict refused", async () => {

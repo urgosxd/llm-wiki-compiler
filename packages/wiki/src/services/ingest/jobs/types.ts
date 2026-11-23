@@ -268,11 +268,12 @@ export interface CompileDetail {
  * severity", so a reader that took the raw field would call every shipped `error` finding
  * threatless. That default has exactly one home and this record goes through it.
  *
- * A refusing verdict's causes are its `HIGH` findings alone — `LintVerdict` filters to them
- * — so these counts describe what the REFUSAL NAMES, not every finding the run produced. The
- * non-blocking findings a run may also have produced are not part of the verdict the throw
- * carries; they remain reachable through `POST /api/lint`, and this record does not pretend to
- * have them.
+ * A refusing verdict's causes are its `HIGH` findings alone — `LintVerdict` filters to them —
+ * so these counts describe what the REFUSAL NAMES, not every finding the run produced, and
+ * `HIGH` is the only level the map carries today. A level the verdict did not carry is ABSENT
+ * rather than `0`, for the reason the field itself states at length. The non-blocking findings a
+ * run may also have produced are not part of the verdict the throw carries; they remain
+ * reachable through `POST /api/lint`, and this record does not pretend to have them.
  *
  * ## Why the vocabulary is quoted rather than minted
  *
@@ -291,13 +292,25 @@ export interface JobLintState {
    */
   readonly verdict: Exclude<LintDecision, "proceed">;
   /**
-   * How many findings the refusal names per threat class.
+   * How many findings the refusal names per threat class — only the levels it DOES carry.
    *
-   * Every class is present, zero included, so a client never has to tell "no finding of this
-   * class" from "the key is missing". See the type's documentation for why these are the
-   * verdict's causes and not every finding the run produced.
+   * An absent level means NOT REPORTED, never "no finding of that class": a level the verdict
+   * did not carry is left OUT rather than written as `0`. `{ HIGH: 1, MEDIUM: 0, LOW: 0 }` reads
+   * to a client as "no medium finding exists", which is false whenever the classifier returned
+   * one — and on every refusal today it is false by construction, because `causes` holds the
+   * refusal's `HIGH` findings alone. A level promised as `0` is a field that is empty in
+   * production, and a zero standing for "not reported" is how a client renders a pass that
+   * never happened.
+   *
+   * Typed over the WHOLE `Threat` vocabulary rather than narrowed to `HIGH`, so the follow-up that
+   * lets the coordinator report every finding (`dimensions/coordinator.ts`, where `classifyThreats`
+   * is consulted) fills this same field with every level it carries and NO shape changes here.
+   * Until it lands, a per-run total of EVERY finding is a separate question answered by
+   * `POST /api/lint`; this record does not pretend to have it.
+   *
+   * See the type's documentation for which findings a refusal's causes are.
    */
-  readonly findingsByThreat: Readonly<Record<Threat, number>>;
+  readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
   /** How many findings the refusal names in total; the sum of {@link JobLintState.findingsByThreat}. */
   readonly findingCount: number;
   /**

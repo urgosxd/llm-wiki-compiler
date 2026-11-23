@@ -96,7 +96,7 @@ export interface RunJobInput {
    * It is here rather than only on the service because a job's lint phase is otherwise impossible
    * to observe: without a classifier no verdict can exist, and without a verdict the job has no lint
    * state to carry. That is precisely what the MEDIUM pin and the refusal pin in
-   * `test/services/ingest-job-lint-state.test.ts` drive through this field.
+   * `test/services/ingest-job-dimensions.test.ts` drive through this field.
    */
   readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
 }
@@ -414,14 +414,22 @@ async function runCompileHalf(
  * report, and recording a pass for a run that threw would be the fabricated lint state
  * {@link JobLintState} exists to prevent.
  *
+ * The counts carry ONLY the levels the verdict has. A level it did not carry stays absent instead
+ * of being written as `0`: `MEDIUM: 0` is read by a client as "no medium finding exists", which is
+ * false whenever the classifier returned one, and a level that is guaranteed zero is a field that
+ * is empty in production. See `JobLintState.findingsByThreat`.
+ *
  * @param error - The caught refusal.
  * @returns What the job records, or `undefined` when the verdict refused nothing.
  */
 function lintStateOf(error: IngestBlockedByThreat): JobLintState | undefined {
   const { verdict } = error;
   if (verdict.decision === "proceed") return undefined;
-  const findingsByThreat: Record<Threat, number> = { HIGH: 0, MEDIUM: 0, LOW: 0 };
-  for (const cause of verdict.causes) findingsByThreat[threatOf(cause)] += 1;
+  const findingsByThreat: Partial<Record<Threat, number>> = {};
+  for (const cause of verdict.causes) {
+    const level = threatOf(cause);
+    findingsByThreat[level] = (findingsByThreat[level] ?? 0) + 1;
+  }
   return {
     verdict: verdict.decision,
     findingsByThreat,

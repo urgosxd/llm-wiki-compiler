@@ -15,6 +15,9 @@
  *   - the `IngestJob` schema            → {@link LINT_ON_REFUSAL_PHRASE} and
  *     {@link LINT_NO_PROCEED_PHRASE} (S1 of `job-lint-and-artifact-preview.md`: the lint phase is
  *     carried ONLY on a refusal, and a pass is not carried at all);
+ *   - the `findingsByThreat` node       → {@link NOT_REPORTED_PHRASE} (S5: a threat level the
+ *     verdict did not carry is ABSENT, and absence means NOT REPORTED rather than "none found",
+ *     because a promised zero is a field that is empty in production);
  *   - the `classification-log/prune` operation → {@link DRY_RUN_PHRASE} and
  *     {@link CONFIRM_PHRASE} (S3: both transports);
  *   - any node that mentions `contradiction_cases` or `page_override` → `deprecated: true`
@@ -28,14 +31,22 @@
  * `preview`, `diff` and `artifact` stay refused on every job schema, because the preview is a ROUTE
  * and not a job field.
  *
+ * WHY THE THREAT COUNTS GET THEIR OWN PINS. The first version of that field modelled every level as
+ * required and documented MEDIUM and LOW as "Always 0", which is guaranteed-empty contract surface:
+ * a client renders it as "no medium finding exists" and is wrong whenever the classifier returned
+ * one. A level the verdict did not carry is ABSENT, so the pins below refuse a required level, a
+ * level documented at zero, and a level the `Threat` union does not declare — the last one read from
+ * the union rather than copied here.
+ *
  * Unit tier: file reads. No child process, no git, no network.
  */
 import { describe, expect, it } from "vitest";
 import type { JsonObject } from "./document.js";
 import { isJsonObject, loadDocument, operationsOf, schemasOf } from "./document.js";
-import { propertyNamesFrom } from "./literals.js";
+import { membersFrom, propertyNamesFrom } from "./literals.js";
 import { failureOf } from "./report.js";
 import { assertNoForbiddenJobProperties, descriptionOf, operationAt, schemaAnchored } from "./selectors.js";
+import { sourceLines } from "./source-text.js";
 import { assertXSourceHolds, splitXSource, xSourceString } from "./x-source.js";
 
 /** S3: the sentence that says the blocking tier has no production producer. */
@@ -46,6 +57,15 @@ export const LINT_ON_REFUSAL_PHRASE = "carried only when a verdict refused";
 
 /** S1: the sentence that says a passing verdict is NOT carried, and why that is a measurement. */
 export const LINT_NO_PROCEED_PHRASE = "proceed verdict is not carried";
+
+/** S5: the sentence that says an ABSENT threat level means NOT REPORTED, never "none found". */
+export const NOT_REPORTED_PHRASE = "an absent level means not reported";
+
+/** The file that declares the threat vocabulary, and the union that names every level. */
+const THREAT_SOURCE = "packages/foundation/src/lint-threat.ts";
+
+/** The opening of the union whose members are the levels a count may be keyed by. */
+const THREAT_UNION = "export type Threat =";
 
 /** S3: the prune default on both transports. */
 export const DRY_RUN_PHRASE = "dry-run by default";
@@ -147,6 +167,52 @@ describe("the job schema carries the lint phase the code now has", () => {
 
   it("models no field for pages, a preview, a diff or an artifact on any job schema", () => {
     assertNoForbiddenJobProperties(/^(pages|preview|diff|artifact)$/i, (pointer) => `${pointer} models an artifact field the job response does not carry`);
+  });
+});
+
+/** The threat levels the CODE declares, read from the union rather than copied here. */
+function threatMembers(): readonly string[] {
+  const opened = sourceLines(THREAT_SOURCE).findIndex((text) => text.startsWith(THREAT_UNION));
+  if (opened === -1) throw new Error(`${THREAT_SOURCE} declares no ${JSON.stringify(THREAT_UNION)} union`);
+  return [...membersFrom(THREAT_SOURCE, opened + 1)].sort();
+}
+
+/** The documented `findingsByThreat` node, failing by name when the document lost it. */
+function threatCountsNode(): JsonObject {
+  const counts = propertyNodeOf(schemaAnchored("export interface JobLintState"), "findingsByThreat");
+  if (counts === undefined) throw new Error("JobLintState must declare findingsByThreat");
+  return counts;
+}
+
+describe("the threat counts document only the levels the verdict carries (S5)", () => {
+  it("requires no threat level, because an unobserved level is absent rather than zero", () => {
+    const required = threatCountsNode()["required"];
+    // A required level is a promise that the count exists on every refusal, and the level a
+    // verdict did not carry cannot: emitting `0` for it is the rendering this pin forbids.
+    expect(Array.isArray(required) ? required : [], "a required level promises a count the verdict does not carry").toEqual([]);
+  });
+
+  it("says in the node's own words that an absent level is not reported", () => {
+    expect(descriptionOf(threatCountsNode()), `findingsByThreat must state ${JSON.stringify(NOT_REPORTED_PHRASE)}`).toContain(NOT_REPORTED_PHRASE);
+  });
+
+  it("documents the code's threat levels, each sourced, none promised at zero", () => {
+    const counts = threatCountsNode();
+    // The documented keys are the union's members, read from the source: a fourth level added to
+    // `Threat` fails here until the document carries it, and a level the union does not declare
+    // fails here as invented.
+    expect([...documentedProperties(counts)].sort()).toEqual([...threatMembers()]);
+    const problems = documentedProperties(counts).flatMap((name) => {
+      const pointer = `#/components/schemas/JobLintState/properties/findingsByThreat/properties/${name}`;
+      const node = propertyNodeOf(counts, name);
+      if (node === undefined) return [`${pointer} declares no schema`];
+      const issues = [...failureOf(() => assertXSourceHolds(pointer, node))];
+      // "Always 0" is the sentence that made MEDIUM and LOW guaranteed-empty fields in a consumed
+      // contract: a client renders it as "no finding of this class", which is not what it means.
+      if (/always 0\b/i.test(descriptionOf(node))) issues.push(`${pointer} is documented as a count that is always 0`);
+      return issues;
+    });
+    expect(problems, problems.join("\n")).toEqual([]);
   });
 });
 
