@@ -1,0 +1,2209 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ingest flow — host /api surface and the internal KG pipeline",
+    "version": "1.0.0",
+    "description": "The ingest flow as a client drives it: ingest, compile, the linter, the questions a blocked ingest raises, and the job a client polls. Every operation and every schema here carries x-source: path:line plus x-source-anchor, and packages/api/src/parity/openapi-ingest/ fails when either stops matching the code (S1, S2). Two surfaces share one listener and one port: the host /api mount, which is the frontend contract, and the KG Express sub-app under /stacks, which is INTERNAL and marked x-internal on every operation.\n\nNOT MODELLED, DELIBERATELY (S4): the operations contradiction_cases and page_override appear nowhere in this document. Neither has an implementation a client can reach: contradiction_cases has a table and a case store but no route and no tool on any transport, and page_override has no store at all, with no PUT or PATCH route on any transport. The parity suite hardcodes both in NOT_IMPLEMENTED_ANYWHERE (packages/api/src/parity/flow-surface-parity.test.ts:132). Modelling them would be modelling an operation that cannot fire.\n\nTWO NAMED BLOCKERS A UI WILL HIT (S15). (a) No production caller supplies classifyThreats — packages/wiki/src/dimensions/coordinator.ts:777 reads options.classifyThreats?.(input) ?? [] and every supplier in the tree is a test fixture — so the HIGH branch cannot fire today: the UI can be built but not exercised end to end. (b) The file-authority ingest path has no gate at all: packages/wiki/src/services/ingest/service.ts:521 returns through ingestAsFiles before ingestDimensions runs, so a file ingest cannot be blocked by any HIGH (the file says so itself at :517-520).\n\nERROR SURFACE (S5, L5b). Every /api operation answers errors in ONE envelope, {\"error\":{\"code\":\"…\",\"message\":\"…\"}} (packages/wiki/src/viewer/respond.ts:28-35), and a client branches on error.code. NO /api OPERATION EMITS A 422: the pydantic-shaped {\"detail\":[…]} belongs to the KG Express surface only (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20), and it is documented here on the three KG operations where it is real. Each error response below states whether a client branches on it (x-client-action: branch) or must treat it as fatal (x-client-action: fatal). The generic 500 has TWO bodies, both real: the internal_error envelope, and the dispatcher's empty-body fallback — zero bytes, no Content-Type, no error.code (packages/api/src/host/server.ts:699-702) — which is fatal and opaque because there is nothing to branch on.\n\nAUTHENTICATION, TWO DIFFERENT SURFACES. The ten /api operations carry NO credential: they are guarded by the viewer's origin policy, applied on this mount per request (passesOriginPolicy, packages/api/src/host/api.ts:484-490), which rejects a Host, Origin or Sec-Fetch-Site the bind does not accept with 403 and stamps the security headers. Their `security` is therefore an explicit empty requirement, not an omission. The three /stacks operations are the KG Express sub-app and DO carry a credential: the raw X-API-Key value, compared by exact equality, and fail-open when AKS_API_KEY is unset (packages/llmwiki-kg/ts/src/auth.ts).",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:4173",
+      "description": "The host listener: the viewer's default bind. The mutation mount and the viewer share this one port."
+    }
+  ],
+  "tags": [
+    {
+      "name": "ingest",
+      "description": "The mutation mount (packages/api/src/host/api.ts), mounted BEFORE the viewer."
+    },
+    {
+      "name": "jobs",
+      "description": "The async job read and the two recovery verbs. Reads are the viewer's; recovery mutates and lives on the mount."
+    },
+    {
+      "name": "resolutions",
+      "description": "The questions a blocked ingest raises, and the two answers a human can give."
+    },
+    {
+      "name": "kg-internal",
+      "description": "The KG Express sub-app. INTERNAL: a frontend must not call these."
+    }
+  ],
+  "paths": {
+    "/api/ingest": {
+      "post": {
+        "tags": [
+          "ingest"
+        ],
+        "operationId": "ingestSource",
+        "summary": "Ingest one source and compile the wiki, or queue the work as a job",
+        "x-source": "packages/api/src/host/api.ts:880",
+        "x-source-anchor": "pathname === \"/api/ingest\"",
+        "x-reachable-today": true,
+        "description": "The one call that both ingests a source and compiles the wiki; { \"compile\": false } opts out of the second half, and { \"async\": true } answers 202 with a job instead of waiting.\n\nORDER A CLIENT MAY RELY ON (S11). The wiki dimension runs the lint BETWEEN preparation and commit: prepareEveryDimension (packages/wiki/src/dimensions/coordinator.ts:770), then classifyThreats (:777), then the verdict (:789), then either blockOnVerdict (:796) or commitOrReport (:799). So a refusal means nothing was committed, and it also means the prepared write already existed and was discarded — there is no window in which a client sees a half-written ingest.\n\nTHE 409 IS UNREACHABLE IN PRODUCTION TODAY (S3, S15a). No production rule declares a HIGH threat (packages/foundation/src/lint-threat.ts:41-44: HIGH is reachable only by an explicit declaration, and the default table maps error to MEDIUM), and no production caller supplies classifyThreats: coordinator.ts:777 reads options.classifyThreats?.(input) ?? [], whose only suppliers in the tree are test fixtures. Implement the 409 and do not expect it. The KG half of the same block is equally fixture-only.\n\nTHE FILE-AUTHORITY BLOCKER (S15b). When no database is configured, packages/wiki/src/services/ingest/service.ts:521 returns through ingestAsFiles BEFORE ingestDimensions — the only caller of the gate — so a file-authority ingest cannot be blocked by any HIGH. The source says so at :517-520.\n\nBODY VALIDATION IS HAND-ROLLED: the body is not schema-validated. There is no Zod on this surface: readJsonBody bounds the body at 64 KiB (packages/api/src/host/api-resolutions.ts:49), readIngestRequest casts the parsed value (packages/api/src/host/api.ts:297) and checks only `source` (api.ts:299). Unknown fields are ignored, not rejected.\n\nNO 422 (L5b). This operation never answers 422; its errors are the {error:{code,message}} envelope, plus the 409 blocked body documented below.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestRequest"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack to ingest into. The query string WINS over the body field of the same name (packages/api/src/host/api.ts:388-393).",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/api/src/host/api.ts:392",
+            "x-source-anchor": "searchParams.get(\"stackId\")"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synchronous run: the ingest result with `compiled` and `compileBusy` alongside it. `compiled` is null only when the request sent \"compile\": false, and `compileBusy` is true when the compile never started because another mutation held the lock (packages/api/src/host/api.ts:442).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-source": "packages/api/src/host/api.ts:442",
+                  "x-source-anchor": "compileBusy: compiled.busy === true"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Queued: { \"async\": true } answers with the job identity and runs the work detached (packages/api/src/host/api.ts:240).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed request: a missing or blank `source`, a malformed stackId, or a body that is not valid JSON. Branch on error.code = invalid_request to show the field; there is nothing to retry unchanged.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy before the handler runs (packages/api/src/host/api.ts:484-490). Fatal for this deployment: the client's Origin or Host does not match the bind.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Two different conflicts share this status, and a client must read the body to tell them apart. When the body is {code: ingest_blocked_by_threat} it is the HIGH refusal (unreachable in production today; see the operation description) and a human must answer it — read pending.token and pending.remediation[]. When it is {error:{code: busy}} another mutation holds the project lock and the request may be retried.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/IngestBlockedByThreat"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvelope"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body exceeded 65536 bytes (MAX_BODY_BYTES, packages/api/src/host/api-resolutions.ts:49). Fatal: send a smaller source reference.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error with the thrown message, OR the dispatcher's fallback with an EMPTY body, no Content-Type and no error.code. Both are fatal for the caller: the empty one cannot be branched on at all.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A Stack refusal the deployment cannot serve (stack_lookup_failed), or a host with no job registry asked for an async run (jobs_unavailable). Branch on error.code.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/compile": {
+      "post": {
+        "tags": [
+          "ingest"
+        ],
+        "operationId": "compileWiki",
+        "summary": "Compile sources/ into the wiki without ingesting",
+        "x-source": "packages/api/src/host/api.ts:885",
+        "x-source-anchor": "pathname === \"/api/compile\"",
+        "x-reachable-today": true,
+        "description": "Compiles the sources directory into wiki pages. It reads NO body at all — the Stack can only arrive as ?stackId= (packages/api/src/host/api.ts:494-500) — and it answers 200 with the compile result plus an additive `dimensions` report.\n\nNO 422. This operation emits the {error:{code,message}} envelope only.",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack to compile. With a database configured, a request that names no Stack is refused by name.",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/api/src/host/api.ts:541",
+            "x-source-anchor": "async function queryStackOf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The compile result, with `dimensions` added (packages/api/src/host/api.ts:522).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-source": "packages/api/src/host/api.ts:522",
+                  "x-source-anchor": "dimensions: compileReportOf(result)"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed stackId. Branch on error.code = invalid_request.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Two conflicts. {error:{code: busy}} meansanother compile is in progress and the request never started — retry it. {error:{code: stack_unnamed}} means the request named no Stack.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error with the thrown message, OR the dispatcher's EMPTY-bodied fallback. Fatal either way.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The Stack lookup could not reach the database (stack_lookup_failed). Branch: the deployment, not the request, is at fault.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/lint": {
+      "post": {
+        "tags": [
+          "ingest"
+        ],
+        "operationId": "lintWiki",
+        "summary": "Run the wiki linter over one Stack and answer its report",
+        "x-source": "packages/api/src/host/api.ts:586",
+        "x-source-anchor": "pathname !== \"/api/lint\"",
+        "x-reachable-today": true,
+        "description": "THE LINTER STEP. It calls the same lint(root, env) entry point the lint_wiki MCP tool calls and answers its report unwrapped — errors, warnings, info, results and the eight-axis health report. It reads no body, writes nothing, and takes its Stack from ?stackId= only.\n\nTHIS ROUTE IS NOT IN THE PROSE CONTRACT. docs/ingest-api-contract.md never documents it: grep \"api/lint\" over that file returns nothing, its host count is 9 where the dispatcher serves 10, and its own derivation greps could not match this branch even if it had been present. The code claims and answers it (packages/api/src/host/api.ts:585-595, dispatched at :893), and this document is the first machine-readable place the lint step appears on the documented surface.\n\nIT IS ALSO THE ONLY WAY A CLIENT SEES FINDINGS BEFORE A DECISION. The job response carries no lint result (see the IngestJob schema), so a client that must show a user what a refusal was about reads this operation — and it reports findings whether or not anything was held.\n\nNO 422. The {error:{code,message}} envelope only.",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack whose corpus is linted. A run against the wrong Stack reports findings about a corpus the caller never asked about.",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/api/src/host/api.ts:541",
+            "x-source-anchor": "async function queryStackOf"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The LintSummary the linter returns, unwrapped (packages/api/src/host/api.ts:591): counts, `results[]` of findings, and the `health` axes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-source": "packages/api/src/host/api.ts:591",
+                  "x-source-anchor": "await lint(root, buildIngestEnv"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A malformed stackId. Branch on error.code = invalid_request.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "{error:{code: stack_unnamed}} when the request named no Stack. Branch: retry with ?stackId=.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error, OR the dispatcher's EMPTY-bodied fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/ingest/jobs": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "operationId": "listIngestJobs",
+        "summary": "Every ingest job this host can describe, newest transition first",
+        "x-source": "packages/wiki/src/viewer/api-ingest-jobs.ts:53",
+        "x-source-anchor": "INGEST_JOBS_PATH = \"/api/ingest/jobs\"",
+        "x-reachable-today": true,
+        "description": "The viewer's read (registration at packages/wiki/src/viewer/server.ts:323, dispatch at :269-271). It merges the live registry with the durable rows, live entries winning on the same id, and attaches a derived `statusReason` to every job. Durable listings are capped at 50 rows (api-ingest-jobs.ts:50).\n\nNO 422. This read emits the {error:{code,message}} envelope only.\n\nTHE JOB RESPONSE CARRIES NO LINT RESULT (S8): there is no field of any kind that says whether linting ran, what it found, or whether it blocked. Lint is a separate request — POST /api/lint — and the gap is stated on the IngestJob schema rather than modelled as a field here.",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack to read. Absent means the host's own view. A malformed id answers 400 invalid_stack_id; a Stack that cannot be read answers its own Stack refusal.",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/wiki/src/viewer/api-ingest-jobs.ts:311",
+            "x-source-anchor": "stackIdProblem(stackId) !== undefined"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ \"jobs\": [IngestJob…] } (packages/wiki/src/viewer/api-ingest-jobs.ts:268).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "jobs"
+                  ],
+                  "properties": {
+                    "jobs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/IngestJob"
+                      }
+                    }
+                  },
+                  "x-source": "packages/wiki/src/viewer/api-ingest-jobs.ts:268",
+                  "x-source-anchor": "jobs: await collectionJobs(reads)"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "{error:{code: invalid_stack_id}} for a malformed id. Fatal for this request shape; fix the id.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the viewer's origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "{error:{code: unknown_stack}}. Branch: the id names no Stack.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "{error:{code: stack_unnamed}} or {error:{code: stack_inactive}}. Branch: name an active Stack.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error, OR the dispatcher's EMPTY-bodied fallback (packages/api/src/host/server.ts:699-702), which this read can reach because answerJobRead rethrows everything but the unnamed-Stack refusal (api-ingest-jobs.ts:272-275). Fatal and opaque when empty.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "{error:{code: jobs_unavailable}} — this host tracks no jobs at all, so stop polling (api-ingest-jobs.ts:226-228). Branch, once.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/ingest/jobs/{jobId}": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "operationId": "getIngestJob",
+        "summary": "One job's state, with the reason a client renders",
+        "x-source": "packages/wiki/src/viewer/api-ingest-jobs.ts:56",
+        "x-source-anchor": "INGEST_JOBS_PREFIX = \"/api/ingest/jobs/\"",
+        "x-reachable-today": true,
+        "description": "The poll a client drives a stepper from. A named Stack skips the live lookup entirely, because the registry is stack-agnostic and a job id belonging to another Stack would otherwise be served as this one's (api-ingest-jobs.ts:323-326).\n\nNO 422. The {error:{code:message}} envelope only.\n\nS12 — THE COMPILED ARTIFACT IS NOT CARRIED BEFORE THE DECISION. This response is the whole of what a client knows about a job, and it carries statuses, stages, counts and failure text — never pages, findings, a diff or a preview. A client cannot show a user what they are being asked about from this response; see the IngestJob schema for the gap and for where the artifact is reachable instead.",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "The job id, of the form ing_<ULID>. The viewer decodes it (api-ingest-jobs.ts:316); an empty id answers 404 with the message \"no ingest job ''\".",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/wiki/src/viewer/api-ingest-jobs.ts:316",
+            "x-source-anchor": "decodeURIComponent(remainder)"
+          },
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack the job belongs to. A job id from another Stack is not served under this one.",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/wiki/src/viewer/api-ingest-jobs.ts:311",
+            "x-source-anchor": "stackIdProblem(stackId) !== undefined"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One IngestJob, with `statusReason` and `stalledSince` attached by the read (api-ingest-jobs.ts:343).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "{error:{code: invalid_stack_id}}. Fatal for this request shape.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Two wordings, one code — {error:{code: job_not_found}}. This route says \"no ingest job '<id>'\" (api-ingest-jobs.ts:340) and the mutation mount says \"No ingest job '<id>' for this Stack.\" (packages/api/src/host/api.ts:816). Branch on the CODE, never the sentence. Fatal for polling: the job does not exist.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "{error:{code: stack_unnamed}} or {error:{code: stack_inactive}}. Branch.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error, OR the EMPTY-bodied dispatcher fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "{error:{code: jobs_unavailable}}. Stop polling (api-ingest-jobs.ts:226-228).",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      },
+      "delete": {
+        "tags": [
+          "jobs"
+        ],
+        "operationId": "deleteIngestJob",
+        "summary": "Clear one settled job row",
+        "x-source": "packages/api/src/host/api.ts:604",
+        "x-source-anchor": "JOB_PATH_PREFIX = \"/api/ingest/jobs/\"",
+        "x-reachable-today": true,
+        "description": "A MUTATION, so it lives on the mount that checks the origin policy per request (packages/api/src/host/api.ts:604-612). The policy is not reimplemented here: deleteRecoverableJob decides what may be removed and deletes at the version it decided on.\n\nThe request NAMES its Stack by query only; a host with no database answers 503 jobs_unavailable rather than inventing a file-mode policy (api.ts:641).\n\nNO 422. The {error:{code:message}} envelope only.",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "The job id. jobIdFromPath refuses an empty id, a nested path and any percent-escape, so a %-escaped id is another mount's request rather than a delete (packages/api/src/host/api.ts:623-628).",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/api/src/host/api.ts:626",
+            "x-source-anchor": "raw.includes(\"%\")"
+          },
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack the job belongs to; required when a database is configured.",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/api/src/host/api.ts:361",
+            "x-source-anchor": "async function stackRefusalFor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ \"deleted\": true, \"jobId\": \"<id>\" } (packages/api/src/host/api.ts:778).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deleted",
+                    "jobId"
+                  ],
+                  "properties": {
+                    "deleted": {
+                      "const": true
+                    },
+                    "jobId": {
+                      "type": "string"
+                    }
+                  },
+                  "x-source": "packages/api/src/host/api.ts:778",
+                  "x-source-anchor": "writeJson(res, 200, { deleted: true, jobId })"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "{error:{code: job_not_found}}. Branch: nothing to clear.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Three distinct conflicts, each with its own code (packages/api/src/host/api.ts:610-614): job_still_working (the job is inside the stuck bound and may be running), job_changed (it moved between the decision and the delete), mirror_pending (a mirror write for this job is still landing — retry the delete). Branch on the code.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error, OR the EMPTY-bodied fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "{error:{code: jobs_unavailable}} — this host keeps jobs in memory only, so there is no durable row to recover (packages/api/src/host/api.ts:641).",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/ingest/jobs/{jobId}/retry": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "operationId": "retryIngestJob",
+        "summary": "Run the same source again, as a NEW job",
+        "x-source": "packages/api/src/host/api.ts:607",
+        "x-source-anchor": "RETRY_PATH_SUFFIX = \"/retry\"",
+        "x-reachable-today": true,
+        "description": "The row this request names is READ and never written: no status is rewritten and no counter is bumped, because a retry that marked the old row retried would erase what actually happened. The work goes through the same accepted-ingest path a new ingest uses, so it answers exactly what starting one answers — 202 with the NEW job id — and inherits that path's refusals (packages/api/src/host/api.ts:804-830).\n\nThe retry gate asks the same policy the delete asks, so a job that may not be deleted may not be re-run either.\n\nNO 422. The {error:{code:message}} envelope only.",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "description": "The job whose source is re-run. The id is read, never written.",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/api/src/host/api.ts:626",
+            "x-source-anchor": "raw.includes(\"%\")"
+          },
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": false,
+            "description": "The Stack the job belongs to.",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/api/src/host/api.ts:361",
+            "x-source-anchor": "async function stackRefusalFor"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "A NEW job, exactly as POST /api/ingest with \"async\": true answers (packages/api/src/host/api.ts:810).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestJobAccepted"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "{error:{code: job_not_found}, message: \"No ingest job '<id>' for this Stack.\"} (packages/api/src/host/api.ts:816). Fatal for this retry.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "{error:{code: job_still_working}} — the job is inside the stuck bound, so a second ingest of it is exactly how the reported hang was produced (packages/api/src/host/api.ts:823). Branch: wait for the bound, then retry.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error, OR the EMPTY-bodied fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "{error:{code: jobs_unavailable}} — memory-only host, or a Stack lookup that could not reach the database.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/ingest/resolutions": {
+      "get": {
+        "tags": [
+          "resolutions"
+        ],
+        "operationId": "listPendingResolutions",
+        "summary": "The decisions a Stack is still waiting on",
+        "x-source": "packages/api/src/host/api-resolutions.ts:52",
+        "x-source-anchor": "RESOLUTIONS_PATH = \"/api/ingest/resolutions\"",
+        "x-reachable-today": false,
+        "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10). Nothing is ever held, so this list is always empty: no production rule declares a HIGH threat and no production caller supplies classifyThreats (packages/wiki/src/dimensions/coordinator.ts:777), which is what would put a record here at all. Build the screen; do not expect data.\n\nThe Stack is a required input and its SHAPE is checked before the store is read, so a malformed id answers 400 instead of an empty list. The listing carries the decision and never the held artifact — a list is not a place to ship a source document (api-resolutions.ts:187-192) — and only records still `pending` and inside their TTL appear (listPendingResolutionsForStack).\n\nNO 422. The {error:{code:message}} envelope only.",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "query",
+            "required": true,
+            "description": "The Stack whose waiting decisions are wanted. Missing or blank answers 400 with \"a resolution listing requires ?stackId=<stack>\" (api-resolutions.ts:201).",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/api/src/host/api-resolutions.ts:200",
+            "x-source-anchor": "stackId === null || stackId.trim() === \"\""
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ \"pending\": [PendingResolutionView…] } (packages/api/src/host/api-resolutions.ts:209). Empty today.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "pending"
+                  ],
+                  "properties": {
+                    "pending": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PendingResolutionView"
+                      }
+                    }
+                  },
+                  "x-source": "packages/api/src/host/api-resolutions.ts:209",
+                  "x-source-anchor": "pending: await listPendingResolutionsForStack"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "{error:{code: invalid_request}} — no stackId, or a malformed one. Fatal for this request shape.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error, OR the EMPTY-bodied fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/ingest/resolutions/{token}/justify": {
+      "post": {
+        "tags": [
+          "resolutions"
+        ],
+        "operationId": "justifyPendingResolution",
+        "summary": "Accept a block: publish the held artifact and record the justification",
+        "x-source": "packages/api/src/host/api-resolutions.ts:55",
+        "x-source-anchor": "const DECISIONS = [\"justify\", \"reject\"]",
+        "x-reachable-today": false,
+        "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10): nothing is held, so no token exists to justify. The route is built and pinned; the producer is missing (see the list operation).\n\nWHAT GETS PERSISTED (S14). The response shows what the decision left behind: the token, the Stack, artifactPath, writeStatus, one acceptance per resolution key (accepted[] with its evidenceFingerprint) and the findingIds it covered. The acceptance is written AFTER the commit and not before, so a suppression is never recorded for something that never published; the record is then closed as `resolved` and the same token can never commit twice (packages/wiki/src/services/resolution/resolution-actions.ts:410-420).\n\nTHE SECOND RUN SHOWS THE FINDING GONE WHILE ITS SIBLINGS OF THE SAME RULE REMAIN: suppression is per finding key, not per rule. resolutionKeyOf returns the per-finding wf: id for anything that is not a contradiction (packages/wiki/src/dimensions/review-hold.ts:196-198), so a sibling carries a different key and keeps reporting. This is entailed by the key derivation and asserted by no test — treat it as a code-level guarantee, not a pinned one.\n\nTHE BODY IS NOT VALIDATED BY A SCHEMA: the body is not schema-validated, and a hand-rolled guard (motiveOf) rejects a non-object body or a motive that is not a non-blank string; the token grammar is checked BEFORE the body is read, so a token that could not name a record never reaches the filesystem.\n\nNO 422. The {error:{code:message}} envelope and the resolution_refused envelope only.",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The pending token from the 409 body (pending.token) or the listing. It must match the store's filename grammar — /^[A-Za-z0-9_-]+$/ — and is checked BEFORE the body is read (packages/api/src/host/api-resolutions.ts:61, gate at :277).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "x-source": "packages/api/src/host/api-resolutions.ts:61",
+            "x-source-anchor": "const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MotiveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ \"outcome\": \"justified\", …JustifyOutcome } (packages/api/src/host/api-resolutions.ts:253).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "outcome"
+                      ],
+                      "properties": {
+                        "outcome": {
+                          "const": "justified"
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/JustifyOutcome"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Three shapes, all fatal for the request: resolution_refused with reason malformed-token or missing-motive (status table at api-resolutions.ts:70-77), or {error:{code:invalid_request}} for a body that is not valid JSON or has no usable motive.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "resolution_refused with reason unresolvable-record — the token names nothing. Branch: refresh the listing and give up on this token.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "resolution_refused with reason expired, not-pending or missing-fingerprint — the record is past its TTL, already decided, or cannot name its evidence. Branch: the decision is no longer available. Also {error:{code:busy}} when another mutation holds the project lock (the justify commits, so it takes the lock).",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "{error:{code:invalid_request}, message:\"body exceeds 65536 bytes\"}. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error, OR the EMPTY-bodied fallback. Fatal — and this is the one route where a fault can land mid-commit, so a retry may see not-pending.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/api/ingest/resolutions/{token}/reject": {
+      "post": {
+        "tags": [
+          "resolutions"
+        ],
+        "operationId": "rejectPendingResolution",
+        "summary": "Refuse a block and name what must change",
+        "x-source": "packages/api/src/host/api-resolutions.ts:55",
+        "x-source-anchor": "const DECISIONS = [\"justify\", \"reject\"]",
+        "x-reachable-today": false,
+        "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10): nothing is held, so no token exists to reject.\n\nA REJECT IS A DISCARD, NOT A ROLLBACK (S13). There is no rollback endpoint, and this document models none. The refusal precedes the write — the verdict runs BEFORE any commit on both dimensions (packages/wiki/src/dimensions/coordinator.ts:777-796 and packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:295-296, above the first write at :302) — so by the time a human rejects, the prepared artifact is already discarded and there is nothing to undo. A rejection therefore publishes nothing, suppresses nothing, and records no acceptance; the held artifact is dropped. Returning to the start means re-ingesting the corrected document fresh.\n\nTHE HONEST COST: for the KG a fresh start re-extract, and re-extraction runs the model again — the compile is a language-model call, not a replay. The wiki side replays nothing either: a new ingest re-runs its pipeline. Budget for a second model call, not a resumed one.\n\nThe response names, per finding, what is wrong and what must change (remediation[]), plus nextStep, so a client does not have to infer the consequence.\n\nThe body is not schema-validated here either: the same hand-rolled motiveOf guard as justify.\n\nNO 422. The {error:{code:message}} envelope only.",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The pending token. Same grammar and same pre-body check as justify (packages/api/src/host/api-resolutions.ts:61, gate at :277).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "x-source": "packages/api/src/host/api-resolutions.ts:61",
+            "x-source-anchor": "const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MotiveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ \"outcome\": \"rejected\", …RejectOutcome } (packages/api/src/host/api-resolutions.ts:253).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "outcome"
+                      ],
+                      "properties": {
+                        "outcome": {
+                          "const": "rejected"
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/RejectOutcome"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "resolution_refused (malformed-token or missing-motive) or {error:{code:invalid_request}}. Fatal for the request.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "resolution_refused with reason unresolvable-record. Branch: the token names nothing.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "resolution_refused with reason expired or not-pending. Branch: the decision is no longer available (a rejection is final for the token).",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "{error:{code:invalid_request}, message:\"body exceeds 65536 bytes\"}. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error, OR the EMPTY-bodied fallback. Fatal.",
+            "x-client-action": "fatal",
+            "x-body-alternative": "empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
+    "/stacks/{stackId}/documents/{docId}/ingest": {
+      "post": {
+        "tags": [
+          "kg-internal"
+        ],
+        "operationId": "kgIngestPhaseOne",
+        "summary": "INTERNAL — phase one: chunk and embed a stored document",
+        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185",
+        "x-source-anchor": "router.post(\"/stacks/:stackId/documents/:doc_id/ingest\"",
+        "x-reachable-today": true,
+        "x-internal": true,
+        "description": "INTERNAL. This is the KG Express sub-app, served on the same listener under a different prefix and a different trust boundary (X-API-Key, fail-open when unset). A FRONTEND MUST NOT CALL IT: the frontend contract is the /api surface, and the prose contract already places these two routes on the internal side (docs/ingest-api-contract.md §2). It is documented here for completeness, and because the pydantic-shaped 422 below is real on this surface and only on this surface.\n\nPHASE ONE ONLY: it stores a document's chunks. It extracts nothing and calls no model, so phase two (…/compile) is what can refuse.\n\nBODY: the document is already stored, so this request carries no body fields this contract documents; the path parameters are the whole input.\n\n422 IS REAL HERE (S5, L5b): a malformed :stackId or :doc_id answers 422 with the pydantic {\"detail\":[…] } array built by toFastApiValidationError (packages/llmwiki-kg/ts/src/routes/ingest/request.ts:35, :44; sent at packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20).",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "path",
+            "required": true,
+            "description": "The Stack. A malformed UUID answers 422 with detail[0].loc = [\"path\",\"stackId\"] (request.ts:35).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/request.ts:35",
+            "x-source-anchor": "toFastApiValidationError(parsed.error, \"path\""
+          },
+          {
+            "name": "docId",
+            "in": "path",
+            "required": true,
+            "description": "The stored document. A malformed id answers 422 with detail[0].loc = [\"path\",\"doc_id\"] (request.ts:44).",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/request.ts:44",
+            "x-source-anchor": "toFastApiValidationError(parsed.error, \"path\""
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Phase one completed: the chunks are stored.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185",
+                  "x-source-anchor": "documents/:doc_id/ingest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The router-level X-API-Key check. Fatal: an internal caller with the wrong key has no retry.",
+            "x-client-action": "fatal"
+          },
+          "422": {
+            "description": "THE PYDANTIC-SHAPED VALIDATION ERROR, and the only surface here that has one: {\"detail\":[{ \"type\", \"loc\", \"msg\", \"input\" }]} (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20). Fatal for the request — the loc names the offending parameter.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PydanticValidationError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An internal fault (the wiring refused with IngestWiringError, or a storage failure). Fatal for the caller. This surface has no empty-body fallback: its errors answer apiError(…).",
+            "x-client-action": "fatal"
+          }
+        },
+        "security": [
+          {
+            "kgApiKey": []
+          }
+        ]
+      }
+    },
+    "/stacks/{stackId}/documents/{docId}/compile": {
+      "post": {
+        "tags": [
+          "kg-internal"
+        ],
+        "operationId": "kgCompilePhaseTwo",
+        "summary": "INTERNAL — phase two: extract the graph, gated before the first write",
+        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189",
+        "x-source-anchor": "documents/:doc_id/compile",
+        "x-reachable-today": true,
+        "x-internal": true,
+        "description": "INTERNAL. A FRONTEND MUST NOT CALL IT — same sub-app, same trust boundary, and the prose contract places it on the internal side (docs/ingest-api-contract.md §2).\n\nTHE GATE RUNS BEFORE THE FIRST WRITE (S11). This is the KG's real order and it is NOT the human's mental model of compile-then-lint: readBoundVerdict (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:295) and refuseUnlessClear (:296) run above extractAndSynthesize (:299) and above prepareIngest, the first write (:302). The file states the reason at :291-294 — a refusal after prepareIngest would leave committed graph rows behind while telling the caller the ingest did not complete. So on this surface the verdict is read at the HEAD, before any model call and before any row; on the wiki dimension the lint instead runs between preparation and commit.\n\nWHAT A CLIENT MAY RELY ON, on both surfaces: a refusal means nothing was committed. What it may NOT rely on: that the compiled output existed before the lint ran. It did not, here.\n\nTHE BLOCK IS FIXTURE-ONLY TOO: no shipped KG rule emits a HIGH threat (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:116-118), so this refusal is reachable only from an injected finding reader.\n\nREACHABLE BEFORE THE COMMIT: the extraction PLAN. A request may ask for a dry run (?dryRun=), which answers the planned extraction request count and writes nothing (compile.ts:591). That is a plan, not the compiled artifact.\n\n422 IS REAL HERE: a malformed path parameter or a malformed ?dryRun= answers 422 with the pydantic {\"detail\":[…] } array (request.ts:35, :44, :193).",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "path",
+            "required": true,
+            "description": "The Stack. A malformed UUID answers 422 (request.ts:35).",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/request.ts:35",
+            "x-source-anchor": "toFastApiValidationError(parsed.error, \"path\""
+          },
+          {
+            "name": "docId",
+            "in": "path",
+            "required": true,
+            "description": "The stored document whose chunks phase two reads. A malformed id answers 422 (request.ts:44).",
+            "schema": {
+              "type": "string"
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/request.ts:44",
+            "x-source-anchor": "toFastApiValidationError(parsed.error, \"path\""
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "description": "Ask for the PLAN instead of the work: answers the planned extraction request count and writes nothing (packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:447, :484). A malformed value answers 422 with loc [\"query\",\"dryRun\"] (request.ts:193).",
+            "schema": {
+              "type": "boolean"
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:447",
+            "x-source-anchor": "const dryRun = parseDryRun(req);"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The commit landed, and only then is the body written — res.status(200).json(compiled.committed) at packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:606, so no client can see pre-commit state through this response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:606",
+                  "x-source-anchor": "res.status(200).json(compiled.committed)"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The router-level X-API-Key check. Fatal.",
+            "x-client-action": "fatal"
+          },
+          "404": {
+            "description": "apiError(404) — the document is not in this Stack, or its file is missing on disk (packages/llmwiki-kg/ts/src/routes/ingest/request.ts:202). Fatal: nothing to compile.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The pre-write gate refused the run: a Stack lint verdict of `review`, answered with this surface's own apiError envelope carrying the refusal sentence and every finding that blocked it (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:235, :302). Nothing was written and no provider was called. Branch — but the block is reachable only from fixtures today.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "THE PYDANTIC-SHAPED VALIDATION ERROR for a malformed path parameter or ?dryRun= — {\"detail\":[{type, loc, msg, input}]} (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20). Fatal; loc names the parameter.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PydanticValidationError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "An internal fault, including the wiring refusal (IngestWiringError) when no bounded transaction runner is injected. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "kgApiKey": []
+          }
+        ]
+      }
+    },
+    "/stacks/{stackId}/classification-log/prune": {
+      "post": {
+        "tags": [
+          "kg-internal"
+        ],
+        "operationId": "pruneClassificationLog",
+        "summary": "INTERNAL — the explicit retention operation for classifier failure events",
+        "x-source": "packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:261",
+        "x-source-anchor": "classification-log/prune",
+        "x-reachable-today": true,
+        "x-internal": true,
+        "description": "INTERNAL. A FRONTEND MUST NOT CALL IT. It is the maintenance step's prune, documented because S3 requires the caveat to live in the spec, and because this is the one route in the flow that DESTROYS rows.\n\nDRY-RUN BY DEFAULT, AND CONFIRM REQUIRED FOR DESTRUCTION — on BOTH transports (S3). The rule lives in the storage layer, not in either transport: packages/llmwiki-kg/ts/src/routes/classification-log/prune.ts:272 reads `const dryRun = request.confirm !== true;`, so anything other than the literal confirm=true counts nothing and deletes nothing. The MCP twin kg_maintenance reaches the SAME function by mode (packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:20-23, :122-124), which is what makes this one rule rather than two.\n\nALWAYS DRY-RUN FIRST: call it with no query at all, read matchedCount, and only then repeat the call with confirm=true and a retentionDays you have checked. The success body carries exactly five keys — dryRun, retentionDays, cutoff, matchedCount, deletedCount — and deletedCount is always 0 on a dry run.\n\nThere is NO 404: this is a bounded operation over a set, not a lookup, so a Stack holding no eligible rows — including one that does not exist — reports zero (router.ts:70).\n\n422 IS REAL HERE: a malformed :stackId or query parameter answers 422 in the same pydantic {\"detail\":[…] } shape the sibling ingest routers answer with (router.ts:264).",
+        "parameters": [
+          {
+            "name": "stackId",
+            "in": "path",
+            "required": true,
+            "description": "The one Stack whose failure rows may be pruned. A malformed id answers 422 with loc [\"path\",\"stackId\"].",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:150",
+            "x-source-anchor": "const stackId = parseStackId(req.params[\"stackId\"]);"
+          },
+          {
+            "name": "retentionDays",
+            "in": "query",
+            "required": false,
+            "description": "The window actually applied, echoed in the response. Optional positive integer in [1, 3650], default 30 (DEFAULT_CLASSIFICATION_FAILURE_RETENTION_DAYS). Zero, fractional, out-of-range or non-numeric answers 422.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650,
+              "default": 30
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:114",
+            "x-source-anchor": "const PruneQuery = z.object({"
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "required": false,
+            "description": "Only the literal \"true\" deletes. The only accepted spellings are \"true\" and \"false\"; every other value — yes, 1, on, an empty string — answers 422, because a coerced truthy string is not a confirmation to delete stored rows. Default false, which is the dry run.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "default": "false"
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:106",
+            "x-source-anchor": "const CONFIRM_VALUES = [\"true\", \"false\"] as const;"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exactly five keys, in this order: {dryRun, retentionDays, cutoff, matchedCount, deletedCount} (packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:202-211, sent at :233). deletedCount is 0 unless confirm=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "dryRun",
+                    "retentionDays",
+                    "cutoff",
+                    "matchedCount",
+                    "deletedCount"
+                  ],
+                  "properties": {
+                    "dryRun": {
+                      "type": "boolean"
+                    },
+                    "retentionDays": {
+                      "type": "integer"
+                    },
+                    "cutoff": {
+                      "type": "string"
+                    },
+                    "matchedCount": {
+                      "type": "integer"
+                    },
+                    "deletedCount": {
+                      "type": "integer"
+                    }
+                  },
+                  "x-source": "packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:233",
+                  "x-source-anchor": "res.status(200).json(responseBody(outcome));"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The router-level X-API-Key check, shared with the ingest router. Fatal.",
+            "x-client-action": "fatal"
+          },
+          "422": {
+            "description": "A malformed :stackId or query parameter, in the same {\"detail\":[…]} array the sibling ingest routers answer with (packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:264). Nothing is deleted. Fatal for the request; loc names the parameter.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PydanticValidationError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The deployment has no bounded transaction runner and the wiring is refused with IngestWiringError rather than degraded quietly. Fatal.",
+            "x-client-action": "fatal"
+          }
+        },
+        "security": [
+          {
+            "kgApiKey": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "IngestRequest": {
+        "type": "object",
+        "description": "The ingest body. HAND-ROLLED: the parsed value is CAST to this shape and only `source` is inspected, so unknown fields are silently ignored rather than rejected.",
+        "x-validation": "hand-rolled",
+        "x-source": "packages/api/src/host/api.ts:118",
+        "x-source-anchor": "interface IngestRequest {",
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A URL or a path. Must be a string and must not be blank, or the request answers 400 with \"body must be {\\\"source\\\": \\\"<url-or-path>\\\"}\".",
+            "x-source": "packages/api/src/host/api.ts:299",
+            "x-source-anchor": "typeof source !== \"string\" || source.trim() === \"\""
+          },
+          "compile": {
+            "type": "boolean",
+            "default": true,
+            "description": "Set false to ingest WITHOUT compiling. Only the literal false is meaningful: the handler compares to false, not to truthiness.",
+            "x-source": "packages/api/src/host/api.ts:213",
+            "x-source-anchor": "const compile = request.compile !== false;"
+          },
+          "async": {
+            "type": "boolean",
+            "default": false,
+            "description": "Answer 202 with a job id immediately and run the work detached. Only the literal true is meaningful.",
+            "x-source": "packages/api/src/host/api.ts:271",
+            "x-source-anchor": "if (request.async === true) {"
+          },
+          "stackId": {
+            "type": "string",
+            "description": "The Stack to write into, when it is not the one the host was started with. The ?stackId= query wins over this field.",
+            "x-source": "packages/api/src/host/api.ts:392",
+            "x-source-anchor": "searchParams.get(\"stackId\")"
+          }
+        }
+      },
+      "MotiveRequest": {
+        "type": "object",
+        "description": "The decision body a justify or a reject sends. HAND-ROLLED by motiveOf: a body that is not an object, or a motive that is not a non-blank string, is refused with 400 before any record is read or written.",
+        "x-validation": "hand-rolled",
+        "x-source": "packages/api/src/host/api-resolutions.ts:160",
+        "x-source-anchor": "function motiveOf",
+        "required": [
+          "motive"
+        ],
+        "properties": {
+          "motive": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Why the human took this decision. Required, and required to say something: it is trimmed and a blank string is refused — a decision that says nothing is not a decision.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:163",
+            "x-source-anchor": "typeof motive !== \"string\" || motive.trim() === \"\""
+          }
+        }
+      },
+      "IngestStatus": {
+        "type": "string",
+        "description": "The ingest half of a job, as a stepper: queued -> running -> one of the three terminal states. `unchanged` is a DISTINCT terminal state and not success: a re-ingest of identical content wrote nothing and journalled nothing, so reporting it as success would tell a UI a write happened when none did. Quote these names from the code; do not invent a friendlier vocabulary.",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "unchanged",
+          "failed"
+        ],
+        "x-terminal": [
+          "succeeded",
+          "unchanged",
+          "failed"
+        ],
+        "x-terminal-source": "packages/wiki/src/services/ingest/jobs/registry.ts:59",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:75",
+        "x-source-anchor": "export type IngestStatus"
+      },
+      "CompileStatus": {
+        "type": "string",
+        "description": "The compile half of a job. `busy` means the compile never started because another mutation held the lock: it is SETTLED but retryable and never transitions onward, so a client that waits for it to move waits forever. `skipped` means there was nothing to compile (usually because the ingest failed first) and always travels with a `message` saying so.",
+        "enum": [
+          "skipped",
+          "busy",
+          "queued",
+          "running",
+          "succeeded",
+          "failed"
+        ],
+        "x-terminal": [
+          "busy",
+          "skipped",
+          "succeeded",
+          "failed"
+        ],
+        "x-terminal-source": "packages/wiki/src/services/ingest/jobs/registry.ts:74",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:100",
+        "x-source-anchor": "export type CompileStatus"
+      },
+      "IngestStage": {
+        "type": "string",
+        "description": "Ordered steps of an ingest, as the pipeline really performs them — the stepper's sub-steps. Absent only while status is queued.",
+        "enum": [
+          "detecting",
+          "fetching",
+          "extracting",
+          "preparing",
+          "committing",
+          "projecting",
+          "journaling"
+        ],
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:90",
+        "x-source-anchor": "export type IngestStage"
+      },
+      "CompileStage": {
+        "type": "string",
+        "description": "Ordered steps of a compile. Every value is an existing timeStage stage string from the compiler, kebab-cased to snake_case for the wire: a stage that is not measured cannot be reported.",
+        "enum": [
+          "detect_changes",
+          "extraction",
+          "page_generation",
+          "finalize",
+          "embeddings"
+        ],
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:116",
+        "x-source-anchor": "export type CompileStage"
+      },
+      "IngestDimensionState": {
+        "type": "object",
+        "description": "The ingest half of a job snapshot. Failure is reported HERE: status failed with `error` set to the thrown message.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:161",
+        "x-source-anchor": "export interface IngestDimensionState {",
+        "required": [
+          "status",
+          "attempts"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/IngestStatus",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:162",
+            "x-source-anchor": "readonly status: IngestStatus;"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/IngestStage",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:164",
+            "x-source-anchor": "readonly stage?: IngestStage;"
+          },
+          "startedAt": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:165",
+            "x-source-anchor": "readonly startedAt?: string;"
+          },
+          "endedAt": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:166",
+            "x-source-anchor": "readonly endedAt?: string;"
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:171",
+            "x-source-anchor": "readonly attempts: readonly AttemptRecord[];"
+          },
+          "message": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:173",
+            "x-source-anchor": "readonly message?: string;"
+          },
+          "error": {
+            "type": "string",
+            "description": "The message of the error that made this dimension fail. A MESSAGE, not an object: it is serialized for the wire and must survive JSON.stringify.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:175",
+            "x-source-anchor": "readonly error?: string;"
+          }
+        }
+      },
+      "CompileDimensionState": {
+        "type": "object",
+        "description": "The compile half of a job snapshot. Counts, never content: `progress` is a completed/total pair or null, and `detail` carries cardinalities a ratio cannot express. There is no percentage anywhere, deliberately — a fabricated progress bar is worse than an indeterminate one.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:179",
+        "x-source-anchor": "export interface CompileDimensionState {",
+        "required": [
+          "status",
+          "progress"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CompileStatus",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:180",
+            "x-source-anchor": "readonly status: CompileStatus;"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/CompileStage",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:181",
+            "x-source-anchor": "readonly stage?: CompileStage;"
+          },
+          "startedAt": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:182",
+            "x-source-anchor": "readonly startedAt?: string;"
+          },
+          "endedAt": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:183",
+            "x-source-anchor": "readonly endedAt?: string;"
+          },
+          "progress": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A real completed/total pair, or null when the pipeline does not know its denominator. Show an indeterminate bar on null; divide on a pair.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:188",
+            "x-source-anchor": "readonly progress: JobProgress | null;"
+          },
+          "detail": {
+            "type": "object",
+            "description": "Absent, never zero: a missing count must not be read as \"zero chunks\".",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:207",
+            "x-source-anchor": "readonly detail?: CompileDetail;"
+          },
+          "message": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:208",
+            "x-source-anchor": "readonly message?: string;"
+          },
+          "error": {
+            "type": "string",
+            "description": "The message of the error that made the compile fail.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:209",
+            "x-source-anchor": "readonly error?: string;"
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "True when a retry is the operator's next step AND a status surface offers one — set by a status READ for a busy compile, never written by the mirror.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:219",
+            "x-source-anchor": "readonly retryable?: boolean;"
+          }
+        }
+      },
+      "IngestJob": {
+        "type": "object",
+        "description": "One job, as every read of it answers. Immutable: every transition replaces the snapshot.\n\nS8 — THE LINT STATE IS A GAP, AND THE JOB RESPONSE CARRIES NO LINT RESULT. There is no field that says whether linting ran, what it found, or whether it blocked: LintResult, LintSummary and LintVerdict appear nowhere in this type, and no linter runs inside the ingest job at all (packages/wiki/src/dimensions/coordinator.ts:148-150: \"no document-level linter runs on the ingest path at all\"). No lint field is modelled here, because modelling one would be the invented field S2 forbids. A client that must show findings calls POST /api/lint — a separate request — and it can do so before, during or after a job.\n\nS12 — THE COMPILED ARTIFACT IS NOT CARRIED. This response exposes statuses, stages, counts and failure text; it does not expose pages, findings, a diff or a preview, so a client cannot show a user what a pending decision is about from it. The artifact EXISTS before the decision but is persisted rather than carried: PendingResolution.artifact holds the prepared write on disk (packages/wiki/src/services/resolution/types.ts:103-104) and the listing deliberately strips it. A client gets an artifact path only AFTER a decision commits (JustifyOutcome.artifactPath), and the KG answers its committed result only after its write. What a client CAN get before a decision: the extraction plan (?dryRun= on the KG compile) and the findings themselves from POST /api/lint. Neither is the compiled artifact.\n\nHOW FAILURE IS REPORTED: ingest.status failed with ingest.error; compile.status failed with compile.error and compile.message; a compile that never started records skipped (or busy under lock contention) with a message, never a frozen queued; and statusReason {reason, kind} says whether the code OBSERVED that or DERIVED it.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:236",
+        "x-source-anchor": "export interface IngestJob {",
+        "required": [
+          "id",
+          "source",
+          "createdAt",
+          "updatedAt",
+          "ingest",
+          "compile"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ing_<ULID>.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:238",
+            "x-source-anchor": "readonly id: string;"
+          },
+          "source": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:240",
+            "x-source-anchor": "readonly source: string;"
+          },
+          "createdAt": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:242",
+            "x-source-anchor": "readonly createdAt: string;"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "The last transition. A read sorts on it.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:244",
+            "x-source-anchor": "readonly updatedAt: string;"
+          },
+          "ingest": {
+            "$ref": "#/components/schemas/IngestDimensionState",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:245",
+            "x-source-anchor": "readonly ingest: IngestDimensionState;"
+          },
+          "compile": {
+            "$ref": "#/components/schemas/CompileDimensionState",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:246",
+            "x-source-anchor": "readonly compile: CompileDimensionState;"
+          },
+          "dimensions": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "What EACH dimension did on this run: ran and succeeded, was skipped and why, or failed. Absent — not empty — on a file-authority run that performed no dimension work.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:265",
+            "x-source-anchor": "readonly dimensions?: readonly DimensionOutcome[];"
+          },
+          "statusReason": {
+            "type": "object",
+            "description": "{reason, kind} where kind is \"observed\" (a pipeline reported this) or \"derived\" (this read inferred it from an old timestamp). Attached by the read, never stored.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:275",
+            "x-source-anchor": "readonly statusReason?: JobStatusReason;"
+          },
+          "stalledSince": {
+            "type": "string",
+            "description": "The instant a non-terminal, silent row last moved, past the stuck bound. A separate fact from statusReason because a row can be both failed and silent.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:285",
+            "x-source-anchor": "readonly stalledSince?: string;"
+          },
+          "abandonedAt": {
+            "type": "string",
+            "description": "Set by the reaper when it concluded the owning process stopped. The machine-readable provenance of the failure sentence: a read that classified by matching the text would call an inference an observation.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:301",
+            "x-source-anchor": "readonly abandonedAt?: string;"
+          }
+        }
+      },
+      "IngestJobAccepted": {
+        "type": "object",
+        "description": "The 202 body. It carries both dimensions at creation time so a client never has to make a second request just to learn the job's identity and starting point.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:326",
+        "x-source-anchor": "export interface IngestJobAccepted {",
+        "required": [
+          "jobId",
+          "status",
+          "stage",
+          "ingest",
+          "compile"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:327",
+            "x-source-anchor": "readonly jobId: string;"
+          },
+          "status": {
+            "$ref": "#/components/schemas/IngestStatus",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:328",
+            "x-source-anchor": "readonly status: IngestStatus;"
+          },
+          "stage": {
+            "type": "string",
+            "description": "An IngestStage, or \"queued\" before the pipeline starts.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:329",
+            "x-source-anchor": "readonly stage: IngestStage | \"queued\";"
+          },
+          "ingest": {
+            "$ref": "#/components/schemas/IngestDimensionState",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:330",
+            "x-source-anchor": "readonly ingest: IngestDimensionState;"
+          },
+          "compile": {
+            "$ref": "#/components/schemas/CompileDimensionState",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:331",
+            "x-source-anchor": "readonly compile: CompileDimensionState;"
+          }
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "description": "THE /api ERROR ENVELOPE: {\"error\":{\"code\":\"…\",\"message\":\"…\"}}. A client branches on error.code, never on the sentence — two routes can answer one code with different wording (job_not_found does).",
+        "x-source": "packages/wiki/src/viewer/respond.ts:28",
+        "x-source-anchor": "export function writeJsonError(",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "description": "The code a client branches on, and a human-facing message.",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "x-source": "packages/wiki/src/viewer/respond.ts:34",
+            "x-source-anchor": "{ error: { code, message } }"
+          }
+        }
+      },
+      "ApiErrorEnvelope": {
+        "type": "object",
+        "description": "THE KG SURFACE'S OWN ENVELOPE: {\"detail\":\"<sentence>\"}. It is NOT the pydantic array — apiError carries one sentence as `detail`, and only a validation failure widens `detail` into an array of objects (see PydanticValidationError).",
+        "x-source": "packages/llmwiki-kg/ts/src/errors.ts:38",
+        "x-source-anchor": "export { apiError } from \"./pydantic/wire.js\";",
+        "properties": {
+          "detail": {
+            "type": "string",
+            "x-source": "packages/llmwiki-kg/ts/src/errors.ts:38",
+            "x-source-anchor": "apiError"
+          }
+        }
+      },
+      "PydanticValidationError": {
+        "type": "object",
+        "description": "THE PYDANTIC-SHAPED 422, and the reason S5's 422 belongs to this surface and not to /api: {\"detail\":[{type, loc, msg, input}]}, produced by toFastApiValidationError (packages/llmwiki-kg/ts/src/errors.ts:51) and sent at status 422 (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20). `loc` names the offending parameter, so a client can point at the field.",
+        "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15",
+        "x-source-anchor": "export function sendValidationFailure(",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "x-source": "packages/llmwiki-kg/ts/src/routes/ingest/response.ts:19",
+            "x-source-anchor": "res.status(422).json({ detail });"
+          }
+        }
+      },
+      "IngestBlockedByThreat": {
+        "type": "object",
+        "description": "THE 409 BLOCKED-INGEST BODY, quoted from the one helper that writes it. Read pending.token and pass it verbatim as the :token segment of the justify or reject route; render pending.remediation[] next to each finding. `pending` may be null and the block is still real — a client that read a missing field as \"approved\" would believe an unpublished document had been published.\n\nUNREACHABLE IN PRODUCTION TODAY: no production rule declares a HIGH threat and no production caller supplies classifyThreats (packages/wiki/src/dimensions/coordinator.ts:777), so this body is fixture-only. Implement it; do not expect it.",
+        "x-source": "packages/api/src/host/api-resolutions.ts:117",
+        "x-source-anchor": "writeBlockedByThreat",
+        "required": [
+          "code",
+          "message",
+          "pending"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "ingest_blocked_by_threat",
+            "x-source": "packages/api/src/host/api-resolutions.ts:119",
+            "x-source-anchor": "ingest_blocked_by_threat"
+          },
+          "message": {
+            "type": "string",
+            "description": "Always \"ingest blocked: a high threat requires human review\" (packages/wiki/src/dimensions/coordinator.ts:254-255).",
+            "x-source": "packages/api/src/host/api-resolutions.ts:120",
+            "x-source-anchor": "message: error.message"
+          },
+          "pending": {
+            "$ref": "#/components/schemas/ReviewHoldPending",
+            "x-source": "packages/api/src/host/api-resolutions.ts:123",
+            "x-source-anchor": "pending: error.pending ?? null"
+          }
+        }
+      },
+      "ReviewHoldPending": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "What a refusal carries beside its verdict, so a client can show the block and later resolve it. NULL when the refusal held nothing: the block is real in that case too, and a client must show \"blocked, not answerable by API\" rather than guessing a token.",
+        "x-source": "packages/wiki/src/dimensions/review-hold.ts:176",
+        "x-source-anchor": "export type ReviewHoldPending",
+        "required": [
+          "token",
+          "resolutionKeys",
+          "remediation"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "THE PENDING ID. Pass it verbatim as the :token path segment of the justify or reject route.",
+            "x-source": "packages/wiki/src/dimensions/review-hold.ts:177",
+            "x-source-anchor": "Pick<ReviewHoldResult, \"token\">"
+          },
+          "resolutionKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every key the decision will be recorded under, primary first and deduped.",
+            "x-source": "packages/wiki/src/dimensions/review-hold.ts:176",
+            "x-source-anchor": "resolutionKeys"
+          },
+          "remediation": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingRemediation"
+            },
+            "description": "THE PER-FINDING REMEDIATION. Show whatMustChange next to each findingId.",
+            "x-source": "packages/wiki/src/dimensions/review-hold.ts:176",
+            "x-source-anchor": "remediation"
+          }
+        }
+      },
+      "FindingRemediation": {
+        "type": "object",
+        "description": "What is wrong with ONE finding, and what that document must change to pass. Two fields because the two answers are different questions, and never the same string.",
+        "x-source": "packages/wiki/src/linter/remediation.ts:65",
+        "x-source-anchor": "export interface FindingRemediation {",
+        "required": [
+          "findingId",
+          "whatIsWrong",
+          "whatMustChange"
+        ],
+        "properties": {
+          "findingId": {
+            "type": "string",
+            "description": "The stamped wf: identity the text is about.",
+            "x-source": "packages/wiki/src/linter/remediation.ts:67",
+            "x-source-anchor": "readonly findingId: string;"
+          },
+          "whatIsWrong": {
+            "type": "string",
+            "description": "The defect this rule detected in THIS finding's document.",
+            "x-source": "packages/wiki/src/linter/remediation.ts:69",
+            "x-source-anchor": "readonly whatIsWrong: string;"
+          },
+          "whatMustChange": {
+            "type": "string",
+            "description": "The edit to that document which would clear the finding.",
+            "x-source": "packages/wiki/src/linter/remediation.ts:71",
+            "x-source-anchor": "readonly whatMustChange: string;"
+          }
+        }
+      },
+      "PendingResolutionView": {
+        "type": "object",
+        "description": "One pending decision as a LISTING surface sees it: the held artifact is left behind, because the artifact can carry a whole source document and a list is not a place to ship one.",
+        "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:192",
+        "x-source-anchor": "export interface PendingResolutionView {",
+        "required": [
+          "token",
+          "stackId",
+          "createdAt",
+          "expiresAt",
+          "resolutionKeys",
+          "findingIds",
+          "remediation"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:194",
+            "x-source-anchor": "readonly token: string;"
+          },
+          "stackId": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:196",
+            "x-source-anchor": "readonly stackId: string;"
+          },
+          "createdAt": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:198",
+            "x-source-anchor": "readonly createdAt: string;"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "When the record stops being resolvable. Past this instant, justify answers 409 expired.",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:200",
+            "x-source-anchor": "readonly expiresAt: string;"
+          },
+          "resolutionKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:202",
+            "x-source-anchor": "readonly resolutionKeys: readonly string[];"
+          },
+          "findingIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:204",
+            "x-source-anchor": "readonly findingIds: readonly string[];"
+          },
+          "remediation": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingRemediation"
+            },
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:206",
+            "x-source-anchor": "readonly remediation: readonly FindingRemediation[];"
+          }
+        }
+      },
+      "AcceptedResolution": {
+        "type": "object",
+        "description": "One decision recorded for one key, with the evidence fingerprint it covered — captured at block time and copied here unchanged, never recomputed.",
+        "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:146",
+        "x-source-anchor": "export interface AcceptedResolution {",
+        "required": [
+          "resolutionKey",
+          "evidenceFingerprint"
+        ],
+        "properties": {
+          "resolutionKey": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:148",
+            "x-source-anchor": "readonly resolutionKey: string;"
+          },
+          "evidenceFingerprint": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:150",
+            "x-source-anchor": "readonly evidenceFingerprint: string;"
+          }
+        }
+      },
+      "JustifyOutcome": {
+        "type": "object",
+        "description": "What a justify did, so a surface can report the publish and the decisions together. artifactPath is the only place a client ever receives an artifact path — and it arrives AFTER the commit.",
+        "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:154",
+        "x-source-anchor": "export interface JustifyOutcome {",
+        "required": [
+          "token",
+          "stackId",
+          "artifactPath",
+          "writeStatus",
+          "accepted",
+          "findingIds"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The token that was resolved; it can never be resolved again.",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:156",
+            "x-source-anchor": "readonly token: string;"
+          },
+          "stackId": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:158",
+            "x-source-anchor": "readonly stackId: string;"
+          },
+          "artifactPath": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:160",
+            "x-source-anchor": "readonly artifactPath: string;"
+          },
+          "writeStatus": {
+            "type": "string",
+            "enum": [
+              "created",
+              "updated",
+              "unchanged"
+            ],
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:162",
+            "x-source-anchor": "readonly writeStatus: WriteStatus;"
+          },
+          "accepted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AcceptedResolution"
+            },
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:164",
+            "x-source-anchor": "readonly accepted: readonly AcceptedResolution[];"
+          },
+          "findingIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:166",
+            "x-source-anchor": "readonly findingIds: readonly string[];"
+          }
+        }
+      },
+      "RejectOutcome": {
+        "type": "object",
+        "description": "What a reject answered: nothing was published, one acceptance was recorded, and here is what must change. nextStep states the consequence so a surface does not have to infer it.",
+        "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:170",
+        "x-source-anchor": "export interface RejectOutcome {",
+        "required": [
+          "token",
+          "stackId",
+          "resolutionKeys",
+          "findingIds",
+          "remediation",
+          "nextStep"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:172",
+            "x-source-anchor": "readonly token: string;"
+          },
+          "stackId": {
+            "type": "string",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:174",
+            "x-source-anchor": "readonly stackId: string;"
+          },
+          "resolutionKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every key the block covered, untouched: a rejection suppresses none of them (and records no acceptance — there is none in this shape).",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:176",
+            "x-source-anchor": "readonly resolutionKeys: readonly string[];"
+          },
+          "findingIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:178",
+            "x-source-anchor": "readonly findingIds: readonly string[];"
+          },
+          "remediation": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingRemediation"
+            },
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:180",
+            "x-source-anchor": "readonly remediation: readonly FindingRemediation[];"
+          },
+          "nextStep": {
+            "type": "string",
+            "description": "The constant sentence at resolution-actions.ts:105-107: a rejection publishes nothing and discards the held artifact, so the corrected document must be re-ingested.",
+            "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:182",
+            "x-source-anchor": "readonly nextStep: string;"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "kgApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "The raw AKS_API_KEY value, compared by exact equality with no prefix handling. Fail-open when the deployment sets no key: that is the KG sub-app's inherited policy, not this document's choice."
+      }
+    }
+  }
+}
