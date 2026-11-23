@@ -13,3 +13,4 @@
 export * from "./types.js";
 export * from "./pair.js";
 export * from "./questions.js";
+export * from "./guards.js";
