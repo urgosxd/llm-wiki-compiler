@@ -41,8 +41,8 @@ const KG = "packages/llmwiki-kg/ts/src";
 const CLAIMS: readonly Claim[] = [
   { file: `${KG}/core/lint/lint-stack.ts`, lines: "117", tokens: ["export async function lintKgStack"] },
   { file: `${KG}/core/lint/lint-stack.ts`, lines: "141-151", tokens: ["axes: [", "relationshipComposition,"] },
-  { file: `${KG}/core/lint/findings.ts`, lines: "135-162", tokens: ["export interface KgFinding", "readonly tier: KgTier"] },
-  { file: `${KG}/core/lint/findings.ts`, lines: "176-179", tokens: ["export interface KgIdentifiedFinding", "readonly id: string"] },
+  { file: `${KG}/core/lint/findings.ts`, lines: "180-226", tokens: ["export interface KgFinding", "readonly tier: KgTier"] },
+  { file: `${KG}/core/lint/findings.ts`, lines: "240-243", tokens: ["export interface KgIdentifiedFinding", "readonly id: string"] },
   { file: `${KG}/core/lint/finding-id.ts`, lines: "82", tokens: ["export function deriveFindingId"] },
   { file: `${KG}/mcp/dispatch.ts`, lines: "50-53", tokens: ['case "lint_kg":', "return lintKg(args, dependencies);"] },
   { file: `${KG}/mcp/dispatch.ts`, lines: "54-57", tokens: ['case "accept_finding":', "return acceptFinding(args, dependencies);"] },
@@ -108,6 +108,8 @@ describe("the id the page documents is the id the function derives (S24)", () =>
       class: "entity",
       subject: "Unnamed",
       message: "entity `Unnamed` is declared by no relationship",
+      engine: "typescript",
+      assumption: "closed-world",
     } as const;
     const id = deriveFindingId(stackId, finding, 0);
     expect(id).toMatch(/^kgf:[0-9a-f]{16}$/);

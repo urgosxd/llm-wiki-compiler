@@ -83,6 +83,18 @@ export const KG_ONTOLOGY_ACYCLICITY_RULE = "kg.ontology-acyclicity-undeclared";
 /** The subject of S5a's finding: the DECLARATION, never a type, so it cannot repeat per type. */
 export const ACYCLICITY_SUBJECT = "ontology:acyclicity";
 
+/**
+ * The engine and the assumption all three of A8's findings carry, stated once.
+ *
+ * One constant rather than three literal pairs because the three findings are one rule family over
+ * one read, so three copies could drift into three claims about where they were produced. What it
+ * says: `typescript`, because this file IS the validator — no shape, no entailment, no model — and
+ * `closed-world`, because each direction reads a value the rows or the declaration do not hold as a
+ * defect (an undeclared type, an unused declaration, a silence about acyclicity). An open-world
+ * reading would report none of them, since the missing side may exist where this graph cannot look.
+ */
+const DECLARATION_ENGINE = { engine: "typescript", assumption: "closed-world" } as const;
+
 /** The distinct `type` values one Stack's rows hold, per class. */
 export interface UsedTypes {
   /** Every distinct entity type present, sorted, whatever the row's verdict. */
@@ -184,6 +196,7 @@ function undeclaredFinding(entityClass: KgFindingClass, type: string): KgFinding
     class: entityClass,
     subject: type,
     message: `${entityClass} type "${type}" is not declared in the index ontology`,
+    ...DECLARATION_ENGINE,
   };
 }
 
@@ -202,6 +215,7 @@ function unusedFinding(entityClass: KgFindingClass, type: string): KgFinding {
     class: entityClass,
     subject: type,
     message: `ontology declares ${entityClass} type "${type}" but no ${entityClass} in this index uses it`,
+    ...DECLARATION_ENGINE,
   };
 }
 
@@ -218,6 +232,7 @@ function acyclicityFinding(): KgFinding {
     class: "relationship",
     subject: ACYCLICITY_SUBJECT,
     message: "no relationship type is declared acyclic, so cycle validation is unavailable",
+    ...DECLARATION_ENGINE,
   };
 }
 

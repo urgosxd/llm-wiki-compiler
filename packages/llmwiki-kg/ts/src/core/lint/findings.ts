@@ -41,6 +41,28 @@
  * missing tier is not a neutral omission: it reads as "unknown provenance" in a report where
  * every other finding has one, which is exactly the ambiguity the field was added to remove.
  *
+ * ## Why every finding names its engine and its assumption (S3)
+ *
+ * Two findings that look alike are not the same claim. A shape's `sh:minCount` reports a value the
+ * graph REQUIRES and did not find — a closed-world reading of the rows, where absence is evidence.
+ * An entailment reports what follows from what IS stored and says nothing about what is absent,
+ * because the missing owner may simply be unknown to this graph — an open-world reading, where
+ * absence is not evidence. Mixing the two in one report without labelling them is how a
+ * missing-value defect becomes an "inferred" fact nobody can check.
+ *
+ * So the pair travels IN the finding and not in the documentation: {@link FindingEngine} names the
+ * validator that produced it and {@link FindingAssumption} names what that validator assumed about
+ * the values it did not find. Both are REQUIRED, for the reason `tier` is required — an optional
+ * field lets a producer stay silent, and a silent producer is indistinguishable from one nobody has
+ * looked at yet. The honest label for a rule still implemented here is `typescript`, naming the
+ * engine a rule WILL move to is the same defect as naming none at all, and that is why a migration
+ * onto shapes flips this field in the same commit that deletes the old implementation.
+ *
+ * The two fields are NOT part of a finding's identity: `finding-id.ts` hashes an explicit array of
+ * `[stackId, rule, class, subject, message, occurrence]`, so relabelling a rule onto another engine
+ * cannot rename a finding a consumer already holds. Pinned by `lint-stack.test.ts` against a
+ * literal id.
+ *
  * ## Why the union is declared locally instead of imported
  *
  * The wiki's `LintTierV1` is the same three values, and importing it is forbidden: `wiki -> kg`
@@ -120,6 +142,29 @@ export type KgTier = "deterministic" | "provider-judgement" | "derived-view";
 export type KgFindingClass = "entity" | "relationship";
 
 /**
+ * Which validator produced a finding — the substrate, not the rule's vocabulary.
+ *
+ * `typescript` is a rule this package evaluates in code, which is where every rule shipped today
+ * runs. `shacl` is a shape evaluated by a shapes engine, `owl` is an entailment, and `jev` is a
+ * judgement a model returned. Naming the engine is what lets a reader weigh a finding without
+ * reading the rule: two findings can share a rule id, a severity and a class and still be
+ * different kinds of claim.
+ */
+export type FindingEngine = "shacl" | "owl" | "jev" | "typescript";
+
+/**
+ * What a validator assumed about the values it did not find.
+ *
+ * `closed-world` — absence is evidence: a required value nobody stored is reported as a violation,
+ * which is the reading `sh:minCount` states and every rule in this package takes today.
+ *
+ * `open-world` — absence is NOT evidence: an entailment states what follows from the stored rows
+ * and stays silent about what it cannot see, because the value it wants may exist where this graph
+ * cannot look. An unknown owner does not make a missing owner.
+ */
+export type FindingAssumption = "closed-world" | "open-world";
+
+/**
  * One finding of the KG lint: a rule, a severity, a provenance tier, a class, a subject, a
  * sentence.
  *
@@ -145,6 +190,25 @@ export interface KgFinding {
   readonly subject: string;
   /** What the rule found, in one sentence, naming the subject and the declaration it judged. */
   readonly message: string;
+  /**
+   * Which validator produced this finding. See {@link FindingEngine}.
+   *
+   * Required: a finding that cannot say what produced it leaves the reader guessing at how far to
+   * trust it, and every rule in this package states `typescript` because that is where they run. A
+   * rule migrated onto shapes answers `shacl`, in the commit that deletes its TypeScript
+   * implementation and never before.
+   */
+  readonly engine: FindingEngine;
+  /**
+   * What that validator assumed about the values it did not find. See {@link FindingAssumption}.
+   *
+   * Required, and required beside `engine` rather than folded into it, because the assumption is
+   * the part a reader must not have to infer. Closed-world presence says "this graph requires the
+   * value and does not hold it"; open-world entailment says "this follows from what is stored" and
+   * makes no claim about what is missing. Every `typescript` finding here is closed-world, because
+   * all of them treat a row nobody stored as a defect.
+   */
+  readonly assumption: FindingAssumption;
   /**
    * How much this finding threatens an ingest, when the rule says more than its severity does.
    *

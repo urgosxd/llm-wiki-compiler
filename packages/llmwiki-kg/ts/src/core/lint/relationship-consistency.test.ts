@@ -56,6 +56,8 @@ const EMPLOYS_VIOLATION: KgFinding = {
   message:
     'relationship type "EMPLOYS" connects PERSON to COMPANY, which the ontology does not permit: ' +
     '"EMPLOYS" allows domains [COMPANY, ORGANIZATION] and ranges [PERSON]',
+  engine: "typescript",
+  assumption: "closed-world",
 };
 
 /** Build the Stack a case describes and run the detector over it. */
@@ -161,5 +163,22 @@ describe("A9 — a Stack with nothing to compare", () => {
     });
 
     expect(findings).toEqual([]);
+  });
+});
+
+describe("S3 — A9 names the engine that produced it and the assumption it rests on", () => {
+  it("says typescript and closed-world until the shapes replace this rule", async () => {
+    const findings = await lint("a9-engine", {
+      ontology: EMPLOYS_ONTOLOGY,
+      entityTypes: ["PERSON", "COMPANY"],
+      relationships: [["EMPLOYS", 0, 1]],
+    });
+
+    // HONESTLY TYPESCRIPT IN THIS UNIT. The rule runs in TypeScript today; the shape engine lands
+    // later, and that task flips this literal in the same commit that deletes this implementation.
+    // Claiming `shacl` before the migration exists would be the same defect as claiming nothing.
+    expect(findings.map((finding) => [finding.engine, finding.assumption])).toEqual([
+      ["typescript", "closed-world"],
+    ]);
   });
 });

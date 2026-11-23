@@ -55,6 +55,8 @@ const ORPHAN_FINDING = {
   class: "entity",
   subject: "Ledger",
   message: 'entity "Ledger" has no relationship in this index',
+  engine: "typescript",
+  assumption: "closed-world",
 } as const;
 
 /** The lint's own answer, as the tool is expected to carry it. */

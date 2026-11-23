@@ -122,6 +122,12 @@ function orphanFinding(name: string): KgFinding {
     class: "entity",
     subject: name,
     message: `entity "${name}" has no relationship in this index`,
+    // `typescript` because this rule IS this file: no shape, no entailment, no model. `closed-world`
+    // because "no relationship row names this entity" is absence read as evidence — the graph is
+    // trusted to be complete about its own edges, which is exactly what an open-world reading would
+    // refuse to conclude.
+    engine: "typescript",
+    assumption: "closed-world",
   };
 }
 

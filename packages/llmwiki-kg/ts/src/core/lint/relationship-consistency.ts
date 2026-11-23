@@ -166,6 +166,14 @@ function violationFinding(pair: RelationshipPair, constraint: RelationshipConstr
       `relationship type "${pair.type}" connects ${pair.fromType} to ${pair.toType}, ` +
       `which the ontology does not permit: "${pair.type}" allows domains ` +
       `[${constraint.domains.join(", ")}] and ranges [${constraint.ranges.join(", ")}]`,
+    // HONESTLY TYPESCRIPT: this rule is still the comparison below, evaluated over
+    // `buildConstraintIndex` and nothing else. The migration onto shapes is a separate change, and
+    // it flips this pair in the same commit that deletes this implementation — labelling the
+    // finding `shacl` now would claim a migration that has not happened. `closed-world` because
+    // the finding IS an absence: the declared domain and range do not hold for this row, and a
+    // reading that admitted values it cannot see would never report a violation at all.
+    engine: "typescript",
+    assumption: "closed-world",
   };
 }
 

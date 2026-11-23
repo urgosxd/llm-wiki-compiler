@@ -143,6 +143,8 @@ const KG_YELLOW: KgFinding = {
   class: "entity",
   subject: "Widget",
   message: 'entity type "Widget" is not declared in the index ontology',
+  engine: "typescript",
+  assumption: "closed-world",
 };
 
 /** The KG counterpart of {@link WIKI_RED}: the blocking class, declared by the rule. */

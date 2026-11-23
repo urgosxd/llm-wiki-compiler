@@ -53,6 +53,8 @@ const ACYCLICITY: KgFinding = {
   class: "relationship",
   subject: "ontology:acyclicity",
   message: "no relationship type is declared acyclic, so cycle validation is unavailable",
+  engine: "typescript",
+  assumption: "closed-world",
 };
 
 /** Build the Stack a case describes and run the detector over it. */
@@ -81,6 +83,8 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
         class: "entity",
         subject: "ALIEN_CONSTRUCT",
         message: 'entity type "ALIEN_CONSTRUCT" is not declared in the index ontology',
+        engine: "typescript",
+        assumption: "closed-world",
       },
       {
         rule: "kg.type-unused",
@@ -89,6 +93,8 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
         class: "entity",
         subject: "COMPANY",
         message: 'ontology declares entity type "COMPANY" but no entity in this index uses it',
+        engine: "typescript",
+        assumption: "closed-world",
       },
     ]);
   });
@@ -111,6 +117,8 @@ describe("A8 — a type the rows use and the ontology does not declare, relation
         class: "relationship",
         subject: "DRIVES",
         message: 'relationship type "DRIVES" is not declared in the index ontology',
+        engine: "typescript",
+        assumption: "closed-world",
       },
       {
         rule: "kg.type-unused",
@@ -119,6 +127,8 @@ describe("A8 — a type the rows use and the ontology does not declare, relation
         class: "relationship",
         subject: "SUPPLIES",
         message: 'ontology declares relationship type "SUPPLIES" but no relationship in this index uses it',
+        engine: "typescript",
+        assumption: "closed-world",
       },
     ]);
   });
@@ -141,6 +151,8 @@ describe("A8 — a type the ontology declares and the rows never use", () => {
         class: "entity",
         subject: "COMPANY",
         message: 'ontology declares entity type "COMPANY" but no entity in this index uses it',
+        engine: "typescript",
+        assumption: "closed-world",
       },
     ]);
   });
@@ -161,6 +173,8 @@ describe("A8 — a type the ontology declares and the rows never use", () => {
         class: "relationship",
         subject: "EMPLOYS",
         message: 'ontology declares relationship type "EMPLOYS" but no relationship in this index uses it',
+        engine: "typescript",
+        assumption: "closed-world",
       },
     ]);
   });
@@ -219,5 +233,29 @@ describe("A8 — a Stack that declared no ontology", () => {
     });
 
     expect(fixture.findings).toEqual([]);
+  });
+});
+
+describe("S3 — every A8 finding names the engine that produced it and the assumption it rests on", () => {
+  it("says typescript and closed-world on all three directions and on the acyclicity silence", async () => {
+    const fixture = await lint("lint-engine-pair", {
+      ontology: { entityTypes: ["ORGANIZATION", "COMPANY"], relationshipTypes: ["SUPPLIES"] },
+      entityTypes: ["ORGANIZATION", "ALIEN_CONSTRUCT"],
+      relationshipTypes: ["DRIVES"],
+    });
+
+    // One pair per finding, never one default for the whole list: the acyclicity silence and both
+    // halves of A8 are listed, so a rule that stated the pair on one direction and stayed silent on
+    // the other fails here. The pair itself is the closed-world TypeScript one because the rule
+    // reads stored rows, and pinned so that a later engine swap is a visible diff.
+    expect(
+      fixture.findings.map((finding) => [finding.rule, finding.engine, finding.assumption]),
+    ).toEqual([
+      ["kg.ontology-acyclicity-undeclared", "typescript", "closed-world"],
+      ["kg.type-undeclared", "typescript", "closed-world"],
+      ["kg.type-undeclared", "typescript", "closed-world"],
+      ["kg.type-unused", "typescript", "closed-world"],
+      ["kg.type-unused", "typescript", "closed-world"],
+    ]);
   });
 });

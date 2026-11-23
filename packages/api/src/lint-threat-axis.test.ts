@@ -121,6 +121,8 @@ const KG_FINDING: KgFinding = {
   class: "entity",
   subject: "Widget",
   message: 'entity type "Widget" is not declared in the index ontology',
+  engine: "typescript",
+  assumption: "closed-world",
 };
 
 describe("the default table is one table, and its worst entry is not HIGH", () => {

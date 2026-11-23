@@ -129,7 +129,7 @@ const WIKI_ONLY_FIELDS = ["file", "line", "entityType"] as const satisfies
   readonly (keyof LintResult)[];
 
 /** The fields the KG carries and the wiki has no data for: provenance, row class, identity. */
-const KG_ONLY_FIELDS = ["tier", "class", "subject"] as const satisfies readonly (keyof KgFinding)[];
+const KG_ONLY_FIELDS = ["tier", "class", "subject", "engine", "assumption"] as const satisfies readonly (keyof KgFinding)[];
 
 /** Pinned: each divergence is one-sided. One name per pin, so a partial overlap cannot hide. */
 const FILE_IS_NOT_A_KG_FIELD: IsKey<"file", KgFinding> = false;
@@ -182,6 +182,8 @@ const KG_FINDING: KgFinding = {
   class: "entity",
   subject: "Widget",
   message: 'entity type "Widget" is not declared in the index ontology',
+  engine: "typescript",
+  assumption: "closed-world",
 };
 
 /**

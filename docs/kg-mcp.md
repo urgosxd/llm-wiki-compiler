@@ -266,10 +266,10 @@ stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispa
 
 **One finding shape: six required fields, one optional axis, and the id the report stamps.**
 `rule`, `severity`, `tier`, `class`, `subject`, `message` are required and readonly
-(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:135-162`, members at `:137-147`), and the
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:180-226`, members at `:137-147`), and the
 composed report serves each of them as a `KgIdentifiedFinding` — the six fields unchanged plus
 the `id` `accept_finding` accepts
-(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:176-179`). `severity`
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:240-243`). `severity`
 is the wiki linter's three — `error`, `warning`, `info` (`:100`) — and is never a provenance
 tier. `class` is `entity` or `relationship` (`:120`), because this schema carries no
 discriminator column: a row's class is the table it lives in, and a count of "findings" over a
