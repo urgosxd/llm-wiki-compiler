@@ -165,6 +165,21 @@ describe("S1/D2 per-type measurement", () => {
     expect(found).toEqual([{ type: TYPE, path: ["X", "Y", "X"] }]);
   });
 
+  it("S1/D2 matches a type by its IRI, so a space or '#' in the name is still measured", () => {
+    // The projection percent-encodes the type into its IRI, so a detector comparing the raw
+    // spelling against the type triple's object would measure an empty graph and call it clean.
+    const encoded = "depends on #1";
+
+    const found = findCycles({
+      quads: graphOf(encoded, [
+        { from: "A", to: "B" },
+        { from: "B", to: "A" },
+      ]),
+      acyclicTypes: [encoded],
+    });
+
+    expect(found).toEqual([{ type: encoded, path: ["A", "B", "A"] }]);
+  });
 });
 
 describe("S6 supersession", () => {
