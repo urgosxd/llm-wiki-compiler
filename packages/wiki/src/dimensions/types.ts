@@ -84,7 +84,19 @@
  * through {@link CommittedWrite.afterCommit}, owned by the dimension that knows
  * the path, and it compensates itself when it fails. The rows are the truth; the
  * projection re-runs on the next compile.
+ *
+ * ## A dimension reports its lint; it never decides
+ *
+ * v4 added {@link CommittedWrite.findings}: each dimension's own linter judges the
+ * state its own compile produced, and the findings travel back so the coordinator
+ * can fold them INSIDE the same transaction. That split is what lets the verdict be
+ * computed over compiled state without the transaction spanning a model call
+ * (`prepare` is where the extraction happens and it writes nothing), and it keeps
+ * every decision in one place: a dimension that returned a verdict would be a second
+ * gate with its own idea of what blocks.
  */
+
+import type { LintResult } from "../linter/types.js";
 
 /**
  * Stable identifier for a dimension. The env switch names these, and the
@@ -103,8 +115,15 @@ export type DimensionName = "wiki" | "kg";
  * v3 added {@link CommitScope}: `commit` may join a transaction the coordinator
  * owns, which is what turned the saga into an atomic write, and
  * {@link CommittedWrite.afterCommit} for the one effect that cannot join one.
+ *
+ * v4 added {@link CommittedWrite.findings}, and it is a contract change even though
+ * the member is optional. Optional is a promise to the IMPLEMENTORS (a dimension with
+ * no linter of its own keeps building its `CommittedWrite` unchanged); it is not a
+ * promise to the coordinator, which must fold a report that is present and must not
+ * mistake an absent one for a clean one. The two halves of the change only agree when
+ * both are read from the same version, which is what this number is for.
  */
-export const DIMENSION_PORT_VERSION = 3 as const;
+export const DIMENSION_PORT_VERSION = 4 as const;
 
 /**
  * Where a document comes from and what it is called. Dimensions receive the
@@ -198,6 +217,26 @@ export interface CommittedWrite {
    * Optional for the same reason as {@link writeStatus}.
    */
   readonly artifactPath?: string;
+  /**
+   * What this dimension's OWN linter reported over the state its compile wrote.
+   *
+   * The dimension ran its linter on the transaction it was handed, so these findings
+   * describe the rows the compile just produced — including its own uncommitted ones —
+   * and the coordinator folds them, still inside that transaction, with the findings any
+   * classifier contributed. A `HIGH` threat among them makes the run refuse, and the
+   * refusal IS that transaction's rollback, so neither dimension keeps anything.
+   *
+   * Carried as the shared lint-result shape rather than as this dimension's own finding
+   * type, for the reason the port names no storage: the coordinator folds every
+   * dimension's report with ONE stamping and suppression path, and a per-dimension shape
+   * would need a per-dimension fold.
+   *
+   * ABSENT means "my lint reported nothing", which is the truth for a dimension with no
+   * linter, a commit that joined no transaction, and a compile that wrote nothing. It is
+   * therefore never evidence that the state is clean: it says this dimension did not
+   * look, and the coordinator's verdict over the findings it did receive stands.
+   */
+  readonly findings?: readonly LintResult[];
   /**
    * Work that must run AFTER the transaction commits, when it cannot join one.
    *

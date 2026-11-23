@@ -93,6 +93,7 @@ import {
   forgetDocumentRows,
   prepareChatBackend,
   prepareEmbeddingBackend,
+  readFindingsOnTransaction,
   readStackOntology,
   splitText,
   withChatBackend,
@@ -111,7 +112,7 @@ import {
   assertWithinExtractionRequestCap,
   resolveExtractionRequestCap,
 } from "@repo/foundation/extraction-request-cap";
-import type { ExtractionOutcome, ExtractionResult, Ontology } from "@repo/kg";
+import type { ExtractionOutcome, ExtractionResult, Ontology, KgIdentifiedFinding } from "@repo/kg";
 
 import { createLedgerReader, recordExtractedChunkHashes } from "./chunk-reuse.js";
 import type { ExtractedChunkHashesReader } from "./chunk-reuse.js";
@@ -120,6 +121,7 @@ import type { DryRunReport, RejectedRowCounts } from "./summary-note.js";
 
 import { getEmbeddingProvider } from "../../utils/embedding-provider.js";
 import { getProvider } from "../../utils/provider.js";
+import type { LintResult } from "../../linter/types.js";
 import type {
   CommittedWrite,
   CommitScope,
@@ -840,6 +842,68 @@ async function extractPendingChunks(
 }
 
 /**
+ * The transaction handle the finding read accepts, as the vendored core declares it.
+ *
+ * Taken from the function's own signature rather than named: the `Database` type it wants is the
+ * vendored core's, and this file may not introduce a fourth `@repo/kg` import declaration to reach
+ * it (the lint ratchet counts declarations, not specifiers).
+ */
+type FindingReadHandle = Parameters<typeof readFindingsOnTransaction>[0];
+
+/**
+ * How a graph finding travels on the dimension port.
+ *
+ * A graph row has no file, so the finding's SUBJECT — the identity a reader recognises: the type
+ * value, or a relationship's type and endpoints — travels in `file`, prefixed with the class it
+ * belongs to. Nothing is dropped but `tier`, `engine` and `assumption`: those answer how far to
+ * trust the finding, which is a question this dimension already answered by running a
+ * deterministic rule, and the port's shape is the wiki's, which has no place for them.
+ *
+ * `threat` is passed THROUGH and never defaulted here: an absent value means "the default for my
+ * severity", and `threatOf` (`@repo/foundation`) is the one place that default is filled. This
+ * dimension computes no verdict and names no decision (S4) — the coordinator folds what it is
+ * handed.
+ *
+ * @param findings - What this Stack's lint reported, in its own order.
+ * @returns The same findings in the port's shape, in the same order.
+ */
+function portFindings(findings: readonly KgIdentifiedFinding[]): readonly LintResult[] {
+  return findings.map((finding) => ({
+    rule: finding.rule,
+    severity: finding.severity,
+    file: `${finding.class}:${finding.subject}`,
+    message: finding.message,
+    ...(finding.threat === undefined ? {} : { threat: finding.threat }),
+  }));
+}
+
+/**
+ * The findings this dimension's own lint reports over the state its compile just wrote.
+ *
+ * Read on the CALLER's transaction and nothing else (S1.1): a read on a second connection runs at
+ * its own READ COMMITTED snapshot, which cannot see the rows this commit wrote, so it would answer
+ * a clean bill over a graph that is about to land. With no transaction there is nothing to see, so
+ * nothing is reported rather than read somewhere else.
+ *
+ * @param options - Stack binding: whose rows are judged.
+ * @param scope - The coordinator's transaction, when it supplied one.
+ * @returns The reported findings, or `undefined` when there is no transaction to read them on.
+ * @throws {OntologyError} When this Stack's stored declaration is present but malformed: a lint
+ *   that skipped an unreadable declaration would report a clean graph it never compared.
+ */
+async function readOwnFindings(
+  options: KgDimensionOptions,
+  scope: CommitScope | undefined,
+): Promise<readonly LintResult[] | undefined> {
+  if (scope === undefined) return undefined;
+  const findings = await readFindingsOnTransaction(
+    scope.tx as FindingReadHandle,
+    options.stackId,
+  );
+  return portFindings(findings);
+}
+
+/**
  * Build the graph dimension.
  *
  * @param options - Stack binding and an optional database override.
@@ -923,11 +987,17 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
       await withChatBackend(writeRun.backend, () =>
         writeGraph(options, handle, scope?.tx as DatabaseHandle | undefined),
       );
+      // LAST, and on the transaction the write above joined: the lint judges the graph the compile
+      // produced, not the one that was stored before it. Read AFTER the write because that is the
+      // only order in which the rows exist, and inside the same transaction because a second
+      // snapshot could not see them at all.
+      const findings = await readOwnFindings(options, scope);
       return {
         // Keyed on the real row id, so the outbox replay targets the same document
         // rather than the label it was prepared under.
         idempotencyKey: `kg:${handle.documentId}`,
         summary: summaryFor("commit", handle),
+        ...(findings === undefined ? {} : { findings }),
       };
     },
 

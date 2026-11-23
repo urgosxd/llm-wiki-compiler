@@ -71,11 +71,16 @@
  *                                                 error rethrown.
  *   - the process dies at any point            -> the transaction never committed,
  *                                                 so Postgres leaves nothing behind.
- *   - the verdict is `review`                  -> nothing committed and nothing written:
- *                                                 no transaction is opened, the prepared
- *                                                 handles are discarded, and the run
- *                                                 throws {@link IngestBlockedByThreat},
- *                                                 which names the findings that refused it.
+ *   - the verdict is `review`                  -> nothing committed and nothing written, in two
+ *                                                 shapes that differ only in WHERE the decision
+ *                                                 is taken: a classifier's refusal is decided
+ *                                                 before the transaction opens (no commit ever
+ *                                                 runs), while a finding a DIMENSION reported is
+ *                                                 decided inside the transaction, so the refusal
+ *                                                 is that transaction's rollback. Either way the
+ *                                                 prepared handles are discarded and the run
+ *                                                 throws {@link IngestBlockedByThreat}, which
+ *                                                 names the findings that refused it.
  */
 
 import { sql } from "drizzle-orm";
@@ -288,6 +293,33 @@ export class IngestBlockedByThreat extends IngestDimensionFailure {
 }
 
 /**
+ * A `review` verdict reached INSIDE the write transaction, thrown to roll that transaction back.
+ *
+ * WHY AN ERROR AND NOT A RETURN VALUE. The verdict is decided after every dimension's `commit`, at
+ * which point the only way to make "neither dimension kept anything" true is to make the
+ * transaction fail: Postgres undoes both dimensions' rows together, and no compensating `DELETE` is
+ * written anywhere (S2.1 forbids one, and a delete could never restore a row it overwrote).
+ *
+ * WHY IT IS ITS OWN CLASS. {@link attemptWithRetry} retries a thrown transaction body, which is
+ * right for a transient failure and wrong here: re-running the body would re-commit both dimensions
+ * against a fresh transaction to reach the same refusal. The class is what makes the retry
+ * predicate able to tell the two apart and rethrow this one unchanged (S2.2).
+ *
+ * It never reaches a caller: it is caught one frame up, which discards the prepared handles, persists
+ * the hold outside the transaction, and throws {@link IngestBlockedByThreat} with the same payload
+ * a refusal has always carried (S2.3).
+ */
+class IngestReviewRefusal extends Error {
+  constructor(
+    readonly reviewed: ReviewedFindings,
+    readonly verdict: LintVerdict<LintResult>,
+  ) {
+    super(INGEST_BLOCKED_BY_THREAT_MESSAGE);
+    this.name = "IngestReviewRefusal";
+  }
+}
+
+/**
  * Undo the `prepare` of every dimension that will not commit.
  *
  * Only `prepare` is undone, and that is now the whole story: the dimensions inside
@@ -328,15 +360,24 @@ async function discardPreparedWrites(
  * is transaction-local, so it cannot leak onto the pooled connection afterwards,
  * and both dimensions may re-bind the same value harmlessly.
  *
+ * The judgement of what was just written happens HERE, last, for the reason the port's
+ * `findings` member exists: the verdict must be computed over the state every compile produced,
+ * which is only reachable on this transaction, and its refusal has to be this transaction's
+ * rollback rather than a later undo of committed rows (S1.1, S2.1).
+ *
  * @param db - Pooled handle used to open the transaction.
  * @param stackId - Stack every dimension is bound to.
  * @param runs - Dimensions to commit, in order.
- * @throws When any dimension fails; the transaction rolls back as a unit.
+ * @param judge - Folds every dimension's reported findings and throws {@link IngestReviewRefusal}
+ *   when the verdict refuses the run.
+ * @throws When any dimension fails, or when the verdict refuses; either way the transaction
+ *   rolls back as a unit.
  */
 async function commitInOneTransaction(
   db: DatabaseHandle,
   stackId: string,
   runs: readonly DimensionRun[],
+  judge: () => Promise<void>,
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const scope = { tx: tx as unknown };
@@ -353,6 +394,7 @@ async function commitInOneTransaction(
         throw error;
       }
     }
+    await judge();
   });
 }
 
@@ -364,10 +406,20 @@ async function commitInOneTransaction(
  * A caller that retried the whole run instead would pay the provider twice to guard
  * a failure the second attempt may not even have.
  *
+ * A REFUSAL IS NOT RETRIED (S2.2). The retry exists for a transaction body that failed for a
+ * reason a second attempt might not meet. A verdict that refused the run is not one of those: the
+ * findings came from the state this very attempt wrote, and re-running it would re-commit both
+ * dimensions against a fresh transaction only to refuse them again. So the refusal is rethrown
+ * unchanged on the first attempt, and the run costs exactly one.
+ *
  * @param db - Pooled handle.
  * @param stackId - Stack every dimension is bound to.
  * @param runs - Dimensions to commit.
- * @throws The LAST attempt's error, after every attempt rolled back.
+ * @param attempts - Optional observer of the attempts.
+ * @param now - Clock for the observer.
+ * @param judge - Fold of every dimension's reported findings; see {@link commitInOneTransaction}.
+ * @throws The LAST attempt's error, after every attempt rolled back, or the first
+ *   {@link IngestReviewRefusal} unwrapped and without a second attempt.
  */
 async function attemptWithRetry(
   db: DatabaseHandle,
@@ -375,6 +427,7 @@ async function attemptWithRetry(
   runs: readonly DimensionRun[],
   attempts: AttemptReporter | undefined,
   now: () => string,
+  judge: () => Promise<void>,
 ): Promise<void> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_TX_ATTEMPTS; attempt += 1) {
@@ -388,11 +441,12 @@ async function attemptWithRetry(
     }
     attempts?.attemptStarted(attempt, now());
     try {
-      await commitInOneTransaction(db, stackId, runs);
+      await commitInOneTransaction(db, stackId, runs, judge);
       attempts?.attemptSettled(attempt, now());
       return;
     } catch (error) {
       attempts?.attemptSettled(attempt, now(), errorMessageOf(error));
+      if (error instanceof IngestReviewRefusal) throw error;
       lastError = error;
     }
   }
@@ -517,7 +571,12 @@ async function prepareEveryDimension(
  * @param stackId - Stack every dimension is bound to.
  * @param runs - Dimensions to commit, in order.
  * @param input - Source identity, for the failure line.
+ * @param attempts - Optional observer of the attempts.
+ * @param now - Clock for the observer.
+ * @param fold - What the in-transaction fold needs: the classifier's findings, the caller's
+ *   suppression hook, and the caller's hold hook.
  * @throws The last attempt's error, wrapped with the attempt count.
+ * @throws {IngestBlockedByThreat} when the fold refused the run from inside the transaction.
  */
 async function commitOrReport(
   db: DatabaseHandle,
@@ -526,10 +585,19 @@ async function commitOrReport(
   input: DimensionInput,
   attempts: AttemptReporter | undefined,
   now: () => string,
+  fold: VerdictFold,
 ): Promise<void> {
   try {
-    await attemptWithRetry(db, stackId, runs, attempts, now);
+    await attemptWithRetry(db, stackId, runs, attempts, now, () =>
+      judgeCompiledState(stackId, runs, fold),
+    );
   } catch (error) {
+    if (error instanceof IngestReviewRefusal) {
+      // The rollback already undid both dimensions, so nothing landed and no dimension may be
+      // reported as committed. The hold is persisted from HERE, after the transaction closed.
+      for (const run of runs) run.committed = null;
+      await blockOnVerdict(stackId, error.reviewed, error.verdict, runs, fold.holdForReview);
+    }
     const unresolved = await discardPreparedWrites(runs);
     const reason = error instanceof Error ? error.message : String(error);
     reportIngestFailure(input, runs, reason);
@@ -591,6 +659,120 @@ async function reviewedFindings(
     await discardPreparedWrites(runs);
     throw error;
   }
+}
+
+/**
+ * What the in-transaction fold runs over, and the two caller hooks it may consult.
+ *
+ * Grouped rather than threaded as three parameters because all three travel together from
+ * {@link ingestDimensions} to the fold and nowhere else: a bundle makes it impossible to pass one
+ * of them to the transaction and forget the other two.
+ */
+interface VerdictFold {
+  /** The findings `options.classifyThreats` produced before the transaction opened. */
+  readonly classifierFindings: readonly LintResult[];
+  /** The caller's suppression filter, or `undefined` for none. */
+  readonly suppressResolved: SuppressResolved | undefined;
+  /** The caller's hold hook, or `undefined` for the unheld refusal. */
+  readonly holdForReview: HoldForReview | undefined;
+}
+
+/**
+ * Judge the state the transaction just wrote, from inside it, and refuse by throwing.
+ *
+ * This is S1.1 performed: every dimension ran its OWN linter over its own compile's output and
+ * reported what it found, and here those reports are folded with the classifier's through ONE
+ * stamping and suppression path, into the ONE verdict that decides the run.
+ *
+ * ## S4: only the KG dimension can report `HIGH`, and that is why a wiki-only change cannot block
+ *
+ * No production rule in either package declares `threat: "HIGH"` (`lint-stack.ts:100-107`;
+ * `threatForSeverity` maps `error` to the yellow `MEDIUM`), and no production caller supplies
+ * `classifyThreats`. So the findings this fold receives are, in production, all `MEDIUM` or lower:
+ * the wiki dimension contributes no blocking producer and none is modelled here, and the blocking
+ * class stays reachable only from a fixture until a rule declares it deliberately.
+ *
+ * ## Why an empty report returns WITHOUT folding again
+ *
+ * A dimension that reported nothing adds nothing, so the fold would recompute the verdict the
+ * caller already computed over the classifier's own findings — and would call the suppression hook
+ * a second time for an answer that cannot differ. Returning here is what keeps every pre-existing
+ * run byte-identical, down to the number of times a caller's hook is asked.
+ *
+ * @param stackId - The Stack this ingest is writing to.
+ * @param runs - Dimensions this ingest committed on this transaction, in canonical order.
+ * @param fold - The classifier's findings and the two caller hooks.
+ * @throws {IngestReviewRefusal} When the folded verdict refuses the run; the caller rethrows it out
+ *   of the transaction body, which is what rolls both dimensions back.
+ */
+async function judgeCompiledState(
+  stackId: string,
+  runs: readonly DimensionRun[],
+  fold: VerdictFold,
+): Promise<void> {
+  const reported = runs.flatMap((run) => run.committed?.findings ?? []);
+  if (reported.length === 0) return;
+  const reviewed = await reviewedFindings(
+    stackId,
+    [...fold.classifierFindings, ...reported],
+    fold.suppressResolved,
+    runs,
+  );
+  const verdict = lintVerdict(reviewed.findings);
+  if (verdict.decision === "review") throw new IngestReviewRefusal(reviewed, verdict);
+}
+
+/**
+ * Ask the caller's classifier for this ingest's findings, releasing what was prepared if it throws.
+ *
+ * A classifier that threw is a FAILURE, not a refusal, and it must leave the run in the state a
+ * throwing `prepare` leaves it in: the handles the other dimensions prepared are discarded, and the
+ * caller gets the classifier's own error, unwrapped and with no verdict attached - it reached none,
+ * and a refusal that cannot name its cause is not a refusal.
+ *
+ * @param input - Source identity every dimension was prepared for.
+ * @param options - The caller's hooks.
+ * @param runs - Dimensions this ingest touched, so a throw can release them.
+ * @returns The classifier's findings, or `[]` when no classifier was supplied.
+ * @throws Whatever the classifier threw, unwrapped.
+ */
+async function classifyFindingsOf(
+  input: DimensionInput,
+  options: IngestDimensionsOptions,
+  runs: readonly DimensionRun[],
+): Promise<readonly LintResult[]> {
+  try {
+    return options.classifyThreats?.(input) ?? [];
+  } catch (error) {
+    await discardPreparedWrites(runs);
+    throw error;
+  }
+}
+
+/**
+ * Refuse the run BEFORE the transaction opens, when the classifier's own findings already decide it.
+ *
+ * Kept ahead of the transaction on purpose, and it is not a second gate: a classifier's findings say
+ * nothing about the state a compile is about to write, so the answer cannot change inside the
+ * transaction, and deciding it here is what keeps a classifier-only refusal from opening one - no
+ * commit runs, nothing is written, and nothing has to be rolled back.
+ *
+ * @param stackId - The Stack this ingest is writing to.
+ * @param findings - What the classifier reported.
+ * @param options - The caller's hooks.
+ * @param runs - Dimensions this ingest touched.
+ * @throws {IngestBlockedByThreat} When the classifier's findings refuse the run.
+ */
+async function refuseBeforeCommit(
+  stackId: string,
+  findings: readonly LintResult[],
+  options: IngestDimensionsOptions,
+  runs: readonly DimensionRun[],
+): Promise<void> {
+  const reviewed = await reviewedFindings(stackId, findings, options.suppressResolved, runs);
+  const verdict = lintVerdict(reviewed.findings);
+  if (verdict.decision !== "review") return;
+  await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
 }
 
 /**
@@ -738,9 +920,10 @@ function runReportsOf(runs: readonly DimensionRun[]): DimensionRunReport[] {
  * @returns What each dimension reported, plus any projection outcome.
  * @throws {IngestDimensionFailure} when any dimension fails; carries the per-run
  *   state it recorded, and the transaction rolls back as a unit.
- * @throws {IngestBlockedByThreat} when `options.classifyThreats` returns a `HIGH`-threat
- *   finding: no transaction is opened, the prepared writes are discarded, and the verdict
- *   that refused the run names its causes.
+ * @throws {IngestBlockedByThreat} when the verdict refuses the run: either the classifier returned a
+ *   `HIGH`-threat finding before any transaction opened, or a dimension's own lint reported one over
+ *   the state its compile wrote, in which case that transaction is rolled back so neither dimension
+ *   keeps anything. Either way the prepared writes are discarded and the verdict names its causes.
  * @throws The classifier's OWN error, unwrapped, when `options.classifyThreats` throws. A
  *   classifier that failed reached no verdict, so the run is not refused: it failed exactly as a
  *   throwing `prepare` fails, and the prepared writes are discarded on the way out.
@@ -772,31 +955,16 @@ export async function ingestDimensions(
   // Default behaviour is byte-identical to the run before this check existed: no classifier
   // means `[]`, `[]` means a `proceed` verdict, and `proceed` falls straight through to the
   // commit below. Nothing new blocks while no production caller supplies a classifier.
-  let findings: readonly LintResult[];
-  try {
-    findings = options.classifyThreats?.(input) ?? [];
-  } catch (error) {
-    // A classifier that threw is a FAILURE, not a refusal, and it must leave the run in the
-    // state a throwing `prepare` leaves it in: the handles the other dimensions prepared are
-    // discarded, and the caller gets the classifier's own error, unwrapped and with no verdict
-    // attached - it reached none, and a refusal that cannot name its cause is not a refusal.
-    // Without this the exception would escape past the discard above and leak whatever
-    // `prepare` allocated outside the transaction.
-    await discardPreparedWrites(runs);
-    throw error;
-  }
-  const reviewed = await reviewedFindings(stackId, findings, options.suppressResolved, runs);
-  const verdict = lintVerdict(reviewed.findings);
-  if (verdict.decision === "review") {
-    // The refusal reuses the rollback that already exists instead of adding a second one:
-    // the prepared handles are discarded exactly as a failed attempt discards them, and the
-    // throw is the same failure record with a verdict attached. No transaction is opened, so
-    // there is nothing for Postgres to undo either. When a hold hook is supplied the refusal is
-    // first made durable as a resolvable record - still with nothing committed either way.
-    await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
-  }
+  const findings = await classifyFindingsOf(input, options, runs);
+  // A classifier's refusal is decided before the transaction opens; a finding a DIMENSION reports is
+  // decided inside it, which is what `commitOrReport` does after both commits.
+  await refuseBeforeCommit(stackId, findings, options, runs);
 
-  await commitOrReport(db, stackId, runs, input, options.attempts, now);
+  await commitOrReport(db, stackId, runs, input, options.attempts, now, {
+    classifierFindings: findings,
+    suppressResolved: options.suppressResolved,
+    holdForReview: options.holdForReview,
+  });
 
   const projected = await runProjections(runs);
   return {
