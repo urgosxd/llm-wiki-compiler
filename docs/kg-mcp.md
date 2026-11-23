@@ -223,8 +223,8 @@ database returns, not as a census of any production graph.
 JSON document with **three top-level keys, in this order: `findings`, `verdict`, `axes`**. The
 document is the lint's own result serialised whole rather than an envelope assembled field by
 field here (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:197-201`); the shape is `KgLintResult`
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:76-111`) and the literal it is built from
-(`:136-152`) fixes that key order, because the field order of the object it stringifies *is* the
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:83-118`) and the literal it is built from
+(`:151-168`) fixes that key order, because the field order of the object it stringifies *is* the
 order on the wire. A document that listed the same fields in another order would be a second
 envelope around one result, free to drift the first time the result gained a field — and it
 gained one in this delivery.
@@ -243,7 +243,7 @@ the current report — is answered with the aggregate's own serialisation, byte 
 
 **The key order is the wire, so a client sees what it did not see before.** `verdict` arrives
 *between* `findings` and `axes` because that is where the result declares it
-(`lint-stack.ts:144-160`); the key is additive — no field was removed, renamed or retyped — and
+(`lint-stack.ts:151-168`); the key is additive — no field was removed, renamed or retyped — and
 no test in this repository pinned the payload's key set before it landed (the tool's own test
 reads `findings` and `axes` by name). A client that validates the tool result strictly against a
 fixed list of keys will therefore see one key it has never seen; a client that reads named
@@ -258,7 +258,7 @@ KG rule declares one, so every finding shipped today is `MEDIUM` and the blockin
 only against a fixture-annotated finding (S11).
 
 The field is a
-`LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:108`) — a discriminated union of three members,
+`LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:115`) — a discriminated union of three members,
 `{ decision: "proceed", causes: [] }`, `{ decision: "review", causes: [cause, ...rest] }` and
 `{ decision: "dismiss", causes: readonly T[] }`, so a verdict that looks enforced and names no
 cause cannot be constructed (`packages/foundation/src/lint-verdict.ts:82-99`). `lintVerdict`
@@ -293,7 +293,7 @@ all, so every finding takes the default its severity implies and the graph canno
 blocking tier; the mechanism is proven by a fixture, never by inventing a rule (S11).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
-`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:123`), which is
+`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:130`), which is
 the same function the health route calls
 (`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
 would be a second composer, free to decide a Stack was judged by fewer rules than the route
@@ -357,7 +357,7 @@ here either: the classifier's answers are stored as columns (`jev_choice`, `jev_
 left for a reader to infer from silence.
 
 **The nine records, in this order**
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:149-159`): `A5-orphan-entity`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:157-167`): `A5-orphan-entity`,
 `A6-missing-relation`, `A7-duplicate-entity`, `A8-type-undeclared`, `A8-type-unused`,
 `A9-relationship-domain-range`, `A10-graph-cycles`, `A11-type-composition/entities`,
 `A11-type-composition/relationships`. Each carries its `count`, the `population` it was
@@ -563,7 +563,7 @@ The refusals that remain, each an exact token with its own named constant
 (`packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:82`), where `occurrence` is the 0-based
 index of a finding among findings sharing one `(rule, class, subject, message)` tuple; the
 composed list is stamped once, after every rule has spoken
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:137-143`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:144-150`,
 `packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:100`). A stale id therefore names no
 finding rather than a different one, and the answer is `finding_not_found`.
 

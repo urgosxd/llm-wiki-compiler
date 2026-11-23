@@ -46,11 +46,18 @@
  * Read-only and deterministic (S1): every detector and every measurement issues `select`s and this
  * module issues none of its own.
  *
- * ## Why the result carries a verdict this package does not enforce
+ * ## Why the result carries a verdict, and where it is read
  *
- * See the `verdict` field of {@link KgLintResult}: the decision is computed here, in the one place
- * the result is assembled, and read by nothing on the ingest path — deliberately, because that
- * path commits before it classifies.
+ * TRUE UNTIL THIS UNIT, THEN SUPERSEDED. This section was titled "Why the result carries a verdict
+ * this package does not enforce", and said the decision was computed here, in the one place the
+ * result is assembled, and read by nothing on the ingest path — deliberately, because that path
+ * committed before it classified. Every word of that was exact about the code order it described;
+ * the order is what moved. `routes/ingest/verdict-gate.ts` reads this field on the ingest path
+ * now, before `extractAndSynthesize` and before the first `prepareIngest` write, and folds the
+ * verdict again over the findings no human has accepted, so a refusal keeps its promise: nothing
+ * written, and no extraction paid for. The heading is rewritten rather than dropped because a
+ * heading is what a reader takes as this file's summary, and a true sentence about an order that
+ * no longer exists stops them before the paragraph that would correct it.
  */
 import type { LintVerdict } from "@repo/foundation";
 import { lintVerdict } from "@repo/foundation";
@@ -143,8 +150,9 @@ export async function lintKgStack(tx: Database, stackId: string): Promise<KgLint
   ]);
   return {
     findings,
-    // The ONE place a KG verdict is produced, and the last place that reads it: see the field doc
-    // for why the ingest path deliberately does not.
+    // The ONE place a KG verdict is produced. It is no longer the last place that reads it: the
+    // ingest gate (`routes/ingest/verdict-gate.ts`) reads it before the first write, so this field
+    // is what a refusal is decided from, not a record nobody consults.
     verdict: lintVerdict(findings),
     axes: [
       orphans,

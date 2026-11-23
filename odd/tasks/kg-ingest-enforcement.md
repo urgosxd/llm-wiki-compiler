@@ -176,3 +176,17 @@ Manager rejected a net-zero-line-count fix to the `lint-stack.ts` doc block, and
 Recorded as a contrast too, so this is not misread as a rule against the same mitigation everywhere: appending at EOF to avoid disturbing existing lines is legitimate when the content must exist and the lines can be recovered elsewhere; it is not legitimate for shrinking to fit.
 
 The two-row `CLAIMS` edit in `packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts` — `119` → `123` and `145-155` → `149-159`, tokens unchanged — was a surfaces amendment granted for this unit alone. That file otherwise belongs to the parity unit.
+
+### L11
+
+Four citations on `docs/kg-mcp.md` were verified against the source in this unit and all four had drifted — two by this unit's own +4 lines, two by earlier commits — and none of them was wrong when written.
+
+"None was never-right; all four were exactly correct when written. The page's citations are not sloppy, they are accurate statements that four branches falsified by inserting lines."
+
+"That is an argument for the pin existing, not against the documentation." A citation that was exactly correct when it was written and is false now is a reason to keep the pin, not a reason to distrust the page: the pin is the only thing in this repository that notices a claim expiring, and a page nobody has reason to distrust needs that notice more, not less.
+
+The manager's reading of the day is the general form of the same fact: thirty-one citations were falsified across four branches today by inserting lines, and not one of those citations was wrong when written, so the failure is not careless authors but that a line number is a claim which silently expires when anyone edits above it.
+
+The source carried the same false claim in a worse place. The module header of `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts` held a section titled "Why the result carries a verdict this package does not enforce" and said the verdict was read by nothing on the ingest path — the page's claim, in the register a reader trusts most. It was superseded in the same register as the page: true-then, what moved, superseded. A false heading does more damage than a false paragraph, because the heading is what a reader takes as the file's summary and they stop there.
+
+Nothing was shifted by arithmetic this time. The edits landed at the header block that was `:49-53` and the field comment that was `:146-147`, which is above every citation this branch had, so after the source edits were finished the page's citations and the pin's two `CLAIMS` rows were re-derived once, with `grep -n` against the final 169-line file. Final values: `lintKgStack` `:123` → `:130`; the axes range `:149-159` → `:157-167`; the return literal (`:136-152` shorthand and the `:144-160` key-order claim) → `:151-168`; the `KgLintResult` shape `:76-111` → `:83-118`; the verdict field `:108` → `:115`; the stamping range `:137-143` → `:144-150`. The detectors-issue-`select`s range stayed `:46-47`, above the edited heading, and was verified rather than assumed.
