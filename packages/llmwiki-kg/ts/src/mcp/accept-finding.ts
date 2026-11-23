@@ -1,13 +1,16 @@
 /**
  * @file packages/llmwiki-kg/ts/src/mcp/accept-finding.ts
  * @description `accept_finding`: the repair path's own MCP surface for one lint finding. It
- * receives an id, recomputes the report itself, and answers a NAMED refusal. It writes nothing.
+ * receives an id, recomputes the report itself, and records the decision in the durable acceptance
+ * store — or answers a NAMED refusal and writes nothing.
  *
  * ## Why this is a separate surface and not an option on `lint_kg`
  *
- * The linter never writes (S1). A repair path bolted onto the detector would be a second writer
+ * The linter never writes (S5). A repair path bolted onto the detector would be a second writer
  * outside the mutation lock and outside the audit, and the campaign rejects it by rule — so the
- * action lives here, as its own tool (S2, S5), and the detector does not know it exists.
+ * action lives here, as its own tool, and the detector does not know it exists. The write goes
+ * through `core/lint/finding-acceptances.ts`, which is reachable from this surface and from nothing
+ * the report runs.
  *
  * ## Why it recomputes the finding instead of receiving it
  *
@@ -19,7 +22,7 @@
  *
  * ## Why a refusal is a DOMAIN OUTCOME and not an error envelope
  *
- * A well-formed request that this unit answers with a refusal is not a failed call: the caller
+ * A well-formed request that this surface answers with a refusal is not a failed call: the caller
  * asked a question about a real report and got a real answer naming what stands in the way. So the
  * refusal is a JSON text result with `isError` unset, following the established idiom for a domain
  * outcome (`publicationRefusal` in the wiki, `state`+`reason` in the foundation health report), NOT
@@ -27,38 +30,62 @@
  * absent or non-string `findingId` — stay `errorResult`, because a call that named no subject was
  * never a question about a report.
  *
- * ## Why the rule classification is ONE registry and not a chain of `if`s
+ * ## Why the rule registry is ONE total map, and what it no longer decides
  *
- * S25's vocabulary is per rule and five of the six rules share one answer, so the classification is
- * a single map every branch reads: `kg.orphan-entity` is the only rule whose subject names a row,
- * and the other five say in one line each why their subject cannot (S23 measured that `subject` is
- * a display value, never an identity, and that `unique_name_per_stack` was dropped, so one name can
- * legitimately be several rows). A chain of `if`s would put that fact at the branch that happens to
- * be reached first, and a rule added later would silently inherit whatever the last `else` said.
+ * `RULE_ANCHORS` is `Readonly<Record<RuleId, RuleAnchor>>`, keyed by the detectors' own exported
+ * rule constants, so a seventh lint rule added to that union without an entry here is a COMPILE
+ * error: no rule can be silently unclassified, and no rule is silenced by omission (S3).
  *
- * ## The counts contract a later store has to satisfy
+ * What the map does NOT do any more is decide whether an acceptance is possible. The store is keyed
+ * by finding id and scoped by Stack (S1), so acceptance does not need a row to land on and every
+ * rule the lint can fire is accept-capable. The entry therefore keeps its other job: it is the
+ * record of which row anchor a rule would have needed, so a refusal can name a concrete anchor and
+ * a reader can see why four of the six have none. The one `rowAnchored` rule keeps one precondition
+ * — its subject must resolve to exactly one stored row — because that is the ambiguity test the
+ * previous unit established for it and no acceptance should record a decision about an anchor that
+ * names zero rows or two.
  *
- * The payload carries `findingCount` and `acceptedCount` together on purpose (S26). In this unit
- * every answer is `outcome: "refused"` with `acceptedCount: 0`, so nothing hidden is ever counted
- * as resolved and nothing repaired is ever counted as hidden. The successor's contract: an
- * ACCEPTED finding increments `acceptedCount` by one while `findingCount` stays what the report
- * said; a REPAIRED finding leaves both counts unchanged and is absent from the next report. A store
- * that could only say "gone" could not tell those two apart, which is why the pair is here before
- * the store is.
+ * A rule id the map does not classify still refuses BY NAME through {@link unsupportedRuleRefusal},
+ * which is exported precisely so that refusal is reachable and testable without faking a report.
  *
- * ## No store, no write (S28)
+ * ## The counts contract, which the store now satisfies (S3)
  *
- * This unit adds no table, no column and no assertion: every statement it issues is a `select`
- * through {@link McpDependencies.database}, and the report-only pin in
- * `core/lint/lint-report-only.test.ts` fingerprints every row it can reach before and after these
- * calls. `Risk: none` — because it writes nothing. `Risk: item 1` (data) and `Risk: item 4`
- * (mutation lock) are the successor's, and they do not arise here.
+ * The payload carries `findingCount` and `acceptedCount` together on purpose. An ACCEPTED finding
+ * answers the Stack's total acceptances after its own insert — so `acceptedCount + 1` holds
+ * literally, and a second acceptance of the same id answers the same total rather than `1` — while
+ * `findingCount` stays the length of the report this call recomputed, unfiltered, because accepting
+ * a finding never changes what the detector found. A REPAIRED finding would leave both counts
+ * unchanged and be absent from the next report; this surface does not claim repair and could not
+ * prove it from one call, so it never answers `repaired`.
+ *
+ * ## `verified` is not an acceptance store (S4)
+ *
+ * Nothing here writes an entity or relationship row, and nothing here reads or flips `verified`:
+ * flipping it changes `?verified_only=true` export membership and permanently pushes the row into
+ * `refused_verified`, which is a different judgement about the graph. The decision lives in
+ * `kg_finding_acceptances` and nowhere else, which is why this surface's own test compares the
+ * subject row's full stored content before and after an acceptance.
+ *
+ * ## What is verified before anything is written
+ *
+ * An id the current report does not carry is refused as `finding_not_found`; an id that is not
+ * even a `kgf:` id is refused as `malformed_finding_id:<value>` using the store's own rule
+ * (`isFindingId`), so the surface and the store cannot disagree about the format. Both refusals are
+ * built from the report this call already recomputed, so a refused call reaches no transaction and
+ * takes no lock. The store refuses a malformed id again — before its transaction opens — and that
+ * error is translated here into the same named refusal, so a caller that somehow bypassed the
+ * pre-check would still be answered rather than crashed.
  */
 import { sql } from "drizzle-orm";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
-import { lintKgStack } from "../core/lint/lint-stack.js";
+import {
+  isFindingId,
+  MalformedFindingIdError,
+  recordAcceptance,
+} from "../core/lint/finding-acceptances.js";
 import type { KgIdentifiedFinding } from "../core/lint/findings.js";
+import { lintKgStack } from "../core/lint/lint-stack.js";
 import { KG_MISSING_RELATION_RULE } from "../core/lint/missing-relation.js";
 import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../core/lint/relationship-consistency.js";
@@ -78,17 +105,20 @@ const FINDING_NOT_FOUND = "finding_not_found";
 /** The rule anchors to rows, but its subject names zero rows or more than one of them. */
 const SUBJECT_AMBIGUOUS = "subject_ambiguous";
 
-/** The rule anchors to exactly one row, and this unit has no store in which to record it. */
-const ACCEPTANCE_UNAVAILABLE = "acceptance_unavailable";
+/** The token an acceptance answers with, so both outcomes name themselves the same way. */
+const ACCEPTED = "accepted";
 
-/** The prefix of the refusal a rule whose subject is not a row identity earns. */
+/** The prefix of the refusal an id `deriveFindingId` could never emit earns. */
+const MALFORMED_FINDING_ID_PREFIX = "malformed_finding_id:";
+
+/** The prefix of the refusal a rule the registry does not classify earns. */
 const UNSUPPORTED_RULE_PREFIX = "unsupported_finding_rule:";
 
 /**
- * The refusal code for a finding whose rule has no row identity to accept against.
+ * The refusal code for a finding whose rule the anchor registry does not classify.
  *
- * The rule id travels inside the code, so a caller learns WHICH rule cannot be accepted without
- * parsing the sentence beside it.
+ * The rule id travels inside the code, so a caller learns WHICH rule is refused without parsing the
+ * sentence beside it.
  *
  * @param rule - The finding's rule id, as the report spelled it.
  * @returns The refusal code, `unsupported_finding_rule:<rule>`.
@@ -110,55 +140,77 @@ const MISSING_FINDING_ID_ERROR = "Error: 'findingId' must be provided.";
  */
 const FINDING_ID_TYPE_ERROR = "Error: 'findingId' must be a string.";
 
-/** How one rule's subject relates to the stored rows an acceptance would have to land on. */
-interface RuleAnchor {
-  /** True when the subject names stored rows at all; only `kg.orphan-entity` does. */
+/** How one rule's subject relates to the stored rows an acceptance would have named. */
+export interface RuleAnchor {
+  /**
+   * True when the subject names stored rows at all; only `kg.orphan-entity` does.
+   *
+   * It does NOT decide whether an acceptance is possible: the store is keyed by finding id, so
+   * every classified rule is accept-capable. What it decides is whether this surface has to
+   * confirm the subject resolves to exactly one row before recording a decision — which is the
+   * one rule that has a row to name.
+   */
   readonly rowAnchored: boolean;
   /** What the subject IS, in one clause, so a refusal can name the concrete anchor. */
   readonly anchor: string;
-  /** Why no row identity exists, in a clause that reads after `so` (S23). */
+  /** Why no row identity exists, in a clause that reads after `so`. */
   readonly why: string;
 }
 
 /**
+ * The rule ids the anchor registry classifies: the six rules the lint can fire.
+ *
+ * Written as the rule constants' own literal types rather than as `string`, because that is what
+ * makes {@link RULE_ANCHORS} a total record: a rule added to this union without an entry below is a
+ * compile error rather than an unclassified rule at runtime.
+ */
+export type RuleId =
+  | typeof KG_ORPHAN_ENTITY_RULE
+  | typeof KG_MISSING_RELATION_RULE
+  | typeof KG_RELATIONSHIP_DOMAIN_RANGE_RULE
+  | typeof KG_TYPE_UNDECLARED_RULE
+  | typeof KG_TYPE_UNUSED_RULE
+  | typeof KG_ONTOLOGY_ACYCLICITY_RULE;
+
+/**
  * The rule → anchor classification, declared once and read by every branch.
  *
- * S23, per rule: `kg.orphan-entity`'s subject is the entity NAME, which `ontology_entities` rows
- * carry — the one row-anchored rule. `kg.missing-relation`'s subject is two entity names plus the
- * chunk they co-occur in, and no row records a missing edge. `kg.relationship-domain-range`'s
- * subject is a relationship TYPE, which many rows carry. `kg.type-undeclared`'s subject is a type
- * VALUE, which many rows share. `kg.type-unused`'s subject is a declared type NO row carries.
+ * Per rule: `kg.orphan-entity`'s subject is the entity NAME, which `ontology_entities` rows carry
+ * — the one row-anchored rule. `kg.missing-relation`'s subject is two entity names plus the chunk
+ * they co-occur in, and no row records a missing edge. `kg.relationship-domain-range`'s subject is
+ * a relationship TYPE, which many rows carry. `kg.type-undeclared`'s subject is a type VALUE, which
+ * many rows share. `kg.type-unused`'s subject is a declared type NO row carries.
  * `kg.ontology-acyclicity-undeclared`'s subject is the Stack's own declaration, which carries no
- * verdict row a finding could be accepted into.
+ * verdict row a finding could land on.
  *
  * The keys are the detectors' own exported rule ids rather than repeats of those strings, so a
  * renamed rule cannot leave this map silently describing a rule the lint no longer emits.
  */
-const RULE_ANCHORS: Readonly<Record<string, RuleAnchor>> = {
+export const RULE_ANCHORS: Readonly<Record<RuleId, RuleAnchor>> = {
   [KG_ORPHAN_ENTITY_RULE]: {
     rowAnchored: true,
     anchor: "an entity name that ontology_entities rows carry",
-    why: "the subject names rows, so an acceptance has a row to land on",
+    why: "the subject names rows, so the acceptance has a row it can name",
   },
   [KG_MISSING_RELATION_RULE]: {
     rowAnchored: false,
     anchor: "a pair of entity names plus the chunk they co-occur in",
-    why: "no stored row records a missing edge for an acceptance to attach to",
+    why: "no stored row records a missing edge",
   },
   [KG_RELATIONSHIP_DOMAIN_RANGE_RULE]: {
     rowAnchored: false,
     anchor: "a relationship type that many relationship rows carry",
-    why: "no single row could hold it",
+    why: "no single row carries it",
   },
   [KG_TYPE_UNDECLARED_RULE]: {
     rowAnchored: false,
     anchor: "a type value that many rows share",
-    why: "no single row could hold it",
+    why: "no single row carries it",
   },
   [KG_TYPE_UNUSED_RULE]: {
     rowAnchored: false,
     anchor: "a declared type that no row of this Stack carries",
-    why: "the declaration's own field is the subject, and no row exists to hold it",
+    why: "the declaration's own field is the subject, and no row exists to name it",
   },
   [KG_ONTOLOGY_ACYCLICITY_RULE]: {
     rowAnchored: false,
@@ -168,43 +220,42 @@ const RULE_ANCHORS: Readonly<Record<string, RuleAnchor>> = {
 };
 
 /**
- * How a rule the registry does not name is described.
+ * The registry entry for `rule`, or `undefined` when the registry never classified it.
  *
- * REACHABLE, not defensive: this registry classifies the rules that existed when it was written,
- * and a rule id added later — `kg.relationship-unattributed-result`, A9's shapes adapter, is one —
- * has no accept anchor here, so a finding of it is refused through this entry and says so.
+ * The single lookup every branch uses, so "is this rule classified" is asked once and with the
+ * registry's own keys (S3). Exported so a caller — and this surface's own test — can ask the
+ * registry the same question the handler asks, without a lint report to stand behind it.
+ *
+ * @param rule - The finding's rule id, as the report spelled it.
+ * @returns The entry, or `undefined` for a rule the registry does not name.
  */
-const UNRESOLVABLE_ANCHOR: RuleAnchor = {
-  rowAnchored: false,
-  anchor: "a subject this surface cannot resolve to a stored row",
-  why: "no anchor for it is declared in the rule registry",
-};
+export function anchorOf(rule: string): RuleAnchor | undefined {
+  return Object.hasOwn(RULE_ANCHORS, rule) ? RULE_ANCHORS[rule as RuleId] : undefined;
+}
 
 /**
- * The answer to a well-formed request this unit refuses.
+ * The answer to one well-formed request: an acceptance, or a refusal.
  *
  * The key order is part of the payload's contract and is the order declared here, because a caller
- * diffing two answers should not see churn from a serialiser's opinion.
- *
- * `findingCount` is the recomputed report's own length and `acceptedCount` is what this unit
- * recorded — always `0` here, because it has no store (S26). A later store must keep the pair
- * distinguishable: `accepted` increments `acceptedCount` while `findingCount` stays, and `repaired`
- * leaves both unchanged with the finding absent from the next report.
+ * diffing two answers should not see churn from a serialiser's opinion. Both outcomes carry all
+ * seven keys: `outcome` and `reason` name what happened, `rule` is `null` only when no finding
+ * matched, `findingCount` is the recomputed report's own length, and `acceptedCount` is the Stack's
+ * stored total — `0` on every refusal, because a refusal writes nothing.
  */
-interface FindingRefusal {
-  /** Always `refused` in this unit: nothing was accepted, so nothing may be reported as accepted. */
-  readonly outcome: "refused";
+export interface AcceptancePayload {
+  /** `accepted` when a decision was recorded, `refused` when nothing was written. */
+  readonly outcome: "accepted" | "refused";
   /** The id the call carried, echoed so a caller can match the answer to its request. */
   readonly findingId: string;
   /** The rule the finding matched, or `null` when no finding carried the id. */
   readonly rule: string | null;
-  /** One of the four S25 codes, `unsupported_finding_rule:<rule>` included. */
+  /** `accepted`, or one of the refusal codes — `unsupported_finding_rule:<rule>` included. */
   readonly reason: string;
-  /** How many findings the recomputed report held for that Stack. */
+  /** How many findings the recomputed report held for that Stack, unfiltered. */
   readonly findingCount: number;
-  /** How many acceptances were recorded: `0`, always, in this unit. */
+  /** How many acceptances the Stack holds after this call; `0` on every refusal. */
   readonly acceptedCount: number;
-  /** One sentence naming the concrete anchor that stood in the way. */
+  /** One sentence naming what happened, in the caller's own vocabulary. */
   readonly message: string;
 }
 
@@ -223,7 +274,7 @@ function checkedFindingId(
 }
 
 /**
- * How many entity rows of one Stack carry `name` — the resolution S25's ambiguity test needs.
+ * How many entity rows of one Stack carry `name` — the resolution the ambiguity test needs.
  *
  * `unique_name_per_stack` was dropped, so a name is a display value and two rows may share it;
  * counting is therefore the only honest way to say whether the subject names one row, none, or
@@ -244,27 +295,6 @@ async function rowsNamed(database: Database, stackId: string, name: string): Pro
   return rows[0]?.total ?? 0;
 }
 
-/**
- * Build the refusal result: a JSON text block, `isError` unset (S27).
- *
- * @param payload - The refusal, with its key order already fixed by the interface.
- * @returns The tool result, flagged neither as success nor as a failed call.
- */
-function refusalResult(payload: FindingRefusal): CallToolResult {
-  return textResult(JSON.stringify(payload));
-}
-
-/**
- * One sentence saying why an acceptance cannot be recorded, for a rule with no row anchor.
- *
- * @param rule - The finding's rule id.
- * @param anchor - Its registry entry.
- * @returns The sentence naming the concrete anchor.
- */
-function unsupportedMessage(rule: string, anchor: RuleAnchor): string {
-  return `${rule} cannot be accepted: its subject is ${anchor.anchor}, so ${anchor.why}, and nothing was recorded`;
-}
-
 /** A well-formed acceptance request: the two values this surface reads, and nothing else. */
 interface Acceptance {
   readonly stackId: string;
@@ -281,8 +311,8 @@ type CheckedAcceptance =
  *
  * The Stack comes first and then the id: a call that got both wrong learns about the Stack, in
  * the same two sentences `lint_kg` answers with, because the prologue is {@link checkedStackId}
- * rather than a second copy of it. Both are argument errors, so both stay {@link errorResult}
- * (S27): a call that named no subject was never a question about a report.
+ * rather than a second copy of it. Both are argument errors, so both stay {@link errorResult}:
+ * a call that named no subject was never a question about a report.
  *
  * @param args - The tool arguments; only `stackId` and `findingId` are read.
  * @returns The validated request, or the refusal result to answer with.
@@ -295,10 +325,20 @@ function checkedAcceptance(args: Record<string, unknown>): CheckedAcceptance {
   return { acceptance: { stackId: stack.stackId, findingId: checked.findingId } };
 }
 
-/** The report a refusal is about: its findings, and how many it held. */
+/** The report an answer is about: its findings, and how many it held. */
 interface RecomputedReport {
   readonly findings: readonly KgIdentifiedFinding[];
   readonly findingCount: number;
+}
+
+/**
+ * Build the result: a JSON text block, `isError` unset — a domain outcome, not a failed call.
+ *
+ * @param payload - The answer, with its key order already fixed by the interface.
+ * @returns The tool result, flagged neither as success nor as a failed call.
+ */
+function payloadResult(payload: AcceptancePayload): CallToolResult {
+  return textResult(JSON.stringify(payload));
 }
 
 /**
@@ -319,7 +359,7 @@ async function recomputedReport(database: Database, stackId: string): Promise<Re
 
 /** The refusal for an id that no finding of the recomputed report carries. */
 function notFoundRefusal(findingId: string, findingCount: number): CallToolResult {
-  return refusalResult({
+  return payloadResult({
     outcome: "refused",
     findingId,
     rule: null,
@@ -332,20 +372,58 @@ function notFoundRefusal(findingId: string, findingCount: number): CallToolResul
   });
 }
 
-/** The refusal for a rule whose subject is not a row identity; `anchor` unset if unclassified. */
-function unsupportedRefusal(
-  finding: KgIdentifiedFinding,
-  anchor: RuleAnchor | undefined,
-  findingCount: number,
-): CallToolResult {
-  return refusalResult({
+/**
+ * The refusal for an id that is not a shape `deriveFindingId` can emit.
+ *
+ * The store's own pattern decides, through `isFindingId`, so the surface refuses exactly what the
+ * store would refuse — the same value, named the same way, before either opens a transaction.
+ *
+ * @param findingId - The value the call carried.
+ * @param findingCount - The report's own length, so the payload keeps its one shape.
+ * @returns The refusal result.
+ */
+function malformedIdRefusal(findingId: string, findingCount: number): CallToolResult {
+  return payloadResult({
     outcome: "refused",
-    findingId: finding.id,
-    rule: finding.rule,
-    reason: unsupportedFindingRule(finding.rule),
+    findingId,
+    rule: null,
+    reason: `${MALFORMED_FINDING_ID_PREFIX}${findingId}`,
     findingCount,
     acceptedCount: 0,
-    message: unsupportedMessage(finding.rule, anchor ?? UNRESOLVABLE_ANCHOR),
+    message:
+      `${findingId} is not a finding id: a lint_kg finding carries a "kgf:" id and sixteen` +
+      " lowercase hex characters, so nothing was recorded",
+  });
+}
+
+/**
+ * The refusal for a rule id the anchor registry does not classify (S3).
+ *
+ * Exported and argument-driven on purpose: the refusal is reachable and testable WITHOUT a lint
+ * report to fake, which is the only way to pin the registry's totality guard on its own. The rule
+ * travels in the code as well as in the sentence, so a caller learns which rule was refused
+ * without parsing prose.
+ *
+ * @param findingId - The id the call carried, echoed for the caller's own matching.
+ * @param rule - The rule the registry never classified.
+ * @param findingCount - The report's own length, so the payload keeps its one shape.
+ * @returns The refusal result, `isError` unset because this is a domain outcome.
+ */
+export function unsupportedRuleRefusal(
+  findingId: string,
+  rule: string,
+  findingCount: number,
+): CallToolResult {
+  return payloadResult({
+    outcome: "refused",
+    findingId,
+    rule,
+    reason: unsupportedFindingRule(rule),
+    findingCount,
+    acceptedCount: 0,
+    message:
+      `${rule} cannot be accepted: it is a subject this surface cannot resolve to a stored row,` +
+      " so no anchor for it is declared in the rule registry, and nothing was recorded",
   });
 }
 
@@ -355,7 +433,7 @@ function ambiguousRefusal(
   named: number,
   findingCount: number,
 ): CallToolResult {
-  return refusalResult({
+  return payloadResult({
     outcome: "refused",
     findingId: finding.id,
     rule: finding.rule,
@@ -364,68 +442,132 @@ function ambiguousRefusal(
     acceptedCount: 0,
     message:
       `${finding.rule} names the entity "${finding.subject}", which ${String(named)} rows of` +
-      " this Stack carry, so an acceptance has no single row to record against",
-  });
-}
-
-/** The refusal for a row-anchored rule that resolves to one row, with no store to record it. */
-function unavailableRefusal(finding: KgIdentifiedFinding, findingCount: number): CallToolResult {
-  return refusalResult({
-    outcome: "refused",
-    findingId: finding.id,
-    rule: finding.rule,
-    reason: ACCEPTANCE_UNAVAILABLE,
-    findingCount,
-    acceptedCount: 0,
-    message:
-      `${finding.rule} names the entity "${finding.subject}", which exactly one row carries, but` +
-      " this unit has no acceptance store, so nothing was recorded",
+      " this Stack carry, so the decision has no single row it can name",
   });
 }
 
 /**
- * Which of S25's four codes one well-formed request earns, and the payload that says so.
+ * The answer to an acceptance that was recorded.
  *
- * The branches are ordered by what each one can already know: an id the report does not carry is
- * refused before any rule is named, a rule with no row identity is refused before a row is looked
- * for, and only the one row-anchored rule reaches the ambiguity count. Each branch builds its
- * payload through its own named builder, so the key order S26 pins is written once per code and
- * no branch can spell the envelope differently from its siblings.
+ * `acceptedCount` is the store's own answer — the Stack's total after this call's insert — so it is
+ * literally the previous value plus one, and `findingCount` is the report this call recomputed,
+ * unfiltered: accepting a finding never changes what the detector found. The message states both
+ * halves a caller must not have to infer: the decision is durable, and the graph was not touched.
  *
- * @param database - Handle carrying the ambiguity count.
+ * @param finding - The finding the decision is about.
+ * @param findingCount - The recomputed report's own length.
+ * @param acceptedCount - The Stack's stored total after this acceptance.
+ * @returns The accepted answer.
+ */
+function acceptedResult(
+  finding: KgIdentifiedFinding,
+  findingCount: number,
+  acceptedCount: number,
+): CallToolResult {
+  return payloadResult({
+    outcome: "accepted",
+    findingId: finding.id,
+    rule: finding.rule,
+    reason: ACCEPTED,
+    findingCount,
+    acceptedCount,
+    message:
+      `the ${finding.rule} finding ${finding.id} is accepted for this Stack: the decision is` +
+      ` stored and survives recompilation, this Stack now holds ${String(acceptedCount)}` +
+      " acceptance(s), and no entity, relationship or verified flag was touched",
+  });
+}
+
+/**
+ * Record the decision for a finding this call has already validated.
+ *
+ * The store opens its own transaction on the handle it is given — so the acceptance lock and the
+ * insert ride the same DSN by construction — and answers the Stack's total after the insert. Its
+ * one error is the malformed id, which the pre-check already refused; it is translated here anyway
+ * so a caller that somehow skipped that check is answered rather than crashed, by `instanceof` and
+ * never by parsing the message.
+ *
+ * @param database - Handle the write goes through.
+ * @param acceptance - The validated request.
+ * @param finding - The finding the request names.
+ * @param findingCount - The recomputed report's own length.
+ * @returns The accepted answer, or the malformed-id refusal the store raised.
+ */
+async function recordedResult(
+  database: Database,
+  acceptance: Acceptance,
+  finding: KgIdentifiedFinding,
+  findingCount: number,
+): Promise<CallToolResult> {
+  try {
+    const acceptedCount = await recordAcceptance(database, {
+      stackId: acceptance.stackId,
+      findingId: finding.id,
+      rule: finding.rule,
+    });
+    return acceptedResult(finding, findingCount, acceptedCount);
+  } catch (error) {
+    if (error instanceof MalformedFindingIdError) {
+      return malformedIdRefusal(error.findingId, findingCount);
+    }
+    throw error;
+  }
+}
+
+/**
+ * What one well-formed request earns: an acceptance, or the refusal that stands in its way.
+ *
+ * The branches are ordered by what each one can already know, and every check that can refuse runs
+ * BEFORE the store is called, so a refused request writes nothing and takes no lock:
+ *
+ * 1. the id is looked up in the report this call recomputed — an id the report does not carry
+ *    names no finding, and one that is not even a `kgf:` id is refused by the store's own pattern;
+ * 2. a rule the anchor registry never classified is refused by name, so no rule is silenced by
+ *    omission;
+ * 3. the one row-anchored rule must name exactly one row, which is the ambiguity test preserved
+ *    from the unit that could not write at all;
+ * 4. everything else is recorded by the store, which answers the Stack's total.
+ *
+ * @param database - Handle carrying the reads and the write.
  * @param acceptance - The validated request.
  * @param report - The report it is about, already recomputed.
- * @returns The refusal result; never a success, because this unit accepts nothing.
+ * @returns The answer to the request.
  */
-async function findingRefusal(
+async function decisionFor(
   database: Database,
   acceptance: Acceptance,
   report: RecomputedReport,
 ): Promise<CallToolResult> {
   const finding = report.findings.find((candidate) => candidate.id === acceptance.findingId);
-  if (finding === undefined) return notFoundRefusal(acceptance.findingId, report.findingCount);
-  const anchor = RULE_ANCHORS[finding.rule];
-  if (anchor === undefined || !anchor.rowAnchored) {
-    return unsupportedRefusal(finding, anchor, report.findingCount);
+  if (finding === undefined) {
+    return isFindingId(acceptance.findingId)
+      ? notFoundRefusal(acceptance.findingId, report.findingCount)
+      : malformedIdRefusal(acceptance.findingId, report.findingCount);
   }
-  const named = await rowsNamed(database, acceptance.stackId, finding.subject);
-  return named === 1
-    ? unavailableRefusal(finding, report.findingCount)
-    : ambiguousRefusal(finding, named, report.findingCount);
+  const anchor = anchorOf(finding.rule);
+  if (anchor === undefined) {
+    return unsupportedRuleRefusal(finding.id, finding.rule, report.findingCount);
+  }
+  if (anchor.rowAnchored) {
+    const named = await rowsNamed(database, acceptance.stackId, finding.subject);
+    if (named !== 1) return ambiguousRefusal(finding, named, report.findingCount);
+  }
+  return await recordedResult(database, acceptance, finding, report.findingCount);
 }
 
 /**
- * Refuse one well-formed request, having recomputed the report it is about.
+ * Answer one well-formed acceptance request, having recomputed the report it is about.
  *
  * Three small steps and no fourth: the arguments are checked, the report is recomputed from the
- * rows the detector would read, and the refusal is classified. Nothing is written at any step
- * (S28), and the answer is never a success, because this unit has no store in which to record an
- * acceptance.
+ * rows the detector would read, and the decision is either recorded in the acceptance store or
+ * refused by name. Nothing about the graph is written at any step (S4), and the lint pass this
+ * calls stays report-only (S5): the only row this surface can add is an acceptance.
  *
  * @param args - The tool arguments; only `stackId` and `findingId` are read.
- * @param dependencies - Where the reads go through; the package's pool when none is injected.
- * @returns The refusal payload, or the argument refusal for an argument no question can be built
- *   from. Never a success: this unit accepts nothing.
+ * @param dependencies - Where the reads and the write go through; the package's pool when none is
+ *   injected.
+ * @returns The acceptance or the refusal, as one payload shape; an argument refusal for an
+ *   argument no question can be built from.
  */
 export async function acceptFinding(
   args: Record<string, unknown>,
@@ -435,5 +577,5 @@ export async function acceptFinding(
   if (checked.refusal !== undefined) return checked.refusal;
   const database: Database = dependencies.database ?? db;
   const report = await recomputedReport(database, checked.acceptance.stackId);
-  return findingRefusal(database, checked.acceptance, report);
+  return await decisionFor(database, checked.acceptance, report);
 }

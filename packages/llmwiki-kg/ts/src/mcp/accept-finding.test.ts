@@ -1,7 +1,8 @@
 /**
  * @file packages/llmwiki-kg/ts/src/mcp/accept-finding.test.ts
- * @description S25, S26, S27, S29: `accept_finding` is a separate MCP surface that receives an id,
- * recomputes the report itself, and answers a named refusal — never a payload the detector built.
+ * @description S3, S4: `accept_finding` is the acceptance store's own MCP surface. It receives an
+ * id, recomputes the report itself, and either records a durable acceptance for the Stack or
+ * answers a NAMED refusal — never a payload the detector built.
  *
  * ## Why every case drives a real `Client` over the in-memory transport
  *
@@ -17,13 +18,22 @@
  * derivation changed, so each case asks `lint_kg` for a live report and takes the id from it — which
  * also proves the two tools share ONE derivation instead of two.
  *
- * ## Why one fixture fires all six rules at once
+ * ## Why one fixture fires all six rules at once, and every one of them is accepted
  *
- * S25's vocabulary is per rule, so a case that fired one rule per Stack could agree with the
- * classification registry while missing a rule the registry never named. One Stack holding an
- * orphan, an unlinked co-observed pair, an undeclared entity type, a declared type at zero, a
- * relationship whose endpoint breaks the declared domain, and a declaration that is silent about
- * acyclicity produces exactly one finding per rule, and the case walks them by rule id.
+ * S3's settled consequence is that a store keyed by finding id makes every rule the lint fires
+ * accept-capable: the anchor registry says which row a rule's subject names, and it no longer
+ * decides whether a decision can be recorded. So one Stack holding an orphan, an unlinked
+ * co-observed pair, an undeclared entity type, a declared type at zero, a relationship whose
+ * endpoint breaks the declared domain, and a declaration that is silent about acyclicity produces
+ * exactly one finding per rule, and the table below walks the six and requires a stored row for
+ * each. That is the case that was RED before this unit: five of the six used to refuse with
+ * `unsupported_finding_rule:<rule>` and the sixth with `acceptance_unavailable`.
+ *
+ * ## Why the stored rows are read with SQL instead of through the store
+ *
+ * A case that asked the store whether the store had written something would agree with itself. The
+ * acceptances are read straight from `kg_finding_acceptances`, scoped to the fixture's Stack,
+ * which is also the only way to assert that a REFUSED call wrote nothing.
  */
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { describe, expect, it } from "vitest";
@@ -45,12 +55,16 @@ import {
   withKgAxisFixture,
   type KgAxisFixture,
 } from "../testing/kg-axis-suite.js";
+import { RULE_ANCHORS, unsupportedRuleRefusal } from "./accept-finding.js";
 
 /** The name this suite's client announces, so a server log names the suite that connected. */
 const CLIENT_NAME = "accept-finding-test-client";
 
 /** A Stack id with the canonical lowercase-UUID shape the argument guard accepts. */
 const VALID_STACK = "20efd96a-f6e1-4994-8812-65113f8db4db";
+
+/** A well-formed id `deriveFindingId` could emit, which no finding of any fixture carries. */
+const ABSENT_ID = "kgf:0000000000000000";
 
 /** The six rule ids the lint can fire, in the order `lintKgStack` concatenates its findings. */
 const RULES = [
@@ -61,9 +75,6 @@ const RULES = [
   KG_TYPE_UNUSED_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
 ] as const;
-
-/** Every rule but the orphan one, which is the only rule whose subject names a row. */
-const UNSUPPORTED_RULES = RULES.filter((rule) => rule !== KG_ORPHAN_ENTITY_RULE);
 
 /** The declaration the fixture stores: `ORGANIZATION` is declared with no row, `SYSTEM` undeclared. */
 const ONTOLOGY = {
@@ -79,9 +90,21 @@ const ENTITIES = [
   { name: "Ledger", type: "SYSTEM", identityKey: "ledger" },
 ] as const;
 
-/** One served finding, narrowed to the two fields this surface is allowed to know. */
+/** The seven keys every answer carries, in the order the payload interface declares them. */
+const PAYLOAD_KEYS = [
+  "outcome",
+  "findingId",
+  "rule",
+  "reason",
+  "findingCount",
+  "acceptedCount",
+  "message",
+] as const;
+
+/** One served finding, narrowed to the fields this surface is allowed to know. */
 interface ServedFinding {
   readonly rule: string;
+  readonly subject: string;
   readonly id: string;
 }
 
@@ -90,8 +113,8 @@ interface Report {
   readonly findings: readonly ServedFinding[];
 }
 
-/** The refusal payload the tool answers, as this file reads it. */
-interface Refusal {
+/** The answer the tool gives, as this file reads it — a refusal or an acceptance, one shape. */
+interface Answer {
   readonly outcome: string;
   readonly findingId: string;
   readonly rule: string | null;
@@ -118,50 +141,135 @@ function idFor(report: Report, rule: string): string {
   return first ?? "";
 }
 
+/** One tool result as these cases read it: the payload, and whether the result was flagged. */
+function toolAnswer(result: unknown): ToolAnswer {
+  const flagged = (result as { isError?: boolean | undefined }).isError;
+  return { flagged, payload: payloadOf(result) as Answer };
+}
+
 /**
  * Ask for one finding's acceptance.
  *
- * @returns The refusal payload, plus the answer's own `isError` flag — read through a cast because
+ * @returns The answer's payload, plus the result's own `isError` flag — read through a cast because
  *   the protocol result is a union in which not every member declares the field.
  */
-async function refusalFor(
+async function answerFor(
   client: Client,
   stackId: string,
   findingId: string,
-): Promise<{ readonly flagged: boolean | undefined; readonly payload: Refusal }> {
-  const answer = await client.callTool({
-    name: "accept_finding",
-    arguments: { stackId, findingId },
-  });
-  return {
-    flagged: (answer as { isError?: boolean | undefined }).isError,
-    payload: payloadOf(answer) as Refusal,
-  };
+): Promise<ToolAnswer> {
+  return toolAnswer(
+    await client.callTool({ name: "accept_finding", arguments: { stackId, findingId } }),
+  );
+}
+
+/** The acceptance rows one Stack holds, read straight from the table and never through the store. */
+async function storedAcceptances(
+  fixture: KgAxisFixture,
+): Promise<readonly { readonly finding_id: string; readonly rule: string }[]> {
+  return await fixture.client<{ finding_id: string; rule: string }[]>`
+    select finding_id, rule
+    from kg_finding_acceptances
+    where stack_id = ${fixture.stackId}
+    order by finding_id`;
+}
+
+/**
+ * The full stored content of one entity row, hashed into a single text value by PostgreSQL itself.
+ *
+ * Full row content rather than the `verified` column alone: S4's claim is that acceptance is not a
+ * verdict store, so every column of the row a repair path might be tempted to touch is in the
+ * comparison, and no column the schema adds later can escape it.
+ */
+async function entityRowDump(fixture: KgAxisFixture, name: string): Promise<readonly string[]> {
+  const rows = await fixture.client<{ row: string }[]>`
+    select row_to_json(entity)::text as row
+    from ontology_entities as entity
+    where stack_id = ${fixture.stackId} and name = ${name}
+    order by id`;
+  return rows.map((entry) => entry.row);
+}
+
+/** One answer as these helpers read it: the payload, and whether the result was flagged. */
+type ToolAnswer = { readonly flagged: boolean | undefined; readonly payload: Answer };
+
+/**
+ * Assert the shape every answer has, whatever its outcome: one payload, seven keys, two numbers.
+ *
+ * A domain outcome is never an error envelope, and the key order is part of the contract — a caller
+ * diffing two answers must not see churn from a serialiser's opinion — so both outcomes are held to
+ * the one key list here rather than to a case's own opinion.
+ *
+ * @param answer - The answer the tool gave.
+ * @param outcome - The outcome this case expects.
+ */
+function expectPayloadShape(answer: ToolAnswer, outcome: "accepted" | "refused"): void {
+  expect(answer.flagged).toBeUndefined();
+  expect(answer.payload.outcome).toBe(outcome);
+  expect(Object.keys(answer.payload)).toEqual([...PAYLOAD_KEYS]);
+}
+
+/**
+ * Assert that one answer ACCEPTED `findingId` for `rule`, with the two counts S3 fixes.
+ *
+ * Every acceptance case makes these assertions and no case makes them differently, so a case that
+ * agreed with itself in its own order would still be one opinion: this is the single opinion, and
+ * the cases below state only the figures that differ.
+ *
+ * @param answer - The answer the tool gave.
+ * @param rule - The rule the accepted finding was raised by.
+ * @param findingId - The id the call named.
+ * @param counts - The Stack's stored total after the call, and the report's own length.
+ */
+function expectAccepted(
+  answer: ToolAnswer,
+  rule: string,
+  findingId: string,
+  counts: { readonly acceptedCount: number; readonly findingCount: number },
+): void {
+  expectPayloadShape(answer, "accepted");
+  expect(answer.payload.reason).toBe("accepted");
+  expect(answer.payload.rule).toBe(rule);
+  expect(answer.payload.findingId).toBe(findingId);
+  expect(answer.payload.acceptedCount).toBe(counts.acceptedCount);
+  expect(answer.payload.findingCount).toBe(counts.findingCount);
+}
+
+/**
+ * Assert that one answer REFUSED the request for `reason`, as a domain outcome and nothing else.
+ *
+ * @param answer - The answer the tool gave.
+ * @param reason - The exact refusal token the case expects.
+ */
+function expectRefused(answer: ToolAnswer, reason: string): void {
+  expectPayloadShape(answer, "refused");
+  expect(answer.payload.reason).toBe(reason);
+  expect(answer.payload.acceptedCount).toBe(0);
 }
 
 /**
  * Connect, read this Stack's report, and ask for one live finding's acceptance — then close.
  *
- * Both Stack-based cases below open the same way, and one copy of that prologue per case is the
- * drift nobody needs: the rule whose finding is asked for is the only thing that differs, so the
- * rule is the only argument. The client is closed on every path, including a failing assertion.
+ * The Stack-based refusal cases below open the same way, and one copy of that prologue per case is
+ * the drift nobody needs: the rule whose finding is asked for is the only thing that differs, so
+ * the rule is the only argument. The client is closed on every path, including a failing assertion.
  *
  * @param fixture - The fixture whose Stack is read.
- * @param rule - The rule whose live finding the refusal is asked for.
+ * @param rule - The rule whose live finding the answer is asked for.
  * @returns The report it was read from, and the answer to the request.
  */
-async function refusalFromFixture(
+async function answerFromFixture(
   fixture: KgAxisFixture,
   rule: string,
 ): Promise<{
   readonly report: Report;
   readonly flagged: boolean | undefined;
-  readonly payload: Refusal;
+  readonly payload: Answer;
 }> {
   const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
   try {
     const report = await reportOf(mcp.client, fixture.stackId);
-    const answer = await refusalFor(mcp.client, fixture.stackId, idFor(report, rule));
+    const answer = await answerFor(mcp.client, fixture.stackId, idFor(report, rule));
     return { report, ...answer };
   } finally {
     await mcp.close();
@@ -169,8 +277,7 @@ async function refusalFromFixture(
 }
 
 /** One entity row per identity key, plus the pair's shared chunk: A5 and A6 both fire on this. */
-async function seedSixRules(fixture: KgAxisFixture): Promise<void> {
-  await fixture.ontology(ONTOLOGY);
+async function seedSixRules(fixture: KgAxisFixture): Promise<void> {  await fixture.ontology(ONTOLOGY);
   const ids = await fixture.namedEntities(ENTITIES);
   const documentId = await fixture.document();
   // Ada -> Acme: `PERSON` is outside the declared domain `COMPANY`, so A9 fires too.
@@ -186,17 +293,18 @@ async function seedSixRules(fixture: KgAxisFixture): Promise<void> {
 /**
  * Run one case over a Stack that fires all six rules, with its report already read.
  *
- * Both of this file's six-rule cases open the same way — seed the fixture, connect the client,
- * read the report — and one copy of that prologue per case is a drift nobody needs: the fixture
- * name is the only thing that differs between them, so it is the only argument. The client is
- * closed on every path, including a failing assertion.
+ * Every six-rule case opens the same way — seed the fixture, connect the client, read the report —
+ * and one copy of that prologue per case is a drift nobody needs: the fixture name is the only
+ * thing that differs between them, so it is the only required argument. The client is closed on
+ * every path, including a failing assertion.
  *
  * @param name - The fixture name, unique per case so two cases never share stored rows.
- * @param body - The case, handed the connected client, the Stack id and the report.
+ * @param body - The case, handed the connected client, the fixture, the Stack id and the report.
  */
 async function withSeededReport(
   name: string,
   body: (context: {
+    readonly fixture: KgAxisFixture;
     readonly client: Client;
     readonly stackId: string;
     readonly report: Report;
@@ -207,6 +315,7 @@ async function withSeededReport(
     const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
     try {
       await body({
+        fixture,
         client: mcp.client,
         stackId: fixture.stackId,
         report: await reportOf(mcp.client, fixture.stackId),
@@ -217,19 +326,37 @@ async function withSeededReport(
   });
 }
 
+/**
+ * The rows the anchorless-rule case needs: an edge of THIS Stack pointing at ANOTHER Stack's
+ * entity, so A9's adapter reports its coverage diagnostic instead of a pair.
+ *
+ * @param fixture - The fixture whose Stack carries the edge.
+ */
+async function seedAnchorlessRule(fixture: KgAxisFixture): Promise<void> {
+  const elsewhere = await kgAxisStack(fixture.client, "accept-anchorless-rule-elsewhere");
+  const foreign = await elsewhere.namedEntities([{ name: "Acme", type: "COMPANY" }]);
+  const local = await fixture.namedEntities([{ name: "Ada", type: "PERSON" }]);
+  await fixture.ontology(ONTOLOGY);
+  await fixture.relationships([idOf(foreign, "Acme"), idOf(local, "Ada")], [["EMPLOYS", 0, 1]]);
+}
+
 describe("accept_finding — the surface it advertises", () => {
-  it("declares exactly stackId and findingId, and never reuses the lint's own sentence", async () => {
+  it("declares exactly stackId and findingId, and describes the write it performs", async () => {
     const { client, close } = await connectMcpClient({}, CLIENT_NAME);
     try {
       const tool = (await client.listTools()).tools.find((entry) => entry.name === "accept_finding");
       expect(tool).toBeDefined();
       const properties = (tool?.inputSchema.properties ?? {}) as Record<string, unknown>;
-      // S29: two arguments, no third, and never a finding object the detector could build.
+      // S3: two arguments, no third, and never a finding object the detector could build.
       expect(Object.keys(properties)).toEqual(["stackId", "findingId"]);
       expect(tool?.inputSchema.required).toEqual(["stackId", "findingId"]);
-      // S29: "No LLM call, and nothing is written." is exactly the claim this tool breaks.
+      // The lint's own sentence would be a lie here: this surface is the one that writes.
       expect(tool?.description ?? "").not.toContain("No LLM call, and nothing is written.");
-      expect(tool?.description ?? "").toContain("It writes nothing and calls no model.");
+      // And the stub's sentence is a lie now that the store exists.
+      expect(tool?.description ?? "").not.toContain("never accepts anything");
+      expect(tool?.description ?? "").toContain("It records a durable acceptance for the Stack");
+      // S4: the description may not promise a verdict, and `verified` is not described as touched.
+      expect(tool?.description ?? "").toContain("no verified flag is touched");
     } finally {
       await close();
     }
@@ -240,28 +367,24 @@ describe("accept_finding — a malformed argument", () => {
   it("refuses a malformed argument before it reads anything, and never resolves an object", async () => {
     const { client, close } = await connectMcpClient({}, CLIENT_NAME);
     try {
-      const absent = await client.callTool({ name: "accept_finding", arguments: {} });
-      expect(textOf(absent)).toBe("Error: 'stackId' must be provided.");
-      expect(absent.isError).toBe(true);
-
-      const noId = await client.callTool({
-        name: "accept_finding",
-        arguments: { stackId: VALID_STACK },
-      });
-      expect(textOf(noId)).toBe("Error: 'findingId' must be provided.");
-      expect(noId.isError).toBe(true);
-
-      // S3: a finding object on the wire is a malformed argument, not something to look up.
-      const object = await client.callTool({
-        name: "accept_finding",
-        arguments: { stackId: VALID_STACK, findingId: { rule: KG_ORPHAN_ENTITY_RULE } },
-      });
-      expect(textOf(object)).toBe("Error: 'findingId' must be a string.");
-      expect(object.isError).toBe(true);
-
+      // The three argument refusals S27 keeps as ERROR envelopes, not as domain outcomes.
+      const malformed: readonly [Record<string, unknown>, string][] = [
+        [{}, "Error: 'stackId' must be provided."],
+        [{ stackId: VALID_STACK }, "Error: 'findingId' must be provided."],
+        // S3: a finding object on the wire is a malformed argument, not something to look up.
+        [
+          { stackId: VALID_STACK, findingId: { rule: KG_ORPHAN_ENTITY_RULE } },
+          "Error: 'findingId' must be a string.",
+        ],
+      ];
+      for (const [args, message] of malformed) {
+        const answer = await client.callTool({ name: "accept_finding", arguments: args });
+        expect(textOf(answer)).toBe(message);
+        expect(answer.isError).toBe(true);
+      }
       const badStack = await client.callTool({
         name: "accept_finding",
-        arguments: { stackId: "not-a-stack", findingId: "kgf:0000000000000000" },
+        arguments: { stackId: "not-a-stack", findingId: ABSENT_ID },
       });
       expect(badStack.isError).toBe(true);
     } finally {
@@ -270,63 +393,76 @@ describe("accept_finding — a malformed argument", () => {
   });
 });
 
-describe("accept_finding — every rule reaches the writer", () => {
-  it("answers a named refusal for all six rule ids, and none of them is a success", async () => {
-    await withSeededReport("accept-six-rules", async ({ client, stackId, report }) => {
-      // One finding per rule, so the walk below visits each rule once and no rule twice.
-      expect(report.findings.map((finding) => finding.rule)).toEqual([...RULES]);
-      const answers = [];
-      for (const rule of RULES) {
-        answers.push(await refusalFor(client, stackId, idFor(report, rule)));
-      }
-      const payloads = answers.map((entry) => entry.payload);
-      // Nothing is accepted in this unit (S26, S28), and no answer is an error envelope (S27).
-      expect(payloads.map((payload) => payload.outcome)).toEqual(RULES.map(() => "refused"));
-      expect(payloads.map((payload) => payload.acceptedCount)).toEqual(RULES.map(() => 0));
-      expect(payloads.map((payload) => payload.rule)).toEqual([...RULES]);
-      expect(answers.filter((entry) => entry.flagged === true)).toEqual([]);
-      // The five rules whose subject is not a row identity, each refused by name (S25).
-      for (const rule of UNSUPPORTED_RULES) {
-        const payload = payloads.find((entry) => entry.rule === rule);
-        expect(payload?.reason).toBe(`unsupported_finding_rule:${rule}`);
-        expect(payload?.message).toContain(rule);
-      }
-      // The orphan finding resolves to exactly one row, so acceptance is representable and absent.
-      expect(payloads[0]?.reason).toBe("acceptance_unavailable");
+describe("accept_finding — every one of the six rules is accept-capable (S3)", () => {
+  for (const rule of RULES) {
+    it(`accepts a finding of ${rule} and stores exactly one acceptance`, async () => {
+      await withSeededReport(`accept-rule-${rule.replaceAll(".", "-")}`, async ({
+        fixture,
+        client,
+        stackId,
+        report,
+      }) => {
+        // The fixture's own claim, restated per case: one finding per rule, in the lint's order.
+        expect(report.findings.map((finding) => finding.rule)).toEqual([...RULES]);
+        const findingId = idFor(report, rule);
+        const answer = await answerFor(client, stackId, findingId);
+        expectAccepted(answer, rule, findingId, {
+          acceptedCount: 1,
+          findingCount: report.findings.length,
+        });
+        expect(await storedAcceptances(fixture)).toEqual([{ finding_id: findingId, rule }]);
+      });
     });
+  }
+});
+
+describe("RULE_ANCHORS — totality against the six rule constants", () => {
+  it("classifies exactly the six rule ids, each still carrying the row anchor it would need", () => {
+    // The registry's type is `Readonly<Record<RuleId, RuleAnchor>>` where `RuleId` is the six rule
+    // constants, so a seventh rule added to that union without an entry here is a COMPILE error and
+    // `tsc --noEmit` is the guard. This case is the runtime half: the key set is the six constants
+    // themselves, so a renamed or forgotten entry cannot pass by agreeing with a stale list.
+    expect(Object.keys(RULE_ANCHORS).sort()).toEqual([...RULES].sort());
+    // `anchor` and `why` are kept as the record of which row anchor a rule would have needed, and
+    // `rowAnchored` now names the ONE rule whose subject resolves to a stored row. It no longer
+    // decides whether an acceptance is possible: that is the store's business, keyed by finding id.
+    for (const rule of RULES) {
+      expect(RULE_ANCHORS[rule].anchor, `${rule} states no anchor`).not.toBe("");
+      expect(RULE_ANCHORS[rule].why, `${rule} states no reason`).not.toBe("");
+    }
+    const rowAnchored = RULES.filter((rule) => RULE_ANCHORS[rule].rowAnchored);
+    expect(rowAnchored).toEqual([KG_ORPHAN_ENTITY_RULE]);
   });
 });
 
 describe("accept_finding — a rule id the anchor registry never named", () => {
-  it("refuses it through the fallback entry, naming the anchor it has no entry for", async () => {
+  it("refuses it by name through the exported helper, with no lint report to fake", () => {
+    const answer = unsupportedRuleRefusal("kgf:0123456789abcdef", "kg.some-future-rule", 4);
+    const shape = toolAnswer(answer);
+    expectRefused(shape, "unsupported_finding_rule:kg.some-future-rule");
+    expect(shape.payload.rule).toBe("kg.some-future-rule");
+    expect(shape.payload.findingId).toBe("kgf:0123456789abcdef");
+    expect(shape.payload.findingCount).toBe(4);
+  });
+
+  it("refuses a rule a real report fires, returning the report's count and writing nothing", async () => {
     await withKgAxisFixture("accept-anchorless-rule", async (fixture) => {
-      // One relationship of THIS Stack pointing at ANOTHER Stack's entity: the endpoint the shape
-      // judges states no type in this Stack's projection, so A9's adapter reports its coverage
-      // diagnostic instead of a pair — a rule id the anchor registry never classified.
-      const elsewhere = await kgAxisStack(fixture.client, "accept-anchorless-rule-elsewhere");
-      const foreign = await elsewhere.namedEntities([{ name: "Acme", type: "COMPANY" }]);
-      const local = await fixture.namedEntities([{ name: "Ada", type: "PERSON" }]);
-      await fixture.ontology(ONTOLOGY);
-      await fixture.relationships([idOf(foreign, "Acme"), idOf(local, "Ada")], [["EMPLOYS", 0, 1]]);
-      const { report, flagged, payload } = await refusalFromFixture(
-        fixture,
-        KG_RELATIONSHIP_UNATTRIBUTED_RULE,
-      );
+      await seedAnchorlessRule(fixture);
+      const answer = await answerFromFixture(fixture, KG_RELATIONSHIP_UNATTRIBUTED_RULE);
       // Spelled out, so a renamed constant cannot quietly change what a caller filters on.
-      expect(payload.reason).toBe("unsupported_finding_rule:kg.relationship-unattributed-result");
-      expect(payload.rule).toBe(KG_RELATIONSHIP_UNATTRIBUTED_RULE);
-      expect(payload.outcome).toBe("refused");
-      expect(payload.acceptedCount).toBe(0);
-      expect(payload.findingCount).toBe(report.findings.length);
-      expect(flagged).toBeUndefined();
+      expectRefused(answer, "unsupported_finding_rule:kg.relationship-unattributed-result");
+      expect(answer.payload.rule).toBe(KG_RELATIONSHIP_UNATTRIBUTED_RULE);
+      expect(answer.payload.findingCount).toBe(answer.report.findings.length);
       // The fallback's own clause: the registry declares no anchor for this rule.
-      expect(payload.message).toContain("no anchor for it is declared in the rule registry");
+      expect(answer.payload.message).toContain("no anchor for it is declared in the rule registry");
+      // A rule this surface cannot name is never silenced by omission: nothing was written.
+      expect(await storedAcceptances(fixture)).toEqual([]);
     });
   });
 });
 
 describe("accept_finding — an id that names no finding", () => {
-  it("refuses a bogus id and an id taken from another Stack's report", async () => {
+  it("refuses a bogus id and an id taken from another Stack's report, and writes nothing", async () => {
     await withKgAxisFixture("accept-alien-ids", async (fixture) => {
       await seedSixRules(fixture);
       const other = await kgAxisStack(fixture.client, "accept-alien-ids-other");
@@ -336,60 +472,118 @@ describe("accept_finding — an id that names no finding", () => {
       try {
         const otherReport = await reportOf(mcp.client, other.stackId);
         const alienId = idFor(otherReport, KG_ORPHAN_ENTITY_RULE);
-        const bogus = await refusalFor(mcp.client, fixture.stackId, "kgf:0000000000000000");
-        const alien = await refusalFor(mcp.client, fixture.stackId, alienId);
-        for (const { flagged, payload } of [bogus, alien]) {
-          expect(payload.outcome).toBe("refused");
-          expect(payload.reason).toBe("finding_not_found");
-          // S25: no finding matched, so the rule is not named, and this is not an error envelope.
-          expect(payload.rule).toBeNull();
-          expect(flagged).toBeUndefined();
+        const bogus = await answerFor(mcp.client, fixture.stackId, ABSENT_ID);
+        const alien = await answerFor(mcp.client, fixture.stackId, alienId);
+        // S3: no finding matched, so the rule is not named, and this is not an error envelope.
+        for (const answer of [bogus, alien]) {
+          expectRefused(answer, "finding_not_found");
+          expect(answer.payload.rule).toBeNull();
+          expect(answer.payload.findingCount).toBeGreaterThan(0);
         }
-        expect(bogus.payload.findingId).toBe("kgf:0000000000000000");
+        expect(bogus.payload.findingId).toBe(ABSENT_ID);
         expect(alien.payload.findingId).toBe(alienId);
+        // The Stack-scoping half of S1 read from the other side: another Stack's decision about a
+        // finding is not this Stack's, and neither a bogus nor an alien id stored anything here.
+        expect(await storedAcceptances(fixture)).toEqual([]);
       } finally {
         await mcp.close();
       }
     });
   });
+
+  it("refuses an id that is not a finding id at all, by name, and writes nothing", async () => {
+    await withSeededReport("accept-malformed-id", async ({ fixture, client, stackId, report }) => {
+      const { flagged, payload } = await answerFor(client, stackId, "not-a-finding-id");
+      // The store's own rule for the id's shape, answered as a domain refusal, not an error.
+      expectRefused({ flagged, payload }, "malformed_finding_id:not-a-finding-id");
+      expect(payload.findingId).toBe("not-a-finding-id");
+      expect(payload.rule).toBeNull();
+      expect(payload.findingCount).toBe(report.findings.length);
+      expect(await storedAcceptances(fixture)).toEqual([]);
+    });
+  });
 });
 
 describe("accept_finding — a subject that names more than one row", () => {
-  it("refuses `subject_ambiguous` for an orphan name two rows carry", async () => {
+  it("refuses `subject_ambiguous` for an orphan name two rows carry, and writes nothing", async () => {
     await withKgAxisFixture("accept-ambiguous", async (fixture) => {
       // Two rows, one name, two identity keys: the schema's only uniqueness is the identity key.
       await fixture.namedEntities([
         { name: "Jordan", type: "SYSTEM", identityKey: "jordan-one" },
         { name: "Jordan", type: "SYSTEM", identityKey: "jordan-two" },
       ]);
-      const { flagged, payload } = await refusalFromFixture(fixture, KG_ORPHAN_ENTITY_RULE);
-      expect(payload.reason).toBe("subject_ambiguous");
-      expect(payload.rule).toBe(KG_ORPHAN_ENTITY_RULE);
-      expect(payload.message).toContain("Jordan");
-      expect(payload.message).toContain("2");
-      expect(flagged).toBeUndefined();
+      const answer = await answerFromFixture(fixture, KG_ORPHAN_ENTITY_RULE);
+      expectRefused(answer, "subject_ambiguous");
+      expect(answer.payload.rule).toBe(KG_ORPHAN_ENTITY_RULE);
+      expect(answer.payload.message).toContain("Jordan");
+      expect(answer.payload.message).toContain("2");
+      expect(await storedAcceptances(fixture)).toEqual([]);
     });
   });
 });
 
-describe("accept_finding — the counts a later store must satisfy", () => {
-  it("reports the report's own finding count and an acceptedCount of zero, in a fixed order", async () => {
-    await withSeededReport("accept-counts", async ({ client, stackId, report }) => {
-      const { payload } = await refusalFor(client, stackId, "kgf:0000000000000000");
-      // S26: `accepted` will be findingCount unchanged + acceptedCount 1; `repaired` both
-      // unchanged and the finding absent next run. The pair has to exist to be told apart.
-      expect(Object.keys(payload)).toEqual([
-        "outcome",
-        "findingId",
-        "rule",
-        "reason",
-        "findingCount",
-        "acceptedCount",
-        "message",
+describe("accept_finding — the counts the contract fixes (S3)", () => {
+  it("grows acceptedCount by one per acceptance while findingCount stays the report's own", async () => {
+    await withSeededReport("accept-counts-grow", async ({ fixture, client, stackId, report }) => {
+      const first = idFor(report, KG_TYPE_UNDECLARED_RULE);
+      const second = idFor(report, KG_TYPE_UNUSED_RULE);
+      const findingCount = report.findings.length;
+      const one = await answerFor(client, stackId, first);
+      const two = await answerFor(client, stackId, second);
+
+      // The store's TOTAL after each insert, so `acceptedCount + 1` holds literally.
+      expectAccepted(one, KG_TYPE_UNDECLARED_RULE, first, { acceptedCount: 1, findingCount });
+      expectAccepted(two, KG_TYPE_UNUSED_RULE, second, { acceptedCount: 2, findingCount });
+      // Accepting never moves the report's own length, so the pair stays distinguishable from a
+      // `repaired` finding — which this surface does not claim and could not prove on its own.
+      expect(await storedAcceptances(fixture)).toHaveLength(2);
+    });
+  });
+
+  it("is idempotent: a second acceptance of the same id is one row and the same count", async () => {
+    await withSeededReport("accept-counts-idempotent", async ({ fixture, client, stackId, report }) => {
+      const findingId = idFor(report, KG_MISSING_RELATION_RULE);
+      const findingCount = report.findings.length;
+      const first = await answerFor(client, stackId, findingId);
+      const again = await answerFor(client, stackId, findingId);
+
+      // The count is the Stack's total, not the rows this call wrote: the second call wrote none.
+      expectAccepted(first, KG_MISSING_RELATION_RULE, findingId, { acceptedCount: 1, findingCount });
+      expectAccepted(again, KG_MISSING_RELATION_RULE, findingId, { acceptedCount: 1, findingCount });
+      expect(await storedAcceptances(fixture)).toEqual([
+        { finding_id: findingId, rule: KG_MISSING_RELATION_RULE },
       ]);
-      expect(payload.findingCount).toBe(report.findings.length);
-      expect(payload.findingCount).toBeGreaterThan(0);
-      expect(payload.acceptedCount).toBe(0);
+    });
+  });
+});
+
+describe("accept_finding — an acceptance is not the verified flag (S4)", () => {
+  it("stores one row and leaves the finding's subject row byte-identical", async () => {
+    await withSeededReport("accept-verified-untouched", async ({
+      fixture,
+      client,
+      stackId,
+      report,
+    }) => {
+      const findingId = idFor(report, KG_ORPHAN_ENTITY_RULE);
+      const [finding] = report.findings.filter((entry) => entry.id === findingId);
+      expect(finding, "the report carries no orphan finding").toBeDefined();
+      const subject = finding?.subject ?? "";
+
+      const before = await entityRowDump(fixture, subject);
+      expect(before, `no entity row is named ${subject}`).toHaveLength(1);
+
+      expectAccepted(await answerFor(client, stackId, findingId), KG_ORPHAN_ENTITY_RULE, findingId, {
+        acceptedCount: 1,
+        findingCount: report.findings.length,
+      });
+
+      // The decision lives in the acceptance table and nowhere else: one row written, and the row
+      // the repair path might have been tempted to judge — `verified` included — unchanged.
+      expect(await storedAcceptances(fixture)).toEqual([
+        { finding_id: findingId, rule: KG_ORPHAN_ENTITY_RULE },
+      ]);
+      expect(await entityRowDump(fixture, subject)).toEqual(before);
     });
   });
 });

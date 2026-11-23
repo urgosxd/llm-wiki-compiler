@@ -277,9 +277,9 @@ function idOfRule(findings: readonly KgIdentifiedFinding[], rule: string): strin
  * @param db - Handle the writer recomputes the report through.
  * @param stackId - The Stack the call names.
  * @param findingId - The id the call names.
- * @returns The refusal's `reason` and the answer's own `isError` flag.
+ * @returns The answer's `reason` and its own `isError` flag.
  */
-async function refusalOf(
+async function answerOf(
   db: Database,
   stackId: string,
   findingId: string,
@@ -290,31 +290,56 @@ async function refusalOf(
   return { reason: payload.reason ?? "", isError: answer.isError };
 }
 
+/**
+ * How many acceptance rows one Stack holds, counted straight from the table.
+ *
+ * The fingerprint above covers the tables the LINT reads. This is the one table the WRITER writes,
+ * and a case that only proved "no read table moved" would pass for a writer that silently wrote
+ * nothing — so the count is what makes "writes the store, and only the store" assertable at once.
+ *
+ * @param db - Handle the count goes through.
+ * @param stackId - The Stack whose acceptances are counted; another Stack's rows never contribute.
+ * @returns The row count, as a number.
+ */
+async function acceptanceCount(db: Database, stackId: string): Promise<number> {
+  const rows = await db.execute<{ total: number }>(sql`
+    select count(*)::int as total from kg_finding_acceptances where stack_id = ${stackId}
+  `);
+  return rows[0]?.total ?? 0;
+}
+
 describe("the writer family is report-only too", () => {
-  it("leaves every read row byte-identical across three accept_finding calls", async () => {
+  it("writes the acceptance store and no read table, across three accept_finding calls", async () => {
     await withKgAxisFixture("accept-finding-report-only", async (fixture) => {
       const { db, stackId } = fixture;
       await seed(fixture);
       const report = await lintKgStack(db, stackId);
-      // The three ids S30 names: one valid, one on an unsupported rule, one that names nothing.
+      // The three ids S30 names: two the report really carries — the row-anchored rule and a rule
+      // with no row anchor at all — and one that names nothing.
       const ids = [
         idOfRule(report.findings, "kg.orphan-entity"),
         idOfRule(report.findings, "kg.type-undeclared"),
         "kgf:0000000000000000",
       ];
       const before = await fingerprint(db, stackId);
+      expect(await acceptanceCount(db, stackId)).toBe(0);
 
       const answers = [];
-      for (const findingId of ids) answers.push(await refusalOf(db, stackId, findingId));
+      for (const findingId of ids) answers.push(await answerOf(db, stackId, findingId));
 
       const after = await fingerprint(db, stackId);
-      // The pin: full row content of every table the writer can reach, unchanged.
+      // The pin: full row content of every table the lint READS, unchanged. An acceptance is a
+      // decision, not a correction — no entity, relationship or evidence row may move for it.
       expect(after).toEqual(before);
-      // And the calls were not inert: each reached the writer's own three branches, none was an
-      // argument refusal answered before a single read.
+      // And the writer DID write, into its own table: exactly one row per id the report carried.
+      // Without this half the pin above would also pass for a writer that wrote nothing at all.
+      expect(await acceptanceCount(db, stackId)).toBe(2);
+      // The calls were not inert either: each reached the writer's own branches, none was an
+      // argument refusal answered before a single read — and the rule with no row anchor is
+      // accepted rather than refused.
       expect(answers.map((answer) => answer.reason)).toEqual([
-        "acceptance_unavailable",
-        "unsupported_finding_rule:kg.type-undeclared",
+        "accepted",
+        "accepted",
         "finding_not_found",
       ]);
       expect(answers.filter((answer) => answer.isError === true)).toEqual([]);

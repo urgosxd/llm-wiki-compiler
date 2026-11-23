@@ -97,11 +97,11 @@ per test file with its count; state which half is git-verified and which is arit
 - [x] T3 — Store module: `recordAcceptance` / `loadAcceptedFindingIds` / `countAcceptances`, stack-scoped,
   `on conflict do nothing` idempotency, lock inside the inserting transaction. RED first, DB-backed.
   S: S1, S2, S3. Route: gentle-ai-worker. Commit: this commit.
-- [ ] T4 — `accept_finding` becomes the writer: all six rules accept-capable, `RULE_ANCHORS` totality
+- [x] T4 — `accept_finding` becomes the writer: all six rules accept-capable, `RULE_ANCHORS` totality
   preserved, unknown rule still refuses by name, `acceptedCount`/`findingCount` semantics as settled in S3,
   `verified` untouched; flip the five rule-refusal tests, keep alien/missing/ambiguous refusals green; update
   the tool description and any moved citation pin **in the same commit**. S: S3, S4, S7. Route:
-  gentle-ai-worker. Commit: pending.
+  gentle-ai-worker. Commit: this commit.
 - [ ] T5 — `lint_kg` goes quiet on accepted ids: filter findings and recompute `decision`/`verdict` from the
   filtered set, filter read-only, `lintKgStack` untouched. RED first; includes the S6 second-run pin (run 1
   reports, accept, run 2 silent, a different finding of the same rule still reports) and the S5 read-only pin

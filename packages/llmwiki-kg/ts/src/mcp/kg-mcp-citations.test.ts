@@ -46,7 +46,7 @@ const CLAIMS: readonly Claim[] = [
   { file: `${KG}/core/lint/finding-id.ts`, lines: "82", tokens: ["export function deriveFindingId"] },
   { file: `${KG}/mcp/dispatch.ts`, lines: "50-53", tokens: ['case "lint_kg":', "return lintKg(args, dependencies);"] },
   { file: `${KG}/mcp/dispatch.ts`, lines: "54-57", tokens: ['case "accept_finding":', "return acceptFinding(args, dependencies);"] },
-  { file: `${KG}/mcp/tools.ts`, lines: "336-352", tokens: ["inputSchema: {", 'required: ["stackId", "findingId"],'] },
+  { file: `${KG}/mcp/tools.ts`, lines: "343-359", tokens: ["inputSchema: {", 'required: ["stackId", "findingId"],'] },
   { file: `${KG}/kg-app.test.ts`, lines: "81", tokens: ["is answered with the KG error envelope, never an HTML stack trace"] },
   { file: `${KG}/kg-app.test.ts`, lines: "138", tokens: ["does not claim /mcp/mcp: only the exact path is served"] },
   { file: `${KG}/kg-app.test.ts`, lines: "154", tokens: ["still serves GET and DELETE, the transport's SSE and session methods"] },
@@ -63,11 +63,11 @@ const CLAIMS: readonly Claim[] = [
   { file: `${KG}/mcp/handlers.ts`, lines: "287-300", tokens: ["export interface McpDependencies {", "readonly database?: Database"] },
   { file: `${KG}/mcp/lint-kg.ts`, lines: "64-65", tokens: ["lintKgStack(database, checked.stackId)", "JSON.stringify(lint)"] },
   { file: `${KG}/mcp/lint-kg.ts`, lines: "55-66", tokens: ["export async function lintKg("] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "315-318", tokens: ["async function recomputedReport(", "findingCount: lint.findings.length"] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "436-437", tokens: ["dependencies.database ?? db", "recomputedReport(database, checked.acceptance.stackId)"] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "194-209", tokens: ["interface FindingRefusal {", 'readonly outcome: "refused";'] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "76-85", tokens: ["const FINDING_NOT_FOUND", "const SUBJECT_AMBIGUOUS", "const ACCEPTANCE_UNAVAILABLE", 'const UNSUPPORTED_RULE_PREFIX = "unsupported_finding_rule:"'] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "430-439", tokens: ["export async function acceptFinding("] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "355-357", tokens: ["async function recomputedReport(", "findingCount: lint.findings.length"] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "578-579", tokens: ["dependencies.database ?? db", "recomputedReport(database, checked.acceptance.stackId)"] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "245-260", tokens: ["interface AcceptancePayload {", 'readonly outcome: "accepted" | "refused";'] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "103-115", tokens: ["const FINDING_NOT_FOUND", "const SUBJECT_AMBIGUOUS", "const MALFORMED_FINDING_ID_PREFIX", 'const UNSUPPORTED_RULE_PREFIX = "unsupported_finding_rule:"'] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "572-581", tokens: ["export async function acceptFinding("] },
 ];
 
 /** The inclusive 1-indexed bounds a claim's `lines` field names. */
