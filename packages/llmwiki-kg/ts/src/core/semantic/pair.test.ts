@@ -21,6 +21,43 @@ import { describe, expect, it } from "vitest";
 import { orderClaimPair } from "./pair.js";
 import type { SemanticClaim, SemanticClassification, SemanticConflictAssessment } from "./types.js";
 
+/**
+ * Mutually assignable in both directions, which is what makes a key union EXACT: a
+ * missing member fails one direction and an added one fails the other.
+ */
+type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+/** A compile-time assertion: the argument must be the literal type `true`. */
+type Assert<T extends true> = T;
+
+/**
+ * S2's "No field may be added to these three declarations" — a failure here means S2's
+ * field list changed. Compile-time on purpose: the previous `Object.keys` pin
+ * enumerated a test-built literal, so it could not see an added OPTIONAL field.
+ */
+export type _AssessmentKeysAreExact = Assert<
+  Exact<
+    keyof SemanticConflictAssessment,
+    "claimAId" | "claimBId" | "classification" | "confidence" | "evidenceIds" | "explanation" | "recommendation"
+  >
+>;
+
+/** The same pin for the claim declaration, and the same meaning on failure. */
+export type _ClaimKeysAreExact = Assert<
+  Exact<
+    keyof SemanticClaim,
+    | "id"
+    | "subjectId"
+    | "predicate"
+    | "objectId"
+    | "statement"
+    | "polarity"
+    | "modality"
+    | "context"
+    | "provenance"
+  >
+>;
+
 describe("orderClaimPair", () => {
   it("returns the same pair whichever claim is named first", () => {
     expect(orderClaimPair("claim-a", "claim-b")).toEqual(["claim-a", "claim-b"]);
@@ -87,11 +124,12 @@ describe("the S2 vocabulary", () => {
   });
 });
 
-describe("the S2 declarations add no field", () => {
-  it("gives an assessment exactly its seven declared keys", () => {
-    // S2 says "No field may be added to these three declarations". A literal with an
-    // excess-property check cannot catch an added OPTIONAL field — a literal simply
-    // omits it — so the key set itself is pinned here.
+describe("the S2 declarations hold exactly their declared keys", () => {
+  it("pins both declarations at the type level, so an added or removed field fails", () => {
+    // The assertion is the exported `_AssessmentKeysAreExact` / `_ClaimKeysAreExact`
+    // types above: they are `true` only while each keyof exactly matches S2's list, in
+    // both directions. This test exists so the pin is discoverable from the suite, and
+    // it re-states the runtime half — the example values still satisfy the types.
     const assessment: SemanticConflictAssessment = {
       claimAId: "claim-a",
       claimBId: "claim-b",
@@ -102,40 +140,6 @@ describe("the S2 declarations add no field", () => {
       recommendation: "no_action",
     };
 
-    expect(Object.keys(assessment).sort()).toEqual([
-      "claimAId",
-      "claimBId",
-      "classification",
-      "confidence",
-      "evidenceIds",
-      "explanation",
-      "recommendation",
-    ]);
-  });
-
-  it("gives a claim exactly its nine declared keys", () => {
-    const claim: SemanticClaim = {
-      id: "claim-a",
-      subjectId: "auth-service",
-      predicate: "requires",
-      objectId: "redis",
-      statement: "AuthService requires Redis in production",
-      polarity: "positive",
-      modality: "required",
-      context: { domainId: "infrastructure", environment: "production" },
-      provenance: { sourceId: "source-1" },
-    };
-
-    expect(Object.keys(claim).sort()).toEqual([
-      "context",
-      "id",
-      "modality",
-      "objectId",
-      "polarity",
-      "predicate",
-      "provenance",
-      "statement",
-      "subjectId",
-    ]);
+    expect(assessment.recommendation).toBe("no_action");
   });
 });

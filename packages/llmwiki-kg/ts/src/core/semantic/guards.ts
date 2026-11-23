@@ -46,9 +46,16 @@
  *    contradiction they describe would never be reported. This is the only verdict
  *    that accuses the claims of disagreeing, so every structural reason they might not
  *    be comparable is checked above it.
- * 6. `compatible_modality` — the same subject, object and context with differing
- *    polarity and a pair listed in {@link COMPATIBLE_MODALITY_POLARITY_PAIRS}:
- *    `compatible`. A shared PREDICATE is deliberately NOT required. S5's own
+ * 6. `compatible_modality` — the same subject, BOTH objects named and equal, and
+ *    context, with a pair listed in {@link COMPATIBLE_MODALITY_POLARITY_PAIRS}:
+ *    `compatible`. Table membership ALONE decides it, exactly as in rule 5: the
+ *    table's keys carry polarity, so a second polarity test is dead weight that
+ *    would silently kill any future same-polarity entry. An object must be NAMED and
+ *    SHARED, never merely absent on both sides: `objectId` is optional (S2), and two
+ *    claims that name no object are not known to be about the same thing, so a pair
+ *    that omits it falls through to the judgement — the conservative direction, since
+ *    `open` asks for review while a wrong `compatible` suppresses a real conflict.
+ *    A shared PREDICATE is deliberately NOT required. S5's own
  *    sentences are "AuthService may use Redis" and "AuthService does not require
  *    Redis", which use two predicates; their compatibility is a property of the
  *    modality pair, not of the predicate, and requiring a shared predicate would make
@@ -229,9 +236,9 @@ const OPPOSED_KEYS: ReadonlySet<string> = new Set(
  *
  * Exactly one entry, and it is S5's own sentence: "optional use is compatible with
  * not requiring", read structurally as `possible` + positive against `required` +
- * negative over the same subject, object and context. The predicate is NOT part of
- * the entry, because S5's two sentences use two different predicates (`use` and
- * `require`) and their compatibility follows from the modality pair.
+ * negative over one subject, one NAMED object and one context. The predicate is NOT
+ * part of the entry, because S5's two sentences use two different predicates (`use`
+ * and `require`) and their compatibility follows from the modality pair.
  *
  * Absence from this table means "no compatibility asserted", never "compatible".
  * That distinction is the whole point of keeping the list instead of inferring
@@ -385,7 +392,6 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
   }
 
   const sameObject = claimA.objectId === claimB.objectId;
-  const oppositePolarity = claimA.polarity !== claimB.polarity;
 
   // 5. Same subject, predicate, object and context whose `modality:polarity` pair the
   //    opposition table lists is a direct contradiction (S4). Membership alone
@@ -398,12 +404,18 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
 
   // 6. S5's "optional use is compatible with not requiring" — decided from one entry
   //    of the compatibility table, never from the mere absence of opposition (S5).
-  //    A shared predicate is NOT required: S5's two sentences use `use` and
-  //    `require`, and the compatibility is a property of the modality pair. Shared
-  //    context and validity window are already established by rules 1 and 2, so this
-  //    rule tests only what remains: subject, object, polarity and table membership.
-  //    No `!isOpposed` test is needed — the two tables are disjoint.
-  if (sameSubject && sameObject && oppositePolarity && isDeclaredCompatible(claimA, claimB)) {
+  //    Table membership alone decides it, symmetric with rule 5: the table's keys
+  //    carry polarity, so a separate polarity test would make any future
+  //    same-polarity entry unreachable. The object must be NAMED on both sides and
+  //    equal: `bothObjectsNamed` keeps two absences from counting as a shared object,
+  //    because `objectId` is optional (S2) and a pair that names no object is not
+  //    known to be about the same thing. A shared predicate is NOT required: S5's two
+  //    sentences use `use` and `require`, and the compatibility is a property of the
+  //    modality pair. Shared context and validity window are already established by
+  //    rules 1 and 2, so this rule tests only what remains: subject, named shared
+  //    object and table membership. No `!isOpposed` test is needed — the two tables
+  //    are disjoint.
+  if (sameSubject && bothObjectsNamed && sameObject && isDeclaredCompatible(claimA, claimB)) {
     return decided("compatible", "compatible_modality");
   }
 

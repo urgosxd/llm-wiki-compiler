@@ -134,6 +134,21 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
     });
   });
 
+  it("keeps two object-less claims open, never deciding them compatible (S2, S5)", () => {
+    // An ABSENT object is not a SHARED object: S2 makes `objectId` optional, and two
+    // claims that name no object are not known to be about the same thing. Falling
+    // through to the judgement is the conservative direction — `open` asks for review,
+    // while a `compatible` granted on two absences suppresses a real conflict.
+    // `exactOptionalPropertyTypes` refuses an explicit `undefined`, so the field is
+    // omitted rather than set.
+    const { objectId: _namedA, ...mayUse } = claim({ predicate: "use", modality: "possible" });
+    const { objectId: _namedB, ...doesNotRequire } = claim({
+      id: "claim-b", predicate: "require", polarity: "negative", modality: "required",
+    });
+
+    expect(evaluateSemanticGuards({ claimA: mayUse, claimB: doesNotRequire })).toEqual({ kind: "open", excluded: [], basis: "unsettled" });
+  });
+
   it("stays open for S5's modality pair when the subjects differ", () => {
     // Not "this modality pair is compatible, full stop": compatibility is asserted
     // about one subject, object and context, so two subjects stay open.
