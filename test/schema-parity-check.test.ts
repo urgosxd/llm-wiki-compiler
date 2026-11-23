@@ -42,19 +42,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import postgres from "postgres";
-import type { Sql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createSuiteDatabase, type SuiteDatabase } from "./fixtures/per-run-database.js";
+import { baseEnv, connectionEnv, runCheckMode, runSql } from "./schema/tenant-registration-helpers.js";
 import type { DeclaredColumn, PresentColumn } from "../scripts/schema-parity-check.js";
 import { diffSchema, parseDeclaredFile } from "../scripts/schema-parity-check.js";
 
 /** Repository root, from this file, so the caller's cwd cannot matter. */
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
-
-/** The single entry point every developer and CI already has. */
-const RUNNER = "scripts/apply-schemas.sh";
 
 /** The checker the runner invokes, run directly for the connection-error case. */
 const CHECKER = path.join(REPO_ROOT, "scripts/schema-parity-check.ts");
@@ -73,72 +69,6 @@ function declaredPageColumn(column: string, provider = LOST_COLUMN_PROVIDER): De
 /** Present-side rows for `table`, in catalogue order. */
 function presentColumns(table: string, columns: readonly string[]): PresentColumn[] {
   return columns.map((column) => ({ table, column }));
-}
-
-/** A minimal environment: nothing of the developer's own may decide these outcomes. */
-function baseEnv(extra: Record<string, string> = {}): Record<string, string> {
-  return { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", ...extra };
-}
-
-/** Run the wired entry point in its check mode against `extra`. */
-function runCheckMode(extra: Record<string, string> = {}) {
-  return spawnSync("bash", [RUNNER], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    env: baseEnv({ CHECK_ONLY: "true", ...extra }),
-  });
-}
-
-/** The host's own `psql`, when it has one. */
-function psqlOnPath(): boolean {
-  return spawnSync("psql", ["--version"], { encoding: "utf8" }).status === 0;
-}
-
-/** The container Docker publishes `port` from, read from `docker ps`, never guessed. */
-function containerForPort(port: string): string {
-  const listed = spawnSync("docker", ["ps", "--format", "{{.Names}}\t{{.Ports}}"], {
-    encoding: "utf8",
-  });
-  const match = listed.stdout
-    .split("\n")
-    .find((line) => line.includes(`:${port}->`));
-  const name = match?.split("\t")[0]?.trim() ?? "";
-  if (name === "") {
-    throw new Error(
-      `no container publishes port ${port}, and this host has no psql on PATH: ${listed.stderr}`,
-    );
-  }
-  return name;
-}
-
-/**
- * Point the runner at `url` the way this host can.
- *
- * `psql` on `PATH` takes the DSN; otherwise the same `docker exec` wrapper the migration
- * guide documents, with the container resolved from the DSN's published port.
- */
-function connectionEnv(url: string): Record<string, string> {
-  if (psqlOnPath()) return { DATABASE_URL: url };
-  const parsed = new URL(url);
-  const container = containerForPort(parsed.port);
-  const database = parsed.pathname.replace(/^\//, "");
-  const user = decodeURIComponent(parsed.username);
-  return { PSQL: `docker exec -i ${container} psql -U ${user} -d ${database}` };
-}
-
-/** Open one single-connection client with server NOTICEs silenced. */
-function openClient(url: string): Sql {
-  return postgres(url, { max: 1, onnotice: () => undefined });
-}
-
-/** Run one statement against the per-run database at `url`. */
-async function runSql(url: string, statement: string): Promise<void> {
-  const client = openClient(url);
-  try {
-    await client.unsafe(statement);
-  } finally {
-    await client.end({ timeout: 10 });
-  }
 }
 
 /** Drop exactly one column from the database this suite created. */
