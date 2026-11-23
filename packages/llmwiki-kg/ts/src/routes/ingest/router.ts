@@ -62,6 +62,7 @@ import type { Database, TransactionalHandler, TransactionRunner } from "../../db
 import { classificationRuntime } from "./classify-stage.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 import { createCompileHandler } from "./compile.js";
+import type { FindingReader } from "./verdict-gate.js";
 import { ingestDocument } from "./pipeline.js";
 import { createClassificationLogRouter } from "../classification-log/router.js";
 import { createReclassifyRouter } from "../reclassify/router.js";
@@ -91,6 +92,16 @@ export interface IngestRouterDependencies {
    * classify.
    */
   readonly decisions?: () => ClassificationRuntime | undefined;
+  /**
+   * How the COMPILE route reads the Stack's lint findings before it spends or writes.
+   *
+   * Defaults to the production read: the KG lint's own findings, from the one place they are
+   * produced. It mirrors the `decisions` seam for the same reason: the blocking tier has no
+   * shipped KG rule, so the refusal is provable only against a fixture, and the seam is the
+   * only way in. It supplies EVIDENCE and never a decision — the accepted-filter and the
+   * verdict refold run below it, in production code, for every run.
+   */
+  readonly findings?: FindingReader;
 }
 
 export const DEFAULT_DEPENDENCIES: IngestRouterDependencies = {

@@ -34,6 +34,9 @@
  *
  * ## The stages that live here, and the transactions around them
  *
+ * 0. VERDICT — the Stack's lint verdict, read on its own bound transaction. The gate lives
+ *    at the HEAD, before the provider stage and before the first write, so a `review`
+ *    decision refuses having spent nothing and written nothing ({@link refuseUnlessClear}).
  * 1. provider stage — extraction (`extractGraphFromChunks`) and the optional
  *    description synthesis. NO transaction is open, so no connection is held across
  *    an external call (S44).
@@ -73,6 +76,8 @@ import type { ClassificationLogEntry } from "./classification-log.js";
 import { CLASSIFIER_VERSION, classifySpans, stateCounts } from "./classify-stage.js";
 import type { ClassificationOutcome, ClassificationRuntime } from "./classify-stage.js";
 import { persistClassification } from "./persist-classification.js";
+import { readBoundVerdict, refuseUnlessClear } from "./verdict-gate.js";
+import type { FindingReader } from "./verdict-gate.js";
 import type { ChunkResult, ExtractionResult } from "../../core/extraction-types.js";
 import type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from "../../core/graph-extraction.js";
 import { deriveIdentityKey } from "../../core/identity/key.js";
@@ -210,6 +215,15 @@ export interface CompileChunksRequest<TCommitted> {
   readonly params: IngestParams;
   /** How this deployment opens a short transaction. */
   readonly run: TransactionRunner;
+  /**
+   * How this run reads the Stack's lint findings, before it spends or writes anything.
+   *
+   * Required, not optional: the gate is not a per-request option, and a caller that could
+   * omit it would silence the enforcement by construction. The router resolves the
+   * production read (`readStackFindings`) and a test may inject the findings of its own
+   * fixture; the accepted-filter and the verdict refold run below the port either way.
+   */
+  readonly readFindings: FindingReader;
   /** The decision runtime, or absent when classification is unconfigured. */
   readonly classification?: ClassificationRuntime;
   /**
@@ -253,11 +267,19 @@ export interface CompiledChunks<TCommitted> {
  * @param request - The chunks, the resolved context, the request, the runner and the
  *   caller's last step.
  * @returns The prepared run, its audit section, and what `commitWith` returned.
+ * @throws {IngestBlockedByVerdict} When the Stack's lint verdict is `review`: the refusal
+ *   happens before the provider stage and before the first write.
  */
 export async function compileChunks<TCommitted>(
   request: CompileChunksRequest<TCommitted>,
 ): Promise<CompiledChunks<TCommitted>> {
-  const { chunks, input, params, run, classification, commitWith } = request;
+  const { chunks, input, params, run, classification, commitWith, readFindings } = request;
+  // The verdict is decided FIRST: on its own bound transaction, before the extraction
+  // call and before the first write. Both halves of that order are load-bearing — a
+  // refusal after `prepareIngest` would leave committed graph rows behind while telling
+  // the caller the ingest did not complete.
+  const verdict = await readBoundVerdict(run, readFindings, params.stackId);
+  refuseUnlessClear(verdict, params.stackId, params.docId);
   // Provider stage: extraction, and the synthesis when it is asked for. No
   // transaction is open here, and none is opened until the extraction succeeded.
   const processed = await extractAndSynthesize(params, chunks, input.document);

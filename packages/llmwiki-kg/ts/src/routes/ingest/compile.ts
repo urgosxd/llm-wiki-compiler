@@ -65,7 +65,15 @@
  *   a `500` would blame the server for a bound the caller can raise;
  * - a cap variable that cannot be resolved at all (non-numeric, zero, negative) — `500`,
  *   naming the variable. That one IS the deployment's fault and the caller cannot fix it,
- *   so it must not be reported as a request problem.
+ *   so it must not be reported as a request problem;
+ * - the Stack's lint verdict is `review` — `409`, naming every finding that blocked this
+ *   document. `409 Conflict` is the status this router already answers when the rows a
+ *   request names are in a state the request cannot proceed from (`NOT_STORED`'s sibling
+ *   `NO_STORED_CHUNKS_STATUS` below), and it is the status the API host answers a blocked
+ *   ingest with, so a client that already understands the wiki's block understands this
+ *   one. Nothing was written and no provider was called: the verdict is read at the head
+ *   of {@link compileChunks}, before the extraction and before `prepareIngest` commits, so
+ *   the refusal's promise is true.
  *
  * ## The spend brake (S1, S2)
  *
@@ -129,6 +137,7 @@ import { compileChunks } from "./compile-chunks.js";
 import type {
   CompileChunk,
   CompileInput,
+  CompiledChunks,
   PreparedIngest,
   TransactionRunner,
 } from "./compile-chunks.js";
@@ -144,6 +153,9 @@ import {
 import type { IngestParams } from "./request.js";
 import { sendValidationFailure } from "./response.js";
 import { stackTotals } from "./stack-totals.js";
+import { readStackFindings } from "./verdict-gate.js";
+import { IngestBlockedByVerdict } from "./verdict-gate.js";
+import type { FindingReader } from "./verdict-gate.js";
 import { IngestWiringError } from "./wiring.js";
 
 /** The status a document with no stored chunks is refused with. */
@@ -164,6 +176,14 @@ const OVER_CAP_STATUS = 413;
  * caller can neither see nor fix it, so it is not reported as a client error.
  */
 const INVALID_CAP_STATUS = 500;
+
+/**
+ * The status a run the Stack's lint verdict refuses is answered with.
+ *
+ * See the module comment: `409` is this router's state-conflict refusal and the status the
+ * API host already uses for a blocked ingest, so no new mapping is invented here.
+ */
+const VERDICT_REFUSED_STATUS = 409;
 
 /**
  * The refusal a document with no stored chunks earns, spelled once so a caller (and a
@@ -215,6 +235,15 @@ export interface CompileRouterDependencies {
   readonly run?: TransactionRunner;
   /** The decision runtime factory; absent falls back to the environment. */
   readonly decisions?: () => ClassificationRuntime | undefined;
+  /**
+   * How the route reads the Stack's lint findings, or absent for the production read.
+   *
+   * Defaults to {@link readStackFindings}, which IS the KG lint's own output
+   * (`core/lint/lint-stack.ts`). It exists so a test can supply findings whose threat forces
+   * the `review` decision no shipped KG rule emits; nothing in production sets it, and it
+   * cannot switch off the accepted-filter or the refold that run below it.
+   */
+  readonly findings?: FindingReader;
 }
 
 /**
@@ -476,6 +505,61 @@ function sendPlanOrRefusal(
   }
 }
 
+/** Everything one run hands the compile seam, gathered so the refusal has one home. */
+interface CompileStages {
+  /** The stored chunks, in `chunk_index` order. */
+  readonly chunks: readonly CompileChunk[];
+  /** What the read stage resolved about the document and its Stack. */
+  readonly input: CompileInput;
+  /** The validated request. */
+  readonly params: IngestParams;
+  /** How this deployment opens a short transaction. */
+  readonly run: TransactionRunner;
+  /** How the pre-write gate reads the Stack's lint findings. */
+  readonly readFindings: FindingReader;
+  /** The decision runtime, or `undefined` when classification is unconfigured. */
+  readonly classification: ClassificationRuntime | undefined;
+  /** The response, written only when the verdict refuses the run. */
+  readonly res: Response;
+}
+
+/**
+ * Runs the compile seam and answers the ONE refusal its pre-write gate can raise.
+ *
+ * The gate refuses BEFORE the extraction call and before `prepareIngest` commits, so this
+ * catch has nothing to undo: the only thing left to do with a block is translate it into
+ * the status a caller acts on. Every other error propagates untouched, which is what keeps
+ * a real fault reading as a fault instead of as a refusal.
+ *
+ * @param stages - What this run resolved and the collaborators it holds.
+ * @returns What `commitWith` answered, or `undefined` when the refusal already responded.
+ * @throws Whatever the seam threw that is not a verdict refusal.
+ */
+async function compiledOrRefused(
+  stages: CompileStages,
+): Promise<CompiledChunks<CompileResultDto> | undefined> {
+  const { chunks, input, params, run, readFindings, classification, res } = stages;
+  try {
+    return await compileChunks({
+      chunks,
+      input,
+      params,
+      run,
+      readFindings,
+      // The chunks are already stored, so this seam writes none of them: it reads them,
+      // extracts, classifies and consolidates, which is the whole of phase two.
+      ...(classification === undefined ? {} : { classification }),
+      commitWith: (tx, prepared, report) => finishCompile(tx, prepared, report),
+    });
+  } catch (error) {
+    // A block is a question for a human, never a fault: it answers the router's own `detail`
+    // envelope, carrying the sentence the typed refusal already built.
+    if (!(error instanceof IngestBlockedByVerdict)) throw error;
+    sendApiError(res, apiError(VERDICT_REFUSED_STATUS, error.message));
+    return undefined;
+  }
+}
+
 /**
  * `POST /stacks/:stackId/documents/:doc_id/compile`.
  *
@@ -486,12 +570,14 @@ function sendPlanOrRefusal(
  * @param req - The request.
  * @param res - The response.
  * @param run - How this deployment opens a short transaction.
+ * @param readFindings - How the pre-write gate reads the Stack's lint findings.
  * @param classification - The decision runtime, or `undefined` when unconfigured.
  */
 async function compileDocument(
   req: Request,
   res: Response,
   run: TransactionRunner,
+  readFindings: FindingReader,
   classification?: ClassificationRuntime,
 ): Promise<void> {
   const request = readCompileRequest(req, res);
@@ -505,16 +591,17 @@ async function compileDocument(
   if (sendPlanOrRefusal(res, read.chunks.length, request.dryRun, resolveExtractionRequestCap())) {
     return;
   }
-  const compiled = await compileChunks({
+  const compiled = await compiledOrRefused({
     chunks: read.chunks,
     input: read.input,
     params: request.params,
     run,
-    // The chunks are already stored, so this seam writes none of them: it reads them,
-    // extracts, classifies and consolidates, which is the whole of phase two.
-    ...(classification === undefined ? {} : { classification }),
-    commitWith: (tx, prepared, report) => finishCompile(tx, prepared, report),
+    readFindings,
+    classification,
+    res,
   });
+  // A refusal already answered for itself and wrote nothing.
+  if (compiled === undefined) return;
   // The COMMIT above has landed, so no client can see pre-commit state after it.
   res.status(200).json(compiled.committed);
 }
@@ -533,13 +620,14 @@ async function compileDocument(
 export function createCompileHandler(deps: CompileRouterDependencies): RequestHandler {
   const runner = deps.run;
   const decisions = deps.decisions;
+  const readFindings = deps.findings ?? readStackFindings;
   return (req: Request, res: Response, next: NextFunction) => {
     if (runner === undefined) {
       next(new IngestWiringError(COMPILE_MISSING_RUNNER_MESSAGE));
       return;
     }
     const runtime = (decisions ?? classificationRuntime)();
-    void compileDocument(req, res, runner, runtime).catch((error: unknown) => {
+    void compileDocument(req, res, runner, readFindings, runtime).catch((error: unknown) => {
       // A handler that already sent a response cannot be re-reported.
       if (!res.headersSent) next(error);
     });
