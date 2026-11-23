@@ -134,7 +134,7 @@ describe("A8 — a type the rows use and the ontology does not declare, relation
   });
 });
 
-describe("A8 — a type the ontology declares and the rows never use", () => {
+describe("A8 — a declared ENTITY type the rows never use", () => {
   it("reports an unused declared ENTITY type as info, over a Stack with nothing undeclared", async () => {
     const fixture = await lint("lint-unused-entity", {
       ontology: { entityTypes: ["ORGANIZATION", "COMPANY"], relationshipTypes: ["SUPPLIES"] },
@@ -156,7 +156,9 @@ describe("A8 — a type the ontology declares and the rows never use", () => {
       },
     ]);
   });
+});
 
+describe("A8 — a declared RELATIONSHIP type the rows never use", () => {
   it("reports an unused declared RELATIONSHIP type as info, naming that class", async () => {
     const fixture = await lint("lint-unused-relationship", {
       ontology: { entityTypes: ["ORGANIZATION"], relationshipTypes: ["SUPPLIES", "EMPLOYS"] },

@@ -401,7 +401,7 @@ describe("S2 — no migration gives a relationship row an extraction-side stamp"
   });
 });
 
-describe("S2 and S3 — the designation exists, and what the prose calls absent is a writer", () => {
+describe("S2 — the designation exists on both tables, and no bare version column beside it", () => {
   it("declares superseded_at on both tables, and no is_current flag beside it", () => {
     const stamps = DDL.filter((line) =>
       /add\s+column\s+(?:if\s+not\s+exists\s+)?superseded_at\s+timestamptz/i.test(line),
@@ -418,7 +418,9 @@ describe("S2 and S3 — the designation exists, and what the prose calls absent 
     );
     expect(offending).toEqual([]);
   });
+});
 
+describe("S3 — the prose calls no source a writer, and the accounting proves it", () => {
   it("declares the designation in the two schema maps and writes it nowhere else", () => {
     // Two drizzle schema maps DECLARE the columns, the two served strings DESCRIBE them, and the
     // RDF projection READS one of them. Any OTHER source naming a supersession column is
@@ -457,7 +459,9 @@ describe("S2 and S3 — the designation exists, and what the prose calls absent 
       expect(designationWriters(writing(body)), body).toEqual(["core/rdf/projection.ts"]);
     }
   });
+});
 
+describe("S3 — the current-version gap stays named in both served strings", () => {
   it("keeps the current-version gap named in both served strings", () => {
     for (const [name, text] of Object.entries(SERVED)) {
       expect(text, name).toContain("storage_path");

@@ -246,7 +246,9 @@ describe("S1 — the projection is faithful to the rows the SQL path reads", () 
       expect(canonicallySorted(reparsed), label).toEqual(canonicallySorted(projection.quads));
     });
   });
+});
 
+describe("S1 — every declared type is a type IRI that decodes back to the stored value", () => {
   it("states every declared type as a type IRI that decodes back to the stored value", async () => {
     await withKgAxisFixture("rdf-types", async (fixture) => {
       await seed(fixture);
