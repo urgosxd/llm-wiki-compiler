@@ -32,6 +32,16 @@ import { registerWikiTools } from "./tools.js";
 import { registerOkfTools } from "./okf-tools.js";
 import { registerWikiResources } from "./resources.js";
 
+/**
+ * The registered tool-name list is part of this package's public MCP surface, not an internal.
+ *
+ * The parity suite in `packages/api/src/parity/` compares the flow declaration against the real
+ * registry, and the joiner has to reach the list through a PACKAGE specifier: a deep relative path
+ * from one package into another is exactly the edge the topology forbids, and the lint gate says
+ * so. Re-exporting it here is the one line that gives it a name.
+ */
+export { WIKI_MCP_TOOL_NAMES } from "./tool-names.js";
+
 export interface ServerOptions {
   /** Project root directory the server operates on. */
   root: string;

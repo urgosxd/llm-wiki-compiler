@@ -1,0 +1,508 @@
+/**
+ * @file packages/wiki/src/mcp/flow-surface.ts
+ * @description The wiki dimension's declaration of where each flow operation is reachable.
+ *
+ * ## What this module is for (S2, S3)
+ *
+ * `odd/tasks/flow-surface-parity.md` S0 asks for the flow over BOTH transports, HTTP and MCP, and
+ * says so about the linter in particular: "el linter también vía api". S2 asks for that to be a TEST
+ * rather than a claim and S3 asks for every legitimate exclusion to be SAID in code, because an
+ * operation that is silently absent cannot be told apart from one somebody forgot.
+ *
+ * This module is the wiki side of that declaration. For each of the twelve flow operation ids it
+ * states the TIER that consumes the operation, what this dimension serves over HTTP and over MCP,
+ * and, where it serves nothing, WHY. `packages/api/src/parity/flow-surface-parity.test.ts` compares
+ * it against the real surface in both directions — the running host's dispatcher, proved by REQUEST because
+ * packages/api/src/host/api.ts:818 dispatches imperatively, and the real registry
+ * (`WIKI_MCP_TOOL_NAMES`, packages/wiki/src/mcp/tool-names.ts:39) — so a `present` entry naming a
+ * route the host does not answer, or a tool the server does not register, fails.
+ *
+ * Four operations are DECLARED ABSENT here because another dimension owns them: `finding_accept`,
+ * `maintenance`, `findings_list` and `graph_health` are the GRAPH's on the shared MCP surface (its
+ * `accept_finding`, `kg_maintenance`, `list_findings` and `graph_health` tools), and each reason
+ * names that owner and the real transport, so none of the four is a demand for a wiki twin.
+ *
+ * ## The tier vocabulary is the product's, not a parallel one
+ *
+ * {@link FlowTier} is `Threat` — imported from `@repo/foundation` (packages/foundation/src/
+ * lint-threat.ts:63), the one place either dimension spells `HIGH`/`MEDIUM`/`LOW` — plus
+ * `ALL_TIERS` for an operation every tier consumes. Nothing here invents a second spelling.
+ *
+ * The product decision: "el flujo solo debe ser para cuando es high tier, para medium tier es por
+ * mcp". Read out: a MEDIUM finding is reported over MCP only and never blocks, so a MEDIUM
+ * operation declares HTTP absent with that sentence as its reason and is a DECLARED EXCLUSION, not
+ * a gap. `accept_finding` is deliberately NOT tier-gated
+ * (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582 applies no threat test), so
+ * `finding_accept` is `ALL_TIERS` and owes both transports.
+ *
+ * ## Why `reachableToday` exists
+ *
+ * A transport that exists is not a flow that can be exercised. This dimension's hold path has TWO
+ * independent unreachabilities, both pinned by code: no production rule raises a `HIGH` threat
+ * (guard test packages/api/src/lint-threat-axis.test.ts:222-250), and production never supplies the
+ * classifier that would produce findings at all — packages/wiki/src/dimensions/coordinator.ts:777
+ * is `options.classifyThreats?.(input) ?? []` and no production caller sets it. Each declaration
+ * therefore carries `reachableToday` and its one-line evidence: `true` cites the code that serves
+ * it, `false` names what is missing. A flow that looks testable and answers nothing is worse than
+ * one honestly marked as awaiting its producer.
+ *
+ * ## Why a `present` entry is written BEFORE the route exists
+ *
+ * The entries marked `DEMANDED, NOT BUILT` name a surface that does not exist yet. That is
+ * deliberate: S0 names those operations, so declaring them absent would turn the requirement into an
+ * omission nobody can see. Written as `present`, they make the parity test RED with an exact list of
+ * gaps, and the entry is the contract the implementing unit satisfies. An operation is never
+ * declared absent to turn the test green.
+ *
+ * ## Why the shape is declared here instead of imported from the graph dimension
+ *
+ * The graph dimension declares the same shape in
+ * `packages/llmwiki-kg/ts/src/mcp/flow-surface.ts`, and the two files cannot import each other: the
+ * topology keeps `wiki <-> kg` closed in both directions. The parity test reads both declarations
+ * and compares them.
+ */
+
+import type { Threat } from "@repo/foundation";
+
+/** The twelve flow operation ids of `odd/tasks/flow-surface-parity.md` S1, as this dimension spells them. */
+export type FlowOperationId =
+  | "ingest"
+  | "compile"
+  | "lint"
+  | "findings_list"
+  | "finding_accept"
+  | "pending_resolution_list"
+  | "pending_resolution_justify"
+  | "pending_resolution_reject"
+  | "contradiction_cases"
+  | "graph_health"
+  | "maintenance"
+  | "page_override";
+
+/**
+ * Which enforcement tier consumes an operation.
+ *
+ * The three `Threat` values are the product's own, imported rather than re-spelled; `ALL_TIERS` is
+ * the one addition, for an operation every tier consumes, which therefore owes both transports.
+ */
+export type FlowTier = Threat | "ALL_TIERS";
+
+/** One HTTP route, param segments included: `/api/ingest/resolutions/:token/justify`. */
+export interface FlowRoute {
+  /** Uppercase HTTP verb, as the dispatcher declares it. */
+  readonly method: string;
+  /** Path pattern; `:name` segments are filled by the parity test before the request is sent. */
+  readonly path: string;
+}
+
+/** One transport's verdict for one operation: served, or not served and why. */
+export type FlowTransport =
+  | {
+      readonly kind: "present";
+      /** The route this transport serves, on the HTTP side. */
+      readonly route?: FlowRoute;
+      /** The registry name this transport serves, on the MCP side. */
+      readonly tool?: string;
+    }
+  | {
+      readonly kind: "absent";
+      /** Why this dimension does not serve the operation here, citing the code that shows it. */
+      readonly reason: string;
+    };
+
+/** One operation's presence on both transports, in this dimension. */
+export interface FlowDeclaration {
+  readonly id: FlowOperationId;
+  /** The tier that consumes the operation; identical on both dimension registers. */
+  readonly tier: FlowTier;
+  /** Whether a user can drive this operation TODAY, on any transport. */
+  readonly reachableToday: boolean;
+  /** One line of evidence for {@link reachableToday}: the code that serves it, or what is missing. */
+  readonly evidence: string;
+  readonly http: FlowTransport;
+  readonly mcp: FlowTransport;
+}
+
+/** A registered tool that is deliberately outside the flow, and why. */
+export interface OutOfFlowTool {
+  /** The registry name, exactly as `WIKI_MCP_TOOL_NAMES` spells it. */
+  readonly tool: string;
+  /** Why it is not a flow operation. */
+  readonly reason: string;
+}
+
+/** One dimension's whole declaration. */
+export interface FlowSurfaceRegister {
+  readonly dimension: "kg" | "wiki";
+  readonly ops: readonly FlowDeclaration[];
+  readonly outOfFlow: readonly OutOfFlowTool[];
+}
+
+/**
+ * The product decision, as the reason for every MEDIUM operation's missing HTTP route.
+ *
+ * Quoted rather than paraphrased, because it is a decision and not an observation: a reviewer has
+ * to be able to check the exclusion against the sentence that produced it.
+ */
+const MEDIUM_IS_MCP_ONLY =
+  "MEDIUM is reported over MCP by product decision; the resolution flow is HIGH-only";
+
+/**
+ * Why this dimension serves no MCP tool for finding acceptance.
+ *
+ * The findings are the graph linter's: `accept_finding` is a graph registry entry
+ * (packages/llmwiki-kg/ts/src/mcp/tools.ts:341) writing `kg_finding_acceptances` rows, and it is
+ * not tier-gated (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582). This dimension's own
+ * report (`lint_wiki`) carries no acceptance decision, so there is nothing here to accept — the
+ * operation is declared, and served over MCP, by the graph dimension on the shared surface.
+ */
+const FINDINGS_ARE_THE_GRAPH_DIMENSIONS =
+  "The wiki registers no finding acceptance because the findings belong to the graph dimension:" +
+  " accept_finding is a registry entry there (packages/llmwiki-kg/ts/src/mcp/tools.ts:341) and its" +
+  " acceptances are kg_finding_acceptances rows. It is not tier-gated" +
+  " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582). This dimension's report (lint_wiki)" +
+  " carries no acceptance decision, so finding_accept is declared, and served over MCP, on the" +
+  " shared surface by the graph dimension.";
+
+/**
+ * Why this dimension serves no HTTP twin of finding acceptance either.
+ *
+ * The write is the GRAPH's, on both transports: `accept_finding`
+ * (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts) records a `kg_finding_acceptances` row, and the
+ * HTTP twin that write owes is the graph register's `finding_accept` route on the shared listener —
+ * already declared there and already a GAP on that register. A `wiki:http` twin of the same write
+ * would be a SECOND implementation of one table, which nobody asked for and which could disagree
+ * with the first: two handlers accepting one finding is a race with a specification, not a feature.
+ */
+const FINDING_ACCEPT_IS_THE_GRAPHS =
+  "Finding acceptance is the graph's, not this dimension's: the write is kg_finding_acceptances" +
+  " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts) and the HTTP twin it owes is the KG route on" +
+  " the shared listener, declared under finding_accept on the graph register, where it is that" +
+  " register's own gap. A wiki:http twin would be a second implementation of the same write.";
+
+/**
+ * Why the maintenance checks are not this dimension's, on either transport.
+ *
+ * They are the graph indexer's stages, served by the KG routes on the shared listener:
+ * reclassification (packages/llmwiki-kg/ts/src/routes/reclassify/router.ts) and description backfill
+ * (packages/llmwiki-kg/ts/src/routes/synthesize/router.ts). The MCP half is that dimension's too —
+ * its register declares the tool and owes it, which is its gap and not a tool this server registers.
+ * The wiki compiles pages; it has no reclassify or prune stage of its own to expose.
+ */
+const MAINTENANCE_IS_THE_GRAPH_INDEXERS =
+  "The maintenance checks are the graph indexer's, not this dimension's: reclassification" +
+  " (packages/llmwiki-kg/ts/src/routes/reclassify/router.ts) and description backfill" +
+  " (packages/llmwiki-kg/ts/src/routes/synthesize/router.ts) are served by the KG routes on the" +
+  " shared listener, and the MCP twin is an entry on the graph register, which owes it. This" +
+  " dimension compiles pages and has no reclassify or prune stage of its own to expose.";
+
+/**
+ * Why this dimension serves no MCP tool for listing findings.
+ *
+ * The flow's finding LIST is the graph's, on both transports: `list_findings`
+ * (packages/llmwiki-kg/ts/src/mcp/list-findings.ts) answers `lintKgStack`'s own finding objects on
+ * the shared MCP surface, beside `accept_finding` which decides them. This dimension's report is
+ * `lint_wiki`, a page-level lint with its own rule set (`packages/wiki/src/linter/rules.ts`), and it
+ * is declared under the `lint` operation: a `wiki:list_findings` would be a second findings
+ * vocabulary over the same corpus, answering a different population under one operation id.
+ */
+const FINDINGS_LIST_IS_THE_GRAPH_DIMENSIONS =
+  "Listing findings is the graph dimension's: list_findings" +
+  " (packages/llmwiki-kg/ts/src/mcp/list-findings.ts) serves the lintKgStack finding objects" +
+  " (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts) on the shared MCP surface, beside" +
+  " accept_finding, which decides them. This dimension's report is lint_wiki, a page-level lint with" +
+  " its own rule set (packages/wiki/src/linter/rules.ts), declared under the lint operation; a" +
+  " wiki list_findings would answer a different population under this operation id.";
+
+/**
+ * Why this dimension registers no MCP tool for graph health.
+ *
+ * The health the flow means is the GRAPH's: `measureStackHealth`
+ * (packages/llmwiki-kg/ts/src/core/health/report.ts) composes the axis records over one Stack's
+ * ontology rows, and the graph dimension serves it on both transports. This dimension's own
+ * `/api/health` is the VIEWER's corpus report — pending reviews, source and concept counts, staleness
+ * and the cached page lint (`packages/wiki/src/viewer/health.ts`) — which is a different question
+ * with different fields, so it is not this operation's twin and the operation is declared, and
+ * served, by the graph dimension on the shared surface.
+ */
+const GRAPH_HEALTH_IS_THE_GRAPH_DIMENSIONS =
+  "Graph health is the graph dimension's: measureStackHealth" +
+  " (packages/llmwiki-kg/ts/src/core/health/report.ts) composes the axis records over one Stack's" +
+  " ontology rows, served over HTTP at GET /domain/kg/stacks/:stackId/graph/health" +
+  " (packages/llmwiki-kg/ts/src/routes/stack_graph.ts) and over MCP by the graph_health tool" +
+  " (packages/llmwiki-kg/ts/src/mcp/graph-health.ts) on the shared surface. This dimension's" +
+  " /api/health reports the VIEWER's corpus counts and cached page lint" +
+  " (packages/wiki/src/viewer/health.ts), which is a different report with different fields.";
+
+/**
+ * Why contradiction cases appear on neither transport of either dimension.
+ *
+ * The key, the classification and the rule exist; the CASE surface does not. A client reaches the
+ * lint result the rule emits; the persisted case rows have no route and no tool.
+ */
+const NO_CONTRADICTION_CASE_TRANSPORT =
+  "No transport serves contradiction cases on either dimension: the `cck:` key and its `ev1:`" +
+  " fingerprint live in packages/wiki/src/linter/contradiction-key.ts, the contradicted-page rule" +
+  " emits a lint result (packages/wiki/src/linter/rules.ts:318), and the persisted case rows have" +
+  " no route and no tool (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts). A case is" +
+  " currently reachable only as a lint finding, never as a case with a state.";
+
+/**
+ * Why page overrides appear on neither transport of either dimension.
+ *
+ * Not a decision, an absence of implementation: the feature document says the store is unwritten
+ * and no transport anywhere accepts a PUT or a PATCH.
+ */
+const NO_PAGE_OVERRIDE_STORE =
+  "Page overrides are unwritten: odd/tasks/page-override-layer.md records T2-T6 — the override" +
+  " store, expiry, visibility and the acceptance suite — as undelivered, and no PUT or PATCH" +
+  " route exists on any transport of either dimension to write one.";
+
+/**
+ * Why nothing is ever held for review today, which is what makes the resolution surface inert.
+ *
+ * TWO independent unreachabilities, not one: no production rule raises a `HIGH` threat, and
+ * production never supplies the classifier that would produce the findings in the first place. A
+ * HIGH emitter alone would still hold nothing, so both are cited.
+ */
+const NOTHING_IS_HELD_TODAY =
+  "Nothing is ever held today, so no record exists to list, justify or reject. It needs BOTH a" +
+  " HIGH emitter — no production rule declares one, pinned by the guard test" +
+  " packages/api/src/lint-threat-axis.test.ts:222-250 — and a production classifier, which no" +
+  " caller supplies: packages/wiki/src/dimensions/coordinator.ts:777 is" +
+  " `options.classifyThreats?.(input) ?? []`, so this dimension's own ingest path hands the" +
+  " verdict no findings at all.";
+
+/** Freeze every part of each declaration, so a consumer cannot mutate the inventory. */
+function frozenOps(ops: readonly FlowDeclaration[]): readonly FlowDeclaration[] {
+  for (const op of ops) {
+    if (op.http.kind === "present" && op.http.route !== undefined) Object.freeze(op.http.route);
+    Object.freeze(op.http);
+    Object.freeze(op.mcp);
+    Object.freeze(op);
+  }
+  return Object.freeze(ops);
+}
+
+/** Freeze the out-of-flow declaration for the same reason. */
+function frozenTools(tools: readonly OutOfFlowTool[]): readonly OutOfFlowTool[] {
+  for (const tool of tools) Object.freeze(tool);
+  return Object.freeze(tools);
+}
+
+/**
+ * The wiki dimension's flow surface, declared beside the registrations it describes.
+ *
+ * Read the `DEMANDED, NOT BUILT` comments as the current RED of
+ * `packages/api/src/parity/flow-surface-parity.test.ts`: they are the operations S0 names and this
+ * dimension does not yet serve, kept visible instead of declared away. The `DECLARED ABSENT` ones
+ * are the opposite: an operation ANOTHER dimension owns, said here with the owner and the real
+ * transport named, so it is not mistaken for one this dimension forgot.
+ */
+export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
+  dimension: "wiki",
+  ops: frozenOps([
+    {
+      id: "ingest",
+      tier: "ALL_TIERS",
+      reachableToday: true,
+      evidence:
+        "POST /api/ingest is dispatched at packages/api/src/host/api.ts:818, and ingest_source is" +
+        " registered at packages/wiki/src/mcp/tool-names.ts:46.",
+      http: { kind: "present", route: { method: "POST", path: "/api/ingest" } },
+      mcp: { kind: "present", tool: "ingest_source" },
+    },
+    {
+      id: "compile",
+      tier: "ALL_TIERS",
+      reachableToday: true,
+      evidence:
+        "POST /api/compile is dispatched at packages/api/src/host/api.ts:823, and compile_wiki is" +
+        " registered at packages/wiki/src/mcp/tool-names.ts:40.",
+      http: { kind: "present", route: { method: "POST", path: "/api/compile" } },
+      mcp: { kind: "present", tool: "compile_wiki" },
+    },
+    {
+      // SERVED on both transports: S0's "el linter también vía api" is this dimension's HTTP twin
+      // of `lint_wiki`, claimed and answered at packages/api/src/host/api.ts:569.
+      id: "lint",
+      tier: "ALL_TIERS",
+      reachableToday: true,
+      evidence:
+        "lint_wiki is registered (packages/wiki/src/mcp/tool-names.ts:47) and answers over MCP" +
+        " today; its HTTP twin is POST /api/lint, claimed and answered at" +
+        " packages/api/src/host/api.ts:569.",
+      http: { kind: "present", route: { method: "POST", path: "/api/lint" } },
+      mcp: { kind: "present", tool: "lint_wiki" },
+    },
+    {
+      // DECLARED ABSENT on MCP: the list is the graph's, served there by `list_findings`. MEDIUM on
+      // this register too, so its HTTP side keeps the product decision as its reason.
+      id: "findings_list",
+      tier: "MEDIUM",
+      reachableToday: true,
+      evidence:
+        "The graph's list_findings answers the lint's findings as a list over MCP today" +
+        " (packages/llmwiki-kg/ts/src/mcp/list-findings.ts); this dimension registers no such tool" +
+        " (packages/wiki/src/mcp/tool-names.ts).",
+      http: { kind: "absent", reason: MEDIUM_IS_MCP_ONLY },
+      mcp: { kind: "absent", reason: FINDINGS_LIST_IS_THE_GRAPH_DIMENSIONS },
+    },
+    {
+      // DECLARED ABSENT on BOTH transports here: the operation is the graph's, on both. NOT
+      // tier-gated, so the graph register owes each side — and each of its entries is its own gap.
+      // A wiki twin on either transport would be a second implementation of one write.
+      id: "finding_accept",
+      tier: "ALL_TIERS",
+      reachableToday: true,
+      evidence:
+        "The graph's accept_finding answers over MCP today and applies no threat filter" +
+        " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582), so it accepts MEDIUM and LOW" +
+        " findings now; this dimension registers none of its own.",
+      http: { kind: "absent", reason: FINDING_ACCEPT_IS_THE_GRAPHS },
+      mcp: { kind: "absent", reason: FINDINGS_ARE_THE_GRAPH_DIMENSIONS },
+    },
+    {
+      id: "pending_resolution_list",
+      tier: "HIGH",
+      reachableToday: false,
+      evidence: NOTHING_IS_HELD_TODAY,
+      http: { kind: "present", route: { method: "GET", path: "/api/ingest/resolutions" } },
+      mcp: { kind: "present", tool: "list_pending_resolutions" },
+    },
+    {
+      id: "pending_resolution_justify",
+      tier: "HIGH",
+      reachableToday: false,
+      evidence: NOTHING_IS_HELD_TODAY,
+      http: {
+        kind: "present",
+        route: { method: "POST", path: "/api/ingest/resolutions/:token/justify" },
+      },
+      mcp: { kind: "present", tool: "resolve_pending_resolution" },
+    },
+    {
+      id: "pending_resolution_reject",
+      tier: "HIGH",
+      reachableToday: false,
+      evidence: NOTHING_IS_HELD_TODAY,
+      http: {
+        kind: "present",
+        route: { method: "POST", path: "/api/ingest/resolutions/:token/reject" },
+      },
+      mcp: { kind: "present", tool: "resolve_pending_resolution" },
+    },
+    {
+      id: "contradiction_cases",
+      tier: "HIGH",
+      reachableToday: false,
+      evidence:
+        "No transport serves a case, and the first production HIGH producer is the contradiction" +
+        " engine, which is not built (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:96).",
+      http: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
+      mcp: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
+    },
+    {
+      // DECLARED ABSENT on MCP: the graph's report, served there by `graph_health`. The HTTP side
+      // stays, because /api/health is a real route this dimension answers — it is just the viewer's
+      // corpus report, which is why the MCP side names the graph as the owner of the operation.
+      id: "graph_health",
+      tier: "ALL_TIERS",
+      reachableToday: true,
+      evidence:
+        "GET /api/health is served at packages/wiki/src/viewer/server.ts:314 and reports the viewer's" +
+        " corpus counts; the graph's axis report is served over MCP by graph_health" +
+        " (packages/llmwiki-kg/ts/src/mcp/graph-health.ts), which this dimension does not register.",
+      http: { kind: "present", route: { method: "GET", path: "/api/health" } },
+      mcp: { kind: "absent", reason: GRAPH_HEALTH_IS_THE_GRAPH_DIMENSIONS },
+    },
+    {
+      // DECLARED ABSENT on BOTH transports here: the checks are the graph indexer's, and its
+      // register carries both halves (see the reason). kg_maintenance was this dimension demanding
+      // a tool its own registry never registers and another dimension owns.
+      id: "maintenance",
+      tier: "ALL_TIERS",
+      reachableToday: true,
+      evidence:
+        "The checks answer over HTTP in the graph dimension" +
+        " (packages/llmwiki-kg/ts/src/routes/reclassify/router.ts:167); this dimension serves none.",
+      http: { kind: "absent", reason: MAINTENANCE_IS_THE_GRAPH_INDEXERS },
+      mcp: { kind: "absent", reason: MAINTENANCE_IS_THE_GRAPH_INDEXERS },
+    },
+    {
+      id: "page_override",
+      tier: "HIGH",
+      reachableToday: false,
+      evidence:
+        "No override store exists: odd/tasks/page-override-layer.md records the store and its" +
+        " visibility as undelivered, and no PUT or PATCH route exists on any transport.",
+      http: { kind: "absent", reason: NO_PAGE_OVERRIDE_STORE },
+      mcp: { kind: "absent", reason: NO_PAGE_OVERRIDE_STORE },
+    },
+  ]),
+  outOfFlow: frozenTools([
+    {
+      tool: "export_okf",
+      reason:
+        "Serialises an already-compiled wiki into the OKF bundle format: a read of the compiled" +
+        " corpus, not a stage of the flow.",
+    },
+    {
+      tool: "get_context_pack",
+      reason:
+        "Assembles a recommended reading pack for an agent out of the compiled wiki: a query over" +
+        " flow output, not a flow operation.",
+    },
+    {
+      tool: "run_eval",
+      reason:
+        "Runs the evaluation harness over a fixture corpus: a quality gate on the compiler itself," +
+        " not a step a user drives through the flow.",
+    },
+    {
+      tool: "ingest_job_status",
+      reason:
+        "Reports one asynchronous ingest job's progress: polling a job the ingest already started" +
+        " is bookkeeping over the flow, not an operation of it.",
+    },
+    {
+      tool: "ingest_jobs_list",
+      reason:
+        "Lists asynchronous ingest jobs for an operator to watch: it neither performs nor decides" +
+        " an ingest.",
+    },
+    {
+      tool: "ingest_job_delete",
+      reason:
+        "Deletes a finished job record: cleanup of the job bookkeeping the ingest left behind, not" +
+        " a flow operation.",
+    },
+    {
+      tool: "list_stacks",
+      reason:
+        "Stack provisioning and discovery: stacks are created and listed so a flow can be run" +
+        " against one, which is setup rather than a step of the ingest to findings flow.",
+    },
+    {
+      tool: "query_wiki",
+      reason:
+        "Read-only question answering over the compiled wiki: it consumes the flow's output and is" +
+        " not part of it.",
+    },
+    {
+      tool: "read_page",
+      reason: "Reads one compiled page: compile is what writes pages, this only reads them.",
+    },
+    {
+      tool: "search_pages",
+      reason:
+        "Full-text search over compiled pages: a read path over flow output, not a flow operation.",
+    },
+    {
+      tool: "wiki_status",
+      reason:
+        "Reports the wiki's configured dimensions and version: an inspection of configuration" +
+        " rather than a stage of the flow.",
+    },
+  ]),
+};
