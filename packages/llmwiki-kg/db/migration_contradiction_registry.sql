@@ -1,0 +1,214 @@
+-- ============================================================
+-- Migration: the contradiction registry (cases, transitions, acceptances)
+-- ============================================================
+-- Run once against an existing database, after `schema.sql` and after the tenancy
+-- migration, or -- which is what an operator actually does -- let
+-- `scripts/apply-schemas.sh` apply it in the order that file registers.
+--
+--   docker compose exec -T db psql -U aks -d aks -f /path/to/this/file
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, in the same idempotent form and with
+-- the same effect. `schema.sql` is the container's own init script, so a fresh volume gets
+-- these three tables from it and never runs this file; this file is the upgrade a database
+-- that already exists needs. Keep both in step, for the reason `migration_claim_supersession.sql`
+-- states: an operator migration the runner never applies is a deployment that silently
+-- misses the tables, and a mirror that drifts from its migration is two shapes of one schema.
+-- `scripts/schema-parity-check.ts` compares a live database against every registered file and
+-- reports the LAST one in apply order as the provider, so drift between the two shows up as a
+-- parity failure instead of as a silent difference.
+--
+-- ## Three tables, three different jobs -- do not fold them together
+--
+--   contradiction_cases          one row per disagreement, per Stack. Current state only.
+--   contradiction_case_transitions  append-only audit: every state change, with its reason.
+--   contradiction_acceptances    the evidence-fingerprinted acceptance S4 stales and
+--                                re-reports; at most one live acceptance per case.
+--
+-- Folding transitions into a `history jsonb` column on the case would make "every transition
+-- is recorded with its reason" a property of whatever code remembered to append, instead of a
+-- property of the table. Folding the acceptance into the case would lose the `on delete
+-- restrict` that makes history undeletable (below).
+--
+-- ## Cascade on STACK teardown is correct; nothing else cascades
+--
+-- `contradiction_cases.stack_id` and `contradiction_acceptances.stack_id` are
+-- `on delete cascade`, matching the nine pre-existing `stacks(id)` references. The S3 rule
+-- "a case is never deleted" constrains the REGISTRY API -- there is no delete path in the
+-- store -- not tenant deletion: when an operator physically removes a Stack, its rows go,
+-- and a foreign key that refused would make Stack teardown impossible. What must never
+-- cascade is a case's own history, and that is where `on delete restrict` is used: see the
+-- transition and acceptance tables below.
+--
+-- ## The state vocabulary is stored lower snake_case, deliberately
+--
+-- S3 names six states. Their display forms (`Detected`, `Under Review`, `Resolved`,
+-- `unresolved`, `false positive`, `reopened`) are the API's business; storage uses the
+-- lower-case shape every other closed vocabulary in this schema uses (`valid_scope`,
+-- `valid_status`, `valid_evidence_kind`, ...), so a value comparison never depends on case:
+--
+--   detected        <- S3 `Detected`
+--   under_review    <- S3 `Under Review`
+--   resolved        <- S3 `Resolved`
+--   unresolved      <- S3 `unresolved`
+--   false_positive  <- S3 `false positive`
+--   reopened        <- S3 `reopened`
+--
+-- The check is on the storage form, so a caller that passes a display string gets a
+-- constraint violation rather than a row nobody can transition out of.
+--
+-- ## Tenancy: row-level security, the same predicate as every other tenant table
+--
+-- `migration_rls_tenancy.sql` lists the tables that existed when it was written, so these
+-- tables carry their own `enable`/`force`/`policy` triple here, as `kg_evidence` and
+-- `kg_classification_log` do at the bottom of `schema.sql`. The predicate is that file's
+-- uniform id-only one, unchanged:
+--
+--   stack_id = nullif(current_setting('app.stack_id', true), '')::uuid
+--
+-- NULLIF is not decoration: a setting explicitly reset to the empty string would otherwise
+-- raise 22P02 on `''::uuid` instead of failing closed. A tenant table without this policy is
+-- a cross-tenant read, not a formatting defect.
+--
+-- `contradiction_case_transitions` carries NO `stack_id`: its tenancy is inherited through
+-- `case_id`, and the policy below follows the reference rather than duplicating the column.
+-- A duplicated `stack_id` would be a second copy of the same fact that can disagree with the
+-- case it belongs to.
+
+-- ------------------------------------------------------------
+-- Cases
+-- ------------------------------------------------------------
+create table if not exists contradiction_cases (
+    id uuid primary key default gen_random_uuid(),
+    stack_id uuid not null references stacks(id) on delete cascade,
+
+    -- The `cck:` value minted by the ONE derivation in `@repo/foundation`
+    -- (`contradictionKey` over `orderClaimPair`'s output). Stored as text, not re-derived,
+    -- so a reader never needs the claim payload to recognise a case.
+    contradiction_key text not null,
+
+    -- Storage form of S3's state vocabulary; see the mapping in the header.
+    state text not null default 'detected',
+
+    -- The assessment that opened the case. `classification` is one of the semantic
+    -- assessor's seven classes and `confidence` its score, kept as the assessment recorded
+    -- them: neither is a gate, and neither is recomputed here.
+    classification text not null,
+    confidence real not null,
+
+    -- The pair, in the canonical order `orderClaimPair` produces. Deliberately NOT part of
+    -- the unique constraint: the key already encodes the ordered pair.
+    claim_a_id text not null,
+    claim_b_id text not null,
+
+    detected_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+
+    constraint valid_case_state check (state in
+        ('detected', 'under_review', 'resolved', 'unresolved', 'false_positive', 'reopened')),
+
+    -- STACK-SCOPED, NEVER GLOBAL. Two Stacks that contain the same claim identities hold
+    -- two different disagreements: a global unique on `contradiction_key` alone would make
+    -- the first Stack to accept silence the second Stack's identical disagreement, and the
+    -- silencing would be invisible -- the second Stack would simply never report. The
+    -- duplicate-prevention this constraint exists for is per tenant.
+    constraint unique_case_per_stack unique (stack_id, contradiction_key)
+);
+
+-- Cases are read as "this Stack's cases in this state" (an open-case list, a review queue),
+-- so the pair is the index. Without it the filter is correct and scans the whole Stack.
+create index if not exists idx_cases_stack_state on contradiction_cases (stack_id, state);
+
+-- ------------------------------------------------------------
+-- Transitions: append-only, and undeletable by construction
+-- ------------------------------------------------------------
+create table if not exists contradiction_case_transitions (
+    id uuid primary key default gen_random_uuid(),
+
+    -- `on delete restrict` is DELIBERATE and is how S3's "a case is never deleted" becomes
+    -- structural instead of a code convention: a case that has any history cannot be
+    -- deleted, by this store or by anything else holding a connection.
+    case_id uuid not null references contradiction_cases(id) on delete restrict,
+
+    -- NULL only for the opening transition, which is the one change that has no
+    -- predecessor state.
+    from_state text,
+
+    to_state text not null,
+
+    -- Every transition is recorded WITH its reason. The check makes an empty reason
+    -- unrepresentable rather than merely discouraged: a transition log that says "state
+    -- changed" is the failure S3 exists to prevent. btrim, not `<> ''`, so a whitespace-only
+    -- reason is rejected too.
+    reason text not null,
+
+    recorded_at timestamptz not null default now(),
+
+    constraint valid_transition_from_state check (from_state is null or from_state in
+        ('detected', 'under_review', 'resolved', 'unresolved', 'false_positive', 'reopened')),
+    constraint valid_transition_to_state check (to_state in
+        ('detected', 'under_review', 'resolved', 'unresolved', 'false_positive', 'reopened')),
+    constraint transition_reason_not_blank check (btrim(reason) <> '')
+);
+
+-- The audit is read one case at a time, newest first.
+create index if not exists idx_case_transitions_case
+    on contradiction_case_transitions (case_id, recorded_at desc);
+
+-- ------------------------------------------------------------
+-- Acceptances: the S4 record, one live per case
+-- ------------------------------------------------------------
+create table if not exists contradiction_acceptances (
+    id uuid primary key default gen_random_uuid(),
+
+    -- `on delete restrict` for the same reason as the transition table: an acceptance is
+    -- evidence that a human closed a case, and deleting the case must not erase it.
+    case_id uuid not null references contradiction_cases(id) on delete restrict,
+    stack_id uuid not null references stacks(id) on delete cascade,
+
+    -- S4's evidence identity set and its fingerprint. The set is stored sorted and deduped
+    -- by the writer; the fingerprint is derived from it, so a changed set is visible as a
+    -- changed fingerprint and the acceptance re-reports.
+    evidence_ids jsonb not null,
+    evidence_fingerprint text not null,
+
+    accepted_at timestamptz not null default now(),
+
+    -- The column holds a SET, so anything but an array is a shape the reader would have to
+    -- guess at. Same style as `valid_ontology_is_object` on `stacks`.
+    constraint valid_acceptance_evidence_ids check (jsonb_typeof(evidence_ids) = 'array'),
+
+    -- One live acceptance per case. The staleness rule is expressed by replacing or
+    -- invalidating that row, never by appending a second live one that a reader might pick
+    -- the wrong side of.
+    constraint unique_acceptance_per_case unique (case_id)
+);
+
+-- ------------------------------------------------------------
+-- Tenancy
+-- ------------------------------------------------------------
+alter table contradiction_cases enable row level security;
+alter table contradiction_cases force row level security;
+alter table contradiction_case_transitions enable row level security;
+alter table contradiction_case_transitions force row level security;
+alter table contradiction_acceptances enable row level security;
+alter table contradiction_acceptances force row level security;
+
+drop policy if exists tenant_isolation on contradiction_cases;
+create policy tenant_isolation on contradiction_cases
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+drop policy if exists tenant_isolation on contradiction_acceptances;
+create policy tenant_isolation on contradiction_acceptances
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- Transitions have no `stack_id` of their own, so tenancy follows the case rather than
+-- duplicating a column that could drift from it. The predicate is the SAME uniform one, just
+-- applied to the owning case: the setting is still what decides, still through NULLIF, so an
+-- unbound session still sees nothing rather than everything.
+drop policy if exists tenant_isolation on contradiction_case_transitions;
+create policy tenant_isolation on contradiction_case_transitions
+    using (exists (
+        select 1 from contradiction_cases
+        where contradiction_cases.id = contradiction_case_transitions.case_id
+          and contradiction_cases.stack_id = nullif(current_setting('app.stack_id', true), '')::uuid
+    ));

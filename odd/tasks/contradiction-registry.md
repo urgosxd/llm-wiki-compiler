@@ -1,0 +1,126 @@
+# Contradiction registry — iteration 2 of the Semantic Contradiction Engine
+
+Feature branch `feat/contradiction-registry`, base `bd3c4dff` (1061 files / 7769 tests).
+Scope: persist, key, state, staleness-check and cache semantic conflict cases. Retrieval is out of scope; the registry never mutates the knowledge graph.
+
+## Specs
+
+### S1 — Exactly one hash
+
+**S1 — Exactly one hash. The registry mints `cck:` by calling the existing `contradictionKey` on `orderClaimPair`'s output.** Importing it across the wiki↔kg boundary is forbidden and copying it is the rival key this project has already refused. **If the boundary makes the call impossible, the answer is to publish the function from `@repo/foundation`, not to write a second hash.** Two suppression keys that disagree means a resolved contradiction re-reports — silently.
+
+### S2 — Order independence, pinned
+
+**S2 — Order independence, pinned.** Ingesting A then B and B then A must yield the identical case id and the identical `cck:`. Pin both directions. **An order-dependent key produces either a duplicate re-report or a false "already resolved"; both are silent.**
+
+### S3 — Case states
+
+**S3 — Case states.** `Detected` → `Under Review` → `Resolved`, plus `unresolved`, `false positive`, and `reopened` when new evidence appears. Every transition is recorded with its reason. **A case is never deleted.**
+
+### S4 — Evidence fingerprint and staleness
+
+**S4 — Evidence fingerprint and staleness.** An acceptance records the set of evidence identities it covered. **When that set changes, the acceptance is stale and the finding re-reports.** Without this one acceptance permanently silences a growing contradiction — an acceptance that outlives its justification is a bug, not a policy.
+
+### S5 — The registry does not mutate knowledge
+
+**S5 — The registry does not mutate knowledge.** It records diagnoses and states only. **No `superseded_at` writes, no deletes, no graph edits.** The resolver that acts on a case is a separate unit; this one must be structurally incapable of changing the graph. **`direct_contradiction` at high confidence opens a case — it never supersedes a row.**
+
+### S6 — Assessment caching keyed on model and policy version
+
+**S6 — Assessment caching keyed on model and policy version.** Re-evaluating the same pair on every compile wastes JEV calls and money. Cache on (canonical pair key, model version, policy version). **When a source or a claim changes, invalidate only the affected assessments, not all of them.** Say how you identify "affected" and prove it with a test that changes one claim and shows the untouched ones still cache-hit.
+
+### S7 — Pairs come from the caller
+
+**S7 — Pairs come from the caller.** Retrieval is iteration 3 and is **out of scope**. Accept pairs, do not build a retriever. **Do not compare all pairs:** if you find yourself needing a loop over every claim, stop and say so.
+
+### S8 — Environment and gate
+
+**S8 — Environment and gate.** Node 24 only, `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH"`. No `--no-verify`, no `HUSKY=0`. **One gate run at a time.** Gate of record on the handed-off head: `turbo run test --filter=//`, numeric `$?` from an unpiped invocation, `TESTCONTAINERS_REUSE_ENABLE` unset. Base `bd3c4dff` = **1061 files / 7769 tests**; account for every delta per test file with its count and say which half is git-verified.
+
+### Risk classification (the human's line, quoted verbatim, unnumbered by them)
+
+A migration is `item 1`; a cross-Stage acceptance that can silence the wrong Stack is `item 3`; a cache that can serve a stale verdict is `item 6`. Say which apply and why.
+
+## Tasks
+
+One line per task: ID, linked specs, route, commit. `Surfaces:` is the task's allowed edit surface, handed to the worker by reference to this document.
+
+- **T1** — S1, S2 — worker — commit `95d016dc`
+  Surfaces: `packages/foundation/src/contradiction-key.ts` (new), `packages/foundation/src/contradiction-key.test.ts` (new), `packages/foundation/src/index.ts`, `packages/foundation/package.json`, `packages/wiki/src/linter/contradiction-key.ts`, `packages/wiki/src/linter/contradiction-key.test.ts`
+  Done when: the single derivation is published from `@repo/foundation`; wiki's `contradictionKey`/`evidenceFingerprint` delegate to it and keep their exact exported signatures; wiki's existing golden value `cck:de1b33f04cbff87d` and `ev1:` assertions pass unchanged, which is the byte-parity proof; one sha256 in the tree.
+
+- **T2** — S3 — worker — high risk (items 1, 2, 3) — commit `50f1bae6`
+  Surfaces: `packages/llmwiki-kg/db/schema.sql`, `packages/llmwiki-kg/db/migration_contradiction_registry.sql` (new), `scripts/apply-schemas.sh`
+  Done when: the case tables exist in the idempotent schema file and in an additive migration registered with the runner; the new tenant table carries the row-level-security policy pattern the other tenant tables carry; the case key is unique per Stack, not globally.
+
+- **T3** — S2, S3 — worker — commit `_pending_`
+  Surfaces: `packages/llmwiki-kg/ts/src/core/registry/**` (new directory)
+  Done when: ingesting A-then-B and B-then-A in one Stack yields the identical case id and identical `cck:` (both directions pinned); the six states exist and every transition is append-recorded with a non-empty reason; no delete path exists.
+
+- **T4** — S4 — worker — commit `_pending_`
+  Surfaces: `packages/llmwiki-kg/ts/src/core/registry/**`
+  Done when: an acceptance records the sorted deduped evidence identity set it covered plus the derived fingerprint; adding one evidence identity makes that acceptance stale and the finding re-reports; an unchanged set stays accepted.
+
+- **T5** — S5 — worker — commit `_pending_`
+  Surfaces: `packages/llmwiki-kg/ts/src/core/registry/**`
+  Done when: a full case lifecycle including a `direct_contradiction` assessment leaves every graph column (`superseded_at`, `superseded_by`, `superseded_reason`) and every graph row untouched, proven behaviourally, and the absence of a graph-write path is enforced structurally rather than by convention.
+
+- **T6** — S6 — worker — high risk (item 6) — commit `_pending_`
+  Surfaces: `packages/llmwiki-kg/db/schema.sql`, `packages/llmwiki-kg/db/migration_contradiction_registry.sql`, `scripts/apply-schemas.sh`, `packages/llmwiki-kg/ts/src/core/registry/**`
+  Done when: assessments are cached on (canonical pair key, model version, policy version); a changed claim invalidates only the assessments that pair it; a test changes one claim and shows the untouched pairs still cache-hit with no new assessment call.
+
+- **T7** — S7 — worker — commit `_pending_`
+  Surfaces: `packages/llmwiki-kg/ts/src/core/registry/**`
+  Done when: the public surface accepts a caller-supplied pair and nothing else; no retriever and no all-claims loop exist in the registry; N ingested pairs produce exactly N assessments.
+
+- **T8** — S8 — verify — commit n/a
+  Surfaces: none (read-only)
+  Done when: the gate of record has run once on the handed-off head with a numeric exit code from an unpiped invocation, and every file/test delta against 1061/7769 is accounted for per test file.
+
+## Log
+
+### L1 - the human's design text, verbatim
+
+LARGE tracked feature: iteration 2 of the Semantic Contradiction Engine — the conflict registry. Create `odd/tasks/contradiction-registry.md` (header, numbered `## Specs`, `## Tasks`, `## Log` with the human's design text verbatim as `L1`). Do not push, do not merge.
+
+## What already exists
+- **Iteration 1, merged**: `packages/llmwiki-kg/ts/src/core/semantic/` — `SemanticClassification` (7 classes), `SemanticClaim`, `SemanticConflictAssessment`, `orderClaimPair`, three JEV questions over one state, deterministic guards, structural evidence-id rejection, a recommendation policy where `confidence` never gates and sufficiency does.
+- **The single `cck:` hash**: `packages/wiki/src/linter/contradiction-key.ts` — `contradictionKey` over an ordered pair, `sha256`, 16 hex, prefix `cck:`, consumed at `review-hold.ts:48`.
+- **The wiki resolution store**: hold → justify (commits the held artifact) / reject (returns `whatMustChange`) → suppression by resolution key plus an **evidence fingerprint** that invalidates an acceptance when the evidence set changes.
+- `superseded_at` / `superseded_by` / `superseded_reason` exist on `stack_documents` and `ontology_relationships`.
+
+## What to build: the registry that persists conflict cases
+
+**S1 — Exactly one hash. The registry mints `cck:` by calling the existing `contradictionKey` on `orderClaimPair`'s output.** Importing it across the wiki↔kg boundary is forbidden and copying it is the rival key this project has already refused. **If the boundary makes the call impossible, the answer is to publish the function from `@repo/foundation`, not to write a second hash.** Two suppression keys that disagree means a resolved contradiction re-reports — silently.
+
+**S2 — Order independence, pinned.** Ingesting A then B and B then A must yield the identical case id and the identical `cck:`. Pin both directions. **An order-dependent key produces either a duplicate re-report or a false "already resolved"; both are silent.**
+
+**S3 — Case states.** `Detected` → `Under Review` → `Resolved`, plus `unresolved`, `false positive`, and `reopened` when new evidence appears. Every transition is recorded with its reason. **A case is never deleted.**
+
+**S4 — Evidence fingerprint and staleness.** An acceptance records the set of evidence identities it covered. **When that set changes, the acceptance is stale and the finding re-reports.** Without this one acceptance permanently silences a growing contradiction — an acceptance that outlives its justification is a bug, not a policy.
+
+**S5 — The registry does not mutate knowledge.** It records diagnoses and states only. **No `superseded_at` writes, no deletes, no graph edits.** The resolver that acts on a case is a separate unit; this one must be structurally incapable of changing the graph. **`direct_contradiction` at high confidence opens a case — it never supersedes a row.**
+
+**S6 — Assessment caching keyed on model and policy version.** Re-evaluating the same pair on every compile wastes JEV calls and money. Cache on (canonical pair key, model version, policy version). **When a source or a claim changes, invalidate only the affected assessments, not all of them.** Say how you identify "affected" and prove it with a test that changes one claim and shows the untouched ones still cache-hit.
+
+**S7 — Pairs come from the caller.** Retrieval is iteration 3 and is **out of scope**. Accept pairs, do not build a retriever. **Do not compare all pairs:** if you find yourself needing a loop over every claim, stop and say so.
+
+**S8 — Environment and gate.** Node 24 only, `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH"`. No `--no-verify`, no `HUSKY=0`. **One gate run at a time.** Gate of record on the handed-off head: `turbo run test --filter=//`, numeric `$?` from an unpiped invocation, `TESTCONTAINERS_REUSE_ENABLE` unset. Base `bd3c4dff` = **1061 files / 7769 tests**; account for every delta per test file with its count and say which half is git-verified.
+
+A migration is `item 1`; a cross-Stage acceptance that can silence the wrong Stack is `item 3`; a cache that can serve a stale verdict is `item 6`. Say which apply and why.
+
+### L2 - Lead decomposition decisions
+
+Grounding read on the branch before writing: `contradictionKey` hashes `JSON.stringify([sideA.identity, sideB.identity].sort())`, so a pair derivation published from `@repo/foundation` is byte-identical to wiki's, and wiki's existing golden assertion is the parity proof. `@repo/foundation` publishes raw TypeScript through an `exports` subpath map, wiki already imports it at runtime (`packages/wiki/src/dimensions/coordinator.ts:82`), and kg already imports it (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:55`). S1 is therefore solvable without a boundary violation and without a second hash.
+
+- **Registry location: the kg side**, `packages/llmwiki-kg/ts/src/core/registry/`, because it consumes the semantic assessor and the claim identities, and because kg state is Postgres-only. The shared derivation is the one thing that must move down to `@repo/foundation`, which is exactly what S1's second sentence authorises.
+- **Case identity is Stack-scoped**: unique `(stack_id, contradiction_key)`, never a global unique on the key alone. Two Stacks containing the same claim identities are different disagreements, and a global key would let one Stack's acceptance silence the other — the human's `item 3` hazard.
+- **The human's risk line applies as stated**: T2 is `item 1` (a migration is data-writing and cannot be rebuilt from the diff) and additionally `item 2` (a new `stack_id` table carries tenant data, so a missing row-level-security policy is a cross-tenant read, not a formatting defect); the case-key scoping in T2/T3 is `item 3`; T6 is `item 6` (a cache that serves a stale verdict is a silent wrong answer no test would catch unless one is written for it). T1, T4, T5, T7 are `Risk: none`.
+- **`reopened` is a state a case returns to**, not a new case: new evidence arrives for a decided case, it re-enters `reopened` with the reason recorded, and the case id and `cck:` are unchanged. Anything else would violate S2's "identical case id".
+- **"Affected" for S6 is identified by claim id membership, not by source sweep**: the cache row records the two claim ids it assessed, so a changed claim invalidates exactly the rows naming it and no others. That is provable with the single test S6 demands.
+
+### L3 — corrections applied to this document
+
+- The first write of this file used ASCII hyphens where the human's text carries em dashes, and numbered the human's risk line as a spec (`S9`) that they never numbered. Both were the Lead's composition errors; this rewrite restores the em dashes, leaves `## Specs` at the human's own numbering S1-S8, and quotes the risk line unnumbered at the end of `## Specs`.
+- `git ls-files '*.test.ts' | wc -l` reports **1062** tracked test files while S8 fixes the base at **1061**. Not a discrepancy: `test/sdk/packaging.test.ts` is tracked but excluded from vitest collection by `vitest.config.ts`, so 1062 tracked = 1061 collected. T8 accounts deltas against the collected count.
+- HEAD is `bd3c4dff` and the merge-base with `origin/main` is `6b1144cc`, with 251 commits between them. `origin/main` sits behind the base; those 251 commits are inherited history, not feature delta, and are excluded from T8's accounting.

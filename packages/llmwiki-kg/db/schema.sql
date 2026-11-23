@@ -730,3 +730,102 @@ alter table kg_finding_acceptances force row level security;
 drop policy if exists tenant_isolation on kg_finding_acceptances;
 create policy tenant_isolation on kg_finding_acceptances
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ============================================================
+-- GROUP 13: Contradiction registry
+-- ============================================================
+-- MIRRORED FROM `migration_contradiction_registry.sql`, in the same idempotent form and with
+-- the same effect. That file is the upgrade an existing database runs; this one is the
+-- container's init script, which is all a fresh volume gets. Column meanings, the S3 state
+-- mapping, the cascade-versus-restrict reasoning and the tenancy rationale are documented in
+-- full in the migration file; the short version of the three decisions that are easy to
+-- "simplify" into a defect:
+--
+--   cascade on STACK teardown, restrict on case history
+--       `stack_id` references cascade like every other tenant row, so physically removing a
+--       Stack still works. "A case is never deleted" constrains the registry API, not tenant
+--       deletion, and it is made structural by `on delete restrict` on the two child tables:
+--       a case that has any history cannot be deleted from any connection.
+--
+--   the case key is unique PER STACK
+--       `unique (stack_id, contradiction_key)`, never a global unique on the key alone. Two
+--       Stacks holding the same claim identities hold two different disagreements; a global
+--       key would let one Stack's acceptance silence the other's identical finding, silently.
+--
+--   states are stored lower snake_case
+--       detected | under_review | resolved | unresolved | false_positive | reopened, which is
+--       S3's `Detected` / `Under Review` / `Resolved` / `unresolved` / `false positive` /
+--       `reopened`. The display forms belong to the API; the check is on the storage form.
+
+create table if not exists contradiction_cases (
+    id uuid primary key default gen_random_uuid(),
+    stack_id uuid not null references stacks(id) on delete cascade,
+    contradiction_key text not null,
+    state text not null default 'detected',
+    classification text not null,
+    confidence real not null,
+    claim_a_id text not null,
+    claim_b_id text not null,
+    detected_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    constraint valid_case_state check (state in
+        ('detected', 'under_review', 'resolved', 'unresolved', 'false_positive', 'reopened')),
+    constraint unique_case_per_stack unique (stack_id, contradiction_key)
+);
+
+create index if not exists idx_cases_stack_state on contradiction_cases (stack_id, state);
+
+create table if not exists contradiction_case_transitions (
+    id uuid primary key default gen_random_uuid(),
+    case_id uuid not null references contradiction_cases(id) on delete restrict,
+    from_state text,
+    to_state text not null,
+    reason text not null,
+    recorded_at timestamptz not null default now(),
+    constraint valid_transition_from_state check (from_state is null or from_state in
+        ('detected', 'under_review', 'resolved', 'unresolved', 'false_positive', 'reopened')),
+    constraint valid_transition_to_state check (to_state in
+        ('detected', 'under_review', 'resolved', 'unresolved', 'false_positive', 'reopened')),
+    constraint transition_reason_not_blank check (btrim(reason) <> '')
+);
+
+create index if not exists idx_case_transitions_case
+    on contradiction_case_transitions (case_id, recorded_at desc);
+
+create table if not exists contradiction_acceptances (
+    id uuid primary key default gen_random_uuid(),
+    case_id uuid not null references contradiction_cases(id) on delete restrict,
+    stack_id uuid not null references stacks(id) on delete cascade,
+    evidence_ids jsonb not null,
+    evidence_fingerprint text not null,
+    accepted_at timestamptz not null default now(),
+    constraint valid_acceptance_evidence_ids check (jsonb_typeof(evidence_ids) = 'array'),
+    constraint unique_acceptance_per_case unique (case_id)
+);
+
+-- Tenancy for the three tables created above: `migration_rls_tenancy.sql` lists the tables
+-- that existed when it was written, so their DDL and their policy travel together here, with
+-- the same predicate that file uses. `contradiction_case_transitions` has no `stack_id` of its
+-- own, so it inherits its tenant through the case it records.
+alter table contradiction_cases enable row level security;
+alter table contradiction_cases force row level security;
+alter table contradiction_case_transitions enable row level security;
+alter table contradiction_case_transitions force row level security;
+alter table contradiction_acceptances enable row level security;
+alter table contradiction_acceptances force row level security;
+
+drop policy if exists tenant_isolation on contradiction_cases;
+create policy tenant_isolation on contradiction_cases
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+drop policy if exists tenant_isolation on contradiction_acceptances;
+create policy tenant_isolation on contradiction_acceptances
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+drop policy if exists tenant_isolation on contradiction_case_transitions;
+create policy tenant_isolation on contradiction_case_transitions
+    using (exists (
+        select 1 from contradiction_cases
+        where contradiction_cases.id = contradiction_case_transitions.case_id
+          and contradiction_cases.stack_id = nullif(current_setting('app.stack_id', true), '')::uuid
+    ));

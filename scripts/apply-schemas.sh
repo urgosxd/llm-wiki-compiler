@@ -79,6 +79,17 @@ readonly SCHEMA_FILES=(
   # operator file the runner never applies is a deployment that silently misses the
   # columns, which is the drift this list exists to prevent.
   "packages/llmwiki-kg/db/migration_claim_supersession.sql"
+  # The contradiction registry: three tables the registry store reads and writes. It
+  # references `public.stacks`, which `schema.sql` above creates, so it must follow it -- and
+  # it is ALSO mirrored into `schema.sql`, because that file is the container's own init script
+  # and a fresh volume never runs this list. Registered rather than mirrored-only for the reason
+  # stated above: an operator file the runner never applies is a deployment that silently misses
+  # the tables. It needs no later file: its grants to `llmwiki_app` come from the `alter default
+  # privileges` in the tenancy migration below, and the tenancy migration GRANTS on all existing
+  # tables as well, so the two orders agree. Its row-level-security policies travel with its DDL
+  # (see the file) because the tenancy migration lists the tables that existed when it was
+  # written.
+  "packages/llmwiki-kg/db/migration_contradiction_registry.sql"
   "packages/llmwiki-kg/db/migration_stack_ontology.sql"
   "packages/llmwiki-kg/db/migration_synthesize_descriptions.sql"
   # The inactivation flag for `stacks` (decision 1.3: deactivation is a flag, never a
@@ -136,6 +147,12 @@ readonly SCHEMA_FILES=(
 # report drift instead of assuming the files above are all that exist.
 readonly REQUIRED_TENANT_TABLES=(
   "public.backfeed_queue"
+  # The contradiction registry. `contradiction_case_transitions` carries no `stack_id` of its
+  # own -- it inherits its tenant through the case it records -- but it is a tenant table all the
+  # same, so a missing policy on it is a cross-tenant read of another Stack's audit history.
+  "public.contradiction_acceptances"
+  "public.contradiction_case_transitions"
+  "public.contradiction_cases"
   "public.document_chunks"
   "public.entity_pages"
   "public.entity_source_documents"
