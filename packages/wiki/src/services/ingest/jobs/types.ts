@@ -71,6 +71,13 @@
  */
 import type { DimensionOutcome } from "../../../dimensions/outcome.js";
 
+/**
+ * The verdict vocabulary and the threat axis, quoted from `@repo/foundation` rather than minted
+ * here: `LintDecision` IS `LintVerdict<T>["decision"]` and `Threat` is the three values both
+ * linters classify on. Type-only, so this wire module drags no runtime into a read-only renderer.
+ */
+import type { LintDecision, Threat } from "@repo/foundation";
+
 /** Terminal and non-terminal state of the ingest half of a job. */
 export type IngestStatus =
   | "queued"
@@ -232,6 +239,78 @@ export interface CompileDetail {
   readonly requests?: number;
 }
 
+/**
+ * The lint phase's own outcome, carried on a job ONLY when a verdict REFUSED the run.
+ *
+ * ## Why a pass is not represented, and why that is the honest shape rather than an omission
+ *
+ * The ONE place on the ingest path where a run's findings can be classified is the coordinator's
+ * chokepoint (`dimensions/coordinator.ts`, `findings = options.classifyThreats?.(input) ?? []`),
+ * and that option's own documentation records that NO PRODUCTION CALLER SUPPLIES IT: no shipped
+ * wiki rule declares a `HIGH` threat (the default table in `@repo/foundation` maps `error` to the
+ * yellow `MEDIUM`), and its only supplier is a test fixture. So on a run that COMPLETES there is
+ * no observation that separates "the lint ran and passed" from "no lint ran at all" — the two
+ * are the same silence. A field carrying `proceed` would assert a lint run nothing performed, and
+ * a fabricated field is worse than the gap it papers over: a client would render a passed check
+ * for a phase that never happened.
+ *
+ * A REFUSAL, by contrast, is observable from the job side and only from there: the run throws
+ * `IngestBlockedByThreat` and that error's `verdict` is a public member. So the one instant at
+ * which this record can state the lint phase truthfully is the instant lint refused the run, and
+ * that is the only instant this field exists. Reporting `ran` and a `proceed` verdict for EVERY
+ * ingest needs the chokepoint above to know whether a classifier was supplied, which is a
+ * required follow-up outside this module — declared, not simulated by an invented field here.
+ *
+ * ## What the counts count, and what they do not
+ *
+ * {@link JobLintState.findingsByThreat} counts the verdict's own CAUSES through `threatOf`, and
+ * never `LintResult.threat` directly: an absent `threat` on a finding means "the default for MY
+ * severity", so a reader that took the raw field would call every shipped `error` finding
+ * threatless. That default has exactly one home and this record goes through it.
+ *
+ * A refusing verdict's causes are its `HIGH` findings alone — `LintVerdict` filters to them
+ * — so these counts describe what the REFUSAL NAMES, not every finding the run produced. The
+ * non-blocking findings a run may also have produced are not part of the verdict the throw
+ * carries; they remain reachable through `POST /api/lint`, and this record does not pretend to
+ * have them.
+ *
+ * ## Why the vocabulary is quoted rather than minted
+ *
+ * `verdict` is `LintDecision` (`@repo/foundation`) — the same three words `LintVerdict<T>`
+ * declares, with `proceed` EXCLUDED here rather than documented away, because a pass is not
+ * carried and a type that could express one would let the next writer carry it. The threat
+ * spelling is `Threat`, so a client renders the values it already knows.
+ */
+export interface JobLintState {
+  /**
+   * What the verdict decided, which is never `proceed`.
+   *
+   * `review` today (the decision the coordinator throws `IngestBlockedByThreat` for); `dismiss` is
+   * declared by the same union for the review store that does not exist yet, so a client that
+   * branches on the vocabulary is right about the value it can receive.
+   */
+  readonly verdict: Exclude<LintDecision, "proceed">;
+  /**
+   * How many findings the refusal names per threat class.
+   *
+   * Every class is present, zero included, so a client never has to tell "no finding of this
+   * class" from "the key is missing". See the type's documentation for why these are the
+   * verdict's causes and not every finding the run produced.
+   */
+  readonly findingsByThreat: Readonly<Record<Threat, number>>;
+  /** How many findings the refusal names in total; the sum of {@link JobLintState.findingsByThreat}. */
+  readonly findingCount: number;
+  /**
+   * Whether lint refused this run.
+   *
+   * Always `true` where this record is present, because only a refusal carries it. It is stated
+   * rather than left to be derived from `verdict` because the question "did lint block this" is
+   * the one a client renders first, and the status union it would otherwise read does not answer
+   * it: `ingest.status: failed` is also what an unreadable source settles.
+   */
+  readonly blocked: boolean;
+}
+
 /** A complete job, as the wire sees it. Immutable: every transition replaces it. */
 export interface IngestJob {
   /** Job identity, of the form `ing_<ULID>`. */
@@ -244,6 +323,18 @@ export interface IngestJob {
   readonly updatedAt: string;
   readonly ingest: IngestDimensionState;
   readonly compile: CompileDimensionState;
+  /**
+   * The lint phase, carried ONLY when a verdict refused this run.
+   *
+   * Absent on every other run — including a successful one — for the reason {@link JobLintState}
+   * documents at length: with no production classifier at the chokepoint, a `proceed` verdict is
+   * not distinguishable from a lint run that never happened, so this field exists only where lint
+   * has spoken.
+   *
+   * OPTIONAL because the store persists the record whole as `payload jsonb` (`job-store.ts`), so
+   * every row written before the field existed lacks the key and must read back as it always did.
+   */
+  readonly lint?: JobLintState;
   /**
    * What EACH dimension did on this run: ran and succeeded, was skipped and why, or failed.
    *

@@ -47,6 +47,7 @@ import {
   type CompileDimensionState,
   type IngestDimensionState,
   type IngestJob,
+  type JobLintState,
 } from "./types.js";
 
 /** How many jobs are retained before the oldest settled one is evicted. */
@@ -96,7 +97,7 @@ export interface JobRegistry {
   /** Every retained job, newest first. */
   list(): readonly IngestJob[];
   /** Replace `id`'s ingest dimension. No-op for an unknown id. */
-  patchIngest(id: string, patch: Partial<IngestDimensionState>, now: Date): void;
+  patchIngest(id: string, patch: IngestPatch, now: Date): void;
   /** Replace `id`'s compile dimension. No-op for an unknown id. */
   patchCompile(id: string, patch: Partial<CompileDimensionState>, now: Date): void;
   /** Replace `id`'s attempt list. No-op for an unknown id. */
@@ -171,6 +172,27 @@ function evictExpired(jobs: Map<string, IngestJob>, now: Date): void {
   }
 }
 
+/**
+ * What one ingest-dimension transition may carry.
+ *
+ * `lint` rides HERE, beside the dimension's own fields, rather than on a member of its own, and
+ * for the reason `dimensions` travels the same way: the refusal that produces it settles the
+ * ingest half in the SAME transition (`run.ts` patches `status: failed` and the lint state from
+ * one caught error), so two calls would let a reader observe a failed job that has not yet said
+ * why. The split is done by {@link JobRegistry.patchIngest}, which merges everything else into the
+ * dimension and emits `lint` on the record.
+ */
+export type IngestPatch = Partial<IngestDimensionState> & {
+  /**
+   * The lint phase, supplied only by a run a verdict refused.
+   *
+   * OPTIONAL and additive: every existing caller passes only `IngestDimensionState` fields, and a
+   * patch that omits it leaves whatever the record already carries untouched — a job never loses
+   * its lint state to a later transition.
+   */
+  readonly lint?: JobLintState;
+};
+
 /** Apply a partial patch to a job record, always advancing `updatedAt`. */
 function withPatch(
   job: IngestJob,
@@ -178,6 +200,7 @@ function withPatch(
     ingest?: Partial<IngestDimensionState>;
     compile?: Partial<CompileDimensionState>;
     dimensions?: readonly DimensionOutcome[];
+    lint?: JobLintState;
   },
   now: Date,
 ): IngestJob {
@@ -193,6 +216,10 @@ function withPatch(
     // rather than set to `undefined` when the patch does not mention it, so a job that never
     // had a report keeps NO key.
     ...(patch.dimensions === undefined ? {} : { dimensions: patch.dimensions }),
+    // Same reason as `dimensions`: `lint` is a top-level field of the record, so the spread of
+    // `job.ingest` above cannot carry it. Omitted rather than set to `undefined` when the patch
+    // does not mention it, so a job no verdict refused keeps NO key at all.
+    ...(patch.lint === undefined ? {} : { lint: patch.lint }),
   };
 }
 
@@ -261,7 +288,10 @@ export function createJobRegistry(): RecoverableJobRegistry {
     patchIngest(id, patch, now) {
       const job = jobs.get(id);
       if (job === undefined) return;
-      jobs.set(id, withPatch(job, { ingest: patch }, now));
+      // Split because the patch carries one TOP-LEVEL field (`lint`) beside the dimension's own:
+      // spreading it whole into `job.ingest` would hide the lint state inside the ingest half.
+      const { lint, ...ingest } = patch;
+      jobs.set(id, withPatch(job, { ingest, ...(lint === undefined ? {} : { lint }) }, now));
     },
 
     patchCompile(id, patch, now) {

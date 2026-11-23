@@ -31,9 +31,11 @@
 
 import { LockBusyError } from "../../../utils/lock.js";
 import { compileAndReport } from "../../../compiler/index.js";
-import type { DimensionsPort } from "@repo/foundation";
+import { threatOf, type DimensionsPort, type Threat } from "@repo/foundation";
 import { IngestDimensionFailure } from "../../../dimensions/index.js";
-import type { Dimension } from "../../../dimensions/index.js";
+import { IngestBlockedByThreat } from "../../../dimensions/coordinator.js";
+import type { Dimension, DimensionInput } from "../../../dimensions/index.js";
+import type { LintResult } from "../../../linter/types.js";
 import {
   KNOWN_DIMENSIONS,
   enabledDimensionNames,
@@ -51,6 +53,7 @@ import type {
   IngestJob,
   IngestJobObserver,
   IngestStageReporter,
+  JobLintState,
 } from "./types.js";
 
 /** What one async run needs: the project, the registry, and the job identity. */
@@ -79,6 +82,23 @@ export interface RunJobInput {
    * requires a port before it creates one.
    */
   readonly dimensionsPort?: DimensionsPort<Dimension>;
+  /**
+   * Classify this run's findings, forwarded to the coordinator unchanged.
+   *
+   * The same seam the synchronous entry points expose through `IngestRunOptions`, travelling ON
+   * the job for the same reason the Stack and the port do: a background job runs after the HTTP
+   * response that created it, so whatever decided its findings has to be carried to where the job
+   * runs. ABSENT means the coordinator's own default (`[]` findings, a `proceed` verdict), which is
+   * what every production caller gets today — no production caller supplies this, and the wiki
+   * linter cannot: it is an asynchronous whole-wiki pass while this seam is synchronous over one
+   * document's input.
+   *
+   * It is here rather than only on the service because a job's lint phase is otherwise impossible
+   * to observe: without a classifier no verdict can exist, and without a verdict the job has no lint
+   * state to carry. That is precisely what the MEDIUM pin and the refusal pin in
+   * `test/services/ingest-job-lint-state.test.ts` drive through this field.
+   */
+  readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
 }
 
 /** Swallow an observer call's failure; a status bug must not fail the ingest. */
@@ -383,6 +403,34 @@ async function runCompileHalf(
 }
 
 /**
+ * The lint phase a refusal names, as the job carries it.
+ *
+ * The verdict is read off the CAUGHT error, whose `verdict` is a public member, and its causes are
+ * counted through `threatOf`: an absent `threat` on a finding means "the default for my severity",
+ * so reading `LintResult.threat` here would call every shipped `error` finding threatless.
+ *
+ * A `proceed` verdict is answered `undefined` rather than recorded. The type admits it (the escape
+ * hatch is the class's, not this module's) but a refusal that reached no refusal has nothing to
+ * report, and recording a pass for a run that threw would be the fabricated lint state
+ * {@link JobLintState} exists to prevent.
+ *
+ * @param error - The caught refusal.
+ * @returns What the job records, or `undefined` when the verdict refused nothing.
+ */
+function lintStateOf(error: IngestBlockedByThreat): JobLintState | undefined {
+  const { verdict } = error;
+  if (verdict.decision === "proceed") return undefined;
+  const findingsByThreat: Record<Threat, number> = { HIGH: 0, MEDIUM: 0, LOW: 0 };
+  for (const cause of verdict.causes) findingsByThreat[threatOf(cause)] += 1;
+  return {
+    verdict: verdict.decision,
+    findingsByThreat,
+    findingCount: verdict.causes.length,
+    blocked: true,
+  };
+}
+
+/**
  * Run one job end to end, updating its record as it goes.
  *
  * Resolves rather than rejecting: this runs detached from the HTTP response that
@@ -417,6 +465,9 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
       // The Stack travels in `env`, not as an argument: see `buildIngestEnv`.
       {},
       input.dimensionsPort,
+      // Omitted entirely when the job carries no classifier, so the default path is exactly the
+      // one a caller that says nothing takes. See `RunJobInput.classifyThreats`.
+      input.classifyThreats === undefined ? {} : { classifyThreats: input.classifyThreats },
     );
     recordReport(registry, job.id, ingested.dimensions, now);
     settleIngestFromResult(registry, job.id, ingested.result.writeStatus, now());
@@ -428,6 +479,10 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
     // Lock contention is the caller's retry signal, not a failure of the source:
     // nothing was written, so `failed` with the reason is the honest record.
     const busy = error instanceof LockBusyError;
+    // The ONE place a lint phase is observable from the job side: a verdict that REFUSED the run.
+    // It rides on this same transition, because a job that is `failed` and does not yet say why
+    // lint was involved is a state no reader should be able to observe.
+    const lint = error instanceof IngestBlockedByThreat ? lintStateOf(error) : undefined;
     registry.patchIngest(
       job.id,
       {
@@ -436,6 +491,7 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
         error: busy
           ? "Another mutation holds the project lock; retry."
           : error instanceof Error ? error.message : String(error),
+        ...(lint === undefined ? {} : { lint }),
       },
       now(),
     );

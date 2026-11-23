@@ -12,30 +12,40 @@
  * WHERE EACH PHRASE MUST LIVE — the contract this file imposes on T3:
  *   - `POST /api/ingest` description    → {@link UNREACHABLE_409_PHRASE} (S3: the HIGH tier has
  *     no production producer, so the 409 is answered by nobody today);
- *   - the `IngestJob` schema            → {@link NO_LINT_PHRASE} (S8: the gap, said out loud
- *     instead of modelled as a field that does not exist);
+ *   - the `IngestJob` schema            → {@link LINT_ON_REFUSAL_PHRASE} and
+ *     {@link LINT_NO_PROCEED_PHRASE} (S1 of `job-lint-and-artifact-preview.md`: the lint phase is
+ *     carried ONLY on a refusal, and a pass is not carried at all);
  *   - the `classification-log/prune` operation → {@link DRY_RUN_PHRASE} and
  *     {@link CONFIRM_PHRASE} (S3: both transports);
  *   - any node that mentions `contradiction_cases` or `page_override` → `deprecated: true`
  *     plus a reason (S4).
  *
- * WHY THE JOB SCHEMAS ARE ALSO SEARCHED FOR A `lint` FIELD. S8 says the absence must be marked
- * as a gap RATHER THAN modelled. A sentence saying "no lint state" next to a `lint` property
- * would be the document contradicting itself, so the property is refused by name.
+ * WHY THE `lint` PROPERTY WAS A PROHIBITION AND IS NOW A PIN. While the job carried no lint state,
+ * S8 said the absence must be marked as a gap RATHER THAN modelled, and the property was refused by
+ * name. The job now CARRIES that state (`JobLintState`, filled only by a verdict that refused the
+ * run), so the prohibition is inverted: the property must be present, referenced, typed as the code
+ * declares it, and sourced. What does NOT change is the prohibition on modelling an artifact: `pages`,
+ * `preview`, `diff` and `artifact` stay refused on every job schema, because the preview is a ROUTE
+ * and not a job field.
  *
  * Unit tier: file reads. No child process, no git, no network.
  */
 import { describe, expect, it } from "vitest";
 import type { JsonObject } from "./document.js";
-import { loadDocument, operationsOf, schemasOf } from "./document.js";
+import { isJsonObject, loadDocument, operationsOf, schemasOf } from "./document.js";
+import { propertyNamesFrom } from "./literals.js";
 import { failureOf } from "./report.js";
 import { assertNoForbiddenJobProperties, descriptionOf, operationAt, schemaAnchored } from "./selectors.js";
+import { assertXSourceHolds, splitXSource, xSourceString } from "./x-source.js";
 
 /** S3: the sentence that says the blocking tier has no production producer. */
 export const UNREACHABLE_409_PHRASE = "unreachable in production";
 
-/** S8: the sentence that marks the missing lint state as a gap. */
-export const NO_LINT_PHRASE = "carries no lint";
+/** S1: the sentence that says the lint phase is carried ONLY when a verdict refused the run. */
+export const LINT_ON_REFUSAL_PHRASE = "carried only when a verdict refused";
+
+/** S1: the sentence that says a passing verdict is NOT carried, and why that is a measurement. */
+export const LINT_NO_PROCEED_PHRASE = "proceed verdict is not carried";
 
 /** S3: the prune default on both transports. */
 export const DRY_RUN_PHRASE = "dry-run by default";
@@ -69,9 +79,10 @@ describe("the caveats a client must not have to guess at", () => {
     expect(phraseIn(UNREACHABLE_409_PHRASE, [operation]), `POST /api/ingest must state ${JSON.stringify(UNREACHABLE_409_PHRASE)}`).toBe(true);
   });
 
-  it("marks the missing lint state as a gap in the job response", () => {
+  it("states when the lint phase is carried, and that a pass is not", () => {
     const job = schemaAnchored("export interface IngestJob");
-    expect(phraseIn(NO_LINT_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(NO_LINT_PHRASE)}`).toBe(true);
+    expect(phraseIn(LINT_ON_REFUSAL_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(LINT_ON_REFUSAL_PHRASE)}`).toBe(true);
+    expect(phraseIn(LINT_NO_PROCEED_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(LINT_NO_PROCEED_PHRASE)}`).toBe(true);
   });
 
   it("states the prune dry-run default and the confirm gate", () => {
@@ -81,9 +92,61 @@ describe("the caveats a client must not have to guess at", () => {
   });
 });
 
-describe("the job schemas model no lint field the code does not have", () => {
-  it("declares no lint property on any job schema", () => {
-    assertNoForbiddenJobProperties(/lint/i, (pointer) => `${pointer} models a lint field the job response does not carry`);
+/** The property node of a schema, by name, or `undefined` when it declares none. */
+function propertyNodeOf(schema: JsonObject, name: string): JsonObject | undefined {
+  const properties = schema["properties"];
+  if (!isJsonObject(properties)) return undefined;
+  const node = properties[name];
+  return isJsonObject(node) ? node : undefined;
+}
+
+/** The property names a schema documents, in document order. */
+function documentedProperties(schema: JsonObject): readonly string[] {
+  const properties = schema["properties"];
+  return isJsonObject(properties) ? Object.keys(properties) : [];
+}
+
+describe("the job schema carries the lint phase the code now has", () => {
+  it("declares the lint property on IngestJob, referenced and sourced", () => {
+    const job = schemaAnchored("export interface IngestJob");
+    const lint = propertyNodeOf(job, "lint");
+    expect(lint, "the IngestJob schema must declare the lint property S1 added").toBeDefined();
+    if (lint === undefined) return;
+    // Typed AS DOCUMENTED: a reference into the schema that describes the lint state.
+    expect(lint["$ref"]).toBe("#/components/schemas/JobLintState");
+    // And SOURCED, so the pin that refuses an invented field still bites on this one.
+    assertXSourceHolds("#/components/schemas/IngestJob/properties/lint", lint);
+  });
+
+  it("documents exactly the lint fields the code declares, each one sourced", () => {
+    const doc = loadDocument();
+    const lint = schemaAnchored("export interface JobLintState");
+    const point = splitXSource(xSourceString("#/components/schemas/JobLintState", lint));
+    // Compared against the interface the document CITES, never against a list written here: a
+    // document that grows a fifth field, or loses one, fails until the code agrees.
+    expect([...documentedProperties(lint)].sort()).toEqual([...propertyNamesFrom(point.file, point.line)].sort());
+    // Every documented field is required, because the code declares none of them optional once the
+    // object exists at all — and every field node must resolve to the line it claims.
+    expect([...(lint["required"] as readonly string[])].sort()).toEqual([...documentedProperties(lint)].sort());
+    const problems = documentedProperties(lint).flatMap((name) => {
+      const node = propertyNodeOf(lint, name);
+      if (node === undefined) return [`#/components/schemas/JobLintState/properties/${name} declares no schema`];
+      return failureOf(() => assertXSourceHolds(`#/components/schemas/JobLintState/properties/${name}`, node));
+    });
+    expect(problems, problems.join("\n")).toEqual([]);
+  });
+
+  it("documents no verdict a passing run could be rendered from", () => {
+    const lint = schemaAnchored("export interface JobLintState");
+    const verdict = propertyNodeOf(lint, "verdict");
+    const members = verdict?.["enum"];
+    expect(Array.isArray(members), "the lint verdict must document its enum").toBe(true);
+    // `proceed` is the one member the job NEVER carries: the field exists only on a refusal.
+    expect(members).not.toContain("proceed");
+  });
+
+  it("models no field for pages, a preview, a diff or an artifact on any job schema", () => {
+    assertNoForbiddenJobProperties(/^(pages|preview|diff|artifact)$/i, (pointer) => `${pointer} models an artifact field the job response does not carry`);
   });
 });
 

@@ -14,7 +14,17 @@
  *   3. the report survives the view builder both read surfaces share, unchanged;
  *   4. on a failed transaction a dimension that had committed before the rollback is
  *      reported `failed` -- never `declined`, whose message would claim "no changes" for
- *      work that was performed and then discarded.
+ *      work that was performed and then discarded;
+ *   5. a run a VERDICT refused reports the lint phase it can observe -- the decision, the
+ *      threat counts of the findings it names, and that it blocked -- while a run no verdict
+ *      refused carries no lint key at all (S1), and a run whose only findings are `MEDIUM`
+ *      SUCCEEDS and writes its rows (S4) of `odd/tasks/job-lint-and-artifact-preview.md`.
+ *
+ * ## Why the lint cases live here instead of in a suite of their own
+ *
+ * Same subject, same harness: what a settled job CARRIES. A second suite would have had to
+ * copy the environment stand-ins below, and a copy of a harness is a second definition of how a
+ * job is run -- the same defect the pins themselves exist to catch, one layer down.
  *
  * ## Why the database, the compiler and the journal are replaced
  *
@@ -27,25 +37,32 @@
  * everything else is the real service, the real coordinator and the real report.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { DimensionsPort } from "@repo/foundation";
+import type { DimensionsPort, Threat } from "@repo/foundation";
 import { createJobRegistry } from "../../packages/wiki/src/services/ingest/jobs/registry.js";
 import { runIngestJob } from "../../packages/wiki/src/services/ingest/jobs/run.js";
 import type { IngestJob } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import { withStatusReason } from "../../packages/wiki/src/services/ingest/jobs/status.js";
 import { describeDimensionMessage } from "../../packages/wiki/src/dimensions/report.js";
 import type { DimensionOutcome } from "../../packages/wiki/src/dimensions/outcome.js";
-import type { Dimension, DimensionName } from "../../packages/wiki/src/dimensions/types.js";
+import type { Dimension, DimensionInput, DimensionName } from "../../packages/wiki/src/dimensions/types.js";
+import type { LintResult } from "../../packages/wiki/src/linter/types.js";
 
 /** The stand-ins the module mocks read, created before them because `vi.mock` is hoisted. */
-const stub = vi.hoisted(() => ({
-  db: {
-    transaction: async (body: (tx: { execute: () => Promise<unknown[]> }) => Promise<unknown>) =>
-      body({ execute: async () => [] }),
-  },
-}));
+const stub = vi.hoisted(() => {
+  const counted = { transactions: 0 };
+  return {
+    counted,
+    db: {
+      transaction: async (body: (tx: { execute: () => Promise<unknown[]> }) => Promise<unknown>) => {
+        counted.transactions += 1;
+        return body({ execute: async () => [] });
+      },
+    },
+  };
+});
 
 vi.mock("../../packages/wiki/src/dimensions/activation.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -72,6 +89,19 @@ vi.mock("../../packages/wiki/src/utils/mutation-lock.js", () => ({
   }),
 }));
 
+/**
+ * The pending-resolution store, replaced by a fixed token.
+ *
+ * A refused ingest is HELD by the service before it throws -- the coordinator awaits the hook and
+ * only then discards -- so the store really is on the lint case's path. Its own shape rules
+ * (non-empty keys, a serializable artifact) are pinned by its own suite; here it must only answer
+ * with a token, because the subject is the job record the throw produces.
+ */
+vi.mock("../../packages/wiki/src/services/resolution/pending-store.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, createPendingResolution: async () => ({ token: "pt_fixture_token" }) };
+});
+
 /** A Stack the job names, so the authority settles without asking a database. */
 const STACK_ID = "11111111-1111-1111-1111-111111111111";
 
@@ -84,13 +114,18 @@ const ARTIFACT_PATH = "/tmp/ingest-job-dimensions/note.md";
  * `commitError` is how a case makes this dimension the one that throws: the coordinator
  * rethrows it and wraps the run in `IngestDimensionFailure`, which is the path case 4 is
  * about.
+ *
+ * `commits` is the recorder a case reads to say WHICH dimensions actually wrote. It is
+ * optional because most cases read the report instead; the lint cases need the write itself,
+ * since the question there is whether a run that must not be refused still committed.
  */
-function dimensionNamed(name: DimensionName, commitError?: Error): Dimension {
+function dimensionNamed(name: DimensionName, commitError?: Error, commits?: DimensionName[]): Dimension {
   return {
     name,
     prepare: async () => ({ unchanged: false, handle: {} }),
     commit: async () => {
       if (commitError !== undefined) throw commitError;
+      commits?.push(name);
       return {
         idempotencyKey: `${name}:key`,
         summary: `${name} committed`,
@@ -109,9 +144,13 @@ function portOf(dimensions: readonly Dimension[]): DimensionsPort<Dimension> {
   return { resolve: () => dimensions };
 }
 
+/** Scratch project roots this suite created, removed on teardown. */
+const scratchRoots: string[] = [];
+
 /** A scratch project root holding one readable source, so a real ingest can succeed. */
 async function projectRoot(): Promise<string> {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "job-dimensions-")));
+  scratchRoots.push(root);
   await writeFile(
     path.join(root, "note.md"),
     "# Note\n\nA sentence long enough that the ingest does not report short content.\n",
@@ -125,14 +164,23 @@ async function projectRoot(): Promise<string> {
  *
  * `compile: true` is deliberate: the derived compile message is only recorded on the
  * success settle, which is the branch the reported defect was about.
+ *
+ * `classifyThreats` is the coordinator's classifier seam, forwarded through the job. It is
+ * OMITTED rather than passed as `undefined` when a case supplies none, because "no classifier"
+ * is the default path and a case about it has to take the path a caller that says nothing takes.
  */
-async function runJob(dimensions: readonly Dimension[]): Promise<{
+async function runJob(
+  dimensions: readonly Dimension[],
+  classifyThreats?: (input: DimensionInput) => readonly LintResult[],
+): Promise<{
   registry: ReturnType<typeof createJobRegistry>;
   jobId: string;
 }> {
   const root = await projectRoot();
   const registry = createJobRegistry();
   const job = registry.create(path.join(root, "note.md"), new Date());
+  // Reset before every run so a case reads only ITS OWN transactions.
+  stub.counted.transactions = 0;
   await runIngestJob({
     root,
     registry,
@@ -140,6 +188,7 @@ async function runJob(dimensions: readonly Dimension[]): Promise<{
     compile: true,
     stackId: STACK_ID,
     dimensionsPort: portOf(dimensions),
+    ...(classifyThreats === undefined ? {} : { classifyThreats }),
   });
   return { registry, jobId: job.id };
 }
@@ -156,8 +205,10 @@ beforeEach(() => {
   vi.stubEnv("AKS_DATABASE_URL", "postgres://fake.invalid:5432/fake");
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllEnvs();
+  // Every scratch root this suite created, removed here so no run leaves state in the temp dir.
+  for (const root of scratchRoots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
 describe("the report a settled job carries", () => {
@@ -247,3 +298,100 @@ describe("the report of a failed transaction", () => {
   }, 30_000);
 });
 
+/** The rule name of the refusing fixture. It exists in this file and nowhere else. */
+const FIXTURE_HIGH_THREAT = "fixture-high-threat";
+
+/** A shipped-looking finding that takes the default threat for its severity (`MEDIUM`). */
+const FIXTURE_MEDIUM_THREAT = "fixture-medium-threat";
+
+/**
+ * One fixture finding, shaped like the wiki lint surface produces.
+ *
+ * @param rule - The fixture rule's name.
+ * @param threat - The declared class; omitted means "take the default for my severity".
+ * @returns The finding the classifier seam hands the coordinator.
+ */
+function fixtureFinding(rule: string, threat?: Threat): LintResult {
+  return {
+    rule,
+    severity: "error",
+    file: "sources/note.md",
+    message: `${rule} says so`,
+    ...(threat === undefined ? {} : { threat }),
+  };
+}
+
+describe("the lint phase a settled job carries (S1)", () => {
+  it("records the refusing verdict, its threat counts and that it blocked", async () => {
+    const commits: DimensionName[] = [];
+    const { registry, jobId } = await runJob(
+      [dimensionNamed("wiki", undefined, commits), dimensionNamed("kg", undefined, commits)],
+      () => [fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM"), fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH")],
+    );
+    const settled = registry.get(jobId);
+
+    // The refusal is a real failed settle, with the refusal's own sentence.
+    expect(settled?.ingest.status).toBe("failed");
+    expect(settled?.ingest.error).toBe("ingest blocked: a high threat requires human review");
+    // A refused run writes nothing.
+    expect(commits).toEqual([]);
+    // And the job can now SAY all of that without a second request. The counts are the CAUSES
+    // the verdict names: the medium finding was seen and did not block, so it is not a cause.
+    expect(settled?.lint).toEqual({
+      verdict: "review",
+      findingsByThreat: { HIGH: 1, MEDIUM: 0, LOW: 0 },
+      findingCount: 1,
+      blocked: true,
+    });
+  }, 30_000);
+
+  it("carries NO lint state on a run no verdict refused", async () => {
+    const { registry, jobId } = await runJob([dimensionNamed("wiki"), dimensionNamed("kg")]);
+    const settled = registry.get(jobId);
+
+    expect(settled?.ingest.status).toBe("succeeded");
+    // Absent, not empty: a `proceed` verdict would assert a lint run nothing performed.
+    expect(settled).not.toHaveProperty("lint");
+  }, 30_000);
+});
+
+describe("a job whose only findings are MEDIUM succeeds (S4)", () => {
+  it("settles succeeded, writes its rows, and records no lint state", async () => {
+    const commits: DimensionName[] = [];
+    let classified = 0;
+    const { registry, jobId } = await runJob(
+      [dimensionNamed("wiki", undefined, commits), dimensionNamed("kg", undefined, commits)],
+      () => {
+        classified += 1;
+        return [fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM")];
+      },
+    );
+    const settled = registry.get(jobId);
+
+    // Non-vacuity: a classifier the runner dropped would leave the run exactly as it was, so
+    // the call counter is what makes this case falsifiable rather than a restatement of the
+    // default path.
+    expect(classified).toBe(1);
+    // The observable effect S4 asks for: the job SUCCEEDS and the rows are written.
+    expect(settled?.ingest.status).toBe("succeeded");
+    expect(commits).toEqual(["wiki", "kg"]);
+    expect(stub.counted.transactions).toBe(1);
+    // MEDIUM never blocks, so there is no refusal for this record to carry.
+    expect(settled).not.toHaveProperty("lint");
+  }, 30_000);
+
+  it("takes the default threat for an error-severity finding, which is also MEDIUM", async () => {
+    const commits: DimensionName[] = [];
+    // No `threat` field at all: every shipped wiki rule looks like this, so a default that
+    // blocked would refuse every ingest in production.
+    const { registry, jobId } = await runJob(
+      [dimensionNamed("wiki", undefined, commits), dimensionNamed("kg", undefined, commits)],
+      () => [fixtureFinding(FIXTURE_MEDIUM_THREAT)],
+    );
+    const settled = registry.get(jobId);
+
+    expect(settled?.ingest.status).toBe("succeeded");
+    expect(commits).toEqual(["wiki", "kg"]);
+    expect(settled).not.toHaveProperty("lint");
+  }, 30_000);
+});
