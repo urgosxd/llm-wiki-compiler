@@ -619,3 +619,18 @@ ONE PIN WAS WRONG ABOUT THE CODE, AND IT WAS MINE, NOT THE DOCUMENT'S. The mutat
 Example-file formatting aside, the document also had to satisfy redocly's `security-defined` rule on all 13 operations. Fixed by declaring the real story rather than an empty one: the ten /api operations carry `security: []` and `x-security: origin-policy` (no credential — the origin policy guards them), and the three /stacks operations carry the `kgApiKey` scheme (X-API-Key, fail-open when unset).
 
 STILL STATED AS GAPS IN THE DOCUMENT, not modelled as fields: the job response carries no lint result (S8) and the compiled artifact is not carried before the decision (S12). Both are description text on the IngestJob schema, pinned by phrase. The S14 sibling behaviour is described as a code-level guarantee only, because no test asserts it.
+
+L8: The work-unit commits, and the gate result as PENDING.
+
+c1 = 818c4600 `docs(odd): add the openapi-ingest feature document with its evidence base` — odd/tasks/openapi-ingest.md only, 1 file, 621 insertions.
+c2 = c8744657 `test(api): pin the ingest OpenAPI document to the live route table` — packages/api/src/parity/openapi-ingest/** (16 files) AND docs/openapi/ingest.openapi.json together, 17 files, 4240 insertions. One commit deliberately: the pin is red without the document, so a bisect must never land between them.
+
+SLICE BOUNDARIES, recorded because the commit hook reports it: the branch carries two slices of this feature — 621 lines (document of record) and 4240 lines (one contract: the pin plus the document it pins). The second is larger than the ~400-line guidance and is not separable without breaking a bisect; the split by CONTRACT is the delivery strategy here, not by line count.
+
+STATIC GATES, before any commit, all 6 PASS: tsc ok, typecheck:kg ok, typecheck:tests ok, fallow:ci ok, fallow:kg ok, lint ok (`static gates: all 6 passed in 31.2 s`, exit 0). `pnpm run build` exit 0.
+
+fallow:ci FAILED on the first run and the fix re-opened T3 inside its own allowed surface. It reported 11 unused exports and 5 duplication clone groups, all in the new pin. Fixed, not suppressed: (1) the shared lookups (`descriptionOf`, `operationAt`, `schemaAnchored`, the job-schema scan) moved to `selectors.ts`, and `assertNoForbiddenJobProperties` now carries the non-vacuity guard the two callers had asked for separately; (2) the 11 internal constants and helpers stopped being exported; (3) one dead import (`anchorString`) removed; (4) two in-file clones collapsed into `compareList` (state-pins) and `xSourceProblems` (x-source). No assertion changed meaning, and the suite stayed 60/60 through every step.
+
+`pnpm run test:affected` exits 78 verbatim: "affected: scope resolves to the full unit tier; run what CI runs instead". The suite-wide reach is real, so the gate of record covers it and it is NOT claimed as run.
+
+GATE OF RECORD: PENDING. `turbo run test --filter=//` has NOT been run on this head; it runs once, next, and nothing may be committed after it.
