@@ -24,7 +24,7 @@ import { describe, expect, it } from "vitest";
 import type { Quad } from "n3";
 
 import { validateOntology, type Ontology } from "../ontology.js";
-import { CORPUS_ONTOLOGY } from "./differential-corpus.js";
+import { CORPUS_ONTOLOGY, FREE_FORM_RELATIONSHIP_TYPE, FREE_FORM_TYPE } from "./differential-corpus.js";
 import {
   ENTITY_TYPE_IRI_PREFIX,
   EX_FROM,
@@ -190,7 +190,7 @@ describe("S4 — a type nobody declared gets no shape", () => {
     const mentioned = shapes.quads.map((quad) => `${quad.subject.value} ${quad.object.value}`);
     // GHOST is a stored entity type the declaration does not name; TOUCHES is a stored relationship
     // type it does not name. A shape for either would force a free-form Stack into an ontology.
-    for (const absent of ["GHOST", "TOUCHES"]) {
+    for (const absent of [FREE_FORM_TYPE, FREE_FORM_RELATIONSHIP_TYPE]) {
       expect(mentioned.some((line) => line.includes(`type/entity/${absent}`))).toBe(false);
       expect(mentioned.some((line) => line.includes(`type/relationship/${absent}`))).toBe(false);
     }
@@ -198,15 +198,25 @@ describe("S4 — a type nobody declared gets no shape", () => {
     // as a target. S4 keeps the difference between "declared and unused" and "never declared".
     expect(mentioned.some((line) => line.includes("type/entity/VENDOR"))).toBe(false);
   });
+});
 
-  it("emits no shape and no subtype edge for an ontology that declares no constraint", () => {
+describe("S4 — a Stack whose ontology declares nothing gets no shapes at all", () => {
+  it("emits no shape, no subtype edge and no Turtle for a declaration with no constraint", () => {
+    // Declaring a TYPE is not declaring a constraint. This declaration names a formal type and a
+    // free-form one, and states no domain and no range anywhere — the shape of a Stack that
+    // adopted an ontology and never restricted a relationship. Nothing may be shaped for it, or
+    // its free-form rows would be forced into an ontology nobody adopted (S4).
     const bare: Ontology = validateOntology({
-      entityTypes: ["COMPANY"],
-      relationshipTypes: ["EMPLOYS"],
+      entityTypes: ["COMPANY", FREE_FORM_TYPE],
+      relationshipTypes: ["EMPLOYS", FREE_FORM_RELATIONSHIP_TYPE],
     });
     const shapes = buildShapes(bare);
+
     expect(shapes.constrainedTypes).toEqual([]);
     expect(shapes.quads).toEqual([]);
+    // Nothing a human could read either: the serialisation carries prefixes and no rule.
+    expect(shapesTurtle(shapes.quads)).not.toMatch(/NodeShape|targetClass/);
+    // And no hierarchy is invented for a Stack that declared none.
     expect(subtypeQuads(bare)).toEqual([]);
   });
 });

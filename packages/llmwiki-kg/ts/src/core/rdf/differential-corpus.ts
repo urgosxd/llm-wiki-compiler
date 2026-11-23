@@ -32,9 +32,19 @@
  * ## Why the superseded row is a VIOLATION and not a permitted pair
  *
  * A superseded row that produced no finding would be indistinguishable from a row nobody read: both
- * answers are "nothing", and the differential would pass over a projection that dropped it. Storing
- * the supersession on a row whose pair the declaration forbids makes the difference observable —
- * the row must still produce a finding on both sides, in the same words.
+ * answers are "nothing", and the case that reads it would pass over a projection that dropped it.
+ * Storing the designation on a row whose pair the declaration forbids makes the difference
+ * observable — the row must still produce a finding, in the same words.
+ *
+ * ## Why the corpus DESCRIBES the designation and never writes it
+ *
+ * Seeding a stale row is test work. This module sits in the production tree, which is exactly the
+ * tree the served health sentence counts when it says no statement marks a row as no longer
+ * current — so an `update … set` here made that sentence literally false the day a fixture moved
+ * beside the code. The corpus therefore only NAMES what it means to retire
+ * ({@link SeededCorpus.retiredRelationshipId}) and when ({@link RETIRED_AT}), and the suite that
+ * consumes the corpus issues the write on its own connection. The fixture ends with the one retired
+ * row it always had, and the production tree still writes nothing.
  */
 import type { EntityRow, KgAxisFixture, RelationshipTriple } from "../../testing/kg-axis-suite.js";
 
@@ -47,8 +57,14 @@ export const DECLARED_UNUSED_TYPE = "VENDOR";
 /** The relationship type nothing declares, so an undeclared edge is present in the corpus. */
 export const FREE_FORM_RELATIONSHIP_TYPE = "TOUCHES";
 
-/** When the corpus' superseded row was retired. Supersession is a timestamp, never a delete. */
-export const SUPERSEDED_AT = "2026-02-03T04:05:06Z";
+/**
+ * When the corpus' designated row was retired. Supersession is a timestamp, never a delete.
+ *
+ * The value is DESCRIBED here and applied by the consuming suite: this module is not a writer of
+ * the designation, and the row it names is the one {@link SeededCorpus.retiredRelationshipId}
+ * identifies.
+ */
+export const RETIRED_AT = "2026-02-03T04:05:06Z";
 
 /**
  * The declaration both implementations judge the corpus against.
@@ -91,8 +107,14 @@ export interface CorpusEdge {
   readonly from: string;
   /** The `to` entity's name. */
   readonly to: string;
-  /** Set on the one edge that is superseded, which must still be read. */
-  readonly supersededAt?: string;
+  /**
+   * Set on the one edge the corpus DESIGNATES as retired: stored, no longer current, still read.
+   *
+   * The stamp is not applied by this module — a fixture that lives in the production tree must not
+   * write the designation — so this field describes the intent and
+   * {@link SeededCorpus.retiredRelationshipId} names the stored row it applies to.
+   */
+  readonly retiredAt?: string;
   /** True when the declaration forbids this edge's pair, so both sides must report it. */
   readonly violates?: boolean;
   /** The case this edge exists to prove, in one line. */
@@ -149,7 +171,7 @@ export const CORPUS_EDGES: readonly CorpusEdge[] = [
     type: "APPROVES",
     from: "Acme",
     to: "Claim one",
-    supersededAt: SUPERSEDED_AT,
+    retiredAt: RETIRED_AT,
     violates: true,
     proves: "L2: a superseded row is still read, so its domain violation must still be reported",
   },
@@ -163,14 +185,24 @@ export interface SeededCorpus {
   readonly entityIds: ReadonlyMap<string, string>;
   /** Every relationship id, in {@link CORPUS_EDGES} order. */
   readonly relationshipIds: readonly string[];
+  /**
+   * The id of the one row the corpus designates as retired, so a caller can stamp it itself.
+   *
+   * The row is stored like every other edge and arrives with the designation NULL: applying it is a
+   * WRITE, and this module is in the production tree, where the served health sentence says no
+   * statement marks a row superseded. The consuming suite performs it through {@link RETIRED_AT} on
+   * its own connection, which leaves the fixture with exactly the one retired row it had before.
+   */
+  readonly retiredRelationshipId: string;
 }
 
 /**
  * Store the whole corpus in one Stack.
  *
  * The order is the order the schema's foreign keys require — declaration, then entities, then
- * relationships — and the one supersession is stamped through the fixture's own connection because
- * {@link RelationshipTriple} states insertion order only.
+ * relationships. The designated row is stored like every other edge and NOT stamped: the caller
+ * applies the designation through {@link SeededCorpus.retiredRelationshipId}, because stamping it
+ * here would put a writer of the designation inside the production tree.
  *
  * @param fixture - The fixture whose Stack receives the rows.
  * @returns The ids the database minted, so a case can name a row it wants to look at.
@@ -194,14 +226,12 @@ export async function seedDifferentialCorpus(fixture: KgAxisFixture): Promise<Se
     indexOf(edge.to),
   ]);
   const relationshipIds = await fixture.relationships(entityIdList, triples);
-  for (const [index, edge] of CORPUS_EDGES.entries()) {
-    if (edge.supersededAt === undefined) continue;
-    const id = relationshipIds[index];
-    if (id === undefined) throw new Error(`the fixture stored no relationship at index ${index}`);
-    await fixture.client`
-      update ontology_relationships set superseded_at = ${edge.supersededAt} where id = ${id}`;
+  const retiredIndex = CORPUS_EDGES.findIndex((edge) => edge.retiredAt !== undefined);
+  const retiredRelationshipId = relationshipIds[retiredIndex];
+  if (retiredIndex < 0 || retiredRelationshipId === undefined) {
+    throw new Error("the corpus designates exactly one retired row, and stored none for it");
   }
-  return { fixture, entityIds, relationshipIds };
+  return { fixture, entityIds, relationshipIds, retiredRelationshipId };
 }
 
 /** Every edge whose pair the declaration FORBIDS — the answer both implementations must produce. */

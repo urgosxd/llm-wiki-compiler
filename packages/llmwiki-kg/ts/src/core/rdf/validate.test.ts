@@ -29,7 +29,14 @@ import { detectRelationshipConsistency } from "../lint/relationship-consistency.
 import { validateOntology } from "../ontology.js";
 import type { KgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { withKgAxisFixture } from "../../testing/kg-axis-suite.js";
-import { CORPUS_ONTOLOGY, seedDifferentialCorpus } from "./differential-corpus.js";
+import {
+  CORPUS_ONTOLOGY,
+  FREE_FORM_RELATIONSHIP_TYPE,
+  FREE_FORM_TYPE,
+  RETIRED_AT,
+  seedDifferentialCorpus,
+  type SeededCorpus,
+} from "./differential-corpus.js";
 import { EX_FROM, EX_TO, RDF_TYPE_IRI, entityIri, entityTypeIri, relationshipIri, relationshipTypeIri } from "./projection.js";
 import { validateRelationshipsWithShapes, validateWithShapes } from "./validate.js";
 
@@ -86,6 +93,24 @@ async function onCorpus(fixture: KgAxisFixture) {
   return await validateRelationshipsWithShapes(fixture.db, fixture.stackId);
 }
 
+/**
+ * Seed the corpus and retire the row it designates — two steps, both of them the TEST's.
+ *
+ * The corpus DESCRIBES which edge must no longer be current and names the row it means; the write
+ * is issued here, because a fixture living in the production tree must not be the statement the
+ * served health sentence denies. Exactly one row is retired, as before.
+ *
+ * @param fixture - The fixture whose Stack receives the rows.
+ * @returns The seeded corpus, so a case can name a row it wants to look at.
+ */
+async function seedCorpus(fixture: KgAxisFixture): Promise<SeededCorpus> {
+  const seeded = await seedDifferentialCorpus(fixture);
+  await fixture.client`
+    update ontology_relationships set superseded_at = ${RETIRED_AT}
+    where id = ${seeded.retiredRelationshipId}`;
+  return seeded;
+}
+
 /** The distinct (rule, class, subject, message, severity, tier) tuples, in report order. */
 function shapesOf(findings: readonly KgFinding[]): readonly string[] {
   return findings.map(
@@ -124,7 +149,7 @@ function stackQuads(
 describe("S3 — a finding names the engine that produced it and what it assumed", () => {
   it("labels every finding `shacl` and `closed-world`, keeping the rule, class and severity", async () => {
     await withKgAxisFixture("rdf-validate-labels", async (fixture) => {
-      await seedDifferentialCorpus(fixture);
+      await seedCorpus(fixture);
       const { findings } = await onCorpus(fixture);
 
       expect(findings.length).toBe(3);
@@ -136,7 +161,7 @@ describe("S3 — a finding names the engine that produced it and what it assumed
 describe("S2 — the engine states A9's sentence verbatim", () => {
   it("emits one finding per forbidden (type, from type, to type), in A9's exact words", async () => {
     await withKgAxisFixture("rdf-validate-sentences", async (fixture) => {
-      await seedDifferentialCorpus(fixture);
+      await seedCorpus(fixture);
       const { findings, conforms } = await onCorpus(fixture);
 
       expect(findings.map((finding) => finding.message)).toEqual([
@@ -224,17 +249,61 @@ describe("S4 — the engine judges only what the declaration constrains", () => 
     });
   });
 
-  it("returns nothing at all for a Stack that declared no ontology", async () => {
+  it("leaves a declaration that constrains nothing unshaped, and finds nothing in it", async () => {
+    const outcome = await validateWithShapes({
+      quads: stackQuads([
+        [FREE_FORM_RELATIONSHIP_TYPE, FREE_FORM_TYPE, "CLAIM"],
+        ["MENTIONS", FREE_FORM_TYPE, "CLAIM"],
+      ]),
+      ontology: validateOntology({ entityTypes: ["CLAIM"], relationshipTypes: ["MENTIONS"] }),
+    });
+
+    // Declaring a TYPE is not declaring a constraint: with no domain and no range anywhere, no
+    // shape is generated for any type, so a free-form row is neither shaped nor judged. It keeps
+    // its general validation instead of being forced into an ontology it never adopted (S4).
+    expect(outcome.shapes).toEqual([]);
+    expect(outcome.report.results).toEqual([]);
+    expect(outcome.findings).toEqual([]);
+    expect(outcome.conforms).toBe(true);
+  });
+});
+
+describe("S4 — a Stack with a NULL ontology column reaches no shape at all", () => {
+  it("returns no shapes, no results and no findings for a Stack that declared nothing", async () => {
     await withKgAxisFixture("rdf-validate-undeclared", async (fixture) => {
       const entityIds = await fixture.entities([
         { name: "Ada", type: "PERSON" },
         { name: "Ledger", type: "SYSTEM" },
       ]);
       await fixture.relationships(entityIds, [["REQUIRES", 0, 1]]);
-      const { findings } = await onCorpus(fixture);
+      const outcome = await onCorpus(fixture);
 
-      // Same answer A9 gives: a Stack that declared nothing has nothing to violate.
-      expect(findings).toEqual([]);
+      // Same answer A9 gives today: a Stack that declared nothing has nothing to violate, so the
+      // shapes graph is empty rather than permissive-and-present.
+      expect(outcome.shapes).toEqual([]);
+      expect(outcome.report.results).toEqual([]);
+      expect(outcome.conforms).toBe(true);
+      expect(outcome.findings).toEqual([]);
+    });
+  });
+});
+
+describe("L2 — supersession is not deletion", () => {
+  it("still judges a row that carries the designation, and the row is the one the corpus named", async () => {
+    await withKgAxisFixture("rdf-validate-retired", async (fixture) => {
+      const seeded = await seedCorpus(fixture);
+      const { findings } = await onCorpus(fixture);
+      const retired = await fixture.client<{ id: string }[]>`
+        select id from ontology_relationships
+        where stack_id = ${fixture.stackId} and superseded_at is not null`;
+
+      // Exactly ONE row is no longer current, and it is the row the corpus designated. The stamp is
+      // this suite's write, so a case that stopped issuing it fails HERE instead of quietly
+      // proving nothing: a row with a NULL stamp is a CURRENT row, and reading current rows is not
+      // what L2 is about.
+      expect(retired.map((row) => row.id)).toEqual([seeded.retiredRelationshipId]);
+      // And that same stale row still reaches the shapes engine, so it was read and not skipped.
+      expect(findings.map((finding) => finding.subject)).toContain("APPROVES");
     });
   });
 });
@@ -242,7 +311,7 @@ describe("S4 — the engine judges only what the declaration constrains", () => 
 describe("S3 — the raw SHACL report stays the carrier", () => {
   it("exposes `sh:ValidationReport` results and derives findings beside it, not inside it", async () => {
     await withKgAxisFixture("rdf-validate-report", async (fixture) => {
-      const { fixture: seeded } = await seedDifferentialCorpus(fixture);
+      const { fixture: seeded } = await seedCorpus(fixture);
       const { report } = await onCorpus(seeded);
 
       // The carrier is the engine's own report: one `sh:ValidationResult` per failed property
@@ -297,7 +366,7 @@ describe("S3 — a class violation is closed-world presence, and claims no entai
 describe("S1 — the adapter reads and does not write", () => {
   it("produces the same findings twice, and the lint's detector answers the same list", async () => {
     await withKgAxisFixture("rdf-validate-stable", async (fixture) => {
-      await seedDifferentialCorpus(fixture);
+      await seedCorpus(fixture);
       const first = await onCorpus(fixture);
       const second = await onCorpus(fixture);
       const detected = await detectRelationshipConsistency(fixture.db, fixture.stackId);
