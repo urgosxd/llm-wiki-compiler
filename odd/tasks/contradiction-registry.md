@@ -75,7 +75,7 @@ One line per task: ID, linked specs, route, commit. `Surfaces:` is the task's al
 
 - **T8** — S8 — verify — commit n/a
   Surfaces: none (read-only)
-  Done when: the gate of record has run once on the handed-off head with a numeric exit code from an unpiped invocation, and every file/test delta against 1061/7769 is accounted for per test file.
+  Done when: the gate of record has run once on the handed-off head with a numeric exit code from an unpiped invocation, and every file/test delta against 1061/7769 is accounted for per test file. **closed: gate green at aa5abbdb**
 
 ## Log
 
@@ -228,3 +228,68 @@ Evidence: the health suite's designation population, `pnpm run fallow:kg`, and t
 - **Six of the eight duplication groups were ours and are gone.** The shared case-write prologue became `beginCaseWrite` in `case-rows.ts` (blank reason, then tenant, then the row-level-secured read — the order is the property, and it now exists once instead of in two stores); the acceptance suite's four identical setups became one `acceptInFreshStack`; the cache suite's two became `withLearnedPair`; and the S3 edge table became `ALLOWED_EDGES` in `case-harness.ts`, which is a FIXTURE both suites read, deliberately not the store's own matrix.
 - **Two duplication groups are OUTSIDE this task's edit surface and remain.** `src/schema-contradiction-registry.test.ts` re-implements the per-run database minting and dropping that `src/schema-open-classification-harness.ts` already has (`openMigratedLegacyDatabase`/`dropDatabase`), and both files are outside `packages/llmwiki-kg/ts/src/core/registry/**`. Deduplicating them needs those two paths authorized; `pnpm run fallow:kg` still exits 0 (`verdict: warn`) with `duplication_introduced: 2`, down from 8 groups / 17 instances.
 - **Branch debt, accepted: the two duplication groups at `exit 0`.** The dedupe was attempted under the first authorized path and **declined on evidence**, so no harness change and no test reshaping happened. `openMigratedLegacyDatabase()` (`src/schema-open-classification-harness.ts:298`) is NOT a drop-in for this suite's `mintDatabase()`/`dropDatabase()` pair: it applies `LEGACY_SCHEMA_SQL` and then four unrelated migrations (`MIGRATION_SQL`, `STACK_ACTIVE_MIGRATION_SQL`, `ONTOLOGY_VERDICT_MIGRATION_SQL`, `CLAIM_SUPERSESSION_MIGRATION_SQL`) before it returns, and it exposes no database name at all. The parity case needs two EMPTY per-run databases whose DDL it controls — `schema.sql` alone in one, and `schema.sql` → drop the four registry tables children-first → the registry migration ONLY in the other. Reusing the harness helper would pre-load four migrations into both databases, which is exactly the contamination the third-database isolation exists to exclude: the case would stop proving that the registry tables come from the two files that declare them, and go back to proving only that the END STATE equals `schema.sql` — the defect L6 recorded and this case was written to close. Adding a bare-mint export to the shared harness was refused by the owner as a shared-contract risk bought for a warning. So the two clone groups stay (`src/schema-contradiction-registry.test.ts:84-100` vs `src/schema-open-classification-harness.ts:298-334`), `pnpm run fallow:kg` exits 0 with `verdict: warn`, `dead_code_introduced: 0`, `complexity_introduced: 0`, `duplication_introduced: 2`, and the three-database isolation is intact: the case still builds its own `schemaOnly` and `migrationOnly` databases and still asserts both cross-file equality and equality against the registered file set.
+
+### L14 — T8: the gate of record on the handed-off head
+
+Head `aa5abbdb`, tree clean before and after, `TESTCONTAINERS_REUSE_ENABLE` unset, Node 24, one gate run at a time, numeric `$?` from unpiped invocations, no `--no-verify` and no `HUSKY=0` anywhere in this feature.
+
+- `pnpm run build`: exit 0.
+- `pnpm run gates:static`: exit 0, six of six blocks (tsc, typecheck:kg, typecheck:tests, fallow:ci, fallow:kg, lint). `fallow:kg` reports `verdict: warn` at exit 0 with 0 dead-code, 0 complexity and 2 accepted duplication groups (see L13).
+- Gate of record `turbo run test --filter=//`: **exit 0**, root task `//#test`, `1 successful`, **1073 test files / 7826 tests** (7814 passed, 12 skipped), duration 481s.
+- Delta against base `bd3c4dff` (1061 / 7769): **+12 files, +57 tests**, every unit accounted per file and every one git-verified as an addition on this branch. The only pre-existing test file modified is `test/artifact/foundation-root-entry.test.ts` (additive export pin, test count unchanged at 2). No unexplained delta.
+- Skips, all expected: `core/jev/vendor-contract.test.ts` (7) reports SKIPPED because `TYPESAFE_API_KEY` is absent, so the vendor contract is UNVERIFIED in this run and was deliberately not given the key; three gateway suites skipped behind `AKS_TEST_GATEWAY`; one env-probe skip.
+- `pnpm run test:affected` was not run and would have declined anyway: this branch changes `scripts/apply-schemas.sh`, which puts it in the suite-wide-reach class, and the documented answer there is to run what CI runs — which is the `turbo run test --filter=//` above.
+- The first gate run at `b7eb44f6` was RED with two change-caused blockers (the supersession-designation prose pin and `fallow:kg`), both fixed in `13d925f2`; the accepts and the debt are recorded in L13.
+
+Process finding worth carrying forward: `packages/llmwiki-kg/ts/src/core/health/served-prose-citations.test.ts` pins the population of sources whose PROSE names the supersession designation, and it was red for five commits because no slice ran it — it is a static population pin, so neither `vitest related` nor any import graph reaches it from a registry change. Per-slice checks should include the population-pin families (`core/health/`, `test/artifact/`) when a slice adds production files.
+
+Closing status: S1-S8 met; T1-T8 complete. Branch `feat/contradiction-registry`, not pushed, not merged.
+
+### L15 — rebase onto main 32988295
+
+Base moved `bd3c4dff` → **`32988295`** (main tip; the twelve commits of `feat/kg-finding-acceptance-store`, which touches the same seams: `db/schema.sql`, the kg tenant-table population and the MCP lint path). The branch was replayed commit by commit with `git rebase 32988295`; **all 19 pre-rebase commits survive** in order, none were skipped, squashed or dropped. `## Tasks` above still names the PRE-REBASE SHAs; this entry is authoritative for the rebased branch.
+
+**Old → new SHA map.** T-series first, then the fix and docs commits that carry the review evidence.
+
+| task | old | new | subject |
+| --- | --- | --- | --- |
+| T1 | `95d016dc` | `23880515` | refactor(foundation): move the contradiction-key derivation to the bottom layer |
+| T2 | `fc6f9c10` | `0bfc066e` | feat(migration): add the contradiction case registry tables with tenant RLS |
+| L4 fix | `ec7e91bf` | `dedccffe` | fix(migration): tie an acceptance's tenant to its case with a composite key |
+| T3 | `841dcaba` | `0b4948b3` | feat(kg): add the contradiction case store and lifecycle |
+| L6 fix | `9db8a04d` | `c7bf5936` | fix(kg): drop an unused import and isolate the migration in the parity oracle |
+| L6 fix | `9ec380b6` | `e699031a` | test(kg): drop unused database parameters in the case store suite |
+| T4 | `da2ba81a` | `f2c6147a` | feat(kg): record evidence sets and detect stale acceptances |
+| docs | `c596ace7` | `7a3ce1c6` | docs(kg): record T4's commit in the feature document |
+| T5 | `e082d09e` | `3b1be8f0` | test(kg): prove the registry cannot mutate the knowledge graph |
+| docs | `bd9b043d` | `43f25360` | docs(kg): record T5's guards and commit in the feature document |
+| T6 | `bbb3684f` | `f33751f6` | feat(kg): cache semantic assessments per pair, model and policy version |
+| docs | `6aebc899` | `43186d8f` | docs(kg): record T6's cache decisions and commit in the feature document |
+| T7 | `4a26a2b2` | `7d0d71d7` | feat(kg): export the contradiction registry and pin caller-supplied pairs |
+| docs | `66cc5e27` | `3104310a` | docs(kg): record T7's pinned surface and caller-supplied pair decisions |
+| L12 fix | `b7eb44f6` | `f4213d61` | fix(kg): never revive a cache row a later invalidation contradicts |
+| L13 fix | `13d925f2` | `017c5ebb` | fix(kg): keep the registry from naming the supersession designation |
+| docs | `4568c595` | `b650b6ae` | docs(kg): record the two gate blockers and the shrunken registry surface |
+| docs | `aa5abbdb` | `c4d3cc0e` | docs(kg): record the accepted duplication debt in the registry schema suite |
+| L14 | `47024aab` | `3b5566af` → **final head** | docs(odd): record the gate of record for the contradiction registry |
+
+The L14 row is the tip and it carries this entry. `3b5566af` is its SHA as the rebase produced it; the `--amend` that adds this section necessarily rewrites it again, so the branch head is that commit with the post-amend SHA reported in the handoff — a commit cannot contain its own SHA, and the alternative (a commit after it) is exactly what the Manager forbade.
+
+**Conflicted files: one, and the winner is UNION.** `packages/llmwiki-kg/db/schema.sql`, a single hunk, and each side was purely additive:
+
+- THEIRS: a new `GROUP 12: Finding acceptances` section — `create table kg_finding_acceptances`, `idx_kg_finding_acceptances_rule`, `enable`/`force row level security`, `drop policy if exists tenant_isolation` + `create policy tenant_isolation`.
+- OURS: a new `GROUP 12: Contradiction registry` section — the three case tables, their indexes, `enable`/`force` on all three and the three `tenant_isolation` policies.
+
+Both bodies are kept verbatim; theirs keeps the `GROUP 12` number and ours renumbers to `GROUP 13`. The renumber is the only edit and it is a header collision — both sides appended a section that claimed the same number — not a statement about either side's semantics: no statement from either side was changed, dropped or reordered inside its own block. Verified mechanically rather than by eye: main's block is byte-identical inside the resolution, ours is byte-identical apart from the `GROUP 12` → `GROUP 13` header line, and the shared prefix above the hunk is identical on both sides. The two later schema commits (`dedccffe`, `f33751f6`) replayed onto the union with no further conflict, so the final file still carries `unique_case_id_per_stack`, `contradiction_acceptance_case_tenant_fkey foreign key (case_id, stack_id) references contradiction_cases (id, stack_id) on delete restrict` — L4's verified security fix, intact in `schema.sql` and in `migration_contradiction_registry.sql` — and a separate `enable`/`force`/`policy` block for each of `contradiction_cases`, `contradiction_case_transitions`, `contradiction_acceptances` and `semantic_assessment_cache`.
+
+**Files the conflict policy anticipated that never conflicted, because main did not touch them** (`git diff --name-only bd3c4dff..32988295` is the evidence): `packages/foundation/package.json`, `packages/foundation/src/index.ts`, `test/artifact/foundation-root-entry.test.ts`, `scripts/apply-schemas.sh`, `packages/llmwiki-kg/ts/src/core-index.ts`, `packages/llmwiki-kg/ts/src/core/health/served-prose-citations.test.ts`. There was nothing to union there; each carries our delta and only our delta. Confirmed properties, not assumptions:
+
+- `EXPECTED_ROOT_EXPORTS` holds 13 names and includes all six of ours (`CONTRADICTION_KEY_HEX_LENGTH`, `CONTRADICTION_KEY_PREFIX`, `EVIDENCE_FINGERPRINT_HEX_LENGTH`, `EVIDENCE_FINGERPRINT_PREFIX`, `contradictionKeyOfIdentities`, `evidenceFingerprintOfIdentities`); the pin is green.
+- `EXPECTED_NAMING_SOURCES` still pins the same seven entries and the registry is NOT among them — the population the rebase had to preserve, and the prose fix of `017c5ebb` is what keeps it true. No prose regressed.
+- `scripts/apply-schemas.sh`: main registered NEITHER `kg_finding_acceptances` in `SCHEMA_FILES` NOR in `REQUIRED_TENANT_TABLES` (their table reaches a database through `schema.sql` alone), so our four registry tables plus `public.semantic_assessment_cache` remain its only delta and nothing required a union. Recorded as an observation about their side, not a change made here.
+
+**Focused checks at the rebased head** (Node 24, one at a time, numeric `$?` from unpiped invocations, `TESTCONTAINERS_REUSE_ENABLE` unset, no `--no-verify` and no `HUSKY=0`): registry suite `exit 0` / 44 tests; `schema-contradiction-registry.test.ts` `exit 0` / 5 (the three-database parity oracle still agrees with `schema.sql` now that their table lives in that file); `core/health/served-prose-citations.test.ts` `exit 0` / 15; `test/artifact` `exit 0` / 47; foundation+wiki contradiction-key suites `exit 0` / 8 and 15; THEIR suites on the same seams — `core/lint` `exit 0` / 35 and `mcp` accept-finding/lint-kg/citations `exit 0` / 57; shared schema seams — `test/dimensions` `exit 0` / 578, and `apply-schemas-check-flag` + `schema-parity-check` + `package-selection-union` `exit 0` / 30; `typecheck:kg` `exit 0` (510 files, 0 diagnostics), `tsc --noEmit` `exit 0`, `typecheck:tests` `exit 0` (234 baselined, no regression), `lint` `exit 0` (556 baselined, no regression), `fallow:kg` `exit 0`.
+
+**Delta against the new base `32988295`.** 33 files, +6094 / −88 at the final head, of which +6045 was the delta before this entry and the remaining 49 lines are this entry itself. The code delta is the same shape it had against `bd3c4dff`, because the resolution added nothing but main's own block. Added test files, 12 for **+57 tests**, all git-verified as additions on this branch: `foundation/src/contradiction-key.test.ts` 8, `schema-contradiction-registry.test.ts` 5, and in `core/registry/` — `acceptance-store` 5, `assessment-cache` 8, `case-key` 4, `case-store` 8, `graph-immutability` 1, `graph-immutability-sources` 6, `lifecycle` 3, `pair-sourcing` 2, `pair-sourcing-sources` 4, `public-surface` 3 (44 in that directory). The one pre-existing test file modified is `test/artifact/foundation-root-entry.test.ts` (+6 lines, count unchanged at 2). Expected collected total on this head: **1064 + 12 = 1076 files / 7807 + 57 = 7864 tests**.
+
+**Risk: none.** No resolution changed behaviour: the only conflicted file gained both sides' DDL whole and lost none of it, the renumbered header is a comment, and every other file in the delta was untouched by main. No spec, tenancy rule or graph-immutability guard moved.
