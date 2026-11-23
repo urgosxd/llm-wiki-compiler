@@ -32,11 +32,21 @@
  * S1's consumers (shapes, findings, the differential) must agree on term identity, so the terms are
  * constants of this module rather than strings spelled at each call site: `ex:` is
  * `https://llmwiki.dev/kg#`, an entity is `<entity prefix>{uuid}`, a relationship is
- * `<relationship prefix>{uuid}`, and a declared type is `<type prefix>{encodeURIComponent(type)}` —
- * percent-encoding so a type carrying a space or a `#` still lands inside the IRI, and
- * `decodeURIComponent` on the suffix recovers the stored string exactly. A type IRI keyed by a fold
- * of the type instead would collide two declared types into one class, which is the second name fold
- * this campaign has already paid for once.
+ * `<relationship prefix>{uuid}`, and a declared type is
+ * `<node-kind prefix>{encodeURIComponent(type)}` — percent-encoding so a type carrying a space or a
+ * `#` still lands inside the IRI, and `decodeURIComponent` on the suffix recovers the stored string
+ * exactly. A type IRI keyed by a fold of the type instead would collide two declared types into one
+ * class, which is the second name fold this campaign has already paid for once.
+ *
+ * ## Why entity types and relationship types have one namespace each
+ *
+ * They are two vocabularies that happen to share a spelling. Under RDF punning a single class IRI
+ * carrying both is legal, and it is precisely what would make a shape reach the wrong nodes: a
+ * shape whose `sh:targetClass` is "service" would match the entity `service` AND the relationship
+ * `service`, so a T4 shape written for one kind would report violations on the other. The split is
+ * therefore in the vocabulary, not in the caller: {@link entityTypeIri} and
+ * {@link relationshipTypeIri} are two helpers over two prefixes, and neither takes the node kind as
+ * an argument, so a caller cannot reintroduce the ambiguity by picking the wrong one.
  *
  * ## Why an absent column states no triple
  *
@@ -79,8 +89,11 @@ export const ENTITY_IRI_PREFIX = "https://llmwiki.dev/kg/entity/";
 /** IRI prefix of one relationship, by its row's uuid. */
 export const RELATIONSHIP_IRI_PREFIX = "https://llmwiki.dev/kg/relationship/";
 
-/** IRI prefix of a DECLARED type; the suffix is `encodeURIComponent` of the stored string. */
-export const TYPE_IRI_PREFIX = "https://llmwiki.dev/kg/type/";
+/** IRI prefix of an entity's DECLARED type; the suffix is `encodeURIComponent` of the string. */
+export const ENTITY_TYPE_IRI_PREFIX = "https://llmwiki.dev/kg/type/entity/";
+
+/** IRI prefix of a relationship's DECLARED type; the suffix is `encodeURIComponent` of the string. */
+export const RELATIONSHIP_TYPE_IRI_PREFIX = "https://llmwiki.dev/kg/type/relationship/";
 
 /** The class every projected entity carries. */
 export const EX_ENTITY = `${KG_NAMESPACE}Entity`;
@@ -157,13 +170,28 @@ export function relationshipIri(id: string): NamedNode {
 }
 
 /**
- * The IRI naming one declared type, reversibly.
+ * The IRI naming one entity's declared type, reversibly.
  *
- * @param type - The type as stored, e.g. `Clinical Trial`.
- * @returns The type's IRI; `decodeURIComponent` of its {@link TYPE_IRI_PREFIX} suffix is `type`.
+ * One helper per node kind, never one helper taking the kind: an argument a caller can get wrong is
+ * how a single spelling ends up in one class for both kinds, which is the defect this split fixes.
+ *
+ * @param type - The entity type as stored, e.g. `Clinical Trial`.
+ * @returns The type's IRI; `decodeURIComponent` of its {@link ENTITY_TYPE_IRI_PREFIX} suffix is
+ * `type`.
  */
-export function typeIri(type: string): NamedNode {
-  return namedNode(`${TYPE_IRI_PREFIX}${encodeURIComponent(type)}`);
+export function entityTypeIri(type: string): NamedNode {
+  return namedNode(`${ENTITY_TYPE_IRI_PREFIX}${encodeURIComponent(type)}`);
+}
+
+/**
+ * The IRI naming one relationship's declared type, reversibly.
+ *
+ * @param type - The relationship type as stored, e.g. `dependsOn`.
+ * @returns The type's IRI; `decodeURIComponent` of its {@link RELATIONSHIP_TYPE_IRI_PREFIX} suffix
+ * is `type`.
+ */
+export function relationshipTypeIri(type: string): NamedNode {
+  return namedNode(`${RELATIONSHIP_TYPE_IRI_PREFIX}${encodeURIComponent(type)}`);
 }
 
 /** An `xsd:string` literal. */
@@ -182,7 +210,7 @@ function entityQuads(row: ProjectedEntityRow): readonly Quad[] {
   const rdfType = namedNode(RDF_TYPE_IRI);
   const quads: Quad[] = [
     quad(subject, rdfType, namedNode(EX_ENTITY)),
-    quad(subject, rdfType, typeIri(row.type)),
+    quad(subject, rdfType, entityTypeIri(row.type)),
     quad(subject, namedNode(EX_NAME), textLiteral(row.name)),
   ];
   if (row.description !== null) {
@@ -202,7 +230,7 @@ function relationshipQuads(row: ProjectedRelationshipRow): readonly Quad[] {
   const rdfType = namedNode(RDF_TYPE_IRI);
   const quads: Quad[] = [
     quad(subject, rdfType, namedNode(EX_RELATIONSHIP)),
-    quad(subject, rdfType, typeIri(row.type)),
+    quad(subject, rdfType, relationshipTypeIri(row.type)),
     quad(subject, namedNode(EX_FROM), entityIri(row.from_entity_id)),
     quad(subject, namedNode(EX_TO), entityIri(row.to_entity_id)),
   ];

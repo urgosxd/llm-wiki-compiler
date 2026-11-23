@@ -20,6 +20,14 @@
  * emits and the parser cannot read back, which is a row that is present in memory and absent on the
  * wire. `assertEquals` over sorted canonical quad keys is set equality in both directions.
  *
+ * ## Why an entity type and a relationship type are two classes
+ *
+ * One spelling can be a declared entity type and a declared relationship type at the same time,
+ * and the two vocabularies are separate. Sharing one IRI namespace made them one class — legal
+ * under RDF punning, and exactly what would let a T4 shape whose `sh:targetClass` is "service"
+ * report violations on an entity when it was written for a relationship, or the reverse. The case
+ * pinning it seeds one spelling on both kinds and asserts two distinct, individually decodable IRIs.
+ *
  * ## Why supersession and a NULL description are cases of their own
  *
  * Supersession is not deletion (`db/migration_claim_supersession.sql`), and no lint query filters
@@ -40,17 +48,21 @@ import {
 } from "../../testing/kg-axis-suite.js";
 import {
   ENTITY_IRI_PREFIX,
+  ENTITY_TYPE_IRI_PREFIX,
   EX_DESCRIPTION,
+  EX_ENTITY,
+  EX_RELATIONSHIP,
   EX_FROM,
   EX_NAME,
   EX_SUPERSEDED_AT,
   EX_TO,
   KG_NAMESPACE,
   RELATIONSHIP_IRI_PREFIX,
-  TYPE_IRI_PREFIX,
+  RELATIONSHIP_TYPE_IRI_PREFIX,
   XSD_DATE_TIME_IRI,
+  entityTypeIri,
   projectStack,
-  typeIri,
+  relationshipTypeIri,
 } from "./projection.js";
 
 /** The population S1 pins: the Stack's rows in the two tables A9's SQL path reads. */
@@ -64,6 +76,9 @@ const DESCRIPTION = "The registry every other row in this stack points at.";
 
 /** Written to one relationship row: supersession is a timestamp, never a delete. */
 const SUPERSEDED_AT = "2026-01-02T03:04:05Z";
+
+/** One spelling carried by an entity row AND a relationship row: the collision this file pins. */
+const SHARED_SPELLING = "service";
 
 /** The entity rows: two declared types carry the characters an IRI has to encode. */
 const ENTITIES: readonly EntityRow[] = [
@@ -239,9 +254,9 @@ describe("S1 — the projection is faithful to the rows the SQL path reads", () 
       const types = new Set(ENTITIES.map((row) => row.type ?? "SYSTEM"));
 
       for (const type of types) {
-        const iri = typeIri(type).value;
-        expect(iri.startsWith(TYPE_IRI_PREFIX)).toBe(true);
-        expect(decodeURIComponent(iri.slice(TYPE_IRI_PREFIX.length))).toBe(type);
+        const iri = entityTypeIri(type).value;
+        expect(iri.startsWith(ENTITY_TYPE_IRI_PREFIX)).toBe(true);
+        expect(decodeURIComponent(iri.slice(ENTITY_TYPE_IRI_PREFIX.length))).toBe(type);
         expect(
           projection.quads.some(
             (quad) => quad.predicate.value === RDF_TYPE && quad.object.value === iri,
@@ -264,7 +279,7 @@ describe("S1 — a column that is absent states no triple", () => {
       expect(objectsOf(projection.quads, bare, EX_DESCRIPTION)).toEqual([]);
       expect(
         objectsOf(projection.quads, bare, RDF_TYPE),
-      ).toEqual([`${KG_NAMESPACE}Entity`, typeIri("CLAIM").value]);
+      ).toEqual([`${KG_NAMESPACE}Entity`, entityTypeIri("CLAIM").value]);
 
       expect(objectsOf(projection.quads, described, EX_DESCRIPTION)).toEqual([DESCRIPTION]);
     });
@@ -303,13 +318,59 @@ describe("S1 — supersession is not deletion", () => {
   });
 });
 
+describe("S1 — an entity type and a relationship type are different classes", () => {
+  it("gives one spelling two distinct class IRIs, each decoding back to it", async () => {
+    await withKgAxisFixture("rdf-type-collision", async (fixture) => {
+      const entityIds = await fixture.entities([
+        { name: "Billing service", type: SHARED_SPELLING },
+        { name: "Orders service", type: "SYSTEM" },
+      ]);
+      const relationshipIds = await fixture.relationships(entityIds, [[SHARED_SPELLING, 0, 1]]);
+      const projection = await projectStack(fixture.db, fixture.stackId);
+      const entity = `${ENTITY_IRI_PREFIX}${at(entityIds, 0)}`;
+      const relationship = `${RELATIONSHIP_IRI_PREFIX}${at(relationshipIds, 0)}`;
+
+      const entityClass = objectsOf(projection.quads, entity, RDF_TYPE).filter(
+        (iri) => iri !== EX_ENTITY,
+      );
+      const relationshipClass = objectsOf(projection.quads, relationship, RDF_TYPE).filter(
+        (iri) => iri !== EX_RELATIONSHIP,
+      );
+      expect(entityClass.length).toBe(1);
+      expect(relationshipClass.length).toBe(1);
+
+      // The defect: one spelling, one shared namespace, so an entity and a relationship with the
+      // same declared type land in the SAME class — and a T4 shape targeting that class reaches
+      // both kinds of node.
+      expect(entityClass[0]).not.toBe(relationshipClass[0]);
+
+      // Both stay reversible: each IRI's last path segment decodes back to the stored spelling.
+      for (const iri of [entityClass[0], relationshipClass[0]]) {
+        if (iri === undefined) throw new Error("a class IRI is missing");
+        expect(decodeURIComponent(iri.slice(iri.lastIndexOf("/") + 1))).toBe(SHARED_SPELLING);
+      }
+    });
+  });
+});
+
 describe("S1 — a declared type survives the IRI encoding", () => {
-  it("encodes a space and a hash reversibly, and spells the IRI deterministically", () => {
-    expect(typeIri("Clinical Trial").value).toBe(`${TYPE_IRI_PREFIX}Clinical%20Trial`);
-    expect(typeIri("C# Service").value).toBe(`${TYPE_IRI_PREFIX}C%23%20Service`);
-    for (const type of ["Clinical Trial", "C# Service"]) {
-      const iri = typeIri(type).value;
-      expect(decodeURIComponent(iri.slice(TYPE_IRI_PREFIX.length))).toBe(type);
+  it("encodes a space and a hash reversibly, under one namespace per node kind", () => {
+    expect(entityTypeIri("Clinical Trial").value).toBe(
+      `${ENTITY_TYPE_IRI_PREFIX}Clinical%20Trial`,
+    );
+    expect(entityTypeIri("C# Service").value).toBe(`${ENTITY_TYPE_IRI_PREFIX}C%23%20Service`);
+    expect(relationshipTypeIri("C# Service").value).toBe(
+      `${RELATIONSHIP_TYPE_IRI_PREFIX}C%23%20Service`,
+    );
+    const stated = [
+      [entityTypeIri("Clinical Trial").value, ENTITY_TYPE_IRI_PREFIX, "Clinical Trial"],
+      [entityTypeIri("C# Service").value, ENTITY_TYPE_IRI_PREFIX, "C# Service"],
+      [relationshipTypeIri("Clinical Trial").value, RELATIONSHIP_TYPE_IRI_PREFIX, "Clinical Trial"],
+      [relationshipTypeIri("C# Service").value, RELATIONSHIP_TYPE_IRI_PREFIX, "C# Service"],
+    ] as const;
+    for (const [iri, prefix, type] of stated) {
+      expect(iri.startsWith(prefix)).toBe(true);
+      expect(decodeURIComponent(iri.slice(prefix.length))).toBe(type);
     }
   });
 
@@ -327,7 +388,7 @@ describe("S1 — a declared type survives the IRI encoding", () => {
       ]);
       expect(objectsOf(projection.quads, edge, RDF_TYPE)).toEqual([
         `${KG_NAMESPACE}Relationship`,
-        typeIri("REQUIRES").value,
+        relationshipTypeIri("REQUIRES").value,
       ]);
     });
   });
