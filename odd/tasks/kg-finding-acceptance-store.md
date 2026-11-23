@@ -106,10 +106,10 @@ per test file with its count; state which half is git-verified and which is arit
   filtered set, filter read-only, `lintKgStack` untouched. RED first; includes the S6 second-run pin (run 1
   reports, accept, run 2 silent, a different finding of the same rule still reports) and the S5 read-only pin
   (a lint pass writes no row and takes no lock). S: S5, S6. Route: gentle-ai-worker. Commit: this commit.
-- [ ] T6 — S2 structural lock pin as its own test: observe the acceptance lock through `pg_locks` filtered to
+- [x] T6 — S2 structural lock pin as its own test: observe the acceptance lock through `pg_locks` filtered to
   `current_database()` (the mechanism `test/lock-advisory-database-parity.test.ts` already uses), assert a
   second pool on a different database sees zero such locks, and assert the accepted row lands in the database
-  holding the lock. S: S2. Route: gentle-ai-worker. Commit: pending.
+  holding the lock. S: S2. Route: gentle-ai-worker. Commit: this commit.
 - [ ] T7 — Docs: `docs/kg-mcp.md` and any help text describing `accept_finding` ("never accepts anything")
   updated to the store's real contract; pins re-verified. S: S3, S7. Route: gentle-ai-worker. Commit: pending.
 
