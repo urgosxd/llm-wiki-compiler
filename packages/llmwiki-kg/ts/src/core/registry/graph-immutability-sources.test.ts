@@ -41,11 +41,9 @@
  * else outside the allowlist — the graph tables stay forbidden there too, which is what stops the
  * exception from becoming a door.
  */
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { expect, it } from "vitest";
+
+import { moduleSources } from "./source-scan.js";
 
 /** The registry tables the store owns and is allowed to write. */
 const REGISTRY_TABLES = [
@@ -87,76 +85,10 @@ const TABLE_REFERENCE =
  */
 const NOT_A_TABLE = new Set(["set", "if", "only", "excluded"]);
 
-/** One module source, comment-free, so a scan sees only what can execute. */
-interface ModuleSource {
-  readonly file: string;
-  readonly code: string;
-}
-
 /** One table a module names, and the module that names it. */
 interface TableReference {
   readonly file: string;
   readonly table: string;
-}
-
-/**
- * Index just past the string literal that starts at `start`.
- *
- * A backslash escape is skipped with the character it escapes. A `${...}` inside a template literal
- * is treated as literal text: SQL is never written inside an interpolation here, and a scan that
- * tried to balance braces would be a parser pretending to be a test.
- *
- * @param text - The source being walked.
- * @param start - Index of the opening quote.
- * @param quote - The quote character that opened it.
- * @returns Index just past the closing quote, or the end of the text when it never closes.
- */
-function endOfString(text: string, start: number, quote: string): number {
-  let index = start + 1;
-  while (index < text.length) {
-    const char = text[index];
-    if (char === "\\") {
-      index += 2;
-      continue;
-    }
-    if (char === quote) return index + 1;
-    index += 1;
-  }
-  return text.length;
-}
-
-/**
- * The source with its comments removed and everything else, strings included, preserved.
- *
- * @param source - One module's text.
- * @returns The executable text of that module.
- */
-function stripComments(source: string): string {
-  let code = "";
-  let index = 0;
-  while (index < source.length) {
-    const char = source[index] ?? "";
-    const following = source[index + 1] ?? "";
-    if (char === "/" && following === "/") {
-      const end = source.indexOf("\n", index);
-      index = end === -1 ? source.length : end;
-      continue;
-    }
-    if (char === "/" && following === "*") {
-      const end = source.indexOf("*/", index + 2);
-      index = end === -1 ? source.length : end + 2;
-      continue;
-    }
-    if (char === "'" || char === '"' || char === "`") {
-      const end = endOfString(source, index, char);
-      code += source.slice(index, end);
-      index = end;
-      continue;
-    }
-    code += char;
-    index += 1;
-  }
-  return code;
 }
 
 /**
@@ -177,24 +109,6 @@ function tableReferences(code: string): readonly string[] {
     names.push(named.startsWith("public.") ? named.slice("public.".length) : named);
   }
   return names;
-}
-
-/**
- * Every module in this directory that is not a suite, read and stripped.
- *
- * @returns The sources, ordered by file name so a failure reads the same on every run.
- */
-async function moduleSources(): Promise<readonly ModuleSource[]> {
-  const directory = fileURLToPath(new URL(".", import.meta.url));
-  const names = (await readdir(directory))
-    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
-    .sort();
-  const sources: ModuleSource[] = [];
-  for (const file of names) {
-    const text = await readFile(path.join(directory, file), "utf-8");
-    sources.push({ file, code: stripComments(text) });
-  }
-  return sources;
 }
 
 /**

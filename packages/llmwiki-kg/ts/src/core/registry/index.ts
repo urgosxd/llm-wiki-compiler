@@ -19,10 +19,22 @@
  * `case-rows.ts` is deliberately NOT exported: it is the statement-level plumbing the two stores
  * share, and a caller able to name it could move a case without recording why.
  *
+ * ## What this surface does not publish, and why the absence is tested
+ *
+ * Pairs come from the caller (S7). Retrieval is a later iteration and a different unit, so nothing
+ * here produces, lists or combines claims: no claim store, no candidate generator, no loop over a
+ * claim population. `pair-sourcing-sources.test.ts` refuses the imports and the iteration that would
+ * introduce one, `pair-sourcing.test.ts` counts the assessor calls a caller-supplied pair costs, and
+ * `public-surface.test.ts` pins the names below — so a `retrieveCandidatePairs` or a `listClaims`
+ * added to this directory fails a test instead of passing review.
+ *
  * The one import that matters is `@repo/foundation`'s contradiction-key derivation, reached through
  * `case-key.ts` and nowhere else, so the `cck:` this dimension mints is the byte-identical one the
  * wiki linter resolves a disagreement by. A second hash in this directory would be the silent
  * re-report this whole feature exists to prevent.
+ *
+ * `source-scan.ts` is the two source guards' shared reader, not part of the published surface, and
+ * deliberately not exported below.
  */
 
 export * from "./types.js";

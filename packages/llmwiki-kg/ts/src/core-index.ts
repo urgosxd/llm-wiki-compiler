@@ -257,6 +257,75 @@ export { DEFAULT_JEV_MODEL, jevConfig, parseJevConfig } from "./core/jev/config.
 export { interpretClassification } from "./core/jev/interpret.js";
 export type { JevConfig, JevDecisionClient, JevThresholds } from "./core/jev/index.js";
 
+// The contradiction registry: what a claim pair was DIAGNOSED as, what a human decided, and
+// what a pair was already asked — the whole public face of the Semantic Contradiction Engine.
+//
+// Exported through this barrel because the compiler's `kg` dimension is the caller: it holds the
+// pairs, it is the one that can report a finding, and the registry has no other door — reaching a
+// `core/registry/` module by path would put a storage-shaped subpath on the package's public face
+// for symbols this block already names. Nothing here is a side effect at import time: the modules
+// behind it take a transaction and call nothing.
+//
+// What this block deliberately does NOT publish is anything that PRODUCES a pair. Retrieval is
+// iteration 3 and belongs to a different unit; pairs come from the caller, and the registry's
+// surface is pinned by name in `core/registry/public-surface.test.ts` so a `retrieveCandidatePairs`
+// added later fails a test instead of passing review. That absence is stated here on purpose: it is
+// the boundary, not an oversight.
+export {
+  ALLOWED_TRANSITIONS,
+  CASE_STATES,
+  POLICY_VERSION,
+  acceptCase,
+  acceptanceStateOf,
+  assessPairWithCache,
+  blankReasonRefusal,
+  cachedAssessmentOf,
+  canonicalEvidenceIds,
+  caseIdentityOf,
+  contradictionKeyForPair,
+  evidenceChangeOf,
+  evidenceChangeReason,
+  evidenceSetOf,
+  invalidateAssessmentsForClaims,
+  isCaseState,
+  listTransitions,
+  openCase,
+  pathToState,
+  recordAssessment,
+  refreshCase,
+  transitionCase,
+  transitionRefusal,
+} from "./core/registry/index.js";
+
+export type {
+  AcceptCaseInput,
+  AcceptCaseOutcome,
+  AcceptanceStatus,
+  AcceptanceVerdict,
+  AssessPairWithCacheInput,
+  AssessPairOutcome,
+  AssessmentCacheKey,
+  AssessmentCacheMissReason,
+  CacheLookupInput,
+  CaseAcceptance,
+  CaseIdentity,
+  CaseState,
+  CaseTransition,
+  CachedAssessment,
+  CachedAssessmentLookup,
+  ContradictionCase,
+  EvidenceChange,
+  EvidenceIdentitySet,
+  OpenCaseInput,
+  OpenCaseOutcome,
+  RecordAssessmentInput,
+  RefreshCaseOutcome,
+  RegistryRefusal,
+  RegistryStack,
+  TransitionCaseInput,
+  TransitionCaseOutcome,
+} from "./core/registry/index.js";
+
 // The Stack-id rule both dimensions validate against (spec S1).
 //
 // Exported through this barrel because the compiler is the other consumer that has
