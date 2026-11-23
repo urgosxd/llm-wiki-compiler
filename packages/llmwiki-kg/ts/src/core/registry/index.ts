@@ -4,10 +4,17 @@
  *
  * The directory is one substitutable unit: the vocabulary (`types.ts`), the single key derivation
  * (`case-key.ts`), the one evidence-set derivation (`evidence.ts`), the state machine
- * (`lifecycle.ts`), the store that persists cases over it (`case-store.ts`), and the acceptance store
+ * (`lifecycle.ts`), the store that persists cases over it (`case-store.ts`), the acceptance store
  * that records the evidence a decision covered and reopens it when that evidence moves
- * (`acceptance-store.ts`). Everything here is about recording what was DIAGNOSED and what a human
- * decided; nothing here judges a pair, caches an assessment, or writes to the knowledge graph.
+ * (`acceptance-store.ts`), and the assessment cache that keeps a pair's verdict and tombstones it
+ * when a claim it names changes (`assessment-cache.ts`). Everything here is about recording what
+ * was DIAGNOSED, what a human decided and what a pair was already asked; nothing here writes to the
+ * knowledge graph.
+ *
+ * The cache module is the ONE place in this directory that remembers a model's opinion, and it is
+ * keyed so that no other question can be answered by it: the canonical pair, the model version and
+ * the policy version are the key, and a verdict that stopped counting is tombstoned rather than
+ * deleted, so `graph-immutability-sources.test.ts` keeps refusing every destructive statement here.
  *
  * `case-rows.ts` is deliberately NOT exported: it is the statement-level plumbing the two stores
  * share, and a caller able to name it could move a case without recording why.
@@ -24,3 +31,4 @@ export * from "./evidence.js";
 export * from "./lifecycle.js";
 export * from "./case-store.js";
 export * from "./acceptance-store.js";
+export * from "./assessment-cache.js";

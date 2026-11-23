@@ -17,16 +17,21 @@
  * The fix is structural: `contradiction_cases` gains `unique (id, stack_id)` and the acceptance
  * references the PAIR, so a duplicated tenant column can no longer disagree with its case.
  *
- * ## Four assertions, one per property
+ * ## Five assertions, one per property
  *
  * - the cross-tenant acceptance is refused by the database itself (SQLSTATE `23503`);
  * - the two files that declare these tables agree by CATALOGUE — columns, types, nullability,
  *   defaults, indexes and constraint definitions — because a text diff of two `create table`
  *   blocks is not a gate and would miss a divergence in either file;
- * - all three tables are RLS-enabled AND RLS-forced, `relforcerowsecurity` included: dropping
+ * - all four tables are RLS-enabled AND RLS-forced, `relforcerowsecurity` included: dropping
  *   that one word from a table would otherwise pass every check in the repository;
  * - a case with history cannot be deleted, which is S3's "a case is never deleted" as a
- *   structural property rather than a code convention.
+ *   structural property rather than a code convention;
+ * - the S6 cache's unique slot is the whole key, so two rows cannot answer one question.
+ *
+ * The catalogue and forced-RLS cases read {@link REGISTRY_TABLES}, so the cache added in T6 is
+ * covered by them without a second copy of the expectations, and a table that stopped being
+ * declared in one of the two files fails the parity case by name.
  *
  * Nothing here asserts internal storage it has not queried. There are no `describe` groups
  * because the house rule caps a function at 39 code lines and a wrapper would exceed it.
@@ -40,15 +45,22 @@ import { expect, it } from "vitest";
 import { freshDatabaseUrl, newStack, serverUrl } from "./schema-open-classification-harness.js";
 import { PER_RUN_DATABASE_PREFIX, withClient } from "./testing/per-run-database.js";
 
-/** The three tables this feature adds, in dependency order. */
+/** The four tables this feature adds, in dependency order. */
 const REGISTRY_TABLES = [
   "contradiction_cases",
   "contradiction_case_transitions",
   "contradiction_acceptances",
+  "semantic_assessment_cache",
 ] as const;
 
 /** SQLSTATE for a foreign-key violation: what the database raises instead of accepting a row. */
 const FOREIGN_KEY_VIOLATION = "23503";
+
+/** SQLSTATE for a unique violation: the cache's one-row-per-key rule refusing a second answer. */
+const UNIQUE_VIOLATION = "23505";
+
+/** SQLSTATE for a failed check: a value outside a closed vocabulary, refused at the write. */
+const CHECK_VIOLATION = "23514";
 
 /** Returned by {@link sqlState} when the statement was accepted, so RED prints a word. */
 const ACCEPTED = "accepted";
@@ -186,7 +198,7 @@ it("declares the same catalogue shape in schema.sql, in the migration and in the
   }
 });
 
-it("forces row-level security on all three registry tables", async () => {
+it("forces row-level security on all four registry tables", async () => {
   await withClient(freshDatabaseUrl(), async (client) => {
     const rows = await client<{ relname: string; enabled: boolean; forced: boolean }[]>`
       select c.relname, c.relrowsecurity as enabled, c.relforcerowsecurity as forced
@@ -216,5 +228,28 @@ it("refuses to delete a case that has history", async () => {
     const survivors = await client<{ n: number }[]>`
       select count(*)::int as n from contradiction_cases where id = ${caseId}`;
     expect(survivors).toEqual([{ n: 1 }]);
+  });
+});
+
+it("refuses a second cache row for one pair, model and policy, and a verdict outside the vocabulary", async () => {
+  await withClient(freshDatabaseUrl(), async (client) => {
+    const stackId = await newStack(client, "registry-cache");
+    // The tuple IS the cache key: a second row for it would be two answers to one question.
+    const write = (key: string, classification: string) => () =>
+      client`insert into semantic_assessment_cache (stack_id, contradiction_key, claim_a_id,
+          claim_b_id, model_version, policy_version, classification, confidence, recommendation,
+          evidence_ids)
+        values (${stackId}, ${key}, 'claim-a', 'claim-b', 'jev-model', 'policy-v1', ${classification},
+                0.9, 'human_review', '["ev-a"]'::jsonb)`;
+    await write("cck:00000000000000c3", "direct_contradiction")();
+    const duplicate = await sqlState(write("cck:00000000000000c3", "compatible"));
+    expect({ duplicate }).toEqual({ duplicate: UNIQUE_VIOLATION });
+    // A cached classification is SERVED back as a verdict, so the database closes the vocabulary
+    // rather than letting a reader discover an uninterpretable value later.
+    const outside = await sqlState(write("cck:00000000000000c4", "probably_fine"));
+    expect({ outside }).toEqual({ outside: CHECK_VIOLATION });
+    const stored = await client<{ n: number }[]>`
+      select count(*)::int as n from semantic_assessment_cache where stack_id = ${stackId}`;
+    expect(stored).toEqual([{ n: 1 }]);
   });
 });

@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration: the contradiction registry (cases, transitions, acceptances)
+-- Migration: the contradiction registry (cases, transitions, acceptances, assessment cache)
 -- ============================================================
 -- Run once against an existing database, after `schema.sql` and after the tenancy
 -- migration, or -- which is what an operator actually does -- let
@@ -17,12 +17,15 @@
 -- reports the LAST one in apply order as the provider, so drift between the two shows up as a
 -- parity failure instead of as a silent difference.
 --
--- ## Three tables, three different jobs -- do not fold them together
+-- ## Four tables, four different jobs -- do not fold them together
 --
 --   contradiction_cases          one row per disagreement, per Stack. Current state only.
 --   contradiction_case_transitions  append-only audit: every state change, with its reason.
 --   contradiction_acceptances    the evidence-fingerprinted acceptance S4 stales and
 --                                re-reports; at most one live acceptance per case.
+--   semantic_assessment_cache    the S6 verdict cache: one row per (canonical pair, model,
+--                                policy), TOMBSTONED when a claim it pairs changes. Never
+--                                deleted, so the instant a verdict stopped counting survives.
 --
 -- Folding transitions into a `history jsonb` column on the case would make "every transition
 -- is recorded with its reason" a property of whatever code remembered to append, instead of a
@@ -32,7 +35,8 @@
 -- ## Cascade on STACK teardown is correct; nothing else cascades
 --
 -- `contradiction_cases.stack_id` and `contradiction_acceptances.stack_id` are
--- `on delete cascade`, matching the nine pre-existing `stacks(id)` references. The S3 rule
+-- `on delete cascade`, matching the nine pre-existing `stacks(id)` references -- and so is
+-- `semantic_assessment_cache.stack_id`, whose rows are answers rather than evidence. The S3 rule
 -- "a case is never deleted" constrains the REGISTRY API -- there is no delete path in the
 -- store -- not tenant deletion: when an operator physically removes a Stack, its rows go,
 -- and a foreign key that refused would make Stack teardown impossible. What must never
@@ -205,6 +209,83 @@ create table if not exists contradiction_acceptances (
 );
 
 -- ------------------------------------------------------------
+-- Assessment cache: the S6 verdict, keyed on pair, model and policy
+-- ------------------------------------------------------------
+-- The tuple (stack_id, contradiction_key, model_version, policy_version) IS the cache key, and it is
+-- the unique slot: a second row for the same tuple would be two answers to one question with no way
+-- to choose between them. Each component is there for a reason a later "simplification" would erase:
+-- the Stack because one tenant's verdict is not another's; the `cck:` because it is the identity a
+-- case is opened under, minted by the ONE derivation in `@repo/foundation`; the model because a
+-- different model holds a different opinion; the policy version because a moved threshold makes the
+-- stored answer an answer to a question nobody asks any more.
+--
+-- ALL FOUR STATEMENTS BELOW ARE IDEMPOTENT, which L4 makes non-negotiable for anything that touches
+-- an existing database: `create table if not exists` is safe HERE because the table is NEW (no
+-- database holds an older shape of it), `create index if not exists` likewise, `enable`/`force row
+-- level security` are idempotent by nature, and the policy is made idempotent by the
+-- `drop policy if exists` immediately before `create policy`, the pattern every tenant table in this
+-- repository uses. Nothing here alters the three tables that already exist.
+--
+-- `invalidated_at` IS A TOMBSTONE, NEVER A DELETE. S3 says a case is never deleted, and the
+-- registry's own source guard (`ts/src/core/registry/graph-immutability-sources.test.ts`) refuses a
+-- `delete` in its modules; a tombstone is also the only form that keeps the audit trail, because it
+-- answers WHEN a verdict stopped counting. Every cache hit requires `invalidated_at is null`, so a
+-- tombstoned row can never be served as an answer.
+--
+-- The two claim ids are stored in CANONICAL order (`orderClaimPair`), which is what makes S6's
+-- "only the affected assessments" decidable: invalidation takes the changed claim ids and tombstones
+-- exactly the rows whose `claim_a_id` or `claim_b_id` is one of them.
+create table if not exists semantic_assessment_cache (
+    id uuid primary key default gen_random_uuid(),
+    stack_id uuid not null references stacks(id) on delete cascade,
+
+    -- The `cck:` over the canonical pair: the same identity a case is opened under.
+    contradiction_key text not null,
+
+    -- The pair this row assessed, in canonical order. Part of no uniqueness rule of its own -- the
+    -- key already encodes the ordered pair -- but it is what invalidation matches on.
+    claim_a_id text not null,
+    claim_b_id text not null,
+
+    model_version text not null,
+    policy_version text not null,
+
+    -- The assessment, as the assessor produced it.
+    classification text not null,
+    confidence real not null,
+    recommendation text not null,
+    explanation text,
+    evidence_ids jsonb not null,
+
+    computed_at timestamptz not null default now(),
+
+    -- NULL means the verdict still counts; a timestamp is when it stopped counting.
+    invalidated_at timestamptz,
+
+    -- A set, so anything but an array is a shape the reader would have to guess at.
+    constraint valid_cache_evidence_ids check (jsonb_typeof(evidence_ids) = 'array'),
+
+    -- The two closed vocabularies the read path hands back as an assessment. A cached value outside
+    -- them would be SERVED as a verdict nothing can interpret, so the database refuses it at the
+    -- write instead of leaving it for the reader to trip over.
+    constraint valid_cache_classification check (classification in
+        ('compatible', 'equivalent', 'direct_contradiction', 'temporal_change', 'context_mismatch',
+         'partial_conflict', 'insufficient_information')),
+    constraint valid_cache_recommendation check (recommendation in
+        ('no_action', 'preserve_both', 'investigate', 'propose_supersession', 'human_review')),
+
+    constraint unique_assessment_per_key
+        unique (stack_id, contradiction_key, model_version, policy_version)
+);
+
+-- Invalidation is `claim_a_id in (...) or claim_b_id in (...)`, so the two claim columns carry the
+-- index. Without them one changed claim scans the Stack's whole cache.
+create index if not exists idx_assessment_cache_claim_a
+    on semantic_assessment_cache (stack_id, claim_a_id);
+create index if not exists idx_assessment_cache_claim_b
+    on semantic_assessment_cache (stack_id, claim_b_id);
+
+-- ------------------------------------------------------------
 -- Tenancy
 -- ------------------------------------------------------------
 alter table contradiction_cases enable row level security;
@@ -213,6 +294,8 @@ alter table contradiction_case_transitions enable row level security;
 alter table contradiction_case_transitions force row level security;
 alter table contradiction_acceptances enable row level security;
 alter table contradiction_acceptances force row level security;
+alter table semantic_assessment_cache enable row level security;
+alter table semantic_assessment_cache force row level security;
 
 drop policy if exists tenant_isolation on contradiction_cases;
 create policy tenant_isolation on contradiction_cases
@@ -237,3 +320,9 @@ create policy tenant_isolation on contradiction_case_transitions
         where contradiction_cases.id = contradiction_case_transitions.case_id
           and contradiction_cases.stack_id = nullif(current_setting('app.stack_id', true), '')::uuid
     ));
+
+-- The cache carries its own `stack_id`, so the uniform id-only predicate applies unchanged: a
+-- session bound to one Stack can neither read nor tombstone another Stack's assessments.
+drop policy if exists tenant_isolation on semantic_assessment_cache;
+create policy tenant_isolation on semantic_assessment_cache
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);

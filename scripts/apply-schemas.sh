@@ -79,9 +79,10 @@ readonly SCHEMA_FILES=(
   # operator file the runner never applies is a deployment that silently misses the
   # columns, which is the drift this list exists to prevent.
   "packages/llmwiki-kg/db/migration_claim_supersession.sql"
-  # The contradiction registry: three tables the registry store reads and writes. It
-  # references `public.stacks`, which `schema.sql` above creates, so it must follow it -- and
-  # it is ALSO mirrored into `schema.sql`, because that file is the container's own init script
+  # The contradiction registry: four tables the registry store reads and writes (cases, their
+  # transitions, acceptances, and the S6 assessment cache). It references `public.stacks`, which
+  # `schema.sql` above creates, so it must follow it -- and it is ALSO mirrored into
+  # `schema.sql`, because that file is the container's own init script
   # and a fresh volume never runs this list. Registered rather than mirrored-only for the reason
   # stated above: an operator file the runner never applies is a deployment that silently misses
   # the tables. It needs no later file: its grants to `llmwiki_app` come from the `alter default
@@ -158,6 +159,11 @@ readonly REQUIRED_TENANT_TABLES=(
   "public.entity_source_documents"
   "public.ontology_entities"
   "public.ontology_relationships"
+  # The S6 assessment cache. Its rows are one Stack's verdicts about its own claim pairs, so a
+  # missing policy here is a cross-tenant read of another Stack's assessments -- and, worse, a
+  # cross-tenant TOMBSTONE: a session that could write this table unbound would be able to
+  # invalidate or revive another tenant's cached verdicts.
+  "public.semantic_assessment_cache"
   "public.stack_documents"
   "public.stacks"
   "wiki.category_members"

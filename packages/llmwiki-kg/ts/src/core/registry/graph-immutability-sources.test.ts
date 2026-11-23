@@ -1,6 +1,6 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/registry/graph-immutability-sources.test.ts
- * @description S5, structurally: the registry's own module sources may name NOTHING but the three
+ * @description S5, structurally: the registry's own module sources may name NOTHING but the four
  * tables it owns, may never mention a supersession column, and may contain no destructive statement.
  *
  * ## Why a source scan when there is already a behavioural guard
@@ -25,9 +25,14 @@
  * ## Why the extraction is pinned to an exact set
  *
  * A scan that finds no table names passes every allowlist assertion put to it. {@link REFERENCES} is
- * therefore asserted to be EXACTLY the three registry tables plus the one tenant fixture the harness
+ * therefore asserted to be EXACTLY the four registry tables plus the one tenant fixture the harness
  * writes, so an extractor that stopped matching, a file that stopped being read, or a table that
  * quietly stopped being named all fail here instead of hollowing the guard out.
+ *
+ * `semantic_assessment_cache` is one of the four. It is the table S6 tombstones verdicts in, and it
+ * is on the allowlist for the same reason the other three are: it is the registry's own state, not
+ * knowledge. Its invalidated rows are kept, which is why the "no destructive statement" case below
+ * is what makes a tombstone rather than a delete a structural property of the cache.
  *
  * ## The one admitted exception
  *
@@ -42,11 +47,12 @@ import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
 
-/** The three tables the registry owns and is allowed to write. */
+/** The registry tables the store owns and is allowed to write. */
 const REGISTRY_TABLES = [
   "contradiction_acceptances",
   "contradiction_case_transitions",
   "contradiction_cases",
+  "semantic_assessment_cache",
 ] as const;
 
 /** The test-plumbing module that creates the fixture Stack, and the one table it may name for it. */
@@ -55,8 +61,13 @@ const TENANT_FIXTURE_FILE = "case-harness.ts";
 /** The tenant table the fixture Stack insert names. It is not a graph table. */
 const TENANT_FIXTURE_TABLE = "stacks";
 
-/** The modules the guard must have read: the three that hold SQL, so a bad filter cannot pass. */
-const SQL_BEARING_MODULES = ["acceptance-store.ts", "case-rows.ts", "case-store.ts"] as const;
+/** The modules the guard must have read: the four that hold SQL, so a bad filter cannot pass. */
+const SQL_BEARING_MODULES = [
+  "acceptance-store.ts",
+  "assessment-cache.ts",
+  "case-rows.ts",
+  "case-store.ts",
+] as const;
 
 /** A statement that removes or destroys rows or objects. None of these may appear at all. */
 const DESTRUCTIVE = /\b(?:delete\s+from|drop|truncate)\b/i;
@@ -151,7 +162,7 @@ function stripComments(source: string): string {
 /**
  * Every table name the executable text of one module refers to.
  *
- * A `public.` prefix is dropped, because that is the schema these three tables live in; any other
+ * A `public.` prefix is dropped, because that is the schema these four tables live in; any other
  * prefix (a `wiki.` one, say) is kept verbatim so it cannot masquerade as the allowlist entry it
  * would otherwise be trimmed into.
  *
@@ -187,7 +198,7 @@ async function moduleSources(): Promise<readonly ModuleSource[]> {
 }
 
 /**
- * Is this reference allowed? The three tables anywhere, `stacks` in the tenant fixture only.
+ * Is this reference allowed? The four tables anywhere, `stacks` in the tenant fixture only.
  *
  * @param reference - One table a module names.
  * @returns `true` when the guard accepts it.
@@ -221,13 +232,13 @@ it("reads every module in the directory and none of the suites", async () => {
   for (const moduleFile of SQL_BEARING_MODULES) expect(files).toContain(moduleFile);
 });
 
-it("names no table in its SQL besides the registry's own three", async () => {
+it("names no table in its SQL besides the registry's own four", async () => {
   const offenders = REFERENCES.filter((reference) => !isAllowed(reference)).map(label);
 
   expect(offenders).toEqual([]);
 });
 
-it("names exactly the three registry tables plus the tenant fixture, so the scan is not vacuous", async () => {
+it("names exactly the four registry tables plus the tenant fixture, so the scan is not vacuous", async () => {
   const named = [...new Set(REFERENCES.map((reference) => reference.table))].sort();
   const expected = [...REGISTRY_TABLES, TENANT_FIXTURE_TABLE].sort();
   const harnessTables = [
