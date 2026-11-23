@@ -99,10 +99,10 @@ Design: the job-lint unit (T1) and the preview unit (T2) each carry their own do
 
 ## Tasks
 
-- T0 — doc + environment (`odd/tasks/job-lint-and-artifact-preview.md`, `corepack pnpm install --frozen-lockfile`) — route: worker — commit: (this commit) — in progress
-- T1 — S1, S4 (job lint state, additive; MEDIUM-only pin; no wiki HIGH) — route: worker — commit: pending — pending
+- T0 — doc + environment (`odd/tasks/job-lint-and-artifact-preview.md`, `corepack pnpm install --frozen-lockfile`) — route: worker — commit: cc40d5de — done
+- T1 — S1, S4 (job lint state, additive; MEDIUM-only pin; no wiki HIGH) — route: worker — commit: f556124d — done
 - T2 — S2, S3, S5 (read-only preview keyed by token; per-finding content; declared artifact gap) — route: worker — commit: pending — pending
-- T3 — S8 (OpenAPI + pin, RED verbatim → GREEN) folded into T1 and T2, one document change per unit — route: worker — commit: pending — pending
+- T3 — S8 (OpenAPI + pin, RED verbatim → GREEN) folded into T1 and T2, one document change per unit — route: worker — commit: job half in f556124d; preview half pending — job half done, preview half pending
 - T4 — S7 (gate of record, one run, unpiped `$?`, per-file delta accounting) — route: verify — commit: no commit after the gate — pending
 
 ## Log
@@ -152,3 +152,19 @@ L2: Reconnaissance evidence at base `59bc4cc8` (read before the first write):
 - The job rides in a JSONB `payload` column (`job-store.ts:91-131`), so an additive optional field needs no migration.
 - The absence of a lint field is ACTIVELY pinned (`caveats.test.ts`, `flow-labels.test.ts`, `selectors.ts:assertNoForbiddenJobProperties`), so S8's RED is a pin inversion, not merely an addition.
 - Decision recorded: S1 is delivered as an additive field populated ONLY from a refusing verdict (`IngestBlockedByThreat.verdict`, read at `run.ts:438`), because `proceed` is not observable from the job side without `coordinator.ts:774-791`; the follow-up is declared in S7 rather than modelled as a field that would be empty.
+
+L3: T1 + the job half of T3, measured at commit `f556124d` (job half of S1, S4 and S8).
+
+- **Which seam carries the verdict.** The refusal is read off the CAUGHT error in `run.ts`'s catch: `error instanceof IngestBlockedByThreat ? lintStateOf(error) : undefined`, and `lintStateOf` counts `verdict.causes` through `threatOf` (never `LintResult.threat`). The state rides on the SAME `patchIngest` transition that settles `status: failed`, so no reader can observe a failed job that has not yet said why lint was involved. `patchIngest`'s patch type widened to `IngestPatch` (`Partial<IngestDimensionState> & { lint?: JobLintState }`) and `withPatch` emits `lint` as a top-level field exactly as it already emits `dimensions`; the two delegating registries (`durable-registry.ts`, `host/server.ts`) forward the patch object verbatim, so the durable mirror persists the field with no change outside the jobs directory.
+- **The seam the pin drives.** `RunJobInput.classifyThreats` (new, optional) is forwarded as `ingestSourceWithDimensions`'s `runOptions`. Without it a job can never produce a verdict, so a job-level lint pin would be impossible. It is the same `classifyThreats` seam the existing fixture in `test/lint-threat-blocking.test.ts` uses.
+- **RED observed before the implementation** (a job-level suite, since consolidated into `test/services/ingest-job-dimensions.test.ts`):
+  - `S1 — a job a verdict refused carries the lint phase > records the refusing verdict, its threat counts and that it blocked` → `AssertionError: expected 'succeeded' to be 'failed' // Object.is equality`. The classifier was silently dropped, so the refused run completed.
+  - `S4 — a job whose only findings are MEDIUM succeeds > settles succeeded, writes its rows, and records no lint state` → `AssertionError: expected +0 to be 1 // Object.is equality` — the non-vacuity counter, proving the findings never reached the coordinator's verdict.
+  - The two hunks are the same cases that now live in `ingest-job-dimensions.test.ts` beside the harness they use; the red above is the pre-implementation run of those cases.
+- **S8 RED observed verbatim, with the property added and the old prohibition still standing** (`vitest run packages/api/src/parity/openapi-ingest`), 2 failed / 60 passed:
+  - `caveats.test.ts > the caveats a client must not have to guess at > marks the missing lint state as a gap in the job response` → `AssertionError: the IngestJob schema must state "carries no lint": expected false to be true`.
+  - `caveats.test.ts > the job schemas model no lint field the code does not have > declares no lint property on any job schema` → `Error: #/components/schemas/IngestJob/properties/lint models a lint field the job response does not carry`.
+  - GREEN after the inversion: 9 files / 65 tests passed. The prohibition is now a positive pin (property present, `$ref` to `JobLintState`, `x-source` resolves, documented fields equal `propertyNamesFrom` of the cited interface, no `proceed` in the documented enum) and the `pages|preview|diff|artifact` prohibition stays. Each new pin was re-verified to BITE by pointing `OPENAPI_INGEST_DOC` at three mutated copies: property removed, `proceed` plus a fifth field added, and the old gap wording restored — each produced exactly the expected failure.
+- **x-source renumbering.** Adding `JobLintState` and `lint` above `IngestJob` shifted every later declaration in `types.ts`, and one import line shifted `registry.ts:59`. All 41 document citations into those two files were remapped by matching each cited line's own text at rank order, so the citations still name the declaration they claim; the document diff is those 41 lines plus the new nodes and the rewritten description.
+- **Declared gap, unchanged and now written down twice.** `lint` is carried ONLY on a refusal, because a `proceed` verdict is not observable from the job side without the classifier at `coordinator.ts:774-791` (excluded by this assignment's surface boundary). `JobLintState.verdict` is therefore typed `Exclude<LintDecision, "proceed">`, so the type cannot express the field a pass would need. And `findingsByThreat` counts the verdict's CAUSES, which for a `review` verdict are its `HIGH` findings alone — MEDIUM and LOW are `0` by construction, and the non-blocking findings a run also produced remain reachable only through `POST /api/lint`.
+- **Gate discipline.** `--no-verify` and `HUSKY=0` were never used; the pre-commit hook ran `fallow:ci` (pass: 0 dead-code, 0 complexity, 0 duplication introduced) and `tsc --noEmit` (exit 0). Focused checks only, no full gate run (that is T4).
