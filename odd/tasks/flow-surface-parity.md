@@ -88,6 +88,125 @@ Forbidden: `packages/llmwiki-kg/ts/src/routes/ingest/**` and
 `packages/llmwiki-kg/ts/src/dimensions/kg/**` — a parallel unit owns those. If a change is needed
 there, declare the exclusion under S3 and stop; do not reach.
 
+## Inventory
+
+Derived from the code, never from a remembered list. Every row is read off the two flow-surface
+registers (`packages/llmwiki-kg/ts/src/mcp/flow-surface.ts`, `packages/wiki/src/mcp/flow-surface.ts`),
+which `packages/api/src/parity/flow-surface-parity.test.ts` holds against the real Express stack of
+`createApp()` and the real tool registries IN BOTH DIRECTIONS — a declared route or tool that does not
+exist fails there, and a real route or tool nobody declared fails too. Twelve operation ids per
+dimension, so twenty-four rows. A `none` is never silent: each one names the declaration that owns
+it (S3), and the register beside the registration carries the reason and its citation.
+
+| flow operation | HTTP (method + path, or none) | MCP tool, or none | tier | reachable today? |
+| --- | --- | --- | --- | --- |
+| `kg:ingest` | `POST /stacks/:stackId/documents/:doc_id/ingest` | none — the graph registers no ingest tool (`NO_MCP_INGEST_GATE`) | ALL_TIERS | yes |
+| `kg:compile` | `POST /stacks/:stackId/documents/:doc_id/compile` | none — same declaration | ALL_TIERS | yes |
+| `kg:lint` | `POST /stacks/:stackId/lint` | `lint_kg` | ALL_TIERS | yes |
+| `kg:findings_list` | none — MEDIUM is MCP-only (product decision) | `list_findings` | MEDIUM | yes |
+| `kg:finding_accept` | `POST /stacks/:stackId/findings/:findingId/accept` | `accept_finding` | ALL_TIERS | yes |
+| `kg:pending_resolution_list` | none — this dimension holds no resolution (`NO_GRAPH_RESOLUTION_STORE`) | none — same declaration | HIGH | no |
+| `kg:pending_resolution_justify` | none — same declaration | none — same declaration | HIGH | no |
+| `kg:pending_resolution_reject` | none — same declaration | none — same declaration | HIGH | no |
+| `kg:contradiction_cases` | none — no case transport on either dimension (`NO_CONTRADICTION_CASE_TRANSPORT`) | none — same declaration | HIGH | no |
+| `kg:graph_health` | `GET /domain/kg/stacks/:stackId/graph/health` | `graph_health` | ALL_TIERS | yes |
+| `kg:maintenance` | `POST /stacks/:stackId/reclassify`; `POST /stacks/:stackId/classification-log/prune`; `POST /stacks/:stackId/synthesize-descriptions`; `POST /aks/v1/entities/:name/synthesize-description` | `kg_maintenance` (`mode`: `reclassify` \| `prune` \| `synthesize`; prune is the route's DRY RUN, the single-entity synthesis has no tool) | ALL_TIERS | yes |
+| `kg:page_override` | none — no override store (`NO_PAGE_OVERRIDE_STORE`) | none — same declaration | HIGH | no |
+| `wiki:ingest` | `POST /api/ingest` | `ingest_source` | ALL_TIERS | yes |
+| `wiki:compile` | `POST /api/compile` | `compile_wiki` | ALL_TIERS | yes |
+| `wiki:lint` | `POST /api/lint` | `lint_wiki` | ALL_TIERS | yes |
+| `wiki:findings_list` | none — MEDIUM is MCP-only (product decision) | none — the graph's `list_findings` serves it (`FINDINGS_LIST_IS_THE_GRAPH_DIMENSIONS`) | MEDIUM | yes |
+| `wiki:finding_accept` | none — the graph's write (`FINDING_ACCEPT_IS_THE_GRAPHS`) | none — the graph's `accept_finding` (`FINDINGS_ARE_THE_GRAPH_DIMENSIONS`) | ALL_TIERS | yes |
+| `wiki:pending_resolution_list` | `GET /api/ingest/resolutions` | `list_pending_resolutions` | HIGH | no |
+| `wiki:pending_resolution_justify` | `POST /api/ingest/resolutions/:token/justify` | `resolve_pending_resolution` | HIGH | no |
+| `wiki:pending_resolution_reject` | `POST /api/ingest/resolutions/:token/reject` | `resolve_pending_resolution` | HIGH | no |
+| `wiki:contradiction_cases` | none — `NO_CONTRADICTION_CASE_TRANSPORT` | none — same declaration | HIGH | no |
+| `wiki:graph_health` | none — the axis report is the graph's (`GRAPH_HEALTH_IS_THE_GRAPH_DIMENSIONS`); `/api/health` is the viewer's corpus report, a different question | none — `graph_health` on the shared surface | ALL_TIERS | yes |
+| `wiki:maintenance` | none — the checks are the graph indexer's (`MAINTENANCE_IS_THE_GRAPH_INDEXERS`) | none — `kg_maintenance` on the shared surface | ALL_TIERS | yes |
+| `wiki:page_override` | none — `NO_PAGE_OVERRIDE_STORE` | none — same declaration | HIGH | no |
+
+`reachable today?` is the register's own `reachableToday`: whether a user can drive the operation
+today on ANY transport, with the code that serves it or the thing that is missing cited beside it in
+the register. Four operations are `no` on this tree — the three resolution operations and
+`contradiction_cases` — and `page_override` on top of those, for the reasons under **Blocked** below.
+
+### Population, counted not assumed
+
+- **KG HTTP: 32 route patterns.** By walking the real Express stack of `createApp()`
+  (`packages/llmwiki-kg/ts/src/server.ts:306`) recursively and counting every `layer.route` of every
+  mounted router: 31 `router.<verb>(` registrations across `packages/llmwiki-kg/ts/src/routes/**` plus
+  `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:197`).
+- **KG MCP: 9 tool names.** By counting the `name:` of every entry in `MCP_TOOLS`
+  (`packages/llmwiki-kg/ts/src/mcp/tools.ts:260,294,333,372,393,407,428,442,456`) — the six that
+  existed (`query_stack`, `traverse_stack`, `get_entities`, `list_stacks`, `lint_kg`,
+  `accept_finding`) plus the three added here (`list_findings`, `graph_health`, `kg_maintenance`).
+- **wiki HTTP: 19 route patterns.** 12 in the viewer dispatcher (`REGISTERED_EXACT_PATHS`, 8 entries,
+  plus `REGISTERED_PATH_PREFIXES`, 4 entries — `packages/wiki/src/viewer/server.ts:318,342`) and 7 in
+  the host's mutation mount (`POST /api/ingest` `packages/api/src/host/api.ts:880`,
+  `POST /api/compile` `:885`, `POST /api/lint` `:586`, the resolution surface
+  `packages/api/src/host/api-resolutions.ts:52` list and `:169`'s justify/reject decision branch, and
+  the ingest-job recovery branch `packages/api/src/host/api.ts:847`, which carries DELETE and
+  `POST …/retry` on one branch).
+- **wiki MCP: 16 tool names.** `WIKI_MCP_TOOL_NAMES` (`packages/wiki/src/mcp/tool-names.ts:39`),
+  counted by its array literal and held against the real `tools/list` by
+  `test/mcp/advertised-tools-are-registered.test.ts`.
+- **Union MCP surface: 24 names.** 16 wiki + 9 KG − 1 shared name: `list_stacks` is registered by
+  both and one implementation answers, so the union is 24 and not 25 (`test/mcp/union-inventory.ts:28`).
+- **One `host` listener serves all of it plus `/mcp`.** 32 + 19 = 51 route patterns, the same walk's
+  total over the composed app, and the MCP endpoint (`packages/api/src/host/server.ts`,
+  `packages/api/src/host/mcp-http.ts`).
+
+Every count above was produced by the method its clause names, on this tree. The 51-route
+cross-check (32 + 19) is what makes the two HTTP counts consistent with each other rather than two
+independent guesses.
+
+### Corrections to the brief
+
+Measured on this tree; each was a premise the brief stated as fact and the code contradicts.
+
+- **`packages/wiki/src/routes/**` does not exist.** `packages/wiki/src` has no `routes` directory
+  (`ls` → `No such file or directory`). Wiki HTTP is the viewer's dispatcher
+  (`packages/wiki/src/viewer/server.ts`) plus the host's mutation mount
+  (`packages/api/src/host/api.ts`), which is why an edit surface naming that path had nothing to
+  grant.
+- **`WIKI_*_RULE` exports do not exist.** `grep -rn 'WIKI_[A-Z_]*RULE' --include=*.ts packages/`
+  returns nothing. The wiki linter registers **17** rules (`{ rule: check… }` entries,
+  `packages/wiki/src/linter/index.ts:99-130`) that emit **26** distinct kebab-case rule ids
+  (`packages/wiki/src/linter/remediation.ts`) — one check can emit several ids, so neither number
+  substitutes for the other and neither is a constant to trust.
+- **`page_override` is unimplemented on every transport.** `grep -rn 'page-overrides\|pageOverrides' --include=*.ts packages/`
+  (excluding tests) returns nothing, and no `PUT` or `PATCH` route exists anywhere to write one; the
+  store is undelivered (`odd/tasks/page-override-layer.md`).
+- **KG acceptance was MCP-only at base `0894af2e`.**
+  `git grep -n 'recordAcceptance' 0894af2e -- packages/llmwiki-kg/ts/src/routes packages/api/src`
+  returns nothing: the only production caller was the tool
+  (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:530`). The HTTP twin is what T4 added
+  (`packages/llmwiki-kg/ts/src/routes/stacks.ts:824`), so "acceptance already had an HTTP face" was
+  never true before this feature.
+- **The `T2` line's "KG 30 HTTP routes" is two short.** The stack walk above measures **32**, and the
+  same line's own total corroborates it: 32 KG + 19 wiki = the 51 route patterns it records. The 30
+  is the miscount shape S1 exists to prevent, so the counted number stands here.
+
+### Blocked, out of this Lead's edit surfaces
+
+Declared, not dropped: each of these is a required unit for another assignment, and the plan's list
+under `## Tasks` records the same three beside the task plan.
+
+- **`classifyThreats` is never supplied in production.** `packages/wiki/src/dimensions/coordinator.ts:777`
+  is `options.classifyThreats?.(input) ?? []` and no production caller sets it, so the wiki threat
+  gate's verdict is `proceed` regardless of any rule. Combined with **zero production `HIGH`
+  emitters** (pinned by `packages/api/src/lint-threat-axis.test.ts:222-250`, and the graph capped at
+  `MEDIUM` by `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:95`), the HIGH flow is inert for TWO
+  independent reasons: a classifier that would produce the findings, and a rule that would raise the
+  threat. Making it reachable needs `packages/wiki/src/dimensions/coordinator.ts` and
+  `packages/wiki/src/services/ingest/service.ts`, neither of which is in the allowed edit surfaces
+  (S8).
+- **`page_override`.** No store and no transport (see **Corrections to the brief**); declared under
+  S3.
+- **`contradiction_cases`.** No route and no tool on either dimension: the logic lives in
+  `packages/wiki/src/linter/contradiction-key.ts` and `packages/wiki/src/linter/rules.ts:318`, the
+  rows in `packages/llmwiki-kg/ts/src/core/registry/case-rows.ts`; declared under S3.
+
 ## Tasks
 
 One line per task: ID, linked `S#`, route, commit.
@@ -109,6 +228,266 @@ Blocked, out of this Lead's edit surfaces (declared, not dropped):
 - **`page_override`** — not implemented on any transport; `odd/tasks/page-override-layer.md:5,160` records the store as undelivered. Declared under S3.
 - **`contradiction_cases`** — no route and no tool on either dimension; logic lives in `packages/wiki/src/linter/contradiction-key.ts` and `rules.ts:318`. Declared under S3.
 
+## Procedure
+
+Verified by running it on `de8accb6`, not derived from the code's shape. Every status, body and
+tool count below was observed. Where a step could not be exercised, the section at the end says which
+credential is missing instead of what the response would be.
+
+One listener serves everything: the viewer, the graph app under `/domain/kg`, the mutation routes and
+MCP at `/mcp`. `node dist/api.js serve` is the same union over stdio.
+
+### 1. Build
+
+```bash
+PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm run build
+ls -la dist/api.js
+```
+
+Observed: `ESM dist/api.js 1.55 MB` and `-rwxr-xr-x … dist/api.js`.
+
+### 2. Database
+
+`docker compose up -d db` **fails as written**: compose interpolates the unused `llmwiki` service,
+whose `environment` requires `AKS_STACK_ID`, `PROVIDER_API_KEY` and `OPENAI_BASE_URL` — observed
+`error while interpolating services.llmwiki.environment.AKS_STACK_ID`. Supply throwaway placeholders:
+
+```bash
+AKS_STACK_ID=placeholder PROVIDER_API_KEY=placeholder OPENAI_BASE_URL=placeholder \
+  docker compose up -d db          # pgvector/pgvector:pg16, published on 127.0.0.1:5435
+export DATABASE_URL=postgresql://llmwiki:llmwiki@127.0.0.1:5435/llmwiki
+# psql is not on every host; the runner takes a wrapper instead:
+export PSQL="docker exec -i feat-flow-surface-parity-db-1 psql -U llmwiki -d llmwiki"
+./scripts/apply-schemas.sh            # 15 files, ends with `done.`
+./scripts/apply-schemas.sh --check
+```
+
+`--check` on this fresh database, exit 0: `policies: 36` / `schema parity: 365 declared columns all
+present.` / `schema parity: ok` / `ok: every tenant table enforces row-level security.`
+
+### 3. Start the server
+
+```bash
+export DATABASE_URL=postgresql://llmwiki:llmwiki@127.0.0.1:5435/llmwiki LLMWIKI_DIMENSIONS=wiki,kg
+node dist/api.js host --port 4173
+```
+
+Observed stdout, one line: `Host ready at http://127.0.0.1:4173`. Run it with the working directory set
+to the project you want linted; `GET /health` answers
+`{"status":"ok","service":"aks-reference-server","version":"0.2.0"}`.
+
+### 4. Create the Stack
+
+The boot resolves NO Stack, so every call below names one.
+
+```bash
+SID=$(curl -s -X POST http://127.0.0.1:4173/stacks -H 'Content-Type: application/json' \
+  -d '{"name":"Flow Parity","domain":"flow-parity"}' | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+```
+
+Success: 201 and the row, `"active":true`. Refusal: `domain` must match `^[a-z0-9-]+$` — otherwise 422
+with a `detail` array naming `["body","domain"]`.
+
+### 5. MCP transport (used by every MCP call below)
+
+StreamableHTTP, stateless — no session id, and the reply arrives as one SSE `data:` line:
+
+```bash
+mcp() { curl -s -X POST http://127.0.0.1:4173/mcp -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' -d "$1" | sed -n 's/^data: //p'; }
+mcp '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | head -c 400
+```
+
+Success: 24 tool names — `ingest_source compile_wiki query_wiki search_pages read_page lint_wiki
+wiki_status get_context_pack run_eval ingest_job_status ingest_jobs_list ingest_job_delete list_stacks
+list_pending_resolutions resolve_pending_resolution export_okf query_stack traverse_stack
+get_entities lint_kg accept_finding list_findings graph_health kg_maintenance`.
+
+### 6. ingest
+
+```bash
+# HTTP
+curl -s -X POST http://127.0.0.1:4173/api/ingest -H 'Content-Type: application/json' \
+  -d "{\"source\":\"sources/payments.md\",\"stackId\":\"$SID\"}"
+# MCP
+mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ingest_source","arguments":{"source":"/abs/path/payments.md","stackId":"'$SID'"}}}'
+```
+
+Success, `LLMWIKI_DIMENSIONS=wiki` + `LLMWIKI_PROVIDER=offline`: 200
+`{"filename":"payments-800bc42a.md","charCount":142,"truncated":false,"sourceType":"file","writeStatus":"created","compiled":{…},"compileBusy":false}`;
+MCP `isError` unset with the same fields minus `compiled`.
+Refusal, no Stack named: 409 `{"error":{"code":"stack_unnamed","message":"This request named no Stack, and a database is configured: name one with ?stackId=."}}`.
+Empty body: 400 `invalid_request`. **Both dimensions + no embedding credential: 500** with
+`LLMWIKI_EMBEDDING_PROVIDER="anthropic" has no kg-dimension equivalent. …`, MCP `isError: true` and the
+same sentence.
+
+### 7. lint wiki
+
+```bash
+curl -s -X POST "http://127.0.0.1:4173/api/lint?stackId=$SID"
+mcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lint_wiki","arguments":{"stackId":"'$SID'"}}}'
+```
+
+Success: 200 `{errors,warnings,info,results[],health{scope,axes[],attribution}}` — after one offline
+ingest it reported `1 warning, 1 info, 2 results` including
+`{"rule":"missing-summary","severity":"warning"}` and `{"rule":"orphan-concept","severity":"info"}`.
+MCP returns the same document as text with `isError` unset. Empty wiki: all counts 0 and every axis
+`no-verificado` — a valid answer, and no proof that linting works.
+Refusal, no Stack: 409 `stack_unnamed`.
+
+### 8. lint kg
+
+```bash
+curl -s -X POST "http://127.0.0.1:4173/stacks/$SID/lint"
+mcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lint_kg","arguments":{"stackId":"'$SID'"}}}'
+```
+
+Success: 200 `{"findings":[],"verdict":{"decision":"proceed","causes":[]},"axes":[…9 axes…]}`.
+Refusal, unknown Stack: 404 `{"detail":"Stack <id> not found"}`. On this head's `de8accb6` the
+transports DISAGREED on the case: the same unknown id over MCP answered the empty report above with
+`isError` unset, so a Stack nothing holds read as a clean one. `3a7cd87f` closed that side — the tool
+now refuses with `isError: true` and `Stack '<id>' not found` (see defect 1 at the end). What remains
+is spelling and not meaning: this route answers the id unquoted while the tool quotes it, and both
+refuse the same condition.
+
+### 9. findings listing
+
+```bash
+mcp '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_findings","arguments":{"stackId":"'$SID'"}}}'
+```
+
+Success: `[]` — a bare array, `isError` unset. There is no HTTP twin; `findings_list:http` is a
+DECLARED tier exclusion in both registers, so the absence is a decision and not a gap.
+
+### 10. accept a finding
+
+```bash
+# refusal: well-formed request, nothing holds the id
+curl -s -X POST "http://127.0.0.1:4173/stacks/$SID/findings/kgf:00000000-0000-0000-0000-000000000000/accept"
+# argument error: a blank id
+curl -s -X POST "http://127.0.0.1:4173/stacks/$SID/findings/%20/accept"
+mcp '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"accept_finding","arguments":{"stackId":"'$SID'","findingId":"kgf:00000000-0000-0000-0000-000000000000"}}}'
+```
+
+Refusal: **200** `{"outcome":"refused","findingId":"kgf:00000000-0000-0000-0000-000000000000","rule":null,"reason":"malformed_finding_id:kgf:00000000-0000-0000-0000-000000000000","findingCount":0,"acceptedCount":0,"message":"kgf:00000000-0000-0000-0000-000000000000 is not a finding id: a lint_kg finding carries a \"kgf:\" id and sixteen lowercase hex characters, so nothing was recorded"}`
+— identical over MCP with `isError` **unset** (S4). Argument error: 422
+`{"detail":[{"type":"string_pattern_mismatch","loc":["path","findingId"],"msg":"String should match pattern '\\S'","input":" ","ctx":{"pattern":"\\S"}}]}`.
+An unknown Stack also answers **200** with the refusal body, because the tool does.
+
+### 11. pending resolutions
+
+```bash
+curl -s "http://127.0.0.1:4173/api/ingest/resolutions?stackId=$SID"
+mcp '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_pending_resolutions","arguments":{"stackId":"'$SID'"}}}'
+```
+
+Success: 200 `{"pending":[]}` over both transports. Refusal, no `?stackId=`: 400
+`{"error":{"code":"invalid_request","message":"a resolution listing requires ?stackId=<stack>"}}`.
+
+### 12. graph health
+
+```bash
+curl -s "http://127.0.0.1:4173/domain/kg/stacks/$SID/graph/health"
+mcp '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"graph_health","arguments":{"stackId":"'$SID'"}}}'
+```
+
+Success: 200 `{"scope":{"statement":"…"},"axes":[…16 axes…]}` — A1a/A1b/A1c/A2/A3/A4-entities/A4-relationships
+plus the lint's nine, and no `findings`. Refusal, unknown Stack: 404
+`{"detail":"Stack '<id>' not found"}` (this route quotes the id; `/stacks/:id/lint` does not).
+
+### 13. maintenance (`kg_maintenance` has one tool for three routes)
+
+```bash
+curl -s -X POST "http://127.0.0.1:4173/stacks/$SID/reclassify"                             # reclassify
+curl -s -X POST "http://127.0.0.1:4173/stacks/$SID/classification-log/prune"               # prune, dry run
+curl -s -X POST "http://127.0.0.1:4173/stacks/$SID/synthesize-descriptions" -H 'Content-Type: application/json' -d '{}'
+mcp '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"kg_maintenance","arguments":{"stackId":"'$SID'","mode":"reclassify"}}}'
+```
+
+Success: prune 200 `{"dryRun":true,"retentionDays":30,"cutoff":"…","matchedCount":0,"deletedCount":0}`;
+synthesize 200 `{"stack_id":"…","entities_considered":0,"entities_synthesized":0,"entities_skipped":0}`.
+Refusal, reclassify with no classifier: **503** `{"detail":"reclassification requires a configured
+classifier: set TYPESAFE_API_KEY. Refusing to report a reclassification that decided nothing (S43)."}`,
+MCP `isError: true` with that sentence. A bad mode over MCP is
+`MCP error -32602: … expected one of "reclassify"|"prune"|"synthesize" at mode`. `synthesize-descriptions`
+with no body is 422 `{"detail":[{"type":"missing","loc":["body"],…}]}`.
+
+### 14. the same union over stdio
+
+```bash
+export DATABASE_URL=… LLMWIKI_DIMENSIONS=wiki,kg
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node dist/api.js serve
+```
+
+Success: one JSON line per request with the SAME 24 tools, and stderr
+`[kg] serving the graph tools from http://127.0.0.1:<ephemeral>` (stdout is the protocol channel).
+Observed: the process exits ~3s after stdin EOF when only `initialize`/`tools/list`/a wiki tool were
+called, but **stays alive after a graph tool call** (`list_findings`, `graph_health`, `kg_maintenance`)
+and has to be killed — reported as a finding, not fixed here.
+
+### What a fresh database proves, and what it cannot
+
+Proven: every route and every tool answers, with the right status, refusal shape and `isError`
+convention (steps 4-14), and on the wiki dimension ingest really writes a source and a page and the
+linter really reports findings on it (step 7).
+
+Not proven by an empty database: `[]` from `list_findings`, `{"pending":[]}` from the resolutions
+listing, `findings: []` with `verdict: proceed` from `lint_kg`, and `matchedCount: 0` /
+`entities_considered: 0` from maintenance only prove that the read executes. They do NOT prove the
+flow PRODUCES findings, resolutions or entities — that needs a populated graph, which needs a real
+embedding provider (see below).
+
+### Observed defects (two FIXED in `3a7cd87f`, one OPEN)
+
+1. **FIXED in `3a7cd87f` — `lint_kg` and `list_findings` refuse an unknown Stack instead of reporting
+   it clean.** Observed before the fix: HTTP answered 404 `{"detail":"Stack <id> not found"}` while
+   the tool answered `{"findings":[],"verdict":{"decision":"proceed"}, "axes":[…]}` with `isError`
+   unset, so a Stack nothing holds read as a healthy one. The fix resolves the Stack first and
+   answers `isError: true` with `Stack '<id>' not found`
+   (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts`, `packages/llmwiki-kg/ts/src/mcp/list-findings.ts`),
+   pinned by the new cases in `packages/llmwiki-kg/ts/src/mcp/lint-kg.test.ts` and
+   `packages/llmwiki-kg/ts/src/mcp/list-findings.test.ts`. Every sibling already agreed with its twin
+   in the pre-fix run — `graph_health`, `kg_maintenance` synthesize, reclassify (the classifier
+   refusal wins on both) and `accept_finding`. The residual is the wording of this dimension's HTTP
+   404, which still answers the id unquoted (step 8): same condition, same meaning, two spellings.
+2. **FIXED in `3a7cd87f` — `node dist/api.js serve` exits after stdin EOF, graph tool call or not.**
+   Observed before the fix: with only `initialize` / `tools/list` / `lint_wiki` in the stream the
+   process exited after ~3 s, but after `list_findings`, `graph_health` or `kg_maintenance` it stayed
+   alive past 20 s, was killed, and a 25 s run ended with **rc=124**. The cause was the union teardown
+   never closing the graph package's process-wide postgres-js pool, so one pooled socket kept the
+   event loop alive. `packages/api/src/host/mcp-union.ts` now drains the requests the session already
+   accepted and then calls `closeDatabase()` (`@repo/kg/db`); observed exit ~2 s after stdin EOF,
+   pinned by `test/mcp/stdio-database-handle-lifecycle.test.ts`.
+3. **OPEN — 12 red citation tests in `packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts`.**
+   Observed on this tree: `vitest run packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts` →
+   `Tests 12 failed | 18 passed (30)`. The page under guard is `docs/kg-mcp.md`; its cited ranges land
+   in `packages/llmwiki-kg/ts/src/mcp/dispatch.ts`, `tools.ts` and `handlers.ts` — the three modules
+   the added tools shifted — and the tokens they claim there are gone (`dispatch.ts:50-53` no longer
+   carries `return lintKg(args, dependencies);`, `handlers.ts:302-306` no longer carries
+   `interface ResolvedDependencies {`). The fix is to re-read the page and move whichever of the row
+   and the number is wrong — and `docs/kg-mcp.md` is OUTSIDE the Lead's edit surfaces (S8), so this
+   stays OPEN pending an owner decision. Not fixed here.
+
+### What is not exercisable by hand, and why
+
+- **kg ingest, pages from a real compile, and any kg finding** — needs `EMBEDDING_PROVIDER` =
+  `openai`|`gateway` with `OPENAI_API_KEY`/`OPENAI_EMBEDDINGS_API_KEY` (or `GATEWAY_URL` + its key) for
+  the KG side, and a chat credential (`PROVIDER_API_KEY`/`ANTHROPIC_API_KEY`) for concept extraction.
+  Without them `/api/ingest` is the 500 above; with `LLMWIKI_PROVIDER=offline` ingest succeeds but the
+  compile reports `"No concepts extracted from sources/<file>"`, and no `kgf:` id exists, so the
+  accept SUCCESS path cannot be reached — only its refusal (200) and argument-error (422) paths.
+- **`kg_maintenance` reclassify** — needs `TYPESAFE_API_KEY`; 503 / `isError: true` without it.
+- **HIGH resolution hold flow** — cannot be created at all: `packages/wiki/src/dimensions/coordinator.ts:777`
+  is `options.classifyThreats?.(input) ?? []` and no production caller supplies it, and there is no
+  production `HIGH` emitter. A human driving `list_pending_resolutions` sees `{"pending":[]}` forever,
+  however many sources are ingested; `/api/ingest/resolutions/:token/justify` is unreachable because no
+  token is ever issued.
+- **page overrides** — no route and no tool on either transport. A human sees 404:
+  `POST /api/page-overrides` → `{"error":{"code":"not_found","message":"POST /api/page-overrides"}}`.
+  Declared under S3; the store itself is undelivered (`odd/tasks/page-override-layer.md`).
+- **contradiction cases** — no route and no tool; `GET /stacks/:id/contradictions` → 404
+  `{"detail":"Not Found"}` from the graph app. Declared under S3.
+
 ## Log
 
 - L1 (human, verbatim): "necesito que ya esté listo para poder probarlo, además de interfaz para api y mcp, además el linter también vía api, ya que la vía de ingest es api y también vía mcp y lo que le sigue será por la misma vía, o sea todo el flujo, el usuario podrá hacerlo vía api y también podrá hacerlo vía mcp"
@@ -118,3 +497,4 @@ Blocked, out of this Lead's edit surfaces (declared, not dropped):
 - L4 (implementation, T3b): T3 corrected — the parity suite moved to `packages/api/src/parity/flow-surface-parity.test.ts` and the `test/parity/` copy is gone, because a `test/` file is a wiki-side path reaching into KG and into api, the edges `eslint.config.mjs` forbids (reported at `:55,:56,:58,:59,:60`); it now takes `@repo/kg/mcp`, `@repo/kg/server`, `@repo/wiki/mcp` and `@repo/wiki/viewer-snapshot` by package specifier, with ONE re-export line added for the one name no specifier exposed (`packages/wiki/src/mcp/server.ts`: `export { WIKI_MCP_TOOL_NAMES } from "./tool-names.js";`), and the three modules no specifier publishes (`packages/llmwiki-kg/ts/src/http-contract.ts` and both `mcp/flow-surface.ts` registers) by relative path INSIDE the joiner, which is the sanctioned `api → wiki`/`api → kg` edge its sibling suites already use; the two oversized describe bodies were split into one helper per property with the same assertions and the same aggregated failure messages; register fidelity: `finding_accept:http` and `maintenance:mcp` on the wiki register are now DECLARED ABSENT instead of demanding a `wiki` twin of the graph's write, carrying new reasons that name the owning dimension and the real transport (`FINDING_ACCEPT_IS_THE_GRAPHS`: the write is `kg_finding_acceptances` via `accept-finding.ts`, owed by the KG route on the shared listener; rewritten `MAINTENANCE_IS_THE_GRAPH_INDEXERS`: the checks are the indexer's, served by `routes/reclassify/router.ts` and `routes/synthesize/router.ts`), the KG side of both left byte-identical; observed at the end of this run — `pnpm run lint` green ("ESLint ratchet: 2053 files scanned; 556 baseline violations in 394 files across 421 rule/file entries; no regression", exit 0), `tsc --noEmit -p tsconfig.json` exit 0 (that config excludes `**/*.test.ts`, so the relocated suite was also typechecked on its own and clean), and the parity suite RED as designed 3 failed / 8 passed with 8 offenders: `kg:findings_list:mcp` (`list_findings`), `kg:graph_health:mcp` (`graph_health`), `kg:maintenance:mcp` (`kg_maintenance`), `wiki:findings_list:mcp` (`list_findings`), `wiki:graph_health:mcp` (`graph_health`), `kg:lint:http` (`POST /stacks/:stackId/lint`), `kg:finding_accept:http` (`POST /stacks/:stackId/findings/:findingId/accept`), `wiki:lint:http` (`POST /api/lint` answers 404) — `wiki:maintenance:mcp` left the list because it was a false demand, not because parity was fixed.
 - L5 (implementation, T5, MCP side): three graph tools added and the registers corrected — `list_findings` (the lint's own finding objects from `lintKgStack` as a bare JSON array, no acceptance filter, no verdict, no axes; `[]` is a successful empty answer), `kg_maintenance` (ONE tool, required `mode` in `reclassify|prune|synthesize`, required `stackId`, forwarding to the routes' own core functions — `reclassifyStack` / `pruneClassificationFailures` / `backfillStack` — with the routes' own refusals: `NOT_CONFIGURED_DETAIL` for a deployment with no classifier, `Stack '<id>' not found` for an id nothing holds; `prune` stays the DRY RUN the route defaults to, and `synthesize` goes through `backfillStack` because that handler IS the operation and `routes/synthesize/` is outside this unit's edit surface) and `graph_health` BUILT rather than declared as a twin, on measurement: `GET /domain/kg/stacks/:stackId/graph/health` answers `measureStackHealth` = SIXTEEN axis records (A1a/A1b/A1c/A2/A3/A4-entities/A4-relationships plus the lint's nine) behind `scope.statement` and NO findings, while `lint_kg` answers the lint's NINE axes beside `findings` and `verdict` — different axis sets and different payload families, so the tool serves `measureStackHealth` verbatim and resolves the Stack first to refuse with the route's 404 sentence instead of reporting an empty healthy Stack; registry 6 → 9 names (union surface 21 → 24; `list_stacks` still yielded to the wiki, no name collides with any wiki tool), which means `test/mcp/union-inventory.ts` (16 wiki + 9 KG − 1 = 24) and `test/mcp/no-graph-inventory.test.ts`'s `GRAPH_ONLY_TOOLS` must gain the three new names and are OUTSIDE this unit's edit surface; registers: KG `findings_list`/`graph_health`/`maintenance` now cite the real transports with `reachableToday: true`, and the wiki register declares `findings_list` and `graph_health` ABSENT naming the graph dimension and its real transport (`list_findings` / `graph_health` on the shared surface, and `/api/health`'s viewer corpus counts as NOT the graph's axis report), so neither is a demand for a wiki twin; tests first and RED observed — `MCP_TOOLS advertises no list_findings` / `advertises no graph_health` and `Unknown tool: list_findings` on the JSON parse (8/8 failing), and 7/7 failing for `kg_maintenance` — then GREEN 16/16 across `packages/llmwiki-kg/ts/src/mcp/{list-findings,graph-health,kg-maintenance}.test.ts`; `packages/api/src/parity/flow-surface-parity.test.ts` 11/11 PASSED (the HTTP half of `lint`/`finding_accept` and `/api/lint` landed in the tree from the parallel unit); `pnpm run lint` "2061 files scanned; 556 baseline violations in 394 files across 421 rule/file entries; no regression", `tsc --noEmit -p tsconfig.json` exit 0 (that config excludes `**/*.test.ts`).
 - L5 (implementation, T4): the three HTTP twins landed — `POST /stacks/:stackId/lint` and `POST /stacks/:stackId/findings/:findingId/accept` in `packages/llmwiki-kg/ts/src/routes/stacks.ts` (both registered on the existing router, behind its own `deps.apiKey`, each serving `toolPayload(...)` of the tool it twins: `lintKg` for the report, `acceptFinding` for the write, so neither re-derives a decision), and `POST /api/lint` in `packages/api/src/host/api.ts` calling `lint(root, buildIngestEnv(stackId))` — the same entry point `lint_wiki` calls — with the Stack settled by the existing `namedStackOf`/`stackRefusalFor` prologue; the accept status mapping is refusal→200 (identical body to the tool), argument error (blank `:findingId`)→422 `{detail:[{type:"string_pattern_mismatch",loc:["path","findingId"],msg,input,ctx}]}`, success→200 accepted, and a Stack no row carries→200 refusal (not 404, because the tool answers that well-formed request with a refusal and a 404 would make the transport disagree with its twin); the graph lint keeps the sibling convention for that case instead: 404 `{detail:"Stack <id> not found"}` from `stackRowExists`; RED first — `stacks-flow-http.test.ts` 8/8 and `api-lint.test.ts` 4/4 both failing on `expected 404 to be 200` (route absent), GREEN 12/12 after; PRESERVE 76/76 across `http-contract.test.ts`, the five `stacks-*.test.ts` route suites and `api-endpoints.test.ts`; parity suite 11/11 PASSED (all three declared routes now resolve); `tsc --noEmit -p tsconfig.json` exit 0; `pnpm run lint` reports the ratchet RED only on the concurrent unit's `packages/llmwiki-kg/ts/src/mcp/kg-maintenance.test.ts` (2 `max-lines-per-function`), nothing in the four files this task touched.
+- L6 (product decision, Manager relay of the human, verbatim): "el flujo solo debe ser para cuando es high tier, para medium tier es por mcp" — read out: HIGH is the blocking/resolution flow on BOTH transports; MEDIUM is reported over MCP only, is never blocking, and owns no HTTP resolution route. Recorded reading: this sentence describes the blocking GATE and not a filter on acceptance — `accept_finding` applies no threat test (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582`) and is deliberately not tier-gated, which is why `finding_accept` is `ALL_TIERS` and owes both transports on both registers.
