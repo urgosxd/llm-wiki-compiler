@@ -20,14 +20,24 @@
  *
  * ## Why the subtype case is here
  *
- * The declaration's own meaning of "inside the domains" is `isEntityTypeAllowed`: a type satisfies
- * a requirement when it IS one of them or descends from one, and that is the predicate the
- * write-time guard uses. A lint that compared the raw strings instead would report a violation the
- * ontology itself permits, so the case pins the reuse rather than leaving it to a future reader.
+ * The declaration's own meaning of "inside the domains" is closure over the declared hierarchy: a
+ * type satisfies a requirement when it IS one of them or descends from one. The shapes state that
+ * closure as `sh:class` over `rdfs:subClassOf` (`core/rdf/shapes.ts`), and the engine evaluates it
+ * in the data graph (`core/rdf/validate.ts`), so a lint that read the classes as literals would
+ * report a violation the ontology itself permits. The case pins the closure rather than leaving it
+ * to a future reader.
+ *
+ * ## Why this file is the migration's surviving contract
+ *
+ * The rule now runs on the shapes engine, so every case below is judged by the implementation that
+ * replaced the TypeScript comparison — and the sentence, the grouping and the silences are asserted
+ * exactly as they were before the flip. The differential that compared the two implementations over
+ * one corpus is deleted with the comparison it validated; what survives is this contract plus the
+ * engine's own pins in `core/rdf/validate.test.ts`.
  */
 import { describe, expect, it } from "vitest";
 
-import { withKgAxisFixture } from "../../testing/kg-axis-suite.js";
+import { idOf, kgAxisStack, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import type { KgFinding } from "./findings.js";
 import { detectRelationshipConsistency } from "./relationship-consistency.js";
 
@@ -56,7 +66,9 @@ const EMPLOYS_VIOLATION: KgFinding = {
   message:
     'relationship type "EMPLOYS" connects PERSON to COMPANY, which the ontology does not permit: ' +
     '"EMPLOYS" allows domains [COMPANY, ORGANIZATION] and ranges [PERSON]',
-  engine: "typescript",
+  // THE FLIP, in the commit that deleted the TypeScript comparison: the finding is now the shapes
+  // engine's, and `closed-world` is what a shape assumes — it reports what the graph does not hold.
+  engine: "shacl",
   assumption: "closed-world",
 };
 
@@ -167,18 +179,64 @@ describe("A9 — a Stack with nothing to compare", () => {
 });
 
 describe("S3 — A9 names the engine that produced it and the assumption it rests on", () => {
-  it("says typescript and closed-world until the shapes replace this rule", async () => {
+  it("says shacl and closed-world, and names no engine this unit does not run", async () => {
     const findings = await lint("a9-engine", {
       ontology: EMPLOYS_ONTOLOGY,
       entityTypes: ["PERSON", "COMPANY"],
       relationships: [["EMPLOYS", 0, 1]],
     });
 
-    // HONESTLY TYPESCRIPT IN THIS UNIT. The rule runs in TypeScript today; the shape engine lands
-    // later, and that task flips this literal in the same commit that deletes this implementation.
-    // Claiming `shacl` before the migration exists would be the same defect as claiming nothing.
     expect(findings.map((finding) => [finding.engine, finding.assumption])).toEqual([
-      ["typescript", "closed-world"],
+      ["shacl", "closed-world"],
+    ]);
+    // S5: no OWL in this unit, so no finding may claim an entailment produced it. Asserted over
+    // the whole list rather than over the one finding, so an added engine label cannot hide here.
+    expect(findings.map((finding) => finding.engine)).not.toContain("owl");
+  });
+});
+
+describe("S1 — a result this projection cannot attribute is reported, never counted away", () => {
+  it("names the relationship whose endpoint is absent from the projection, and states why", async () => {
+    const { findings, relationshipId } = await withKgAxisFixture(
+      "a9-unattributable",
+      async (fixture) => {
+        // One Stack's relationship pointing at ANOTHER Stack's entity: the row exists, the foreign
+        // entity's own row exists, and the projection reads only this Stack's entities — so the
+        // endpoint the shape judges has no declared type here. That is the case the engine reports
+        // and the adapter cannot resolve to a pair, and it must not disappear into a counter.
+        const elsewhere = await kgAxisStack(fixture.client, "a9-unattributable-elsewhere");
+        const foreign = await elsewhere.namedEntities([{ name: "Acme", type: "COMPANY" }]);
+        const local = await fixture.namedEntities([{ name: "Ada", type: "PERSON" }]);
+        await fixture.ontology(EMPLOYS_ONTOLOGY);
+        const [id] = await fixture.relationships(
+          [idOf(foreign, "Acme"), idOf(local, "Ada")],
+          [["EMPLOYS", 0, 1]],
+        );
+        if (id === undefined) throw new Error("the fixture stored no relationship row");
+        return {
+          findings: await detectRelationshipConsistency(fixture.db, fixture.stackId),
+          relationshipId: id,
+        };
+      },
+    );
+
+    const subject = `https://llmwiki.dev/kg/relationship/${relationshipId}`;
+    // ONE finding, though the engine answers a result per failed property shape: the subject is the
+    // focus node, so two results on one relationship are one statement about it — never two.
+    expect(findings).toEqual([
+      {
+        rule: "kg.relationship-unattributed-result",
+        severity: "warning",
+        tier: "deterministic",
+        class: "relationship",
+        subject,
+        message:
+          `the shapes engine reported a violation on "${subject}" that this projection cannot ` +
+          "attribute to a forbidden pair: the relationship or one of its endpoints states no entity " +
+          "type in this Stack's projection",
+        engine: "shacl",
+        assumption: "closed-world",
+      },
     ]);
   });
 });

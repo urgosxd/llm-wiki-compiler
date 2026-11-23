@@ -25,9 +25,11 @@ Feature of branch `feat/rdf-shacl-adapter`. Delivers a read-only RDF projection,
 | ID | Specs | Route | What | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1, S6, S7 | gentle-ai-worker | Feature document plus `n3` and `@types/n3` declared following the pattern of a library `@repo/kg` imports at runtime. | e5980284 |
-| T2 | S1 | gentle-ai-worker | Read-only projection `core/rdf/projection.ts` (stack rows plus declared ontology to RDF/JS quads) and its round-trip parity test over a named population. | bed6d1c8 |
-| T3 | S3 | gentle-ai-worker | `KgFinding` gains `engine` and `assumption`; every producer states them; finding ids stay stable for unchanged inputs. | pending |
-| T4 | S2, S5, S6 | gentle-ai-worker | First SHACL shapes for declared types and domain/range; A9 re-implemented on the SHACL engine and its TypeScript comparison deleted in the same commit. | pending |
+| T2 | S1 | gentle-ai-worker | Read-only projection `core/rdf/projection.ts` (stack rows plus declared ontology to RDF/JS quads) and its round-trip parity test over a named population. | bed6d1c8+34ea5fd9 |
+| T2b | S1 | gentle-ai-worker | Split the projection's entity and relationship type IRIs into two namespaces, so no shape can reach the other kind through RDF punning. | 34ea5fd9 |
+| T2c | S1 | gentle-ai-worker | Count the RDF projection among the superseded readers the served-prose pin accounts for. | 4505dccb |
+| T3 | S3 | gentle-ai-worker | `KgFinding` gains `engine` and `assumption`; every producer states them; finding ids stay stable for unchanged inputs. | 878b69eb |
+| T4 | S2, S5, S6 | gentle-ai-worker | First SHACL shapes for declared types and domain/range; A9 re-implemented on the SHACL engine and its TypeScript comparison deleted in the same commit. | f4a4b7e7+c1313eb6 |
 | T5 | S4 | gentle-ai-worker | Free-form stack pin: no declarations means no shapes and no new findings; superseded rows keep participating as the SQL path does today. | pending |
 | T6 | S5, S6, S7 | gentle-ai-worker | Documentation for the new engine/assumption fields and the shape set, plus the OWL axiom proposals section (proposals only, nothing applied). | pending |
 | T7 | S7, S8 | gentle-ai-verify | Gate of record on the handed-off head with per-file delta accounting. | pending |
@@ -68,3 +70,10 @@ Empty at the start. Any axiom a task author believes obviously correct is writte
 - Ruling on T1's R1: the root `n3` entry is **deferred to T4**, in the same commit as the first import reachable from the published bundle, together with the `.fallowrc.json` ignore entry and the `test/declared-dependencies-wiring.test.ts` update. Measured reason: a root entry today makes `fallow:ci` report "Unused dependencies (1): n3", and adding it earlier only moves that failure into a task that cannot justify it.
 - Quad factory: `n3`'s `DataFactory`. `n3` is already a direct `@repo/kg` dependency, so `@rdfjs/data-model` is not added as a fourth package.
 - Scope decision (Lead): the projection covers **every row the SQL path reads** — the data graph. S4's "typed subset" governs which **shapes** are emitted over that projection, not which rows are projected. Projecting only typed rows would make S1's parity unprovable: the rows left out would be exactly the ones nobody counts.
+
+**L6 — the migration's differential, and the measurement that changed a shape.**
+
+- A9 does use subtype closure: `endpointOutside` (`core/lint/relationship-consistency.ts:142-148`) → `isEntityTypeAllowed` (`core/ontology.ts:530-536`) → `ancestorsOf` (`:505-518`). The shapes reproduce exactly that and add no other axiom (S5).
+- Measured, not assumed: `rdf-validate-shacl` evaluates `sh:class` closure in the **data** graph, not the shapes graph. With the hierarchy only in the shapes graph, one false `ex:from` violation appears on a subtype-permitted row; with it in the data graph, none. So the subtype quads are emitted into both, from one function.
+- The differential over one shared corpus produced **3 findings from each implementation, node for node identical** (`rule|class|subject|severity|tier|message`), 0 unattributed; the only difference is `engine`. The differential harness is deleted with the TypeScript comparison it validated, in the same commit; the corpus survives as the surviving engine's fixture.
+- An unattributable `sh:ValidationResult` no longer disappears into a counter: it surfaces.

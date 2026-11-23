@@ -36,6 +36,12 @@
  *    name, exactly as `postgres` and `dotenv` already are. The assertions below
  *    pin the list's exact tail so a fourth entry cannot be added silently, and pin
  *    that every ignored name really is a root `dependencies` entry.
+ * 4b. The RDF/SHACL adapter added the same shape once more: the published bundle now
+ *    reaches `n3` and `rdf-validate-shacl` through the KG's projection and shapes
+ *    engine, so both are ROOT runtime dependencies (declared at the ranges the KG
+ *    manifest already carried, verbatim) and both extend the same fallow tail. They
+ *    are a separate claim from item 4 and get their own block: a dependency added
+ *    for a different reason must not be able to hide inside the collapse's list.
  * 5. A declaration is only worth what a CONSUMER can install. The last block
  *    reads the root `dependencies` block as an embedder's installer would, so a
  *    range that resolves only inside this workspace cannot ship unnoticed.
@@ -131,8 +137,34 @@ const HONO_RESOLVED = "1.19.14(hono@4.12.29)";
  * `.fallowrc.json` records them: declared for the runtime, never imported by name.
  */
 const ENGINE_RUNTIME_DEPENDENCIES = ["ajv", "express", "@hono/node-server"];
-/** The same three, in the order `.fallowrc.json` appends them after `picomatch`. */
-const FALLOW_ENGINE_TAIL = ["@hono/node-server", "ajv", "express"];
+/**
+ * The two dependencies the RDF/SHACL adapter added, at the ranges the KG manifest carried.
+ *
+ * Declared for the runtime for the same reason as the collapse's three and for a different
+ * cause: `dist/index.js` reaches them through the KG's projection and shapes engine, so an
+ * installer that skipped them would ship a bundle that dies at its first lint. They are named
+ * separately from {@link ENGINE_RUNTIME_DEPENDENCIES} because a shared list would let one cause
+ * grow silently behind the other's justification.
+ */
+const RDF_RUNTIME_DEPENDENCIES = ["n3", "rdf-validate-shacl"];
+/** The ranges the KG manifest already shipped, which root copies verbatim. */
+const N3_RANGE = "^2.13.12";
+const SHACL_RANGE = "^0.7.0";
+/** Resolution keys already present in the lockfile before root declared either edge. */
+const N3_RESOLVED = "2.13.12";
+const SHACL_RESOLVED = "0.7.0(@tpluscode/rdf-ns-builders@7.0.0)";
+/**
+ * The same five, in the order `.fallowrc.json` appends them after `picomatch`.
+ *
+ * Five, not three: the RDF pair extends the tail the collapse started, so a reordering ANYWHERE in
+ * the five — or a sixth entry appended beyond them — fails the assertion below.
+ */
+const FALLOW_ENGINE_TAIL = [
+  "@hono/node-server",
+  "ajv",
+  "express",
+  ...RDF_RUNTIME_DEPENDENCIES,
+];
 /** The entry that preceded them, so the list is proven extended rather than reordered. */
 const FALLOW_PRECEDING_ENTRY = "picomatch";
 /** The KG package's dead-code baseline, the file S7 had to empty of `ajv`. */
@@ -254,7 +286,7 @@ describe("declared dependencies wiring: what the ajv moves left alone", () => {
     expect(versions).toEqual(AJV_RESOLUTIONS);
   });
 
-  it("keeps the fallow ignore list strict JSON, extended after picomatch by exactly the three", () => {
+  it("keeps the fallow ignore list strict JSON, extended after picomatch by exactly the five", () => {
     // `JSON.parse` is itself the strict-JSON assertion: a trailing comma or a
     // comment leaves the repository tooling unable to read its own config.
     const fallow = JSON.parse(read(".fallowrc.json")) as FallowConfig;
@@ -309,6 +341,39 @@ describe("declared dependencies wiring: what the ajv moves left alone", () => {
  * manifest gets the same two assertions in `test/sdk/packaging.test.ts`, because
  * this checkout cannot see what a packer actually ships.
  */
+describe("declared dependencies wiring: the RDF adapter's runtime dependencies live at root", () => {
+  it("copies the KG ranges verbatim instead of choosing new ones", () => {
+    expect(kgPkg.dependencies?.n3).toBe(N3_RANGE);
+    expect(kgPkg.dependencies?.["rdf-validate-shacl"]).toBe(SHACL_RANGE);
+    expect(rootPkg.dependencies?.n3).toBe(kgPkg.dependencies?.n3);
+    expect(rootPkg.dependencies?.["rdf-validate-shacl"]).toBe(kgPkg.dependencies?.["rdf-validate-shacl"]);
+  });
+
+  it("declares both as production dependencies, because the published bundle imports them", () => {
+    for (const name of RDF_RUNTIME_DEPENDENCIES) {
+      expect(rootPkg.dependencies, `root dependencies must carry ${name}`).toHaveProperty(name);
+      expect(rootPkg.devDependencies?.[name], `${name} must not be a devDependency`).toBeUndefined();
+    }
+  });
+
+  it("records both root importer edges at pre-existing resolutions", () => {
+    const deps = importers["."]?.dependencies;
+    expect(deps?.n3).toEqual({ specifier: N3_RANGE, version: N3_RESOLVED });
+    expect(deps?.["rdf-validate-shacl"]).toEqual({ specifier: SHACL_RANGE, version: SHACL_RESOLVED });
+    // The point of the pair: root's declaration reused a resolution the tree already carried, so
+    // the lockfile diff is two importer edges and NOT a version change wearing an additive shape.
+    expect(snapshots).toHaveProperty(`n3@${N3_RESOLVED}`);
+    expect(snapshots).toHaveProperty(`rdf-validate-shacl@${SHACL_RESOLVED}`);
+  });
+
+  it("extends the pinned fallow tail by exactly these two, after the collapse's three", () => {
+    const fallow = JSON.parse(read(".fallowrc.json")) as FallowConfig;
+    const ignored = fallow.ignoreDependencies ?? [];
+    expect(ignored.slice(-RDF_RUNTIME_DEPENDENCIES.length)).toEqual(RDF_RUNTIME_DEPENDENCIES);
+    expect(ignored.slice(-FALLOW_ENGINE_TAIL.length)).toEqual(FALLOW_ENGINE_TAIL);
+  });
+});
+
 describe("declared dependencies wiring: root dependencies reach a consumer intact", () => {
   it("pins nothing to a local protocol such as workspace:", () => {
     const pinned = findDependenciesByProtocol(rootPkg.dependencies, [WORKSPACE_PROTOCOL_PREFIX]);

@@ -1,0 +1,128 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/rdf/rules.ts
+ * @description A9's own vocabulary in one module: the rule id a consumer filters on, the sentence
+ * the rule states, and the second rule the shapes engine needs to report what it could not
+ * attribute.
+ *
+ * ## Why the rule id and the sentence live here, and not in the lint module that used to own them
+ *
+ * The sentence has to exist ONCE. `detectRelationshipConsistency` used to build it, and the shapes
+ * adapter needed the same words, so the migration had two copies of one string compared by a
+ * differential that is now deleted — and a differential is only evidence while it runs. Keeping the
+ * builder beside the rule it belongs to (this module) makes a drift between the two sides
+ * impossible rather than detected, which is the point of deleting the comparison: one definition
+ * outlives both the comparison and the TypeScript implementation it was written for.
+ *
+ * `core/lint/relationship-consistency.ts` re-exports {@link KG_RELATIONSHIP_DOMAIN_RANGE_RULE},
+ * because four call sites (the axis measurement, the MCP acceptance registry and two suites) import
+ * it from there and a rename of the import path is not part of this unit's subject. The DEFINITION
+ * is here; the re-export is compatibility, not a second copy — a module cannot re-export a
+ * different value from the one it names.
+ *
+ * ## Why the unattributable result is a rule of its own instead of a second A9 sentence
+ *
+ * A9's finding is a statement about a forbidden PAIR: this relationship type connects these two
+ * kinds of thing. A result the adapter cannot resolve has no pair to state, so writing it under
+ * A9's rule id would serve two different sentences to a consumer that filters on one rule id, and
+ * would count it in A9's axis as if a pair had been named. A separate id keeps each rule's report
+ * shaped like the claim it makes — and `kg.relationship-unattributed-result` is a diagnostic about
+ * coverage, never a verdict about a declaration, so it names no axis of its own.
+ */
+import type { KgFinding } from "../lint/findings.js";
+import type { RelationshipConstraint } from "../ontology.js";
+
+/** S4's rule id: a pair the ontology does not permit for that relationship type. */
+export const KG_RELATIONSHIP_DOMAIN_RANGE_RULE = "kg.relationship-domain-range";
+
+/**
+ * The rule id for a shapes result this projection cannot attribute to a forbidden pair.
+ *
+ * Declared beside A9's id because it is emitted by the same adapter over the same report, and
+ * because a reader who filters on A9's id must be able to see that this id is NOT it: an
+ * unattributable result is a defect in what the adapter could resolve, not a declared violation.
+ */
+export const KG_RELATIONSHIP_UNATTRIBUTED_RULE = "kg.relationship-unattributed-result";
+
+/** One relationship reduced to the triple A9 reports: its type and its endpoints' types. */
+export interface RelationshipPair {
+  /** The relationship type the row holds, as stored. */
+  readonly type: string;
+  /** The stored entity type of the `ex:from` endpoint. */
+  readonly fromType: string;
+  /** The stored entity type of the `ex:to` endpoint. */
+  readonly toType: string;
+}
+
+/**
+ * The finding for one pair the declaration forbids, in A9's exact words.
+ *
+ * The wording is A9's, unchanged by the migration: a consumer that filtered on this sentence
+ * yesterday must not have to relearn it today. Only the two label fields say what changed — the
+ * engine that produced it and the assumption it rests on (S3).
+ *
+ * @param pair - The relationship type and the two endpoint types it joins.
+ * @param constraint - The declaration the pair was judged against.
+ * @returns A `warning` in the relationship class, subject the relationship type.
+ */
+export function relationshipDomainRangeFinding(
+  pair: RelationshipPair,
+  constraint: RelationshipConstraint,
+): KgFinding {
+  return {
+    rule: KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
+    severity: "warning",
+    tier: "deterministic",
+    class: "relationship",
+    subject: pair.type,
+    message:
+      `relationship type "${pair.type}" connects ${pair.fromType} to ${pair.toType}, ` +
+      `which the ontology does not permit: "${pair.type}" allows domains ` +
+      `[${constraint.domains.join(", ")}] and ranges [${constraint.ranges.join(", ")}]`,
+    // A shape states what the graph requires and reports what it did not find: absence is
+    // evidence of absence here, never an entailment about a value that may exist elsewhere.
+    engine: "shacl",
+    assumption: "closed-world",
+  };
+}
+
+/** The subject an unattributed result carries when the engine named no focus node at all. */
+const UNNAMED_FOCUS_SUBJECT = "a result the report attributed to no focus node";
+
+/**
+ * How one unattributed result names the node it landed on.
+ *
+ * @param focusNode - The result's focus node IRI, when the report carried one.
+ * @returns The node in quotes, or the sentence standing in for an absent one.
+ */
+function focusLabel(focusNode: string | undefined): string {
+  return focusNode === undefined ? UNNAMED_FOCUS_SUBJECT : `"${focusNode}"`;
+}
+
+/**
+ * The finding for a shapes result the projection cannot resolve to a forbidden pair.
+ *
+ * S1's failure mode is a projection that silently drops rows, and the adapter's version of it is a
+ * violation that vanishes into a counter. The engine said something failed on this node; the
+ * adapter cannot say which pair, because the relationship or one of its endpoints states no entity
+ * type in this Stack's projection — a cross-Stack endpoint, for instance, whose row exists but is
+ * not projected here. Stating that, named by the focus node, is the honest report of what the
+ * engine found and what this lint could not conclude from it.
+ *
+ * @param focusNode - The result's focus node IRI, when the report carried one.
+ * @returns A `warning` in the relationship class, subject the focus node.
+ */
+export function unattributedResultFinding(focusNode: string | undefined): KgFinding {
+  return {
+    rule: KG_RELATIONSHIP_UNATTRIBUTED_RULE,
+    severity: "warning",
+    tier: "deterministic",
+    class: "relationship",
+    subject: focusNode ?? UNNAMED_FOCUS_SUBJECT,
+    message:
+      `the shapes engine reported a violation on ${focusLabel(focusNode)} that this projection ` +
+      "cannot attribute to a forbidden pair: the relationship or one of its endpoints states no " +
+      "entity type in this Stack's projection",
+    engine: "shacl",
+    assumption: "closed-world",
+  };
+}

@@ -44,7 +44,9 @@
     "picomatch",
     "@hono/node-server",
     "ajv",
-    "express"
+    "express",
+    "n3",
+    "rdf-validate-shacl"
   ],
   "ignoreExports": [
     {

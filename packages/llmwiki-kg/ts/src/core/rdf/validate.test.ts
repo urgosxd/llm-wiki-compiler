@@ -5,10 +5,12 @@
  *
  * ## Why the sentences are pinned as literals here
  *
- * `validate.ts` re-states A9's sentence because A9's builder is private to a module this unit may
- * not edit. A duplicated sentence is a drift risk, so it is pinned against a LITERAL here and again
- * against A9's own output in `differential.test.ts`: one assertion proves the words are the ones a
- * consumer reads, the other proves the two implementations still say them together.
+ * A9's sentence is stated ONCE, in `core/rdf/rules.ts`, and this suite pins it against a LITERAL:
+ * the one remaining copy is the one a consumer reads, so a paraphrase that crept into the builder
+ * would fail here rather than in somebody's dashboard. The differential that compared the sentence
+ * against the deleted TypeScript implementation is gone with that implementation; what holds the
+ * wording now is this literal and the detector's own contract in
+ * `core/lint/relationship-consistency.test.ts`.
  *
  * ## Why the grouping has a case of its own
  *
@@ -131,7 +133,7 @@ describe("S3 — a finding names the engine that produced it and what it assumed
   });
 });
 
-describe("S2 — the engine reproduces A9's sentence verbatim", () => {
+describe("S2 — the engine states A9's sentence verbatim", () => {
   it("emits one finding per forbidden (type, from type, to type), in A9's exact words", async () => {
     await withKgAxisFixture("rdf-validate-sentences", async (fixture) => {
       await seedDifferentialCorpus(fixture);
@@ -258,16 +260,53 @@ describe("S3 — the raw SHACL report stays the carrier", () => {
   });
 });
 
+describe("S3 — a class violation is closed-world presence, and claims no entailment", () => {
+  it("reports the wrong endpoint class as a failed node shape, labelled closed-world", async () => {
+    await withKgAxisFixture("rdf-validate-assumption", async (fixture) => {
+      await fixture.ontology(CORPUS_ONTOLOGY);
+      const entityIds = await fixture.entities([
+        { name: "Acme", type: "COMPANY" },
+        { name: "Ledger", type: "SYSTEM" },
+      ]);
+      // `EMPLOYS` declares range `PERSON`; a `SYSTEM` endpoint is a missing required value, which is
+      // the missing-owner shape S3 is about — here expressed as `sh:class`, because a projected
+      // relationship always STATES both of its endpoints: what this shape set can find absent is a
+      // declared class, never an endpoint nobody wrote.
+      await fixture.relationships(entityIds, [["EMPLOYS", 0, 1]]);
+      const { findings, report } = await onCorpus(fixture);
+
+      // MEASURED: the class requirement lives INSIDE the referenced node shape (`sh:node` pointing
+      // at an `sh:or` of `sh:class` branches), so the component the engine reports at the top level
+      // is the `sh:node` that failed — the class branch itself is the detail. Either way the claim
+      // is "this endpoint is not of a declared class", which is presence in THIS graph.
+      expect(report.results.map((result) => result.sourceConstraintComponent?.value)).toEqual([
+        "http://www.w3.org/ns/shacl#NodeConstraintComponent",
+      ]);
+      // The pair a reader needs: which engine answered, and what it assumed. An entailment would
+      // answer `owl` and `open-world` — it would have to admit the endpoint may be something this
+      // graph cannot see, and could therefore never report a missing value at all.
+      expect(findings.map((finding) => [finding.engine, finding.assumption])).toEqual([
+        ["shacl", "closed-world"],
+      ]);
+      // Nothing in the served findings claims an inference, by label or by wording.
+      expect(JSON.stringify(findings)).not.toMatch(/entail|inferr?|implied/iu);
+    });
+  });
+});
+
 describe("S1 — the adapter reads and does not write", () => {
-  it("produces the same findings twice, and A9 agrees on both runs", async () => {
+  it("produces the same findings twice, and the lint's detector answers the same list", async () => {
     await withKgAxisFixture("rdf-validate-stable", async (fixture) => {
       await seedDifferentialCorpus(fixture);
       const first = await onCorpus(fixture);
       const second = await onCorpus(fixture);
-      const typed = await detectRelationshipConsistency(fixture.db, fixture.stackId);
+      const detected = await detectRelationshipConsistency(fixture.db, fixture.stackId);
 
       expect(shapesOf(second.findings)).toEqual(shapesOf(first.findings));
-      expect(shapesOf(typed)).toEqual(shapesOf(first.findings));
+      // One engine, one answer: the detector is the lint's door to this adapter, so a detector that
+      // returned its own verdict (or nothing) would fail here. Replaces the differential's role of
+      // proving both sides agree — there is no second side left to disagree with.
+      expect(shapesOf(detected)).toEqual(shapesOf(first.findings));
     });
   });
 

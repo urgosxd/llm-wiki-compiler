@@ -30,16 +30,20 @@
  * Manager ruling (L5): the standard carrier is kept and nothing is rewritten into it. Everything
  * this module needs that the report does not carry — the finding's rule id, its class, its subject,
  * its engine and its assumption — goes BESIDE the report, in the findings this adapter derives from
- * it, and the raw report travels with them so a caller (the differential, an operator, a future
- * route) can read the engine's own answer.
+ * it, and the raw report travels with them so a caller (an operator, a future route) can read the
+ * engine's own answer.
  *
- * ## Why a result that cannot be attributed is counted rather than dropped
+ * ## Why a result that cannot be attributed is REPORTED rather than counted
  *
  * A result names a focus node; the finding needs the relationship's declared type and its two
- * endpoints' entity types. A generated shape can only target a projected relationship, so every
- * result resolves — but if one ever did not, silently dropping it would hide a violation behind an
- * adapter detail. It is counted in {@link ShaclOutcome.unattributedResults} instead, so the count
- * is visible to whoever reads the outcome.
+ * endpoints' entity types. A generated shape can only target a projected relationship, so nearly
+ * every result resolves — but "nearly" is not a reason to hide the rest. A relationship whose
+ * endpoint belongs to another Stack is projected while that endpoint is not (the projection reads
+ * this Stack's entities and no others), so the shape judges a node the adapter cannot resolve to a
+ * pair, and silence there would be exactly the dropped-row failure S1 names. Each such focus node
+ * therefore becomes a finding of its own rule, naming the node and stating why no pair can be
+ * named (`core/rdf/rules.ts`). {@link ShaclOutcome.unattributedResults} still counts the raw
+ * results, so the report's own arithmetic stays readable beside the findings.
  *
  * ## Why every finding says `shacl` and `closed-world`
  *
@@ -48,12 +52,12 @@
  * requires and reports what it did not find, which is evidence of absence — unlike an entailment,
  * which would have to admit that the missing value may simply be unknown to this graph.
  *
- * ## Why nothing calls this yet
+ * ## Why this is the ONLY domain-and-range validator
  *
- * This unit builds the engine and wires it to nothing: `lintKgStack` and
- * `detectRelationshipConsistency` are untouched, so at this commit there is still exactly ONE
- * authoritative validator producing findings, and it is the TypeScript A9. The flip happens in the
- * commit that deletes that implementation (S2).
+ * `detectRelationshipConsistency` calls {@link validateRelationshipsWithShapes} and returns its
+ * findings, and the pairwise TypeScript comparison it replaced was deleted in the same commit that
+ * wired this call (S2). There is no flag, no legacy export and no second grouping: one engine reads
+ * one projection and answers one list of findings.
  */
 import { Store } from "n3";
 import type { Quad } from "n3";
@@ -61,9 +65,8 @@ import SHACLValidator from "rdf-validate-shacl";
 
 import type { Database } from "../../db.js";
 import { sortFindingsByMessage, type KgFinding } from "../lint/findings.js";
-import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../lint/relationship-consistency.js";
 import { readStackDeclaration } from "../lint/type-consistency.js";
-import type { Ontology, RelationshipConstraint } from "../ontology.js";
+import type { Ontology } from "../ontology.js";
 import {
   ENTITY_IRI_PREFIX,
   ENTITY_TYPE_IRI_PREFIX,
@@ -74,20 +77,15 @@ import {
   RELATIONSHIP_TYPE_IRI_PREFIX,
   projectStack,
 } from "./projection.js";
+import {
+  relationshipDomainRangeFinding,
+  unattributedResultFinding,
+  type RelationshipPair,
+} from "./rules.js";
 import { buildShapes, subtypeQuads } from "./shapes.js";
 
 /** The report type the engine answers, taken from the engine so no second declaration can drift. */
 export type ShaclReport = Awaited<ReturnType<SHACLValidator["validate"]>>;
-
-/** One relationship reduced to the triple A9 reports: its type and its endpoints' types. */
-interface EdgeTypes {
-  /** The relationship type the row holds, as stored. */
-  readonly type: string;
-  /** The stored entity type of the `ex:from` endpoint. */
-  readonly fromType: string;
-  /** The stored entity type of the `ex:to` endpoint. */
-  readonly toType: string;
-}
 
 /** What a caller hands the engine: the projection's quads and the Stack's declaration. */
 export interface ValidationInput {
@@ -107,7 +105,13 @@ export interface ShaclOutcome {
   readonly report: ShaclReport;
   /** The shapes graph the report was produced against, empty when nothing was declared. */
   readonly shapes: readonly Quad[];
-  /** How many results named a focus node this projection cannot attribute to a triple. */
+  /**
+   * How many engine results named a focus node this projection cannot attribute to a triple.
+   *
+   * The raw count, kept beside {@link ShaclOutcome.findings} rather than instead of them: each
+   * distinct unattributable focus node is REPORTED as a finding of its own rule, and this says how
+   * many engine results those findings account for — one relationship can fail both its endpoints.
+   */
   readonly unattributedResults: number;
 }
 
@@ -165,46 +169,20 @@ function indexTypes(quads: readonly Quad[]): TypeIndex {
 /**
  * The triple one focus node states, or `undefined` when the projection does not state it.
  *
- * A focus node with no endpoint, or an endpoint whose entity row stated no type, is exactly the row
- * A9's SQL join would not have produced — so it is not judged here either, and the caller counts it.
+ * A focus node with no endpoint, or an endpoint whose entity row states no type (a row belonging to
+ * another Stack, whose entity the projection does not read), is a node this adapter cannot resolve
+ * to a pair. It is not dropped: the caller reports it by name, and counts the raw results.
  *
  * @param index - The lookups {@link indexTypes} built.
  * @param focus - The focus node's IRI.
  * @returns The relationship type and both endpoint types, or `undefined`.
  */
-function edgeOf(index: TypeIndex, focus: string): EdgeTypes | undefined {
+function edgeOf(index: TypeIndex, focus: string): RelationshipPair | undefined {
   const type = index.relationshipTypes.get(focus);
   const fromType = index.entityTypes.get(index.from.get(focus) ?? "");
   const toType = index.entityTypes.get(index.to.get(focus) ?? "");
   if (type === undefined || fromType === undefined || toType === undefined) return undefined;
   return { type, fromType, toType };
-}
-
-/**
- * The finding for one forbidden triple, in A9's exact words.
- *
- * The sentence is restated here because A9's builder is private to a module this unit may not
- * edit; `validate.test.ts` pins it as a literal and `differential.test.ts` compares it with A9's
- * own output, so a drift in either copy fails a test rather than a consumer.
- *
- * @param edge - The relationship type and the two endpoint types it joins.
- * @param constraint - The declaration the triple was judged against.
- * @returns A `warning` in the relationship class, subject the relationship type.
- */
-function violationFinding(edge: EdgeTypes, constraint: RelationshipConstraint): KgFinding {
-  return {
-    rule: KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
-    severity: "warning",
-    tier: "deterministic",
-    class: "relationship",
-    subject: edge.type,
-    message:
-      `relationship type "${edge.type}" connects ${edge.fromType} to ${edge.toType}, ` +
-      `which the ontology does not permit: "${edge.type}" allows domains ` +
-      `[${constraint.domains.join(", ")}] and ranges [${constraint.ranges.join(", ")}]`,
-    engine: "shacl",
-    assumption: "closed-world",
-  };
 }
 
 /** The findings an engine report becomes, plus how many results could not be mapped. */
@@ -214,38 +192,57 @@ interface Grouped {
 }
 
 /**
+ * The finding for one resolved triple, refusing a type the declaration does not constrain.
+ *
+ * @param pair - The relationship type and the two endpoint types it joins.
+ * @param ontology - The declaration the shapes were generated from.
+ * @returns A `warning` in the relationship class, in A9's exact words.
+ * @throws {Error} When the declaration does not constrain the type — impossible for a generated
+ *   shape set, and a defect worth failing on rather than skipping.
+ */
+function pairFinding(pair: RelationshipPair, ontology: Ontology | undefined): KgFinding {
+  const constraint = ontology?.constraintsOf.get(pair.type);
+  if (constraint === undefined) {
+    throw new Error(
+      `the shapes engine reported "${pair.type}", which the declaration does not constrain`,
+    );
+  }
+  return relationshipDomainRangeFinding(pair, constraint);
+}
+
+/**
  * Map one engine report back onto A9's unit of statement: the distinct forbidden triple.
+ *
+ * Two results on one node are one finding because the rule's subject is the pair, and two results
+ * on one UNRESOLVABLE node are one finding because its subject is the node — a relationship failing
+ * both endpoints is one statement about that relationship, never two.
  *
  * @param results - The engine's top-level `sh:ValidationResult`s.
  * @param ontology - The declaration the shapes were generated from.
  * @param index - The lookups resolving a focus node to its triple.
- * @returns The findings, unordered, and the number of results nothing could be resolved from.
- * @throws {Error} When a result resolves to a relationship type the declaration does not constrain
- *   — impossible for a generated shape set, and a defect worth failing on rather than skipping.
+ * @returns The findings, ordered, and the number of results nothing could be resolved from.
  */
 function groupResults(
   results: ShaclReport["results"],
   ontology: Ontology | undefined,
   index: TypeIndex,
 ): Grouped {
-  const grouped = new Map<string, EdgeTypes>();
+  const pairs = new Map<string, RelationshipPair>();
+  const unattributed = new Set<string | undefined>();
   let unattributedResults = 0;
   for (const result of results) {
-    const edge = edgeOf(index, result.focusNode?.value ?? "");
-    if (edge === undefined) {
+    const focus = result.focusNode?.value;
+    const pair = edgeOf(index, focus ?? "");
+    if (pair === undefined) {
       unattributedResults += 1;
+      unattributed.add(focus);
       continue;
     }
-    grouped.set(`${edge.type}\u0000${edge.fromType}\u0000${edge.toType}`, edge);
+    pairs.set(`${pair.type}\u0000${pair.fromType}\u0000${pair.toType}`, pair);
   }
   const findings: KgFinding[] = [];
-  for (const edge of grouped.values()) {
-    const constraint = ontology?.constraintsOf.get(edge.type);
-    if (constraint === undefined) {
-      throw new Error(`the shapes engine reported "${edge.type}", which the declaration does not constrain`);
-    }
-    findings.push(violationFinding(edge, constraint));
-  }
+  for (const pair of pairs.values()) findings.push(pairFinding(pair, ontology));
+  for (const focus of unattributed) findings.push(unattributedResultFinding(focus));
   return { findings: sortFindingsByMessage(findings), unattributedResults };
 }
 
@@ -278,8 +275,9 @@ export async function validateWithShapes(input: ValidationInput): Promise<ShaclO
  * Validate one Stack's relationship rows with the shapes its own declaration generates.
  *
  * The read is the pair A9 reads — the declaration through the caller's handle, the rows through the
- * projection — so the engine judges the same population the TypeScript rule judges. Nothing calls
- * this from the lint yet: the flip belongs to the commit that deletes that rule (S2).
+ * projection — so the engine judges the same population the SQL rule judged before it. This is the
+ * ONLY domain-and-range validator: `detectRelationshipConsistency` calls it and returns its
+ * findings, and the TypeScript comparison it replaced was deleted in the commit that wired it (S2).
  *
  * @param tx - Handle carrying the reads. Nothing is written through it.
  * @param stackId - The Stack whose rows are validated.
