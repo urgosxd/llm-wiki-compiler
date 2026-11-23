@@ -60,6 +60,16 @@
  * filled with a probe value and is handed to `resolveMethod`, which reports `full` only when a route
  * that declares the method exists at that exact path.
  *
+ * ## What this file does NOT prove, and where that half lives
+ *
+ * Iterating the declarations asks "does this declared route exist?" and never the other half of
+ * S2: "does every route that exists appear in a declaration?". A route nobody declared is invisible
+ * here — deleting `POST /stacks/:stackId/classification-log/prune` from its router left this suite
+ * green — so that half is proved in `flow-surface-http-direction.test.ts`, which enumerates
+ * `createApp()`'s whole real route table against the register's `outOfFlowRoutes` and pins why the
+ * wiki dimension has no equivalent enumeration. The split is the house size rule's, and it is by
+ * direction, so each file's failure names its own half.
+ *
  * ## Why every check collects all offenders
  *
  * Each assertion builds the whole offender list in one helper and asserts the list is empty, so one
@@ -141,7 +151,7 @@ interface RouteLike {
 }
 
 type TransportLike =
-  | { readonly kind: "present"; readonly route?: RouteLike; readonly tool?: string }
+  | { readonly kind: "present"; readonly routes?: readonly RouteLike[]; readonly tool?: string }
   | { readonly kind: "absent"; readonly reason: string };
 
 interface DeclarationLike {
@@ -202,6 +212,11 @@ function concretePath(pattern: string): string {
     .split("/")
     .map((segment) => (segment.startsWith(":") ? PROBE : segment))
     .join("/");
+}
+
+/** The routes one declaration's present transport names; plural because one operation may have four. */
+function declaredRoutes(transport: TransportLike): readonly RouteLike[] {
+  return transport.kind === "present" ? (transport.routes ?? []) : [];
 }
 
 /** An id declared zero or twice on a register, or an id S1 does not name at all. */
@@ -356,14 +371,23 @@ function graphRouteProblems(): string[] {
   const problems: string[] = [];
   for (const row of rows()) {
     if (row.dimension !== "kg") continue;
-    const http = transportOf(row, "http");
-    if (http.kind !== "present" || http.route === undefined) continue;
-    const { method, path: pattern } = http.route;
-    if (resolveMethod(stack, concretePath(pattern), method).kind !== "full") {
-      problems.push(`${label(row)}:http declares ${method} ${pattern}, which no registered route answers`);
+    for (const { method, path: pattern } of declaredRoutes(transportOf(row, "http"))) {
+      if (resolveMethod(stack, concretePath(pattern), method).kind !== "full") {
+        problems.push(`${label(row)}:http declares ${method} ${pattern}, which no registered route answers`);
+      }
     }
   }
   return problems;
+}
+
+/** A `present` HTTP side that names no route at all: a presence nothing can check. */
+function presentWithoutRouteProblems(): string[] {
+  return rows()
+    .filter((row) => {
+      const http = transportOf(row, "http");
+      return http.kind === "present" && declaredRoutes(http).length === 0;
+    })
+    .map((row) => `${label(row)}:http is declared present but names no route`);
 }
 
 /** A declared wiki route the real host listener answers 404 — i.e. no handler is mounted. */
@@ -371,16 +395,15 @@ async function wikiRouteProblems(base: string): Promise<string[]> {
   const problems: string[] = [];
   for (const row of rows()) {
     if (row.dimension !== "wiki") continue;
-    const http = transportOf(row, "http");
-    if (http.kind !== "present" || http.route === undefined) continue;
-    const { method, path: pattern } = http.route;
-    const response = await fetch(`${base}${concretePath(pattern)}`, {
-      method,
-      headers: { "content-type": "application/json" },
-      body: method === "GET" ? undefined : "{}",
-    });
-    if (response.status === 404) {
-      problems.push(`${label(row)}:http declares ${method} ${pattern}, which the host answers 404`);
+    for (const { method, path: pattern } of declaredRoutes(transportOf(row, "http"))) {
+      const response = await fetch(`${base}${concretePath(pattern)}`, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: method === "GET" ? undefined : "{}",
+      });
+      if (response.status === 404) {
+        problems.push(`${label(row)}:http declares ${method} ${pattern}, which the host answers 404`);
+      }
     }
   }
   return problems;
@@ -450,6 +473,10 @@ describe("the declared surface matches the real one", () => {
 
   it("accounts for every registered tool as a flow tool or an out-of-flow tool", () => {
     expect(undeclaredToolProblems()).toEqual([]);
+  });
+
+  it("names at least one route on every transport it calls present", () => {
+    expect(presentWithoutRouteProblems()).toEqual([]);
   });
 
   it("resolves every declared graph route against the real Express stack", () => {

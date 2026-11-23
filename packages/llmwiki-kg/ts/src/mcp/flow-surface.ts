@@ -15,8 +15,9 @@
  * it against the real surface in both directions — the real Express stack (`createApp()`,
  * packages/llmwiki-kg/ts/src/server.ts:306) and the real registry (`MCP_TOOLS`,
  * packages/llmwiki-kg/ts/src/mcp/tools.ts) — so a `present` entry naming a route or tool that does
- * not exist fails, and a registered tool that is neither a flow tool nor declared out of flow
- * fails.
+ * not exist fails, a registered tool that is neither a flow tool nor declared out of flow fails,
+ * and a route the app really answers that is neither an operation's route nor declared out of flow
+ * fails. That last direction is what {@link OutOfFlowRoutes} exists for.
  *
  * ## The tier vocabulary is the product's, not a parallel one
  *
@@ -24,11 +25,12 @@
  * lint-threat.ts:63), the one place either dimension spells `HIGH`/`MEDIUM`/`LOW` — plus
  * `ALL_TIERS` for an operation every tier consumes. Nothing here invents a second spelling.
  *
- * The product decision (recorded in the feature document's Log, appended after L3): "el flujo solo
- * debe ser para cuando es high
- * tier, para medium tier es por mcp". Read out: a MEDIUM finding is reported over MCP only and
- * never blocks, so a MEDIUM operation declares HTTP absent with that sentence as its reason and is
- * a DECLARED EXCLUSION, not a gap. `accept_finding` is deliberately NOT tier-gated
+ * The product decision — a declared exclusion, which is what S3 of
+ * `odd/tasks/flow-surface-parity.md` requires of a legitimate asymmetry — is, verbatim: "el flujo
+ * solo debe ser para cuando es high tier, para medium tier es por mcp". Read out: a MEDIUM finding
+ * is reported over MCP only and never blocks, so a MEDIUM operation declares HTTP absent with that
+ * sentence as its reason and is a DECLARED EXCLUSION, not a gap. `accept_finding` is deliberately
+ * NOT tier-gated
  * (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582 applies no threat test), so it is
  * `ALL_TIERS` and owes both transports.
  *
@@ -44,13 +46,15 @@
  * it, `false` names what is missing. A flow that looks testable and answers nothing is worse than
  * one honestly marked as awaiting its producer.
  *
- * ## Why a `present` entry is written BEFORE the route exists
+ * ## Why a `present` entry may be written BEFORE the route exists
  *
- * The entries marked `DEMANDED, NOT BUILT` name a surface that does not exist yet. That is
- * deliberate: S0 names those operations, so declaring them absent would turn the requirement into
- * an omission nobody can see. Written as `present`, they make the parity test RED with an exact
- * list, and the entry is the contract the implementing unit satisfies. An operation is never
- * declared absent to turn the test green.
+ * An entry marked `DEMANDED, NOT BUILT` names a surface that does not exist yet, and the convention
+ * stays because S0 makes it necessary: declaring such an operation absent would turn the
+ * requirement into an omission nobody can see, while writing it `present` makes the parity test RED
+ * with an exact list and turns the entry into the contract the implementing unit satisfies. NO
+ * entry of this register carries that marker today — every operation declared present here is
+ * built, over both transports it declares — and an operation is never declared absent to turn the
+ * test green.
  *
  * ## Why the shape is declared here instead of imported from the wiki
  *
@@ -97,8 +101,16 @@ export interface FlowRoute {
 export type FlowTransport =
   | {
       readonly kind: "present";
-      /** The route this transport serves, on the HTTP side. */
-      readonly route?: FlowRoute;
+      /**
+       * The routes this transport serves, on the HTTP side.
+       *
+       * Plural because ONE operation can be served by several routes: `maintenance` is four
+       * (reclassify, classification-log retention, description backfill and the single-entity
+       * synthesis), and a singular field would have forced three of them to be declared out of
+       * flow, which none of them is. A `present` HTTP side naming no route fails the parity test,
+       * so the list cannot be dropped to mean "present, somewhere".
+       */
+      readonly routes?: readonly FlowRoute[];
       /** The registry name this transport serves, on the MCP side. */
       readonly tool?: string;
     }
@@ -129,11 +141,33 @@ export interface OutOfFlowTool {
   readonly reason: string;
 }
 
+/**
+ * Live routes that are deliberately outside the flow, and why.
+ *
+ * This list is what makes S2's OTHER direction possible. The parity test walks `createApp()`'s real
+ * route table — mounted routers included — and requires every route it finds to be either a
+ * declared operation's route or one named here, so a route nobody declared cannot stay invisible.
+ * (Before this list existed, deleting `POST /stacks/:stackId/classification-log/prune` from its
+ * router left the suite green, which is exactly the hole a one-directional parity check has.)
+ *
+ * One entry groups the routes that share one reason: the graph app answers 23 routes that no
+ * operation of the flow owns, and a per-route entry would restate the same sentence 23 times while
+ * burying the flow's own declarations.
+ */
+export interface OutOfFlowRoutes {
+  /** The routes, exactly as the routers declare them, param segments included. */
+  readonly routes: readonly FlowRoute[];
+  /** Why these routes are not steps of the flow, citing the code that serves them. */
+  readonly reason: string;
+}
+
 /** One dimension's whole declaration. */
 export interface FlowSurfaceRegister {
   readonly dimension: "kg" | "wiki";
   readonly ops: readonly FlowDeclaration[];
   readonly outOfFlow: readonly OutOfFlowTool[];
+  /** Every live route no operation owns, so the reverse direction has something to check. */
+  readonly outOfFlowRoutes: readonly OutOfFlowRoutes[];
 }
 
 /**
@@ -224,7 +258,10 @@ const NOTHING_IS_HELD_TODAY =
 /** Freeze every part of each declaration, so a consumer cannot mutate the inventory. */
 function frozenOps(ops: readonly FlowDeclaration[]): readonly FlowDeclaration[] {
   for (const op of ops) {
-    if (op.http.kind === "present" && op.http.route !== undefined) Object.freeze(op.http.route);
+    if (op.http.kind === "present" && op.http.routes !== undefined) {
+      for (const route of op.http.routes) Object.freeze(route);
+      Object.freeze(op.http.routes);
+    }
     Object.freeze(op.http);
     Object.freeze(op.mcp);
     Object.freeze(op);
@@ -232,18 +269,28 @@ function frozenOps(ops: readonly FlowDeclaration[]): readonly FlowDeclaration[] 
   return Object.freeze(ops);
 }
 
-/** Freeze the out-of-flow declaration for the same reason. */
+/** Freeze the out-of-flow tool declarations for the same reason. */
 function frozenTools(tools: readonly OutOfFlowTool[]): readonly OutOfFlowTool[] {
   for (const tool of tools) Object.freeze(tool);
   return Object.freeze(tools);
 }
 
+/** Freeze the out-of-flow route groups, routes included, for the same reason. */
+function frozenRouteGroups(groups: readonly OutOfFlowRoutes[]): readonly OutOfFlowRoutes[] {
+  for (const group of groups) {
+    for (const route of group.routes) Object.freeze(route);
+    Object.freeze(group.routes);
+    Object.freeze(group);
+  }
+  return Object.freeze(groups);
+}
+
 /**
  * The graph dimension's flow surface, declared beside the registrations it describes.
  *
- * Read the `DEMANDED, NOT BUILT` comments as the current RED of
- * `packages/api/src/parity/flow-surface-parity.test.ts`: they are the operations S0 names and this
- * dimension does not yet serve, kept visible instead of declared away.
+ * Nothing here is `DEMANDED, NOT BUILT` any more: the marker survives as the convention for an
+ * operation S0 names and this dimension does not serve yet, and every entry below is served on the
+ * transports it declares.
  */
 export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
   dimension: "kg",
@@ -257,7 +304,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " packages/llmwiki-kg/ts/src/routes/ingest/router.ts:174.",
       http: {
         kind: "present",
-        route: { method: "POST", path: "/stacks/:stackId/documents/:doc_id/ingest" },
+        routes: [{ method: "POST", path: "/stacks/:stackId/documents/:doc_id/ingest" }],
       },
       mcp: { kind: "absent", reason: NO_MCP_INGEST_GATE },
     },
@@ -270,7 +317,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " packages/llmwiki-kg/ts/src/routes/ingest/router.ts:178.",
       http: {
         kind: "present",
-        route: { method: "POST", path: "/stacks/:stackId/documents/:doc_id/compile" },
+        routes: [{ method: "POST", path: "/stacks/:stackId/documents/:doc_id/compile" }],
       },
       mcp: { kind: "absent", reason: NO_MCP_INGEST_GATE },
     },
@@ -284,7 +331,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         "lint_kg is a registry entry (packages/llmwiki-kg/ts/src/mcp/tools.ts:327) and answers over" +
         " MCP today; its HTTP twin is POST /stacks/:stackId/lint" +
         " (packages/llmwiki-kg/ts/src/routes/stacks.ts:823).",
-      http: { kind: "present", route: { method: "POST", path: "/stacks/:stackId/lint" } },
+      http: { kind: "present", routes: [{ method: "POST", path: "/stacks/:stackId/lint" }] },
       mcp: { kind: "present", tool: "lint_kg" },
     },
     {
@@ -301,17 +348,21 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       mcp: { kind: "present", tool: "list_findings" },
     },
     {
-      // DEMANDED, NOT BUILT on HTTP. NOT tier-gated: no threat test exists in the acceptance path.
+      // SERVED on both transports, and NOT tier-gated: no threat test exists in the acceptance
+      // path, which is why this operation is ALL_TIERS and owes both sides. The HTTP twin is
+      // packages/llmwiki-kg/ts/src/routes/stacks.ts:824.
       id: "finding_accept",
       tier: "ALL_TIERS",
       reachableToday: true,
       evidence:
-        "accept_finding answers over MCP today and applies no threat filter" +
+        "accept_finding answers over MCP and applies no threat filter" +
         " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582 checks finding-id presence, the" +
-        " rule anchor and single-row ambiguity only), so it accepts MEDIUM and LOW findings now.",
+        " rule anchor and single-row ambiguity only), so it accepts MEDIUM and LOW findings now; its" +
+        " HTTP twin is POST /stacks/:stackId/findings/:findingId/accept" +
+        " (packages/llmwiki-kg/ts/src/routes/stacks.ts:824).",
       http: {
         kind: "present",
-        route: { method: "POST", path: "/stacks/:stackId/findings/:findingId/accept" },
+        routes: [{ method: "POST", path: "/stacks/:stackId/findings/:findingId/accept" }],
       },
       mcp: { kind: "present", tool: "accept_finding" },
     },
@@ -366,22 +417,43 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " the graph_health tool (packages/llmwiki-kg/ts/src/mcp/graph-health.ts).",
       http: {
         kind: "present",
-        route: { method: "GET", path: "/domain/kg/stacks/:stackId/graph/health" },
+        routes: [{ method: "GET", path: "/domain/kg/stacks/:stackId/graph/health" }],
       },
       mcp: { kind: "present", tool: "graph_health" },
     },
     {
-      // SERVED on both transports: the routes below are the specification and `kg_maintenance`
-      // (packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts) forwards to the same core functions.
+      // SERVED on both transports, and the ONLY operation with more than one route: the four
+      // maintenance routes are one operation, and `kg_maintenance`
+      // (packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts) reaches its first three by `mode`.
+      //
+      // What MCP does NOT reach, said here instead of implied: mode=prune runs the route's default
+      // DRY RUN and never sends `confirm=true`, so the route's destructive half
+      // (?confirm=true&retentionDays=N, packages/llmwiki-kg/ts/src/routes/classification-log/
+      // router.ts) has no MCP twin and is not described as one; and mode=synthesize runs the STACK
+      // backfill, never the single-entity variant (POST /aks/v1/entities/:name/
+      // synthesize-description, packages/llmwiki-kg/ts/src/routes/synthesize/one-entity.ts).
       id: "maintenance",
       tier: "ALL_TIERS",
       reachableToday: true,
       evidence:
-        "POST /stacks/:stackId/reclassify is registered at" +
-        " packages/llmwiki-kg/ts/src/routes/reclassify/router.ts:167 and MCP reaches it through" +
-        " kg_maintenance mode=reclassify (packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts), beside" +
-        " the prune and synthesize-descriptions routes of the same dimension.",
-      http: { kind: "present", route: { method: "POST", path: "/stacks/:stackId/reclassify" } },
+        "Four routes, all built: POST /stacks/:stackId/reclassify" +
+        " (packages/llmwiki-kg/ts/src/routes/reclassify/router.ts:167)," +
+        " POST /stacks/:stackId/classification-log/prune" +
+        " (packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:261)," +
+        " POST /stacks/:stackId/synthesize-descriptions and" +
+        " POST /aks/v1/entities/:name/synthesize-description" +
+        " (packages/llmwiki-kg/ts/src/routes/synthesize/router.ts:52-56). MCP reaches reclassify," +
+        " prune (dry run only: the tool never sends confirm) and synthesize through" +
+        " kg_maintenance's three modes (packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts).",
+      http: {
+        kind: "present",
+        routes: [
+          { method: "POST", path: "/stacks/:stackId/reclassify" },
+          { method: "POST", path: "/stacks/:stackId/classification-log/prune" },
+          { method: "POST", path: "/stacks/:stackId/synthesize-descriptions" },
+          { method: "POST", path: "/aks/v1/entities/:name/synthesize-description" },
+        ],
+      },
       mcp: { kind: "present", tool: "kg_maintenance" },
     },
     {
@@ -419,6 +491,79 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       reason:
         "Stack provisioning and discovery: stacks are created and listed so a flow can be run" +
         " against one, which is setup rather than a step of the ingest to findings flow.",
+    },
+  ]),
+  outOfFlowRoutes: frozenRouteGroups([
+    {
+      routes: [
+        { method: "POST", path: "/stacks" },
+        { method: "GET", path: "/stacks" },
+        { method: "GET", path: "/stacks/:stackId" },
+        { method: "PATCH", path: "/stacks/:stackId" },
+        { method: "DELETE", path: "/stacks/:stackId" },
+      ],
+      reason:
+        "The Stack lifecycle: create, list, read, update, delete" +
+        " (packages/llmwiki-kg/ts/src/routes/stacks.ts:815-819). Provisioning and teardown of the" +
+        " container a flow runs against, not a step of it — MCP declares list_stacks out of flow" +
+        " for the same reason.",
+    },
+    {
+      routes: [
+        { method: "POST", path: "/stacks/:stackId/documents" },
+        { method: "GET", path: "/stacks/:stackId/documents" },
+        { method: "GET", path: "/stacks/:stackId/documents/:doc_id" },
+        { method: "DELETE", path: "/stacks/:stackId/documents/:doc_id" },
+      ],
+      reason:
+        "Document bookkeeping: upload, list, read and delete" +
+        " (packages/llmwiki-kg/ts/src/routes/documents/router.ts:60-63). Storing or inspecting a" +
+        " document neither decides nor lints anything; the phases that do are declared as the ingest" +
+        " and compile operations of this register.",
+    },
+    {
+      routes: [{ method: "GET", path: "/health" }],
+      reason:
+        "The liveness probe (packages/llmwiki-kg/ts/src/server.ts:199), mirrored from the oracle for" +
+        " an orchestrator to poll. It is not the flow's graph_health report, which is" +
+        " GET /domain/kg/stacks/:stackId/graph/health.",
+    },
+    {
+      routes: [{ method: "GET", path: "/domain/kg/stacks/:stackId/graph" }],
+      reason:
+        "The serialised graph (packages/llmwiki-kg/ts/src/routes/stack_graph.ts:274): a read of what" +
+        " the flow already produced, the HTTP face of query_stack and traverse_stack, both declared" +
+        " out of flow on the MCP side.",
+    },
+    {
+      routes: [
+        { method: "GET", path: "/aks/v1/entities" },
+        { method: "GET", path: "/aks/v1/entities/:name" },
+        { method: "GET", path: "/aks/v1/traverse" },
+        { method: "POST", path: "/aks/v1/context" },
+        { method: "GET", path: "/aks/v1/export" },
+        { method: "GET", path: "/aks/v1/pages" },
+        { method: "GET", path: "/aks/v1/pages/:entity_name" },
+      ],
+      reason:
+        "The AKS reference query surface (packages/llmwiki-kg/ts/src/routes/aks.ts:65-69 and" +
+        " packages/llmwiki-kg/ts/src/routes/pages/router.ts:53-54): reads over the stored graph and" +
+        " the rendered pages, the HTTP face of query_stack, traverse_stack, get_entities and the" +
+        " export/page reads. None of them performs or decides a flow step.",
+    },
+    {
+      routes: [
+        { method: "POST", path: "/aks/v1/backfeed/flag" },
+        { method: "GET", path: "/aks/v1/backfeed/queue" },
+        { method: "POST", path: "/aks/v1/backfeed/approve" },
+        { method: "POST", path: "/aks/v1/backfeed/reject" },
+        { method: "GET", path: "/aks/v1/backfeed/:item_id" },
+      ],
+      reason:
+        "The backfeed review queue (packages/llmwiki-kg/ts/src/routes/backfeed/router.ts:52-57):" +
+        " flag, queue, approve, reject and read for items proposed against the graph. A separate" +
+        " review surface with no MCP tool registered for it, and not the flow's findings decision," +
+        " which is finding_accept / accept_finding.",
     },
   ]),
 };
