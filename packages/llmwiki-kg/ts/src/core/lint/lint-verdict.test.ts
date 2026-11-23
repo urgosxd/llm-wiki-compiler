@@ -1,7 +1,9 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/lint/lint-verdict.test.ts
- * @description S7: the KG lint now returns a verdict beside its findings, and NOTHING on the KG
- * ingest path reads it — the computation is the whole behaviour change this unit makes.
+ * @description S7 and S1: the KG lint returns a verdict beside its findings, and the KG ingest
+ * path now ENFORCES it before the first write. This file pins the decision rules, then the
+ * CONFINEMENT and ORDER of the one reader that enforcement introduced — and keeps, as recorded
+ * history, the pin it replaced, which asserted the opposite and was honest while it held.
  *
  * ## Why the decision rules are asserted through `lintVerdict` AND through a real run
  *
@@ -20,18 +22,25 @@
  * list is not empty — which is also the pin that a run's findings do not decide its verdict:
  * the run reports, and still passes.
  *
- * ## Why the absence of enforcement is a SOURCE SCAN, and not a fixture that expects no refusal
+ * ## Why the CONFINEMENT of enforcement is a SOURCE SCAN, and the pin it replaced
  *
- * S7 is a statement about a path that does not exist yet. A test that drove a `HIGH`-threat ingest
- * and expected it to complete would prove nothing about the next unit, which is free to wire a
- * refusal into that same path and leave the test green over a different fixture. So the pin is
- * structural: no non-test file on the KG ingest path may name the lint verdict at all.
+ * IT USED TO ASSERT that no non-test file on the KG ingest path named the lint verdict at all.
+ * S7 was a statement about a path that did not exist yet, so the pin was structural rather than a
+ * fixture that drove a `HIGH`-threat ingest and expected it to complete — a fixture the next unit
+ * could have kept green over a different one.
  *
- * The reason it must stay unwired, quoted from the record: `routes/ingest/compile-chunks.ts:266`
- * commits entities and relationships (`prepareIngest`) BEFORE classification at `:271-285`
- * (`persistClassification`), so a refusal there would leave graph rows committed and the promise
- * "the ingest does not complete" would be false in this dimension while true in the wiki's. Moving
- * that earliest commit is its own unit; until it moves, a verdict that refuses would be a lie.
+ * WHY IT NO LONGER HOLDS, quoted from the record it was written under:
+ * `routes/ingest/compile-chunks.ts:266` committed entities and relationships (`prepareIngest`)
+ * BEFORE classification at `:271-285` (`persistClassification`), so a refusal there would have
+ * left graph rows committed while the caller was told the ingest did not complete — a promise that
+ * is true in the wiki dimension and would have been a lie in this one. Keeping the verdict unread
+ * was the honest answer while that order stood.
+ *
+ * WHO MOVED IT: `odd/tasks/kg-ingest-enforcement.md` S1 / T1. The gate now runs BEFORE extraction
+ * and BEFORE the first write: `routes/ingest/verdict-gate.ts` reads the verdict and
+ * `refuseUnlessClear` throws ahead of `extractAndSynthesize` and ahead of `prepareIngest`, so a
+ * refusal leaves the graph exactly as it was. The reader the old pin forbade therefore exists, and
+ * had to; what needs pinning is where that reader may live and when it must be called.
  *
  * ## Why the scan pattern is the lint's own vocabulary, and not the bare word `verdict`
  *
@@ -44,8 +53,10 @@
  * scanned: the verdict type and its one producer, the wiki's refusal class, and the two names a
  * reader would have to reach for to read a KG lint's decision out of the ingest path at all.
  *
- * The day someone wires a refusal into a path that has already committed, this scan fails and
- * names the file.
+ * The confinement case fails, naming the file, the day a module other than the gate names this
+ * vocabulary — a route mapping the refusal to an HTTP status is the concrete shape of that. The
+ * ordering case fails the day the gate's call stops preceding the provider stage or the first
+ * write, which is the failure the old pin was standing in for.
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -160,7 +171,7 @@ describe("the verdict a KG lint run computes", () => {
 
 /**
  * The two trees a KG ingest path lives in: the KG's own routes, and the wiki dimension that
- * ingests into the KG. Neither may read the lint verdict (S7).
+ * ingests into the KG. Only the named allowance below may read the lint verdict (S1).
  */
 const INGEST_TREES = [
   "packages/llmwiki-kg/ts/src/routes",
@@ -172,9 +183,15 @@ const TEST_FILE = /\.test\.ts$/;
 
 /**
  * The vocabulary only this mechanism introduces: the type, its one producer, the wiki's refusal
- * class, and the two names a KG ingest path would have to use to obtain a decision at all.
+ * class, the two names a KG ingest path would have to use to obtain a decision at all, and — added
+ * once the gate existed — the gate's own refusal vocabulary.
+ *
+ * The last three are the point of the extension. `IngestBlockedByVerdict` is what a module would
+ * import to MAP the refusal onto an HTTP status, and a vocabulary that omitted it would let that
+ * module pass a scan written to bound exactly that.
  */
-const LINT_VERDICT_VOCABULARY = /\blintVerdict\b|\bLintVerdict\b|\bKgLintResult\b|\blintKgStack\b|IngestBlockedByThreat/;
+const LINT_VERDICT_VOCABULARY =
+  /\blintVerdict\b|\bLintVerdict\b|\bKgLintResult\b|\blintKgStack\b|IngestBlockedByThreat|\bIngestBlockedByVerdict\b|\breadBoundVerdict\b|\brefuseUnlessClear\b/;
 
 /**
  * Every non-test TypeScript source file under one tree, repository-relative and sorted.
@@ -190,30 +207,124 @@ async function sourceFiles(tree: string): Promise<string[]> {
     .sort();
 }
 
-describe("nothing on the KG ingest path reads the verdict S7 computes", () => {
-  it("scans both ingest trees and finds no file naming the lint verdict", async () => {
-    const scanned: string[] = [];
-    const offenders: string[] = [];
-    for (const tree of INGEST_TREES) {
-      for (const file of await sourceFiles(tree)) {
-        scanned.push(file);
-        if (LINT_VERDICT_VOCABULARY.test(await readFile(path.resolve(file), "utf8"))) {
-          offenders.push(file);
-        }
+/**
+ * The CLOSED, exact set of ingest-path modules that are SUPPOSED to name the lint verdict
+ * vocabulary, in the order {@link sourceFiles} yields them.
+ *
+ * Three modules, because the enforcement has three distinct roles and they are not copies of one:
+ *
+ * - `verdict-gate.ts` is the READER: it takes the Stack's findings, drops the ones a human has
+ *   accepted, folds the verdict over what survives and raises the refusal.
+ * - `compile-chunks.ts` is the CALLER: it invokes the gate ahead of the provider stage and ahead of
+ *   the first write, which is the order asserted below.
+ * - `compile.ts` is the TRANSLATOR: it catches the typed refusal and turns it into the router's
+ *   `409` envelope, because a refusal has to reach a caller somehow.
+ *
+ * The list is exact on purpose and the comparison below is an EQUALITY, never a containment: a
+ * fourth module that starts reading this vocabulary fails here by name, which is the whole reason
+ * the vocabulary was extended. `routes/ingest/router.ts` was once assumed to belong here and does
+ * not: it types the seam through `FindingReader`, which is not in the vocabulary, so it names
+ * nothing — and a file that names nothing would fail this pin rather than pass it.
+ *
+ * ## The hole the extension closed
+ *
+ * `compile.ts` importing `IngestBlockedByVerdict` to map an HTTP status IS the concrete shape of
+ * "a module imports the refusal type to map a status". While the vocabulary stopped at the verdict
+ * type and its producer, that import was invisible to this scan; now the next module that does it
+ * is caught here instead of passing.
+ */
+const ALLOWED_VERDICT_READERS: readonly string[] = [
+  path.join("packages/llmwiki-kg/ts/src/routes/ingest", "compile-chunks.ts"),
+  path.join("packages/llmwiki-kg/ts/src/routes/ingest", "compile.ts"),
+  path.join("packages/llmwiki-kg/ts/src/routes/ingest", "verdict-gate.ts"),
+];
+
+/** The module whose call order is asserted: gate first, provider stage and first write after. */
+const GATED_INGEST_FILE = path.join(
+  "packages/llmwiki-kg/ts/src/routes/ingest",
+  "compile-chunks.ts",
+);
+
+/**
+ * What the pin this block replaces used to assert — recorded, because deleting it would erase the
+ * evidence that the earlier refusal was honest.
+ *
+ * IT ASSERTED: no file under either ingest tree names the lint verdict vocabulary at all.
+ * IT NO LONGER HOLDS: the verdict is now decided before the first write, so its reader exists and
+ * must exist; what needs pinning is where that reader may live and when it must be called.
+ * IT WAS MOVED BY: `odd/tasks/kg-ingest-enforcement.md` S1 / T1, which added
+ * `routes/ingest/verdict-gate.ts` and called it before the provider stage in `compile-chunks.ts`.
+ *
+ * ## What this pin proves, and what it does NOT
+ *
+ * Both cases below are a STATIC scan of source text. They prove CONFINEMENT — only the gate names
+ * the vocabulary — and ORDERING — the gate's call precedes the provider stage and the first write.
+ * Neither proves that a refusal WRITES NOTHING. That is a behavioural claim about stored rows, and
+ * `routes/ingest/compile-verdict-refusal.test.ts` proves it by fingerprinting the Stack's tables
+ * across the refusal and comparing the counters the caller saw. A text scan and a database
+ * fingerprint are different classes of evidence, and one may never stand in for the other.
+ */
+
+/**
+ * Walk both ingest trees once, recording every non-test file examined and every file naming the
+ * verdict vocabulary.
+ *
+ * @returns The files examined, in tree order, and the files that named the vocabulary.
+ */
+async function scanIngestTrees(): Promise<{ scanned: string[]; offenders: string[] }> {
+  const scanned: string[] = [];
+  const offenders: string[] = [];
+  for (const tree of INGEST_TREES) {
+    for (const file of await sourceFiles(tree)) {
+      scanned.push(file);
+      if (LINT_VERDICT_VOCABULARY.test(await readFile(path.resolve(file), "utf8"))) {
+        offenders.push(file);
       }
     }
+  }
+  return { scanned, offenders };
+}
 
-    // The file list, not a match count: a failure names the path that wired a refusal in.
+describe("only the gate reads the verdict, and only before the first write", () => {
+  it("scans both ingest trees and confines the vocabulary to the gate module", async () => {
+    const { scanned, offenders } = await scanIngestTrees();
+
+    // The file list, not a match count, and the exact expected list: a second module that started
+    // reading the verdict fails here by name, the day it appears.
     expect(
       offenders,
       `ingest-path file(s) naming the lint verdict:\n${offenders.join("\n")}`,
-    ).toEqual([]);
-    // And the scan is not vacuous: it reached the file S7 names as the earliest committing site,
-    // it reached the wiki dimension that ingests into the KG, and its test files were excluded.
-    expect(scanned).toContain(
-      path.join("packages/llmwiki-kg/ts/src/routes/ingest", "compile-chunks.ts"),
+    ).toEqual([...ALLOWED_VERDICT_READERS]);
+    // The population is NAMED rather than counted: both trees were walked, and the failure message
+    // carries every file examined. A tree that silently stopped yielding files fails here.
+    const reached = INGEST_TREES.filter((tree) =>
+      scanned.some((file) => file.startsWith(`${tree}${path.sep}`)),
     );
+    expect(reached, `files examined (${scanned.length}):\n${scanned.join("\n")}`).toEqual([
+      ...INGEST_TREES,
+    ]);
+    // And the scan is not vacuous: it reached the file the gate is called in — the site the old pin
+    // named as the earliest committing site — and the gate itself is in the population it allows,
+    // and the test files of both trees were excluded.
+    expect(scanned).toContain(GATED_INGEST_FILE);
+    expect(scanned).toEqual(expect.arrayContaining([...ALLOWED_VERDICT_READERS]));
     expect(scanned).toContain(path.join("packages/wiki/src/dimensions/kg", "index.ts"));
     expect(scanned.filter((file) => TEST_FILE.test(file))).toEqual([]);
+  });
+
+  it("orders the gate's refusal before the provider stage and before the first write", async () => {
+    const source = await readFile(path.resolve(GATED_INGEST_FILE), "utf8");
+    // `refuseUnlessClear` and not `readBoundVerdict`: the former is the call that THROWS, so its
+    // position is the decision whose order matters. The read above it only reads.
+    const refusal = source.indexOf("refuseUnlessClear(verdict");
+    const provider = source.indexOf("await extractAndSynthesize(");
+    const firstWrite = source.indexOf("prepareIngest(tx,");
+    // Presence first, and separately: a vanished call would leave `indexOf` at -1 and make the two
+    // comparisons below pass over a file that no longer has the shape this pin describes.
+    expect(refusal).toBeGreaterThanOrEqual(0);
+    expect(provider).toBeGreaterThanOrEqual(0);
+    expect(firstWrite).toBeGreaterThanOrEqual(0);
+    expect(refusal).toBeLessThan(provider);
+    expect(refusal).toBeLessThan(firstWrite);
   });
 });

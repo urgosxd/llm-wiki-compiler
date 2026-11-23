@@ -84,22 +84,26 @@ export interface KgLintResult {
    * producer of this field and it is the entry point below: a caller that built its own verdict
    * would be free to disagree with the findings it was handed.
    *
-   * COMPUTED AND NOT ENFORCED, and that is the specification rather than an omission. Nothing on
-   * the KG ingest path reads this field: `routes/ingest/compile-chunks.ts:266` commits entities and
-   * relationships (`prepareIngest`) BEFORE classification at `:271-285` (`persistClassification`),
-   * so a refusal at `finishCompile` would leave graph rows committed while the caller was told the
-   * ingest did not complete — a promise that is true in the wiki dimension and would be a lie in
-   * this one. Moving that earliest commit is its own unit; until it moves, this dimension reports
-   * its decision and enforces nothing.
+   * ENFORCED, and decided BEFORE the first write. `routes/ingest/verdict-gate.ts` is where a KG
+   * ingest reads this field: it drops the findings a human has accepted and folds the verdict again
+   * over what survives, and `compileChunks` calls that gate before `extractAndSynthesize` and before
+   * the first `prepareIngest` write. That order is what lets a refusal keep its promise — nothing
+   * was written and no extraction request was sent, so the graph is exactly as it was.
    *
-   * `HIGH` also has NO PRODUCTION RULE yet: every shipped KG rule declares no threat and takes the
-   * default its severity implies, which caps this dimension at the yellow `MEDIUM` tier. So the
-   * blocking tier is proven by a fixture in `lint-verdict.test.ts`, never invented as a rule
-   * (S11), and the first production producer is the contradiction engine.
+   * ONLY `HIGH` REFUSES. A finding whose threat is `MEDIUM` is consumed over MCP and never blocks an
+   * ingest; `lintVerdict` reviews on a `HIGH` threat alone.
    *
-   * The absence of enforcement is pinned rather than promised: that test scans every non-test file
-   * under `routes/` and under the wiki's `dimensions/kg/` and fails, naming the file, if one starts
-   * reading this vocabulary.
+   * INERT until a real `HIGH` producer exists, and that is a fact about the rules rather than about
+   * this field: no production KG rule declares a `HIGH` threat, so every finding shipped today is
+   * `MEDIUM`, nothing blocks, and the blocking tier is provable only against a fixture-annotated
+   * finding in `lint-verdict.test.ts` — never by inventing a rule to make it reachable (S11). The
+   * first production producer is the contradiction engine.
+   *
+   * What the lint test pins is confinement and order, not absence: it scans every non-test file
+   * under `routes/` and under the wiki's `dimensions/kg/` and fails, naming the file, if a module
+   * other than `routes/ingest/verdict-gate.ts` names this vocabulary, or if the gate's call stops
+   * preceding the first write. That a refusal writes nothing is pinned by the database fingerprint
+   * in `routes/ingest/compile-verdict-refusal.test.ts` — a different class of evidence.
    */
   readonly verdict: LintVerdict<KgIdentifiedFinding>;
   /** The nine records, in the report's fixed order. */
