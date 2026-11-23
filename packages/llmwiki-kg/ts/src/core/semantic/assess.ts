@@ -1,0 +1,337 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/semantic/assess.ts
+ * @description One assessment of one claim pair: ask Jev the three questions once,
+ * reconcile the answers with the deterministic guards, and derive the action from the
+ * deterministic policy (S3, S8, S9, S10, L3, L9).
+ *
+ * ## The order of operations, and why it is this order
+ *
+ * 1. the evidence selection is validated BEFORE the vendor is asked (S9), so a
+ *    selector naming an id the caller never retrieved costs no call and can reach no
+ *    assessment;
+ * 2. exactly ONE request goes out, carrying all three questions over one state (S3);
+ * 3. the three answers are read and validated — a missing answer or an answer of the
+ *    wrong type is a fault, not an assessment;
+ * 4. the guards decide what structure decides, and the model's choice stands only
+ *    where the structure left the pair open (S8);
+ * 5. the recommendation comes from the policy, which never sees `confidence` (S10).
+ *
+ * ## Why a malformed response throws instead of leaking through
+ *
+ * {@link SemanticAssessmentError} names a vendor response this side cannot use: a
+ * question the request asked and the response did not answer, an answer of the wrong
+ * primitive, a label outside the vocabulary that was asked for. Those are defects in
+ * the response, and there is no assessment to return for them — the same reasoning the
+ * JEV adapter applies when it refuses a label outside the catalog. `confidence` is
+ * carried onto the assessment verbatim and read by nothing here, so a confident answer
+ * buys no authority over the guards or the policy (S10).
+ *
+ * ## The severity answer is observable even though S2 forbids storing it
+ *
+ * S2 closes {@link SemanticConflictAssessment}, so no severity field may be added to
+ * it. The Score answer is therefore reported through {@link scoreSemanticSeverity},
+ * a pure function of the answers, and consumed by the policy; a test can assert the
+ * band and its numeric value directly instead of inferring them from a recommendation
+ * (L9).
+ *
+ * ## What the assessment says about the pair
+ *
+ * `claimAId` and `claimBId` are the caller's two claims, in the caller's order: the
+ * assessment is an opinion about the pair as it was handed over, and the canonical
+ * ordering that keeps keys from being minted twice lives in `orderClaimPair`, which
+ * the request state and any later registry use (S11, L5).
+ */
+
+import { evaluateSemanticGuards } from "./guards.js";
+import type { GuardInput, GuardVerdict } from "./guards.js";
+import { selectAssessmentEvidence } from "./evidence.js";
+import { recommendSemanticAction } from "./policy.js";
+import { SEMANTIC_CONFLICT_QUESTION_IDS, SEVERITY_BANDS, buildSemanticConflictRequest } from "./questions.js";
+import type { SemanticSeverityBand } from "./questions.js";
+import type { SemanticClaim, SemanticClassification, SemanticConflictAssessment } from "./types.js";
+import type { JevAnswer, JevChoiceAnswer, JevDecisionClient, JevDecisionResponse, JevNoulAnswer } from "../jev/types.js";
+
+/** What one assessment needs from its caller. */
+export interface SemanticConflictAssessmentInput {
+  /** One claim of the pair. */
+  readonly claimA: SemanticClaim;
+  /** The other claim of the pair. */
+  readonly claimB: SemanticClaim;
+  /** Evidence already retrieved and validated by the caller. This is the only id set an assessment may name (S9). */
+  readonly evidenceIds: readonly string[];
+  /** Predicates a retrieved source asserts exclusive, passed through to the guards. */
+  readonly exclusivePredicates?: readonly string[];
+}
+
+/** Everything the assessment needs besides its input, injected so tests need no vendor (S12). */
+export interface SemanticAssessmentDeps {
+  /** The decision client: the HTTP adapter in production, the scripted double in tests. */
+  readonly client: JevDecisionClient;
+  /** The model id every Jev request carries. */
+  readonly model: string;
+  /** Optional subset selection over the provided evidence. Defaults to the whole validated set. */
+  readonly selectEvidence?: (providedEvidenceIds: readonly string[]) => readonly string[];
+}
+
+/**
+ * Raised when a vendor response cannot be turned into an assessment (S8, S3).
+ *
+ * A malformed response is a fault, not an assessment: there is no classification to
+ * reconcile, so nothing is returned and no recommendation is invented.
+ */
+export class SemanticAssessmentError extends Error {
+  /**
+   * @param message - Which part of the response could not be used.
+   */
+  constructor(message: string) {
+    super(message);
+    this.name = "SemanticAssessmentError";
+  }
+}
+
+/**
+ * The seven classifications, as a lookup the compiler keeps complete.
+ *
+ * Written as a `Record<SemanticClassification, true>` rather than a list so adding an
+ * arm to the vocabulary stops this file compiling until it is declared here too. The
+ * option labels of the classification question ARE these identifiers, which is what
+ * makes a membership test meaningful.
+ */
+const CLASSIFICATION_ARMS: Readonly<Record<SemanticClassification, true>> = Object.freeze({
+  compatible: true,
+  equivalent: true,
+  direct_contradiction: true,
+  temporal_change: true,
+  context_mismatch: true,
+  partial_conflict: true,
+  insufficient_information: true,
+});
+
+/**
+ * Narrows a label to a declared classification.
+ *
+ * @param label - The choice label an answer carried.
+ * @returns `true` when the label is one of the seven arms.
+ */
+function isSemanticClassification(label: string): label is SemanticClassification {
+  return Object.hasOwn(CLASSIFICATION_ARMS, label);
+}
+
+/**
+ * Narrows a label to a band of the ordered severity scale.
+ *
+ * @param label - The choice label an answer carried.
+ * @returns `true` when the label is a declared band.
+ */
+function isSeverityBand(label: string): label is SemanticSeverityBand {
+  return (SEVERITY_BANDS as readonly string[]).includes(label);
+}
+
+/**
+ * Reads one answer out of the response, refusing a question that went unanswered.
+ *
+ * @param answers - Question id to answer, as the response delivered it.
+ * @param questionId - The question the assessment needs.
+ * @returns The answer.
+ * @throws {SemanticAssessmentError} when the response carries no answer for it.
+ */
+function answerFor(answers: Readonly<Record<string, JevAnswer>>, questionId: string): JevAnswer {
+  const answer = answers[questionId];
+  if (answer === undefined) {
+    throw new SemanticAssessmentError(`the vendor response carried no answer to the ${questionId} question`);
+  }
+  return answer;
+}
+
+/**
+ * Reads one `choice` answer, refusing a different primitive in its place.
+ *
+ * @param answers - Question id to answer.
+ * @param questionId - The `choice` question the assessment needs.
+ * @returns The choice answer.
+ * @throws {SemanticAssessmentError} when the answer is missing or is not a choice.
+ */
+function choiceAnswerFor(answers: Readonly<Record<string, JevAnswer>>, questionId: string): JevChoiceAnswer {
+  const answer = answerFor(answers, questionId);
+  if (answer.type !== "choice") {
+    throw new SemanticAssessmentError(`the ${questionId} answer was a ${answer.type} answer, not a choice`);
+  }
+  return answer;
+}
+
+/**
+ * Reads one `noul` answer, refusing a different primitive in its place.
+ *
+ * @param answers - Question id to answer.
+ * @param questionId - The `noul` question the assessment needs.
+ * @returns The noul answer.
+ * @throws {SemanticAssessmentError} when the answer is missing or is not a noul.
+ */
+function noulAnswerFor(answers: Readonly<Record<string, JevAnswer>>, questionId: string): JevNoulAnswer {
+  const answer = answerFor(answers, questionId);
+  if (answer.type !== "noul") {
+    throw new SemanticAssessmentError(`the ${questionId} answer was a ${answer.type} answer, not a noul answer`);
+  }
+  return answer;
+}
+
+/** The severity band, and the 0..1 value derived from its position on the scale (L3, L9). */
+export interface SemanticSeverityScore {
+  /** The band the Score question answered. */
+  readonly band: SemanticSeverityBand;
+  /** `index / (bands - 1)`, so the least band is 0 and the last band is 1. */
+  readonly value: number;
+}
+
+/**
+ * Scores the answers' severity band on the declared scale (L3, L9).
+ *
+ * Pure and exported so the Score question is observable and testable even though S2
+ * forbids a severity field on the assessment. The value is read off
+ * {@link SEVERITY_BANDS} by index, so the band order is the only scale in the
+ * repository and no second table can disagree with it.
+ *
+ * @param answers - Question id to answer, as the response delivered it.
+ * @returns The band and its scaled value.
+ * @throws {SemanticAssessmentError} when the answer is missing, is not a choice, or
+ * names a label that is not a declared band.
+ */
+export function scoreSemanticSeverity(answers: Readonly<Record<string, JevAnswer>>): SemanticSeverityScore {
+  const answer = choiceAnswerFor(answers, SEMANTIC_CONFLICT_QUESTION_IDS.severity);
+  if (!isSeverityBand(answer.choice)) {
+    throw new SemanticAssessmentError(`the severity answer ${answer.choice} is not a band of the declared scale`);
+  }
+  return { band: answer.choice, value: SEVERITY_BANDS.indexOf(answer.choice) / (SEVERITY_BANDS.length - 1) };
+}
+
+/**
+ * Evaluates the deterministic guards for the pair, with or without asserted exclusivity.
+ *
+ * @param input - The assessment input.
+ * @returns The guard verdict.
+ */
+function guardVerdictOf(input: SemanticConflictAssessmentInput): GuardVerdict {
+  const guardInput: GuardInput =
+    input.exclusivePredicates === undefined
+      ? { claimA: input.claimA, claimB: input.claimB }
+      : { claimA: input.claimA, claimB: input.claimB, exclusivePredicates: input.exclusivePredicates };
+  return evaluateSemanticGuards(guardInput);
+}
+
+/**
+ * Reconciles the guards with the judgement, so the decision never rests on one JEV
+ * output (S8).
+ *
+ * - a structural fact wins over the model's choice;
+ * - an open verdict that excluded the model's choice leaves the pair undecidable from
+ *   this evidence, which is `insufficient_information` and a human's call;
+ * - otherwise the model's choice stands, already validated as one of the seven arms.
+ *
+ * @param guards - The deterministic verdict for the pair.
+ * @param modelChoice - The classification the answer named, validated.
+ * @returns The classification the assessment reports.
+ */
+function reconcile(guards: GuardVerdict, modelChoice: SemanticClassification): SemanticClassification {
+  if (guards.kind === "decided") return guards.classification;
+  return guards.excluded.includes(modelChoice) ? "insufficient_information" : modelChoice;
+}
+
+/**
+ * Reads the classification answer's label, refusing one outside the vocabulary.
+ *
+ * The label is validated even when the guards decide the pair: a label nobody offered
+ * is a defect in the response, and accepting it silently would let the response drift
+ * from the question while the assessment still looked well formed.
+ *
+ * @param label - The choice label the answer carried.
+ * @returns The classification.
+ * @throws {SemanticAssessmentError} when the label is not one of the seven arms.
+ */
+function modelClassification(label: string): SemanticClassification {
+  if (!isSemanticClassification(label)) {
+    throw new SemanticAssessmentError(`the classification answer ${label} is not one of the declared classifications`);
+  }
+  return label;
+}
+
+/**
+ * Builds the explanation from structural facts only, never from model prose (L9).
+ *
+ * @param classification - The winning classification.
+ * @param guards - The verdict it was reconciled against, which supplies the basis.
+ * @param band - The severity band the Score question answered.
+ * @returns One deterministic sentence.
+ */
+function buildExplanation(
+  classification: SemanticClassification,
+  guards: GuardVerdict,
+  band: SemanticSeverityBand,
+): string {
+  const basis =
+    guards.kind === "decided"
+      ? `decided by the structural rule ${guards.basis}`
+      : `left open by the guards (${guards.basis})`;
+  return `${classification}: ${basis}; severity band ${band}`;
+}
+
+/**
+ * Selects the evidence the assessment stands on, validated against the caller's set (S9).
+ *
+ * @param input - The assessment input, whose `evidenceIds` are the only allowed set.
+ * @param deps - The dependencies, whose optional selector picks a subset.
+ * @returns The validated selection.
+ * @throws {InventedEvidenceIdError} when the selector names an id outside the set.
+ */
+function selectedEvidence(input: SemanticConflictAssessmentInput, deps: SemanticAssessmentDeps): readonly string[] {
+  const candidateIds =
+    deps.selectEvidence === undefined ? input.evidenceIds : deps.selectEvidence(input.evidenceIds);
+  return selectAssessmentEvidence(candidateIds, input.evidenceIds);
+}
+
+/**
+ * Assesses how two claims relate, what that would cost, and what to do about it.
+ *
+ * One JEV request goes out, carrying the classification, severity and sufficiency
+ * questions over one state; the guards and the policy then decide, so no single vendor
+ * answer carries the decision alone (S3, S8). Nothing is written, staged or mutated:
+ * the claims and the evidence are read, and an assessment is returned (S1, S8).
+ *
+ * @param input - The claim pair, the caller's validated evidence, and any exclusivity.
+ * @param deps - The decision client, the model id, and an optional evidence selector.
+ * @returns The assessment, naming the caller's pair in the caller's order.
+ * @throws {InventedEvidenceIdError} when the evidence selection names an unknown id.
+ * @throws {SemanticAssessmentError} when a vendor answer is missing or unusable.
+ */
+export async function assessSemanticConflict(
+  input: SemanticConflictAssessmentInput,
+  deps: SemanticAssessmentDeps,
+): Promise<SemanticConflictAssessment> {
+  const evidenceIds = selectedEvidence(input, deps);
+  const request = buildSemanticConflictRequest({
+    claimA: input.claimA,
+    claimB: input.claimB,
+    evidenceIds,
+    model: deps.model,
+  });
+  const response: JevDecisionResponse = await deps.client.decide(request);
+  const classificationAnswer = choiceAnswerFor(response.answers, SEMANTIC_CONFLICT_QUESTION_IDS.classification);
+  const sufficiency = noulAnswerFor(response.answers, SEMANTIC_CONFLICT_QUESTION_IDS.sufficiency).noul;
+  const severity = scoreSemanticSeverity(response.answers);
+  const guards = guardVerdictOf(input);
+  const classification = reconcile(guards, modelClassification(classificationAnswer.choice));
+  return {
+    claimAId: input.claimA.id,
+    claimBId: input.claimB.id,
+    classification,
+    confidence: classificationAnswer.confidence,
+    evidenceIds: [...evidenceIds],
+    explanation: buildExplanation(classification, guards, severity.band),
+    recommendation: recommendSemanticAction({
+      classification,
+      severityBand: severity.band,
+      sufficiency,
+      claimA: input.claimA,
+      claimB: input.claimB,
+    }),
+  };
+}

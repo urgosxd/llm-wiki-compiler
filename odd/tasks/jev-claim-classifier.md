@@ -257,3 +257,7 @@ in S11 is correct; only the path was wrong.
 Sufficiency (`noul`) below a named, documented threshold forces `human_review` regardless of
 classification. `confidence` is carried on the assessment and is NEVER an input to this policy (S10):
 the sufficiency question gates, a probability of correctness does not.
+
+**L9 (decision) — the Score answer is observable, and severity escalates `investigate` to `human_review`**
+
+S2 forbids adding a severity field to `SemanticConflictAssessment`, so the `Score` answer is reported through an exported `scoreSemanticSeverity` and consumed by the recommendation policy: a base recommendation of `investigate` escalates to `human_review` when the severity band is at or above `severe`. `confidence` remains outside the policy entirely (S10); sufficiency below `SUFFICIENCY_THRESHOLD` forces `human_review`.
