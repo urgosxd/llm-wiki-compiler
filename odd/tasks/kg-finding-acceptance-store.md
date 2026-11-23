@@ -102,10 +102,10 @@ per test file with its count; state which half is git-verified and which is arit
   `verified` untouched; flip the five rule-refusal tests, keep alien/missing/ambiguous refusals green; update
   the tool description and any moved citation pin **in the same commit**. S: S3, S4, S7. Route:
   gentle-ai-worker. Commit: this commit.
-- [ ] T5 — `lint_kg` goes quiet on accepted ids: filter findings and recompute `decision`/`verdict` from the
+- [x] T5 — `lint_kg` goes quiet on accepted ids: filter findings and recompute `decision`/`verdict` from the
   filtered set, filter read-only, `lintKgStack` untouched. RED first; includes the S6 second-run pin (run 1
   reports, accept, run 2 silent, a different finding of the same rule still reports) and the S5 read-only pin
-  (a lint pass writes no row and takes no lock). S: S5, S6. Route: gentle-ai-worker. Commit: pending.
+  (a lint pass writes no row and takes no lock). S: S5, S6. Route: gentle-ai-worker. Commit: this commit.
 - [ ] T6 — S2 structural lock pin as its own test: observe the acceptance lock through `pg_locks` filtered to
   `current_database()` (the mechanism `test/lock-advisory-database-parity.test.ts` already uses), assert a
   second pool on a different database sees zero such locks, and assert the accepted row lands in the database

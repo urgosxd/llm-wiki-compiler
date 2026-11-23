@@ -33,16 +33,37 @@
  * derivation the package has (`core/lint/finding-id.ts`), and this case pins the part that is its
  * own: the tool serves the id the report carries. The derivation itself, against `node:crypto`
  * over the canonical array, is pinned in `core/lint/finding-id.test.ts`.
+ *
+ * ## Why the second run is the headline case (S6, S5)
+ *
+ * "Accepting a finding makes it stop being reported" is only true if a SECOND run says so, so the
+ * central case here runs the lint twice over one Stack and reads both answers: run 1 reports two
+ * findings of ONE rule, one of the two is accepted through `accept_finding`, and run 2 must report
+ * the sibling while staying silent about the accepted one. The sibling is the whole point — an
+ * acceptance that silenced the RULE would pass a case that only checked "the accepted id is
+ * gone", and that is the bug S6 names.
+ *
+ * Two more properties are pinned where they can be observed and not merely promised: the payload's
+ * `verdict` is the FILTERED set's decision, and the pass `lint_kg` runs writes no row and takes no
+ * advisory lock (S5). The `verdict` half is pinned twice on purpose. No production KG rule declares
+ * a `HIGH` threat yet (`core/lint/lint-stack.ts` records that), so no fixture can make a real
+ * report's decision MOVE; the two threat shapes are therefore pinned through the exported
+ * {@link withoutAcceptedFindings}, which is the function the tool itself calls — and the fixture
+ * level assertion beside them pins that the wire carries the decision that function computed.
  */
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { lintVerdict } from "@repo/foundation";
 import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
 import { createDatabase } from "../db.js";
+import { deriveFindingId, stampFindingIds } from "../core/lint/finding-id.js";
+import type { KgFinding } from "../core/lint/findings.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
-import { deriveFindingId } from "../core/lint/finding-id.js";
 import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
 import { freshDatabaseUrl, newStack } from "../schema-open-classification-harness.js";
 import { withClient } from "../testing/per-run-database.js";
+import { withoutAcceptedFindings } from "./lint-kg.js";
 
 /** The name this suite's client announces, so a server log names the suite that connected. */
 const CLIENT_NAME = "lint-kg-test-client";
@@ -59,10 +80,30 @@ const ORPHAN_FINDING = {
   assumption: "closed-world",
 } as const;
 
+/** One served finding, narrowed to the fields these cases read. */
+interface ServedFinding {
+  readonly id: string;
+  readonly rule: string;
+  readonly subject: string;
+  readonly message: string;
+}
+
+/** One served axis, narrowed to the fields these cases read. */
+interface ServedAxis {
+  readonly axis: string;
+  readonly state: string;
+  readonly count: number;
+  readonly items: readonly { readonly id: string }[];
+}
+
 /** The lint's own answer, as the tool is expected to carry it. */
 interface LintPayload {
-  readonly findings: readonly unknown[];
-  readonly axes: readonly { readonly axis: string }[];
+  readonly findings: readonly ServedFinding[];
+  readonly verdict: {
+    readonly decision: string;
+    readonly causes: readonly ServedFinding[];
+  };
+  readonly axes: readonly ServedAxis[];
 }
 
 /**
@@ -82,6 +123,112 @@ async function stackWithOneOrphan(client: Sql, slug: string): Promise<string> {
     insert into ontology_entities (stack_id, name, type)
     values (${stackId}, 'Ledger', 'SYSTEM')`;
   return stackId;
+}
+
+/**
+ * One Stack holding TWO entities no relationship touches, so A5 fires twice on two subjects.
+ *
+ * Two findings of one rule is what makes S6's sibling assertion possible at all: with one finding
+ * per rule, "the accepted one is gone" and "the rule was silenced" are the same observation.
+ * `Beacon` sorts before `Ledger`, which is the order the report serves them in.
+ *
+ * @param client - The per-run connection the rows are written through.
+ * @param slug - The Stack's own name, unique per case.
+ * @returns The Stack id.
+ */
+async function stackWithTwoOrphans(client: Sql, slug: string): Promise<string> {
+  const stackId = await newStack(client, slug);
+  await client`
+    insert into ontology_entities (stack_id, name, type)
+    values (${stackId}, 'Beacon', 'SYSTEM'), (${stackId}, 'Ledger', 'SYSTEM')`;
+  return stackId;
+}
+
+/** The `lint_kg` report for one Stack, read through the surface an agent would use. */
+async function reportOf(client: Client, stackId: string): Promise<LintPayload> {
+  return payloadOf(await client.callTool({ name: "lint_kg", arguments: { stackId } })) as LintPayload;
+}
+
+/** What one `accept_finding` answer says, narrowed to the fields these cases read. */
+interface AcceptAnswer {
+  readonly outcome?: string;
+  readonly acceptedCount?: number;
+  readonly findingCount?: number;
+}
+
+/**
+ * Ask `accept_finding` for one finding's acceptance, through the surface that writes the store.
+ *
+ * One helper instead of the call spelled inline per case: the acceptance is a step in a longer
+ * story (run 1, the decision, run 2), and a reader should see that story rather than six lines of
+ * argument marshalling in the middle of it.
+ *
+ * @param client - The connected client the tool is called through.
+ * @param stackId - The Stack the finding belongs to.
+ * @param findingId - The live id the report served.
+ * @returns The answer's payload.
+ */
+async function acceptVia(
+  client: Client,
+  stackId: string,
+  findingId: string,
+): Promise<AcceptAnswer> {
+  const answer = await client.callTool({
+    name: "accept_finding",
+    arguments: { stackId, findingId },
+  });
+  return payloadOf(answer) as AcceptAnswer;
+}
+
+/** How many acceptance rows one Stack holds, read straight from the table. */
+async function acceptanceRows(client: Sql, stackId: string): Promise<number> {
+  const rows = await client<{ n: number }[]>`
+    select count(*)::int as n from kg_finding_acceptances where stack_id = ${stackId}`;
+  return rows[0]?.n ?? 0;
+}
+
+/**
+ * How many advisory locks THIS database holds right now, of any key and any scope.
+ *
+ * Filtered to this database because `pg_locks` is cluster-wide, and left unfiltered by key on
+ * purpose: a lock this pass leaked would be some key's leak, and the per-run database belongs to
+ * this process alone, so zero is the honest reading of "the report took nothing".
+ *
+ * @param client - The per-run connection the probe reads through.
+ * @returns The count of advisory locks granted in the current database.
+ */
+async function advisoryLockCount(client: Sql): Promise<number> {
+  const rows = await client<{ n: number }[]>`
+    select count(*)::int as n
+      from pg_locks l
+      join pg_database d on d.oid = l.database
+     where l.locktype = 'advisory' and d.datname = current_database()`;
+  return rows[0]?.n ?? 0;
+}
+
+/**
+ * One orphan finding as a fixture can spell it, with the threat no shipped rule declares.
+ *
+ * `severity: "error"` implies the yellow `MEDIUM` threat through the foundation's default table,
+ * so only an explicit `"HIGH"` reaches the blocking tier — and the point of this helper is to
+ * reach it in a test, which `lint-stack.ts` records no production rule does yet.
+ *
+ * @param subject - The entity name the finding is about.
+ * @param threat - The blocking tier, when the case needs one.
+ * @returns The finding content, with no id — {@link stampFindingIds} stamps those.
+ */
+function orphan(subject: string, threat?: "HIGH"): KgFinding {
+  return {
+    rule: ORPHAN_FINDING.rule,
+    severity: "error",
+    tier: "deterministic",
+    class: "entity",
+    subject,
+    message: `entity "${subject}" has no relationship in this index`,
+    engine: "typescript",
+    assumption: "closed-world",
+    ...(threat === undefined ? {} : { threat }),
+  };
 }
 
 describe("lint_kg — the MCP twin of the KG lint, as advertised", () => {
@@ -150,5 +297,177 @@ describe("lint_kg — the findings and axes it answers with", () => {
     } finally {
       await close();
     }
+  });
+});
+
+describe("lint_kg — a Stack's acceptances take its findings out of the report (S6)", () => {
+  it("reports both findings of one rule, then the sibling alone once the other is accepted", async () => {
+    await withClient(freshDatabaseUrl(), async (client) => {
+      const stackId = await stackWithTwoOrphans(client, "lint-kg-second-run");
+      const database = createDatabase(client);
+      const mcp = await connectMcpClient({ database }, CLIENT_NAME);
+      try {
+        // RUN 1 — one rule speaking twice, over two subjects.
+        const run1 = await reportOf(mcp.client, stackId);
+        expect(run1.findings.map((finding) => finding.rule)).toEqual([
+          "kg.orphan-entity",
+          "kg.orphan-entity",
+        ]);
+        expect(run1.findings.map((finding) => finding.subject)).toEqual(["Beacon", "Ledger"]);
+        expect(run1.verdict).toEqual({ decision: "proceed", causes: [] });
+
+        const accepted = run1.findings.find((finding) => finding.subject === "Ledger")?.id ?? "";
+        const sibling = run1.findings.find((finding) => finding.subject === "Beacon")?.id ?? "";
+        expect(accepted).not.toBe(sibling);
+
+        // THE ACCEPTANCE — one of the two, through the surface that writes the store.
+        const answer = await acceptVia(mcp.client, stackId, accepted);
+        expect(answer.outcome).toBe("accepted");
+        expect(answer.acceptedCount).toBe(1);
+        // The writer recomputes the report itself, unfiltered, so accepting never shrinks it (S3).
+        expect(answer.findingCount).toBe(2);
+
+        // RUN 2 — the accepted finding is gone, and its SIBLING of the same rule is not.
+        const run2 = await reportOf(mcp.client, stackId);
+        expect(run2.findings.map((finding) => finding.id)).toEqual([sibling]);
+        expect(run2.findings.some((finding) => finding.id === accepted)).toBe(false);
+        // The rule still speaks. An acceptance that silenced `kg.orphan-entity` would satisfy the
+        // assertion above and fail this one — and that is the bug S6 names, not a feature.
+        expect(run2.findings.map((finding) => finding.rule)).toContain("kg.orphan-entity");
+        // The decision beside the list agrees with it: `proceed` over what is still reported. No
+        // production KG rule declares a HIGH threat, so this fixture's decision reads `proceed` in
+        // BOTH runs and cannot move; the two shapes that move it are pinned through
+        // `withoutAcceptedFindings` below, which is the function this tool calls.
+        expect(run2.verdict).toEqual({ decision: "proceed", causes: [] });
+
+        // And the axes agree with the findings they sit beside: A5 counts what is still reported,
+        // with the accepted subject gone from its items.
+        const orphans = run2.axes.find((axis) => axis.axis === "A5-orphan-entity");
+        expect(orphans?.count).toBe(1);
+        expect(orphans?.items.map((item) => item.id)).toEqual(["Beacon"]);
+        // The record set and its order are still the aggregate's, not a second composition.
+        expect(run2.axes.map((axis) => axis.axis)).toEqual(run1.axes.map((axis) => axis.axis));
+      } finally {
+        await mcp.close();
+      }
+    });
+  });
+});
+
+describe("lint_kg — the verdict is the FILTERED set's decision (S6)", () => {
+  /** The Stack the hand-built findings are stamped for; any canonical id reads the same. */
+  const STACK = "20efd96a-f6e1-4994-8812-65113f8db4db";
+
+  it("answers `proceed` when the only HIGH finding is the one the Stack accepted", () => {
+    const findings = stampFindingIds(STACK, [orphan("Beacon"), orphan("Ledger", "HIGH")]);
+    // The decision a report that filtered the LIST and kept the unfiltered verdict would serve:
+    // `review`, with a cause the caller can no longer see in the list beside it.
+    expect(lintVerdict(findings).decision).toBe("review");
+
+    const accepted = new Set(
+      findings.filter((finding) => finding.subject === "Ledger").map((finding) => finding.id),
+    );
+    const report = withoutAcceptedFindings(findings, accepted);
+
+    expect(report.findings.map((finding) => finding.subject)).toEqual(["Beacon"]);
+    expect(report.verdict).toEqual({ decision: "proceed", causes: [] });
+  });
+
+  it("keeps `review`, naming the sibling, when both findings carry HIGH", () => {
+    const findings = stampFindingIds(STACK, [orphan("Beacon", "HIGH"), orphan("Ledger", "HIGH")]);
+    const accepted = new Set(
+      findings.filter((finding) => finding.subject === "Ledger").map((finding) => finding.id),
+    );
+
+    const report = withoutAcceptedFindings(findings, accepted);
+
+    expect(report.verdict.decision).toBe("review");
+    expect(report.verdict.causes.map((cause) => cause.subject)).toEqual(["Beacon"]);
+  });
+});
+
+describe("lint_kg — one Stack's acceptance does not silence another Stack (S1)", () => {
+  it("keeps reporting Stack B's own finding after Stack A accepted the same content", async () => {
+    await withClient(freshDatabaseUrl(), async (client) => {
+      const stackA = await stackWithOneOrphan(client, "lint-kg-accept-stack-a");
+      const stackB = await stackWithOneOrphan(client, "lint-kg-accept-stack-b");
+      const database = createDatabase(client);
+      const mcp = await connectMcpClient({ database }, CLIENT_NAME);
+      try {
+        const runA = await reportOf(mcp.client, stackA);
+        const runB = await reportOf(mcp.client, stackB);
+        // One entity of the same name in both Stacks: the two findings are content-identical, so
+        // only the Stack can tell them apart.
+        expect(runA.findings).toHaveLength(1);
+        expect(runB.findings).toHaveLength(1);
+        expect(runA.findings[0]?.subject).toBe(runB.findings[0]?.subject);
+        expect(runA.findings[0]?.message).toBe(runB.findings[0]?.message);
+        expect(runA.findings[0]?.id).not.toBe(runB.findings[0]?.id);
+
+        const acceptedInA = runA.findings[0]?.id ?? "";
+        expect((await acceptVia(mcp.client, stackA, acceptedInA)).outcome).toBe("accepted");
+
+        // A is silent about it now, and B still reports its own — the decision is Stack-scoped.
+        expect((await reportOf(mcp.client, stackA)).findings).toEqual([]);
+        expect((await reportOf(mcp.client, stackB)).findings.map((finding) => finding.id)).toEqual([
+          runB.findings[0]?.id,
+        ]);
+      } finally {
+        await mcp.close();
+      }
+    });
+  });
+});
+
+describe("lint_kg — the pass writes nothing and takes no lock (S5)", () => {
+  it("leaves the store's row count and this database's advisory locks unchanged", async () => {
+    await withClient(freshDatabaseUrl(), async (client) => {
+      const stackId = await stackWithTwoOrphans(client, "lint-kg-read-only");
+      const database = createDatabase(client);
+      const mcp = await connectMcpClient({ database }, CLIENT_NAME);
+      try {
+        // The acceptance has to name a finding the report really carries, or the filtering path
+        // would not run at all and the pin would bracket an inert call.
+        const run1 = await reportOf(mcp.client, stackId);
+        const accepted = run1.findings[0]?.id ?? "";
+        await client`
+          insert into kg_finding_acceptances (stack_id, finding_id, rule)
+          values (${stackId}, ${accepted}, 'kg.orphan-entity')`;
+        const rowsBefore = await acceptanceRows(client, stackId);
+        expect(rowsBefore).toBe(1);
+        expect(await advisoryLockCount(client)).toBe(0);
+
+        const run2 = await reportOf(mcp.client, stackId);
+
+        // Non-vacuity: the filter ran, one finding survives, and the nine axes were measured.
+        expect(run2.findings.map((finding) => finding.id)).not.toContain(accepted);
+        expect(run2.findings).toHaveLength(1);
+        expect(run2.axes).toHaveLength(9);
+        // The pin: one more row was not written, and no advisory lock outlived the call.
+        expect(await acceptanceRows(client, stackId)).toBe(rowsBefore);
+        expect(await advisoryLockCount(client)).toBe(0);
+      } finally {
+        await mcp.close();
+      }
+    });
+  });
+});
+
+describe("lint_kg — a Stack that accepted nothing is answered exactly as before (S6)", () => {
+  it("serves the aggregate's own serialisation, byte for byte", async () => {
+    await withClient(freshDatabaseUrl(), async (client) => {
+      const stackId = await stackWithOneOrphan(client, "lint-kg-no-acceptances");
+      const database = createDatabase(client);
+      // The payload this tool answered before the acceptances were consulted at all.
+      const expected = JSON.stringify(await lintKgStack(database, stackId));
+
+      const mcp = await connectMcpClient({ database }, CLIENT_NAME);
+      try {
+        const answer = await mcp.client.callTool({ name: "lint_kg", arguments: { stackId } });
+        expect(textOf(answer)).toBe(expected);
+      } finally {
+        await mcp.close();
+      }
+    });
   });
 });

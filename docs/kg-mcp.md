@@ -222,12 +222,22 @@ database returns, not as a census of any production graph.
 `stackId`, and nothing else — no `accepted_only`, no `limit`, no filter — and it answers one
 JSON document with **three top-level keys, in this order: `findings`, `verdict`, `axes`**. The
 document is the lint's own result serialised whole rather than an envelope assembled field by
-field here (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:64-65`); the shape is `KgLintResult`
+field here (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:197-201`); the shape is `KgLintResult`
 (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:74-105`) and the literal it is built from
 (`:136-152`) fixes that key order, because the field order of the object it stringifies *is* the
 order on the wire. A document that listed the same fields in another order would be a second
 envelope around one result, free to drift the first time the result gained a field — and it
 gained one in this delivery.
+
+**Two things narrow that serialisation, and neither is an envelope.** A finding of this Stack
+that a human accepted through `accept_finding` is not reported again: the accepted ids are read
+for this Stack only, their findings are dropped from `findings`, and `verdict` plus the axis
+records that are measured *over* findings are recomputed from what survives — so `review` cannot
+outlive the `HIGH` finding it named, and no axis counts a finding the list beside it no longer
+holds (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:198-205`). `A7` and `A11` travel unchanged
+because neither derives from findings. The read is one `select`: the report-only pass writes
+nothing and takes no lock. A Stack that accepted nothing — or whose stored ids name no finding of
+the current report — is answered with the aggregate's own serialisation, byte for byte.
 
 **The key order is the wire, so a client sees what it did not see before.** `verdict` arrives
 *between* `findings` and `axes` because that is where the result declares it
@@ -589,7 +599,7 @@ exactly `baseUrl`, `apiKey` and `fetchImpl` — no pool, no database handle. The
 `McpDependencies` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:287-300`) is what a caller
 injects, and its optional `database` belongs to the two row-reading tools; the HTTP four
 never read it. Those two, `lint_kg` and `accept_finding`, read stored rows through the
-package's own handle (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:63-64`,
+package's own handle (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:196-197`,
 `packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:578-579`) and need no listener at all. For the
 four that do, a stdio process that bound nothing would advertise tools whose every call died
 at a socket, so `serve` binds one itself: `startGraphListener`
@@ -830,7 +840,7 @@ the HTTP API and two read the stored rows: `get_entities` proxies `/aks/v1/entit
 `/aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:557`), and
 `list_stacks` proxies `/stacks`
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:622`), while `lint_kg` and `accept_finding` run
-no provider at all (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:55-66`,
+no provider at all (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:188-207`,
 `packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:572-581`). Those five therefore inherit a boot
 gate they do not need.
 
