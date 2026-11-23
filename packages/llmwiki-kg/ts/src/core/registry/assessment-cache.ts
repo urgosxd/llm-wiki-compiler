@@ -54,6 +54,28 @@
  * the caller's A and B. The ROW stores the canonical pair (that is what the key is derived from and
  * what invalidation matches on), and every function here returns the assessment with the ids the
  * caller handed over, so a hit and a miss are shaped identically.
+ *
+ * ## Why a tombstone is only cleared by a verdict computed AFTER it
+ *
+ * Clearing the tombstone on every write was wrong, and the shape of the mistake is worth stating
+ * because it is invisible from any single call: an assessor call can START before another
+ * transaction invalidates a claim and COMMIT after it. `on conflict ... invalidated_at = null` then
+ * overwrites the tombstone and marks the row valid again, serving an answer computed against claims
+ * that have since changed — an answer that is not merely old but WRONG, presented as current.
+ *
+ * `computed_at` cannot express this, because it is the moment of the WRITE. The question the
+ * tombstone asks is "which claims did the assessor see?", and only the moment the computation
+ * STARTED answers it: a verdict that began before an invalidation saw the pre-invalidation claims
+ * however recently its row was written. So {@link recordAssessment} takes the start instant and
+ * revives the slot only when `invalidated_at <= startedAt`; otherwise it stores the new verdict data
+ * and leaves the tombstone untouched. Nothing is lost and nothing is served: the next lookup still
+ * answers `invalidated`, the caller recomputes, and that computation — which started after the
+ * change — is the one that revives the row.
+ *
+ * Both sides of that comparison are the DATABASE's clock ({@link assessPairWithCache} reads it before
+ * invoking the assessor, `invalidateAssessmentsForClaims` stamps the tombstone with it), because a
+ * skewed application clock deciding whether a verdict is stale is the same defect with a worse
+ * disguise.
  */
 import { sql } from "drizzle-orm";
 
@@ -142,6 +164,13 @@ export interface CachedAssessment {
   readonly explanation: string | undefined;
   /** When the verdict was computed; it does not move when the row is tombstoned. */
   readonly computedAt: string;
+  /**
+   * When a later change stopped this verdict counting, or `undefined` while it counts.
+   *
+   * A record that was written over a contradicting tombstone carries it: the DATA is stored, the row
+   * is still tombstoned, and the caller can see that instead of assuming its write was conclusive.
+   */
+  readonly invalidatedAt: string | undefined;
 }
 
 /**
@@ -212,6 +241,16 @@ export interface RecordAssessmentInput {
   readonly modelVersion: string;
   /** The policy it was produced under. */
   readonly policyVersion: string;
+  /**
+   * When the COMPUTATION started, from the database clock — not when this row was written.
+   *
+   * Omitted means "this write is the computation": the write instant is used, which is what a caller
+   * recording an assessment it just produced inline means. A caller whose assessor ran somewhere else
+   * and took time — {@link assessPairWithCache} is the one in this package — must pass the instant it
+   * read before the assessor was invoked, or a slow assessment can revive a tombstone set while it
+   * was running.
+   */
+  readonly startedAt?: string;
 }
 
 /** What assessing one pair through the cache needs from the caller. */
@@ -228,6 +267,16 @@ export interface AssessPairOutcome {
   readonly cached: boolean;
   /** Which key component missed; `undefined` on a hit. */
   readonly miss: AssessmentCacheMissReason | undefined;
+  /**
+   * `true` when the stored row still does not count: an invalidation landed while the assessor was
+   * running, so the verdict answers claims that have changed since it started.
+   *
+   * The verdict is returned to the caller that asked for it at this instant and is stored so the next
+   * computation is not blind to it, but it is NOT served from the cache: the next lookup still misses
+   * `invalidated`. Silence here would be the defect — a caller that cannot tell a conclusive record
+   * from a contradicted one will treat both as current.
+   */
+  readonly invalidated: boolean;
 }
 
 /**
@@ -258,6 +307,7 @@ function asCachedAssessment(
     evidenceIds: [...row.evidence_ids],
     explanation: row.explanation ?? undefined,
     computedAt: row.computed_at,
+    invalidatedAt: row.invalidated_at ?? undefined,
   };
 }
 
@@ -331,17 +381,28 @@ export async function cachedAssessmentOf(
 }
 
 /**
- * Record a verdict on its unique slot, clearing any tombstone.
+ * Record a verdict on its unique slot, reviving a tombstone only when the verdict postdates it.
  *
  * `on conflict ... do update` rather than a second live row: the tuple IS the cache key, so a
- * recomputed verdict REPLACES the tombstoned one and `invalidated_at` returns to null, which is what
- * makes the slot usable again without a delete. The canonical pair is deliberately NOT rewritten on
- * conflict: it is functionally determined by the key, and leaving it alone means a hash collision
- * shows up as a miss in {@link cachedAssessmentOf} instead of silently re-pointing a stored row.
+ * recomputed verdict REPLACES the row's data without a delete. What it does NOT do is clear the
+ * tombstone unconditionally — that is the defect this guard closes. `invalidated_at` returns to null
+ * only when it is null already or not later than {@link RecordAssessmentInput.startedAt}, so a
+ * verdict computed before an invalidation cannot present itself as current; the row's DATA is
+ * written either way, and the tombstone it contradicts stays exactly where it was.
+ *
+ * The comparison is inverted here (`>` keeps the tombstone) rather than written as
+ * `invalidated_at <= startedAt` because SQL's three-valued logic then does the right thing for a
+ * live row without a second branch: `null > startedAt` is null, which is not true, so the column
+ * becomes null — the row stays live, exactly as it was.
+ *
+ * The canonical pair is deliberately NOT rewritten on conflict: it is functionally determined by the
+ * key, and leaving it alone means a hash collision shows up as a miss in {@link cachedAssessmentOf}
+ * instead of silently re-pointing a stored row.
  *
  * @param tx - Transaction the verdict is recorded in, with this Stack's content only.
- * @param input - The assessment, the pair it answers, and the two versions of the question.
- * @returns The verdict as stored.
+ * @param input - The assessment, the pair it answers, the two versions of the question, and when
+ *   the computation that produced it started.
+ * @returns The verdict as stored, tombstone included, so a caller can see an inconclusive record.
  */
 export async function recordAssessment(
   tx: Database,
@@ -367,7 +428,12 @@ export async function recordAssessment(
           explanation = excluded.explanation,
           evidence_ids = excluded.evidence_ids,
           computed_at = excluded.computed_at,
-          invalidated_at = null
+          invalidated_at = case
+            when semantic_assessment_cache.invalidated_at
+                 > coalesce(${input.startedAt ?? null}::timestamptz, clock_timestamp())
+              then semantic_assessment_cache.invalidated_at
+            else null
+          end
     returning ${sql.raw(CACHE_COLUMNS)}
   `);
   const row = rows[0];
@@ -416,22 +482,39 @@ export async function invalidateAssessmentsForClaims(
  * The assessor is called at most once and only on a miss, and its answer is recorded before it is
  * returned, so the next compile over the same pair pays nothing.
  *
+ * The start instant is read from the database BEFORE the assessor is invoked and handed to
+ * {@link recordAssessment}, which is what stops a verdict computed against claims that changed
+ * mid-flight from reviving the tombstone that change produced. It cannot be the write instant: the
+ * assessor may take seconds, and the invalidation it has to be compared against can land inside
+ * them.
+ *
  * @param tx - Transaction the assessment runs in, with this Stack's content only.
  * @param input - The pair, the versions of the question, and the assessor to call on a miss.
- * @returns The verdict, whether it came from the cache, and which component missed.
+ * @returns The verdict, whether it came from the cache, which component missed, and whether the
+ *   stored row is still tombstoned by a change that landed while the assessor ran.
  */
 export async function assessPairWithCache(
   tx: Database,
   input: AssessPairWithCacheInput,
 ): Promise<AssessPairOutcome> {
   const cached = await cachedAssessmentOf(tx, input);
-  if (cached.status === "hit") return { assessment: cached.assessment, cached: true, miss: undefined };
+  if (cached.status === "hit") {
+    return { assessment: cached.assessment, cached: true, miss: undefined, invalidated: false };
+  }
+  const [started] = await tx.execute<{ at: string }>(sql`select clock_timestamp()::text as at`);
+  if (started === undefined) throw new Error("the cache could not read its own clock");
   const fresh = await input.assess(input.claimAId, input.claimBId);
   const assessment = await recordAssessment(tx, {
     stack: input.stack,
     assessment: fresh,
     modelVersion: input.modelVersion,
     policyVersion: input.policyVersion,
+    startedAt: started.at,
   });
-  return { assessment, cached: false, miss: cached.reason };
+  return {
+    assessment,
+    cached: false,
+    miss: cached.reason,
+    invalidated: assessment.invalidatedAt !== undefined,
+  };
 }

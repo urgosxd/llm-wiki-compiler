@@ -40,7 +40,7 @@ import {
 } from "./assessment-cache.js";
 import type { AssessPairOutcome, CachedAssessmentLookup } from "./assessment-cache.js";
 import { inTransaction as inTransactionOn, newStack } from "./case-harness.js";
-import type { SemanticConflictAssessment } from "../semantic/types.js";
+import type { SemanticConflictAssessment, SemanticClassification } from "../semantic/types.js";
 
 /** This process's database, and the gate for every test below. */
 const probe = await suiteDatabase("The semantic assessment cache needs a Postgres database.");
@@ -81,13 +81,19 @@ async function inTransaction<T>(work: (tx: Database) => Promise<T>): Promise<T> 
  * The assessment a scripted assessor answers with.
  *
  * The pair ids follow the caller's order, exactly as `core/semantic/types.ts` says an assessment's
- * two ids do, so the cache is never handed a differently-shaped value than the real one.
+ * two ids do, so the cache is never handed a differently-shaped value than the real one. The
+ * classification is a parameter because one case below records a DIFFERENT verdict data over a row
+ * it must not revive, which is how "the data was written" becomes observable.
  */
-function assessmentOf(claimAId: string, claimBId: string): SemanticConflictAssessment {
+function assessmentOf(
+  claimAId: string,
+  claimBId: string,
+  classification: SemanticClassification = "direct_contradiction",
+): SemanticConflictAssessment {
   return {
     claimAId,
     claimBId,
-    classification: "direct_contradiction",
+    classification,
     confidence: 0.92,
     evidenceIds: ["evidence-one", "evidence-two"],
     explanation: "the two claims deny each other in one context",
@@ -154,6 +160,18 @@ async function lookup(
 /** A lookup reduced to one word, so `toEqual` prints `hit` where it expected a miss reason. */
 function verdictOf(result: CachedAssessmentLookup): string {
   return result.status === "hit" ? "hit" : result.reason;
+}
+
+/**
+ * The database's own clock, as text, which is the clock both sides of the revival comparison use.
+ *
+ * A test cannot model "the assessor started before the invalidation committed and finished after it"
+ * with the process clock: `invalidated_at` is stamped by Postgres, so a start time taken here is
+ * only comparable to it when both come from the same clock.
+ */
+async function databaseNow(tx: Database): Promise<string> {
+  const rows = await tx.execute<{ at: string }>(sql`select clock_timestamp()::text as at`);
+  return rows[0]?.at ?? "";
 }
 
 it("invalidates only the assessments the changed claim takes part in", async () => {
@@ -234,6 +252,103 @@ it("names the key component that produced the miss", async () => {
         policyVersion: RECORDED_POLICY,
       },
     ]);
+  });
+});
+
+it("never revives a cache row a later invalidation contradicts", async () => {
+  await inTransaction(async (tx) => {
+    const stackId = await newStack(tx);
+    const stack = { id: stackId };
+    const pair = PAIRS[0] as readonly [string, string];
+    const assessor = countingAssessor();
+    await learn(tx, stackId, assessor, pair);
+
+    // The race: the assessor STARTED before the claim changed and its row lands after the
+    // tombstone. Its verdict answers claims that are no longer the claims that exist.
+    const startedBeforeChange = await databaseNow(tx);
+    expect(await invalidateAssessmentsForClaims(tx, stack, [pair[0]])).toBe(1);
+    const late = await recordAssessment(tx, {
+      stack,
+      assessment: assessmentOf(pair[0], pair[1], "partial_conflict"),
+      modelVersion: MODEL_VERSION,
+      policyVersion: RECORDED_POLICY,
+      startedAt: startedBeforeChange,
+    });
+    // The verdict DATA is stored; the tombstone it contradicts is left exactly where it was.
+    expect({
+      data: late.classification,
+      tombstoned: late.invalidatedAt !== undefined,
+      reason: verdictOf(await lookup(tx, stackId, pair)),
+    }).toEqual({ data: "partial_conflict", tombstoned: true, reason: "invalidated" });
+
+    // A computation that started AFTER the change answers the claims as they are now, so it may
+    // revive the slot. Without this half the guard could be a blanket "never revive".
+    const startedAfterChange = await databaseNow(tx);
+    await recordAssessment(tx, {
+      stack,
+      assessment: assessmentOf(pair[0], pair[1]),
+      modelVersion: MODEL_VERSION,
+      policyVersion: RECORDED_POLICY,
+      startedAt: startedAfterChange,
+    });
+    expect({ reason: verdictOf(await lookup(tx, stackId, pair)) }).toEqual({ reason: "hit" });
+  });
+});
+
+it("tombstones a pair when the changed claim is the one that sorts SECOND", async () => {
+  await inTransaction(async (tx) => {
+    const stackId = await newStack(tx);
+    const pair = PAIRS[2] as readonly [string, string];
+    // Derived, not assumed: whichever id sorts second is what the row stores as `claim_b_id`, and
+    // a fixture whose literal order is not canonical would make this test prove the a branch twice.
+    const second = [...pair].sort()[1] as string;
+    const assessor = countingAssessor();
+    await learn(tx, stackId, assessor, pair);
+    const tombstoned = await invalidateAssessmentsForClaims(tx, { id: stackId }, [second]);
+
+    expect({ second, tombstoned, reason: verdictOf(await lookup(tx, stackId, pair)) }).toEqual({
+      second: "claim-six",
+      tombstoned: 1,
+      reason: "invalidated",
+    });
+  });
+});
+
+it("tombstones every model version's row for a pair whose claim changed", async () => {
+  await inTransaction(async (tx) => {
+    const stackId = await newStack(tx);
+    const pair = PAIRS[0] as readonly [string, string];
+    const assessor = countingAssessor();
+    await learn(tx, stackId, assessor, pair, MODEL_VERSION);
+    await learn(tx, stackId, assessor, pair, NEXT_MODEL);
+    // The claim that sorts FIRST, so this case measures the model dimension and not the b branch.
+    const tombstoned = await invalidateAssessmentsForClaims(tx, { id: stackId }, [pair[0]]);
+
+    expect({
+      tombstoned,
+      rows: await cacheRowCount(tx, stackId),
+      newest: verdictOf(await lookup(tx, stackId, pair, NEXT_MODEL)),
+      oldest: verdictOf(await lookup(tx, stackId, pair, MODEL_VERSION)),
+    }).toEqual({ tombstoned: 2, rows: 2, newest: "invalidated", oldest: "invalidated" });
+  });
+});
+
+it("keeps one Stack's cached verdicts out of another Stack's reach", async () => {
+  await inTransaction(async (tx) => {
+    const owner = await newStack(tx);
+    const neighbour = await newStack(tx);
+    const pair = PAIRS[0] as readonly [string, string];
+    const assessor = countingAssessor();
+    await learn(tx, owner, assessor, pair);
+
+    const seenByNeighbour = verdictOf(await lookup(tx, neighbour, pair));
+    const tombstoned = await invalidateAssessmentsForClaims(tx, { id: neighbour }, [pair[0]]);
+    expect({
+      reason: seenByNeighbour,
+      tombstoned,
+      owner: verdictOf(await lookup(tx, owner, pair)),
+      calls: assessor.calls(),
+    }).toEqual({ reason: "no_row", tombstoned: 0, owner: "hit", calls: 1 });
   });
 });
 
