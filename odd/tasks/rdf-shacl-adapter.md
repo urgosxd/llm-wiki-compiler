@@ -25,7 +25,7 @@ Feature of branch `feat/rdf-shacl-adapter`. Delivers a read-only RDF projection,
 | ID | Specs | Route | What | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1, S6, S7 | gentle-ai-worker | Feature document plus `n3` and `@types/n3` declared following the pattern of a library `@repo/kg` imports at runtime. | e5980284 |
-| T2 | S1 | gentle-ai-worker | Read-only projection `core/rdf/projection.ts` (stack rows plus declared ontology to RDF/JS quads) and its round-trip parity test over a named population. | pending |
+| T2 | S1 | gentle-ai-worker | Read-only projection `core/rdf/projection.ts` (stack rows plus declared ontology to RDF/JS quads) and its round-trip parity test over a named population. | bed6d1c8 |
 | T3 | S3 | gentle-ai-worker | `KgFinding` gains `engine` and `assumption`; every producer states them; finding ids stay stable for unchanged inputs. | pending |
 | T4 | S2, S5, S6 | gentle-ai-worker | First SHACL shapes for declared types and domain/range; A9 re-implemented on the SHACL engine and its TypeScript comparison deleted in the same commit. | pending |
 | T5 | S4 | gentle-ai-worker | Free-form stack pin: no declarations means no shapes and no new findings; superseded rows keep participating as the SQL path does today. | pending |
@@ -58,3 +58,13 @@ Read from npm registry metadata: `n3@2.13.12` 930 KiB, 11 packages, no shipped t
 **L4 — OWL axiom proposals (never applied in this unit, per S5).**
 
 Empty at the start. Any axiom a task author believes obviously correct is written here as a proposal with its evidence, and not declared.
+
+**L5 — rulings after T1, and the projection's scope.**
+
+- Manager ruling on the substitution (verbatim intent): `n3` + `rdf-validate-shacl` approved, `shacl-engine` rejected. The maintainer column the ruling demanded, added symmetrically: `rdf-validate-shacl` — Zazuko, **3 maintainers**, latest `0.7.0` published 2026-11-17; `shacl-engine` — **single maintainer** (bergos), `1.1.3` published 2026-10-11. Size and shipped types carry the decision; maintainer count does not differ in the substitute's disfavour.
+- Manager ruling: the migration needs a **differential**, not a code review. Because `rdf-validate-shacl` runs its own engine rather than wrapping `shacl-engine`, its A9 verdicts are a different implementation's verdicts, so both implementations run over one shared corpus and their findings are compared node by node **before** the TypeScript A9 is deleted. T4 therefore ends in a single commit that makes SHACL authoritative; a differential that disagrees stops T4 without deleting anything.
+- Manager ruling: `sh:ValidationReport`/`sh:ValidationResult` stays the finding's carrier; a field that is missing is added **beside** the report, never inside a rewritten one.
+- Ruling on T1's R2: accepted. The `@types/node` 25.6.0 -> 24.19.2 re-dedupe is dev-only, reproduced from a pristine base, and the resolver's doing; T7's gate is the proof it is inert.
+- Ruling on T1's R1: the root `n3` entry is **deferred to T4**, in the same commit as the first import reachable from the published bundle, together with the `.fallowrc.json` ignore entry and the `test/declared-dependencies-wiring.test.ts` update. Measured reason: a root entry today makes `fallow:ci` report "Unused dependencies (1): n3", and adding it earlier only moves that failure into a task that cannot justify it.
+- Quad factory: `n3`'s `DataFactory`. `n3` is already a direct `@repo/kg` dependency, so `@rdfjs/data-model` is not added as a fourth package.
+- Scope decision (Lead): the projection covers **every row the SQL path reads** — the data graph. S4's "typed subset" governs which **shapes** are emitted over that projection, not which rows are projected. Projecting only typed rows would make S1's parity unprovable: the rows left out would be exactly the ones nobody counts.
