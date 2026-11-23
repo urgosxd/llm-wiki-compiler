@@ -32,8 +32,9 @@ Feature of branch `feat/rdf-shacl-adapter`. Delivers a read-only RDF projection,
 | T4 | S2, S5, S6 | gentle-ai-worker | First SHACL shapes for declared types and domain/range; A9 re-implemented on the SHACL engine and its TypeScript comparison deleted in the same commit. | f4a4b7e7+f7611852 |
 | T4b | S7 | gentle-ai-worker | Bring the tests T4 added inside the house-rule lint ratchet, so the new files meet the size rules the gate enforces rather than freezing a violation. | 5a8eb9ad |
 | T5 | S4 | gentle-ai-worker | Free-form stack pin: no declarations means no shapes and no new findings; superseded rows keep participating as the SQL path does today. | b45cae1f |
-| T6 | S5, S6, S7 | gentle-ai-worker | Documentation for the new engine/assumption fields and the shape set, plus the OWL axiom proposals section (proposals only, nothing applied). | pending |
-| T7 | S7, S8 | gentle-ai-verify | Gate of record on the handed-off head with per-file delta accounting. | pending |
+| T6 | S5, S6, S7 | gentle-ai-worker | Documentation for the new engine/assumption fields and the shape set, plus the OWL axiom proposals section (proposals only, nothing applied). | 4d10cc97+73ac7054 |
+| T7 | S7, S8 | gentle-ai-verify | Gate of record on the handed-off head with per-file delta accounting. No commit of its own: the gate produced evidence, not code, and the only commit after that head is this documentation one. | done: gate on 6666e742 |
+| T8 | S5, S7 | gentle-ai-worker | Pay all ten `fallow:kg` findings at the cause with no suppression, and pin the S5 no-entailment rule. | 6666e742 |
 
 ## Log
 
@@ -121,3 +122,13 @@ shas named commits that are no longer in it. Corrected: **T1** `e5980284` -> `68
 `c1313eb6` -> `f7611852` (same subject, rebased; `f4a4b7e7` was already right); **T5** `pending` ->
 `b45cae1f`, because T5 ran and its commit is on the branch. **Added:** T4b, the house-rule lint
 repair `5a8eb9ad`, which was in the history and in no row. T6 and T7 stay `pending`.
+
+**L8 — the gate of record, and the red static gate it did not hide.**
+
+- First run, head `73ac7054`: the suite was **green** (`turbo run test --filter=//`, exit 0, 1059 files / 7733 tests, 7721 passed + 12 skipped, `1 successful`, `Cached: 0`, no container reap) while `gates:static` exited **1** on `fallow:kg`: 7 dead-code and 3 duplication findings, all attributed `introduced`. That is a partial outcome, so S7 was returned as a failure rather than as a pass with a note.
+- T8 paid all ten at the cause with no suppression — four symbols un-exported, one corpus constant deleted because nothing read it, three needless `export` keywords dropped, and the three clone groups resolved by named helpers; the cross-file pair was resolved by making the two helpers genuinely different (projection pins emission order as a fact, a generated class list has none), which measured `duplicated_lines: 0`, `clone_groups: 0`.
+- Final gate, head `6666e742`: `BUILD_EXIT=0`, `STATIC_EXIT=0` (`tsc`, `typecheck:kg`, `typecheck:tests`, `fallow:ci`, `fallow:kg`, `lint` — all ok), `GATE_EXIT=0`, **1060 files / 7735 tests, 7723 passed + 12 skipped, `1 successful`, `Cached: 0`**.
+- Delta against base `6f9015f6` (1056 files / 7690 tests): **+4 files, +45 tests**, reconciled per file with counts, remainder 0 — new `projection.test.ts` 8, `shapes.test.ts` 9, `validate.test.ts` 12, `no-entailment.test.ts` 2; modified `served-prose-citations` +1, `lint-stack` +3, `missing-relation` +1, `orphan-entity` +1, `relationship-consistency` +2, `type-consistency` +1, `accept-finding` +1, `declared-dependencies-wiring` +4; six files unchanged in count. Files and case lines are the git-verified half; absolute totals are arithmetic from the run's own summary. `differential.test.ts` is absent from the final delta by design.
+- Skips: 12, unchanged from base, none in a changed file. `jev/vendor-contract.test.ts` reports **SKIPPED** with `TYPESAFE_API_KEY absent — the vendor contract is UNVERIFIED in this run`; it is never a pass, and CI must never be given that key.
+- Independent of the suite, an external probe over the projection, shapes and engine returned 28/28 passing checks, including disjoint entity/relationship type classes and an unattributable result surfacing as `kg.relationship-unattributed-result` rather than a counter.
+- S5 is the only spec whose behaviour predates the pin, so its two cases went green on first run — recorded as a characterization pin, not as a failing-first test.
