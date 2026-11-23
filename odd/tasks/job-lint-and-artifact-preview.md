@@ -1,0 +1,154 @@
+# job-lint-and-artifact-preview
+
+Put the lint phase into the ingest job and let a refused ingest's prepared artifact be read before the decision, both as additive contract surface, with the OpenAPI document and its pin moving in the same commit. Branch `feat/job-lint-and-artifact-preview`, base commit `59bc4cc8`. One Manager assignment; the job half is one unit (T1+T4), the preview half is one unit (T2), and each unit carries its own OpenAPI and pin changes (T3 is folded into both).
+
+## Specs
+
+### S1 — The job carries the lint phase
+
+Requirement, verbatim: *"Add lint state to the job model: whether lint has run, the verdict (proceed / review / dismiss), the finding count by threat, and **whether it blocked**."* And: *"Quote the existing state types rather than inventing parallel ones — `IngestStatus` (`types.ts:75-80`) and `CompileStatus` (`:100-106`) are the vocabulary a client already renders. **Do not rename or reorder them; a client written against the current OpenAPI must not break.**"*
+
+Measured reality at `59bc4cc8`:
+
+- `grep -c "Lint" packages/wiki/src/services/ingest/jobs/types.ts` → **0**, exit 1. The gap is real.
+- The job model is `export interface IngestJob` (`types.ts:165`), with `ingest: IngestDimensionState` and `compile: CompileDimensionState`. `IngestStatus` (`:75-80`) is `"queued" | "running" | "succeeded" | "unchanged" | "failed"`; `CompileStatus` (`:98-106`) is `"skipped" | "busy" | "queued" | "running" | "succeeded" | "failed"`.
+- The ONLY lint chokepoint on the ingest path is `coordinator.ts:774-791`: `findings = options.classifyThreats?.(input) ?? []`. `IngestDimensionsOptions.classifyThreats` (`coordinator.ts:135-159`) records in its own doc comment: *"NO PRODUCTION CALLER SUPPLIES THIS IN THIS UNIT"*. No production rule declares `HIGH` (the default table maps `error` → `MEDIUM`, `foundation/src/lint-threat.ts:76-83`), and its only supplier is the fixture in `test/lint-threat-blocking.test.ts`.
+- `jobs/run.ts` and `jobs/compile-observer.ts` grep clean for `lint|verdict|finding|threat` (NOT PRESENT). `compile-observer.ts:31-49` (`reportCompileStage`) only forwards stages.
+- A refusing run throws `IngestBlockedByThreat`, whose verdict is a PUBLIC member: `constructor(readonly verdict: LintVerdict<LintResult>, dimensionRuns, readonly pending?: ReviewHoldPending)`. `jobs/run.ts:438-447` is the catch site that already patches the job to `failed`.
+
+Design: an additive, OPTIONAL `lint` field on `IngestJob`, carrying `verdict`, `findingsByThreat`, `findingCount`, `blocked`. It is populated ONLY from a verdict that refused the run, read off the caught `IngestBlockedByThreat` at `run.ts:438`. The verdict vocabulary is `LintVerdict["decision"]` (`foundation/src/lint-verdict.ts:106-125`) and the threat vocabulary is `Threat` (`foundation/src/lint-threat.ts:38-41`) — existing types, not parallel ones.
+
+**Declared limitation, and it is not a silent one.** `proceed` is NOT carried, because with no production supplier for `classifyThreats` a `proceed` verdict is indistinguishable from "no lint ran"; carrying it would assert something false. That makes the field present only where a hold exists — the same reachability as the 409, which the document already pins as unreachable in production (`caveats.test.ts`, "says the 409 is unreachable in production on POST /api/ingest"). A job field carrying `ran`/`proceed` for every run needs `coordinator.ts:774-791` (where a classifier's presence is knowable), which this assignment's surface boundary forbids — see the follow-up in S7.
+
+`IngestStatus` and `CompileStatus` are NOT renamed, reordered or extended; their documented enums stay byte-identical, because `state-pins.test.ts` compares the documented enum against the source union member for member.
+
+### S2 — A refused ingest must let the client fetch the prepared artifact before deciding
+
+Requirement, verbatim: *"Key it by the pending token from the `409`. **The preview must be read-only: no graph writes, no acceptance recorded, no artifact path exposed that a caller could use to write.** Prove read-only by the same means the enforcement unit used — the transactional boundary, not an absent exception."*
+
+Measured reality:
+
+- The token names a durable record: `PendingResolution` (`services/resolution/types.ts:57-104`) carries `token`, `stackId`, `createdAt`, `expiresAt`, `status`, `resolutionKeys`, `evidenceFingerprints`, `findingIds`, `remediation`, and `readonly artifact: StoredWikiWrite` (`:104`).
+- A read-only loader already exists: `readPendingResolution(root, token)` (`pending-store.ts:534`). It returns the whole record, artifact included.
+- The listing deliberately strips the artifact: `viewOf` (`resolution-actions.ts:460-470`) and `PendingResolutionView` (`:192`) omit it, documented as *"WITHOUT the held artifact ... The artifact is reached only by the justify that commits it."*
+- The 409 body carries `token`, `resolutionKeys` and `remediation` only — `ReviewHoldPending = Pick<ReviewHold, "resolutionKeys" | "remediation"> & Pick<ReviewHoldResult, "token">` (`review-hold.ts:96-97`).
+- `api-resolutions.ts` is POST-only, matches `{token}/{justify|reject}` by suffix (`DECISIONS`, `:73`), and answers refusals through one envelope (`:112-118`).
+
+Design: `POST /api/ingest/resolutions/{token}/preview` in `packages/api/src/host/api-resolutions.ts`, reading through `readPendingResolution` and nothing else. POST because this module routes POST only; the read-only property is asserted by effect, not by the verb.
+
+Read-only is proved by boundary, not by absence of an exception: after a preview, the record's `status` is still `pending`, the record file's bytes are unchanged, and the preview body carries no filesystem path. The test pairs that with a NEGATIVE CONTROL — a `justify` on the same token DOES move the status and DOES record acceptance — so a preview that had secretly written would be detectable, and the assertion is not vacuous.
+
+### S3 — The preview must show what is being justified
+
+Requirement, verbatim: *"Per pending finding: the finding, the affected entity or relationship, the claim or text that triggered it, and `whatMustChange` (already exists at `linter/remediation.ts:65-73`). **A preview that shows a finding id and nothing else does not let a human decide.**"*
+
+Measured reality:
+
+- `FindingRemediation` (`linter/remediation.ts:41-49`) is exactly `{ findingId, whatIsWrong, whatMustChange }`.
+- `remediationFor` (`remediation.ts:166-178`) builds `whatIsWrong` as `guidance.whatIsWrong` followed by `" Reported at " + whereOf(finding) + ": " + finding.message` — so the location AND the triggering claim text are already inside `whatIsWrong`.
+- The record also carries `resolutionKeys` and `evidenceFingerprints`, which name the contradiction a decision resolves.
+
+Design: the preview returns, per pending finding, `findingId`, `whatIsWrong` (carrying location and the triggering text) and `whatMustChange`, alongside `resolutionKeys` and `evidenceFingerprints`. That is the finding, the claim that triggered it and the fix.
+
+**Declared structural gap.** The affected entity as a STRUCTURED field (`LintResult.entityType`, `linter/types.ts:48-77`) is not transported: the hold carries the findings (`ReviewHold.findings: readonly IdentifiedLintResult[]`, `review-hold.ts:44`) but the durable record persists only `findingIds` + formatted `remediation` (`resolution/types.ts:57-104`), and the store that writes it (`services/resolution/**`) is outside this assignment's surfaces. The entity is therefore present only as text inside `whatIsWrong`. Persisting `findings` onto `PendingResolution` is the follow-up that closes it; it is NOT modelled here as a field that would be empty.
+
+### S4 — `MEDIUM` never blocks, and only the KG can emit `HIGH`
+
+Requirement, verbatim: *"Both are product decisions. **Pin, by observable effect, that a job whose only findings are `MEDIUM` succeeds and writes its rows.** And **do not model a wiki `HIGH`.**"*
+
+Measured reality: `threatForSeverity` (`foundation/src/lint-threat.ts:76-83`) maps `info` → `LOW` and both `warning` and `error` → `MEDIUM`; `HIGH` is reachable only through `ThreatBearing.threat` declared explicitly by a rule (`:46-50`). `lintVerdict` (`lint-verdict.ts:135-142`) blocks only on `threatOf(finding) === "HIGH"`.
+
+Design: one pin asserting that a run whose only findings are `MEDIUM` — supplied through the same `classifyThreats` seam the existing fixture uses — settles `succeeded` and writes its rows. No wiki predicate, table or constant is introduced that could produce a wiki `HIGH`.
+
+### S5 — Do not invent what cannot be transported
+
+Requirement, verbatim: *"If the prepared artifact in a given dimension genuinely cannot be surfaced without a write, **say so with the `path:line` that prevents it and declare the gap**, rather than modelling a field that will be empty in production. **The OpenAPI pin added today fails when a documented field has no `x-source`; keep that property.**"*
+
+What CAN be surfaced: `StoredWikiWrite` is `{ input: DimensionInput; slug: string; writeStatus: WriteStatus }` (`dimensions/wiki/store-dimension.ts`) — pure data, no filesystem path and no opaque handle, so previewing `slug` and `writeStatus` cannot hand a caller a writable handle.
+
+What CANNOT be surfaced, with the line that prevents it: **the compiled pages.** `resolution/types.ts:25-28` states it: *"The record holds NO compiled pages and NO source document ... the compiled pages do not exist yet — they are produced BY the commit."* The preview therefore shows the prepared write, never compiled pages, and every documented node keeps its `x-source` + `x-source-anchor` so `assertXSourceHolds` (`parity/openapi-ingest/x-source.ts`) keeps failing on an unsourced field.
+
+### S6 — Both gaps are `item 3`
+
+Requirement, verbatim: *"The job payload is a consumed contract — an ingest job is polled by clients. **Additive fields are fine; changing or removing an existing one is not.** Say which items you considered and why they do or do not hold."*
+
+| Item | Holds? | Why |
+|---|---|---|
+| 1 — data or irreversible effects | No | No migration: the job rides in the `payload` jsonb column (`job-store.ts:91-131`), so a new optional field is additive for old rows (absent → undefined). The pending record gains no field, so no stored format changes. |
+| 2 — security | No | No auth, guard or credential changes; the preview cannot write and exposes no path. |
+| 3 — changing a consumed contract | **YES** | The job payload is polled by clients, and the OpenAPI pin compares the documented enum member for member. Additive only; `IngestStatus`/`CompileStatus` unchanged; the preview is a NEW path, so no existing operation changes. |
+| 4 — concurrency | No | No lock, ordering or transaction change; the preview performs no write at all. |
+| 5 — delivery or environment | No | No dependency, CI or installer change. The gate is run, not modified. |
+| 6 — no test catches a regression | No | Every spec above gets a pin whose RED is observed first. |
+
+### S7 — Environment and gate
+
+Requirement, verbatim: *"Node 24 only, `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH"`. **No `--no-verify`, no `HUSKY=0` — if either is used, report it as a violation, do not conceal it.** **One gate run at a time.** Gate of record: `turbo run test --filter=//`, numeric `$?` from an unpiped invocation, `TESTCONTAINERS_REUSE_ENABLE` unset, **nothing committed after the gate**. Base `59bc4cc8` = **1093 passed + 5 skipped files / 8006 passed + 12 skipped tests**, measured by that branch's own gate. Account for every delta per test file with its count, say which half is git-verified, **and name the base you measured from.**"*
+
+Measured: HEAD **is** `59bc4cc8`; tree clean; `origin/main` = `6b1144cc` is an ancestor. `node --version` → `v24.21.0`, `corepack pnpm --version` → `11.5.0`, matching `packageManager` and `engines.node: ^24`. **`node_modules` does not exist in this worktree** (no `.pnpm`, no `.package-lock.json`), so `test/global-setup.ts` would refuse before the suite runs; `corepack pnpm install --frozen-lockfile` is the fix and is T0.
+
+**Required follow-up outside this assignment's surfaces (declared, not attempted):** a job field that reports `ran` and a `proceed` verdict for EVERY ingest needs the chokepoint at `packages/wiki/src/dimensions/coordinator.ts:774-791`, and the hooks are supplied from `packages/wiki/src/services/ingest/service.ts:553`; both are excluded by the surface boundary, so this is a required follow-up rather than a change made here.
+
+### S8 — Update the OpenAPI in the same unit
+
+Requirement, verbatim: *"`docs/openapi/ingest.openapi.json` and its pin live in `packages/api/src/parity/openapi-ingest/`. **A new field that the spec does not carry is the drift the pin exists to catch — so the spec and the code move together, in one commit, and the pin must go red before it goes green.** Report the RED verbatim."*
+
+Measured reality: the absence is ACTIVELY pinned. `parity/openapi-ingest/selectors.ts` exports `assertNoForbiddenJobProperties`; `caveats.test.ts` asserts "declares no lint property on any job schema" (via `assertNoForbiddenJobProperties(/lint/i)`) and that the `IngestJob` description contains the no-lint phrase; `flow-labels.test.ts` asserts "models no field for pages, a preview, a diff or an artifact on any job schema"; `route-coverage.test.ts` compares documented paths to the live dispatcher in BOTH directions.
+
+Design: the job-lint unit (T1) and the preview unit (T2) each carry their own document change and pin inversion, so every commit is self-consistent. The `/lint/i` prohibition is inverted into a pin that asserts the new field IS present and IS sourced; the `pages|preview|diff|artifact` prohibition on JOB schemas stays, because the preview is a route and not a job field. `IngestStatus`/`CompileStatus` enum order is untouched.
+
+## Tasks
+
+- T0 — doc + environment (`odd/tasks/job-lint-and-artifact-preview.md`, `corepack pnpm install --frozen-lockfile`) — route: worker — commit: (this commit) — in progress
+- T1 — S1, S4 (job lint state, additive; MEDIUM-only pin; no wiki HIGH) — route: worker — commit: pending — pending
+- T2 — S2, S3, S5 (read-only preview keyed by token; per-finding content; declared artifact gap) — route: worker — commit: pending — pending
+- T3 — S8 (OpenAPI + pin, RED verbatim → GREEN) folded into T1 and T2, one document change per unit — route: worker — commit: pending — pending
+- T4 — S7 (gate of record, one run, unpiped `$?`, per-file delta accounting) — route: verify — commit: no commit after the gate — pending
+
+## Log
+
+L1: Project assignment for branch feat/job-lint-and-artifact-preview:
+
+LARGE tracked feature. Create `odd/tasks/job-lint-and-artifact-preview.md` (header, numbered `## Specs`, `## Tasks`, `## Log` whose `L1` is the human's requirement verbatim). Do not push, do not merge.
+
+## The two gaps this closes, both measured today
+`docs/openapi/ingest.openapi.json` (merged at `59bc4cc8`) records both as explicit gaps, each with a pin that fails if anyone invents the field:
+
+1. **The lint state is not in the job.** `grep -c "Lint" packages/wiki/src/services/ingest/jobs/types.ts` → **0**. A client polling a job cannot tell whether linting ran, what it found, or whether it blocked. The only way to see findings is a separate `POST /api/lint` call.
+2. **The compiled artifact is not transported before the decision.** `IngestJob` carries counters, not pages or findings; the `409` carries only `pending`; the artifact is persisted (`resolution/types.ts:103-104`) and its path reaches the client **after** commit. **So a human is asked to justify something they cannot see.**
+
+## The human's UI flow, verbatim, because it defines what these fields are for
+*"el usuario ingesta, al finalizar la compilación se corre el linter, si hay errores HIGH se bloquea y hace preguntas, si el user responde una justificación concluye todo y se guarda la justificación, si decide que debe corregir se hará el rollback de todo y se volverá a un estado inicial."*
+
+Every step of that stepper needs to be renderable from the job plus one preview call. **If a step cannot be rendered from what you build, say which and why.**
+
+S1 — The job carries the lint phase. Add lint state to the job model: whether lint has run, the verdict (proceed / review / dismiss), the finding count by threat, and **whether it blocked**. **Quote the existing state types rather than inventing parallel ones** — `IngestStatus` (`types.ts:75-80`) and `CompileStatus` (`:100-106`) are the vocabulary a client already renders. **Do not rename or reorder them; a client written against the current OpenAPI must not break.**
+
+S2 — A refused ingest must let the client fetch the compiled artifact before deciding. Key it by the pending token from the `409`. **The preview must be read-only: no graph writes, no acceptance recorded, no artifact path exposed that a caller could use to write.** Prove read-only by the same means the enforcement unit used — the transactional boundary, not an absent exception. **`"database fingerprint"` is not a term in this repo and the helper is `stackFingerprint`; use what exists.**
+
+S3 — The preview must show what is being justified. Per pending finding: the finding, the affected entity or relationship, the claim or text that triggered it, and `whatMustChange` (already exists at `linter/remediation.ts:65-73`). **A preview that shows a finding id and nothing else does not let a human decide.**
+
+S4 — `MEDIUM` never blocks and only the KG can emit `HIGH`. Both are product decisions. **Pin, by observable effect, that a job whose only findings are `MEDIUM` succeeds and writes its rows.** And **do not model a wiki `HIGH`.**
+
+S5 — Do not invent what cannot be transported. If the prepared artifact in a given dimension genuinely cannot be surfaced without a write, **say so with the `path:line` that prevents it and declare the gap**, rather than modelling a field that will be empty in production. **The OpenAPI pin added today fails when a documented field has no `x-source`; keep that property.**
+
+S6 — Both gaps are `item 3`. The job payload is a consumed contract — an ingest job is polled by clients. **Additive fields are fine; changing or removing an existing one is not.** Say which items you considered and why they do or do not hold.
+
+S7 — Environment and gate. Node 24 only, `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH"`. **No `--no-verify`, no `HUSKY=0` — if either is used, report it as a violation, do not conceal it.** **One gate run at a time.** Gate of record: `turbo run test --filter=//`, numeric `$?` from an unpiped invocation, `TESTCONTAINERS_REUSE_ENABLE` unset, **nothing committed after the gate**. Base `59bc4cc8` = **1093 passed + 5 skipped files / 8006 passed + 12 skipped tests**, measured by that branch's own gate. Account for every delta per test file with its count, say which half is git-verified, **and name the base you measured from.**
+
+S8 — Update the OpenAPI in the same unit. `docs/openapi/ingest.openapi.json` and its pin live in `packages/api/src/parity/openapi-ingest/`. **A new field that the spec does not carry is the drift the pin exists to catch — so the spec and the code move together, in one commit, and the pin must go red before it goes green.** Report the RED verbatim.
+
+## Surface boundary
+You own `packages/wiki/src/services/ingest/jobs/**`, `packages/api/src/**` for the preview route and job payload, `packages/wiki/src/dimensions/wiki/resolution/**` read-only, the OpenAPI document and its pin, and `test/**`.
+**Do NOT touch `packages/wiki/src/dimensions/coordinator.ts` or the dimension ordering** — a parallel unit owns the cross-dimension lint order. **If your work needs an ordering change there, declare it as a required follow-up with its `path:line` and stop.**
+
+L2: Reconnaissance evidence at base `59bc4cc8` (read before the first write):
+
+- HEAD **is** `59bc4cc8`; tree clean; `origin/main` = `6b1144cc` is an ancestor; `odd/tasks/job-lint-and-artifact-preview.md` did not exist.
+- `grep -c "Lint" packages/wiki/src/services/ingest/jobs/types.ts` → 0, exit 1. Gap 1 confirmed at this commit.
+- `node_modules` absent (no `.pnpm`, no `.package-lock.json`); `node v24.21.0`, `corepack pnpm 11.5.0` match `packageManager` and `engines`. T0 installs.
+- `git ls-files '*.test.ts' | wc -l` → **1099** test files at this base.
+- Two paths in the assignment resolve differently in the tree: the linter is `packages/wiki/src/linter/` (not under `services/ingest/`), and the pending record is `packages/wiki/src/services/resolution/types.ts`. Line content matches the assignment; only the prefixes differ.
+- The job rides in a JSONB `payload` column (`job-store.ts:91-131`), so an additive optional field needs no migration.
+- The absence of a lint field is ACTIVELY pinned (`caveats.test.ts`, `flow-labels.test.ts`, `selectors.ts:assertNoForbiddenJobProperties`), so S8's RED is a pin inversion, not merely an addition.
+- Decision recorded: S1 is delivered as an additive field populated ONLY from a refusing verdict (`IngestBlockedByThreat.verdict`, read at `run.ts:438`), because `proceed` is not observable from the job side without `coordinator.ts:774-791`; the follow-up is declared in S7 rather than modelled as a field that would be empty.
