@@ -24,9 +24,27 @@
  * its `sources/<slug>.md` projection, so the held document appearing on disk byte for byte is the
  * commit; a mock there would only prove that a mock was called. The held body is deliberately
  * eccentric, so it cannot have been reproduced by a re-run compile (S11).
+ *
+ * ## The read-only preview, and why it is measured the same way (S2, S3, S5 of
+ * `job-lint-and-artifact-preview.md`)
+ *
+ * `POST /api/ingest/resolutions/{token}/preview` answers what a held artifact would commit, before
+ * the decision. "The handler contains no write" is not observable from outside, so the suite
+ * measures three effects on the SAME token instead: the record's `status`, the record file's
+ * SHA-256, and the row counts of the two tables a held commit writes. A preview must move none of
+ * them, and a `justify` on the same token must move all of them — without that control a preview
+ * that secretly wrote would leave the first three assertions green.
+ *
+ * The KG's enforcement suites compare `stackFingerprint`
+ * (`packages/llmwiki-kg/ts/src/routes/ingest-harness.ts:334`), which provisions ANOTHER package's
+ * database and Express app at import time, so it is not reachable from a host-side suite. What is
+ * reachable is what is used here: status, bytes, and two row counts.
  */
+import { createHash } from "node:crypto";
 import { readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
+import { sql } from "drizzle-orm";
+import { createClient, createDatabase } from "@repo/kg/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildViewerSnapshot } from "@repo/wiki/viewer-snapshot";
 import { LockBusyError } from "@repo/wiki/utils-lock";
@@ -36,10 +54,21 @@ import type { StoredWikiWrite } from "../../../wiki/src/dimensions/wiki/store-di
 import type { FindingRemediation } from "../../../wiki/src/linter/remediation.js";
 import type { LintResult } from "../../../wiki/src/linter/types.js";
 import { findAcceptance } from "../../../wiki/src/services/resolution/acceptance-store.js";
-import { createPendingResolution, readPendingResolution } from "../../../wiki/src/services/resolution/pending-store.js";
-import { PENDING_RESOLUTIONS_DIR } from "../../../wiki/src/utils/constants.js";
+import {
+  createPendingResolution,
+  isExpired,
+  markPendingResolutionStatus,
+  readPendingResolution,
+  resolvePendingResolutionTtlMs,
+} from "../../../wiki/src/services/resolution/pending-store.js";
+import type { PendingResolution } from "../../../wiki/src/services/resolution/types.js";
+import {
+  PENDING_RESOLUTIONS_DIR,
+  PENDING_RESOLUTION_TTL_ENV_VAR,
+} from "../../../wiki/src/utils/constants.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
 import { scratchProjectRoot } from "../../../../test/fixtures/host-scratch.js";
+import { DATABASE_URL } from "../../../../test/fixtures/kg-postgres.js";
 
 /** The refusal the mocked ingest raises, while a case asks for one. */
 const block = vi.hoisted(() => ({ error: null as Error | null }));
@@ -72,7 +101,9 @@ const WIRE_ARTIFACT: StoredWikiWrite = {
 const WIRE_REMEDIATION: readonly FindingRemediation[] = [
   {
     findingId: "wf:0000000000000f01",
-    whatIsWrong: "the blocked document restates a claim that release 4.2 has superseded",
+    whatIsWrong:
+      "the blocked document restates a claim that release 4.2 has superseded " +
+      "Reported at sources/superseded-claim.md:4: the document restates a superseded claim",
     whatMustChange: "replace the restated claim with the current one, then re-ingest the document",
   },
 ];
@@ -141,7 +172,11 @@ async function withHost(run: (context: HostContext) => Promise<void>): Promise<v
 }
 
 /** One blocked ingest, created through the store's own creation path. */
-async function heldFor(root: string, stackId: string) {
+async function heldFor(
+  root: string,
+  stackId: string,
+  held?: { readonly env: NodeJS.ProcessEnv; readonly now: Date },
+) {
   return createPendingResolution({
     root,
     stackId,
@@ -150,6 +185,7 @@ async function heldFor(root: string, stackId: string) {
     findingIds: ["wf:0000000000000f01"],
     remediation: WIRE_REMEDIATION,
     artifact: WIRE_ARTIFACT,
+    ...(held === undefined ? {} : { env: held.env, now: held.now }),
   });
 }
 
@@ -349,6 +385,183 @@ describe("a decision that states no motive is refused before the store (S2, S3)"
       }
       expect((await readPendingResolution(root, record.token))?.status).toBe("pending");
       expect(await entriesIn(root, "sources")).toEqual([]);
+    });
+  }, 30_000);
+});
+
+/** The bytes of a record file, as a digest no assertion has to read. */
+async function recordDigest(root: string, token: string): Promise<string> {
+  const absolute = path.join(root, PENDING_RESOLUTIONS_DIR, `${token}.json`);
+  return createHash("sha256").update(await readFile(absolute)).digest("hex");
+}
+
+/**
+ * One held record and the digest of its file: the pair every read-only case starts from.
+ *
+ * @param context - The bound host's scratch project and Stack.
+ * @param held - The block instant and TTL environment, when a case needs to age the record.
+ * @returns The record, and the SHA-256 of the file that holds it.
+ */
+async function heldWithDigest(
+  context: HostContext,
+  held?: { readonly env: NodeJS.ProcessEnv; readonly now: Date },
+): Promise<{ readonly record: PendingResolution; readonly digest: string }> {
+  const record = await heldFor(context.root, context.stackId, held);
+  return { record, digest: await recordDigest(context.root, record.token) };
+}
+
+/** POST a preview of one token, answered as its status and parsed body. */
+async function previewOf(context: HostContext, token: string) {
+  const res = await context.send(`/api/ingest/resolutions/${token}/preview`, undefined);
+  return { status: res.status, body: await bodyOf(res) };
+}
+
+/** Assert that a preview answered with the module's own refusal envelope and reason. */
+function expectRefusal(
+  refusal: { readonly status: number; readonly body: Record<string, unknown> },
+  status: number,
+  reason: string,
+): void {
+  expect(refusal.status).toBe(status);
+  expect(refusal.body["code"]).toBe("resolution_refused");
+  expect(refusal.body["reason"]).toBe(reason);
+}
+
+/**
+ * How many rows the two tables a held commit writes hold for one Stack.
+ *
+ * Filtered by `stack_id` in SQL rather than by a tenant policy: the test role OWNS these tables,
+ * so a plain count is not narrowed by `set_config`, and an unscoped query would silently return
+ * every Stack's rows in the run database.
+ *
+ * @param stackId - The Stack to count.
+ * @returns The row count per table.
+ */
+async function rowsWrittenBy(stackId: string): Promise<{ readonly pages: number; readonly sources: number }> {
+  const client = createClient(DATABASE_URL, 5);
+  try {
+    const db = createDatabase(client);
+    const pages = await db.execute<{ n: number }>(
+      sql`select count(*)::int as n from wiki.pages where stack_id = ${stackId}::uuid`,
+    );
+    const sources = await db.execute<{ n: number }>(
+      sql`select count(*)::int as n from wiki.source_documents where stack_id = ${stackId}::uuid`,
+    );
+    return { pages: Number(pages[0]?.n ?? 0), sources: Number(sources[0]?.n ?? 0) };
+  } finally {
+    await client.end({ timeout: 10 });
+  }
+}
+
+describe("the preview shows what is being justified (S2, S3)", () => {
+  it("answers the question, the evidence and the held write, and echoes no source document", async () => {
+    await withHost(async (context) => {
+      const { record } = await heldWithDigest(context);
+
+      const res = await context.send(`/api/ingest/resolutions/${record.token}/preview`, undefined);
+      const raw = await res.clone().text();
+      const body = await bodyOf(res);
+
+      expect(res.status).toBe(200);
+      expect(body).toEqual({
+        token: record.token,
+        stackId: context.stackId,
+        createdAt: record.createdAt,
+        expiresAt: record.expiresAt,
+        status: "pending",
+        resolutionKeys: record.resolutionKeys,
+        evidenceFingerprints: record.evidenceFingerprints,
+        remediation: WIRE_REMEDIATION,
+        artifact: { slug: WIRE_ARTIFACT.slug, writeStatus: WIRE_ARTIFACT.writeStatus },
+      });
+      // The finding, the location it was reported at and the fix all travel: an id alone is not a
+      // preview (S3), and `whatIsWrong` carries both the place and the rule's own message.
+      const remediation = body["remediation"] as readonly FindingRemediation[];
+      expect(remediation[0]?.whatIsWrong).toContain("sources/superseded-claim.md:4");
+      expect(remediation[0]?.whatIsWrong).not.toBe(remediation[0]?.whatMustChange);
+      // The caller's OWN source document is not echoed back (S5), by name or by content.
+      expect(raw).not.toContain('"input"');
+      expect(raw).not.toContain("supersedes the contested claim");
+    });
+  }, 30_000);
+
+  it("leaves the status, the record bytes and the wiki rows exactly as it found them", async () => {
+    await withHost(async (context) => {
+      const { record, digest } = await heldWithDigest(context);
+      const rowsBefore = await rowsWrittenBy(context.stackId);
+
+      const refusal = await previewOf(context, record.token);
+
+      expect(refusal.status).toBe(200);
+      expect(rowsBefore).toEqual({ pages: 0, sources: 0 });
+      expect((await readPendingResolution(context.root, record.token))?.status).toBe("pending");
+      expect(await recordDigest(context.root, record.token)).toBe(digest);
+      expect(await rowsWrittenBy(context.stackId)).toEqual(rowsBefore);
+      expect(await entriesIn(context.root, "sources")).toEqual([]);
+      expect(await findAcceptance(context.root, context.stackId, record.resolutionKeys[0] ?? "")).toBeNull();
+    });
+  }, 30_000);
+
+  it("moves all three when the SAME token is justified, so no pin above is vacuous", async () => {
+    await withHost(async (context) => {
+      const { record, digest } = await heldWithDigest(context);
+
+      const res = await context.send(`/api/ingest/resolutions/${record.token}/justify`, { motive: WIRE_MOTIVE });
+
+      expect(res.status).toBe(200);
+      expect((await readPendingResolution(context.root, record.token))?.status).toBe("resolved");
+      expect(await recordDigest(context.root, record.token)).not.toBe(digest);
+      expect(await rowsWrittenBy(context.stackId)).toEqual({ pages: 1, sources: 1 });
+      expect(await findAcceptance(context.root, context.stackId, record.resolutionKeys[0] ?? "")).not.toBeNull();
+    });
+  }, 30_000);
+});
+
+describe("a token the preview cannot answer (S2)", () => {
+  it("answers an unknown token with 404 under the module's own refusal envelope", async () => {
+    await withHost(async (context) => {
+      const refusal = await previewOf(context, UNKNOWN_TOKEN);
+
+      expectRefusal(refusal, 404, "unresolvable-record");
+      expect(refusal.body["message"]).toContain("it holds no artifact");
+    });
+  }, 30_000);
+
+  it("answers a malformed token the way the decision routes do, and creates nothing", async () => {
+    await withHost(async (context) => {
+      const { record } = await heldWithDigest(context);
+
+      const refusal = await previewOf(context, "bad.token");
+
+      expectRefusal(refusal, 400, "malformed-token");
+      expect(await entriesIn(context.root, PENDING_RESOLUTIONS_DIR)).toEqual([`${record.token}.json`]);
+      expect(await rowsWrittenBy(context.stackId)).toEqual({ pages: 0, sources: 0 });
+    });
+  }, 30_000);
+
+  it("answers an expired record with 409 expired, and keeps it on disk for the sweep", async () => {
+    await withHost(async (context) => {
+      const ttlEnv = { [PENDING_RESOLUTION_TTL_ENV_VAR]: "1" };
+      const { record } = await heldWithDigest(context, { env: ttlEnv, now: new Date(Date.now() - 10_000) });
+      expect(isExpired(record)).toBe(true);
+      expect(resolvePendingResolutionTtlMs(ttlEnv)).toBe(1);
+
+      const refusal = await previewOf(context, record.token);
+
+      expectRefusal(refusal, 409, "expired");
+      expect((await readPendingResolution(context.root, record.token))?.status).toBe("pending");
+    });
+  }, 30_000);
+
+  it("answers a record that already carries a decision with 409 not-pending", async () => {
+    await withHost(async (context) => {
+      const { record } = await heldWithDigest(context);
+      await markPendingResolutionStatus(context.root, record.token, "rejected");
+
+      const refusal = await previewOf(context, record.token);
+
+      expectRefusal(refusal, 409, "not-pending");
+      expect(refusal.body["message"]).toContain("rejected");
     });
   }, 30_000);
 });

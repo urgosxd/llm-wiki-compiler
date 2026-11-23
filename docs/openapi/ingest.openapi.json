@@ -815,7 +815,7 @@
         ],
         "operationId": "listPendingResolutions",
         "summary": "The decisions a Stack is still waiting on",
-        "x-source": "packages/api/src/host/api-resolutions.ts:52",
+        "x-source": "packages/api/src/host/api-resolutions.ts:60",
         "x-source-anchor": "RESOLUTIONS_PATH = \"/api/ingest/resolutions\"",
         "x-reachable-today": false,
         "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10). Nothing is ever held, so this list is always empty: no production rule declares a HIGH threat and no production caller supplies classifyThreats (packages/wiki/src/dimensions/coordinator.ts:745), which is what would put a record here at all. Build the screen; do not expect data.\n\nThe Stack is a required input and its SHAPE is checked before the store is read, so a malformed id answers 400 instead of an empty list. The listing carries the decision and never the held artifact — a list is not a place to ship a source document (api-resolutions.ts:187-192) — and only records still `pending` and inside their TTL appear (listPendingResolutionsForStack).\n\nNO 422. The {error:{code:message}} envelope only.",
@@ -828,7 +828,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api-resolutions.ts:200",
+            "x-source": "packages/api/src/host/api-resolutions.ts:208",
             "x-source-anchor": "stackId === null || stackId.trim() === \"\""
           }
         ],
@@ -850,7 +850,7 @@
                       }
                     }
                   },
-                  "x-source": "packages/api/src/host/api-resolutions.ts:209",
+                  "x-source": "packages/api/src/host/api-resolutions.ts:217",
                   "x-source-anchor": "pending: await listPendingResolutionsForStack"
                 }
               }
@@ -895,6 +895,102 @@
         "x-security": "origin-policy"
       }
     },
+    "/api/ingest/resolutions/{token}/preview": {
+      "post": {
+        "tags": [
+          "resolutions"
+        ],
+        "operationId": "previewPendingResolution",
+        "summary": "Read what a held artifact would commit, before deciding it",
+        "x-source": "packages/api/src/host/api-resolutions.ts:319",
+        "x-source-anchor": "PREVIEW_PATH_SUFFIX = \"/preview\"",
+        "x-reachable-today": false,
+        "description": "STEP 2 OF THE FLOW: WHAT THE HUMAN IS BEING ASKED TO JUSTIFY, BEFORE THEY DECIDE (S2, S3). A refused ingest answers 409 with pending.token, and this route is the only way to see what that token holds. It is READ-ONLY. It reads the durable record and answers what the record carries: it records no acceptance, moves no status, commits nothing, writes no row and no file, and exposes no path a caller could write through.\n\nWHAT IT ANSWERS, AND WHY THAT IS ENOUGH TO DECIDE. Per pending finding: findingId, whatIsWrong and whatMustChange (packages/wiki/src/linter/remediation.ts:41-49). whatIsWrong already embeds the location and the rule's own message — \"Reported at <where>: <message>\" (packages/wiki/src/linter/remediation.ts:166-178) — so the affected document, the claim that triggered the finding and the fix all travel together; a preview that showed a finding id and nothing else would not let a human decide. Beside them: resolutionKeys (the keys the decision will be recorded under, primary first) and evidenceFingerprints (the evidence each key stands on, aligned index for index), with token, stackId, createdAt, expiresAt and status.\n\nWHAT IT CANNOT ANSWER, DECLARED AND NOT MODELLED (S5). The compiled pages: the record holds none, and the compiled pages do not exist yet — they are produced BY the commit (packages/wiki/src/services/resolution/types.ts:25-28). So no field is modelled for them, for a page diff, or for the caller's own source document (StoredWikiWrite.input), which the artifact object deliberately does not echo. The held write is answered as { slug, writeStatus } only: pure data, no path and no opaque handle.\n\nIT CANNOT FIRE IN PRODUCTION TODAY, for the same reason the 409 cannot (S15a). No production rule declares a HIGH threat and no production caller supplies classifyThreats (packages/wiki/src/dimensions/coordinator.ts:774-791), so nothing is ever held and no token exists to preview. Nothing here is permission- or loopback-gated; what is missing is the producer.\n\nREFUSALS REUSE THE DECISION ROUTES' OWN ENVELOPE AND REASONS (packages/api/src/host/api-resolutions.ts:78-85): {code:\"resolution_refused\", reason, message} with malformed-token (400 — the module's own token grammar, checked BEFORE the record is read), unresolvable-record (404), expired (409) and not-pending (409). No request body is read at all: a preview answers from the record alone, so nothing a caller could put in a body would change the answer. NO 422.",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "description": "The pending token from the 409 body (pending.token) or from the listing. It must match the store's filename grammar — /^[A-Za-z0-9_-]+$/ — and is checked before the record is read.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "x-source": "packages/api/src/host/api-resolutions.ts:69",
+            "x-source-anchor": "const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PendingResolutionPreview — the pending question, the evidence each key stands on, the per-finding remediation and the held write { slug, writeStatus }. No filesystem path, no document, and no field the caller could write through.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingResolutionPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "resolution_refused with reason malformed-token — the token could not name a record, so nothing was read. Fatal for this request.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the origin policy. Fatal.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "resolution_refused with reason unresolvable-record — the token names no usable record. Branch: refresh the listing and give up on this token.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "resolution_refused with reason expired or not-pending — the record is past its TTL or its decision was already taken, so it can no longer be previewed (and could not be justified either). No busy case: a preview takes no lock, because it writes nothing.",
+            "x-client-action": "branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error. Fatal for this request; nothing was written, so a retry is safe.",
+            "x-client-action": "fatal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-security": "origin-policy"
+      }
+    },
     "/api/ingest/resolutions/{token}/justify": {
       "post": {
         "tags": [
@@ -902,7 +998,7 @@
         ],
         "operationId": "justifyPendingResolution",
         "summary": "Accept a block: publish the held artifact and record the justification",
-        "x-source": "packages/api/src/host/api-resolutions.ts:55",
+        "x-source": "packages/api/src/host/api-resolutions.ts:63",
         "x-source-anchor": "const DECISIONS = [\"justify\", \"reject\"]",
         "x-reachable-today": false,
         "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10): nothing is held, so no token exists to justify. The route is built and pinned; the producer is missing (see the list operation).\n\nWHAT GETS PERSISTED (S14). The response shows what the decision left behind: the token, the Stack, artifactPath, writeStatus, one acceptance per resolution key (accepted[] with its evidenceFingerprint) and the findingIds it covered. The acceptance is written AFTER the commit and not before, so a suppression is never recorded for something that never published; the record is then closed as `resolved` and the same token can never commit twice (packages/wiki/src/services/resolution/resolution-actions.ts:410-420).\n\nTHE SECOND RUN SHOWS THE FINDING GONE WHILE ITS SIBLINGS OF THE SAME RULE REMAIN: suppression is per finding key, not per rule. resolutionKeyOf returns the per-finding wf: id for anything that is not a contradiction (packages/wiki/src/dimensions/review-hold.ts:196-198), so a sibling carries a different key and keeps reporting. This is entailed by the key derivation and asserted by no test — treat it as a code-level guarantee, not a pinned one.\n\nTHE BODY IS NOT VALIDATED BY A SCHEMA: the body is not schema-validated, and a hand-rolled guard (motiveOf) rejects a non-object body or a motive that is not a non-blank string; the token grammar is checked BEFORE the body is read, so a token that could not name a record never reaches the filesystem.\n\nNO 422. The {error:{code:message}} envelope and the resolution_refused envelope only.",
@@ -916,7 +1012,7 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]+$"
             },
-            "x-source": "packages/api/src/host/api-resolutions.ts:61",
+            "x-source": "packages/api/src/host/api-resolutions.ts:69",
             "x-source-anchor": "const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;"
           }
         ],
@@ -1035,7 +1131,7 @@
         ],
         "operationId": "rejectPendingResolution",
         "summary": "Refuse a block and name what must change",
-        "x-source": "packages/api/src/host/api-resolutions.ts:55",
+        "x-source": "packages/api/src/host/api-resolutions.ts:63",
         "x-source-anchor": "const DECISIONS = [\"justify\", \"reject\"]",
         "x-reachable-today": false,
         "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10): nothing is held, so no token exists to reject.\n\nA REJECT IS A DISCARD, NOT A ROLLBACK (S13). There is no rollback endpoint, and this document models none. Nothing is left to undo because the refusal IS the undo. On the KG the gate runs inside the write's own transaction, after the write (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:306-309), and throws out of it, so no row it wrote ever lands; on the wiki a dimension-reported finding is folded inside the commit's transaction, after both dimensions wrote (packages/wiki/src/dimensions/coordinator.ts:592, :721), so a review verdict rolls both back, while a classifier's own finding is refused before the transaction opens (:766, :775). So by the time a human rejects, the prepared artifact is already discarded and there is nothing to undo. A rejection therefore publishes nothing, suppresses nothing, and records no acceptance; the held artifact is dropped. Returning to the start means re-ingesting the corrected document fresh.\n\nTHE HONEST COST: for the KG a fresh start re-extract, and re-extraction runs the model again — the compile is a language-model call, not a replay. The wiki side replays nothing either: a new ingest re-runs its pipeline. Budget for a second model call, not a resumed one.\n\nThe response names, per finding, what is wrong and what must change (remediation[]), plus nextStep, so a client does not have to infer the consequence.\n\nThe body is not schema-validated here either: the same hand-rolled motiveOf guard as justify.\n\nNO 422. The {error:{code:message}} envelope only.",
@@ -1049,7 +1145,7 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]+$"
             },
-            "x-source": "packages/api/src/host/api-resolutions.ts:61",
+            "x-source": "packages/api/src/host/api-resolutions.ts:69",
             "x-source-anchor": "const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;"
           }
         ],
@@ -1521,7 +1617,7 @@
         "type": "object",
         "description": "The decision body a justify or a reject sends. HAND-ROLLED by motiveOf: a body that is not an object, or a motive that is not a non-blank string, is refused with 400 before any record is read or written.",
         "x-validation": "hand-rolled",
-        "x-source": "packages/api/src/host/api-resolutions.ts:160",
+        "x-source": "packages/api/src/host/api-resolutions.ts:168",
         "x-source-anchor": "function motiveOf",
         "required": [
           "motive"
@@ -1531,7 +1627,7 @@
             "type": "string",
             "minLength": 1,
             "description": "Why the human took this decision. Required, and required to say something: it is trimmed and a blank string is refused — a decision that says nothing is not a decision.",
-            "x-source": "packages/api/src/host/api-resolutions.ts:163",
+            "x-source": "packages/api/src/host/api-resolutions.ts:171",
             "x-source-anchor": "typeof motive !== \"string\" || motive.trim() === \"\""
           }
         }
@@ -1967,7 +2063,7 @@
       "IngestBlockedByThreat": {
         "type": "object",
         "description": "THE 409 BLOCKED-INGEST BODY, quoted from the one helper that writes it. Read pending.token and pass it verbatim as the :token segment of the justify or reject route; render pending.remediation[] next to each finding. `pending` may be null and the block is still real — a client that read a missing field as \"approved\" would believe an unpublished document had been published.\n\nUNREACHABLE IN PRODUCTION TODAY: no production rule declares a HIGH threat and no production caller supplies classifyThreats (packages/wiki/src/dimensions/coordinator.ts:745), so this body is fixture-only. Implement it; do not expect it.",
-        "x-source": "packages/api/src/host/api-resolutions.ts:117",
+        "x-source": "packages/api/src/host/api-resolutions.ts:125",
         "x-source-anchor": "writeBlockedByThreat",
         "required": [
           "code",
@@ -1978,18 +2074,18 @@
           "code": {
             "type": "string",
             "const": "ingest_blocked_by_threat",
-            "x-source": "packages/api/src/host/api-resolutions.ts:119",
+            "x-source": "packages/api/src/host/api-resolutions.ts:127",
             "x-source-anchor": "ingest_blocked_by_threat"
           },
           "message": {
             "type": "string",
             "description": "Always \"ingest blocked: a high threat requires human review\" (packages/wiki/src/dimensions/coordinator.ts:259-260).",
-            "x-source": "packages/api/src/host/api-resolutions.ts:120",
+            "x-source": "packages/api/src/host/api-resolutions.ts:128",
             "x-source-anchor": "message: error.message"
           },
           "pending": {
             "$ref": "#/components/schemas/ReviewHoldPending",
-            "x-source": "packages/api/src/host/api-resolutions.ts:123",
+            "x-source": "packages/api/src/host/api-resolutions.ts:131",
             "x-source-anchor": "pending: error.pending ?? null"
           }
         }
@@ -2124,6 +2220,112 @@
             },
             "x-source": "packages/wiki/src/services/resolution/resolution-actions.ts:206",
             "x-source-anchor": "readonly remediation: readonly FindingRemediation[];"
+          }
+        }
+      },
+      "PendingResolutionPreview": {
+        "type": "object",
+        "description": "What a held artifact would commit, answered BEFORE the decision (S3). Every field is read off the durable record; none is derived, recomputed or invented.\n\nWHAT THE HUMAN GETS: the pending question (remediation[] — per finding, the id, what is wrong with the location and the rule's own message inside it, and what must change), the keys and evidence the decision will cover (resolutionKeys[], evidenceFingerprints[]), and the held write the commit would project (artifact.slug, artifact.writeStatus).\n\nWHAT IS NOT HERE: the compiled pages. The record holds none and the compiled pages do not exist yet — they are produced BY the commit (packages/wiki/src/services/resolution/types.ts:25-28). artifact.input is not here either: it is the caller's own source document, and a preview is not a download path for it.",
+        "x-source": "packages/api/src/host/api-resolutions.ts:346",
+        "x-source-anchor": "interface PendingResolutionPreview",
+        "required": [
+          "token",
+          "stackId",
+          "createdAt",
+          "expiresAt",
+          "status",
+          "resolutionKeys",
+          "evidenceFingerprints",
+          "remediation",
+          "artifact"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "The token that was previewed. It can still be justified or rejected afterwards; a preview consumes nothing.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:348",
+            "x-source-anchor": "readonly token: string;"
+          },
+          "stackId": {
+            "type": "string",
+            "description": "The Stack whose ingest was blocked.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:350",
+            "x-source-anchor": "readonly stackId: string;"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "When the block happened, ISO-8601.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:352",
+            "x-source-anchor": "readonly createdAt: string;"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "When the record stops being resolvable, ISO-8601.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:354",
+            "x-source-anchor": "readonly expiresAt: string;"
+          },
+          "status": {
+            "type": "string",
+            "description": "Where the record stands. A preview only ever answers `pending`: any other status is refused with 409 not-pending, so a client does not have to branch on this field.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:356",
+            "x-source-anchor": "readonly status: PendingResolutionStatus;"
+          },
+          "resolutionKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The keys the decision will be recorded under, primary first (a `cck:` contradiction key, or a `wf:` fallback key).",
+            "x-source": "packages/api/src/host/api-resolutions.ts:358",
+            "x-source-anchor": "readonly resolutionKeys: readonly string[];"
+          },
+          "evidenceFingerprints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `ev1:` evidence each key stands on, aligned index for index with resolutionKeys. Captured at block time, never recomputed: the decision the human is about to take covers exactly this evidence.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:360",
+            "x-source-anchor": "readonly evidenceFingerprints: readonly string[];"
+          },
+          "remediation": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FindingRemediation"
+            },
+            "description": "Per pending finding: the stamped id, what is wrong (with the location and the rule's own message embedded in it) and what must change. This is the part a human decides on.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:362",
+            "x-source-anchor": "readonly remediation: readonly FindingRemediation[];"
+          },
+          "artifact": {
+            "$ref": "#/components/schemas/HeldWikiWritePreview",
+            "description": "The held prepared write the justify would commit — { slug, writeStatus } and never the caller's own source document.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:364",
+            "x-source-anchor": "readonly artifact: HeldWikiWritePreview;"
+          }
+        }
+      },
+      "HeldWikiWritePreview": {
+        "type": "object",
+        "description": "The prepared write a pending record holds, as a preview may show it (S5). StoredWikiWrite is { input, slug, writeStatus } and is PURE DATA — no filesystem path and no opaque handle — so neither field here can hand a caller anything writable.\n\nWHY input IS NOT ECHOED. input is the caller's own source document, sent in the request that was refused. Echoing it would turn a pending record into a read path for a document — the record read is capped at 16MB (packages/wiki/src/services/resolution/pending-store.ts:126) — which the listing surface already refuses to ship (packages/wiki/src/services/resolution/resolution-actions.ts:185-191). The preview therefore states what the commit WILL DO with that document, not the document.",
+        "x-source": "packages/api/src/host/api-resolutions.ts:332",
+        "x-source-anchor": "interface HeldWikiWritePreview",
+        "required": [
+          "slug",
+          "writeStatus"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "description": "The slug the commit will project, so a surface can name the page that is about to appear.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:334",
+            "x-source-anchor": "readonly slug: string;"
+          },
+          "writeStatus": {
+            "type": "string",
+            "description": "What the commit would report: created, updated or unchanged.",
+            "x-source": "packages/api/src/host/api-resolutions.ts:336",
+            "x-source-anchor": "readonly writeStatus: WriteStatus;"
           }
         }
       },

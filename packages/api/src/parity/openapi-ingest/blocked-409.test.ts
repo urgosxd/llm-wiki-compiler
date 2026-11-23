@@ -114,7 +114,7 @@ describe("the remediation a client renders is the shape the source produces", ()
 
 describe("the 409 pins can fail", () => {
   it("reports a body that grows a key the writer does not send", () => {
-    const point = splitXSource("packages/api/src/host/api-resolutions.ts:117");
+    const point = splitXSource("packages/api/src/host/api-resolutions.ts:125");
     const code = writeJsonBodyKeys(point.file, point.line);
     const grown: JsonObject = { properties: { code: {}, message: {}, pending: {}, retryAfter: {} } };
     expect(compare("#/fabricated", grown, code).join("\n")).toContain("retryAfter");
@@ -128,7 +128,7 @@ describe("the 409 pins can fail", () => {
   });
 
   it("reads the writer's three keys from the source it cites", () => {
-    const point = splitXSource("packages/api/src/host/api-resolutions.ts:117");
+    const point = splitXSource("packages/api/src/host/api-resolutions.ts:125");
     expect(writeJsonBodyKeys(point.file, point.line)).toEqual(["code", "message", "pending"]);
   });
 });

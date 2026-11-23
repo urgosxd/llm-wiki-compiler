@@ -152,16 +152,37 @@ function recoveryOperations(text: string): readonly HostOperation[] {
 }
 
 /**
- * The pending-resolution operations, built from the collection path and the decision list.
+ * The pending-resolution operations, built from the collection path and the decision list, plus
+ * the one read-only preview the same module serves.
  *
  * @param text - `api-resolutions.ts`'s text.
- * @returns The listing plus one `POST` per decision the source declares.
+ * @returns The listing, one `POST` per decision the source declares, and the preview.
  */
 function resolutionOperations(text: string): readonly HostOperation[] {
   const collection = constantOf(text, "RESOLUTIONS_PATH");
   const decisions = membersOfArray(text, "DECISIONS");
   const decisionsOnTokens = decisions.map((decision) => ({ method: "POST", template: `${collection}/${PARAM}/${decision}` }));
-  return [{ method: "GET", template: collection }, ...decisionsOnTokens];
+  return [
+    { method: "GET", template: collection },
+    ...decisionsOnTokens,
+    ...previewOperations(text, collection),
+  ];
+}
+
+/**
+ * The read-only preview, built from the collection path and its own suffix constant.
+ *
+ * Its suffix is NOT in `DECISIONS`, deliberately: a preview is not a decision, and the dispatch
+ * that reads `DECISIONS` would treat it as one and write. So the suffix has its own constant,
+ * and this extraction reads that constant rather than spelling `/preview` a second time here.
+ *
+ * @param text - `api-resolutions.ts`'s text.
+ * @param collection - The collection path the preview sits under.
+ * @returns One `POST` on a single token.
+ */
+function previewOperations(text: string, collection: string): readonly HostOperation[] {
+  const suffix = constantOf(text, "PREVIEW_PATH_SUFFIX");
+  return [{ method: "POST", template: `${collection}/${PARAM}${suffix}` }];
 }
 
 /**

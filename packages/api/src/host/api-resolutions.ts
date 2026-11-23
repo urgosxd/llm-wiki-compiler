@@ -44,6 +44,14 @@ import {
   rejectPendingResolution,
 } from "../../../wiki/src/services/resolution/resolution-actions.js";
 import type { ResolutionRefusalReason } from "../../../wiki/src/services/resolution/resolution-actions.js";
+import {
+  InvalidPendingResolutionTokenError,
+  isExpired,
+  readPendingResolution,
+} from "../../../wiki/src/services/resolution/pending-store.js";
+import type { FindingRemediation } from "../../../wiki/src/linter/remediation.js";
+import type { PendingResolution, PendingResolutionStatus } from "../../../wiki/src/services/resolution/types.js";
+import type { WriteStatus } from "../../../wiki/src/utils/types.js";
 
 /** Largest request body these endpoints accept, in bytes. */
 const MAX_BODY_BYTES = 1024 * 64;
@@ -286,6 +294,183 @@ async function handleDecision(
   await writeDecision(root, res, target, body.value);
 }
 
+/* ------------------------------------------------------------------------------------------
+ * The read-only preview (S2, S3, S5 of `job-lint-and-artifact-preview.md`).
+ *
+ * A refused ingest hands the client a token in its 409 and asks a human to justify a document
+ * they have not seen. This route answers that question BEFORE the answer is given: it reads the
+ * durable record under that token and returns what the record holds — the pending question, the
+ * evidence each key stands on, the per-finding text, and the held write.
+ *
+ * READ-ONLY BY CONSTRUCTION, AND PROVED FROM OUTSIDE. The read is `readPendingResolution` and
+ * nothing else: no commit, no acceptance, no status change, no file and no row. That is a claim
+ * about this code, so the evidence is not taken from this code — the suite beside this module
+ * (`api-resolutions.test.ts`) compares the record's `status`, the record file's SHA-256 and the
+ * wiki's row counts before and after a preview, and then takes the OTHER decision on the same
+ * token to show that all three do move. Without that control a preview that secretly wrote would
+ * pass.
+ *
+ * POST, and not GET, because this module routes POST only and matches `{token}/{suffix}` by
+ * suffix (`DECISIONS`): the verb is the module's contract with its clients, and read-only is a
+ * property proved by effect rather than by the method a client happens to send.
+ * ------------------------------------------------------------------------------------------ */
+
+/** The path suffix a read-only preview is addressed by. */
+const PREVIEW_PATH_SUFFIX = "/preview";
+
+/**
+ * The held prepared write as a preview may show it: what will be projected, never the source.
+ *
+ * `StoredWikiWrite` is `{ input, slug, writeStatus }` and is pure data — no filesystem path and no
+ * opaque handle — so nothing here can hand a caller something writable. `input` is still left
+ * out, and for a different reason: it is the CALLER'S OWN source document, sent to the server in
+ * the request that was refused. Echoing it back would make a preview a way to read a document
+ * out of a record (whose read is capped at 16MB, `pending-store.ts:126`) that the listing
+ * already refuses to ship (`resolution-actions.ts:185-191`). So the preview states what the
+ * commit will do with that document, not the document.
+ */
+interface HeldWikiWritePreview {
+  /** The slug the commit will project, so a surface can name the page about to appear. */
+  readonly slug: string;
+  /** What the commit would report: created, updated or unchanged. */
+  readonly writeStatus: WriteStatus;
+}
+
+/**
+ * Everything a preview answers: the pending question, its evidence and the held write (S3).
+ *
+ * Derived from {@link PendingResolution} field for field rather than re-shaped, because a second
+ * spelling of the record would be free to drift from the one on disk. The one field it does NOT
+ * copy is `artifact.input`, per {@link HeldWikiWritePreview}.
+ */
+interface PendingResolutionPreview {
+  /** The token that was previewed; it can still be decided afterwards. */
+  readonly token: string;
+  /** The Stack whose ingest was blocked. */
+  readonly stackId: string;
+  /** When the block happened, ISO-8601. */
+  readonly createdAt: string;
+  /** When the record stops being resolvable, ISO-8601. */
+  readonly expiresAt: string;
+  /** Where the record stands; a preview only ever answers a `pending` one. */
+  readonly status: PendingResolutionStatus;
+  /** The keys the decision will be recorded under, primary first (S7). */
+  readonly resolutionKeys: readonly string[];
+  /** The evidence each key stands on, aligned index for index with the keys (S10). */
+  readonly evidenceFingerprints: readonly string[];
+  /** Per pending finding: the id, what is wrong (where, and the claim that triggered it) and the fix. */
+  readonly remediation: readonly FindingRemediation[];
+  /** The held write the justify would commit, without the caller's own document. */
+  readonly artifact: HeldWikiWritePreview;
+}
+
+/**
+ * The token a path previews, or `undefined` when the path is not a preview path.
+ *
+ * The mirror of `decisionOf` for the third suffix this module serves. Kept out of `DECISIONS`
+ * because a preview is not a decision: the dispatch would treat it as one and write.
+ *
+ * @param pathname - Request path, already parsed.
+ * @returns The token a preview addresses, or `undefined` for any other path.
+ */
+function previewTokenOf(pathname: string): string | undefined {
+  const prefix = `${RESOLUTIONS_PATH}/`;
+  if (!pathname.startsWith(prefix)) return undefined;
+  const rest = pathname.slice(prefix.length);
+  if (!rest.endsWith(PREVIEW_PATH_SUFFIX)) return undefined;
+  return rest.slice(0, rest.length - PREVIEW_PATH_SUFFIX.length);
+}
+
+/**
+ * The record a preview may show, or the refusal that says why it may not.
+ *
+ * The same three conditions, in the same order, that a decision applies before it writes
+ * (`resolution-actions.ts:280-300`): a token that is not a token is refused before a filesystem
+ * lookup, a record past its TTL is refused before its status is considered, and a record that
+ * already carries a decision is refused last. The reasons are the decision routes' own, so a
+ * client branches on one vocabulary rather than two.
+ *
+ * @param root - Absolute project root.
+ * @param token - The token the preview names.
+ * @returns The record, which is `pending`, unexpired and usable.
+ * @throws {ResolutionRefusedError} for each reason in {@link ResolutionRefusalReason}.
+ */
+async function requirePreviewableRecord(root: string, token: string): Promise<PendingResolution> {
+  let record: PendingResolution | null;
+  try {
+    record = await readPendingResolution(root, token);
+  } catch (error) {
+    if (error instanceof InvalidPendingResolutionTokenError) {
+      throw new ResolutionRefusedError("malformed-token", "that token is not a pending resolution token");
+    }
+    throw error;
+  }
+  if (record === null) {
+    throw new ResolutionRefusedError(
+      "unresolvable-record",
+      "no resolvable pending resolution exists for that token; it was never created, or it holds no artifact",
+    );
+  }
+  if (isExpired(record)) {
+    throw new ResolutionRefusedError(
+      "expired",
+      `that pending resolution expired at ${record.expiresAt}; ingest the document again`,
+    );
+  }
+  if (record.status !== "pending") {
+    throw new ResolutionRefusedError(
+      "not-pending",
+      `that pending resolution was already ${record.status}, and a token is resolved exactly once`,
+    );
+  }
+  return record;
+}
+
+/**
+ * The preview body for a record that may be previewed.
+ *
+ * @param record - The pending record, already validated.
+ * @returns What the human is being asked to justify, and what committing it would do.
+ */
+function previewOf(record: PendingResolution): PendingResolutionPreview {
+  return {
+    token: record.token,
+    stackId: record.stackId,
+    createdAt: record.createdAt,
+    expiresAt: record.expiresAt,
+    status: record.status,
+    resolutionKeys: record.resolutionKeys,
+    evidenceFingerprints: record.evidenceFingerprints,
+    remediation: record.remediation,
+    artifact: { slug: record.artifact.slug, writeStatus: record.artifact.writeStatus },
+  };
+}
+
+/**
+ * `POST /api/ingest/resolutions/:token/preview` — what a held artifact would commit (S2, S3).
+ *
+ * The token is checked against the store's filename grammar BEFORE the record is read, so a token
+ * that could not name a record never reaches the filesystem. No body is read: a preview accepts
+ * the request it is given and answers from the record alone, so there is nothing a caller could
+ * put in a body that would change the answer.
+ *
+ * @param root - Project root the pending records live under.
+ * @param res - Response to write.
+ * @param token - The token the path previews.
+ */
+async function handlePreview(root: string, res: ServerResponse, token: string): Promise<void> {
+  if (!TOKEN_PATTERN.test(token)) {
+    writeRefusal(res, new ResolutionRefusedError("malformed-token", "that token is not a pending resolution token"));
+    return;
+  }
+  try {
+    writeJson(res, 200, previewOf(await requirePreviewableRecord(root, token)));
+  } catch (error) {
+    if (error instanceof ResolutionRefusedError) writeRefusal(res, error);
+    else respondToThrow(res, root, error);
+  }
+}
+
 /**
  * Does this request address the pending-resolution surface?
  *
@@ -298,7 +483,8 @@ async function handleDecision(
  */
 export function isResolutionRequest(req: IncomingMessage, pathname: string): boolean {
   if (req.method === "GET") return pathname === RESOLUTIONS_PATH;
-  return req.method === "POST" && decisionOf(pathname) !== undefined;
+  if (req.method !== "POST") return false;
+  return decisionOf(pathname) !== undefined || previewTokenOf(pathname) !== undefined;
 }
 
 /**
@@ -315,10 +501,17 @@ export async function handleResolutionRequest(
   res: ServerResponse,
   pathname: string,
 ): Promise<void> {
-  const target = req.method === "POST" ? decisionOf(pathname) : undefined;
-  if (target === undefined) {
-    await handleList(root, req, res);
-    return;
+  if (req.method === "POST") {
+    const target = decisionOf(pathname);
+    if (target !== undefined) {
+      await handleDecision(root, req, res, target);
+      return;
+    }
+    const token = previewTokenOf(pathname);
+    if (token !== undefined) {
+      await handlePreview(root, res, token);
+      return;
+    }
   }
-  await handleDecision(root, req, res, target);
+  await handleList(root, req, res);
 }
