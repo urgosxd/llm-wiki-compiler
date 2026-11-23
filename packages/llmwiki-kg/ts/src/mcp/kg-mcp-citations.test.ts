@@ -63,11 +63,11 @@ const CLAIMS: readonly Claim[] = [
   { file: `${KG}/mcp/handlers.ts`, lines: "287-300", tokens: ["export interface McpDependencies {", "readonly database?: Database"] },
   { file: `${KG}/mcp/lint-kg.ts`, lines: "197-201", tokens: ["lintKgStack(database, checked.stackId)", "JSON.stringify(lint)"] },
   { file: `${KG}/mcp/lint-kg.ts`, lines: "188-207", tokens: ["export async function lintKg("] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "355-357", tokens: ["async function recomputedReport(", "findingCount: lint.findings.length"] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "578-579", tokens: ["dependencies.database ?? db", "recomputedReport(database, checked.acceptance.stackId)"] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "245-260", tokens: ["interface AcceptancePayload {", 'readonly outcome: "accepted" | "refused";'] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "103-115", tokens: ["const FINDING_NOT_FOUND", "const SUBJECT_AMBIGUOUS", "const MALFORMED_FINDING_ID_PREFIX", 'const UNSUPPORTED_RULE_PREFIX = "unsupported_finding_rule:"'] },
-  { file: `${KG}/mcp/accept-finding.ts`, lines: "572-581", tokens: ["export async function acceptFinding("] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "382-384", tokens: ["async function recomputedReport(", "findingCount: lint.findings.length"] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "605-606", tokens: ["dependencies.database ?? db", "recomputedReport(database, checked.acceptance.stackId)"] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "272-287", tokens: ["interface AcceptancePayload {", 'readonly outcome: "accepted" | "refused";'] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "111-123", tokens: ["const FINDING_NOT_FOUND", "const SUBJECT_AMBIGUOUS", "const MALFORMED_FINDING_ID_PREFIX", 'const UNSUPPORTED_RULE_PREFIX = "unsupported_finding_rule:"'] },
+  { file: `${KG}/mcp/accept-finding.ts`, lines: "599-608", tokens: ["export async function acceptFinding("] },
 ];
 
 /** The inclusive 1-indexed bounds a claim's `lines` field names. */

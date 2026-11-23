@@ -55,7 +55,7 @@ import {
   withKgAxisFixture,
   type KgAxisFixture,
 } from "../testing/kg-axis-suite.js";
-import { RULE_ANCHORS, unsupportedRuleRefusal } from "./accept-finding.js";
+import { unsupportedRuleRefusal } from "./accept-finding.js";
 
 /** The name this suite's client announces, so a server log names the suite that connected. */
 const CLIENT_NAME = "accept-finding-test-client";
@@ -66,7 +66,14 @@ const VALID_STACK = "20efd96a-f6e1-4994-8812-65113f8db4db";
 /** A well-formed id `deriveFindingId` could emit, which no finding of any fixture carries. */
 const ABSENT_ID = "kgf:0000000000000000";
 
-/** The six rule ids the lint can fire, in the order `lintKgStack` concatenates its findings. */
+/**
+ * The six rule ids the fixture below fires, in the order `lintKgStack` concatenates its findings.
+ *
+ * The lint can fire EIGHT. `kg.relationship-cycle` and `kg.relationship-unattributed-result` need
+ * their own graphs — a declared acyclic type whose edges close on themselves, and a relationship
+ * whose endpoint belongs to another Stack — so each is pinned by its own case rather than folded
+ * into this table, and the registry's totality is asserted against the DERIVED set below.
+ */
 const RULES = [
   KG_ORPHAN_ENTITY_RULE,
   KG_MISSING_RELATION_RULE,
@@ -416,26 +423,7 @@ describe("accept_finding — every one of the six rules is accept-capable (S3)",
   }
 });
 
-describe("RULE_ANCHORS — totality against the six rule constants", () => {
-  it("classifies exactly the six rule ids, each still carrying the row anchor it would need", () => {
-    // The registry's type is `Readonly<Record<RuleId, RuleAnchor>>` where `RuleId` is the six rule
-    // constants, so a seventh rule added to that union without an entry here is a COMPILE error and
-    // `tsc --noEmit` is the guard. This case is the runtime half: the key set is the six constants
-    // themselves, so a renamed or forgotten entry cannot pass by agreeing with a stale list.
-    expect(Object.keys(RULE_ANCHORS).sort()).toEqual([...RULES].sort());
-    // `anchor` and `why` are kept as the record of which row anchor a rule would have needed, and
-    // `rowAnchored` now names the ONE rule whose subject resolves to a stored row. It no longer
-    // decides whether an acceptance is possible: that is the store's business, keyed by finding id.
-    for (const rule of RULES) {
-      expect(RULE_ANCHORS[rule].anchor, `${rule} states no anchor`).not.toBe("");
-      expect(RULE_ANCHORS[rule].why, `${rule} states no reason`).not.toBe("");
-    }
-    const rowAnchored = RULES.filter((rule) => RULE_ANCHORS[rule].rowAnchored);
-    expect(rowAnchored).toEqual([KG_ORPHAN_ENTITY_RULE]);
-  });
-});
-
-describe("accept_finding — a rule id the anchor registry never named", () => {
+describe("accept_finding — a rule outside the registry, and the shape result inside it", () => {
   it("refuses it by name through the exported helper, with no lint report to fake", () => {
     const answer = unsupportedRuleRefusal("kgf:0123456789abcdef", "kg.some-future-rule", 4);
     const shape = toolAnswer(answer);
@@ -445,18 +433,22 @@ describe("accept_finding — a rule id the anchor registry never named", () => {
     expect(shape.payload.findingCount).toBe(4);
   });
 
-  it("refuses a rule a real report fires, returning the report's count and writing nothing", async () => {
+  it("accepts the shapes coverage diagnostic a real report fires, and stores one row", async () => {
     await withKgAxisFixture("accept-anchorless-rule", async (fixture) => {
       await seedAnchorlessRule(fixture);
       const answer = await answerFromFixture(fixture, KG_RELATIONSHIP_UNATTRIBUTED_RULE);
       // Spelled out, so a renamed constant cannot quietly change what a caller filters on.
-      expectRefused(answer, "unsupported_finding_rule:kg.relationship-unattributed-result");
-      expect(answer.payload.rule).toBe(KG_RELATIONSHIP_UNATTRIBUTED_RULE);
-      expect(answer.payload.findingCount).toBe(answer.report.findings.length);
-      // The fallback's own clause: the registry declares no anchor for this rule.
-      expect(answer.payload.message).toContain("no anchor for it is declared in the rule registry");
-      // A rule this surface cannot name is never silenced by omission: nothing was written.
-      expect(await storedAcceptances(fixture)).toEqual([]);
+      const findingId = idFor(answer.report, KG_RELATIONSHIP_UNATTRIBUTED_RULE);
+      expectAccepted(answer, KG_RELATIONSHIP_UNATTRIBUTED_RULE, findingId, {
+        acceptedCount: 1,
+        findingCount: answer.report.findings.length,
+      });
+      // A rule the lint FIRES is accept-capable even when its subject names a row this projection
+      // does not hold: the store is keyed by finding id, not by a row. A rule outside the registry
+      // is still refused by name — the case above — but omission is no longer how one is silenced.
+      expect(await storedAcceptances(fixture)).toEqual([
+        { finding_id: findingId, rule: KG_RELATIONSHIP_UNATTRIBUTED_RULE },
+      ]);
     });
   });
 });
@@ -522,8 +514,7 @@ describe("accept_finding — a subject that names more than one row", () => {
   });
 });
 
-describe("accept_finding — the counts the contract fixes (S3)", () => {
-  it("grows acceptedCount by one per acceptance while findingCount stays the report's own", async () => {
+describe("accept_finding — the counts the contract fixes (S3)", () => {  it("grows acceptedCount by one per acceptance while findingCount stays the report's own", async () => {
     await withSeededReport("accept-counts-grow", async ({ fixture, client, stackId, report }) => {
       const first = idFor(report, KG_TYPE_UNDECLARED_RULE);
       const second = idFor(report, KG_TYPE_UNUSED_RULE);

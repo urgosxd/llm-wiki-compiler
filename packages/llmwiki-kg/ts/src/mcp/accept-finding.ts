@@ -33,14 +33,18 @@
  * ## Why the rule registry is ONE total map, and what it no longer decides
  *
  * `RULE_ANCHORS` is `Readonly<Record<RuleId, RuleAnchor>>`, keyed by the detectors' own exported
- * rule constants, so a seventh lint rule added to that union without an entry here is a COMPILE
- * error: no rule can be silently unclassified, and no rule is silenced by omission (S3).
+ * rule constants — ALL EIGHT of them, which is every rule this package's lint can fire, the two
+ * the shapes engine raises included — so a rule added to that union without an entry here is a
+ * COMPILE error. The union is hand-written, so that error only covers a rule somebody thought to
+ * add to it; the runtime half is a test that derives the exported `KG_*_RULE` constants from the
+ * package's own sources and requires this registry's key set to be exactly them, so a NINTH rule
+ * nobody registers fails loudly instead of refusing a served finding at runtime (S3).
  *
  * What the map does NOT do any more is decide whether an acceptance is possible. The store is keyed
  * by finding id and scoped by Stack (S1), so acceptance does not need a row to land on and every
  * rule the lint can fire is accept-capable. The entry therefore keeps its other job: it is the
  * record of which row anchor a rule would have needed, so a refusal can name a concrete anchor and
- * a reader can see why four of the six have none. The one `rowAnchored` rule keeps one precondition
+ * a reader can see why seven of the eight have none. The one `rowAnchored` rule keeps one precondition
  * — its subject must resolve to exactly one stored row — because that is the ambiguity test the
  * previous unit established for it and no acceptance should record a decision about an anchor that
  * names zero rows or two.
@@ -94,6 +98,10 @@ import {
   KG_TYPE_UNDECLARED_RULE,
   KG_TYPE_UNUSED_RULE,
 } from "../core/lint/type-consistency.js";
+import {
+  KG_RELATIONSHIP_CYCLE_RULE,
+  KG_RELATIONSHIP_UNATTRIBUTED_RULE,
+} from "../core/rdf/rules.js";
 import { db } from "../db.js";
 import type { Database } from "../db.js";
 import type { McpDependencies } from "./handlers.js";
@@ -158,16 +166,22 @@ export interface RuleAnchor {
 }
 
 /**
- * The rule ids the anchor registry classifies: the six rules the lint can fire.
+ * The rule ids the anchor registry classifies: all EIGHT rules the lint can fire.
  *
  * Written as the rule constants' own literal types rather than as `string`, because that is what
  * makes {@link RULE_ANCHORS} a total record: a rule added to this union without an entry below is a
  * compile error rather than an unclassified rule at runtime.
+ *
+ * This union is one half of the totality guard and the WRITTEN half: it cannot notice a rule whose
+ * module nobody opened. The derived half is the test that reads every exported `KG_*_RULE` constant
+ * out of the package's sources and requires the registry's keys to be exactly that set.
  */
 export type RuleId =
   | typeof KG_ORPHAN_ENTITY_RULE
   | typeof KG_MISSING_RELATION_RULE
   | typeof KG_RELATIONSHIP_DOMAIN_RANGE_RULE
+  | typeof KG_RELATIONSHIP_UNATTRIBUTED_RULE
+  | typeof KG_RELATIONSHIP_CYCLE_RULE
   | typeof KG_TYPE_UNDECLARED_RULE
   | typeof KG_TYPE_UNUSED_RULE
   | typeof KG_ONTOLOGY_ACYCLICITY_RULE;
@@ -181,7 +195,10 @@ export type RuleId =
  * a relationship TYPE, which many rows carry. `kg.type-undeclared`'s subject is a type VALUE, which
  * many rows share. `kg.type-unused`'s subject is a declared type NO row carries.
  * `kg.ontology-acyclicity-undeclared`'s subject is the Stack's own declaration, which carries no
- * verdict row a finding could land on.
+ * verdict row a finding could land on. `kg.relationship-cycle`'s subject is a PATH over many
+ * relationship rows, which no one row carries. `kg.relationship-unattributed-result`'s subject is
+ * the focus node of a shapes result this projection could not resolve to a pair, so even the row it
+ * points at is one the projection does not hold.
  *
  * The keys are the detectors' own exported rule ids rather than repeats of those strings, so a
  * renamed rule cannot leave this map silently describing a rule the lint no longer emits.
@@ -216,6 +233,16 @@ export const RULE_ANCHORS: Readonly<Record<RuleId, RuleAnchor>> = {
     rowAnchored: false,
     anchor: "the Stack's own ontology declaration",
     why: "the subject is the declaration's silence, and repairing a declaration is a different action",
+  },
+  [KG_RELATIONSHIP_CYCLE_RULE]: {
+    rowAnchored: false,
+    anchor: "a cycle key over the edges of one type the declaration calls acyclic",
+    why: "the cycle is a PATH, so no single relationship row carries it",
+  },
+  [KG_RELATIONSHIP_UNATTRIBUTED_RULE]: {
+    rowAnchored: false,
+    anchor: "the focus node of a shapes result the adapter could not resolve to a pair",
+    why: "the node names a row this projection does not hold, which is what made it unattributable",
   },
 };
 

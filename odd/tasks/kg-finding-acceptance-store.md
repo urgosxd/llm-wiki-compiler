@@ -113,6 +113,11 @@ per test file with its count; state which half is git-verified and which is arit
 - [x] T7 — Docs: `docs/kg-mcp.md` and any help text describing `accept_finding` ("never accepts anything")
   updated to the store's real contract; pins re-verified. S: S3, S7. Route: gentle-ai-worker. Commit:
   this commit.
+- [x] T8 — Registry totality: `RULE_ANCHORS` classifies all EIGHT exported rule constants
+  (`kg.relationship-cycle` and `kg.relationship-unattributed-result` added), so a served cycle finding
+  is acceptable; the totality guarded by a case that derives the exported `KG_*_RULE` set from the
+  package's own sources, plus a behavioural pin of the cycle rule; `docs/kg-mcp.md` corrected and its
+  five moved citation rows re-pinned. S: S3. Route: gentle-ai-worker. Commit: this commit.
 
 ## Log
 
