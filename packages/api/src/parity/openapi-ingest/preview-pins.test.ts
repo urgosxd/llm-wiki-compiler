@@ -12,7 +12,7 @@
  *
  * WHY THE ABSENT FIELD GETS A PIN OF ITS OWN. `StoredWikiWrite` carries `input`, the caller's own
  * source document. A preview that echoed it would turn a pending record into a read path for a
- * document (the record read is capped at 16MB, `pending-store.ts:126`) that the listing already
+ * document (the record read is capped at 16MB, `pending-store.ts:92`) that the listing already
  * refuses to ship. Absence is the requirement, so a `input` property fails by name.
  *
  * WHY THE COMPILED PAGES ARE DECLARED AND NOT MODELLED (S5). The record holds no compiled pages:

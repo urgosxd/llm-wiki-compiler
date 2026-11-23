@@ -304,11 +304,12 @@ async function handleDecision(
  *
  * READ-ONLY BY CONSTRUCTION, AND PROVED FROM OUTSIDE. The read is `readPendingResolution` and
  * nothing else: no commit, no acceptance, no status change, no file and no row. That is a claim
- * about this code, so the evidence is not taken from this code — the suite beside this module
- * (`api-resolutions.test.ts`) compares the record's `status`, the record file's SHA-256 and the
- * wiki's row counts before and after a preview, and then takes the OTHER decision on the same
- * token to show that all three do move. Without that control a preview that secretly wrote would
- * pass.
+ * about this code, so the evidence is not taken from this code. `test/services/preview-readonly.test.ts`
+ * takes the record's fingerprint of the WHOLE project tree and the row count of EVERY `wiki.*`
+ * table, previews one token, and shows both unchanged — then justifies THAT SAME token and shows
+ * the tree move and `pages`/`source_documents` go 0 → 1. The control is what keeps the silence
+ * from being vacuous: a preview that secretly wrote would be invisible only if the same
+ * instruments could not see the commit either.
  *
  * POST, and not GET, because this module routes POST only and matches `{token}/{suffix}` by
  * suffix (`DECISIONS`): the verb is the module's contract with its clients, and read-only is a
@@ -325,7 +326,7 @@ const PREVIEW_PATH_SUFFIX = "/preview";
  * opaque handle — so nothing here can hand a caller something writable. `input` is still left
  * out, and for a different reason: it is the CALLER'S OWN source document, sent to the server in
  * the request that was refused. Echoing it back would make a preview a way to read a document
- * out of a record (whose read is capped at 16MB, `pending-store.ts:126`) that the listing
+ * out of a record (whose read is capped at 16MB, `pending-store.ts:92`) that the listing
  * already refuses to ship (`resolution-actions.ts:185-191`). So the preview states what the
  * commit will do with that document, not the document.
  */

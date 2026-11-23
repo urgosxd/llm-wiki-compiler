@@ -30,10 +30,15 @@
  *
  * `POST /api/ingest/resolutions/{token}/preview` answers what a held artifact would commit, before
  * the decision. "The handler contains no write" is not observable from outside, so the suite
- * measures three effects on the SAME token instead: the record's `status`, the record file's
- * SHA-256, and the row counts of the two tables a held commit writes. A preview must move none of
- * them, and a `justify` on the same token must move all of them — without that control a preview
- * that secretly wrote would leave the first three assertions green.
+ * measures three effects instead: the record's `status`, the record file's SHA-256, and the row
+ * counts of the two tables a held commit writes. A preview must move none of them, and the
+ * `justify` case below shows that all three do move when a token is decided.
+ *
+ * WHAT THIS FILE DOES NOT PROVE. Each case starts its own host over its own scratch root, so the
+ * read-only case and that `justify` case are DIFFERENT tokens: the control proves the instruments
+ * are live, NOT that they were live on the token the read-only case measured. The strict proof —
+ * one token, one root, a fingerprint of the whole tree and the row count of every `wiki.*` table,
+ * then a `justify` of that same token — is `test/services/preview-readonly.test.ts`.
  *
  * The KG's enforcement suites compare `stackFingerprint`
  * (`packages/llmwiki-kg/ts/src/routes/ingest-harness.ts:334`), which provisions ANOTHER package's
@@ -502,7 +507,7 @@ describe("the preview shows what is being justified (S2, S3)", () => {
     });
   }, 30_000);
 
-  it("moves all three when the SAME token is justified, so no pin above is vacuous", async () => {
+  it("moves all three for its own token, so the instruments above are live", async () => {
     await withHost(async (context) => {
       const { record, digest } = await heldWithDigest(context);
 
