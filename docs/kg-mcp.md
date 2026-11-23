@@ -223,7 +223,7 @@ database returns, not as a census of any production graph.
 JSON document with **three top-level keys, in this order: `findings`, `verdict`, `axes`**. The
 document is the lint's own result serialised whole rather than an envelope assembled field by
 field here (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:197-201`); the shape is `KgLintResult`
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:74-105`) and the literal it is built from
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:76-111`) and the literal it is built from
 (`:136-152`) fixes that key order, because the field order of the object it stringifies *is* the
 order on the wire. A document that listed the same fields in another order would be a second
 envelope around one result, free to drift the first time the result gained a field — and it
@@ -243,7 +243,7 @@ the current report — is answered with the aggregate's own serialisation, byte 
 
 **The key order is the wire, so a client sees what it did not see before.** `verdict` arrives
 *between* `findings` and `axes` because that is where the result declares it
-(`lint-stack.ts:140-156`); the key is additive — no field was removed, renamed or retyped — and
+(`lint-stack.ts:144-160`); the key is additive — no field was removed, renamed or retyped — and
 no test in this repository pinned the payload's key set before it landed (the tool's own test
 reads `findings` and `axes` by name). A client that validates the tool result strictly against a
 fixed list of keys will therefore see one key it has never seen; a client that reads named
@@ -264,13 +264,29 @@ The field is a
 cause cannot be constructed (`packages/foundation/src/lint-verdict.ts:82-99`). `lintVerdict`
 filters the findings whose threat is `HIGH` (`:117-119`): none means `proceed`, at least one
 means `review` with those findings as its causes, and `dismiss` has no producer at all until a
-review store exists (S5). **Nothing on the KG ingest path reads it, and nothing can**: the ingest
-commits entities and relationships (`prepareIngest`) at
-`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:266` and classifies them afterwards
-(`persistClassification`, `:271-285`), so a refusal after that commit would leave graph rows
-written while telling the caller the ingest did not complete — true in the wiki dimension and a
-lie in this one. Moving that earliest commit is its own unit, and an absence test pins the
-silence rather than the intention (S7).
+review store exists (S5). **The field is read, and the reader is the gate named above.**
+`compileChunks` calls it before the extraction call and before the first `prepareIngest` write
+(`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:295-296` is the gate and its refusal,
+`:299` the extraction it precedes, `:302` that write), so a refusal writes nothing and pays for no
+extraction.
+
+**What this paragraph said until this unit moved that commit was accurate for the code it then
+described.** The ingest committed entities and relationships (`prepareIngest`) at
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:266` and classified them afterwards
+(`persistClassification`, `:271-285`) — the lines as the record cited them, before the move — so a
+refusal after that commit would have left graph rows written while telling the caller the ingest did
+not complete: true in the wiki dimension and a lie in this one. That was a correct description
+rather than a mistake, and keeping the verdict unread was the honest answer while that order stood.
+Moving that earliest commit is what made a refusal able to keep its promise, and it is no longer
+outstanding.
+
+**The absence pin (S7) is superseded the same way.** It asserted that no non-test file on the KG
+ingest path named the lint verdict at all, which was the right pin only while "nothing can" was
+true. It now pins CONFINEMENT and ORDER rather than silence — it fails, naming the file, on any
+module other than `routes/ingest/verdict-gate.ts` that names this vocabulary, and it fails if the
+gate's call stops preceding the provider stage or the first write — because the reader it forbade
+now has to exist. That a refusal writes nothing is a different class of evidence, pinned against
+the database in `routes/ingest/compile-verdict-refusal.test.ts`.
 
 **`HIGH` is also unproduced in this dimension today.** No shipped KG rule declares a threat at
 all, so every finding takes the default its severity implies and the graph cannot reach the
@@ -485,7 +501,7 @@ refused record, and why a reader must never read one as a clean result.
 
 **The tool writes nothing, calls no model, and has no repair path.** Every detector and every
 measurement issues `select`s and the aggregate issues none of its own
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:45-46`). There is no `--fix`, no apply
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:46-47`). There is no `--fix`, no apply
 mode and no correction path, by design: a linter that repaired what it found would make its
 own next report unverifiable. The repair path is a different surface, `accept_finding`
 ([below](#accept_finding-the-repair-surface-that-records-a-decision)), which the lint does not
@@ -547,7 +563,7 @@ The refusals that remain, each an exact token with its own named constant
 (`packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:82`), where `occurrence` is the 0-based
 index of a finding among findings sharing one `(rule, class, subject, message)` tuple; the
 composed list is stamped once, after every rule has spoken
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:133-139`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:137-143`,
 `packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:100`). A stale id therefore names no
 finding rather than a different one, and the answer is `finding_not_found`.
 
