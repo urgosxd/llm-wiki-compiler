@@ -92,11 +92,11 @@ per test file with its count; state which half is git-verified and which is arit
 - [x] T1 — Write this feature document. S: all. Route: gentle-ai-worker. Commit: pending.
 - [x] T2 — Migration: append `kg_finding_acceptances` (PK `(stack_id, finding_id)`, `stack_id` referencing
   `stacks(id) on delete cascade`, rule + timestamps) and its indexes at EOF of `schema.sql`; RED first: a
-  test proving the table is absent before, present after. S: S1, S7. Route: gentle-ai-worker. Commit: this
-  commit.
-- [ ] T3 — Store module: `recordAcceptance` / `loadAcceptedFindingIds` / `countAcceptances`, stack-scoped,
+  test proving the table is absent before, present after. S: S1, S7. Route: gentle-ai-worker. Commit:
+  20f734ea.
+- [x] T3 — Store module: `recordAcceptance` / `loadAcceptedFindingIds` / `countAcceptances`, stack-scoped,
   `on conflict do nothing` idempotency, lock inside the inserting transaction. RED first, DB-backed.
-  S: S1, S2, S3. Route: gentle-ai-worker. Commit: pending.
+  S: S1, S2, S3. Route: gentle-ai-worker. Commit: this commit.
 - [ ] T4 — `accept_finding` becomes the writer: all six rules accept-capable, `RULE_ANCHORS` totality
   preserved, unknown rule still refuses by name, `acceptedCount`/`findingCount` semantics as settled in S3,
   `verified` untouched; flip the five rule-refusal tests, keep alien/missing/ambiguous refusals green; update
