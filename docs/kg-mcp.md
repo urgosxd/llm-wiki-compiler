@@ -258,13 +258,14 @@ reads `findings` and `axes` by name). A client that validates the tool result st
 fixed list of keys will therefore see one key it has never seen; a client that reads named
 fields, which is what the tool description has always invited, is unaffected.
 
-**The `verdict` is enforced, and it is decided before the first write.**
-`routes/ingest/verdict-gate.ts` reads it on a transaction of its own, ahead of `extractAndSynthesize`
-and ahead of the first `prepareIngest` write, so a refusal leaves the graph untouched — no row
-written and no extraction paid for. Only a `HIGH` threat refuses; a `MEDIUM` is consumed over MCP and
-never blocks an ingest. The enforcement is INERT until a real `HIGH` producer exists — no production
-KG rule declares one, so every finding shipped today is `MEDIUM` and the blocking tier is provable
-only against a fixture-annotated finding (S11).
+**The `verdict` is enforced, and it is decided over the graph the compile wrote.**
+`routes/ingest/verdict-gate.ts` reads it on the transaction the compile's write runs in
+(`evaluateVerdictOnTransaction`, `:184`), after that write, so the lint judges the graph the compile
+produced and not the graph as it stood before: a refusal rolls that write back, so no row of it
+survives, and the extraction that produced those rows has already been paid for. Only a `HIGH`
+threat refuses; a `MEDIUM` is consumed over MCP and never blocks an ingest. The enforcement is INERT
+until a real `HIGH` producer exists — no production KG rule declares one, so every finding shipped
+today is `MEDIUM` and the blocking tier is provable only against a fixture-annotated finding (S11).
 
 The field is a
 `LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:115`) — a discriminated union of three members,
@@ -274,10 +275,11 @@ cause cannot be constructed (`packages/foundation/src/lint-verdict.ts:82-99`). `
 filters the findings whose threat is `HIGH` (`:117-119`): none means `proceed`, at least one
 means `review` with those findings as its causes, and `dismiss` has no producer at all until a
 review store exists (S5). **The field is read, and the reader is the gate named above.**
-`compileChunks` calls it before the extraction call and before the first `prepareIngest` write
-(`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:295-296` is the gate and its refusal,
-`:299` the extraction it precedes, `:302` that write), so a refusal writes nothing and pays for no
-extraction.
+`compileChunks` extracts first, then writes the graph and reads that gate's verdict in ONE
+transaction (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:305-310` is the transaction,
+`:306` the write, `:307` the evaluation and `:309` the refusal), so the verdict is read from the rows
+that write produced and a refusal undoes them instead of preventing them: nothing is written, and
+the extraction is not refunded — the refusal's own sentence says so.
 
 **What this paragraph said until this unit moved that commit was accurate for the code it then
 described.** The ingest committed entities and relationships (`prepareIngest`) at
@@ -287,15 +289,17 @@ refusal after that commit would have left graph rows written while telling the c
 not complete: true in the wiki dimension and a lie in this one. That was a correct description
 rather than a mistake, and keeping the verdict unread was the honest answer while that order stood.
 Moving that earliest commit is what made a refusal able to keep its promise, and it is no longer
-outstanding.
+outstanding. It has since moved one step further: the verdict is read inside that commit's own
+transaction, over the rows it wrote, so the promise is kept by a rollback rather than by an early
+exit — and the extraction is paid before the refusal can be raised.
 
 **The absence pin (S7) is superseded the same way.** It asserted that no non-test file on the KG
 ingest path named the lint verdict at all, which was the right pin only while "nothing can" was
 true. It now pins CONFINEMENT and ORDER rather than silence — it fails, naming the file, on any
 module other than `routes/ingest/verdict-gate.ts` that names this vocabulary, and it fails if the
-gate's call stops preceding the provider stage or the first write — because the reader it forbade
-now has to exist. That a refusal writes nothing is a different class of evidence, pinned against
-the database in `routes/ingest/compile-verdict-refusal.test.ts`.
+gate's call stops following the provider stage or the graph write it judges — because the reader it
+forbade now has to exist, in that position. That a refusal writes nothing is a different class of
+evidence, pinned against the database in `routes/ingest/compile-verdict-refusal.test.ts`.
 
 **`HIGH` is also unproduced in this dimension today.** No shipped KG rule declares a threat at
 all, so every finding takes the default its severity implies and the graph cannot reach the

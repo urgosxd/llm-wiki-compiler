@@ -187,12 +187,13 @@ const MEDIUM_IS_MCP_ONLY =
  * MCP client drives the flow through the wiki's `ingest_source`, which writes through the configured
  * dimensions (packages/api/src/host/server.ts composes that port). The graph's own ingest and
  * compile routes (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the
- * indexer's phases, and the compile route carries a REAL decision: its pre-write verdict gate
- * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) refuses a Stack whose lint verdict is
- * `review` before the extraction call and before the first write. That gate lives on the graph's
- * HTTP routes only — an MCP client asks the dimensions port, which is a different pipeline — so an
- * MCP ingest has no surface for that refusal to arrive on. The asymmetry is declared here so it is
- * not mistaken for a missing tool.
+ * indexer's phases, and the compile route carries a REAL decision: its verdict gate
+ * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) reads the Stack's lint verdict over
+ * the graph this compile produced, inside the transaction that wrote it, and refuses a `review`
+ * verdict by throwing out of that transaction so the write is rolled back. That gate lives on the
+ * graph's HTTP routes only — an MCP client asks the dimensions port, which is a different
+ * pipeline — so an MCP ingest has no surface for that refusal to arrive on. The asymmetry is
+ * declared here so it is not mistaken for a missing tool.
  */
 const NO_MCP_INGEST_GATE =
   "The graph dimension registers no MCP ingest tool: the nine names in MCP_TOOLS" +
@@ -201,20 +202,23 @@ const NO_MCP_INGEST_GATE =
   " arrives over MCP through the wiki's ingest_source, which writes through the configured" +
   " dimensions port (packages/api/src/host/server.ts). The graph's ingest and compile routes" +
   " (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the indexer's own phases," +
-  " and the compile route's pre-write verdict gate" +
-  " (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) refuses on the Stack's lint verdict" +
-  " before any extraction or write; that gate has no MCP twin because an MCP client ingests through" +
-  " the dimensions port instead of those routes.";
+  " and the compile route's verdict gate" +
+  " (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) reads the Stack's lint verdict over" +
+  " the graph the compile just produced, inside the same transaction as that write, and refuses a" +
+  " review verdict by throwing out of it, so the write is rolled back and nothing is written while" +
+  " the extraction has already been paid for. That gate has no MCP twin because an MCP client" +
+  " ingests through the dimensions port instead of those routes.";
 
 /**
  * Why the graph dimension has no resolution store to list, justify or reject against.
  *
  * The graph ENFORCES at ingest now, and it still holds nothing. A resolution is a decision kept for
- * later; this dimension's block keeps no artifact: the compile route's pre-write verdict gate
- * refuses BEFORE the extraction call and before the first write
- * (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:295-302, gate at
- * packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:315), so the refusal answers the request
- * and leaves nothing behind to list, justify or reject. Both ways out are named in the refusal
+ * later; this dimension's block keeps no artifact: the compile route's verdict gate reads the
+ * Stack's lint verdict over the rows the compile just wrote, inside that same transaction
+ * (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:305-310, gate at
+ * packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:344), and a `review` verdict throws out
+ * of the transaction so every row of it is rolled back: the refusal answers the request and leaves
+ * nothing behind to list, justify or reject. Both ways out are named in the refusal
  * itself: accept the blocking finding by id through `accept_finding`, declared under
  * `finding_accept`, which records a `kg_finding_acceptances` row
  * (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts), or fix the graph so the finding stops
@@ -224,8 +228,9 @@ const NO_MCP_INGEST_GATE =
  */
 const NO_GRAPH_RESOLUTION_STORE =
   "A resolution is a decision kept for later, and this dimension's block keeps none: the compile" +
-  " route's pre-write verdict gate refuses before the extraction call and before the first write" +
-  " (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:295-302), so the refusal answers" +
+  " route's verdict gate reads the Stack's lint verdict over the rows the compile just wrote, inside" +
+  " that same transaction (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:305-310), and a" +
+  " review verdict rolls that write back, so the refusal answers" +
   " the request and leaves no record to list, justify or reject. The block ends by accepting the" +
   " blocking finding by id with accept_finding, which records a kg_finding_acceptances row" +
   " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts), or by fixing the graph. The store and its" +
@@ -330,10 +335,10 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: true,
       evidence:
         "POST /stacks/:stackId/documents/:doc_id/compile is registered at" +
-        " packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189, and the pre-write verdict gate it" +
-        " runs before the extraction call and before the first write" +
-        " (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) refuses a Stack whose lint" +
-        " verdict is review.",
+        " packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189, and the verdict gate it runs inside" +
+        " the write transaction" +
+        " (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) judges the graph the compile" +
+        " produced and refuses a Stack whose lint verdict is review by rolling that write back.",
       http: {
         kind: "present",
         routes: [{ method: "POST", path: "/stacks/:stackId/documents/:doc_id/compile" }],

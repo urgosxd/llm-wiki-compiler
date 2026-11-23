@@ -91,11 +91,11 @@ export interface KgLintResult {
    * producer of this field and it is the entry point below: a caller that built its own verdict
    * would be free to disagree with the findings it was handed.
    *
-   * ENFORCED, and decided BEFORE the first write. `routes/ingest/verdict-gate.ts` is where a KG
-   * ingest reads this field: it drops the findings a human has accepted and folds the verdict again
-   * over what survives, and `compileChunks` calls that gate before `extractAndSynthesize` and before
-   * the first `prepareIngest` write. That order is what lets a refusal keep its promise — nothing
-   * was written and no extraction request was sent, so the graph is exactly as it was.
+   * ENFORCED, and decided on the graph the compile produced. `routes/ingest/verdict-gate.ts` is
+   * where a KG ingest reads this field: it drops the findings a human has accepted and folds the
+   * verdict again over what survives, and `compileChunks` calls that gate INSIDE the transaction
+   * that wrote the graph, after that write. What lets a refusal keep its promise is the rollback
+   * rather than an early exit — the write is undone; the extraction that produced it was paid.
    *
    * ONLY `HIGH` REFUSES. A finding whose threat is `MEDIUM` is consumed over MCP and never blocks an
    * ingest; `lintVerdict` reviews on a `HIGH` threat alone.
@@ -109,8 +109,8 @@ export interface KgLintResult {
    * What the lint test pins is confinement and order, not absence: it scans every non-test file
    * under `routes/` and under the wiki's `dimensions/kg/` and fails, naming the file, if a module
    * other than `routes/ingest/verdict-gate.ts` names this vocabulary, or if the gate's call stops
-   * preceding the first write. That a refusal writes nothing is pinned by the database fingerprint
-   * in `routes/ingest/compile-verdict-refusal.test.ts` — a different class of evidence.
+   * FOLLOWING the graph write inside that transaction. That a refusal writes nothing is pinned by
+   * the database fingerprint in `routes/ingest/compile-verdict-refusal.test.ts` — different evidence.
    */
   readonly verdict: LintVerdict<KgIdentifiedFinding>;
   /** The nine records, in the report's fixed order. */
@@ -151,8 +151,8 @@ export async function lintKgStack(tx: Database, stackId: string): Promise<KgLint
   return {
     findings,
     // The ONE place a KG verdict is produced. It is no longer the last place that reads it: the
-    // ingest gate (`routes/ingest/verdict-gate.ts`) reads it before the first write, so this field
-    // is what a refusal is decided from, not a record nobody consults.
+    // ingest gate (`routes/ingest/verdict-gate.ts`) reads it inside the write transaction, over the
+    // rows that transaction wrote, so this field decides a refusal, not a record nobody consults.
     verdict: lintVerdict(findings),
     axes: [
       orphans,

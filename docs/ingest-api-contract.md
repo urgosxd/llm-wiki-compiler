@@ -979,9 +979,9 @@ So an `OntologyError` reaching `POST /api/ingest` or `POST /api/compile` answers
   `writeStatus`-idempotent. On `/api/compile` nothing of the run is expected to land, but this
   branch is the generic catch, so a partial compile is possible and a re-run is the remedy.
 
-On the **KG** surface the same error is deliberately *not* a refusal: `readBoundVerdict` converts it
-into a `not-evaluated` verdict outcome and lets the compile proceed, because a declaration nobody
-can parse says nothing about the document (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:183-206`).
+On the **KG** surface the same error is deliberately *not* a refusal: `evaluateVerdictOnTransaction`
+converts it into a `not-evaluated` verdict outcome and lets the compile proceed, because a declaration nobody
+can parse says nothing about the document (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:183-215`).
 
 ### 5.9.1 The refusal body a client actually receives, and where the token lives
 
@@ -1221,7 +1221,7 @@ is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extrac
 | `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | `compile.ts:162`, message built by `noStoredChunksDetail` at `:209-216`, sent at `:310-314` | **Must branch** — run phase one first | Nothing |
 | `500` | `{"detail":"<cap problem>"}` | `compile.ts:178` (`INVALID_CAP_STATUS`), sent at `:480-482` | Fatal (deployment defect) | Nothing |
 | `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:170` (`OVER_CAP_STATUS`), sent at `:503` inside the try/catch at `:496-505` | **Must branch** — raise the cap or ingest less | Nothing |
-| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:186`, `:551-561`; message built at `verdict-gate.ts:254-278` | **Must branch** — but see §8: unreachable in production today | **Nothing** ("the refusal is read at the head of `compileChunks`… Nothing was written and no provider was called") |
+| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:191`, `:560-564`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — but see §8: unreachable in production today | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
 | `401` | as §6.1 | `auth.ts:62-64` | **Must branch** | Nothing |
 | `500` | `text/plain` `Internal Server Error` | `handleError`, `server.ts:277-292`, branch at `:285-288` | Fatal | Possibly |
 

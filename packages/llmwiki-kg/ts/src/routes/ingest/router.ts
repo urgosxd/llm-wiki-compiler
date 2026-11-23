@@ -93,7 +93,7 @@ export interface IngestRouterDependencies {
    */
   readonly decisions?: () => ClassificationRuntime | undefined;
   /**
-   * How the COMPILE route reads the Stack's lint findings before it spends or writes.
+   * How the COMPILE route reads the Stack's lint findings over the rows its compile wrote.
    *
    * Defaults to the production read: the KG lint's own findings, from the one place they are
    * produced. It mirrors the `decisions` seam for the same reason: the blocking tier has no

@@ -338,18 +338,22 @@ TRUE UNTIL THIS UNIT, THEN SUPERSEDED. This heading read "KG enforces nothing to
 is deliberate", and the paragraph under it quoted the verdict field's own comment
 (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:86-114`) saying the decision was
 "COMPUTED AND NOT ENFORCED". Neither string survives in that file: `:94-107` is what the
-comment says now (ENFORCED before the first write, only a `HIGH` refusing, inert until a real
-producer exists), and neither was wrong about the code it described. The ingest committed
+comment says now (ENFORCED on the graph the compile produced, only a `HIGH` refusing, inert until
+a real producer exists), and neither was wrong about the code it described. The ingest committed
 entities and relationships through `prepareIngest`
 (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:302`) BEFORE it classified them,
 so a refusal after that commit would have written graph rows while telling the caller the
 ingest did not complete. Enforcement was absent on purpose, and that absence was the right
-answer for that order. This unit moved the commit, not the honesty: the verdict is read by
-`routes/ingest/verdict-gate.ts` (`readBoundVerdict`, `:158`; `refuseUnlessClear`, `:315`) at
-`compile-chunks.ts:295-296`, before `extractAndSynthesize` (`:299`) and before the first
-`prepareIngest` write (`:302`), so a refusal writes nothing and sends no extraction request.
+answer for that order. This unit moved the commit, not the honesty, and a later one moved the
+judgement onto the graph that commit writes
+(`odd/tasks/cross-dimension-lint-order.md` S1.2): the verdict is read by
+`routes/ingest/verdict-gate.ts` (`evaluateVerdictOnTransaction`, `:184`; `refuseUnlessClear`,
+`:344`) at `compile-chunks.ts:305-310`, INSIDE the transaction that holds the graph write, so the
+gate judges the rows that transaction wrote and a `review` verdict throws out of it and rolls them
+back. Nothing survives the refusal, and the extraction that produced those rows has already run, so
+the refusal is not free — it says so in its own sentence rather than leaving the caller to guess.
 The gate drops the findings this Stack has accepted and folds the verdict again over what
-survives (`verdict-gate.ts:168-172`), which is what makes a refusal escapable: accept the
+survives (`verdict-gate.ts:190-192`), which is what makes a refusal escapable: accept the
 finding by id, compile again, and the document is ingested.
 
 What replaced the absence enforces ONE tier. Only a `HIGH` threat refuses
