@@ -27,14 +27,13 @@
  * identical whichever direction the caller used (S2). The ids the ASSESSMENT carries stay in the
  * caller's order; only the case row and the key are canonical.
  *
- * ## Why the timestamps are written here
+ * ## Why the timestamps are written where they are
  *
  * There is no trigger on these tables. The case's `updated_at` and the transition's `recorded_at`
  * are written explicitly and are the SAME value, so a case's timestamp and the history row that
- * explains it cannot disagree. `clock_timestamp()` rather than `now()` for a state change: `now()` is
- * the TRANSACTION timestamp, so two transitions inside one transaction would share an instant and the
- * history would have no order to read back. Opening uses `now()` — it writes the first row of a
- * case's history, so there is nothing before it to be ordered against.
+ * explains it cannot disagree. That write lives in `./case-rows.js`, together with the rest of the
+ * plumbing the acceptance store also needs, so one statement is what both stores call rather than
+ * two copies that drift.
  *
  * ## Why tenancy is bound with the existing helper
  *
@@ -46,163 +45,30 @@
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
-import type { SemanticClassification } from "../semantic/types.js";
 import { bindTenant } from "../stack_resolver.js";
+import {
+  CASE_COLUMNS,
+  TRANSITION_COLUMNS,
+  appendTransition,
+  asCase,
+  asTransition,
+  caseNotFound,
+  readCase,
+  writeState,
+} from "./case-rows.js";
+import type { CaseRow, TransitionRow } from "./case-rows.js";
 import { caseIdentityOf } from "./case-key.js";
 import type { CaseIdentity } from "./case-key.js";
-import { blankReasonRefusal, isCaseState, transitionRefusal } from "./lifecycle.js";
+import { blankReasonRefusal, transitionRefusal } from "./lifecycle.js";
 import type {
-  CaseState,
   CaseTransition,
   ContradictionCase,
   OpenCaseInput,
   OpenCaseOutcome,
-  RegistryRefusal,
   RegistryStack,
   TransitionCaseInput,
   TransitionCaseOutcome,
 } from "./types.js";
-
-/** The case columns every read and write returns, so one mapper covers all of them. */
-const CASE_COLUMNS = [
-  "id",
-  "stack_id",
-  "contradiction_key",
-  "state",
-  "classification",
-  "confidence",
-  "claim_a_id",
-  "claim_b_id",
-  "detected_at",
-  "updated_at",
-].join(", ");
-
-/** The transition columns every read and write returns. */
-const TRANSITION_COLUMNS = "id, case_id, from_state, to_state, reason, recorded_at";
-
-/**
- * One `contradiction_cases` row as the driver hands it back, before mapping.
- *
- * An ALIAS rather than an interface: drizzle's `execute` constrains its row type to
- * `Record<string, unknown>`, and only aliases of object types get TypeScript's implicit index
- * signature. An interface here is the same shape and does not type-check.
- */
-type CaseRow = {
-  readonly id: string;
-  readonly stack_id: string;
-  readonly contradiction_key: string;
-  readonly state: string;
-  readonly classification: string;
-  readonly confidence: number;
-  readonly claim_a_id: string;
-  readonly claim_b_id: string;
-  readonly detected_at: string;
-  readonly updated_at: string;
-}
-
-/** One `contradiction_case_transitions` row as the driver hands it back, before mapping. */
-type TransitionRow = {
-  readonly id: string;
-  readonly case_id: string;
-  readonly from_state: string | null;
-  readonly to_state: string;
-  readonly reason: string;
-  readonly recorded_at: string;
-}
-
-/** What appending one transition record needs. */
-interface TransitionRecord {
-  /** The case being recorded. */
-  readonly caseId: string;
-  /** The state the case left; `null` for the opening record. */
-  readonly fromState: CaseState | null;
-  /** The state the case entered. */
-  readonly toState: CaseState;
-  /** Why, as the caller stated it. */
-  readonly reason: string;
-  /** The instant the change is recorded at, which is also the case's `updated_at`. */
-  readonly recordedAt: string;
-}
-
-/**
- * Map one stored case row.
- *
- * The classification is carried as the caller's own vocabulary rather than re-validated here: this
- * column holds what `openCase` was told, and a second copy of the seven arms in this file is the
- * duplication that would drift from `core/semantic/types.ts`.
- */
-function asCase(row: CaseRow): ContradictionCase {
-  if (!isCaseState(row.state)) {
-    throw new Error(`contradiction_cases.state holds "${row.state}", which is not one of the six states`);
-  }
-  return {
-    id: row.id,
-    stackId: row.stack_id,
-    contradictionKey: row.contradiction_key,
-    state: row.state,
-    classification: row.classification as SemanticClassification,
-    confidence: Number(row.confidence),
-    claimAId: row.claim_a_id,
-    claimBId: row.claim_b_id,
-    detectedAt: row.detected_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-/**
- * Map one stored transition row.
- *
- * A `null` `from_state` is the opening record, not a missing value.
- */
-function asTransition(row: TransitionRow): CaseTransition {
-  if (!isCaseState(row.to_state) || (row.from_state !== null && !isCaseState(row.from_state))) {
-    throw new Error(`contradiction_case_transitions holds a state outside the six: ${row.to_state}`);
-  }
-  return {
-    id: row.id,
-    caseId: row.case_id,
-    fromState: row.from_state,
-    toState: row.to_state,
-    reason: row.reason,
-    recordedAt: row.recorded_at,
-  };
-}
-
-/** The refusal for a case id this Stack does not hold. */
-function caseNotFound(caseId: string): RegistryRefusal {
-  return {
-    code: "case_not_found",
-    caseId,
-    message: `this Stack holds no contradiction case with id ${caseId}`,
-  };
-}
-
-/**
- * The case `match` names in this Stack, or `undefined` when there is none.
- *
- * The Stack is part of the predicate, not only of the bound tenant: RLS is the boundary, and this is
- * the second half of it, so a caller reading through a role that bypasses row-level security still
- * cannot see another Stack's case.
- */
-async function readCase(
-  tx: Database,
-  stackId: string,
-  match: { readonly id: string } | { readonly key: string },
-): Promise<ContradictionCase | undefined> {
-  const columns = sql.raw(CASE_COLUMNS);
-  const rows =
-    "id" in match
-      ? await tx.execute<CaseRow>(sql`
-          select ${columns} from contradiction_cases
-          where stack_id = ${stackId} and id = ${match.id}
-        `)
-      : await tx.execute<CaseRow>(sql`
-          select ${columns} from contradiction_cases
-          where stack_id = ${stackId} and contradiction_key = ${match.key}
-        `);
-  const row = rows[0];
-  return row === undefined ? undefined : asCase(row);
-}
 
 /**
  * Insert the opening `detected` row, or lose to the case that already holds the key.
@@ -226,51 +92,6 @@ async function insertDetectedCase(
   `);
   const row = rows[0];
   return row === undefined ? undefined : asCase(row);
-}
-
-/**
- * Append one transition record. Append only: nothing here updates or removes a record.
- *
- * @param tx - Transaction the record is written in.
- * @param record - What happened and when.
- * @returns The stored record.
- */
-async function appendTransition(tx: Database, record: TransitionRecord): Promise<CaseTransition> {
-  const rows = await tx.execute<TransitionRow>(sql`
-    insert into contradiction_case_transitions
-      (case_id, from_state, to_state, reason, recorded_at)
-    values (${record.caseId}, ${record.fromState}, ${record.toState}, ${record.reason},
-            ${record.recordedAt})
-    returning ${sql.raw(TRANSITION_COLUMNS)}
-  `);
-  const row = rows[0];
-  if (row === undefined) throw new Error("the transition insert returned no row");
-  return asTransition(row);
-}
-
-/**
- * Move a case's state and stamp its `updated_at`, in one statement.
- *
- * @param tx - Transaction the move runs in.
- * @param stackId - The Stack the case belongs to.
- * @param caseId - The case to move.
- * @param to - The state the lifecycle already allowed.
- * @returns The case after the move.
- */
-async function writeState(
-  tx: Database,
-  stackId: string,
-  caseId: string,
-  to: CaseState,
-): Promise<ContradictionCase> {
-  const rows = await tx.execute<CaseRow>(sql`
-    update contradiction_cases set state = ${to}, updated_at = clock_timestamp()
-    where id = ${caseId} and stack_id = ${stackId}
-    returning ${sql.raw(CASE_COLUMNS)}
-  `);
-  const row = rows[0];
-  if (row === undefined) throw new Error(`the case ${caseId} left this Stack mid-transition`);
-  return asCase(row);
 }
 
 /**

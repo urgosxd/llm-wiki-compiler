@@ -18,62 +18,32 @@
  * spec says a case is never deleted: `contradiction_case_transitions` references its case with
  * `on delete restrict`, so a Stack carrying history cannot be dropped either. Every test that needs
  * a Stack creates a fresh one, so no assertion can see another test's rows.
+ *
+ * The transaction helper, the fixture Stack, the fixed pair and the row readers come from
+ * `./case-harness.js`, which the acceptance suite uses too: one copy of plumbing two suites walk.
  */
-import { randomUUID } from "node:crypto";
-
-import { sql } from "drizzle-orm";
 import { expect, it } from "vitest";
 
-import { createDatabase } from "../../db.js";
 import type { Database } from "../../db.js";
-import { bindCreatingStackDomain } from "../stack_resolver.js";
-import { withClient } from "../../testing/per-run-database.js";
 import { suiteDatabase } from "../../testing/suite-database.js";
+import {
+  ALPHA_BETA_KEY,
+  CLAIM_ALPHA,
+  CLAIM_BETA,
+  OPEN_REASON,
+  PATH_TO,
+  inTransaction as inTransactionOn,
+  moveTo,
+  newStack,
+  openFixedCase,
+  storedCases,
+  walkTo,
+} from "./case-harness.js";
 import { listTransitions, openCase, transitionCase } from "./case-store.js";
-import type {
-  CaseState,
-  CaseTransition,
-  ContradictionCase,
-  RegistryRefusal,
-} from "./types.js";
+import type { CaseState, CaseTransition, RegistryRefusal } from "./types.js";
 
 /** This process's database, and the gate for every test below. */
 const probe = await suiteDatabase("The contradiction case store needs a Postgres database.");
-
-/** One claim of the fixed pair; the other is {@link CLAIM_BETA}. */
-const CLAIM_ALPHA = "claim-alpha";
-
-/** The second claim of the fixed pair. */
-const CLAIM_BETA = "claim-beta";
-
-/** The key the fixed pair must mint, computed from the spec formula outside this module. */
-const ALPHA_BETA_KEY = "cck:becf592cf82db91e";
-
-/** The reason the opening transition of almost every case below records. */
-const OPEN_REASON = "ingest assessed the pair as a direct contradiction";
-
-/**
- * What a case row stores, as the database has it.
- *
- * An alias, not an interface, for the reason `case-store.ts` states: drizzle's `execute` constrains
- * its row type to `Record<string, unknown>`, which only object-type aliases satisfy implicitly.
- */
-type StoredCaseRow = {
-  readonly contradiction_key: string;
-  readonly claim_a_id: string;
-  readonly claim_b_id: string;
-  readonly state: string;
-}
-
-/** How a case reaches each state from `detected`, as the matrix allows it. */
-const PATH_TO: Readonly<Record<CaseState, readonly CaseState[]>> = {
-  detected: [],
-  under_review: ["under_review"],
-  resolved: ["resolved"],
-  unresolved: ["unresolved"],
-  false_positive: ["false_positive"],
-  reopened: ["resolved", "reopened"],
-};
 
 /** Every allowed transition, so the store is measured beside the same table the matrix is. */
 const ALLOWED_EDGES: readonly (readonly [CaseState, CaseState])[] = [
@@ -97,80 +67,7 @@ const ALLOWED_EDGES: readonly (readonly [CaseState, CaseState])[] = [
  * tenant bound on one pooled connection is gone before the next statement lands on another.
  */
 async function inTransaction<T>(work: (tx: Database) => Promise<T>): Promise<T> {
-  return await withClient(probe.url, async (client) => {
-    const db = createDatabase(client);
-    return await db.transaction(async (tx) => work(tx));
-  });
-}
-
-/**
- * A fresh Stack, created inside the caller's transaction with its domain bound.
- *
- * The insert must run on the SAME transaction the store will use: a client is a one-connection pool
- * here, so opening a nested transaction would wait on a connection the outer one is holding. Binding
- * the domain is what `db/migration_rls_tenancy.sql` needs for a row that IS the tenant — the Stack is
- * what the insert is about to produce, so there is no `stack_id` to bind yet.
- */
-async function newStack(tx: Database): Promise<string> {
-  const stackId = randomUUID();
-  const domain = `reg-${stackId.replace(/-/gu, "").slice(0, 16)}`;
-  await bindCreatingStackDomain(tx, domain);
-  await tx.execute(
-    sql`insert into stacks (id, name, domain) values (${stackId}, ${domain}, ${domain})`,
-  );
-  return stackId;
-}
-
-/** The case rows this Stack holds, as the database stores them. */
-async function storedCases(tx: Database, stackId: string): Promise<StoredCaseRow[]> {
-  return await tx.execute<StoredCaseRow>(sql`
-    select contradiction_key, claim_a_id, claim_b_id, state
-    from contradiction_cases where stack_id = ${stackId} order by contradiction_key
-  `);
-}
-
-/** Open the fixed pair in `stackId`, so a test starts from a live case. */
-async function openFixedCase(tx: Database, stackId: string): Promise<ContradictionCase> {
-  const outcome = await openCase(
-    tx,
-    { id: stackId },
-    {
-      claimAId: CLAIM_ALPHA,
-      claimBId: CLAIM_BETA,
-      classification: "direct_contradiction",
-      confidence: 0.92,
-      reason: OPEN_REASON,
-    },
-  );
-  if (!outcome.ok) throw new Error(`openCase refused: ${outcome.refusal.message}`);
-  return outcome.case;
-}
-
-/** Move a case to `to`, or fail with the refusal that was not expected. */
-async function moveTo(
-  tx: Database,
-  stackId: string,
-  caseId: string,
-  to: CaseState,
-  reason: string,
-): Promise<ContradictionCase> {
-  const outcome = await transitionCase(tx, { id: stackId }, { caseId, to, reason });
-  if (!outcome.ok) throw new Error(`transitionCase refused: ${outcome.refusal.message}`);
-  return outcome.case;
-}
-
-/** Walk a freshly opened case to `target` along the only path the matrix allows. */
-async function walkTo(
-  tx: Database,
-  stackId: string,
-  caseId: string,
-  target: CaseState,
-): Promise<void> {
-  const path = PATH_TO[target];
-  for (let index = 0; index < path.length; index += 1) {
-    const to = path[index] as CaseState;
-    await moveTo(tx, stackId, caseId, to, `step ${index} towards ${target}`);
-  }
+  return await inTransactionOn(probe.url, work);
 }
 
 /** The refusal `outcome` carries, or a failure saying no refusal arrived. */

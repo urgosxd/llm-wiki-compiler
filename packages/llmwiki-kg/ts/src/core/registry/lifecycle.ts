@@ -75,6 +75,42 @@ export function transitionRefusal(from: CaseState, to: CaseState): RegistryRefus
 }
 
 /**
+ * The states a case must pass through to get from `from` to `to`, in order, `to` last.
+ *
+ * Empty when the case is already there. This is what lets a decision be RE-taken without editing
+ * the matrix: accepting a case that was reopened cannot jump straight to `resolved`, because the
+ * matrix says a decided case returns to review before it is decided again — so the route is walked
+ * and every step is recorded with its own reason, instead of a rule being softened to make one
+ * caller's write shorter.
+ *
+ * The search is breadth-first over {@link ALLOWED_TRANSITIONS}, so the route is a shortest one and
+ * the walk cannot invent an edge the matrix does not have.
+ *
+ * @param from - The state the case is in.
+ * @param to - The state wanted.
+ * @returns The states to enter, in order; empty when `from` is already `to`.
+ * @throws When the matrix makes `to` unreachable from `from`, which no pair of the six is.
+ */
+export function pathToState(from: CaseState, to: CaseState): readonly CaseState[] {
+  if (from === to) return [];
+  const visited: CaseState[] = [from];
+  const queue: CaseState[][] = [[from]];
+  while (queue.length > 0) {
+    const route = queue.shift();
+    if (route === undefined) break;
+    const head = route[route.length - 1];
+    if (head === undefined) continue;
+    for (const next of ALLOWED_TRANSITIONS[head]) {
+      if (next === to) return [...route.slice(1), next];
+      if (visited.includes(next)) continue;
+      visited.push(next);
+      queue.push([...route, next]);
+    }
+  }
+  throw new Error(`the lifecycle matrix has no route from ${from} to ${to}`);
+}
+
+/**
  * Why `reason` cannot be recorded, or `undefined` when it can.
  *
  * A blank reason is refused here rather than by the database's `btrim(reason) <> ''` check, so the

@@ -127,6 +127,100 @@ export interface TransitionCaseInput {
   readonly reason: string;
 }
 
+/**
+ * One stored acceptance: the evidence set a decision covered, and the fingerprint of that set.
+ *
+ * The row is SINGLE per case (`unique_acceptance_per_case`): accepting a case again REPLACES it
+ * rather than stacking a second decision on the same disagreement. `evidenceIds` is the canonical
+ * set — deduped and sorted — so two callers who listed the same evidence differently wrote the same
+ * row.
+ */
+export interface CaseAcceptance {
+  /** The acceptance's own id; it survives a replacement, which updates the row in place. */
+  readonly id: string;
+  /** The case this decision was taken about. */
+  readonly caseId: string;
+  /** The evidence identities the decision covered, deduped and ascending by code unit. */
+  readonly evidenceIds: readonly string[];
+  /** The `ev1:` fingerprint of exactly {@link CaseAcceptance.evidenceIds}. */
+  readonly evidenceFingerprint: string;
+  /** When the decision was taken; a replacement moves it. */
+  readonly acceptedAt: string;
+}
+
+/** What accepting a case needs from the caller. */
+export interface AcceptCaseInput {
+  /** The case being decided. */
+  readonly caseId: string;
+  /** The evidence identities the decision covers. Order and repeats are irrelevant. */
+  readonly evidenceIds: readonly string[];
+  /** Why the case is resolved. Must not be blank; it is the recorded reason. */
+  readonly reason: string;
+}
+
+/**
+ * How far a stored acceptance still covers the evidence its case stands on.
+ *
+ * `absent` is its own outcome and not a flavour of `stale`: most cases have never been accepted, and
+ * a caller that folded the two together would report "the decision went out of date" about a
+ * decision nobody ever took. Only a `live` acceptance silences a finding; `stale` and `absent` both
+ * re-report.
+ */
+export type AcceptanceStatus = "live" | "stale" | "absent";
+
+/** What the current evidence does to the decision already taken about a case. */
+export type AcceptanceVerdict =
+  | {
+      /** No acceptance was ever recorded for this case. */
+      readonly status: "absent";
+      /** A finding with no acceptance behind it is never silenced. */
+      readonly mustReport: true;
+    }
+  | {
+      /** The recorded fingerprint is the current one: the decision covers exactly this evidence. */
+      readonly status: "live";
+      /** The stored acceptance, as the database has it. */
+      readonly acceptance: CaseAcceptance;
+      /** The decision holds, so the finding stays silent. */
+      readonly mustReport: false;
+    }
+  | {
+      /** The evidence set has changed since the decision: it no longer covers the case. */
+      readonly status: "stale";
+      /** The stored acceptance, whose fingerprint no longer matches. */
+      readonly acceptance: CaseAcceptance;
+      /** The fingerprint the current evidence derives, for the reader of a report. */
+      readonly currentFingerprint: string;
+      /** The decision no longer holds, so the finding re-reports. */
+      readonly mustReport: true;
+    };
+
+/** What accepting a case produced. */
+export type AcceptCaseOutcome =
+  | {
+      readonly ok: true;
+      /** The case after the decision, in `resolved`. */
+      readonly case: ContradictionCase;
+      /** The acceptance recorded, canonical set and fingerprint included. */
+      readonly acceptance: CaseAcceptance;
+    }
+  | { readonly ok: false; readonly refusal: RegistryRefusal };
+
+/** What refreshing a case produced. */
+export type RefreshCaseOutcome =
+  | {
+      readonly ok: true;
+      /** The case after the call: `reopened` when this call recorded the change, else unchanged. */
+      readonly case: ContradictionCase;
+      /** What the current evidence does to the decision already taken. */
+      readonly verdict: AcceptanceVerdict;
+      /** The record this call appended to the history, or `undefined` when it appended none. */
+      readonly transition: CaseTransition | undefined;
+      /** `true` when this call moved a decided case to `reopened`. */
+      readonly refreshed: boolean;
+    }
+  | { readonly ok: false; readonly refusal: RegistryRefusal };
+
 /** Why a write was refused. */
 export type RegistryRefusal =
   | {
