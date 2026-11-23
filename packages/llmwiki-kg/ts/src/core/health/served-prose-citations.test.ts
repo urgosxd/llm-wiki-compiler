@@ -23,13 +23,24 @@
  *
  * Read-only and deterministic: one file, no database, so it cannot rot with fixture data.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
 import { HEALTH_SCOPE_STATEMENT } from "./report.js";
 import { STALENESS_REASON } from "./staleness.js";
+
+/** This package's `ts/src` root: the tree a supersession writer would have to live in. */
+const SRC_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+/** Every production source under that root, tests excluded, read once. */
+const PRODUCTION_SOURCES: readonly { readonly path: string; readonly text: string }[] = (
+  readdirSync(SRC_ROOT, { recursive: true }) as string[]
+)
+  .filter((entry) => entry.endsWith(".ts") && !entry.endsWith(".test.ts"))
+  .map((entry) => ({ path: entry, text: readFileSync(join(SRC_ROOT, entry), "utf8") }));
 
 /** The schema, one entry per line, so a citation's line number is a zero-based array read. */
 const SCHEMA_LINES: readonly string[] = readFileSync(
@@ -112,6 +123,46 @@ const COLUMN_ANCHORS: readonly Anchor[] = [
     stringName: "HEALTH_SCOPE_STATEMENT",
     line: 420,
     fact: /add column if not exists classification_updated_at timestamptz/,
+  },
+  {
+    stringName: "STALENESS_REASON",
+    line: 672,
+    fact: /^alter table stack_documents add column if not exists superseded_at timestamptz;$/,
+  },
+  {
+    stringName: "HEALTH_SCOPE_STATEMENT",
+    line: 672,
+    fact: /^alter table stack_documents add column if not exists superseded_at timestamptz;$/,
+  },
+  {
+    stringName: "STALENESS_REASON",
+    line: 677,
+    fact: /^alter table ontology_relationships add column if not exists superseded_reason text;$/,
+  },
+  {
+    stringName: "HEALTH_SCOPE_STATEMENT",
+    line: 677,
+    fact: /^alter table ontology_relationships add column if not exists superseded_reason text;$/,
+  },
+  {
+    stringName: "STALENESS_REASON",
+    line: 682,
+    fact: /^create index if not exists idx_docs_current on stack_documents \(stack_id, storage_path\) where superseded_at is null;$/,
+  },
+  {
+    stringName: "HEALTH_SCOPE_STATEMENT",
+    line: 682,
+    fact: /^create index if not exists idx_docs_current on stack_documents \(stack_id, storage_path\) where superseded_at is null;$/,
+  },
+  {
+    stringName: "STALENESS_REASON",
+    line: 683,
+    fact: /^create index if not exists idx_rels_current on ontology_relationships \(stack_id\) where superseded_at is null;$/,
+  },
+  {
+    stringName: "HEALTH_SCOPE_STATEMENT",
+    line: 683,
+    fact: /^create index if not exists idx_rels_current on ontology_relationships \(stack_id\) where superseded_at is null;$/,
   },
   {
     stringName: "STALENESS_REASON",
@@ -248,30 +299,53 @@ describe("S2 — no migration gives a relationship row an extraction-side stamp"
     expect(forbidden).toEqual([]);
   });
 
-  it("adds only the two classification stamps as timestamptz columns on that table", () => {
+  it("adds only the two classification stamps and the supersession stamp as timestamptz columns on that table", () => {
     // This is what makes "Nothing on a relationship row says when the edge was last EXTRACTED"
     // fail loudly: an extraction-side stamp added by a future migration breaks this pin.
     const stamps = DDL.filter((line) =>
       /^alter\s+table\s+ontology_relationships\s+add\s+column.*timestamptz/i.test(line.trimStart()),
     ).map((line) => /add\s+column\s+(?:if\s+not\s+exists\s+)?(\w+)\s+timestamptz/i.exec(line)?.[1]);
-    expect(stamps).toEqual(["jev_classified_at", "classification_updated_at"]);
+    // `superseded_at` is a SUPERSESSION stamp and not an extraction one: it records when a claim
+    // was retired and how it was retired, never when the edge was last read out of a document.
+    // The list stays exact, so a fourth timestamptz — in particular a last-extracted instant — is
+    // still what this pin catches.
+    expect(stamps).toEqual(["jev_classified_at", "classification_updated_at", "superseded_at"]);
   });
 });
 
-describe("S3 — the absence the prose names is still absent from the schema", () => {
-  it("has no is_current, superseded or bare version column anywhere", () => {
-    // Backed by `grep -nE "\\b(is_current|superseded)\\b|(^|[ (])version\\s+(text|integer|uuid|
-    // timestamptz)" db/schema.sql`: empty output, exit 1, at the time of writing.
+describe("S2 and S3 — the designation exists, and what the prose calls absent is a writer", () => {
+  it("declares superseded_at on both tables, and no is_current flag beside it", () => {
+    const stamps = DDL.filter((line) =>
+      /add\s+column\s+(?:if\s+not\s+exists\s+)?superseded_at\s+timestamptz/i.test(line),
+    ).map((line) => /^alter\s+table\s+(\w+)/i.exec(line.trimStart())?.[1]);
+    // The existence claim the corrected prose makes, on exactly the two tables it names.
+    expect(stamps).toEqual(["stack_documents", "ontology_relationships"]);
+    // One timestamp is the single source of truth, so a second flag cannot disagree with it.
+    expect(DDL.filter((line) => /\bis_current\b/.test(line))).toEqual([]);
+  });
+
+  it("has no bare version column anywhere", () => {
     const offending = DDL.filter((line) =>
-      /\b(is_current|superseded)\b|(^|[ (])version\s+(text|integer|uuid|timestamptz)/.test(line),
+      /(^|[ (])version\s+(text|integer|uuid|timestamptz)/.test(line),
     );
     expect(offending).toEqual([]);
   });
 
-  it("mentions storage_path on exactly one DDL line, with no uniqueness on it", () => {
-    const occurrences = DDL.filter((line) => line.includes("storage_path"));
-    expect(occurrences).toHaveLength(1);
-    expect(occurrences[0]).not.toMatch(/unique|primary key/);
+  it("declares the designation in the two schema maps and writes it nowhere else", () => {
+    const naming = PRODUCTION_SOURCES.filter(({ text }) =>
+      /\bsuperseded(?:_at|At|_by|By|_reason|Reason)\b/.test(text),
+    )
+      .map(({ path }) => path)
+      .sort();
+    // Two drizzle schema maps DECLARE the columns and the two served strings DESCRIBE them. Any
+    // other source naming a supersession column is the writer the reason says does not exist, and
+    // that arrival must reopen the sentence rather than quietly make it false.
+    expect(naming).toEqual([
+      "core/health/report.ts",
+      "core/health/staleness.ts",
+      "schema-kg-ontology.ts",
+      "schema.ts",
+    ]);
   });
 
   it("keeps the current-version gap named in both served strings", () => {
@@ -279,5 +353,28 @@ describe("S3 — the absence the prose names is still absent from the schema", (
       expect(text, name).toContain("storage_path");
       expect(text, name).toContain("current version");
     }
+  });
+});
+
+describe("S3 — storage_path is still not unique, and the current-row index cannot fix that", () => {
+  it("mentions storage_path on the column line and on one partial, non-unique index", () => {
+    const occurrences = DDL.filter((line) => line.includes("storage_path"));
+    // Two now, not one: the column inside `create table`, and the current-row index that arrived
+    // with the designation. Raising the count is the only thing this pin changes.
+    expect(occurrences).toHaveLength(2);
+    // The served claim is that nothing forces one row per path, so no line mentioning storage_path
+    // may carry a uniqueness rule.
+    for (const line of occurrences) expect(line).not.toMatch(/unique|primary key/i);
+    // The index narrows the filter to `superseded_at is null` and is NOT unique: it cannot choose
+    // among the several never-superseded rows a path legally has.
+    const indexes = occurrences.filter((line) => /create\s+(?:unique\s+)?index/i.test(line));
+    expect(indexes).toHaveLength(1);
+    expect(indexes[0]).toMatch(/idx_docs_current/);
+    expect(indexes[0]).not.toMatch(/\bunique\b/i);
+    expect(indexes[0]).toMatch(/where\s+superseded_at\s+is\s+null/i);
+    // And no unique index over the column exists on either table.
+    expect(DDL.filter((line) => /create\s+unique\s+index[^;]*storage_path/i.test(line))).toEqual(
+      [],
+    );
   });
 });

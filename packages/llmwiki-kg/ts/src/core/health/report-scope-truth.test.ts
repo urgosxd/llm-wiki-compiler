@@ -13,13 +13,17 @@
  * (`routes/ingest/persist-classification.ts:96-118`). So the document and chunk a RELATIONSHIP
  * candidate came from are recorded.
  *
- * What is genuinely absent is narrower and different: no column designates which document row
- * for a given `storage_path` is CURRENT. Document identity is content-addressed
- * (`unique_hash_per_stack` on `(stack_id, source_hash)`, `db/schema.sql:75`), `storage_path`
- * carries no unique constraint, and no `is_current`, `superseded` or `version` column exists at
- * all, so "this evidence was produced before the document's current version" has no predicate to
- * express it. The version hash of the input IS reachable (`kg_evidence.document_id` at
- * `db/schema.sql:593` joins to `stack_documents.source_hash` at `db/schema.sql:61`), and entity
+ * What is genuinely absent is narrower and different: nothing WRITES the designation that would
+ * say which document row for a given `storage_path` is CURRENT. The designation's columns are
+ * declared on both tables (`superseded_at`, `superseded_by`, `superseded_reason`,
+ * `db/schema.sql:672-677`) and a null `superseded_at` is what current means, but no statement
+ * marks a row superseded, so every version of a document is still designated current. Document
+ * identity is content-addressed (`unique_hash_per_stack` on `(stack_id, source_hash)`,
+ * `db/schema.sql:75`), `storage_path` carries no unique constraint, and the current-row indexes
+ * are partial and non-unique (`db/schema.sql:682-683`), so "this evidence was produced before the
+ * document's current version" still has no predicate to express it. The version hash of the input
+ * IS reachable (`kg_evidence.document_id` at `db/schema.sql:593` joins to
+ * `stack_documents.source_hash` at `db/schema.sql:61`), and entity
  * rows DO carry a last-looked instant (`last_seen_at`, `db/schema.sql:159`); relationship rows
  * carry neither that nor `updated_at` (`db/schema.sql:181-204`). The axis records do not change
  * here — only the two sentences, which claimed the wrong absence.
@@ -163,8 +167,14 @@ const RELATIONSHIP_BLOCK_CITATION = "db/schema.sql:181-204";
 /** The unqualified verdict this unit REMOVED: entity rows do carry that instant. */
 const FALSE_LAST_LOOKED_CLAIM = "cannot even say when it last looked";
 
-/** The absence the reason now names, which a reader can check against the schema. */
-const CURRENT_VERSION_GAP = "no is_current, superseded or version column";
+/**
+ * The absence the reason names, which a reader can check by opening the sources.
+ *
+ * It is a statement about WRITES, not about columns: the designation columns are declared and
+ * cited, and what decides whether the comparison is expressible is whether anything ever marks a
+ * row superseded. `served-prose-citations.test.ts` measures that absence against the sources.
+ */
+const UNWRITTEN_DESIGNATION = "no statement in this codebase marks a row superseded";
 
 describe("S21 — the reason keeps the measured instant and stops overstating it", () => {
   it("says a re-extraction does not move the instant it keeps", () => {
@@ -199,8 +209,8 @@ describe("S1, S2 and S3 — the reason moved the absence to the column that is r
     expect(STALENESS_REASON).not.toContain(FALSE_NO_RELATIONSHIP_STAMP);
   });
 
-  it("names the current-version column as the comparison that cannot be written", () => {
-    expect(STALENESS_REASON).toContain(CURRENT_VERSION_GAP);
+  it("names the unwritten designation as the comparison that cannot be written", () => {
+    expect(STALENESS_REASON).toContain(UNWRITTEN_DESIGNATION);
     expect(STALENESS_REASON).toContain("unique_hash_per_stack");
     expect(STALENESS_REASON).toContain("current version");
   });
@@ -226,6 +236,44 @@ const FALSE_NO_RELATIONSHIP_STAMP = "for no relationship";
 /** Both `extracted_at` columns: `:162` on entities, `:194` on relationships. */
 const ENTITY_EXTRACTED_AT_CITATION = "(db/schema.sql:162 on entities, db/schema.sql:194 on relationships)";
 
+/** The false clause S4 removed: the designation column the schema now carries. */
+const FALSE_DESIGNATION_CLAIM = "no is_current, superseded or version column";
+
+/** The designation's declaration, cited so the existence claim can be checked in the file. */
+const DESIGNATION_CITATION = "(db/schema.sql:672-677)";
+
+describe("S4 — neither served string denies a designation the schema now declares", () => {
+  it("drops the false absence claim from both strings", () => {
+    expect(STALENESS_REASON).not.toContain(FALSE_DESIGNATION_CLAIM);
+    expect(HEALTH_SCOPE_STATEMENT).not.toContain(FALSE_DESIGNATION_CLAIM);
+  });
+
+  it("names the designation by its real name and cites where it is declared", () => {
+    for (const [name, text] of Object.entries({ STALENESS_REASON, HEALTH_SCOPE_STATEMENT })) {
+      expect(text, name).toContain("superseded_at");
+      expect(text, name).toContain(DESIGNATION_CITATION);
+      // `current` is the null timestamp, stated so a reader knows what the predicate would use.
+      expect(text, name).toContain("superseded_at null");
+    }
+  });
+
+  it("names the absence as a writer, and asserts no writer exists", () => {
+    for (const [name, text] of Object.entries({ STALENESS_REASON, HEALTH_SCOPE_STATEMENT })) {
+      expect(text, name).toContain(UNWRITTEN_DESIGNATION);
+      // The consequence, so the gap reads as a missing WRITE and not as a missing column.
+      expect(text, name).toContain("designated current");
+    }
+  });
+
+  it("claims no engine, job or future component exists", () => {
+    for (const [name, text] of Object.entries({ STALENESS_REASON, HEALTH_SCOPE_STATEMENT })) {
+      expect(text, name).not.toContain("supersession job");
+      expect(text, name).not.toContain("backfill");
+      expect(text, name).not.toContain("will be added");
+    }
+  });
+});
+
 describe("S6 with S1, S2 and S3 — the scope statement stops claiming either record is absent", () => {
   it("drops both falsified absence clauses, in the words they used", () => {
     expect(HEALTH_SCOPE_STATEMENT).not.toContain(FALSE_HASH_CLAIM);
@@ -249,8 +297,8 @@ describe("S6 with S1, S2 and S3 — the scope statement stops claiming either re
     expect(STALENESS_REASON).toContain(ENTITY_EXTRACTED_AT_CITATION);
   });
 
-  it("names the current-version column as the comparison that cannot be written", () => {
-    expect(HEALTH_SCOPE_STATEMENT).toContain(CURRENT_VERSION_GAP);
+  it("names the unwritten designation as the comparison that cannot be written", () => {
+    expect(HEALTH_SCOPE_STATEMENT).toContain(UNWRITTEN_DESIGNATION);
     expect(HEALTH_SCOPE_STATEMENT).toContain("unique_hash_per_stack");
     expect(HEALTH_SCOPE_STATEMENT).toContain("(db/schema.sql:75)");
     expect(HEALTH_SCOPE_STATEMENT).toContain("current version");

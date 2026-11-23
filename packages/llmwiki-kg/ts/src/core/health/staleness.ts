@@ -1,8 +1,8 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/health/staleness.ts
  * @description Axis A2 of the graph health report: is an extracted row stale with respect to
- * the document it came from? The answer is `no-verificado`, always, because one column the
- * comparison needs — the designation of a document row as CURRENT — does not exist.
+ * the document it came from? The answer is `no-verificado`, always, because the designation of
+ * a document row as CURRENT, though declared, is never written: nothing marks a row superseded.
  *
  * ## Why this axis can never report a number
  *
@@ -17,11 +17,16 @@
  * `stack_documents(id)` (`db/schema.sql:593`), so the evidence row joins to the document row
  * that carries `source_hash` (`db/schema.sql:61`) and to the chunk that carries `content_hash`
  * (`db/schema.sql:101`). What the join CANNOT say is which of those document rows is the
- * document's current version: identity is content-addressed by `unique_hash_per_stack` on
- * `(stack_id, source_hash)` (`db/schema.sql:75`), `storage_path` carries no unique constraint,
- * and no `is_current`, `superseded` or `version` column exists anywhere in the schema. "This
- * evidence was produced before the document's current version" therefore has no predicate to
- * express it, and the axis refuses to guess which version is current.
+ * document's current version, and the missing half is a WRITE rather than a column:
+ * `stack_documents` and `ontology_relationships` both declare `superseded_at`, `superseded_by`
+ * and `superseded_reason` (`db/schema.sql:672-677`), with a null `superseded_at` meaning
+ * current, but no statement in this codebase ever marks a row superseded, so every version of a
+ * document is still designated current. Identity is content-addressed by `unique_hash_per_stack`
+ * on `(stack_id, source_hash)` (`db/schema.sql:75`), and `idx_docs_current` / `idx_rels_current`
+ * are partial, non-unique indexes over `superseded_at is null` (`db/schema.sql:682-683`): they
+ * narrow the current-row filter and never choose among the rows one path has. "This evidence was
+ * produced before the document's current version" therefore still has no predicate to express
+ * it, and the axis refuses to guess which version is current.
  *
  * ## The timestamp end, MEASURED rather than argued
  *
@@ -75,17 +80,19 @@ import type { Database } from "../../db.js";
 export const STALENESS_AXIS = "A2-staleness";
 
 /**
- * Why staleness could not be measured — the ONE absent column, after both claims that
- * something was never recorded were measured and falsified.
+ * Why staleness could not be measured — an unwritten designation beside an absent stamp, after
+ * both claims that something was never recorded were measured and falsified.
  *
  * The refusal names what IS stored before what is not, because two earlier wordings overstated
  * the absence in opposite directions: one said the schema records nothing about what fed an
  * extraction, and `kg_evidence` records exactly that; the next said no input version hash was
  * taken, and `kg_evidence.document_id` reaches `stack_documents.source_hash`. Overstating an
- * absence is not a safe simplification — it tells a reader provenance does not exist — so the
- * reason now names the column that really is missing, which is the one a future migration would
- * have to add, and it cites each recorded fact at the line that declares it so a reader can
- * check the claim instead of trusting it.
+ * absence is not a safe simplification — it tells a reader provenance does not exist — so each
+ * recorded fact is cited at the line that declares it, and the one absence the refusal rests on
+ * is a statement a reader can check in the sources: nothing writes the designation. A claim
+ * about a missing COLUMN is checkable and was true until the designation landed; a claim about
+ * a missing WRITE stays true only while no code marks a row, which is what this reason says and
+ * what the served-prose pin measures.
  *
  * The measurement is named rather than the suite's verdict, because "extracted_at never moves"
  * is a claim about every write path and not about one statement: a reader who doubts it can run
@@ -97,13 +104,19 @@ export const STALENESS_REASON =
   "by a column that cannot be null (document_id, db/schema.sql:593) referencing stack_documents. " +
   "The version hash of that input is recorded too, by the same join: the evidence row reaches " +
   "the document row carrying stack_documents.source_hash (db/schema.sql:61) and the chunk " +
-  "carrying content_hash (db/schema.sql:101). What is absent is a different column, not a " +
-  "missing record: nothing designates WHICH document row for a given storage_path is current. " +
-  "Document identity is content-addressed — unique_hash_per_stack makes (stack_id, source_hash) " +
-  "the identity (db/schema.sql:75) — while storage_path carries no unique constraint, and no " +
-  "is_current, superseded or version column exists anywhere in this schema, so a predicate " +
-  "saying this evidence was produced before the document's current version cannot be written: " +
-  "the join in hand says which version was extracted, never which version is current. The " +
+  "carrying content_hash (db/schema.sql:101). What is missing is a writer, not a column: the " +
+  "designation exists — stack_documents carries superseded_at, superseded_by and " +
+  "superseded_reason, and so does ontology_relationships (db/schema.sql:672-677), all nullable " +
+  "with no default — where superseded_at null means current, one timestamp rather than a " +
+  "second flag that could disagree with it. Nothing ever writes it: no statement in this " +
+  "codebase marks a row superseded, so every version of a document is still designated " +
+  "current, and a predicate saying this evidence was produced before the document's current " +
+  "version still cannot be written — the join in hand says which version was extracted, never " +
+  "which version is current. Document identity is content-addressed — unique_hash_per_stack " +
+  "makes (stack_id, source_hash) the identity (db/schema.sql:75) — while storage_path carries " +
+  "no unique constraint: idx_docs_current and idx_rels_current are partial, non-unique indexes " +
+  "over superseded_at is null (db/schema.sql:682-683), which narrow the current-row filter and " +
+  "never decide which of several never-superseded rows for one storage_path is current. The " +
   "timestamp end is uneven, and every stamp on it needs naming. An entity row keeps last_seen_at " +
   "(db/schema.sql:159) and updated_at (db/schema.sql:168), both restamped by the consolidation " +
   "update (core/document-consolidation.ts:188-192) and shown to advance when a second document " +
@@ -117,12 +130,12 @@ export const STALENESS_REASON =
   "on either table: it keeps the FIRST extraction (db/schema.sql:162 on entities, " +
   "db/schema.sql:194 on relationships), and a re-extraction of an unchanged document leaves it " +
   "untouched on both (measured in core/health/reextraction-timestamps.test.ts). Staleness is " +
-  "therefore not a " +
-  "computable measurement, and this axis refuses to approximate it with ingested_at, " +
-  "updated_at or classification_updated_at: re-ingestion would report drift, an untouched " +
-  "document would report fresh, an entity restamped by a different document would look newer " +
-  "than the evidence it carries, and a re-judged verdict would date the edge by its " +
-  "classification rather than by its extraction.";
+  "therefore not a computable measurement, for the two reasons just stated — the designation is " +
+  "unwritten, and a relationship row carries no last-extraction stamp — and this axis refuses " +
+  "to approximate it with ingested_at, updated_at or classification_updated_at: re-ingestion " +
+  "would report drift, an untouched document would report fresh, an entity restamped by a " +
+  "different document would look newer than the evidence it carries, and a re-judged verdict " +
+  "would date the edge by its classification rather than by its extraction.";
 
 /**
  * Measure A2 over one Stack: always a refusal, never a zero.

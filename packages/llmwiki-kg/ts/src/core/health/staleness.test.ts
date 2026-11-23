@@ -2,7 +2,9 @@
  * @file packages/llmwiki-kg/ts/src/core/health/staleness.test.ts
  * @description A2, staleness: an axis that must ALWAYS be `no-verificado`, and the fixture
  * that makes a shortcut impossible — a graph that is stale by every timestamp this schema
- * records, still refused, because the signal that would decide it does not exist.
+ * records, still refused, because the signal that would decide it — the designation of a
+ * document row as current — is declared and never written, and a relationship row has no
+ * last-extraction stamp.
  *
  * ## Why the bisection is the opposite of the other axes'
  *
@@ -12,7 +14,9 @@
  * (`db/schema.sql:61`), and `ontology_relationships.extracted_at` records *when* an
  * extraction ran (`db/schema.sql:194`) — and `kg_evidence` records *what* it consumed, the
  * document and chunk of each candidate (`db/schema.sql:588-609`) — but no hash is taken at
- * extraction time, so there is no recorded version of that input to compare against.
+ * extraction time, so there is no recorded version of that input to compare against. The
+ * designation that would name the document's current version is declared in the schema and never
+ * written, which is the absence the refined reason names.
  *
  * A naive implementation bridges that gap with timestamps: "the document was ingested after
  * the row was extracted, so the row is stale". It reads plausible, it produces a green 0 on
@@ -41,10 +45,13 @@ import { STALENESS_AXIS, STALENESS_REASON, measureStaleness } from "./staleness.
  * absence: `kg_evidence` stores the document and chunk of every candidate and its
  * `document_id` reaches the version's `source_hash`, so a reason saying no input version hash
  * was taken is false; entity rows carry `last_seen_at`, so a reason saying the graph cannot say
- * when it last looked is false too. What is really missing is a column designating which
- * document row for a `storage_path` is CURRENT — the comparison is inexpressible, and that is
- * the claim a reader can check. A reason that only said "not computable" would leave a reader
- * with no way to judge whether the next migration fixes it or whether the axis should go.
+ * when it last looked is false too. What is really missing is not a column — the designation
+ * columns are declared and cited at the line that declares them — but the WRITE that would mark
+ * a row superseded, which is why every version of a document is still designated current and the
+ * comparison stays inexpressible. That is the claim a reader can check: by opening the schema
+ * for the columns, and by searching the sources for the writer. A reason that only said "not
+ * computable" would leave a reader with no way to judge whether the next change fixes it or
+ * whether the axis should go.
  */
 const PINNED_REASON =
   "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate " +
@@ -52,13 +59,19 @@ const PINNED_REASON =
   "by a column that cannot be null (document_id, db/schema.sql:593) referencing stack_documents. " +
   "The version hash of that input is recorded too, by the same join: the evidence row reaches " +
   "the document row carrying stack_documents.source_hash (db/schema.sql:61) and the chunk " +
-  "carrying content_hash (db/schema.sql:101). What is absent is a different column, not a " +
-  "missing record: nothing designates WHICH document row for a given storage_path is current. " +
-  "Document identity is content-addressed — unique_hash_per_stack makes (stack_id, source_hash) " +
-  "the identity (db/schema.sql:75) — while storage_path carries no unique constraint, and no " +
-  "is_current, superseded or version column exists anywhere in this schema, so a predicate " +
-  "saying this evidence was produced before the document's current version cannot be written: " +
-  "the join in hand says which version was extracted, never which version is current. The " +
+  "carrying content_hash (db/schema.sql:101). What is missing is a writer, not a column: the " +
+  "designation exists — stack_documents carries superseded_at, superseded_by and " +
+  "superseded_reason, and so does ontology_relationships (db/schema.sql:672-677), all nullable " +
+  "with no default — where superseded_at null means current, one timestamp rather than a " +
+  "second flag that could disagree with it. Nothing ever writes it: no statement in this " +
+  "codebase marks a row superseded, so every version of a document is still designated " +
+  "current, and a predicate saying this evidence was produced before the document's current " +
+  "version still cannot be written — the join in hand says which version was extracted, never " +
+  "which version is current. Document identity is content-addressed — unique_hash_per_stack " +
+  "makes (stack_id, source_hash) the identity (db/schema.sql:75) — while storage_path carries " +
+  "no unique constraint: idx_docs_current and idx_rels_current are partial, non-unique indexes " +
+  "over superseded_at is null (db/schema.sql:682-683), which narrow the current-row filter and " +
+  "never decide which of several never-superseded rows for one storage_path is current. The " +
   "timestamp end is uneven, and every stamp on it needs naming. An entity row keeps last_seen_at " +
   "(db/schema.sql:159) and updated_at (db/schema.sql:168), both restamped by the consolidation " +
   "update (core/document-consolidation.ts:188-192) and shown to advance when a second document " +
@@ -72,12 +85,12 @@ const PINNED_REASON =
   "on either table: it keeps the FIRST extraction (db/schema.sql:162 on entities, " +
   "db/schema.sql:194 on relationships), and a re-extraction of an unchanged document leaves it " +
   "untouched on both (measured in core/health/reextraction-timestamps.test.ts). Staleness is " +
-  "therefore not a " +
-  "computable measurement, and this axis refuses to approximate it with ingested_at, " +
-  "updated_at or classification_updated_at: re-ingestion would report drift, an untouched " +
-  "document would report fresh, an entity restamped by a different document would look newer " +
-  "than the evidence it carries, and a re-judged verdict would date the edge by its " +
-  "classification rather than by its extraction.";
+  "therefore not a computable measurement, for the two reasons just stated — the designation is " +
+  "unwritten, and a relationship row carries no last-extraction stamp — and this axis refuses " +
+  "to approximate it with ingested_at, updated_at or classification_updated_at: re-ingestion " +
+  "would report drift, an untouched document would report fresh, an entity restamped by a " +
+  "different document would look newer than the evidence it carries, and a re-judged verdict " +
+  "would date the edge by its classification rather than by its extraction.";
 
 /** A Stack id, and the row ids a staleness fixture created. */
 interface StaleFixture {
@@ -237,17 +250,115 @@ describe("A2 — each corrected claim is pinned in the served string", () => {
     expect(reason).toContain("(db/schema.sql:162 on entities, db/schema.sql:194 on relationships)");
   });
 
-  it("names the current-version column as the comparison that cannot be written", async () => {
+  it("names the unwritten designation as the comparison that cannot be written", async () => {
     const { stackId } = await staleFixture("a2-reason-current");
 
     const reason = (await measure(stackId)).reason ?? "";
 
-    // S3: the inexpressible predicate, with the schema facts that make it so.
-    expect(reason).toContain("no is_current, superseded or version column");
+    // S3 and S4: the inexpressible predicate, with the schema facts that make it so. The
+    // designation column is named as EXISTING and the absence is moved to its writer, which is
+    // what a reader can check: the column is in `db/schema.sql:672-677`, the writer is nowhere.
+    expect(reason).toContain("storage_path carries no unique constraint");
     expect(reason).toContain("unique_hash_per_stack");
     expect(reason).toContain("(db/schema.sql:75)");
-    expect(reason).toContain("storage_path carries no unique constraint");
     expect(reason).toContain("current version");
+  });
+});
+
+/** The false designation-absence clause S4 removed from the served reason. */
+const FALSE_DESIGNATION_CLAIM = "no is_current, superseded or version column exists anywhere";
+
+/** What the reason says instead: the designation exists on both tables, cited where it is declared. */
+const DESIGNATION_CITATION = "(db/schema.sql:672-677)";
+
+/**
+ * The absence the reason still names, and the one a reader can check by opening the source.
+ *
+ * It is deliberately a sentence about WRITES rather than about columns, because the columns are
+ * there: what decides whether a predicate can tell two versions of one `storage_path` apart is
+ * whether anything ever marks the older one superseded.
+ */
+const UNWRITTEN_DESIGNATION = "no statement in this codebase marks a row superseded";
+
+/** The partial indexes the reason names, and what they do NOT do. */
+const CURRENT_ROW_INDEXES = "(db/schema.sql:682-683)";
+
+/**
+ * Claims that a writer exists, in the shapes the correction could plausibly take.
+ *
+ * A served sentence asserting one of these would be false today, and it is the kind of sentence
+ * that is tempting to write: a reader asks "then how does a row get superseded?", and the honest
+ * answer is that nothing does.
+ */
+const WRITER_EXISTS_CLAIMS = [
+  "is marked superseded by",
+  "marks rows superseded when",
+  "the engine marks",
+  "a backfill",
+  "will be added",
+] as const;
+
+describe("S4 — the reason names the designation that exists and the writer that does not", () => {
+  it("replaces the false absence claim with the column the schema now carries", async () => {
+    const { stackId } = await staleFixture("a2-s4-designation");
+
+    const reason = (await measure(stackId)).reason ?? "";
+
+    expect(reason).not.toContain(FALSE_DESIGNATION_CLAIM);
+    // What replaced it: the designation by its real name, cited where it is declared, on both
+    // tables — and what `current` means now that it is one timestamp rather than a flag.
+    expect(reason).toContain("superseded_at");
+    expect(reason).toContain(DESIGNATION_CITATION);
+    expect(reason).toContain("superseded_by");
+    expect(reason).toContain("superseded_reason");
+    expect(reason).toContain("ontology_relationships");
+  });
+
+  it("moves the absence to the unwritten writer, and claims no writer exists", async () => {
+    const { stackId } = await staleFixture("a2-s4-unwritten");
+
+    const reason = (await measure(stackId)).reason ?? "";
+
+    expect(reason).toContain(UNWRITTEN_DESIGNATION);
+    // The consequence a reader needs: every version is STILL current, so the predicate is still
+    // inexpressible even though the column is there.
+    expect(reason).toContain("every version of a document is still designated current");
+    for (const claim of WRITER_EXISTS_CLAIMS) {
+      expect(reason).not.toContain(claim);
+    }
+  });
+});
+
+describe("S4 — the indexes exist without resolving which row is current", () => {
+  it("says the current-row indexes narrow the filter without choosing among rows", async () => {
+    const { stackId } = await staleFixture("a2-s4-indexes");
+
+    const reason = (await measure(stackId)).reason ?? "";
+
+    // S7 of the assignment: the indexes exist, so claiming no designation exists anywhere is
+    // false; but they are partial and non-unique, so claiming they resolve which row is current
+    // would be the next false sentence.
+    expect(reason).toContain("idx_docs_current");
+    expect(reason).toContain("idx_rels_current");
+    expect(reason).toContain(CURRENT_ROW_INDEXES);
+    expect(reason).toContain("partial, non-unique");
+  });
+
+  it("keeps refusing for both stated reasons, with the four failure modes intact", async () => {
+    const { stackId } = await staleFixture("a2-s4-both-reasons");
+
+    const reason = (await measure(stackId)).reason ?? "";
+
+    // The designation is unwritten AND a relationship row still carries no last-extraction stamp:
+    // dropping either half would make the refusal look like it turns on one fact alone.
+    expect(reason).toContain(UNWRITTEN_DESIGNATION);
+    expect(reason).toContain("Nothing on a relationship row says when the edge was last EXTRACTED");
+    expect(reason).toContain("refuses to approximate it with ingested_at, updated_at or");
+    expect(reason).toContain("re-ingestion would report drift");
+    expect(reason).toContain("an untouched document would report fresh");
+    expect(reason).toContain("look newer");
+    expect(reason).toContain("date the edge by its classification rather than by its extraction");
+    expect(reason).toContain("keeps the FIRST extraction");
   });
 });
 

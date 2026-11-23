@@ -53,7 +53,9 @@ const HEALTH_BASE = "/domain/kg/stacks";
  * The scope statement, pinned VERBATIM and independently: written out rather than derived from
  * the module's constant, because a pin that read the constant would agree with any edit to it.
  * Its absence clause names the stamps that DO exist — the entity's last_seen_at, the edge's
- * classification_updated_at — before the one column that does not: the CURRENT document row.
+ * classification_updated_at — and the designation that DOES exist (the supersession columns,
+ * cited where they are declared) before the one thing that does not: the WRITE that would mark a
+ * row superseded and so say which document row for a path is CURRENT.
  */
 const PINNED_SCOPE_STATEMENT =
   "These axes measure one Stack's graph and nothing outside it: every count is taken over that " +
@@ -65,12 +67,16 @@ const PINNED_SCOPE_STATEMENT =
   "staleness is no-verificado, because what fed an extraction IS recorded — kg_evidence keeps " +
   "the document and chunk each candidate came from, entity and relationship alike " +
   "(db/schema.sql:588-609), and its document_id reaches the document version's " +
-  "stack_documents.source_hash (db/schema.sql:61) — while nothing designates which document row " +
-  "for a given storage_path is current: identity is content-addressed by unique_hash_per_stack " +
-  "(db/schema.sql:75), storage_path is not unique, and no is_current, superseded or version " +
-  "column exists anywhere, so a predicate saying this evidence was produced before the " +
-  "document's current version cannot be written. No entity-side instant settles it either: an " +
-  "entity row does carry last_seen_at (db/schema.sql:159), while a relationship row carries " +
+  "stack_documents.source_hash (db/schema.sql:61) — while nothing writes the designation that " +
+  "would say which document row for a given storage_path is current: the columns exist — " +
+  "superseded_at, superseded_by, superseded_reason on stack_documents and on " +
+  "ontology_relationships (db/schema.sql:672-677) — and superseded_at null means current, but " +
+  "no statement in this codebase marks a row superseded, so every version of a document stays " +
+  "designated current; identity is content-addressed by unique_hash_per_stack " +
+  "(db/schema.sql:75), storage_path is not unique and the current-row indexes are partial and " +
+  "non-unique (db/schema.sql:682-683), so a predicate saying this evidence was produced before " +
+  "the document's current version cannot be written. No entity-side instant settles it either: " +
+  "an entity row does carry last_seen_at (db/schema.sql:159), while a relationship row carries " +
   "neither last_seen_at nor updated_at (db/schema.sql:181-204) and its later stamps are the " +
   "classification pass's — jev_classified_at (db/schema.sql:417) and classification_updated_at " +
   "(db/schema.sql:420) — which record the verdict being re-judged, not the edge being " +
