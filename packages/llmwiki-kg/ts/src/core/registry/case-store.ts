@@ -5,12 +5,13 @@
  *
  * ## What this module is allowed to be
  *
- * A case records a DIAGNOSIS. Nothing here supersedes a document or a relationship, touches
- * `superseded_at`, or writes to any graph or wiki table: the resolver that acts on a decision is a
- * separate unit, and keeping the two apart is what makes "the registry did not change the graph" a
- * property of the code rather than a promise in a document (S5). There is also no delete path — not
- * for a case, not for its transitions, not for cleanup — because S3 says a case is never deleted, and
- * a helper that exists only for tests is the same escape hatch with a comment on it.
+ * A case records a DIAGNOSIS. Nothing here supersedes a document or a relationship, touches the
+ * graph's supersession columns, or writes to any graph or wiki table: the resolver that acts on a
+ * decision is a separate unit, and keeping the two apart is what makes "the registry did not change
+ * the graph" a property of the code rather than a promise in a document (S5 of
+ * `odd/tasks/contradiction-registry.md`). There is also no delete path — not for a case, not for its
+ * transitions, not for cleanup — because S3 says a case is never deleted, and a helper that exists
+ * only for tests is the same escape hatch with a comment on it.
  *
  * ## Why opening is idempotent on the key, and the row is canonical
  *
@@ -52,7 +53,7 @@ import {
   appendTransition,
   asCase,
   asTransition,
-  caseNotFound,
+  beginCaseWrite,
   readCase,
   writeState,
 } from "./case-rows.js";
@@ -151,11 +152,9 @@ export async function transitionCase(
   stack: RegistryStack,
   input: TransitionCaseInput,
 ): Promise<TransitionCaseOutcome> {
-  const blank = blankReasonRefusal(input.reason);
-  if (blank !== undefined) return { ok: false, refusal: blank };
-  await bindTenant(tx, stack.id, null);
-  const current = await readCase(tx, stack.id, { id: input.caseId });
-  if (current === undefined) return { ok: false, refusal: caseNotFound(input.caseId) };
+  const begun = await beginCaseWrite(tx, stack, input.caseId, input.reason);
+  if (!begun.ok) return begun;
+  const current = begun.case;
   const refusal = transitionRefusal(current.state, input.to);
   if (refusal !== undefined) return { ok: false, refusal };
   const moved = await writeState(tx, stack.id, current.id, input.to);

@@ -32,6 +32,7 @@ import {
   CLAIM_BETA,
   OPEN_REASON,
   PATH_TO,
+  ALLOWED_EDGES,
   inTransaction as inTransactionOn,
   moveTo,
   newStack,
@@ -44,21 +45,6 @@ import type { CaseState, CaseTransition, RegistryRefusal } from "./types.js";
 
 /** This process's database, and the gate for every test below. */
 const probe = await suiteDatabase("The contradiction case store needs a Postgres database.");
-
-/** Every allowed transition, so the store is measured beside the same table the matrix is. */
-const ALLOWED_EDGES: readonly (readonly [CaseState, CaseState])[] = [
-  ["detected", "under_review"],
-  ["detected", "resolved"],
-  ["detected", "unresolved"],
-  ["detected", "false_positive"],
-  ["under_review", "resolved"],
-  ["under_review", "unresolved"],
-  ["under_review", "false_positive"],
-  ["resolved", "reopened"],
-  ["unresolved", "reopened"],
-  ["false_positive", "reopened"],
-  ["reopened", "under_review"],
-];
 
 /**
  * Run `work` in its own transaction on this process's database.

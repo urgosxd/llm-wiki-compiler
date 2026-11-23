@@ -40,7 +40,6 @@ import * as registry from "./index.js";
  * batch helper — fails this file until someone edits the list on purpose.
  */
 const PUBLIC_VALUES = [
-  "ALLOWED_TRANSITIONS",
   "CASE_STATES",
   "POLICY_VERSION",
   "acceptCase",
@@ -48,7 +47,6 @@ const PUBLIC_VALUES = [
   "assessPairWithCache",
   "blankReasonRefusal",
   "cachedAssessmentOf",
-  "canonicalEvidenceIds",
   "caseIdentityOf",
   "contradictionKeyForPair",
   "evidenceChangeOf",
@@ -74,7 +72,6 @@ const PUBLIC_VALUES = [
 const PUBLIC_TYPES = [
   "AcceptCaseInput",
   "AcceptCaseOutcome",
-  "AcceptanceStatus",
   "AcceptanceVerdict",
   "AssessPairWithCacheInput",
   "AssessPairOutcome",

@@ -36,12 +36,14 @@ import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
 import type { SemanticClassification } from "../semantic/types.js";
-import { isCaseState } from "./lifecycle.js";
+import { bindTenant } from "../stack_resolver.js";
+import { blankReasonRefusal, isCaseState } from "./lifecycle.js";
 import type {
   CaseState,
   CaseTransition,
   ContradictionCase,
   RegistryRefusal,
+  RegistryStack,
 } from "./types.js";
 
 /** The case columns every read and write returns, so one mapper covers all of them. */
@@ -199,6 +201,45 @@ export async function readCase(
         `);
   const row = rows[0];
   return row === undefined ? undefined : asCase(row);
+}
+
+/** The case a write is about, or the refusal that stops the write before anything is stored. */
+export type CaseWritePrologue =
+  | { readonly ok: true; readonly case: ContradictionCase }
+  | { readonly ok: false; readonly refusal: RegistryRefusal };
+
+/**
+ * The three checks every case write makes first: a reason that says something, this Stack's tenant,
+ * and a case that exists here.
+ *
+ * The ORDER is the point and it is why this is one function rather than three calls per store. A
+ * blank reason is refused before the tenant is bound and before the case is read, so the caller
+ * reads their own mistake instead of a constraint violation from Postgres, and a refusal leaves the
+ * case's state and its history exactly as they were. The tenant is bound before the read because
+ * the read is row-level-secured, and the read carries the Stack in its predicate as well, so a role
+ * that bypasses row-level security still cannot see another Stack's case.
+ *
+ * Both stores write cases and both need exactly this prologue; a copy in each is the drift this
+ * module exists to prevent, and a copy that reversed two of the steps would still compile.
+ *
+ * @param tx - Transaction the write runs in, with this Stack's content only.
+ * @param stack - The Stack the case must belong to.
+ * @param caseId - The case the caller named.
+ * @param reason - Why the write is happening; a blank one is refused here.
+ * @returns The case to write against, or the refusal that stops the write.
+ */
+export async function beginCaseWrite(
+  tx: Database,
+  stack: RegistryStack,
+  caseId: string,
+  reason: string,
+): Promise<CaseWritePrologue> {
+  const blank = blankReasonRefusal(reason);
+  if (blank !== undefined) return { ok: false, refusal: blank };
+  await bindTenant(tx, stack.id, null);
+  const current = await readCase(tx, stack.id, { id: caseId });
+  if (current === undefined) return { ok: false, refusal: caseNotFound(caseId) };
+  return { ok: true, case: current };
 }
 
 /**

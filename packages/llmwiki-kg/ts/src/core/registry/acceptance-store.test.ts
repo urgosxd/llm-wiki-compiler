@@ -90,22 +90,44 @@ async function accept(
   if (!outcome.ok) throw new Error(`acceptCase refused: ${outcome.refusal.message}`);
 }
 
+/**
+ * Open the fixed pair in a fresh Stack, accept it over `evidenceIds`, and hand the caller the
+ * transaction, the Stack and the case id to read whatever it needs.
+ *
+ * Four tests below start exactly this way — bind a tenant, open the case, decide it — and the five
+ * lines of that prologue are the clone fallow's dupes gate reports when they are written out four
+ * times. The assertion each test makes is untouched: only the setup moved.
+ *
+ * @param evidenceIds - The evidence the acceptance covers.
+ * @param observe - What the test reads once the case is decided.
+ * @returns Whatever `observe` returned, after the commit.
+ */
+async function acceptInFreshStack<T>(
+  evidenceIds: readonly string[],
+  observe: (tx: Database, stackId: string, caseId: string) => Promise<T>,
+): Promise<T> {
+  return await inTransaction(async (tx) => {
+    const stackId = await newStack(tx);
+    const opened = await openFixedCase(tx, stackId);
+    await accept(tx, stackId, opened.id, evidenceIds);
+    return await observe(tx, stackId, opened.id);
+  });
+}
+
 /** Every stored record whose destination is `to`, so a test can count what one call appended. */
 function recordsInto(transitions: readonly CaseTransition[], to: string): CaseTransition[] {
   return transitions.filter((row) => row.toState === to);
 }
 
 it("stores the canonical evidence set and the shared fingerprint an acceptance covered", async () => {
-  const observed = await inTransaction(async (tx) => {
-    const stackId = await newStack(tx);
-    const opened = await openFixedCase(tx, stackId);
-    await accept(tx, stackId, opened.id, [EVIDENCE_TWO, EVIDENCE_ONE]);
-    return {
-      caseId: opened.id,
+  const observed = await acceptInFreshStack(
+    [EVIDENCE_TWO, EVIDENCE_ONE],
+    async (tx, stackId, caseId) => ({
+      caseId,
       rows: await storedAcceptances(tx, stackId),
       cases: await storedCases(tx, stackId),
-    };
-  });
+    }),
+  );
 
   const row = observed.rows[0];
   expect(observed.rows.length).toBe(1);
@@ -119,23 +141,23 @@ it("stores the canonical evidence set and the shared fingerprint an acceptance c
 });
 
 it("reads the same evidence live in another order with a duplicate, appending nothing", async () => {
-  const observed = await inTransaction(async (tx) => {
-    const stackId = await newStack(tx);
-    const opened = await openFixedCase(tx, stackId);
-    await accept(tx, stackId, opened.id, [EVIDENCE_ONE, EVIDENCE_TWO]);
-    const before = await listTransitions(tx, { id: stackId }, opened.id);
-    const verdict = await verdictOf(tx, stackId, opened.id, [
-      EVIDENCE_TWO,
-      EVIDENCE_ONE,
-      EVIDENCE_ONE,
-    ]);
-    return {
-      verdict,
-      before,
-      after: await listTransitions(tx, { id: stackId }, opened.id),
-      rows: await storedAcceptances(tx, stackId),
-    };
-  });
+  const observed = await acceptInFreshStack(
+    [EVIDENCE_ONE, EVIDENCE_TWO],
+    async (tx, stackId, caseId) => {
+      const before = await listTransitions(tx, { id: stackId }, caseId);
+      const verdict = await verdictOf(tx, stackId, caseId, [
+        EVIDENCE_TWO,
+        EVIDENCE_ONE,
+        EVIDENCE_ONE,
+      ]);
+      return {
+        verdict,
+        before,
+        after: await listTransitions(tx, { id: stackId }, caseId),
+        rows: await storedAcceptances(tx, stackId),
+      };
+    },
+  );
 
   expect(observed.verdict.status).toBe("live");
   expect(observed.verdict.mustReport).toBe(false);
@@ -145,22 +167,22 @@ it("reads the same evidence live in another order with a duplicate, appending no
 
 it("reads stale once one identity is added, and refreshes the case to reopened exactly once", async () => {
   const grown = [EVIDENCE_ONE, EVIDENCE_TWO, EVIDENCE_THREE];
-  const observed = await inTransaction(async (tx) => {
-    const stackId = await newStack(tx);
-    const opened = await openFixedCase(tx, stackId);
-    await accept(tx, stackId, opened.id, [EVIDENCE_ONE, EVIDENCE_TWO]);
-    const staleVerdict = await verdictOf(tx, stackId, opened.id, grown);
-    const before = await listTransitions(tx, { id: stackId }, opened.id);
-    const refreshed = await refreshCase(tx, { id: stackId }, opened.id, grown);
-    return {
-      staleVerdict,
-      before,
-      refreshed,
-      after: await listTransitions(tx, { id: stackId }, opened.id),
-      cases: await storedCases(tx, stackId),
-      rereadVerdict: await verdictOf(tx, stackId, opened.id, grown),
-    };
-  });
+  const observed = await acceptInFreshStack(
+    [EVIDENCE_ONE, EVIDENCE_TWO],
+    async (tx, stackId, caseId) => {
+      const staleVerdict = await verdictOf(tx, stackId, caseId, grown);
+      const before = await listTransitions(tx, { id: stackId }, caseId);
+      const refreshed = await refreshCase(tx, { id: stackId }, caseId, grown);
+      return {
+        staleVerdict,
+        before,
+        refreshed,
+        after: await listTransitions(tx, { id: stackId }, caseId),
+        cases: await storedCases(tx, stackId),
+        rereadVerdict: await verdictOf(tx, stackId, caseId, grown),
+      };
+    },
+  );
 
   expect(observed.staleVerdict.status).toBe("stale");
   expect(observed.staleVerdict.mustReport).toBe(true);
@@ -196,17 +218,14 @@ it("reports no acceptance at all for a case nobody accepted, which is not stale"
 });
 
 it("replaces the single acceptance row on a second accept, and the case is resolved again", async () => {
-  const observed = await inTransaction(async (tx) => {
-    const stackId = await newStack(tx);
-    const opened = await openFixedCase(tx, stackId);
-    await accept(tx, stackId, opened.id, [EVIDENCE_ONE]);
-    await refreshCase(tx, { id: stackId }, opened.id, [EVIDENCE_ONE, EVIDENCE_TWO]);
-    await accept(tx, stackId, opened.id, [EVIDENCE_ONE, EVIDENCE_TWO]);
+  const observed = await acceptInFreshStack([EVIDENCE_ONE], async (tx, stackId, caseId) => {
+    await refreshCase(tx, { id: stackId }, caseId, [EVIDENCE_ONE, EVIDENCE_TWO]);
+    await accept(tx, stackId, caseId, [EVIDENCE_ONE, EVIDENCE_TWO]);
     return {
       rows: await storedAcceptances(tx, stackId),
       cases: await storedCases(tx, stackId),
-      verdict: await verdictOf(tx, stackId, opened.id, [EVIDENCE_TWO, EVIDENCE_ONE]),
-      transitions: await listTransitions(tx, { id: stackId }, opened.id),
+      verdict: await verdictOf(tx, stackId, caseId, [EVIDENCE_TWO, EVIDENCE_ONE]),
+      transitions: await listTransitions(tx, { id: stackId }, caseId),
     };
   });
 

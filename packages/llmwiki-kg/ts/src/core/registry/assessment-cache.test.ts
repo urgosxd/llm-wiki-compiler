@@ -174,6 +174,30 @@ async function databaseNow(tx: Database): Promise<string> {
   return rows[0]?.at ?? "";
 }
 
+/**
+ * Run `work` in a fresh Stack with one pair and a counting assessor, already assessed once under the
+ * fixture model and policy.
+ *
+ * The cases below that measure invalidation all start by learning one pair in a new Stack; written
+ * out twice, those five lines are what fallow's dupes gate reports. What each case asserts is
+ * untouched — only the setup moved.
+ *
+ * @param pair - The pair the cache is warmed with.
+ * @param work - What the case does once the pair is cached.
+ * @returns Whatever `work` returned, after the commit.
+ */
+async function withWarmPair<T>(
+  pair: readonly [string, string],
+  work: (tx: Database, stackId: string, assessor: CountingAssessor) => Promise<T>,
+): Promise<T> {
+  return await inTransaction(async (tx) => {
+    const stackId = await newStack(tx);
+    const assessor = countingAssessor();
+    await learn(tx, stackId, assessor, pair);
+    return await work(tx, stackId, assessor);
+  });
+}
+
 it("invalidates only the assessments the changed claim takes part in", async () => {
   await inTransaction(async (tx) => {
     const stackId = await newStack(tx);
@@ -315,11 +339,8 @@ it("tombstones a pair when the changed claim is the one that sorts SECOND", asyn
 });
 
 it("tombstones every model version's row for a pair whose claim changed", async () => {
-  await inTransaction(async (tx) => {
-    const stackId = await newStack(tx);
-    const pair = PAIRS[0] as readonly [string, string];
-    const assessor = countingAssessor();
-    await learn(tx, stackId, assessor, pair, MODEL_VERSION);
+  const pair = PAIRS[0] as readonly [string, string];
+  await withWarmPair(pair, async (tx, stackId, assessor) => {
     await learn(tx, stackId, assessor, pair, NEXT_MODEL);
     // The claim that sorts FIRST, so this case measures the model dimension and not the b branch.
     const tombstoned = await invalidateAssessmentsForClaims(tx, { id: stackId }, [pair[0]]);
@@ -353,11 +374,8 @@ it("keeps one Stack's cached verdicts out of another Stack's reach", async () =>
 });
 
 it("tombstones instead of deleting, and revives the slot when the pair is recomputed", async () => {
-  await inTransaction(async (tx) => {
-    const stackId = await newStack(tx);
-    const pair = PAIRS[0] as readonly [string, string];
-    const assessor = countingAssessor();
-    await learn(tx, stackId, assessor, pair);
+  const pair = PAIRS[0] as readonly [string, string];
+  await withWarmPair(pair, async (tx, stackId) => {
     expect(await invalidateAssessmentsForClaims(tx, { id: stackId }, [pair[0]])).toBe(1);
     expect({ reason: verdictOf(await lookup(tx, stackId, pair)), rows: await cacheRowCount(tx, stackId) })
       .toEqual({ reason: "invalidated", rows: 1 });

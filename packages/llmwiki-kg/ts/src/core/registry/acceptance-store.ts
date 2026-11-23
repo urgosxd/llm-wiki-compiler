@@ -56,13 +56,14 @@ import type { Database } from "../../db.js";
 import { bindTenant } from "../stack_resolver.js";
 import {
   appendTransition,
+  beginCaseWrite,
   caseNotFound,
   readCase,
   writeState,
 } from "./case-rows.js";
 import { evidenceChangeOf, evidenceChangeReason, evidenceSetOf } from "./evidence.js";
 import type { EvidenceIdentitySet } from "./evidence.js";
-import { blankReasonRefusal, pathToState } from "./lifecycle.js";
+import { pathToState } from "./lifecycle.js";
 import type {
   AcceptCaseInput,
   AcceptCaseOutcome,
@@ -222,13 +223,15 @@ export async function acceptCase(
   stack: RegistryStack,
   input: AcceptCaseInput,
 ): Promise<AcceptCaseOutcome> {
-  const blank = blankReasonRefusal(input.reason);
-  if (blank !== undefined) return { ok: false, refusal: blank };
-  await bindTenant(tx, stack.id, null);
-  const current = await readCase(tx, stack.id, { id: input.caseId });
-  if (current === undefined) return { ok: false, refusal: caseNotFound(input.caseId) };
-  const decided = await walkToResolved(tx, stack.id, current, input.reason);
-  const acceptance = await writeAcceptance(tx, stack.id, current.id, evidenceSetOf(input.evidenceIds));
+  const begun = await beginCaseWrite(tx, stack, input.caseId, input.reason);
+  if (!begun.ok) return begun;
+  const decided = await walkToResolved(tx, stack.id, begun.case, input.reason);
+  const acceptance = await writeAcceptance(
+    tx,
+    stack.id,
+    begun.case.id,
+    evidenceSetOf(input.evidenceIds),
+  );
   return { ok: true, case: decided, acceptance };
 }
 

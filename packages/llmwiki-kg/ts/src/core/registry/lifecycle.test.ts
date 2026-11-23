@@ -15,28 +15,10 @@
  */
 import { expect, it } from "vitest";
 
+import { ALLOWED_EDGES } from "./case-harness.js";
 import { isCaseState, transitionRefusal } from "./lifecycle.js";
 import { CASE_STATES } from "./types.js";
 import type { CaseState } from "./types.js";
-
-/**
- * Every transition the spec allows, and the only ones.
- *
- * `detected` is reached by opening a case, never by a transition, so no edge targets it.
- */
-const ALLOWED_EDGES: readonly (readonly [CaseState, CaseState])[] = [
-  ["detected", "under_review"],
-  ["detected", "resolved"],
-  ["detected", "unresolved"],
-  ["detected", "false_positive"],
-  ["under_review", "resolved"],
-  ["under_review", "unresolved"],
-  ["under_review", "false_positive"],
-  ["resolved", "reopened"],
-  ["unresolved", "reopened"],
-  ["false_positive", "reopened"],
-  ["reopened", "under_review"],
-];
 
 /** Is `(from, to)` one of {@link ALLOWED_EDGES}? */
 function isAllowed(from: CaseState, to: CaseState): boolean {

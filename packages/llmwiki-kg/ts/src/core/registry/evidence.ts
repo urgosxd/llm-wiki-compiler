@@ -68,10 +68,13 @@ function compareCodeUnits(left: string, right: string): number {
 /**
  * The canonical set of evidence identities: each one once, ascending by code unit.
  *
+ * Module-private on purpose: `evidenceSetOf` publishes both halves of a decision at once, and a
+ * caller holding only the list would be a caller able to fingerprint a set the store never stored.
+ *
  * @param identities - Whatever the caller listed, in whatever order, with whatever repeats.
  * @returns A new array; the caller's input is not mutated.
  */
-export function canonicalEvidenceIds(identities: readonly string[]): readonly string[] {
+function canonicalEvidenceIds(identities: readonly string[]): readonly string[] {
   return [...new Set(identities)].sort(compareCodeUnits);
 }
 

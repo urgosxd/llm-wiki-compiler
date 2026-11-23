@@ -70,7 +70,9 @@ export type StoredAcceptanceRow = {
   readonly evidence_fingerprint: string;
 };
 
-/** How a case reaches each state from `detected`, as the lifecycle matrix allows it. */
+/**
+ * How a case reaches each state from `detected`, as the lifecycle matrix allows it.
+ */
 export const PATH_TO: Readonly<Record<CaseState, readonly CaseState[]>> = {
   detected: [],
   under_review: ["under_review"],
@@ -79,6 +81,31 @@ export const PATH_TO: Readonly<Record<CaseState, readonly CaseState[]>> = {
   false_positive: ["false_positive"],
   reopened: ["resolved", "reopened"],
 };
+
+/**
+ * Every transition S3 allows, and the only ones, as the spec states them.
+ *
+ * A FIXTURE, not the store's matrix: `lifecycle.test.ts` drives the full cross product of states
+ * against this table, and `case-store.test.ts` measures the store's acceptance beside the same
+ * table. Reading it from the module under test would make both suites assert the implementation
+ * against itself, which is why the table lives here, in the plumbing both suites already share,
+ * instead of being written out twice.
+ *
+ * `detected` is reached by opening a case, never by a transition, so no edge targets it.
+ */
+export const ALLOWED_EDGES: readonly (readonly [CaseState, CaseState])[] = [
+  ["detected", "under_review"],
+  ["detected", "resolved"],
+  ["detected", "unresolved"],
+  ["detected", "false_positive"],
+  ["under_review", "resolved"],
+  ["under_review", "unresolved"],
+  ["under_review", "false_positive"],
+  ["resolved", "reopened"],
+  ["unresolved", "reopened"],
+  ["false_positive", "reopened"],
+  ["reopened", "under_review"],
+];
 
 /**
  * Run `work` in its own transaction on the suite database.

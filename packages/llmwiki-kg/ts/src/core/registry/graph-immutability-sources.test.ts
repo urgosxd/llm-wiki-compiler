@@ -22,6 +22,17 @@
  * is executable text and IS a violation. So comments are removed and everything else — including
  * every string and template literal, which is where SQL lives — is scanned.
  *
+ * ## The one reading that does NOT skip prose
+ *
+ * `core/health/served-prose-citations.test.ts` serves a sentence saying nothing in this package
+ * writes the graph's supersession designation, and it pins the population of sources whose PROSE
+ * names that designation. The modules in this directory must stay out of that population, which is
+ * a claim about their documentation and therefore invisible to a scan that strips comments. So the
+ * designation case below reads the files verbatim, through the same walk: a MODULE's comment may
+ * explain the constraint and may not spell the columns the resolver owns, while a SUITE still may,
+ * because a test that measures those columns has to name them (and is excluded from that
+ * population for exactly this reason).
+ *
  * ## Why the extraction is pinned to an exact set
  *
  * A scan that finds no table names passes every allowlist assertion put to it. {@link REFERENCES} is
@@ -43,7 +54,7 @@
  */
 import { expect, it } from "vitest";
 
-import { moduleSources } from "./source-scan.js";
+import { moduleSources, rawModuleSources } from "./source-scan.js";
 
 /** The registry tables the store owns and is allowed to write. */
 const REGISTRY_TABLES = [
@@ -72,6 +83,17 @@ const DESTRUCTIVE = /\b(?:delete\s+from|drop|truncate)\b/i;
 
 /** The supersession columns, as a prefix that covers all three. */
 const SUPERSESSION_COLUMN = "superseded_";
+
+/**
+ * Any naming of the graph's supersession designation, in SQL's spelling or in the drizzle maps'.
+ *
+ * The same literal `core/health/served-prose-citations.test.ts` pins a population with, because it
+ * is the same promise: that suite serves a sentence saying nothing in this package writes the
+ * designation, and a source that NAMES it has to be classified by a human before the sentence stays
+ * true. These modules are not among the classified sources and must not become one, so this case
+ * reads the raw files — prose included — rather than the stripped text the cases above use.
+ */
+const DESIGNATION_NAMING = /\bsuperseded(?:_at|At|_by|By|_reason|Reason)\b/;
 
 /** A table named after one of the keywords that introduces a table reference. */
 const TABLE_REFERENCE =
@@ -183,4 +205,18 @@ it("contains no delete, drop or truncate statement at all", async () => {
   );
 
   expect(offenders).toEqual([]);
+});
+
+it("never names the supersession designation, its prose included", async () => {
+  const raw = await rawModuleSources();
+  const offenders = raw
+    .filter((source) => DESIGNATION_NAMING.test(source.code))
+    .map((source) => source.file);
+
+  expect(offenders).toEqual([]);
+  // Not vacuous: the modules were really read, and the pattern really matches the designation it
+  // forbids — otherwise a broken anchor would pass this case while guarding nothing.
+  expect(raw.length).toBeGreaterThanOrEqual(SQL_BEARING_MODULES.length);
+  expect(DESIGNATION_NAMING.test("set superseded_at = now()")).toBe(true);
+  expect(DESIGNATION_NAMING.test("a supersession column")).toBe(false);
 });

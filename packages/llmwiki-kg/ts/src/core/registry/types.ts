@@ -159,16 +159,14 @@ export interface AcceptCaseInput {
 }
 
 /**
- * How far a stored acceptance still covers the evidence its case stands on.
+ * What the current evidence does to the decision already taken about a case: how far a stored
+ * acceptance still covers the evidence its case stands on.
  *
  * `absent` is its own outcome and not a flavour of `stale`: most cases have never been accepted, and
  * a caller that folded the two together would report "the decision went out of date" about a
  * decision nobody ever took. Only a `live` acceptance silences a finding; `stale` and `absent` both
  * re-report.
  */
-export type AcceptanceStatus = "live" | "stale" | "absent";
-
-/** What the current evidence does to the decision already taken about a case. */
 export type AcceptanceVerdict =
   | {
       /** No acceptance was ever recorded for this case. */

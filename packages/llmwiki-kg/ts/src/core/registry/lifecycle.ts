@@ -36,8 +36,14 @@
 import { CASE_STATES } from "./types.js";
 import type { CaseState, RegistryRefusal } from "./types.js";
 
-/** Every state a case may move to from each state, and nothing else. */
-export const ALLOWED_TRANSITIONS: Readonly<Record<CaseState, readonly CaseState[]>> = {
+/**
+ * Every state a case may move to from each state, and nothing else.
+ *
+ * Module-private on purpose: the matrix is reached through {@link transitionRefusal} and
+ * {@link pathToState}, which are the two questions a caller actually asks, and an exported table
+ * would invite a caller to walk it and re-derive the rules the refusals already state.
+ */
+const ALLOWED_TRANSITIONS: Readonly<Record<CaseState, readonly CaseState[]>> = {
   detected: ["under_review", "resolved", "unresolved", "false_positive"],
   under_review: ["resolved", "unresolved", "false_positive"],
   resolved: ["reopened"],

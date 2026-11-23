@@ -76,6 +76,7 @@ const IMPORT_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
   "case-rows.ts": [
     "../../db.js",
     "../semantic/types.js",
+    "../stack_resolver.js",
     "./lifecycle.js",
     "./types.js",
     "drizzle-orm",
@@ -115,13 +116,13 @@ const FORBIDDEN_SAMPLES = [
   "../../routes/pages/read.js",
 ];
 
-/** `import ... from "x"` and `export ... from "x"`, the two static forms. */
+/** The static `from` clause, covering both a value and a type declaration. */
 const STATIC_FROM = /\bfrom\s+["']([^"']+)["']/gu;
 
-/** `import("x")`, which no module here uses and which a guard must still see. */
+/** A dynamic import call, which no module here uses and which a guard must still see. */
 const DYNAMIC_IMPORT = /\bimport\s*\(\s*["']([^"']+)["']/gu;
 
-/** `import "x"`, the side-effect form no module here uses and which a guard must still see. */
+/** A side-effect import, which no module here uses and which a guard must still see. */
 const SIDE_EFFECT_IMPORT = /\bimport\s+["']([^"']+)["']/gu;
 
 /** A loop whose iterable names a claim. This is the all-pairs shape. */

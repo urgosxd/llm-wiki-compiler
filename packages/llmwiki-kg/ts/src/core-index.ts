@@ -272,7 +272,6 @@ export type { JevConfig, JevDecisionClient, JevThresholds } from "./core/jev/ind
 // added later fails a test instead of passing review. That absence is stated here on purpose: it is
 // the boundary, not an oversight.
 export {
-  ALLOWED_TRANSITIONS,
   CASE_STATES,
   POLICY_VERSION,
   acceptCase,
@@ -280,7 +279,6 @@ export {
   assessPairWithCache,
   blankReasonRefusal,
   cachedAssessmentOf,
-  canonicalEvidenceIds,
   caseIdentityOf,
   contradictionKeyForPair,
   evidenceChangeOf,
@@ -300,7 +298,6 @@ export {
 export type {
   AcceptCaseInput,
   AcceptCaseOutcome,
-  AcceptanceStatus,
   AcceptanceVerdict,
   AssessPairWithCacheInput,
   AssessPairOutcome,
