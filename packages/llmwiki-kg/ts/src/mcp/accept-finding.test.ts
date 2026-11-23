@@ -36,6 +36,7 @@
  * which is also the only way to assert that a REFUSED call wrote nothing.
  */
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it } from "vitest";
 
 import { KG_MISSING_RELATION_RULE } from "../core/lint/missing-relation.js";
@@ -348,23 +349,41 @@ async function seedAnchorlessRule(fixture: KgAxisFixture): Promise<void> {
   await fixture.relationships([idOf(foreign, "Acme"), idOf(local, "Ada")], [["EMPLOYS", 0, 1]]);
 }
 
+/**
+ * The tool the server advertises under `name`, refusing an inventory that does not carry it.
+ *
+ * Every field the advertisement cases read is optional in the protocol's own type — the schema may
+ * state no `properties`, and a tool may state no description — so the tool is resolved once here,
+ * where the absence is one branch, instead of being navigated with a `?.` per claim in each case.
+ *
+ * @param client - The connected client whose inventory is read.
+ * @param name - The tool's name, as the server advertises it.
+ * @returns The advertised tool.
+ */
+async function advertisedTool(client: Client, name: string): Promise<Tool> {
+  const tool = (await client.listTools()).tools.find((entry) => entry.name === name);
+  expect(tool, `the server advertises no ${name}`).toBeDefined();
+  if (tool === undefined) throw new Error(`the server advertises no ${name} tool`);
+  return tool;
+}
+
 describe("accept_finding — the surface it advertises", () => {
   it("declares exactly stackId and findingId, and describes the write it performs", async () => {
     const { client, close } = await connectMcpClient({}, CLIENT_NAME);
     try {
-      const tool = (await client.listTools()).tools.find((entry) => entry.name === "accept_finding");
-      expect(tool).toBeDefined();
-      const properties = (tool?.inputSchema.properties ?? {}) as Record<string, unknown>;
+      const tool = await advertisedTool(client, "accept_finding");
+      const properties = Object.keys(tool.inputSchema.properties ?? {});
+      const description = tool.description ?? "";
       // S3: two arguments, no third, and never a finding object the detector could build.
-      expect(Object.keys(properties)).toEqual(["stackId", "findingId"]);
-      expect(tool?.inputSchema.required).toEqual(["stackId", "findingId"]);
+      expect(properties).toEqual(["stackId", "findingId"]);
+      expect(tool.inputSchema.required).toEqual(["stackId", "findingId"]);
       // The lint's own sentence would be a lie here: this surface is the one that writes.
-      expect(tool?.description ?? "").not.toContain("No LLM call, and nothing is written.");
+      expect(description).not.toContain("No LLM call, and nothing is written.");
       // And the stub's sentence is a lie now that the store exists.
-      expect(tool?.description ?? "").not.toContain("never accepts anything");
-      expect(tool?.description ?? "").toContain("It records a durable acceptance for the Stack");
+      expect(description).not.toContain("never accepts anything");
+      expect(description).toContain("It records a durable acceptance for the Stack");
       // S4: the description may not promise a verdict, and `verified` is not described as touched.
-      expect(tool?.description ?? "").toContain("no verified flag is touched");
+      expect(description).toContain("no verified flag is touched");
     } finally {
       await close();
     }

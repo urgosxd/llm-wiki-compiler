@@ -50,13 +50,15 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  SERVICE_ROWS,
   expectMeasured,
   expectMeasuredEmpty,
   expectRefused,
   idOf,
+  serviceCycle,
   withKgAxisFixture,
 } from "../../testing/kg-axis-suite.js";
-import type { EntityRow, KgAxisFixture, RelationshipTriple } from "../../testing/kg-axis-suite.js";
+import type { KgAxisFixture, RelationshipTriple } from "../../testing/kg-axis-suite.js";
 import { cycleKey } from "../rdf/cycle-detection.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../rdf/rules.js";
 import {
@@ -99,33 +101,14 @@ const NO_ACYCLIC_ONTOLOGY = {
   relationshipTypes: [TYPE],
 };
 
-/** Three service entities, in the order every triple indexes them: a, b, c. */
-const SERVICES: readonly EntityRow[] = [
-  { name: "service a", type: "SERVICE" },
-  { name: "service b", type: "SERVICE" },
-  { name: "service c", type: "SERVICE" },
-];
-
 /** `a→b→c→a`, stored in that order: one cycle of the declared acyclic type. */
-const THREE_CYCLE: readonly RelationshipTriple[] = [
-  [TYPE, 0, 1],
-  [TYPE, 1, 2],
-  [TYPE, 2, 0],
-];
+const THREE_CYCLE = serviceCycle(TYPE);
 
 /** The same three edges, stored starting from the edge that closes the cycle. */
-const CYCLE_FROM_C: readonly RelationshipTriple[] = [
-  [TYPE, 2, 0],
-  [TYPE, 0, 1],
-  [TYPE, 1, 2],
-];
+const CYCLE_FROM_C = serviceCycle(TYPE, 2);
 
 /** The same three edges again, stored starting from the middle one. */
-const CYCLE_FROM_B: readonly RelationshipTriple[] = [
-  [TYPE, 1, 2],
-  [TYPE, 2, 0],
-  [TYPE, 0, 1],
-];
+const CYCLE_FROM_B = serviceCycle(TYPE, 1);
 
 /** The instant a supersession case stamps, fixed so nothing in this file depends on the clock. */
 const SUPERSEDED_AT = "2026-01-02T03:04:05Z";
@@ -176,7 +159,7 @@ async function services(
   ontology: unknown,
 ): Promise<readonly [string, string, string]> {
   await fixture.ontology(ontology);
-  const ids = await fixture.namedEntities(SERVICES);
+  const ids = await fixture.namedEntities(SERVICE_ROWS);
   return [idOf(ids, "service a"), idOf(ids, "service b"), idOf(ids, "service c")];
 }
 

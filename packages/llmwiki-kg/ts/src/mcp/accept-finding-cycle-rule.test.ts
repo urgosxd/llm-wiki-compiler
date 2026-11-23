@@ -52,11 +52,11 @@ import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../core/rdf/rules.js";
 import { payloadOf } from "../mcp-harness.js";
 import {
+  SERVICE_ROWS,
   idOf,
+  serviceCycle,
   withKgAxisFixture,
-  type EntityRow,
   type KgAxisFixture,
-  type RelationshipTriple,
 } from "../testing/kg-axis-suite.js";
 import { RULE_ANCHORS, acceptFinding, anchorOf } from "./accept-finding.js";
 
@@ -73,19 +73,8 @@ const ACYCLIC_ONTOLOGY = {
   acyclicRelationshipTypes: [TYPE],
 };
 
-/** Three service entities, in the order the triples index them: a, b, c. */
-const SERVICES: readonly EntityRow[] = [
-  { name: "service a", type: "SERVICE" },
-  { name: "service b", type: "SERVICE" },
-  { name: "service c", type: "SERVICE" },
-];
-
 /** `a→b→c→a`: one cycle of the declared acyclic type, stored as the edges state it. */
-const THREE_CYCLE: readonly RelationshipTriple[] = [
-  [TYPE, 0, 1],
-  [TYPE, 1, 2],
-  [TYPE, 2, 0],
-];
+const THREE_CYCLE = serviceCycle(TYPE);
 
 /** The seven keys every answer carries, in the order the payload interface declares them. */
 const PAYLOAD_KEYS = [
@@ -130,7 +119,7 @@ interface ToolAnswer {
  */
 async function seedCycle(fixture: KgAxisFixture): Promise<void> {
   await fixture.ontology(ACYCLIC_ONTOLOGY);
-  const ids = await fixture.namedEntities(SERVICES);
+  const ids = await fixture.namedEntities(SERVICE_ROWS);
   await fixture.relationships(
     [idOf(ids, "service a"), idOf(ids, "service b"), idOf(ids, "service c")],
     THREE_CYCLE,

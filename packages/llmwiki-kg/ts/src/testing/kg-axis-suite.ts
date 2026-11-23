@@ -121,6 +121,44 @@ export function typeRows(spec: TypeRowSpec): StackSpec {
   };
 }
 
+/**
+ * Three service entities, in the order a cycle's triples index them: a, b, c.
+ *
+ * A cycle case varies the EDGES it stores and never the population those edges are counted over, so
+ * the rows are declared once: a suite that stored two services and claimed three edges would
+ * otherwise pass while its fixture and its case agreed with each other instead of with the graph.
+ */
+export const SERVICE_ROWS: readonly EntityRow[] = [
+  { name: "service a", type: "SERVICE" },
+  { name: "service b", type: "SERVICE" },
+  { name: "service c", type: "SERVICE" },
+];
+
+/**
+ * The three edges of `type` that close `a→b→c→a`, in `a→b→c` order starting from `startEdge`.
+ *
+ * One cycle is one graph however its rows happen to be stored, which is the premise A10's
+ * rotation-invariant key rests on: the same three edges are inserted from each of their positions
+ * and the detector must answer one finding for all three. The rotations are produced here, once,
+ * rather than spelled out per suite — what a cycle case asserts is the finding, never the order its
+ * fixture happened to store.
+ *
+ * @param type - The relationship type every edge carries.
+ * @param startEdge - The edge the stored order begins at: `0` is `a→b`, `1` is `b→c`, `2` is `c→a`.
+ * @returns The three triples, in the requested stored order.
+ */
+export function serviceCycle(
+  type: string,
+  startEdge: 0 | 1 | 2 = 0,
+): readonly RelationshipTriple[] {
+  const edges: readonly RelationshipTriple[] = [
+    [type, 0, 1],
+    [type, 1, 2],
+    [type, 2, 0],
+  ];
+  return [...edges.slice(startEdge), ...edges.slice(0, startEdge)];
+}
+
 /** One fixture Stack, and the writes every axis suite needs on it. */
 export interface KgAxisFixture {
   /** The Stack's own name, which also names its document and its document hash. */

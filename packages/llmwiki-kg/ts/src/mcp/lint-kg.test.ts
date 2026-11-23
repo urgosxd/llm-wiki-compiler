@@ -58,12 +58,12 @@ import { describe, expect, it } from "vitest";
 
 import { createDatabase } from "../db.js";
 import { deriveFindingId, stampFindingIds } from "../core/lint/finding-id.js";
-import type { KgFinding } from "../core/lint/findings.js";
+import type { KgFinding, KgIdentifiedFinding } from "../core/lint/findings.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
 import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
 import { freshDatabaseUrl, newStack } from "../schema-open-classification-harness.js";
 import { withClient } from "../testing/per-run-database.js";
-import { withoutAcceptedFindings } from "./lint-kg.js";
+import { withoutAcceptedFindings, type AcceptedFilteredReport } from "./lint-kg.js";
 
 /** The name this suite's client announces, so a server log names the suite that connected. */
 const CLIENT_NAME = "lint-kg-test-client";
@@ -354,6 +354,55 @@ describe("lint_kg — a Stack's acceptances take its findings out of the report 
   });
 });
 
+/**
+ * The report a Stack sees once every finding of `subject` is accepted.
+ *
+ * Both verdict cases below accept the SAME subject out of a hand-built list and differ only in what
+ * they then assert, so the acceptance is written once: a second copy would be a second spelling of
+ * the filter those cases exist to pin, and a filter that drifted in one of them would leave the
+ * other agreeing with itself.
+ *
+ * @param findings - The stamped findings the report is composed over.
+ * @param subject - The finding subject whose ids a caller accepted.
+ * @returns The surviving findings, and the verdict they decide.
+ */
+function reportAccepting(
+  findings: readonly KgIdentifiedFinding[],
+  subject: string,
+): AcceptedFilteredReport {
+  const accepted = new Set(
+    findings.filter((finding) => finding.subject === subject).map((finding) => finding.id),
+  );
+  return withoutAcceptedFindings(findings, accepted);
+}
+
+/**
+ * Assert that two Stacks report the SAME finding content under DIFFERENT ids, and answer both ids.
+ *
+ * An entity name is unique inside one Stack and nowhere else, so two Stacks holding one identically
+ * named unlinked entity produce two findings whose rule, subject and message are equal. Only the id
+ * tells them apart, which is what makes this pair the fixture for S1's question: a decision that
+ * reached beyond its own Stack is a decision this pair would show.
+ *
+ * @param runA - The report of the Stack that will accept its finding.
+ * @param runB - The report of the Stack that will not.
+ * @returns The id each report holds, in that order.
+ */
+function expectOneFindingEach(
+  runA: LintPayload,
+  runB: LintPayload,
+): readonly [string, string] {
+  expect(runA.findings).toHaveLength(1);
+  expect(runB.findings).toHaveLength(1);
+  const [first] = runA.findings;
+  const [second] = runB.findings;
+  if (first === undefined || second === undefined) throw new Error("a report holds no finding");
+  expect(first.subject).toBe(second.subject);
+  expect(first.message).toBe(second.message);
+  expect(first.id).not.toBe(second.id);
+  return [first.id, second.id];
+}
+
 describe("lint_kg — the verdict is the FILTERED set's decision (S6)", () => {
   /** The Stack the hand-built findings are stamped for; any canonical id reads the same. */
   const STACK = "20efd96a-f6e1-4994-8812-65113f8db4db";
@@ -364,10 +413,7 @@ describe("lint_kg — the verdict is the FILTERED set's decision (S6)", () => {
     // `review`, with a cause the caller can no longer see in the list beside it.
     expect(lintVerdict(findings).decision).toBe("review");
 
-    const accepted = new Set(
-      findings.filter((finding) => finding.subject === "Ledger").map((finding) => finding.id),
-    );
-    const report = withoutAcceptedFindings(findings, accepted);
+    const report = reportAccepting(findings, "Ledger");
 
     expect(report.findings.map((finding) => finding.subject)).toEqual(["Beacon"]);
     expect(report.verdict).toEqual({ decision: "proceed", causes: [] });
@@ -375,11 +421,8 @@ describe("lint_kg — the verdict is the FILTERED set's decision (S6)", () => {
 
   it("keeps `review`, naming the sibling, when both findings carry HIGH", () => {
     const findings = stampFindingIds(STACK, [orphan("Beacon", "HIGH"), orphan("Ledger", "HIGH")]);
-    const accepted = new Set(
-      findings.filter((finding) => finding.subject === "Ledger").map((finding) => finding.id),
-    );
 
-    const report = withoutAcceptedFindings(findings, accepted);
+    const report = reportAccepting(findings, "Ledger");
 
     expect(report.verdict.decision).toBe("review");
     expect(report.verdict.causes.map((cause) => cause.subject)).toEqual(["Beacon"]);
@@ -394,23 +437,16 @@ describe("lint_kg — one Stack's acceptance does not silence another Stack (S1)
       const database = createDatabase(client);
       const mcp = await connectMcpClient({ database }, CLIENT_NAME);
       try {
-        const runA = await reportOf(mcp.client, stackA);
-        const runB = await reportOf(mcp.client, stackB);
-        // One entity of the same name in both Stacks: the two findings are content-identical, so
-        // only the Stack can tell them apart.
-        expect(runA.findings).toHaveLength(1);
-        expect(runB.findings).toHaveLength(1);
-        expect(runA.findings[0]?.subject).toBe(runB.findings[0]?.subject);
-        expect(runA.findings[0]?.message).toBe(runB.findings[0]?.message);
-        expect(runA.findings[0]?.id).not.toBe(runB.findings[0]?.id);
-
-        const acceptedInA = runA.findings[0]?.id ?? "";
+        const [acceptedInA, reportedInB] = expectOneFindingEach(
+          await reportOf(mcp.client, stackA),
+          await reportOf(mcp.client, stackB),
+        );
         expect((await acceptVia(mcp.client, stackA, acceptedInA)).outcome).toBe("accepted");
 
         // A is silent about it now, and B still reports its own — the decision is Stack-scoped.
         expect((await reportOf(mcp.client, stackA)).findings).toEqual([]);
         expect((await reportOf(mcp.client, stackB)).findings.map((finding) => finding.id)).toEqual([
-          runB.findings[0]?.id,
+          reportedInB,
         ]);
       } finally {
         await mcp.close();

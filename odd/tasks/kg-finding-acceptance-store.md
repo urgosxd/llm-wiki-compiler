@@ -131,6 +131,20 @@ per test file with its count; state which half is git-verified and which is arit
   role can still write and read. The four gate reds in `kg-rls-tenant-catalog.test.ts` and
   `kg-rls-write-refusal.test.ts` go green, plus one app-role case proving the store's own write path
   survives the forced policy. S: S7, S1. Route: gentle-ai-worker. Commit: this commit.
+- [x] T12 — The static gate's red block, `fallow:kg`, and nothing else: three introduced findings that
+  were all symptoms of the same untidiness. The module-private `AcceptancePayload` stops being an
+  unused EXPORT (no test imports it; `payloadResult` is its only reader, and the interface's own line
+  number is a citation `kg-mcp-citations.test.ts` pins). The two `<arrow>` callbacks the analyzer
+  measured at CRAP 31.6 are split — `advertisedTool` resolves the advertised tool once so the
+  advertisement case states its six claims without a `?.` per claim, and `expectOneFindingEach`
+  asserts the two-Stacks pair and answers both ids — so neither body navigates optional fields. The
+  cycle fixture (three service rows and the three edges of `a→b→c→a`, rotations included) moves into
+  `testing/kg-axis-suite.ts` as `SERVICE_ROWS` and `serviceCycle`, so `core/lint/cycle-axis.test.ts`
+  and `mcp/accept-finding-cycle-rule.test.ts` store the same graph from ONE declaration instead of a
+  test importing a test, beside the `reportAccepting` helper that ends the duplicated
+  `accepted`/`withoutAcceptedFindings` block in `mcp/lint-kg.test.ts`. No assertion is added, removed
+  or reworded: `expect` calls per file are 46/18/48/46 before and after. S: S8. Route:
+  gentle-ai-worker. Commit: this commit.
 
 ## Log
 
@@ -228,6 +242,12 @@ Named, unowned, and deliberately not done in T7.
   before the store is called, so neither the store's own error nor the `instanceof` translation
   beside it (`:510`) is exercised by any `accept_finding` case. Defence in depth, not a
   case-exercised branch.
+- **`scripts/apply-schemas.sh`'s `REQUIRED_TENANT_TABLES` does not list `kg_finding_acceptances`.**
+  The operator check (`apply-schemas.sh --check`) iterates that list and verifies each tenant table
+  carries its policy; `public.kg_finding_acceptances` is absent from it, so the check does not cover
+  the table T11 gave a policy to. The tenant coverage is proved by the two gate suites
+  (`kg-rls-tenant-catalog.test.ts`, `kg-rls-write-refusal.test.ts`) rather than by the operator check,
+  and the script was outside T12's edit surfaces.
 - **`refoldedAxes` re-reads five population denominators when acceptances actually drop a
   finding** (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:148-160`): each `measure…` call reads its
   own population again. If that cost matters, the `core/lint` measurement functions need a

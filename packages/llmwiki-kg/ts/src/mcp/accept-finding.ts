@@ -266,10 +266,10 @@ export function anchorOf(rule: string): RuleAnchor | undefined {
  * The key order is part of the payload's contract and is the order declared here, because a caller
  * diffing two answers should not see churn from a serialiser's opinion. Both outcomes carry all
  * seven keys: `outcome` and `reason` name what happened, `rule` is `null` only when no finding
- * matched, `findingCount` is the recomputed report's own length, and `acceptedCount` is the Stack's
- * stored total — `0` on every refusal, because a refusal writes nothing.
+ * matched, `findingCount` is the report's own length, and `acceptedCount` is the Stack's total.
+ * NOT exported: this is the shape {@link payloadResult} serialises, and only it may name it.
  */
-export interface AcceptancePayload {
+interface AcceptancePayload {
   /** `accepted` when a decision was recorded, `refused` when nothing was written. */
   readonly outcome: "accepted" | "refused";
   /** The id the call carried, echoed so a caller can match the answer to its request. */
