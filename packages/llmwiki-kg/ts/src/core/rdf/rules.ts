@@ -85,6 +85,16 @@ export function relationshipDomainRangeFinding(
   };
 }
 
+/**
+ * A10's rule id: a cycle among the relationships of a type the ontology declares acyclic.
+ *
+ * Declared beside A9's ids because it is the other rule that speaks about relationship rows, and a
+ * reader who filters on one must be able to tell it from the other: A9 judges a pair against a
+ * domain and a range, while this one judges a PATH against an axiom, so the declaration it
+ * violates is a different field of the same ontology.
+ */
+export const KG_RELATIONSHIP_CYCLE_RULE = "kg.relationship-cycle";
+
 /** The subject an unattributed result carries when the engine named no focus node at all. */
 const UNNAMED_FOCUS_SUBJECT = "a result the report attributed to no focus node";
 

@@ -119,8 +119,14 @@ function designationWriters(sources: readonly ProductionSource[]): readonly stri
 /**
  * Every source allowed to name the designation, with the role it names it in.
  *
- * The exact list is the accounting: a sixth source reopening the sentence is a failure, because a
- * source that has not been classified as declarer, describer or reader has not been checked.
+ * The exact list is the accounting: a source that has not been classified as declarer, describer
+ * or reader has not been checked. A source that ARRIVES must therefore be added here together
+ * with the role it plays, which is what reopens the served sentence for review.
+ *
+ * The roles, in list order: the two drizzle schema maps DECLARE the columns, the two served
+ * strings DESCRIBE them, and the last three READ them and write nothing — the RDF projection
+ * publishes the marker, and the two cycle-detection modules skip an edge carrying it (S6 of the
+ * acyclicity feature: a superseded relationship does not participate in a cycle).
  */
 const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "schema-kg-ontology.ts",
@@ -128,6 +134,8 @@ const EXPECTED_NAMING_SOURCES: readonly string[] = [
   "core/health/report.ts",
   "core/health/staleness.ts",
   "core/rdf/projection.ts",
+  "core/rdf/cycle-detection.ts",
+  "core/lint/graph-cycles.ts",
 ].sort();
 
 /** The schema, one entry per line, so a citation's line number is a zero-based array read. */

@@ -24,8 +24,9 @@
  * The nine records are appended to the report after the seven attribution, staleness, endpoint and
  * class-composition records it already serves, and among themselves they run from the counts that
  * need no declaration (A5, A6, A7) through the ones that judge a declaration (A8, A9), past the
- * refusal the declaration's silence forces (A10), to A11's measurement of composition. A consumer
- * that reads a record by its place keeps finding it; only new records appear, and only at the end.
+ * cycle check a declared acyclicity axiom enables and its refusal when none is declared (A10), to
+ * A11's measurement of composition. A consumer that reads a record by its place keeps finding it;
+ * only new records appear, and only at the end.
  *
  * ## Why the findings are concatenated in the same order
  *
@@ -58,6 +59,7 @@ import type { HealthAxisRecord } from "@repo/foundation/health-report";
 import type { Database } from "../../db.js";
 import { measureGraphCycles } from "./cycle-axis.js";
 import { measureDuplicateEntities } from "./duplicate-entity-axis.js";
+import { detectGraphCycles } from "./graph-cycles.js";
 import { stampFindingIds } from "./finding-id.js";
 import type { KgIdentifiedFinding } from "./findings.js";
 import { detectMissingRelations } from "./missing-relation.js";
@@ -119,19 +121,21 @@ export async function lintKgStack(tx: Database, stackId: string): Promise<KgLint
   const missingFindings = await detectMissingRelations(tx, stackId);
   const typeFindings = await detectTypeConsistency(tx, stackId);
   const pairFindings = await detectRelationshipConsistency(tx, stackId);
+  const cycleFindings = await detectGraphCycles(tx, stackId);
 
   const orphans = await measureOrphanEntities(tx, stackId, orphanFindings);
   const missing = await measureMissingRelations(tx, stackId, missingFindings);
   const duplicates = measureDuplicateEntities(tx, stackId);
   const [undeclared, unused] = await measureTypeConsistency(tx, stackId, typeFindings);
   const pairs = await measureRelationshipConsistency(tx, stackId, pairFindings);
-  const cycles = measureGraphCycles(tx, stackId);
+  const cycles = await measureGraphCycles(tx, stackId, cycleFindings);
   const [entityComposition, relationshipComposition] = await measureTypeComposition(tx, stackId);
   const findings = stampFindingIds(stackId, [
     ...orphanFindings,
     ...missingFindings,
     ...typeFindings,
     ...pairFindings,
+    ...cycleFindings,
   ]);
   return {
     findings,
