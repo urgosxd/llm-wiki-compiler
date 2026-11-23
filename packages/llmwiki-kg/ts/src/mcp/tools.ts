@@ -214,27 +214,27 @@ const GRAPH_HEALTH_DESCRIPTION =
   REQUIRED_STACK_DESCRIPTION;
 
 /**
- * The `kg_maintenance` description: the three operations, and the two things a caller must know
- * before choosing one.
+ * The `kg_maintenance` description: the three operations, and the three things a caller must know.
  *
  * `mode` is a closed set and each value names the operation it runs, so a client reads the whole
- * contract from the schema. The two warnings are the ones a reader would otherwise assume the other
- * way: `prune` deletes NOTHING unless the deployment's own confirmation path is used (this tool runs
- * the dry run the route defaults to), and `reclassify` is refused outright when no classifier is
- * configured, because a sweep that decided nothing must not look like one that found nothing stale.
+ * contract from the schema. The three warnings are the ones a reader would otherwise assume the
+ * other way: `prune` DELETES only when `confirm` is true and is the dry run without it, `confirm`
+ * is ignored by the two modes that do not gate on it, and `reclassify` is refused when no
+ * classifier is configured, because a sweep that decided nothing must not read as a clean one.
  */
 const KG_MAINTENANCE_DESCRIPTION =
   "Run one maintenance operation over one AKS Knowledge Stack, chosen by mode, mirroring the three" +
   " HTTP maintenance endpoints of this dimension." +
   " mode reclassify re-decides the entities and relationships the Stack already holds against its" +
   " current type catalog and classifier, and answers counts of what it decided: selected, applied," +
-  " changed, unchanged, refused_verified, preserved_after_failure, truncated." +
-  " It is refused, never silently empty, when the deployment has no classifier configured." +
+  " changed, unchanged, refused_verified, preserved_after_failure, truncated; it is refused, never" +
+  " silently empty, when the deployment has no classifier configured." +
   " mode prune reports the classification-log retention window for the Stack's preserved-after-failure" +
-  " events: dryRun, retentionDays, cutoff, matchedCount, deletedCount. It DELETES NOTHING - it is" +
-  " the dry run the HTTP route defaults to, and deletion stays an explicit operator decision." +
-  " mode synthesize backfills missing entity descriptions and answers entities_considered," +
-  " entities_synthesized, entities_skipped." +
+  " events: dryRun, retentionDays, cutoff, matchedCount, deletedCount, and DELETES only when confirm" +
+  " is true; without it the call is the dry run the HTTP route also defaults to. Mode reclassify or" +
+  " synthesize ignores confirm rather than refusing it, as those routes read none, and a confirm that" +
+  " is not a boolean is refused. mode synthesize backfills missing entity descriptions and answers" +
+  " entities_considered, entities_synthesized, entities_skipped." +
   " The two write modes call a model and can take a while; every mode answers a JSON document and" +
   " none of them changes the graph's verified flags. " +
   REQUIRED_STACK_DESCRIPTION +
@@ -468,8 +468,18 @@ export const MCP_TOOLS: readonly Tool[] = [
           description:
             "Which maintenance operation to run. Required, and one of exactly three values:" +
             " reclassify (re-decide the Stack's stale classifications; refused when no classifier is" +
-            " configured), prune (report the classification-log retention window; the dry run, which" +
-            " deletes nothing) or synthesize (backfill missing entity descriptions).",
+            " configured), prune (report the classification-log retention window and delete what it" +
+            " matched only when confirm is true, else the dry run) or synthesize (backfill missing" +
+            " entity descriptions).",
+        },
+        confirm: {
+          type: "boolean",
+          description:
+            "Delete rather than report. Read only by mode prune: false, the default, is the dry run," +
+            " and true performs the deletion that run describes. Mode reclassify or synthesize ignores" +
+            " it, because those HTTP routes read no confirm either. A value that is not a boolean is" +
+            " refused by name and nothing runs.",
+          default: false,
         },
       },
       required: ["stackId", "mode"],

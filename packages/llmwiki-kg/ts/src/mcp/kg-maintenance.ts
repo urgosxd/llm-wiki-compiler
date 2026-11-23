@@ -45,11 +45,28 @@
  *
  * ## What the modes do NOT take
  *
- * No optional arguments: `reclassify` runs the route's default bound
- * ({@link DEFAULT_RECLASSIFY_LIMIT} rows per kind), `prune` runs the route's default window and is a
- * DRY RUN by default (`confirm` absent — deletion stays an explicit, separate decision, exactly as
- * on the wire), and `synthesize` runs the route's default backfill (missing descriptions only, no
- * entity filter). A tool argument nobody asked for is an argument with no specification behind it.
+ * One optional argument and no others: `confirm`, a boolean that defaults to `false` and is read by
+ * `prune` alone. `reclassify` runs the route's default bound ({@link DEFAULT_RECLASSIFY_LIMIT} rows
+ * per kind) and `synthesize` runs the route's default backfill (missing descriptions only, no entity
+ * filter), and both IGNORE `confirm`: the wire reads no `confirm` on those two routes either.
+ *
+ * ## Why `confirm` exists here at all
+ *
+ * The operation is destructive on both transports or on neither. `POST
+ * /stacks/:stackId/classification-log/prune` deletes exactly the rows its own report matched when the
+ * caller spells `?confirm=true`, so a tool that could never send the flag made one operation name
+ * mean "report" over MCP and "report or delete" over HTTP. The tool now forwards the caller's
+ * decision instead of taking it away, and the DEFAULT on both transports stays the dry run: absent or
+ * `false` reports and deletes nothing, any other value is refused by name and never coerced, and the
+ * last word is `pruneClassificationFailures`'s own rule (`request.confirm !== true`).
+ *
+ * `confirm` is meaningful only for `prune`. The HTTP maintenance routes read no `confirm` on
+ * reclassify or synthesize — an unrecognized query parameter is stripped by their own validator — so
+ * an MCP refusal for the same request would be one transport inventing a refusal the other does not
+ * have, which is the divergence this campaign removes rather than adds. It is therefore ignored and
+ * said so in the description, and a value that is not a boolean is refused before any operation runs
+ * (the `accepted_only` precedent: the argument channel enforces nothing, and `"false"` as text is
+ * true in JavaScript).
  */
 import type { Request, Response } from "express";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -70,6 +87,41 @@ export const MAINTENANCE_MODES = ["reclassify", "prune", "synthesize"] as const;
 
 /** One accepted mode. */
 export type MaintenanceMode = (typeof MAINTENANCE_MODES)[number];
+
+/**
+ * The refusal for a present-but-non-boolean `confirm`.
+ *
+ * The `accepted_only` refusal's own wording and the same reason: the MCP argument channel enforces
+ * nothing, and a truthiness test on the text `"false"` is the defect the flag must not have. So a
+ * non-boolean is refused by name before any transaction is opened.
+ */
+const CONFIRM_TYPE_ERROR = "Error: 'confirm' must be a boolean.";
+
+/**
+ * The refusal for a present-but-non-boolean `confirm`, or `undefined`.
+ *
+ * Absent is not a refusal: omitting the argument IS the dry run, which is what `false` means here.
+ *
+ * @param args - The tool arguments.
+ * @returns The refusal text, or `undefined` when the argument is usable.
+ */
+function confirmRefusal(args: Record<string, unknown>): string | undefined {
+  if (!("confirm" in args)) return undefined;
+  return typeof args["confirm"] === "boolean" ? undefined : CONFIRM_TYPE_ERROR;
+}
+
+/**
+ * Whether a call asked for the deletion.
+ *
+ * Only the boolean `true` does, which is the storage function's own rule; everything else is the dry
+ * run. Called only after {@link confirmRefusal} accepted the argument.
+ *
+ * @param args - The tool arguments.
+ * @returns True when the caller confirmed the deletion.
+ */
+function confirmed(args: Record<string, unknown>): boolean {
+  return args["confirm"] === true;
+}
 
 /** The sentence `mode` is refused with, so the accepted set is stated once. */
 const ACCEPTED_MODES = MAINTENANCE_MODES.join(", ");
@@ -219,18 +271,20 @@ async function reclassifyMode(
 /**
  * Run the classification-log retention operation over one Stack.
  *
- * A dry run unless the caller confirms, and this tool never confirms: deletion stays an explicit
- * decision, exactly as it is on the wire.
+ * A dry run unless the caller confirmed, in `pruneClassificationFailures`'s own terms: the flag is
+ * forwarded rather than decided here, so the tool and the route delete on one rule.
  *
  * @param dependencies - The tool dependencies, read for the runner.
  * @param stackId - The Stack whose failure events are under retention.
- * @returns The report as JSON.
+ * @param confirm - True only when the caller asked for the deletion.
+ * @returns The report as JSON, including how many rows a confirmed run deleted.
  */
 async function pruneMode(
   dependencies: McpDependencies,
   stackId: string,
+  confirm: boolean,
 ): Promise<CallToolResult> {
-  const outcome = await pruneClassificationFailures(runnerOf(dependencies), { stackId });
+  const outcome = await pruneClassificationFailures(runnerOf(dependencies), { stackId, confirm });
   return textResult(JSON.stringify({ mode: "prune", ...outcome }));
 }
 
@@ -260,9 +314,10 @@ async function synthesizeMode(
  *
  * The argument checks run in the order the other graph tools run theirs: the Stack first, so a call
  * that gets both arguments wrong learns about the Stack, then the mode, whose refusal names the
- * accepted set.
+ * accepted set, and only then `confirm`'s type — an argument no mode but `prune` reads still has to
+ * be a boolean to be ignored honestly.
  *
- * @param args - The tool arguments; `stackId` and `mode` are required.
+ * @param args - The tool arguments; `stackId` and `mode` are required, `confirm` is optional.
  * @param dependencies - Where the run transacts, and which classifier it uses.
  * @returns A JSON payload summarising what ran, or a refusal marked `isError`.
  */
@@ -278,11 +333,15 @@ export async function kgMaintenance(
   if (mode.refusal !== undefined) {
     return mode.refusal;
   }
+  const confirmProblem = confirmRefusal(args);
+  if (confirmProblem !== undefined) {
+    return errorResult(confirmProblem);
+  }
   switch (mode.mode) {
     case "reclassify":
       return await reclassifyMode(dependencies, stack.stackId);
     case "prune":
-      return await pruneMode(dependencies, stack.stackId);
+      return await pruneMode(dependencies, stack.stackId, confirmed(args));
     case "synthesize":
       return await synthesizeMode(dependencies, stack.stackId);
   }

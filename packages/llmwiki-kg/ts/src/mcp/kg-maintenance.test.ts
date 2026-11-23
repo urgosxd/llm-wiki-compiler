@@ -28,6 +28,7 @@
  * the same sentence the HTTP route answers with 503.
  */
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { parseJevConfig } from "../core/jev/config.js";
@@ -35,6 +36,7 @@ import { ScriptedJevClient } from "../core/jev/doubles.js";
 import { createDatabase, createTransactionRunner } from "../db.js";
 import type { Database } from "../db.js";
 import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
+import { FAILURE_REASON_PREFIX } from "../routes/classification-log/prune.js";
 import type { ClassificationRuntime } from "../routes/ingest/classify-stage.js";
 import { NOT_CONFIGURED_DETAIL } from "../routes/reclassify/router.js";
 import { freshDatabaseUrl, newStack } from "../schema-open-classification-harness.js";
@@ -134,6 +136,58 @@ async function refusalFor(args: Record<string, unknown>): Promise<{ flagged: boo
   }
 }
 
+/**
+ * An age inside the default 30-day retention window's REACH, in minutes.
+ *
+ * Retention is a time-window rule, so the positive half of it — a row the window matches and
+ * therefore deletes on `confirm: true` — cannot be proven with a row created `now()`. The age is
+ * written explicitly instead of the window being read from the constant under test.
+ */
+const OLD_FAILURE_MINUTES = 40 * 24 * 60;
+
+/**
+ * Appends one preserved-after-failure event of one candidate to the Stack's history.
+ *
+ * The reason carries the operation's OWN failure prefix, imported rather than re-spelled: a copy
+ * of the literal here could drift from the one that decides which rows are eligible, and the case
+ * would then pass while proving nothing about the real family.
+ *
+ * @param database - The per-run database the tool itself transacts through.
+ * @param stackId - The Stack whose history gains the event.
+ * @param candidateRef - The candidate the event is about.
+ * @param ageInMinutes - How long ago the event happened, relative to the server's `now()`.
+ */
+async function seedFailure(
+  database: Database,
+  stackId: string,
+  candidateRef: string,
+  ageInMinutes: number,
+): Promise<void> {
+  await database.execute(sql`
+    insert into kg_classification_log (stack_id, candidate_kind, candidate_ref, new_state, reason, created_at)
+    values (${stackId}, 'entity', ${candidateRef}, 'failed', ${`${FAILURE_REASON_PREFIX}:failed`},
+      now() - make_interval(mins => ${ageInMinutes}::int))
+  `);
+}
+
+/**
+ * The candidate refs one Stack's history still holds, in history order.
+ *
+ * Read from the table rather than from the report: a `deletedCount` on its own is the tool
+ * describing itself, and the rows are the thing the operation may not do.
+ *
+ * @param database - The per-run database the tool itself transacts through.
+ * @param stackId - The Stack whose history is read.
+ * @returns The surviving refs, oldest first.
+ */
+async function storedRefs(database: Database, stackId: string): Promise<readonly string[]> {
+  const rows = await database.execute<{ candidate_ref: string }>(sql`
+    select candidate_ref from kg_classification_log
+    where stack_id = ${stackId} order by created_at, id
+  `);
+  return rows.map((row) => row.candidate_ref);
+}
+
 /** What the reclassification report must carry, and the other two modes' keys it must not. */
 function expectReclassificationPayload(payload: Record<string, unknown>): void {
   expect(payload["mode"]).toBe("reclassify");
@@ -172,6 +226,72 @@ describe("kg_maintenance is advertised with a closed set of modes", () => {
     expect(advertised(), "MCP_TOOLS advertises no kg_maintenance").toBeDefined();
     expect(advertised()?.inputSchema.required).toEqual(["stackId", "mode"]);
     expect(advertisedModes()).toEqual([...MODES]);
+  });
+
+  it("advertises confirm as an optional boolean that defaults to false", () => {
+    const properties = advertised()?.inputSchema.properties as
+      | Record<string, { type?: string; default?: unknown }>
+      | undefined;
+    expect(properties?.["confirm"]).toMatchObject({ type: "boolean", default: false });
+    // Required only the two the contract names: a caller that omits `confirm` gets the dry run.
+    expect(advertised()?.inputSchema.required).toEqual(["stackId", "mode"]);
+  });
+});
+
+describe("prune deletes nothing unless the call confirms it", () => {
+  it("reports the matched rows and deletes none when no confirm is supplied", async () => {
+    await withMaintenance("s2-maintenance-prune-dry", neverCalledRuntime, async (surface) => {
+      const { call, database, stackId } = surface;
+      await seedFailure(database, stackId, "old-failure", OLD_FAILURE_MINUTES);
+      await seedFailure(database, stackId, "recent-failure", 1);
+
+      const answer = await call({ stackId, mode: "prune" });
+
+      expect(flaggedError(answer)).toBe(false);
+      const payload = payloadOf(answer) as Record<string, unknown>;
+      expect(payload["dryRun"]).toBe(true);
+      expect(payload["matchedCount"]).toBe(1);
+      expect(payload["deletedCount"]).toBe(0);
+      expect(await storedRefs(database, stackId)).toEqual(["old-failure", "recent-failure"]);
+    });
+  });
+
+  it("deletes exactly the rows the window matched when the call confirms", async () => {
+    await withMaintenance("s2-maintenance-prune-confirm", neverCalledRuntime, async (surface) => {
+      const { call, database, stackId } = surface;
+      await seedFailure(database, stackId, "old-one", OLD_FAILURE_MINUTES);
+      await seedFailure(database, stackId, "old-two", OLD_FAILURE_MINUTES + 60);
+      await seedFailure(database, stackId, "recent", 1);
+
+      const answer = await call({ stackId, mode: "prune", confirm: true });
+
+      expect(flaggedError(answer)).toBe(false);
+      const payload = payloadOf(answer) as Record<string, unknown>;
+      expect(payload["dryRun"]).toBe(false);
+      expect(payload["matchedCount"]).toBe(2);
+      expect(payload["deletedCount"]).toBe(2);
+      expect(await storedRefs(database, stackId)).toEqual(["recent"]);
+    });
+  });
+});
+
+describe("confirm is a boolean gate and only prune reads it", () => {
+  it("refuses a confirm that is not a boolean, naming the argument", async () => {
+    const refusal = await refusalFor({ stackId: STACK_ID, mode: "prune", confirm: "true" });
+    expect(refusal.flagged).toBe(true);
+    expect(refusal.text).toBe("Error: 'confirm' must be a boolean.");
+  });
+
+  it("ignores confirm on the two modes it does not gate", async () => {
+    await withMaintenance("s2-maintenance-confirm-ignored", neverCalledRuntime, async ({ call, stackId }) => {
+      const reclassify = await call({ stackId, mode: "reclassify", confirm: true });
+      expect(flaggedError(reclassify)).toBe(false);
+      expectReclassificationPayload(payloadOf(reclassify) as Record<string, unknown>);
+
+      const synthesize = await call({ stackId, mode: "synthesize", confirm: true });
+      expect(flaggedError(synthesize)).toBe(false);
+      expectBackfillPayload(payloadOf(synthesize) as Record<string, unknown>, stackId);
+    });
   });
 });
 

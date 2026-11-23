@@ -52,7 +52,7 @@ const CLAIMS: readonly Claim[] = [
   { file: `${KG}/mcp/tools.ts`, lines: "409-425", tokens: ["inputSchema: {", 'required: ["stackId", "findingId"],'] },
   { file: `${KG}/mcp/tools.ts`, lines: "427-440", tokens: ['name: "list_findings",', "description: LIST_FINDINGS_DESCRIPTION,"] },
   { file: `${KG}/mcp/tools.ts`, lines: "441-454", tokens: ['name: "graph_health",', "description: GRAPH_HEALTH_DESCRIPTION,"] },
-  { file: `${KG}/mcp/tools.ts`, lines: "455-477", tokens: ['name: "kg_maintenance",', 'enum: ["reclassify", "prune", "synthesize"],', 'required: ["stackId", "mode"],'] },
+  { file: `${KG}/mcp/tools.ts`, lines: "455-486", tokens: ['name: "kg_maintenance",', 'enum: ["reclassify", "prune", "synthesize"],', 'required: ["stackId", "mode"],'] },
   { file: `${KG}/mcp/tools.ts`, lines: "188-197", tokens: ["const LIST_FINDINGS_DESCRIPTION =", "Unlike lint_kg this tool applies no acceptance filter"] },
   { file: `${KG}/kg-app.test.ts`, lines: "88", tokens: ["is answered with the KG error envelope, never an HTML stack trace"] },
   { file: `${KG}/kg-app.test.ts`, lines: "145", tokens: ["does not claim /mcp/mcp: only the exact path is served"] },
@@ -82,11 +82,11 @@ const CLAIMS: readonly Claim[] = [
   { file: `${KG}/mcp/graph-health.ts`, lines: "65", tokens: ["await resolveStack(database, checked.stackId, null)"] },
   { file: `${KG}/mcp/graph-health.ts`, lines: "69", tokens: ["measureStackHealth(database, resolved.stack.id)"] },
   { file: `${KG}/mcp/graph-health.ts`, lines: "11-17", tokens: ["answers {@link measureStackHealth}", "SIXTEEN records", "NO findings at all"] },
-  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "69", tokens: ['export const MAINTENANCE_MODES = ["reclassify", "prune", "synthesize"] as const;'] },
-  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "78", tokens: ["must be provided. Accepted modes:"] },
-  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "117-159", tokens: ["class CapturingResponse {", "function backfillRequest(stackId: string): Request {"] },
-  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "206-208", tokens: ["if (runtime === undefined) {", "NOT_CONFIGURED_DETAIL"] },
-  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "281-288", tokens: ['case "reclassify":', 'case "prune":', 'case "synthesize":'] },
+  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "86", tokens: ['export const MAINTENANCE_MODES = ["reclassify", "prune", "synthesize"] as const;'] },
+  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "130", tokens: ["must be provided. Accepted modes:"] },
+  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "169-211", tokens: ["class CapturingResponse {", "function backfillRequest(stackId: string): Request {"] },
+  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "258-260", tokens: ["if (runtime === undefined) {", "NOT_CONFIGURED_DETAIL"] },
+  { file: `${KG}/mcp/kg-maintenance.ts`, lines: "340-347", tokens: ['case "reclassify":', 'case "prune":', 'case "synthesize":'] },
 ];
 
 /** The inclusive 1-indexed bounds a claim's `lines` field names. */

@@ -71,7 +71,7 @@ what that means precisely.
 
 The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
 `packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's nine (`MCP_TOOLS`,
-`packages/llmwiki-kg/ts/src/mcp/tools.ts:258-478`), minus the name both
+`packages/llmwiki-kg/ts/src/mcp/tools.ts:258-488`), minus the name both
 declare: **24 names**, with `list_stacks` advertised **once**. Four of the nine graph tools are
 HTTP clients of the graph API; the other five work on the Stack's stored rows instead — `lint_kg`
 and `list_findings` read them, `graph_health` measures them, `accept_finding` records one decision
@@ -118,7 +118,7 @@ the six that do not say why.
 | `accept_finding` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:409-425` is its whole schema) | — | takes an id, never a class: it recomputes the report, looks the finding up by id, records the decision and returns no rows to narrow |
 | `list_findings` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:430-439` is its whole schema) | — | returns findings, not rows: each finding names its own class, and the list applies no filter at all |
 | `graph_health` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:444-453` is its whole schema) | — | excluded on purpose: a parameter that could hide one class would remove the only observability the report provides ([above](#the-health-report-measured-wide-and-served-on-both-transports)) |
-| `kg_maintenance` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:458-476` is its whole schema) | — | takes a Stack and a mode, never a class: its three modes operate on stored rows, and none of them selects by verdict |
+| `kg_maintenance` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:458-484` is its whole schema) | — | takes a Stack, a mode and an optional `confirm`, never a class: its three modes operate on stored rows, and none of them selects by verdict |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -534,8 +534,9 @@ through the handle the caller injected or the package's own pool
 
 **It is the one writer of a DECISION, and it writes one row.** (`kg_maintenance` is the other
 writer in this dimension and a different kind of thing: it runs the maintenance operations the HTTP
-routes own, so a `reclassify` or a `synthesize` mode writes classifications and descriptions — never
-an acceptance, and never through this table.) A well-formed request that
+routes own, so a `reclassify` or a `synthesize` mode writes classifications and descriptions and a
+confirmed `prune` deletes classification-log events — never an acceptance, and never through this
+table.) A well-formed request that
 names a finding of the current report is recorded in `kg_finding_acceptances`, keyed
 `(stack_id, finding_id)` — Stack-scoped even though the id currently carries the Stack, because
 two Stacks sharing a finding must not silence each other — by
@@ -659,31 +660,40 @@ is the wide graph, and the scope statement says so in words.
 #### `kg_maintenance`: one tool, three modes, and the routes' own code
 
 `kg_maintenance` is one tool whose required `mode` is one of exactly three values — `reclassify`,
-`prune`, `synthesize` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:455-477`, the closed set at
-`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:69`, the dispatch arm at
+`prune`, `synthesize` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:455-486`, the closed set at
+`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:86`, the dispatch arm at
 `packages/llmwiki-kg/ts/src/mcp/dispatch.ts:68-71`). One tool and not three because the flow
 names ONE operation, and three names would have made that declaration false while growing the
 union's inventory by two more names than the flow has operations.
 
 Each mode calls the operation's own core function instead of a copy of it — `reclassifyStack`,
 `pruneClassificationFailures` and `backfillStack`, dispatched by a switch over the checked mode
-(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:281-288`). `reclassify` and `prune` expose a
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:340-347`). `reclassify` and `prune` expose a
 core function the route handler merely validates and forwards, so this tool calls what the handler
 calls; `synthesize` does not, so it is invoked through a minimal request/response adapter that
 supplies the path parameter and captures the JSON body the handler would have sent
-(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:117-159`). That extraction is owed where the
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:169-211`). That extraction is owed where the
 adapter stands, and it is named as owed rather than presented as a clean shape.
 
 **Two gates are the routes' own, and both refuse instead of answering something plausible.**
 `reclassify` is refused when the deployment configures no classifier, in the route's own words
-(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:206-208`), because a sweep that decided nothing
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:258-260`), because a sweep that decided nothing
 and answered success is indistinguishable from one that found nothing stale. A Stack nothing holds
 is refused with the routes' `Stack '<id>' not found` sentence.
 
-**`prune` deletes nothing, and `mode` is required.** The tool runs the dry run the route defaults
-to — deletion stays an explicit operator decision on the wire, and no tool argument was invented to
-carry it. A call that names no `mode` is refused with the accepted set spelled out
-(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:78`), and a `mode` outside the three is refused
+**`prune` is a dry run unless the call confirms it, and `mode` is required.** `mode: "prune"`
+reports the retention window and deletes nothing until the call also sends `confirm: true`, and
+only that boolean does: absent or `false` reports and deletes nothing, and any other value is
+refused by name rather than coerced. The flag is FORWARDED to `pruneClassificationFailures` rather
+than decided by the tool
+(`packages/llmwiki-kg/ts/src/routes/classification-log/prune.ts:272`), so the tool and `POST
+/stacks/:stackId/classification-log/prune?confirm=true` delete on one rule and the default on both
+transports is the report. `confirm` is read by `prune` alone — `reclassify` and `synthesize` IGNORE
+it, because their HTTP routes read no such flag either and a refusal here would be a divergence
+invented on one transport. A `confirm` that is not a boolean is refused by name
+(`Error: 'confirm' must be a boolean.`), the `accepted_only` precedent. A call that names no `mode`
+is refused with the accepted set spelled out
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:130`), and a `mode` outside the three is refused
 echoing what was read, so a client never has to guess the vocabulary.
 
 **It is the second writer in this dimension and it writes no acceptance.** `reclassify` and
@@ -993,8 +1003,9 @@ no provider at all (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:188-207`,
 `packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:599-608`), and `list_findings` and
 `graph_health` neither (`packages/llmwiki-kg/ts/src/mcp/list-findings.ts:82-83`,
 `packages/llmwiki-kg/ts/src/mcp/graph-health.ts:69`). The eighth, `kg_maintenance`, calls a model
-only in two of its three modes — `reclassify` and `synthesize` — while `prune` only reads
-(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:281-288`). Those seven therefore inherit a boot
+only in two of its three modes — `reclassify` and `synthesize` — while `prune` only reads unless
+the call confirms the deletion it reported (`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:340-347`).
+Those seven therefore inherit a boot
 gate they do not need.
 
 **This applies to the reference composition only** — the published image starts
