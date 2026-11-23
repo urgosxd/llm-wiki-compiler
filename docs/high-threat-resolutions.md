@@ -332,12 +332,38 @@ none exists — that is the future contradiction engine's work, not this store's
 (The feature document cites `:302` and `:228-232` for this branch; the code moved, and the
 line numbers above are the current ones.)
 
-### 2. KG enforces nothing today, and that is deliberate
+### 2. The KG enforces its verdict now, and the gate stays inert without a `HIGH` producer
 
-`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:86-114` states it: the decision is
-"COMPUTED AND NOT ENFORCED", and until the graph's earliest commit moves, "this dimension
-reports its decision and enforces nothing". KG is not covered by the hold, the resolution
-store or the acceptance store. Do not read the wiki flow above as graph enforcement.
+TRUE UNTIL THIS UNIT, THEN SUPERSEDED. This heading read "KG enforces nothing today, and that
+is deliberate", and the paragraph under it quoted the verdict field's own comment
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:86-114`) saying the decision was
+"COMPUTED AND NOT ENFORCED". Neither string survives in that file: `:94-107` is what the
+comment says now (ENFORCED before the first write, only a `HIGH` refusing, inert until a real
+producer exists), and neither was wrong about the code it described. The ingest committed
+entities and relationships through `prepareIngest`
+(`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:302`) BEFORE it classified them,
+so a refusal after that commit would have written graph rows while telling the caller the
+ingest did not complete. Enforcement was absent on purpose, and that absence was the right
+answer for that order. This unit moved the commit, not the honesty: the verdict is read by
+`routes/ingest/verdict-gate.ts` (`readBoundVerdict`, `:158`; `refuseUnlessClear`, `:315`) at
+`compile-chunks.ts:295-296`, before `extractAndSynthesize` (`:299`) and before the first
+`prepareIngest` write (`:302`), so a refusal writes nothing and sends no extraction request.
+The gate drops the findings this Stack has accepted and folds the verdict again over what
+survives (`verdict-gate.ts:168-172`), which is what makes a refusal escapable: accept the
+finding by id, compile again, and the document is ingested.
+
+What replaced the absence enforces ONE tier. Only a `HIGH` threat refuses
+(`lint-stack.ts:100-101`); a `MEDIUM` is consumed over MCP and never blocks an ingest. And
+the enforcement is INERT until a real `HIGH` producer exists (`lint-stack.ts:103-107`): no
+production KG rule declares a `HIGH` threat, so every finding shipped today is `MEDIUM`,
+nothing blocks, and the tier is proven against a fixture rather than by a rule invented to
+reach it. One exemption is stated rather than hidden: a Stack whose stored declaration cannot
+be parsed yields no verdict, and the gate admits the compile unevaluated
+(`verdict-gate.ts:27-43`).
+
+Do not read the wiki flow above as graph enforcement. KG has no hold and no held artifact to
+commit later, and the wiki-side resolution store is not wired to it: a refused KG ingest is
+escaped through the KG's own acceptance store, not through `.llmwiki/acceptances.json`.
 
 ### 3. `accept_finding` records an acceptance now, and it is not this store
 
