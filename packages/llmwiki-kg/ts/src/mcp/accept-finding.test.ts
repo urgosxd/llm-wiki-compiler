@@ -284,7 +284,8 @@ async function answerFromFixture(
 }
 
 /** One entity row per identity key, plus the pair's shared chunk: A5 and A6 both fire on this. */
-async function seedSixRules(fixture: KgAxisFixture): Promise<void> {  await fixture.ontology(ONTOLOGY);
+async function seedSixRules(fixture: KgAxisFixture): Promise<void> {
+  await fixture.ontology(ONTOLOGY);
   const ids = await fixture.namedEntities(ENTITIES);
   const documentId = await fixture.document();
   // Ada -> Acme: `PERSON` is outside the declared domain `COMPANY`, so A9 fires too.
@@ -514,7 +515,8 @@ describe("accept_finding — a subject that names more than one row", () => {
   });
 });
 
-describe("accept_finding — the counts the contract fixes (S3)", () => {  it("grows acceptedCount by one per acceptance while findingCount stays the report's own", async () => {
+describe("accept_finding — the counts the contract fixes (S3)", () => {
+  it("grows acceptedCount by one per acceptance while findingCount stays the report's own", async () => {
     await withSeededReport("accept-counts-grow", async ({ fixture, client, stackId, report }) => {
       const first = idFor(report, KG_TYPE_UNDECLARED_RULE);
       const second = idFor(report, KG_TYPE_UNUSED_RULE);
