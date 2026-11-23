@@ -46,11 +46,12 @@
  *
  * ## Why the wiki side is proved by REQUEST and not by import
  *
- * `packages/api/src/host/api.ts:818` dispatches the mutation routes imperatively — there is no
- * route table to read — so importing something would only restate the declaration. The listener is
- * asked instead, and a status that is not 404 is the proof: a 400, 401, 409 or 500 all mean a
- * handler answered, and the assertion here is existence, never the status a valid request would get
- * (pinning request semantics is S4's task, not this one).
+ * `packages/api/src/host/api.ts` dispatches the mutation routes imperatively — `:880` answers
+ * `POST /api/ingest`, `:885` answers `POST /api/compile` and `:586` claims `POST /api/lint` — so
+ * there is no route table to read and importing something would only restate the declaration. The
+ * listener is asked instead, and a status that is not 404 is the proof: a 400, 401, 409 or 500 all
+ * mean a handler answered, and the assertion here is existence, never the status a valid request
+ * would get (pinning request semantics is S4's task, not this one).
  *
  * ## Why the graph side uses Express's own matcher
  *
