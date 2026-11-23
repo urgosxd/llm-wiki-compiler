@@ -177,17 +177,83 @@ const ACCEPT_FINDING_DESCRIPTION =
   REQUIRED_STACK_DESCRIPTION;
 
 /**
+ * The `list_findings` description: the LIST, and the one thing it does not do.
+ *
+ * The distinction from `lint_kg` is the whole contract, so it is stated first: this tool answers the
+ * findings and nothing else, while `lint_kg` answers a report (findings, verdict, axes) with the
+ * Stack's acceptances applied. The last sentence says which surface to read for the narrowed view,
+ * because a client that expected an acceptance to hide a finding here would otherwise report the
+ * tool as broken rather than as narrower than the report.
+ */
+const LIST_FINDINGS_DESCRIPTION =
+  "List the current lint findings of one AKS Knowledge Stack, as a JSON array of the finding" +
+  " objects lint_kg also serves: id, rule, severity, tier, class, subject, message and an optional" +
+  " threat. Each finding is deterministic and reproduces from stored rows." +
+  " Unlike lint_kg this tool applies no acceptance filter and carries no verdict and no axis" +
+  " records: it is the bare list, and it names findings this Stack has already accepted. Call" +
+  " lint_kg for the report, which drops accepted findings and answers the decision they leave." +
+  " An empty array means this Stack's lint reports nothing, which is a successful answer." +
+  " No LLM call, and nothing is written. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
+ * The `graph_health` description: the health report, and what it holds that `lint_kg` does not.
+ *
+ * The axis families are named because that is the difference a client chooses on: this answer is the
+ * WHOLE report (attribution, staleness, endpoint integrity, class composition and the lint's own
+ * axes), and it carries no findings.
+ */
+const GRAPH_HEALTH_DESCRIPTION =
+  "Serve the graph health report of one AKS Knowledge Stack: a scope statement saying which graph" +
+  " was measured in words, and one record per axis, in a fixed order - attribution, staleness," +
+  " endpoint integrity, class composition, and the axes the lint measures over the same rows." +
+  " Each record carries its axis id, its state, its count, the population it was measured against," +
+  " and either a populationLabel naming that population or the reason it could not be measured; a" +
+  " refusal is never a clean zero. Unlike lint_kg this report carries no findings and no verdict:" +
+  " call lint_kg, or list_findings, for those. No LLM call, and nothing is written. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
+ * The `kg_maintenance` description: the three operations, and the two things a caller must know
+ * before choosing one.
+ *
+ * `mode` is a closed set and each value names the operation it runs, so a client reads the whole
+ * contract from the schema. The two warnings are the ones a reader would otherwise assume the other
+ * way: `prune` deletes NOTHING unless the deployment's own confirmation path is used (this tool runs
+ * the dry run the route defaults to), and `reclassify` is refused outright when no classifier is
+ * configured, because a sweep that decided nothing must not look like one that found nothing stale.
+ */
+const KG_MAINTENANCE_DESCRIPTION =
+  "Run one maintenance operation over one AKS Knowledge Stack, chosen by mode, mirroring the three" +
+  " HTTP maintenance endpoints of this dimension." +
+  " mode reclassify re-decides the entities and relationships the Stack already holds against its" +
+  " current type catalog and classifier, and answers counts of what it decided: selected, applied," +
+  " changed, unchanged, refused_verified, preserved_after_failure, truncated." +
+  " It is refused, never silently empty, when the deployment has no classifier configured." +
+  " mode prune reports the classification-log retention window for the Stack's preserved-after-failure" +
+  " events: dryRun, retentionDays, cutoff, matchedCount, deletedCount. It DELETES NOTHING - it is" +
+  " the dry run the HTTP route defaults to, and deletion stays an explicit operator decision." +
+  " mode synthesize backfills missing entity descriptions and answers entities_considered," +
+  " entities_synthesized, entities_skipped." +
+  " The two write modes call a model and can take a while; every mode answers a JSON document and" +
+  " none of them changes the graph's verified flags. " +
+  REQUIRED_STACK_DESCRIPTION +
+  " Omit mode and the call is refused, naming the accepted values.";
+
+/**
  * The tool definitions advertised by `list_tools()`.
  *
  * Descriptions and JSON-Schema fragments are part of the client-facing contract:
  * an LLM client picks tools by reading them, so a reworded description is a
  * behavior change even though no test would call it one.
  *
- * `required` names `stackId` on all three graph tools — the Stack is only ever
+ * `required` names `stackId` on every graph tool — the Stack is only ever
  * the argument, never a default and never a fallback, so the schema says so out
  * loud instead of letting a call arrive without one. It stays absent for
  * `list_stacks`, which discovers Stacks: its two arguments are optional by
  * decision, so `required` is not published at all rather than published empty.
+ * `kg_maintenance` adds `mode` to that list, in that order: the Stack first, then
+ * the operation, which is also the order the tool checks them in.
  */
 export const MCP_TOOLS: readonly Tool[] = [
   {
@@ -356,6 +422,57 @@ export const MCP_TOOLS: readonly Tool[] = [
         },
       },
       required: ["stackId", "findingId"],
+    },
+  },
+  {
+    name: "list_findings",
+    description: LIST_FINDINGS_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: {
+          type: "string",
+          description: REQUIRED_STACK_DESCRIPTION,
+        },
+      },
+      required: ["stackId"],
+    },
+  },
+  {
+    name: "graph_health",
+    description: GRAPH_HEALTH_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: {
+          type: "string",
+          description: REQUIRED_STACK_DESCRIPTION,
+        },
+      },
+      required: ["stackId"],
+    },
+  },
+  {
+    name: "kg_maintenance",
+    description: KG_MAINTENANCE_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: {
+          type: "string",
+          description: REQUIRED_STACK_DESCRIPTION,
+        },
+        mode: {
+          type: "string",
+          enum: ["reclassify", "prune", "synthesize"],
+          description:
+            "Which maintenance operation to run. Required, and one of exactly three values:" +
+            " reclassify (re-decide the Stack's stale classifications; refused when no classifier is" +
+            " configured), prune (report the classification-log retention window; the dry run, which" +
+            " deletes nothing) or synthesize (backfill missing entity descriptions).",
+        },
+      },
+      required: ["stackId", "mode"],
     },
   },
 ];

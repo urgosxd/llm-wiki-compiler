@@ -6,7 +6,10 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { acceptFinding } from "./accept-finding.js";
+import { graphHealth } from "./graph-health.js";
+import { kgMaintenance } from "./kg-maintenance.js";
 import { lintKg } from "./lint-kg.js";
+import { listFindings } from "./list-findings.js";
 import { MCP_TOOLS } from "./tools.js";
 import {
   asArguments,
@@ -55,6 +58,17 @@ export async function callTool(
       // The same reason, and the same raw handle: the writer recomputes the report the way the
       // detector did, so it reads through the handle the caller injected rather than the pool.
       return acceptFinding(args, dependencies);
+    case "list_findings":
+      // The lint's own findings, serialised as a list; read through the caller's handle for the same
+      // reason `lint_kg` is — it answers from stored rows, not from a request.
+      return listFindings(args, dependencies);
+    case "graph_health":
+      // The report the health route serves, composed by the same entry point; reads stored rows.
+      return graphHealth(args, dependencies);
+    case "kg_maintenance":
+      // The one tool that transacts and can call a model: it forwards to the three operations the
+      // HTTP routes own, through the dependencies the caller supplied.
+      return kgMaintenance(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

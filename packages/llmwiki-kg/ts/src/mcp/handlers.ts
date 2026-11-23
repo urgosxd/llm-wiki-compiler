@@ -9,7 +9,8 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
-import type { Database } from "../db.js";
+import type { Database, TransactionRunner } from "../db.js";
+import type { ClassificationRuntime } from "../routes/ingest/classify-stage.js";
 import { stackIdProblem } from "../stack-id.js";
 import { AKS_API_KEY, AKS_BASE_URL, authHeaders } from "./config.js";
 import {
@@ -297,6 +298,31 @@ export interface McpDependencies {
    * reads through, created on first use and connecting nothing until then.
    */
   readonly database?: Database;
+  /**
+   * The collaborators `kg_maintenance` runs through.
+   *
+   * The three maintenance operations open SHORT transactions of their own and, in the
+   * reclassification mode, call a classifier; so a caller needs to say where those transactions go
+   * and which runtime decides. Absent, both default: the runner is bound to {@link database} (or
+   * this package's pool) and the runtime comes from the environment, exactly as the HTTP routers'
+   * own `deps.run` / `deps.decisions` default.
+   */
+  readonly maintenance?: KgMaintenanceDependencies;
+}
+
+/**
+ * How `kg_maintenance` opens its transactions and where its classifier comes from.
+ *
+ * Mirrors the injectable shape of the HTTP routers that own these three operations
+ * (`ReclassifyRouterDependencies`, `ClassificationLogRouterDependencies`,
+ * `SynthesizeRouterDependencies`) rather than inventing a second one: a deployment and a test bind
+ * the same two things either way.
+ */
+export interface KgMaintenanceDependencies {
+  /** How each step opens its short transaction; bound to the tool's own database when absent. */
+  readonly run?: TransactionRunner;
+  /** The decision runtime factory; absent falls back to the environment, like the route's. */
+  readonly decisions?: () => ClassificationRuntime | undefined;
 }
 
 interface ResolvedDependencies {
