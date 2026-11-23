@@ -468,6 +468,22 @@ describe("A10 — what the declared types' graph does not contain (S7, D7)", () 
     expect(record.reason).toBeUndefined();
     expect(record.populationLabel).toBe(CYCLES_POPULATION_LABEL);
   });
+
+  it("measures-empty when only a type nobody declared acyclic holds edges (D7, D2)", async () => {
+    // Two edges forming a cycle, but of a type the ontology does not declare acyclic: the declared
+    // types' graph is empty, so the axis states measured-empty rather than borrowing a reason.
+    const { findings, record } = await measureStack({
+      slug: "a10-only-other-type-edges",
+      triples: [
+        [OTHER_TYPE, 0, 1],
+        [OTHER_TYPE, 1, 0],
+      ],
+    });
+
+    expect(findings).toEqual([]);
+    expectMeasuredEmpty(record);
+    expect(record.reason).toBeUndefined();
+  });
 });
 
 describe("A10 — only the declared acyclic types are measured (S1, D2)", () => {

@@ -30,6 +30,8 @@
  * - S1 / D2 — only the declared types are measured, per type.
  * - S6 — a superseded edge does not participate; the same graph without the stamp is a cycle.
  * - S7 / D6 — a chain is not a cycle, and nothing is derived from it.
+ * - S2 / D2 — a re-convergence that never closes, and a closure crossing into an undeclared type,
+ *   are not cycles; and four different cycle shapes keep four different keys.
  * - D3 — one finding per component, and the reported cycle is the shortest one through the
  *   smallest id.
  * - Determinism — the result cannot depend on quad order.
@@ -223,6 +225,54 @@ describe("S7 no entailment", () => {
     expect(found).toEqual([]);
   });
 
+});
+
+describe("invented cycles (S2, D2)", () => {
+  it("reports no cycle for a diamond, and none for a cycle closed through another type", () => {
+    // A diamond re-converges at D but never returns to its start: reading that as a cycle would
+    // make every shared dependency a defect.
+    expect(
+      findCycles({
+        quads: graphOf(TYPE, [
+          { from: "A", to: "B" },
+          { from: "A", to: "C" },
+          { from: "B", to: "D" },
+          { from: "C", to: "D" },
+        ]),
+        acyclicTypes: [TYPE],
+      }),
+    ).toEqual([]);
+
+    // Only A->B is an edge of the declared type, so no cycle of that type exists: an edge of a
+    // type nobody declared acyclic never completes a violation (D2).
+    expect(
+      findCycles({
+        quads: [
+          ...graphOf(TYPE, [{ from: "A", to: "B" }]),
+          ...graphOf(OTHER_TYPE, [{ from: "B", to: "A" }]),
+        ],
+        acyclicTypes: [TYPE],
+      }),
+    ).toEqual([]);
+  });
+
+  it("keeps a self-loop, a two-cycle and both three-cycles on four distinct keys (S3, D4)", () => {
+    // Four different defects need four identities: a key that folded any two of them together
+    // would silently drop one from the report.
+    const keys = [
+      cycleKey(TYPE, ["A", "A"]),
+      cycleKey(TYPE, ["A", "B"]),
+      cycleKey(TYPE, ["A", "B", "C"]),
+      cycleKey(TYPE, ["A", "C", "B"]),
+    ];
+    expect(keys).toEqual([
+      `${TYPE}:A->A`,
+      `${TYPE}:A->B->A`,
+      `${TYPE}:A->B->C->A`,
+      `${TYPE}:A->C->B->A`,
+    ]);
+    expect(new Set(keys).size).toBe(4);
+  });
 });
 
 describe("D3 one finding per component", () => {
