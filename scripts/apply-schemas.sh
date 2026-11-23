@@ -24,10 +24,14 @@
 # argument that is not `--check` is the connection target, and `$DATABASE_URL` is the
 # fallback when none is given.
 #
-# `--check` answers TWO questions, and it answers both or it fails:
+# `--check` answers THREE questions, and it answers all of them or it fails:
 #
-#   1. does every tenant table enforce row-level security (below), and
-#   2. does the database have every COLUMN the registered files declare
+#   1. does every table on the tenant list below enforce row-level security,
+#   2. is every tenant table in the database actually DECLARED -- a table with `stack_id` is
+#      never asked about by question 1 unless it is on that list, so the list itself is
+#      verified against the catalog, row-level security on or off, and a table that is
+#      knowingly legacy may be declared in `LEGACY_TENANT_TABLES_EXEMPT` instead, and
+#   3. does the database have every COLUMN the registered files declare
 #      (`scripts/schema-parity-check.ts`, invoked through `node`).
 #
 # The column half was added after a deployment ran for months with
@@ -157,6 +161,13 @@ readonly REQUIRED_TENANT_TABLES=(
   "public.document_chunks"
   "public.entity_pages"
   "public.entity_source_documents"
+  # The KG enforcement ledger. Rows here are one Stack's own findings, classifications and
+  # acceptances, so a missing policy is a cross-tenant read of another Stack's verdicts. They
+  # were ABSENT from this list while `schema.sql` enabled RLS on all three, which meant the check
+  # could never fail on them: the policy was written, mirrored, and never verified.
+  "public.kg_classification_log"
+  "public.kg_evidence"
+  "public.kg_finding_acceptances"
   "public.ontology_entities"
   "public.ontology_relationships"
   # The S6 assessment cache. Its rows are one Stack's verdicts about its own claim pairs, so a
@@ -183,7 +194,41 @@ readonly REQUIRED_TENANT_TABLES=(
   "wiki.embedding_refresh_marker"
   "wiki.lint_cache"
   "wiki.rule_extractor_state"
+  # The wiki activity ledger, the derived-artifact cache and the ingest-job queue. Each enables
+  # its own row-level security in the migration that creates it, and each was absent from this
+  # list for the same reason as the KG three above.
+  "wiki.activity_log"
+  "wiki.derived_artifact"
+  "wiki.ingest_job"
   "wiki.kg_extracted_chunks"
+)
+
+# Tenant tables DECLARED legacy or foreign: present in a database, absent from `SCHEMA_FILES` and
+# from every `create table` block in this repository, and therefore impossible to register without
+# inventing a schema file for a table we do not own. Empty by default, and it stays empty until an
+# operator has MEASURED the table and decided what happens to it.
+#
+# Why it exists: `--check` demands that every `stack_id` table be registered, and
+# `test/schema/tenant-registration-coverage.test.ts` demands that every registered table be
+# created by a registered file. On a database carrying a legacy table both controls are
+# unsatisfiable at once, so that database has no non-destructive green at all -- and a control
+# that cannot be cleared is one an operator clears by bypassing the whole check. This array is
+# the declared way to say "this table is known, here is why it is not ours, and here is what is
+# happening to it".
+#
+# Adding an entry is a REVIEWED DECISION, not a fix. A new line here claims the table is not ours
+# to register and that its tenancy is handled some other way (or that it is being migrated away);
+# it is not a way to quiet a table that SHOULD be registered. `check_unregistered_tenant_tables`
+# prints one line per exemption it actually encounters and one line per entry that matches no
+# table, so this array can neither hide nor rot in silence.
+#
+# Entry format: "<schema.table>|<reason>". The reason travels IN the entry rather than beside it,
+# because the check has to repeat it when it FAILS: a control that leaves no non-destructive path
+# on a drifted database is not obeyed, it is bypassed -- `--no-verify` is how -- so the failure
+# output prints the exemptions in force, with their reasons, next to the remedy. Two parallel
+# arrays would let a reason drift onto the wrong table; one array cannot.
+readonly LEGACY_TENANT_TABLES_EXEMPT=(
+  # "<schema.table>|<reason it is a legacy/foreign object and what must happen to it>"
 )
 
 # Fail before doing anything when no target was supplied, unless `PSQL` is set (that wrapper
@@ -251,6 +296,122 @@ check_tenant_isolation() {
   return "$missing"
 }
 
+# Is `$1` one of the arguments after it? Membership over bash arrays, so no entry is ever
+# re-parsed: `[[ " a b " == *"$1"* ]]`-style matching would call `wiki.pages` a member because
+# `wiki.pages_archive` is one.
+list_contains() {
+  local needle="$1" entry
+  shift
+  for entry in "$@"; do
+    if [[ "$entry" == "$needle" ]]; then return 0; fi
+  done
+  return 1
+}
+
+# Print the declared exemptions currently in force, so a FAILED check still shows the sanctioned
+# way out. Printed on the failure path ONLY: a green run says nothing about exemptions unless an
+# exempt table was actually encountered, so the success output stays one count line and one ok.
+report_declared_exemptions() {
+  local entry name reason
+  if [[ "${#LEGACY_TENANT_TABLES_EXEMPT[@]}" -eq 0 ]]; then
+    echo "declared tenant-table exemptions in force: none" >&2
+    return 0
+  fi
+  echo "declared tenant-table exemptions in force:" >&2
+  for entry in "${LEGACY_TENANT_TABLES_EXEMPT[@]}"; do
+    name="${entry%%|*}"
+    reason="${entry#*|}"
+    if [[ "$reason" == "$entry" ]]; then reason="(no reason declared)"; fi
+    echo "  $name  -> $reason" >&2
+  done
+}
+
+# Fail when the database holds a tenant table neither list above declares.
+#
+# The list can only report what someone remembered to add, which makes it a control that
+# degrades on its own: `check_tenant_isolation` iterates it and nothing else, so a table that
+# was never added can never fail the check. Ask the CATALOG instead. A table with a `stack_id`
+# column is a tenant table whether or not any `create table` block in this repository mentions
+# it -- a future `alter table ... add column stack_id` makes one too, which is why this is a
+# catalog query and not a search over the SQL text.
+#
+# ROW-LEVEL SECURITY IS REPORTED, NEVER FILTERED ON. This query used to require
+# `relrowsecurity`, which made a `stack_id` table with NO policy invisible to BOTH halves: it is
+# not on `REQUIRED_TENANT_TABLES` (so `check_tenant_isolation` never asks about it) and it did
+# not satisfy this query's `where` clause either. The single worst case there is -- a tenant
+# table every session can read across tenants -- was the one case that passed silently. The
+# state is now part of the message, so the two cases are told apart instead of merged.
+#
+# Declared exemptions are not offenders, but they are NAMED on every run, and an entry that
+# matches no table in the catalog is named too: an exemption nobody can see is indistinguishable
+# from a list that silently widened, and a stale one quietly re-widens it.
+#
+# Additive to `check_tenant_isolation`, never a replacement: that one proves every registered
+# table enforces row-level security, this one proves the declaration is not short.
+check_unregistered_tenant_tables() {
+  local found="" name state exempt missing=0 exemptions=0
+  # One sentinel entry: `set -u` plus an EMPTY array is an unbound-variable error on any bash
+  # older than 4.4, and a catalog with no tenant tables is a legitimate state.
+  local -a catalog=("")
+  local -a exempt_names=("")
+  # `LEGACY_TENANT_TABLES_EXEMPT` ships empty on purpose, so it is only expanded when it holds
+  # something -- the same portability reason one line up.
+  exemptions="${#LEGACY_TENANT_TABLES_EXEMPT[@]}"
+  if [[ "$exemptions" -gt 0 ]]; then
+    for exempt in "${LEGACY_TENANT_TABLES_EXEMPT[@]}"; do
+      exempt_names+=("${exempt%%|*}")
+    done
+  fi
+  found="$(psql_run -tAc "
+    select n.nspname || '.' || c.relname || E'\t'
+           || case when c.relrowsecurity then 'rls' else 'no-rls' end
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    join information_schema.columns column_info
+      on column_info.table_schema = n.nspname
+     and column_info.table_name = c.relname
+     and column_info.column_name = 'stack_id'
+    where n.nspname in ('public', 'wiki')
+      and c.relkind in ('r', 'p')
+    order by 1
+  ")" || { echo "error: cannot read the table catalog." >&2; exit 2; }
+  while IFS=$'\t' read -r name state; do
+    if [[ -z "$name" ]]; then continue; fi
+    catalog+=("$name")
+    if list_contains "$name" "${REQUIRED_TENANT_TABLES[@]}"; then continue; fi
+    if [[ "$exemptions" -gt 0 ]] && list_contains "$name" "${exempt_names[@]}"; then
+      echo "exempt tenant table (declared): $name"
+      continue
+    fi
+    if [[ "$state" == "rls" ]]; then
+      echo "  UNREGISTERED TENANT TABLE: $name has stack_id and row-level security but is not in REQUIRED_TENANT_TABLES" >&2
+    else
+      echo "  UNREGISTERED TENANT TABLE: $name has stack_id and NO row-level security, and is not in REQUIRED_TENANT_TABLES" >&2
+    fi
+    missing=$((missing + 1))
+  done <<< "$found"
+  # A stale exemption is reported and does NOT fail the check: it hides no live table, so it
+  # cannot leave a tenant unverified, and failing on bookkeeping would make a correct database
+  # red for a reason an operator cannot fix without editing this script. It is loud on stderr
+  # every run instead, which is what makes it removable.
+  if [[ "$exemptions" -gt 0 ]]; then
+    for exempt in "${exempt_names[@]}"; do
+      if [[ -z "$exempt" ]]; then continue; fi
+      if ! list_contains "$exempt" "${catalog[@]}"; then
+        echo "stale exemption, no such table: $exempt" >&2
+      fi
+    done
+  fi
+  # A COUNT is not an exit status: `return "$missing"` reported 256 offenders as success, and
+  # the caller's `||` guard then let the runner print its ok line over a broken database.
+  if [[ "$missing" -gt 0 ]]; then
+    report_declared_exemptions
+    echo "remedy: register the table in REQUIRED_TENANT_TABLES if a registered schema file creates it, or add a reviewed entry to LEGACY_TENANT_TABLES_EXEMPT with a reason if it is a legacy object. Do not disable this check." >&2
+    return 1
+  fi
+  return 0
+}
+
 # Compare the database's actual columns against what the registered files declare.
 #
 # The comparison itself is `scripts/schema-parity-check.ts`, run through `node`: reading a
@@ -287,6 +448,7 @@ main() {
     echo "policies: $count"
     run_parity_check
     check_tenant_isolation || { echo "drift detected." >&2; exit 1; }
+    check_unregistered_tenant_tables || { echo "drift detected." >&2; exit 1; }
     echo "ok: every tenant table enforces row-level security."
     return 0
   fi
