@@ -1,14 +1,30 @@
 /**
  * @file packages/wiki/src/linter/contradiction-key.ts
- * @description S7 and S10: the key a CONTRADICTION is resolved by, and the fingerprint that decides
- * whether that resolution is still true. Two derivations, both pure, both over strings the report
- * already carries.
+ * @description The wiki-side face of the ONE contradiction-key derivation: the `cck:` key a
+ * CONTRADICTION is resolved by, and the `ev1:` fingerprint that decides whether that resolution is
+ * still true. Both derivations are pure and both are computed elsewhere; this module is the shape
+ * the wiki linter and the review store already call.
+ *
+ * ## Why the derivation is no longer here
+ *
+ * It used to be. That was right while the wiki linter was the only minter, and it stopped being
+ * right when the conflict registry arrived: the registry runs in the KG dimension, persists cases
+ * keyed on the same `cck:`, and the topology forbids `wiki <-> kg` in both directions, so it cannot
+ * reach this file. Copying the derivation across would be the rival key this project has already
+ * refused, and the refusal is not stylistic: suppression is an equality on a string, so a second
+ * derivation that differs by one byte does not fail loudly — it re-reports a disagreement the human
+ * already ruled on, or announces a suppression that does not exist, and reports success either way.
+ *
+ * So the derivation lives in `@repo/foundation` — the one package both dimensions may import and
+ * that imports neither — and this module is the wiki-side face of it: the same constants, the same
+ * key, reached through the object shape the wiki already passes. One hash, two callers, and the
+ * wiki's golden value is what holds the two to the same bytes.
  *
  * ## Why the key must be order-free
  *
  * A contradiction is reported by whichever source arrived second, and "second" is not a property of
- * the disagreement: the same two assertions disagree just as much when B is ingested before A. So
- * the key hashes the two side identities SORTED, and A-then-B lands on exactly the key B-then-A
+ * the disagreement: the same two assertions disagree just as much when B is ingested before A. The
+ * derivation hashes the two side identities SORTED, so A-then-B lands on exactly the key B-then-A
  * landed on. An order-dependent key fails in two directions, and both are silent:
  *
  * - **A duplicate re-report.** The human justifies the disagreement seen as A-then-B; later B-then-A
@@ -18,10 +34,9 @@
  *   a key computed over the wrong arrangement cannot match the acceptance it should, and the
  *   suppression is announced as stale or as resolved when it is neither, with no trace of which.
  *
- * Sorting is the whole fix, and it has to happen over the identities rather than over the sides: a
- * side carries evidence that grows, and sorting on a growing field would silently reorder the pair
- * mid-life. `compareIdentities` is a plain code-unit comparison on purpose — `localeCompare` would
- * make the key depend on the host's collation and two machines would disagree about a key.
+ * Sorting happens over the identities rather than over the sides, and it is a plain code-unit
+ * comparison rather than `localeCompare`, so the host's collation cannot make two machines disagree
+ * about a key. Both are the shared module's behaviour now; this module only feeds it.
  *
  * ## Why this is NOT the finding id
  *
@@ -40,76 +55,46 @@
  *
  * Evidence. The sides' evidence is the population that grows as sources accumulate, and a key that
  * moved with it would make every new source a new disagreement, which is the opposite of S5. Its
- * CHANGE is what staleness means, so it gets its own derivation: `evidenceFingerprint` hashes the
- * sorted, deduped union of both sides' evidence identities, so the fingerprint depends on which
- * evidence exists and not on which side listed what or in what order. An acceptance records the
- * fingerprint it covered; when the fingerprint moves, the acceptance is stale and the finding
- * re-reports (S10). This module only DERIVES it — persisting it belongs to the acceptance store.
+ * CHANGE is what staleness means, so it gets its own derivation: the fingerprint hashes the sorted,
+ * deduped union of both sides' evidence identities, so it depends on which evidence exists and not
+ * on which side listed what or in what order. An acceptance records the fingerprint it covered;
+ * when the fingerprint moves, the acceptance is stale and the finding re-reports (S10). This module
+ * only collects the identities — deriving and persisting belong elsewhere.
  *
- * Pure and deterministic (S11): `node:crypto` and nothing else. No filesystem, no network, no
- * database, no import across the `wiki` <-> `kg` boundary. This module writes nothing.
+ * Pure and deterministic (S11): it imports the shared derivation and its own finding-id module, and
+ * nothing that reads, writes or reaches across the `wiki` <-> `kg` boundary. This module writes
+ * nothing.
  */
-import { createHash } from "node:crypto";
+import {
+  CONTRADICTION_KEY_HEX_LENGTH,
+  CONTRADICTION_KEY_PREFIX,
+  EVIDENCE_FINGERPRINT_HEX_LENGTH,
+  EVIDENCE_FINGERPRINT_PREFIX,
+  contradictionKeyOfIdentities,
+  evidenceFingerprintOfIdentities,
+} from "@repo/foundation";
 
 import { deriveLintFindingId } from "./finding-id.js";
 import type { Contradiction, ContradictionSide, LintResult } from "./types.js";
 
-/** The prefix every contradiction key carries, so a key is recognisable out of context. */
-export const CONTRADICTION_KEY_PREFIX = "cck:";
-
-/** How many hex characters of the digest a contradiction key keeps. */
-export const CONTRADICTION_KEY_HEX_LENGTH = 16;
-
-/** The prefix every evidence fingerprint carries, kept distinct from the key it qualifies. */
-export const EVIDENCE_FINGERPRINT_PREFIX = "ev1:";
-
-/** How many hex characters of the digest an evidence fingerprint keeps. */
-export const EVIDENCE_FINGERPRINT_HEX_LENGTH = 16;
-
 /**
- * Compare two identities by code unit, so the ordering does not depend on the host's collation.
+ * The prefix every contradiction key carries, so a key is recognisable out of context.
  *
- * @param left - One identity.
- * @param right - The other.
- * @returns A negative number, zero, or a positive number, as `Array.prototype.sort` expects.
+ * Re-exported from `@repo/foundation` rather than redeclared: a local copy would be a second
+ * spelling of the constant the shared hash is built from, which is the defect this file's header
+ * is about.
  */
-function compareIdentities(left: string, right: string): number {
-  if (left < right) return -1;
-  return left > right ? 1 : 0;
-}
-
-/**
- * The first characters of the sha256 over a canonical string.
- *
- * @param input - The exact string to hash; the canonical serialisation is the caller's job.
- * @param hexLength - How many hex characters to keep.
- * @returns Lowercase hex, truncated.
- */
-function shortDigest(input: string, hexLength: number): string {
-  return createHash("sha256").update(input, "utf8").digest("hex").slice(0, hexLength);
-}
-
-/**
- * The two side identities, sorted, as the key's canonical hash input.
- *
- * Sorted, so the arrangement the report happened to use cannot reach the digest.
- *
- * @param contradiction - The disagreement being named.
- * @returns Both identities, in code-unit order.
- */
-function sortedIdentities(contradiction: Contradiction): readonly string[] {
-  return [contradiction.sides[0].identity, contradiction.sides[1].identity].sort(compareIdentities);
-}
+export { CONTRADICTION_KEY_HEX_LENGTH, CONTRADICTION_KEY_PREFIX };
+export { EVIDENCE_FINGERPRINT_HEX_LENGTH, EVIDENCE_FINGERPRINT_PREFIX };
 
 /**
  * The key one contradiction is resolved by (S7).
  *
- * @param contradiction - The disagreement, whose sides are hashed SORTED.
+ * @param contradiction - The disagreement, whose two side identities are hashed SORTED.
  * @returns `cck:` and the first sixteen hex characters of the sha256 over the sorted identities.
  */
 export function contradictionKey(contradiction: Contradiction): string {
-  const digest = shortDigest(JSON.stringify(sortedIdentities(contradiction)), CONTRADICTION_KEY_HEX_LENGTH);
-  return `${CONTRADICTION_KEY_PREFIX}${digest}`;
+  return contradictionKeyOfIdentities(contradiction.sides[0].identity, contradiction.sides[1].identity);
 }
 
 /**
@@ -133,25 +118,6 @@ export function resolutionKey(stackId: string, finding: LintResult, occurrence: 
 }
 
 /**
- * Every evidence identity behind a contradiction, deduped and sorted.
- *
- * The union across both sides, so which side listed an identity is not part of the fingerprint, and
- * a Set before the sort, so an identity listed twice — or by both sides — counts once. That is what
- * keeps a duplicated listing from reading as new evidence: the fingerprint must move when the
- * evidence POPULATION moves, and by nothing else.
- *
- * @param contradiction - The disagreement whose sides are being fingerprinted.
- * @returns The union, in code-unit order.
- */
-function evidenceUnion(contradiction: Contradiction): readonly string[] {
-  const union = new Set<string>();
-  for (const sideIdentity of contradiction.sides as readonly ContradictionSide[]) {
-    for (const evidenceIdentity of sideIdentity.evidence) union.add(evidenceIdentity);
-  }
-  return [...union].sort(compareIdentities);
-}
-
-/**
  * The fingerprint of the evidence a contradiction stands on (S10).
  *
  * An acceptance records this value at the moment it is taken. If a later compilation of another
@@ -159,10 +125,17 @@ function evidenceUnion(contradiction: Contradiction): readonly string[] {
  * no longer covers the contradiction, and the finding re-reports. One accept therefore cannot
  * silence a contradiction that keeps growing behind it.
  *
+ * Both sides' evidence is handed over as one population; the shared derivation dedupes and sorts it,
+ * so an identity listed twice — or by both sides — counts once and which side listed it is not part
+ * of the value.
+ *
  * @param contradiction - The disagreement whose evidence population is fingerprinted.
  * @returns `ev1:` and the first sixteen hex characters of the sha256 over the sorted union.
  */
 export function evidenceFingerprint(contradiction: Contradiction): string {
-  const digest = shortDigest(JSON.stringify(evidenceUnion(contradiction)), EVIDENCE_FINGERPRINT_HEX_LENGTH);
-  return `${EVIDENCE_FINGERPRINT_PREFIX}${digest}`;
+  const identities: string[] = [];
+  for (const side of contradiction.sides as readonly ContradictionSide[]) {
+    identities.push(...side.evidence);
+  }
+  return evidenceFingerprintOfIdentities(identities);
 }

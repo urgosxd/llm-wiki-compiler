@@ -66,10 +66,16 @@ const ROOT_EXPORT_KEY = ".";
  * silently drops one is a breaking change to `@repo/foundation`'s only portable door.
  */
 const EXPECTED_ROOT_EXPORTS = [
+  "CONTRADICTION_KEY_HEX_LENGTH",
+  "CONTRADICTION_KEY_PREFIX",
+  "EVIDENCE_FINGERPRINT_HEX_LENGTH",
+  "EVIDENCE_FINGERPRINT_PREFIX",
   "MissingDimensionsPortError",
   "MissingStackColumnError",
   "STACKS_ACTIVE_MIGRATION",
   "STACK_ID_PATTERN",
+  "contradictionKeyOfIdentities",
+  "evidenceFingerprintOfIdentities",
   "isStackId",
   "lintVerdict",
   "missingActiveColumnCause",

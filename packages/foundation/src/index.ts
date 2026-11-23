@@ -23,7 +23,10 @@
  *   ingest on, the stored field that carries them, and the one table that fills it when
  *   a rule declares nothing;
  * - the verdict in `lint-verdict.ts` — the decision a run returns beside its findings,
- *   with the causes a refusal names, parameterised so no dimension type is named here.
+ *   with the causes a refusal names, parameterised so no dimension type is named here;
+ * - the contradiction key and evidence fingerprint in `contradiction-key.ts` — the one
+ *   `cck:`/`ev1:` derivation, here because the wiki linter and the KG registry must mint
+ *   the same bytes and may not import each other.
  *
  * None of them names a wiki, KG or api type, which is what keeps this file the
  * bottom layer rather than the first step back up it.
@@ -255,3 +258,29 @@ export { lintVerdict } from "#lint-verdict";
  */
 export type { DimensionsPort, DimensionsRequest } from "#dimensions-port";
 export { MissingDimensionsPortError, requireDimensionsPort } from "#dimensions-port";
+
+/**
+ * The one contradiction-key derivation, declared in `contradiction-key.ts` with the reasoning that
+ * says why the key is order-free, why the comparison is by code unit rather than by the host's
+ * collation, and why evidence gets a second derivation instead of being folded into the key.
+ *
+ * Published through the interior `#contradiction-key` name for the reason in the header section on
+ * specifier shape: all six names are VALUES, so a relative `./contradiction-key.js` would ask Node
+ * for a file that does not exist, and this package publishes raw TypeScript. The manifest carries
+ * a `./contradiction-key` subpath as well, so a consumer may also write
+ * `@repo/foundation/contradiction-key`; this entry stays the single door precisely because it must
+ * not matter which one a caller reaches — it is the same module either way, and a re-export here
+ * adds no second hash.
+ *
+ * The derivation is here rather than in the wiki linter because the KG-side conflict registry must
+ * mint the same key and may not import a wiki module, while a copy would be a second hash that
+ * disagrees silently the first time either side is edited.
+ */
+export {
+  CONTRADICTION_KEY_HEX_LENGTH,
+  CONTRADICTION_KEY_PREFIX,
+  EVIDENCE_FINGERPRINT_HEX_LENGTH,
+  EVIDENCE_FINGERPRINT_PREFIX,
+  contradictionKeyOfIdentities,
+  evidenceFingerprintOfIdentities,
+} from "#contradiction-key";
