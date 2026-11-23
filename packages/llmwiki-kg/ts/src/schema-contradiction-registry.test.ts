@@ -37,7 +37,7 @@ import { readFile } from "node:fs/promises";
 import type { Sql } from "postgres";
 import { expect, it } from "vitest";
 
-import { TEST_SERVER_URL, freshDatabaseUrl, newStack, serverUrl } from "./schema-open-classification-harness.js";
+import { freshDatabaseUrl, newStack, serverUrl } from "./schema-open-classification-harness.js";
 import { PER_RUN_DATABASE_PREFIX, withClient } from "./testing/per-run-database.js";
 
 /** The three tables this feature adds, in dependency order. */
@@ -150,18 +150,39 @@ it("refuses an acceptance whose tenant disagrees with its case's tenant", async 
   });
 });
 
-it("declares the same catalogue shape in schema.sql as in the registered file set", async () => {
-  const { url, name } = await mintDatabase();
+it("declares the same catalogue shape in schema.sql, in the migration and in the file set", async () => {
+  const schemaOnly = await mintDatabase();
+  const migrationOnly = await mintDatabase();
   try {
     const schemaSql = await readFile(new URL("../../db/schema.sql", import.meta.url), "utf-8");
-    await withClient(url, (client) => client.unsafe(schemaSql));
-    const fromSchemaFile = await withClient(url, (client) => registryShape(client));
+    const migrationSql = await readFile(
+      new URL("../../db/migration_contradiction_registry.sql", import.meta.url),
+      "utf-8",
+    );
+    await withClient(schemaOnly.url, (client) => client.unsafe(schemaSql));
+    await withClient(migrationOnly.url, async (client) => {
+      await client.unsafe(schemaSql);
+      // THE MIGRATION'S OWN DDL, read in isolation. `create table if not exists` is a no-op
+      // against a database that already holds these tables, so applying the registered file
+      // set proves only that the END STATE equals `schema.sql` -- a constraint present in
+      // `schema.sql` and absent from the migration would leave two identical catalogues and a
+      // green that means nothing. Dropping what `schema.sql` declared, children first, and
+      // then applying the migration is the only way to read the migration's text as DDL.
+      for (const table of [...REGISTRY_TABLES].reverse()) {
+        await client.unsafe(`drop table if exists ${table}`);
+      }
+      await client.unsafe(migrationSql);
+    });
+    const fromSchemaFile = await withClient(schemaOnly.url, (client) => registryShape(client));
+    const fromMigrationFile = await withClient(migrationOnly.url, (client) => registryShape(client));
     const fromFileSet = await withClient(freshDatabaseUrl(), (client) => registryShape(client));
-    // Column, index and constraint equality: a text diff would not catch a default that
-    // differs, and would not catch a constraint that exists in one file only.
-    expect(fromSchemaFile).toEqual(fromFileSet);
+    // Column, index and constraint equality across all three: a text diff would not catch a
+    // default that differs, and would not catch a constraint that exists in one file only.
+    expect(fromMigrationFile).toEqual(fromSchemaFile);
+    expect(fromMigrationFile).toEqual(fromFileSet);
   } finally {
-    await dropDatabase(name).catch(() => undefined);
+    await dropDatabase(schemaOnly.name).catch(() => undefined);
+    await dropDatabase(migrationOnly.name).catch(() => undefined);
   }
 });
 
