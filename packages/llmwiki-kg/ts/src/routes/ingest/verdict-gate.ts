@@ -15,10 +15,19 @@
  * That is the failure this shape exists to make impossible.
  *
  * The READ itself is NOT private to this module, and the reason is visibility rather than taste:
- * this gate opens its own transaction, so it can only ever see committed state. A lint that has to
+ * a gate that opened its own transaction could only ever see committed state. A lint that has to
  * judge the rows a compile just wrote needs the same read on the transaction that wrote them, so
  * `core/lint/findings-on-transaction.ts` publishes it and this module consumes it. The acceptance
  * filter travels with the read; the verdict stays here, alone, where the confinement pin wants it.
+ *
+ * ## Why the evaluation has two entry points over one body
+ *
+ * {@link readBoundVerdict} opens its own short transaction and judges the STORED graph;
+ * {@link evaluateVerdictOnTransaction} runs on a transaction the caller already owns and judges the
+ * rows visible on it, which is what makes a lint able to read what a compile wrote in that same
+ * transaction. They share one body because they are one decision — the same bind, the same
+ * accepted-filtered read, the same `not-evaluated` exemption and the same fold. A second copy would
+ * be a second definition of what this Stack's verdict is, free to disagree with the first.
  *
  * ## Why the accepted findings are FILTERED and the verdict RECOMPUTED
  *
@@ -40,7 +49,6 @@
  * reason and the compile proceeds; every other error still propagates untouched. The consequence
  * is stated rather than hidden: for a Stack whose declaration cannot be read, this gate enforces
  * nothing, because it has no verdict to enforce.
- *
  * That exemption used to be INVISIBLE: the read answered `undefined`, which travelled as "the
  * compile proceeds" and was indistinguishable from an evaluated `proceed`. The outcome is
  * discriminated now ({@link VerdictOutcome}) and carried on the compile's result, so a caller can
@@ -137,14 +145,10 @@ export type { FindingReader };
 /**
  * Reads one Stack's findings and decides what they mean, inside a fresh tenant-bound transaction.
  *
- * The order is the contract: read the findings, load the ids this Stack has accepted, drop the
- * accepted ones, and fold a verdict over the remainder. All of that but the fold is
- * {@link readFindingsOnTransaction}, which is where the acceptance filter lives so that no reader
- * of this lint can be handed a finding a human already ruled on; the fold stays here.
- *
- * The bind is unconditional and precedes the read for the reason in the file header: an unbound
- * read on an RLS table returns nothing, and a gate that refused or admitted based on nothing
- * would be worse than no gate.
+ * This is the entry point for a caller judging the STORED graph — one that holds no transaction of
+ * its own. A caller already inside the transaction that wrote the rows to be judged uses
+ * {@link evaluateVerdictOnTransaction} directly, so that the lint sees those rows instead of a
+ * different, committed snapshot.
  *
  * @param run - How this deployment opens a short transaction.
  * @param readFindings - The port that answers the findings.
@@ -157,13 +161,35 @@ export async function readBoundVerdict(
   readFindings: FindingReader,
   stackId: string,
 ): Promise<VerdictOutcome> {
-  return run(async (tx): Promise<VerdictOutcome> => {
-    // A fresh transaction, so the tenant binding has to be made again.
-    await bindCallerStack(tx, stackId, null);
-    const read = await findingsOrReason(tx, readFindings, stackId);
-    if (read.kind === "unreadable") return { kind: "not-evaluated", reason: read.reason };
-    return { kind: "evaluated", verdict: lintVerdict(read.findings) };
-  });
+  return run((tx) => evaluateVerdictOnTransaction(tx, readFindings, stackId));
+}
+
+/**
+ * The same decision, on a transaction the CALLER owns.
+ *
+ * The order is the contract, and it is one order for both entry points: bind the tenant, read the
+ * accepted-filtered findings, fold the verdict over what survives.
+ *
+ * The bind is unconditional and precedes the read for the reason in the file header: an unbound
+ * read on an RLS table returns nothing, and a gate that refused or admitted based on nothing would
+ * be worse than no gate. Called on the transaction a compile is writing in, it sees that compile's
+ * uncommitted rows — which is the whole point of the entry point existing.
+ *
+ * @param tx - The caller's transaction; this function binds `app.stack_id` on it.
+ * @param readFindings - The port that answers the findings.
+ * @param stackId - The Stack whose stored rows are judged.
+ * @returns What the accepted-filtered findings decide, or `not-evaluated` with the reason when the
+ *   Stack's stored declaration cannot be read and the gate therefore has no verdict to offer.
+ */
+export async function evaluateVerdictOnTransaction(
+  tx: Database,
+  readFindings: FindingReader,
+  stackId: string,
+): Promise<VerdictOutcome> {
+  await bindCallerStack(tx, stackId, null);
+  const read = await findingsOrReason(tx, readFindings, stackId);
+  if (read.kind === "unreadable") return { kind: "not-evaluated", reason: read.reason };
+  return { kind: "evaluated", verdict: lintVerdict(read.findings) };
 }
 
 /** What a findings read produced: the findings, or why there are none to fold a verdict over. */
@@ -255,6 +281,11 @@ export class IngestBlockedByVerdict extends Error {
  * vocabulary this system has — there is no per-finding remediation to offer, and a held artifact
  * to commit later does not exist on this side (see `odd/tasks/kg-ingest-enforcement.md`, S3).
  *
+ * What it did NOT do is stated as two different facts, because they no longer coincide: nothing
+ * was WRITTEN (the transaction that carried the graph write is rolled back), and the extraction
+ * WAS already spent (the gate judges the graph the compile produced, so the provider stage ran
+ * first). Told only the first, a caller billed for that extraction would be told nothing was sent.
+ *
  * @param causes - The blocking findings the verdict named.
  * @param stackId - The Stack whose lint decided the refusal.
  * @param documentId - The document that was not compiled.
@@ -273,8 +304,9 @@ export function verdictRefusalDetail(
     .join("; ");
   return (
     `Refused to compile document ${documentId} in Stack ${stackId}: the Stack's lint verdict ` +
-    `is review, so a human must decide before this document is ingested. Nothing was written ` +
-    `and no extraction request was sent. Blocking findings: ${named}. To proceed, either accept ` +
+    `is review, so a human must decide before this document is ingested. Nothing was written — ` +
+    `the rows this compile produced were rolled back — but the compile's extraction had already ` +
+    `run, so this refusal is not free. Blocking findings: ${named}. To proceed, either accept ` +
     `a blocking finding by id with the accept_finding MCP tool (stackId ${stackId} and that ` +
     `findingId) and compile again, or fix the graph so the finding stops recurring.`
   );

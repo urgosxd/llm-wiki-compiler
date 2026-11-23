@@ -1,7 +1,8 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/lint/lint-verdict.test.ts
  * @description S7 and S1: the KG lint returns a verdict beside its findings, and the KG ingest
- * path now ENFORCES it before the first write. This file pins the decision rules, then the
+ * path now ENFORCES it over the graph the compile produced. This file pins the decision rules,
+ * then the
  * CONFINEMENT and ORDER of the one reader that enforcement introduced — and keeps, as recorded
  * history, the pin it replaced, which asserted the opposite and was honest while it held.
  *
@@ -36,11 +37,18 @@
  * is true in the wiki dimension and would have been a lie in this one. Keeping the verdict unread
  * was the honest answer while that order stood.
  *
- * WHO MOVED IT: `odd/tasks/kg-ingest-enforcement.md` S1 / T1. The gate now runs BEFORE extraction
- * and BEFORE the first write: `routes/ingest/verdict-gate.ts` reads the verdict and
- * `refuseUnlessClear` throws ahead of `extractAndSynthesize` and ahead of `prepareIngest`, so a
- * refusal leaves the graph exactly as it was. The reader the old pin forbade therefore exists, and
- * had to; what needs pinning is where that reader may live and when it must be called.
+ * WHO MOVED IT: `odd/tasks/kg-ingest-enforcement.md` S1 / T1. The gate first ran BEFORE extraction
+ * and BEFORE the first write: `routes/ingest/verdict-gate.ts` read the verdict and
+ * `refuseUnlessClear` threw ahead of `extractAndSynthesize` and ahead of `prepareIngest`. The reader
+ * the old pin forbade therefore exists, and had to; what needs pinning is where that reader may live
+ * and when it must be called.
+ *
+ * AND IT MOVED AGAIN, which is why the ordering case below no longer asserts what it did:
+ * `odd/tasks/cross-dimension-lint-order.md` S1.2 requires the verdict to be computed over the state
+ * the COMPILE produced, and that input cannot be read at the head of the seam — a gate on a
+ * transaction of its own cannot see rows another transaction has not committed. So the provider
+ * stage now runs first, the graph write and the verdict share ONE transaction, and the refusal is
+ * thrown from inside it, where it is the rollback. The case records what it replaced.
  *
  * ## Why the scan pattern is the lint's own vocabulary, and not the bare word `verdict`
  *
@@ -55,8 +63,9 @@
  *
  * The confinement case fails, naming the file, the day a module other than the gate names this
  * vocabulary — a route mapping the refusal to an HTTP status is the concrete shape of that. The
- * ordering case fails the day the gate's call stops preceding the provider stage or the first
- * write, which is the failure the old pin was standing in for.
+ * ordering case fails the day the provider stage stops preceding the write transaction, or the
+ * verdict stops being evaluated and refused inside it, or the classification write stops coming
+ * after it.
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -215,8 +224,8 @@ async function sourceFiles(tree: string): Promise<string[]> {
  *
  * - `verdict-gate.ts` is the READER: it takes the Stack's findings, drops the ones a human has
  *   accepted, folds the verdict over what survives and raises the refusal.
- * - `compile-chunks.ts` is the CALLER: it invokes the gate ahead of the provider stage and ahead of
- *   the first write, which is the order asserted below.
+ * - `compile-chunks.ts` is the CALLER: after the provider stage it invokes the gate inside the
+ *   transaction that wrote the graph, which is the order asserted below.
  * - `compile.ts` is the TRANSLATOR: it catches the typed refusal and turns it into the router's
  *   `409` envelope, because a refusal has to reach a caller somehow.
  *
@@ -239,26 +248,33 @@ const ALLOWED_VERDICT_READERS: readonly string[] = [
   path.join("packages/llmwiki-kg/ts/src/routes/ingest", "verdict-gate.ts"),
 ];
 
-/** The module whose call order is asserted: gate first, provider stage and first write after. */
+/** The module whose call order is asserted: provider stage, one write-and-judge transaction. */
 const GATED_INGEST_FILE = path.join(
   "packages/llmwiki-kg/ts/src/routes/ingest",
   "compile-chunks.ts",
 );
+
+/** The module that owns the decision: it must evaluate on the CALLER's transaction, not its own. */
+const GATE_MODULE = path.join("packages/llmwiki-kg/ts/src/routes/ingest", "verdict-gate.ts");
 
 /**
  * What the pin this block replaces used to assert — recorded, because deleting it would erase the
  * evidence that the earlier refusal was honest.
  *
  * IT ASSERTED: no file under either ingest tree names the lint verdict vocabulary at all.
- * IT NO LONGER HOLDS: the verdict is now decided before the first write, so its reader exists and
- * must exist; what needs pinning is where that reader may live and when it must be called.
+ * IT NO LONGER HOLDS: the verdict is now enforced, so its reader exists and must exist; what needs
+ * pinning is where that reader may live and when it must be called.
  * IT WAS MOVED BY: `odd/tasks/kg-ingest-enforcement.md` S1 / T1, which added
  * `routes/ingest/verdict-gate.ts` and called it before the provider stage in `compile-chunks.ts`.
+ * IT WAS MOVED AGAIN BY: `odd/tasks/cross-dimension-lint-order.md` S1.2 / T2, which put the
+ * provider stage first and moved the read and the refusal INSIDE the transaction that writes the
+ * graph, so the lint judges the compiled result and the refusal is that transaction's rollback.
  *
  * ## What this pin proves, and what it does NOT
  *
  * Both cases below are a STATIC scan of source text. They prove CONFINEMENT — only the gate names
- * the vocabulary — and ORDERING — the gate's call precedes the provider stage and the first write.
+ * the vocabulary — and ORDERING — the provider stage runs first, the graph write and the verdict
+ * share one transaction, the refusal is thrown inside it, and the classification write follows.
  * Neither proves that a refusal WRITES NOTHING. That is a behavioural claim about stored rows, and
  * `routes/ingest/compile-verdict-refusal.test.ts` proves it by fingerprinting the Stack's tables
  * across the refusal and comparing the counters the caller saw. A text scan and a database
@@ -285,7 +301,7 @@ async function scanIngestTrees(): Promise<{ scanned: string[]; offenders: string
   return { scanned, offenders };
 }
 
-describe("only the gate reads the verdict, and only before the first write", () => {
+describe("only the gate reads the verdict", () => {
   it("scans both ingest trees and confines the vocabulary to the gate module", async () => {
     const { scanned, offenders } = await scanIngestTrees();
 
@@ -312,19 +328,83 @@ describe("only the gate reads the verdict, and only before the first write", () 
     expect(scanned.filter((file) => TEST_FILE.test(file))).toEqual([]);
   });
 
-  it("orders the gate's refusal before the provider stage and before the first write", async () => {
+});
+
+describe("the gate judges the compiled graph, inside the write transaction", () => {
+  it("orders the provider stage, then one transaction holding the graph write and the refusal", async () => {
     const source = await readFile(path.resolve(GATED_INGEST_FILE), "utf8");
-    // `refuseUnlessClear` and not `readBoundVerdict`: the former is the call that THROWS, so its
-    // position is the decision whose order matters. The read above it only reads.
-    const refusal = source.indexOf("refuseUnlessClear(verdict");
+    // WHAT THIS PIN USED TO ASSERT, and why the assertion inverted with the requirement.
+    // It asserted `refuseUnlessClear(verdict` preceded `await extractAndSynthesize(` and
+    // `prepareIngest(tx,`: the gate decided the STORED graph at the head of the seam, so a refusal
+    // could be raised having spent nothing and written nothing. `odd/tasks/cross-dimension-lint-order.md`
+    // S1.2 requires the opposite input — the verdict is computed over the state the COMPILE
+    // produced — and that input cannot be had at the head: every connection here runs at READ
+    // COMMITTED, so a gate on a transaction of its own cannot see the rows a compile has just
+    // written in another one, and would report a clean Stack over rows that are about to land. So
+    // the order below is the requirement now, and the refusal moved INTO the write transaction,
+    // where throwing is what rolls that write back.
+    //
+    // The sequence, as source indices over the real file:
+    //   provider stage -> [transaction: graph write -> verdict over those rows -> refusal]
+    //   -> classification persistence and the caller's own step.
     const provider = source.indexOf("await extractAndSynthesize(");
+    const writeBlock = source.indexOf("const { prepared, verdict } = await run(async (tx) => {");
     const firstWrite = source.indexOf("prepareIngest(tx,");
-    // Presence first, and separately: a vanished call would leave `indexOf` at -1 and make the two
-    // comparisons below pass over a file that no longer has the shape this pin describes.
-    expect(refusal).toBeGreaterThanOrEqual(0);
-    expect(provider).toBeGreaterThanOrEqual(0);
-    expect(firstWrite).toBeGreaterThanOrEqual(0);
-    expect(refusal).toBeLessThan(provider);
-    expect(refusal).toBeLessThan(firstWrite);
+    const evaluation = source.indexOf("await evaluateVerdictOnTransaction(tx,");
+    const refusal = source.indexOf("refuseUnlessClear(verdict");
+    const commitBlock = source.indexOf("const committed = await run(async (tx) => {");
+    const persistence = source.indexOf("await persistClassification(");
+    const commitWith = source.indexOf("commitWith(tx, prepared, report)");
+    // Presence first, and separately: a vanished call would leave `indexOf` at -1 and make every
+    // comparison below pass over a file that no longer has the shape this pin describes.
+    for (const [name, index] of [
+      ["provider", provider],
+      ["writeBlock", writeBlock],
+      ["firstWrite", firstWrite],
+      ["evaluation", evaluation],
+      ["refusal", refusal],
+      ["commitBlock", commitBlock],
+      ["persistence", persistence],
+      ["commitWith", commitWith],
+    ] as const) {
+      expect(index, `${name} is missing from ${GATED_INGEST_FILE}`).toBeGreaterThanOrEqual(0);
+    }
+    // The provider stage runs outside every transaction, and the write transaction opens after it.
+    expect(provider).toBeLessThan(writeBlock);
+    // Inside that ONE transaction: the graph write, then the verdict over what it wrote, then the
+    // refusal that rolls it back. Three indices moving together is what makes this a same-
+    // transaction claim rather than three independent ones.
+    expect(writeBlock).toBeLessThan(firstWrite);
+    expect(firstWrite).toBeLessThan(evaluation);
+    expect(evaluation).toBeLessThan(refusal);
+    // And the refusal is not in the later transaction: the classification persistence and the
+    // caller's own step live there, so both come after it, and no refusal is inside it at all.
+    expect(refusal).toBeLessThan(commitBlock);
+    expect(refusal).toBeLessThan(persistence);
+    expect(refusal).toBeLessThan(commitWith);
+    expect(source.lastIndexOf("refuseUnlessClear(")).toBeLessThan(commitBlock);
+  });
+
+});
+
+describe("the decision is made on the caller's transaction, never on a second snapshot", () => {
+  it("evaluates the verdict on the caller's transaction, binding the tenant before it reads", async () => {
+    const source = await readFile(path.resolve(GATE_MODULE), "utf8");
+    // The other half of the same claim, in the module that owns the decision: the caller-owned
+    // entry point takes a `tx`, not a runner, so it cannot open a second snapshot of its own.
+    expect(source).toMatch(
+      /export async function evaluateVerdictOnTransaction\(\s*tx: Database,/,
+    );
+    const entry = source.indexOf("export async function evaluateVerdictOnTransaction(");
+    const bind = source.indexOf("bindCallerStack(tx, stackId, null)");
+    const read = source.indexOf("findingsOrReason(tx, readFindings, stackId)");
+    // The bind precedes the read for the reason the module header gives: an unbound read on a
+    // FORCE-RLS table answers nothing, and a gate refusing or admitting on nothing is worse than
+    // no gate at all.
+    expect(entry).toBeGreaterThanOrEqual(0);
+    expect(bind).toBeGreaterThan(entry);
+    expect(read).toBeGreaterThan(bind);
+    // And the read that runs is the shared one, which carries the acceptance filter with it.
+    expect(source).toContain("readFindingsOnTransaction(tx, stackId, readFindings)");
   });
 });

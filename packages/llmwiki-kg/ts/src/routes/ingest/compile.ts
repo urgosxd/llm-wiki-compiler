@@ -44,7 +44,10 @@
  *
  * ## The refusals (S5)
  *
- * Every refusal answers before the provider stage and writes nothing:
+ * Every read-stage and cost refusal answers before the provider stage and writes nothing. The
+ * verdict refusal is the one exception, and it is stated as one: it needs the graph the compile
+ * produced, so the extraction has already run, and the write it refuses is rolled back rather than
+ * never made. Every refusal below leaves no stored row behind.
  *
  * - an unknown Stack, and a document that is not in it — the ingest route's own 404
  *   wording, since `findDocument` joins the two and cannot tell them apart;
@@ -68,12 +71,14 @@
  *   so it must not be reported as a request problem;
  * - the Stack's lint verdict is `review` — `409`, naming every finding that blocked this
  *   document. `409 Conflict` is the status this router already answers when the rows a
- *   request names are in a state the request cannot proceed from (`NOT_STORED`'s sibling
+ *   request names are in a state the request cannot proceed from (the sibling
  *   `NO_STORED_CHUNKS_STATUS` below), and it is the status the API host answers a blocked
  *   ingest with, so a client that already understands the wiki's block understands this
- *   one. Nothing was written and no provider was called: the verdict is read at the head
- *   of {@link compileChunks}, before the extraction and before `prepareIngest` commits, so
- *   the refusal's promise is true.
+ *   one. The verdict is evaluated INSIDE the transaction that writes the compile's graph rows,
+ *   after those rows, so it judges what the compile produced rather than the graph as it stood
+ *   before; a `review` rolls that whole transaction back. The refusal therefore costs the
+ *   extraction it already ran and leaves no row behind — the spend is the price of judging the
+ *   compiled graph, and `compile-verdict-refusal.test.ts` measures it instead of assuming it.
  *
  * ## The spend brake (S1, S2)
  *
@@ -243,8 +248,7 @@ export interface CompileRouterDependencies {
    * the `review` decision no shipped KG rule emits; nothing in production sets it, and it
    * cannot switch off the accepted-filter or the refold that run below it.
    */
-  readonly findings?: FindingReader;
-}
+  readonly findings?: FindingReader;}
 
 /**
  * Reads one document's stored chunks, in order.
@@ -515,7 +519,7 @@ interface CompileStages {
   readonly params: IngestParams;
   /** How this deployment opens a short transaction. */
   readonly run: TransactionRunner;
-  /** How the pre-write gate reads the Stack's lint findings. */
+  /** How the gate reads the Stack's lint findings, on the transaction the graph write uses. */
   readonly readFindings: FindingReader;
   /** The decision runtime, or `undefined` when classification is unconfigured. */
   readonly classification: ClassificationRuntime | undefined;
@@ -524,12 +528,14 @@ interface CompileStages {
 }
 
 /**
- * Runs the compile seam and answers the ONE refusal its pre-write gate can raise.
+ * Runs the compile seam and answers the ONE refusal its gate can raise.
  *
- * The gate refuses BEFORE the extraction call and before `prepareIngest` commits, so this
- * catch has nothing to undo: the only thing left to do with a block is translate it into
- * the status a caller acts on. Every other error propagates untouched, which is what keeps
- * a real fault reading as a fault instead of as a refusal.
+ * The gate judges the graph this run wrote, inside the transaction that wrote it, so the throw it
+ * raises is what rolls that transaction back: by the time the error arrives here every row of it is
+ * gone and no classifier was asked anything. The only thing left to do with a block is translate it
+ * into the status a caller acts on — there is nothing to undo, and nothing is retried. Every other
+ * error propagates untouched, which is what keeps a real fault reading as a fault instead of as a
+ * refusal.
  *
  * @param stages - What this run resolved and the collaborators it holds.
  * @returns What `commitWith` answered, or `undefined` when the refusal already responded.
@@ -570,7 +576,8 @@ async function compiledOrRefused(
  * @param req - The request.
  * @param res - The response.
  * @param run - How this deployment opens a short transaction.
- * @param readFindings - How the pre-write gate reads the Stack's lint findings.
+ * @param readFindings - How the gate reads the Stack's lint findings, on the transaction the graph
+ *   write uses.
  * @param classification - The decision runtime, or `undefined` when unconfigured.
  */
 async function compileDocument(

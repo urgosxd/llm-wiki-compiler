@@ -34,23 +34,28 @@
  *
  * ## The stages that live here, and the transactions around them
  *
- * 0. VERDICT — the Stack's lint verdict, read on its own bound transaction. The gate lives
- *    at the HEAD, before the provider stage and before the first write, so a `review`
- *    decision refuses having spent nothing and written nothing ({@link refuseUnlessClear}).
- *    What the gate decided — and, when it could not decide at all, why — travels back on
- *    {@link CompiledChunks.verdict}, because a proceed that was never evaluated must not
- *    look like one that was.
- * 1. provider stage — extraction (`extractGraphFromChunks`) and the optional
- *    description synthesis. NO transaction is open, so no connection is held across
- *    an external call (S44).
- * 2. WRITE — `prepareIngest`: identity resolution, the evidence spans and the
- *    `pending` candidate rows, committed BEFORE the first classifier call.
- * 3. decision stage — the support questions and then the classification questions,
- *    again with nothing open.
- * 4. WRITE — the classification persistence, and whatever the caller's `commitWith`
- *    step adds. It runs in the SAME transaction on purpose: a caller that writes its
- *    own audit blob there keeps it atomic with the decisions that describe it, which
- *    is the shape the compile route has.
+ * 1. provider stage — extraction (`extractGraphFromChunks`) and the optional description
+ *    synthesis. NO transaction is open, so no connection is held across an external call (S44).
+ *    It runs FIRST, because the gate below has to judge what it produced.
+ * 2. VERDICT and WRITE, in ONE transaction — `prepareIngest` writes the graph (identity
+ *    resolution, the evidence spans, the `pending` candidate rows) and the Stack's lint verdict is
+ *    evaluated on that same transaction, over the rows just written ({@link
+ *    evaluateVerdictOnTransaction}). One transaction is the point: a second one is a different
+ *    snapshot, and under READ COMMITTED it cannot see this one's uncommitted rows, so a lint on
+ *    its own connection would report a clean Stack over rows that are about to land. A `review`
+ *    verdict throws out of the callback, which rolls the whole write back, and the callers above
+ *    translate that one refusal into their status. Because the decision sits INSIDE this
+ *    transaction and the decision stage below is outside it, a refusal cannot reach a classifier
+ *    either.
+ * 3. decision stage — the support questions and then the classification questions, with nothing
+ *    open.
+ * 4. WRITE — the classification persistence, and whatever the caller's `commitWith` step adds. It
+ *    runs in the SAME transaction on purpose: a caller that writes its own audit blob there keeps
+ *    it atomic with the decisions that describe it, which is the shape the compile route has.
+ *
+ * What the gate decided — and, when it could not decide at all, why — travels back on
+ * {@link CompiledChunks.verdict}, because a proceed that was never evaluated must not look like
+ * one that was.
  */
 
 import { sql } from "drizzle-orm";
@@ -79,7 +84,7 @@ import type { ClassificationLogEntry } from "./classification-log.js";
 import { CLASSIFIER_VERSION, classifySpans, stateCounts } from "./classify-stage.js";
 import type { ClassificationOutcome, ClassificationRuntime } from "./classify-stage.js";
 import { persistClassification } from "./persist-classification.js";
-import { readBoundVerdict, refuseUnlessClear } from "./verdict-gate.js";
+import { evaluateVerdictOnTransaction, refuseUnlessClear } from "./verdict-gate.js";
 import type { FindingReader, VerdictOutcome } from "./verdict-gate.js";
 import type { ChunkResult, ExtractionResult } from "../../core/extraction-types.js";
 import type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from "../../core/graph-extraction.js";
@@ -219,7 +224,7 @@ export interface CompileChunksRequest<TCommitted> {
   /** How this deployment opens a short transaction. */
   readonly run: TransactionRunner;
   /**
-   * How this run reads the Stack's lint findings, before it spends or writes anything.
+   * How this run reads the Stack's lint findings, on the transaction the candidate write uses.
    *
    * Required, not optional: the gate is not a per-request option, and a caller that could
    * omit it would silence the enforcement by construction. The router resolves the
@@ -253,7 +258,7 @@ export interface CompiledChunks<TCommitted> {
   /** What `commitWith` returned. */
   readonly committed: TCommitted;
   /**
-   * What the pre-write gate decided — or why it could not decide.
+   * What the gate decided over the graph this run wrote — or why it could not decide.
    *
    * Carried on the RESULT rather than only consumed inside the seam, because a `proceed` that was
    * never evaluated used to be indistinguishable from one that was: a Stack whose stored
@@ -265,7 +270,7 @@ export interface CompiledChunks<TCommitted> {
 }
 
 /**
- * Turns one document's CHUNKS into graph rows: extract, persist, classify, persist.
+ * Turns one document's CHUNKS into graph rows: extract, write and judge, classify, persist.
  *
  * This is the phase-two seam. It takes the chunks it processes instead of producing
  * them, so a compile needs no original document body: the compile route reads the
@@ -273,33 +278,37 @@ export interface CompiledChunks<TCommitted> {
  *
  * It performs, in this order, with the transaction boundaries written down in the
  * module header: `extractGraphFromChunks`, the optional `synthesizeEntityDescriptions`,
- * the candidate persistence (identity resolution, evidence spans, `pending` entities and
- * relationships with their consolidation), classification when a runtime is configured,
+ * then — in ONE transaction — the candidate persistence (identity resolution, evidence
+ * spans, `pending` entities and relationships with their consolidation) and the Stack's
+ * lint verdict over the rows it just wrote; then classification when a runtime is configured,
  * and the classification persistence.
  *
  * @param request - The chunks, the resolved context, the request, the runner and the
  *   caller's last step.
  * @returns The prepared run, its audit section, what `commitWith` returned, and what the gate
  *   decided (or why it could not).
- * @throws {IngestBlockedByVerdict} When the Stack's lint verdict is `review`: the refusal
- *   happens before the provider stage and before the first write.
+ * @throws {IngestBlockedByVerdict} When the verdict over the graph this run wrote is `review`: the
+ *   candidate write is rolled back with the exception, so no graph row, evidence row or
+ *   classification row survives the refusal and no classifier was ever asked.
  */
 export async function compileChunks<TCommitted>(
   request: CompileChunksRequest<TCommitted>,
 ): Promise<CompiledChunks<TCommitted>> {
   const { chunks, input, params, run, classification, commitWith, readFindings } = request;
-  // The verdict is decided FIRST: on its own bound transaction, before the extraction
-  // call and before the first write. Both halves of that order are load-bearing — a
-  // refusal after `prepareIngest` would leave committed graph rows behind while telling
-  // the caller the ingest did not complete.
-  const verdict = await readBoundVerdict(run, readFindings, params.stackId);
-  refuseUnlessClear(verdict, params.stackId, params.docId);
-  // Provider stage: extraction, and the synthesis when it is asked for. No
-  // transaction is open here, and none is opened until the extraction succeeded.
+  // Provider stage: extraction, and the synthesis when it is asked for. No transaction is open
+  // here, and none may be: the gate now needs what this produced, so it runs first.
   const processed = await extractAndSynthesize(params, chunks, input.document);
-  // Candidate write, committed BEFORE the first classifier call. The chunks are already
-  // stored, so this writes graph rows and nothing else.
-  const prepared = await run((tx) => prepareIngest(tx, { params, input }, processed));
+  // The write and the gate share ONE transaction, so the lint judges the rows this compile wrote
+  // rather than the graph as it stood before. A `review` verdict throws out of this callback,
+  // which rolls every row of it back; the decision stage below is outside the transaction and is
+  // therefore unreachable on that path, so a refusal cannot reach a classifier either.
+  const { prepared, verdict } = await run(async (tx) => {
+    const written = await prepareIngest(tx, { params, input }, processed);
+    const verdict = await evaluateVerdictOnTransaction(tx, readFindings, params.stackId);
+    // Throwing HERE is the rollback: the runner discards every row this callback wrote.
+    refuseUnlessClear(verdict, params.stackId, params.docId);
+    return { prepared: written, verdict };
+  });
   // Decision stage: the support questions, then the classification questions.
   const outcome =
     classification === undefined ? undefined : await classifyDocument(prepared, classification);

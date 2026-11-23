@@ -1,8 +1,7 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-verdict-refusal.test.ts
- * @description S1 and S2: a compile whose Stack's lint verdict is `review` is refused
- * BEFORE the first write and before the first provider call, and the refusal is proved
- * against the database rather than against the exception it raised.
+ * @description S1 and S2: a compile whose Stack's lint verdict is `review` is refused, and the
+ * refusal is proved against the database rather than against the exception it raised.
  *
  * WHY THIS FILE EXISTS. `core/lint/lint-stack.ts:86-114` records that the verdict was
  * computed and not enforced, because the compile seam committed the candidate rows
@@ -16,8 +15,11 @@
  *    caller learns what to fix instead of being told "no";
  * 3. `stackFingerprint` comes back byte-identical: no entity, no relationship, no chunk
  *    mutation, no evidence row, no ledger entry and no audit change;
- * 4. no extraction call and no embedding call were made, which is the half that a
- *    fingerprint alone cannot show and the half a spend brake exists for;
+ * 4. the spend is MEASURED rather than assumed: a refusal now happens after the compile's own
+ *    extraction, so it has paid one chat request per chunk, and no embedding call — the half a
+ *    fingerprint alone cannot show. (It used to assert zero of both, which was true only while
+ *    the gate read the stored graph ahead of the provider stage; the gate now judges what the
+ *    compile produced, and the number moved with the order.);
  * 5. the counters a LATER compile reports are the counters of a first run, so nothing the
  *    refused run might have written is in the Stack for them to count.
  *
@@ -29,6 +31,13 @@
  * READ, never the enforcement — the accepted-filter and the verdict refold run below the port
  * for every run. The last cases run with NO seam at all, which is what keeps the production
  * read and the ordinary success path inside this proof.
+ *
+ * ## What this fixture cannot see, and where that is proved instead
+ *
+ * This reader answers the same list whatever transaction it is handed, so it proves the refusal
+ * PAYLOAD and the ROLLBACK but not that the gate read the rows the compile wrote.
+ * `compile-lint-after-graph.test.ts` is that proof: its reader lints the caller's transaction, so a
+ * gate on a snapshot of its own could not see the finding that refuses there.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -255,7 +264,7 @@ afterEach(async () => {
   await deleteFixtureRows();
 });
 
-describe.skipIf(skipReason !== false)("a review verdict refuses before the first write (S1)", () => {
+describe.skipIf(skipReason !== false)("a review verdict refuses and leaves the graph unwritten (S1)", () => {
   it("answers the router's own refusal envelope naming the finding, and writes nothing", async () => {
     const app = buildApp(findingsReturning(REVIEW_FINDINGS));
     const world = await ingested(app, BODY);
@@ -284,9 +293,13 @@ describe.skipIf(skipReason !== false)("a review verdict refuses before the first
     // The whole stored state, content included: no entity, no relationship, no chunk
     // mutation, no evidence row, no ledger entry and no audit change.
     expect(await stackFingerprint(world.stackId)).toEqual(before);
-    // And nothing was spent: the verdict is decided before the provider stage, so a refused
-    // ingest costs no extraction call and no embedding call.
-    expect(toolCalls()).toBe(0);
+    // The spend this refusal really carries, stated as a number: the extraction runs before the
+    // gate can judge what it produced, so one chat request per chunk was paid and the graph write
+    // was rolled back. It used to be zero of each, and that is the cost of the new order — measured
+    // here rather than absorbed silently.
+    expect(toolCalls()).toBe(before.chunks);
+    expect(toolCalls()).toBeGreaterThan(0);
+    // A compile embeds nothing, so the refusal still spends nothing on the embedding side.
     expect(embeddingCalls()).toBe(0);
   });
 });
