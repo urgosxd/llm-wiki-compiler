@@ -655,3 +655,29 @@ create policy tenant_isolation on kg_evidence
 drop policy if exists tenant_isolation on kg_classification_log;
 create policy tenant_isolation on kg_classification_log
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ============================================================
+-- GROUP 11: Claim supersession
+-- ============================================================
+
+-- A confirmed contradiction retires a claim; it never deletes one. `superseded_at` non-null
+-- means the row was superseded at that instant and null means it is current, so one timestamp
+-- is the single source of truth for "current" and no second flag can disagree with it.
+-- A superseded row is KEPT, so as-of queries and history recovery stay possible:
+-- `superseded_by` names what superseded it (an opaque reference, deliberately NOT a foreign
+-- key) and `superseded_reason` records why. Supersession is not `verified`: flipping that flag
+-- changes `?verified_only=true` export membership, so it is neither supersession nor
+-- reversible. Nullable with no default, which makes every `add column` below a catalog-only
+-- change that rewrites no row.
+alter table stack_documents add column if not exists superseded_at timestamptz;
+alter table stack_documents add column if not exists superseded_by text;
+alter table stack_documents add column if not exists superseded_reason text;
+alter table ontology_relationships add column if not exists superseded_at timestamptz;
+alter table ontology_relationships add column if not exists superseded_by text;
+alter table ontology_relationships add column if not exists superseded_reason text;
+
+-- Serve the current-row filter and as-of reads. Neither is unique: one current row per
+-- `storage_path` is the engine's job once it marks rows, and a uniqueness rule here would
+-- reject the second version the ingest path legally writes before anything is superseded.
+create index if not exists idx_docs_current on stack_documents (stack_id, storage_path) where superseded_at is null;
+create index if not exists idx_rels_current on ontology_relationships (stack_id) where superseded_at is null;

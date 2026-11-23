@@ -72,6 +72,13 @@ readonly TARGET CHECK_ONLY
 # already writes to.
 readonly SCHEMA_FILES=(
   "packages/llmwiki-kg/db/schema.sql"
+  # Claim supersession. It ALTERS `stack_documents` and `ontology_relationships`, which
+  # `schema.sql` above creates, so it must follow it -- and it is ALSO mirrored into
+  # `schema.sql`, because that file is the container's own init script and a fresh volume
+  # never runs this list. Keep both in step. Registered rather than mirrored-only: an
+  # operator file the runner never applies is a deployment that silently misses the
+  # columns, which is the drift this list exists to prevent.
+  "packages/llmwiki-kg/db/migration_claim_supersession.sql"
   "packages/llmwiki-kg/db/migration_stack_ontology.sql"
   "packages/llmwiki-kg/db/migration_synthesize_descriptions.sql"
   # The inactivation flag for `stacks` (decision 1.3: deactivation is a flag, never a

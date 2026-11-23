@@ -94,6 +94,20 @@ const ONTOLOGY_VERDICT_MIGRATION_SQL = await readFile(
   new URL("../../db/migration_kg_ontology_verdict.sql", import.meta.url),
   "utf-8",
 );
+
+/**
+ * The claim-supersession migration, read the same way and registered on the MIGRATED side.
+ *
+ * Like the verdict migration it ALTERs tables `schema.sql` creates, so the fresh path reaches
+ * its columns and its two current-row indexes through the mirror in `schema.sql`, and only the
+ * migrated side needs this file applied. It has to be applied THERE — between the snapshot and
+ * the comparison — or the parity assertion below would compare a migrated database without the
+ * designation against a fresh one that has it.
+ */
+const CLAIM_SUPERSESSION_MIGRATION_SQL = await readFile(
+  new URL("../../db/migration_claim_supersession.sql", import.meta.url),
+  "utf-8",
+);
 /** The tables this migration touches: the shape both paths must agree on. */
 export const TOUCHED_TABLES = [
   "stacks",
@@ -170,9 +184,10 @@ export async function databaseShape(client: Sql): Promise<Record<string, string>
  * The PRE-migration shape of exactly the tables this migration touches, with real rows.
  *
  * Copied from `db/schema.sql` at the commit before this migration, reduced to the
- * tables it alters or references; `stack_documents` and `document_chunks` carry only a
- * primary key because the migration needs them as foreign-key targets and nothing
- * more. The rows are the point: they carry `verified`, `confidence`, `properties`,
+ * tables it alters or references; `stack_documents` and `document_chunks` are reduced to the
+ * columns the migrations need from them — a primary key, so they can be foreign-key targets,
+ * plus the `(stack_id, storage_path)` pair the supersession current-row index is built over.
+ * The rows are the point: they carry `verified`, `confidence`, `properties`,
  * `source_kind` and `pipeline` values that the upgrade must not touch, and two
  * case-variant names that must stay two rows.
  */
@@ -197,7 +212,11 @@ create table stacks (
 );
 create index idx_stacks_domain on stacks(domain);
 
-create table stack_documents (id uuid primary key default gen_random_uuid());
+create table stack_documents (
+    id uuid primary key default gen_random_uuid(),
+    stack_id uuid,
+    storage_path text
+);
 create table document_chunks (id uuid primary key default gen_random_uuid());
 
 create table ontology_entities (
@@ -292,6 +311,7 @@ export async function openMigratedLegacyDatabase(): Promise<LegacyDatabase> {
       await client.unsafe(MIGRATION_SQL);
       await client.unsafe(STACK_ACTIVE_MIGRATION_SQL);
       await client.unsafe(ONTOLOGY_VERDICT_MIGRATION_SQL);
+      await client.unsafe(CLAIM_SUPERSESSION_MIGRATION_SQL);
     });
   } catch (error) {
     await dropDatabase(name).catch(() => undefined);

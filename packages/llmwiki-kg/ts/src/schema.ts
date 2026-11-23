@@ -162,6 +162,12 @@ export const stackDocuments = pgTable(
     })
       .notNull()
       .defaultNow(),
+    // Supersession, NOT deletion: a non-null `superseded_at` means the row is no longer current,
+    // and the row is KEPT so as-of reads and history recovery stay possible. `superseded_by` is an
+    // opaque reference on purpose -- not a foreign key -- and `superseded_reason` records why.
+    supersededAt: timestamp("superseded_at", { withTimezone: true, mode: "string" }),
+    supersededBy: text("superseded_by"),
+    supersededReason: text("superseded_reason"),
   },
   (t) => [
     unique("unique_hash_per_stack").on(t.stackId, t.sourceHash),
