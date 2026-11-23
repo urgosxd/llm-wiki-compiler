@@ -96,10 +96,10 @@ const ALLOWED_EDGES: readonly (readonly [CaseState, CaseState])[] = [
  * The store takes a transaction, not a pool: `set_config(..., true)` is transaction-local, so a
  * tenant bound on one pooled connection is gone before the next statement lands on another.
  */
-async function inTransaction<T>(work: (db: Database, tx: Database) => Promise<T>): Promise<T> {
+async function inTransaction<T>(work: (tx: Database) => Promise<T>): Promise<T> {
   return await withClient(probe.url, async (client) => {
     const db = createDatabase(client);
-    return await db.transaction(async (tx) => work(db, tx));
+    return await db.transaction(async (tx) => work(tx));
   });
 }
 
@@ -180,7 +180,7 @@ function refusalOf(outcome: { ok: boolean; refusal?: RegistryRefusal }): Registr
 }
 
 it("stores one case for a pair, identically whichever direction the caller passes it", async () => {
-  const observed = await inTransaction(async (db, tx) => {
+  const observed = await inTransaction(async (tx) => {
     const stackId = await newStack(tx);
     const forward = await openCase(tx, { id: stackId }, {
       claimAId: CLAIM_ALPHA,
@@ -214,9 +214,9 @@ it("stores one case for a pair, identically whichever direction the caller passe
 });
 
 it("opens one case and one opening transition for one pair, and none for the repeat", async () => {
-  const stackId = await inTransaction(async (_db, tx) => newStack(tx));
-  const first = await inTransaction(async (_db, tx) => openFixedCase(tx, stackId));
-  const repeat = await inTransaction(async (_db, tx) => {
+  const stackId = await inTransaction(async (tx) => newStack(tx));
+  const first = await inTransaction(async (tx) => openFixedCase(tx, stackId));
+  const repeat = await inTransaction(async (tx) => {
     const outcome = await openCase(tx, { id: stackId }, {
       claimAId: CLAIM_ALPHA,
       claimBId: CLAIM_BETA,
@@ -237,7 +237,7 @@ it("opens one case and one opening transition for one pair, and none for the rep
 });
 
 it("gives the same pair a different case in a different Stack", async () => {
-  const observed = await inTransaction(async (db, tx) => {
+  const observed = await inTransaction(async (tx) => {
     const firstStack = await newStack(tx);
     const secondStack = await newStack(tx);
     return {
@@ -252,7 +252,7 @@ it("gives the same pair a different case in a different Stack", async () => {
 });
 
 it("records every state change with its reason, in the order it happened", async () => {
-  const observed = await inTransaction(async (db, tx) => {
+  const observed = await inTransaction(async (tx) => {
     const stackId = await newStack(tx);
     const opened = await openFixedCase(tx, stackId);
     const steps: readonly (readonly [CaseState, string])[] = [
@@ -283,7 +283,7 @@ it("records every state change with its reason, in the order it happened", async
 });
 
 it("sets the case's updated_at to the instant it records the transition at", async () => {
-  const observed = await inTransaction(async (db, tx) => {
+  const observed = await inTransaction(async (tx) => {
     const stackId = await newStack(tx);
     const opened = await openFixedCase(tx, stackId);
     const moved = await moveTo(tx, stackId, opened.id, "under_review", "picked up");
@@ -298,7 +298,7 @@ it("sets the case's updated_at to the instant it records the transition at", asy
 
 it("moves a case along every transition the spec allows", async () => {
   for (const [from, to] of ALLOWED_EDGES) {
-    const observed = await inTransaction(async (db, tx) => {
+    const observed = await inTransaction(async (tx) => {
       const stackId = await newStack(tx);
       const opened = await openFixedCase(tx, stackId);
       await walkTo(tx, stackId, opened.id, from);
@@ -313,7 +313,7 @@ it("moves a case along every transition the spec allows", async () => {
 });
 
 it("refuses an illegal transition and leaves the state and the history untouched", async () => {
-  const observed = await inTransaction(async (db, tx) => {
+  const observed = await inTransaction(async (tx) => {
     const stackId = await newStack(tx);
     const opened = await openFixedCase(tx, stackId);
     await walkTo(tx, stackId, opened.id, "resolved");
@@ -340,7 +340,7 @@ it("refuses an illegal transition and leaves the state and the history untouched
 });
 
 it("refuses a blank reason and writes nothing, on opening and on moving", async () => {
-  const observed = await inTransaction(async (db, tx) => {
+  const observed = await inTransaction(async (tx) => {
     const stackId = await newStack(tx);
     const refusedOpen = await openCase(tx, { id: stackId }, {
       claimAId: CLAIM_ALPHA,
