@@ -1,8 +1,9 @@
 /**
  * @file src/host/api.ts
  * @description The official mutation endpoints: `POST /api/ingest`,
- * `POST /api/compile`, the two job-recovery routes `DELETE /api/ingest/jobs/:jobId`
- * and `POST /api/ingest/jobs/:jobId/retry`, and the pending-resolution surface —
+ * `POST /api/compile`, the lint read `POST /api/lint`, the two job-recovery routes
+ * `DELETE /api/ingest/jobs/:jobId` and `POST /api/ingest/jobs/:jobId/retry`, and the
+ * pending-resolution surface —
  * `GET /api/ingest/resolutions`, `POST /api/ingest/resolutions/:token/justify` and
  * `POST /api/ingest/resolutions/:token/reject` — which is dispatched here and implemented in
  * `./api-resolutions.ts`.
@@ -94,6 +95,7 @@ import { requireDimensionsPort, stackIdProblem } from "@repo/foundation";
 import { buildIngestEnv } from "@repo/wiki/ingest-env";
 import { createDimensionsDatabase, isDatabaseConfigured } from "@repo/wiki/dimensions-activation";
 import { stackResolution } from "@repo/wiki/stack-store";
+import { lint } from "../../../wiki/src/linter/index.js";
 import type { createDimensionsPort } from "../dimensions/port.js";
 import { compileReportOf } from "./compile-report.js";
 import {
@@ -497,19 +499,9 @@ async function handleCompile(
   // Query string only: a compile carries no body to put a Stack in, and `POST /api/ingest`
   // accepts `?stackId=` for exactly this reason -- a client that writes and reads with one
   // shape must not have to learn a second one here.
-  const stackId = resolveRequestStack(req, undefined);
-  if (stackId !== undefined) {
-    const problem = stackIdProblem(stackId);
-    if (problem !== undefined) {
-      writeJsonError(res, 400, "invalid_request", problem);
-      return;
-    }
-  }
-  const refusal = await stackRefusalFor(stackId);
-  if (refusal !== undefined) {
-    writeStackRefusal(res, refusal);
-    return;
-  }
+  const named = await queryStackOf(req, res);
+  if (named === undefined) return;
+  const stackId = named.value;
   try {
     // The Stack travels down as the RUN's environment, never into `process.env`: one env for
     // the whole compile is what lets a per-request host compile two Stacks at once. With no
@@ -531,6 +523,76 @@ async function handleCompile(
   } catch (error) {
     respondToThrow(res, root, error);
   }
+}
+
+/**
+ * The Stack a body-less, query-only route names, settled the one way this mount settles it.
+ *
+ * Two routes ask the same question: `POST /api/compile` and `POST /api/lint` take no body, so the
+ * Stack can only arrive as `?stackId=`, and both must answer a malformed id with the same 400 and
+ * a Stack this deployment cannot serve with the same refusal. Spelling that prologue twice is two
+ * places for one request fact to drift, which is why `namedStackOf` exists for the routes that
+ * carry a body next door.
+ *
+ * @param req - Incoming request, for its query string.
+ * @param res - Response a 400 or a refusal is written to.
+ * @returns The id the request named (possibly none), or `undefined` when a response was sent.
+ */
+async function queryStackOf(req: IncomingMessage, res: ServerResponse): Promise<{ readonly value?: string } | undefined> {
+  const named = namedStackOf(req, undefined, res);
+  if (named === undefined) return undefined;
+  const refusal = await stackRefusalFor(named.value);
+  if (refusal === undefined) return named;
+  writeStackRefusal(res, refusal);
+  return undefined;
+}
+
+/**
+ * Claim `POST /api/lint` and answer it, or report that the request is not ours.
+ *
+ * ## Why this route exists at all
+ *
+ * `odd/tasks/flow-surface-parity.md` S0 is the human's requirement verbatim: the whole flow must be
+ * reachable "vía api y también vía mcp", "el linter también vía api" included. Ingest and compile
+ * had a route and a tool; the lint had only the tool, so the one step a caller runs after a compile
+ * was the one step HTTP could not reach.
+ *
+ * ## Why it composes nothing
+ *
+ * `lint(root, env)` is the entry point the `lint_wiki` tool calls, so this route CALLS it and
+ * answers what it answers: `errors`, `warnings`, `info`, `results` and the eight-axis `health`
+ * report, unwrapped, with no second envelope and no second opinion about which rules judged this
+ * wiki. The env is the same per-request env the tool builds — {@link buildIngestEnv} on the Stack
+ * this request named — because a run against the wrong Stack's sources reports findings about a
+ * corpus the caller never asked about. It reads no body and writes nothing: the lint is report-only
+ * and `.llmwiki/last-lint.json` is written by the CLI command through `writeLintCache` and by
+ * nothing else, which `api-lint.test.ts` pins against the project root instead of promising here.
+ *
+ * ## Why it is a claim function rather than four lines inline
+ *
+ * `handleApiRequest` is the one function in this file sitting at the complexity gate, so a claim
+ * that keeps its own guards together ADDS one decision to the dispatcher instead of four. The
+ * claim is also why `/api/lint` is a POST: the wiki dimension's parity declaration
+ * (`packages/wiki/src/mcp/flow-surface.ts`) already states this operation as that verb and path.
+ *
+ * @param root - Project root to lint.
+ * @param req - Incoming request.
+ * @param res - Response to answer on.
+ * @param pathname - Request path, already parsed.
+ * @param deps - Mount dependencies, for the origin policy.
+ * @returns True when this module owned the request.
+ */
+async function claimLintRoute(root: string, req: IncomingMessage, res: ServerResponse, pathname: string, deps: ApiDeps): Promise<boolean> {
+  if (req.method !== "POST" || pathname !== "/api/lint") return false;
+  if (!passesOriginPolicy(req, res, deps)) return true;
+  const named = await queryStackOf(req, res);
+  if (named === undefined) return true;
+  try {
+    writeJson(res, 200, await lint(root, buildIngestEnv(named.value)));
+  } catch (error) {
+    respondToThrow(res, root, error);
+  }
+  return true;
 }
 
 /**
@@ -825,6 +887,10 @@ export async function handleApiRequest(
     await handleCompile(root, req, res);
     return true;
   }
+  // The lint belongs on this mount for the same reason compile does: it reads ONE Stack's corpus,
+  // and the mutation mount is where a request's Stack is settled. It writes nothing, and it is
+  // claimed before the resolution surface so the dispatcher stays one ordered list of paths.
+  if (await claimLintRoute(root, req, res, pathname, deps)) return true;
   // The pending-resolution surface is its own module: it is claimed here so this file stays the
   // single dispatch point for the mount, and the origin policy runs before any of its routes.
   if (isResolutionRequest(req, pathname)) {
