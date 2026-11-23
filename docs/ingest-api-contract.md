@@ -1,0 +1,1551 @@
+# Ingest HTTP API contract
+
+The contract a frontend author builds an ingest client against: which surface to call, every
+route, every request field, every response status and body, and how the async job model works.
+
+**Read-derived, not executed.** `node_modules` is absent in the worktree this document was
+measured in, so no live server was started and no endpoint was curled. Every endpoint in this
+document carries a `Provenance:` line, and all of them read `Provenance: read from code`.
+Anything that could not be established from code is marked `UNVERIFIED` in
+[§10 Gaps](#10-gaps-and-unverified-items) together with the exact command that came back empty.
+
+---
+
+## 1. Head measured at
+
+| Fact | Value | How |
+| --- | --- | --- |
+| Commit | `ad8013c0e9c6d3022853d505f9986b92ff5701c0` | `git rev-parse HEAD` |
+| Branch | `docs/ingest-api-contract` | `git branch --show-current` |
+| Date (UTC) | 2026-11-23 | `date -u` → `Mon Nov 23 06:49:25 PM UTC 2026` |
+| Node | `v24.21.0` | `node -v` |
+| `node_modules` | absent | `ls -d node_modules` → no output |
+
+`git branch -a --list '*flow-surface-parity*'` printed exactly:
+
+```
++ feat/flow-surface-parity
+```
+
+**`feat/flow-surface-parity` is in flight** (the leading `+` means it is checked out in another
+worktree). It may change this surface. **This document must be re-verified after that branch
+lands**; treat every statement below as true only at the commit above.
+
+---
+
+## 2. The surface decision — read this before writing a client
+
+There are **two** HTTP surfaces with different prefixes. They are served by **one process, one
+listener, one port**, and a client reaches them with the same base URL. They are not the same
+contract:
+
+| | **Host/viewer surface** | **KG service surface** |
+| --- | --- | --- |
+| Prefix | `/api/ingest…`, `/api/compile` | `/stacks/:stackId/documents/:doc_id/ingest`, `…/compile` |
+| Owner | `packages/api/src/host/api.ts`, `api-resolutions.ts`, `packages/wiki/src/viewer/api-ingest-jobs.ts` | `packages/llmwiki-kg/ts/src/routes/ingest/router.ts` |
+| Trust boundary | Origin / `Sec-Fetch-Site`, **fail-CLOSED (403)** | `X-API-Key`, **fail-OPEN when unset** |
+| Error envelope | `{"error": {"code", "message"}}` | FastAPI `{"detail": …}` |
+| **Frontend contract?** | **YES — target this one** | **NO — internal service surface** |
+
+The trust-boundary and envelope split is stated by the host itself, verbatim
+(`packages/api/src/host/server.ts:11-15`):
+
+```
+ * | | viewer | knowledge graph |
+ * | --- | --- | --- |
+ * | Trust boundary | Origin / Sec-Fetch-Site, fail-CLOSED (403) | X-API-Key, fail-OPEN when unset |
+ * | `/health` shape | rich counts (`/api/health`) | pinned `{status, service, version}` |
+ * | Error envelope | `writeJsonError(code, message)` | FastAPI `{detail}` |
+```
+
+and named as a decision at `packages/api/src/host/server.ts:22-28`:
+
+```
+ * The chosen boundary is fail-open for the graph routes and fail-closed for the
+ * viewer. That is expressed by WHERE each policy runs: the viewer handler applies
+ * its origin check to every request it receives, and the graph app is mounted
+ * under a path prefix that the viewer never sees.
+```
+
+**A frontend client targets `/api/ingest…` and `/api/compile`.** The KG `/stacks/.../ingest`
+and `/stacks/.../compile` routes are the knowledge-graph service's own API (a fidelity port of a
+Python reference server); they are reachable through the same listener because the host
+re-serves the whole graph sub-app, but they are not the frontend contract and they answer a
+different, larger, `X-API-Key`-shaped API.
+
+### 2.1 `GRAPH_PATH_PREFIXES`, verbatim, and how the host re-serves a KG path
+
+`packages/api/src/host/server.ts:721-729`:
+
+```ts
+const GRAPH_PATH_PREFIXES = [
+  "/domain",
+  "/health",
+  "/stacks",
+  "/aks",
+  "/documents",
+  "/ingest",
+  "/synthesize",
+] as const;
+```
+
+The predicate that consumes it, `packages/api/src/host/server.ts:731-739`:
+
+```ts
+function isGraphPath(url: string | undefined): boolean {
+  if (url === undefined) return false;
+  const pathname = url.split("?")[0] ?? "/";
+  return GRAPH_PATH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+```
+
+The dispatcher hands any matching request to the graph sub-app
+(`packages/api/src/host/server.ts:632-637`):
+
+```ts
+    if (graph !== undefined && isGraphPath(req.url)) {
+      // The graph app is a full Express app; handing it the request keeps its
+      // middleware order (cors, 405 shim, json parser) exactly as tested.
+      graph(req, res);
+      return;
+    }
+```
+
+and the graph sub-app is `createApp()` from the KG package, constructed with **no arguments**
+(`packages/api/src/host/server.ts:578-580`):
+
+```ts
+function createGraphApp(): GraphApp {
+  return createApp();
+}
+```
+
+Because matching is on **segment boundaries** (`prefix/`), `/api/ingest` does **not** match the
+`/ingest` graph prefix — the leading segment is `api`, not `ingest`. It therefore falls through
+to the mutation mount:
+
+- `packages/api/src/host/api.ts:818-821` — `POST /api/ingest`
+- `packages/api/src/host/api.ts:823-826` — `POST /api/compile`
+- `packages/api/src/host/api-resolutions.ts:52` — `/api/ingest/resolutions`
+- `packages/wiki/src/viewer/api-ingest-jobs.ts:53,56` — `GET /api/ingest/jobs` and `GET /api/ingest/jobs/:id`
+
+### 2.2 Both surfaces are the SAME process and the SAME port
+
+One `http.createServer` handler answers everything, dispatching per request
+(`packages/api/src/host/server.ts:853-869`, one listener), bound once
+(`packages/api/src/host/server.ts:875`):
+
+```ts
+  await listenOn(server, port, host);
+```
+
+Dispatch order inside that one handler: tenant prefix → MCP → graph (`isGraphPath`) → `/api`
+mutation mount → viewer. The `/api` mount is conditional
+(`packages/api/src/host/server.ts:642-650`):
+
+```ts
+    if (projectRoot !== undefined) {
+      handleApiRequest(projectRoot, req, res, apiDeps)
+        .then((handled) => {
+          if (handled) return;
+          viewer(req, res).catch(() => writeFallbackError(res));
+        })
+        .catch(() => writeFallbackError(res));
+      return;
+    }
+```
+
+> **Consequence for a client:** if the host was started **without a project root**, the `/api`
+> mutation mount is absent entirely and `/api/ingest` falls through to the viewer, which answers
+> its own 404 — `{"error":{"code":"not_found","message":"POST /api/ingest"}}`
+> (`packages/wiki/src/viewer/server.ts:228-231`). A frontend must treat "`POST /api/ingest` returns
+> a viewer `not_found`" as "this server was not started to mutate a project", not as "wrong path".
+
+Bind defaults and how they are set:
+
+| Setting | Default | Source |
+| --- | --- | --- |
+| Host address (library default) | `127.0.0.1` | `packages/api/src/host/server.ts:106-107` (`DEFAULT_HOST_ADDRESS`) |
+| Port (library default, only when `port` is `undefined`) | `4173` | `packages/api/src/host/server.ts:104-105` (`DEFAULT_HOST_PORT`) |
+| CLI host default | `127.0.0.1` (`LOOPBACK_HOST`) | `packages/api/src/serve-bind.ts:27`, `:62` |
+| CLI port default when `--port` is absent | `0` → **OS-assigned ephemeral port** | `packages/api/src/serve-bind.ts:101-108` |
+| CLI wiring | `resolveBindConfig` → `startHost({host, port})` | `packages/api/src/main.ts:326`, `:353-356` |
+| Container port | `4173` unless `LLMWIKI_PORT` overrides it | `docker/entry.sh:81` |
+| Container host | `LLMWIKI_HOST`, else the container's default-route IPv4 (else `127.0.0.1`) | `docker/entry.sh:82`, `default_route_host` at `:56-72` |
+
+**The TypeScript library reads no environment variable for host or port.**
+`grep -rn "LLMWIKI_HOST\|LLMWIKI_PORT" --include=*.ts packages/api/src` returns nothing, and the bind
+comes from the `host --host/--port` flags (`--host` must be paired with `--allow-lan`,
+`packages/api/src/serve-bind.ts:68-74`).
+
+**A container does, through two shell variables that become those flags.** `docker/entry.sh:80-89`
+resolves them before it execs the host (`docker/entry.sh:81-82`, quoted):
+
+```bash
+  port="${LLMWIKI_PORT:-4173}"
+  host="${LLMWIKI_HOST:-$(default_route_host)}"
+```
+
+So `LLMWIKI_PORT` **defaults to `4173`**, and `LLMWIKI_HOST` defaults to the container's own
+non-internal IPv4, preferring the Docker `eth*` interface and falling back to `127.0.0.1` when no
+address resolves (`docker/entry.sh:56-72`). An empty resolved host is the one branch that drops both
+`--host` and `--allow-lan` (`docker/entry.sh:83-87`). The compose files forward the same two names:
+`LLMWIKI_HOST: ${LLMWIKI_HOST:-127.0.0.1}` (`docker-compose.yml:167`), `LLMWIKI_PORT:
+${LLMWIKI_PORT:-4173}` (`docker-compose.hub.yml:71`), `LLMWIKI_HOST` again at
+`docker-compose.hub.yml:75`.
+
+> **A frontend cannot hardcode a port.** The CLI's default is an ephemeral port; the readiness
+> line printed at startup (`buildReadyUrl`, `packages/api/src/serve-bind.ts:95-98`) is the base URL
+> to use. Wildcard binds are rejected (`packages/api/src/serve-bind.ts:77-83`).
+
+### 2.3 Does the first-party frontend call `/api/ingest`? **No.**
+
+The bundled viewer UI does **not** call `/api/ingest` or `/api/compile`. The evidence:
+
+```
+$ grep -rn "api/ingest\|api/compile" packages/wiki/src/viewer/assets packages/wiki/src/viewer/shell.ts
+(exit 1 — no matches)
+```
+
+What the viewer assets do call instead (`grep -rn "fetch(\"/api\|fetch('/api\|fetch(\`/api" packages/wiki/src/viewer/assets/*.js`):
+
+```
+packages/wiki/src/viewer/assets/viewer-connections.js:69:    const response = await fetch("/api/graph");
+packages/wiki/src/viewer/assets/viewer-graph.js:743:    const res = await fetch('/api/graph', { credentials: 'same-origin' });
+```
+
+The viewer's own registered read routes are `/api/pages`, `/api/index`, `/api/health`,
+`/api/search`, `/api/graph`, `/api/reviews`, plus the prefix routes `/api/page/`, `/api/source/`
+and `/api/ingest/jobs` (`packages/wiki/src/viewer/server.ts:313-317`, `:323-332`, `:342-344`).
+Only the job **reads** are ingest-related; nothing in the UI posts an ingest.
+
+**Explicitly stated, because it matters to a client author:** in this repository the first-party
+browser UI never posts an ingest. The `/api/ingest` mutation surface has no in-repo browser
+caller; its in-repo consumers are the CLI/MCP paths and the test harnesses
+(`packages/api/src/host/recovery-host.ts` is a **test-only** HTTP client — every importer of it is
+a `*.test.ts` under `packages/api/src/host/`). A frontend built against this document is the
+first browser client of that surface, which is exactly why this contract has to be explicit.
+
+### 2.4 Does the re-served KG ingest route enforce `X-API-Key` through the host?
+
+**Yes structurally, but it is fail-OPEN unless `AKS_API_KEY` is set in the process environment.**
+
+The ingest router mounts auth for the whole router (`packages/llmwiki-kg/ts/src/routes/ingest/router.ts:183`):
+
+```ts
+  router.use(deps.apiKey);
+```
+
+`deps.apiKey` defaults to the process-wide `requireApiKey`
+(`packages/llmwiki-kg/ts/src/routes/ingest/router.ts:106-110`, `DEFAULT_DEPENDENCIES`), and the
+host constructs the graph app with no overrides (`packages/api/src/host/server.ts:578-580`). The
+header name and the comparison (`packages/llmwiki-kg/ts/src/auth.ts:33-40`, `:56-64`):
+
+```ts
+function readApiKey(req: Request): string | undefined {
+  const value = req.headers["x-api-key"];
+```
+```ts
+    if (readApiKey(req) !== cfg.AKS_API_KEY) {
+      res.status(UNAUTHORIZED_STATUS).json({ detail: INVALID_API_KEY_DETAIL });
+      return;
+    }
+```
+
+The open mode is explicit (`packages/llmwiki-kg/ts/src/auth.ts:52-56` — "Pass-through mode —
+server is open") and driven by one env var: `AKS_API_KEY` with default `""` and
+`authEnabled = AKS_API_KEY !== ""` (`packages/llmwiki-kg/ts/src/config.ts:92-94`, `:332`).
+
+**How a client supplies it:** header `X-API-Key: <raw AKS_API_KEY value>`, no `Bearer` prefix,
+compared by exact equality (`packages/llmwiki-kg/ts/src/auth.ts:58-62`). Failure is `401` with
+`{"detail": "Invalid or missing API key. Provide it in the X-API-Key header."}`
+(`packages/llmwiki-kg/ts/src/auth.ts:20-21`, `:63`).
+
+### 2.5 CORS on each surface
+
+**KG service surface: CORS is configured.** A Starlette-compatible middleware runs first
+(`packages/llmwiki-kg/ts/src/server.ts:189-192`):
+
+```ts
+function installMiddleware(app: Express): void {
+  app.use(cors);
+  app.use(createMethodNotAllowed(app));
+  app.use(express.json({ strict: false }));
+}
+```
+
+with `Access-Control-Allow-Origin: "*"` on any request carrying `Origin`
+(`packages/llmwiki-kg/ts/src/server.ts:85-87`) and a full preflight answer listing
+`ALL_METHODS = "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY"`
+(`packages/llmwiki-kg/ts/src/server.ts:30`, `:126-158`).
+
+**Host/viewer surface (`/api/…`): CORS is NOT configured.** The command that came back empty:
+
+```
+$ grep -rn "Access-Control" --include=*.ts packages/wiki/src packages/api/src | grep -v "\.test\."
+(no output)
+```
+
+Instead of CORS, this surface applies the viewer's hardening headers and a **fail-closed origin
+policy** (`packages/api/src/host/api.ts:463-470`):
+
+```ts
+function passesOriginPolicy(req: IncomingMessage, res: ServerResponse, deps: ApiDeps): boolean {
+  applySecurityHeaders(res);
+  if (deps.viewerConfig === undefined) return true;
+  if (validateOriginHeaders(req, deps.viewerConfig)) return true;
+  writeJsonError(res, 403, "forbidden", "rejected by origin policy");
+  return false;
+}
+```
+
+`validateOriginHeaders` rejects a mismatched `Host`, a cross-origin `Origin`, or
+`Sec-Fetch-Site: cross-site` (`packages/wiki/src/viewer/server.ts:388-398`).
+
+> **Consequence, and it is the most likely first integration failure:** a browser client served
+> from a different origin than the host gets **403 `forbidden`** on every `/api` mutation, and
+> there is no CORS preflight answer on that surface. Serve the frontend from the host's own origin
+> (same `Host` and `Origin`, and not `Sec-Fetch-Site: cross-site`).
+
+Also relevant: a body from a `text/plain` content type is still parsed by the bounded reader, but
+the origin policy is what gates it — this is stated as a fixed defect in the module header
+(`packages/api/src/host/api.ts:23-31`).
+
+---
+
+## 3. How this list was derived, and the counts
+
+Two independent enumerations, one per surface, both from route registrations and dispatch tables
+— never from a remembered list.
+
+### 3.1 Host/viewer surface — 9 ingest-related routes
+
+```
+$ grep -rn '"/api/ingest\|"/api/compile' --include=*.ts packages/api/src/host packages/wiki/src/viewer --exclude='*.test.ts'
+packages/api/src/host/api-resolutions.ts:52:const RESOLUTIONS_PATH = "/api/ingest/resolutions";
+packages/api/src/host/api.ts:542:const JOB_PATH_PREFIX = "/api/ingest/jobs/";
+packages/api/src/host/api.ts:818:  if (req.method === "POST" && pathname === "/api/ingest") {
+packages/api/src/host/api.ts:823:  if (req.method === "POST" && pathname === "/api/compile") {
+packages/wiki/src/viewer/api-ingest-jobs.ts:53:export const INGEST_JOBS_PATH = "/api/ingest/jobs";
+packages/wiki/src/viewer/api-ingest-jobs.ts:56:export const INGEST_JOBS_PREFIX = "/api/ingest/jobs/";
+```
+
+Six path literals, expanded through the dispatch tables into **9 (method, path) pairs**:
+
+- `api.ts:818` → `POST /api/ingest`; `api.ts:823` → `POST /api/compile`
+- `JOB_PATH_PREFIX` (`api.ts:542`) + `RETRY_PATH_SUFFIX = "/retry"` (`api.ts:545`) + the method
+  switch at `api.ts:792-797` → `DELETE /api/ingest/jobs/:jobId`, `POST /api/ingest/jobs/:jobId/retry`
+- `INGEST_JOBS_PATH` / `INGEST_JOBS_PREFIX` (`api-ingest-jobs.ts:53,56`) + the viewer's dispatch
+  (`packages/wiki/src/viewer/server.ts:269-271`, registration at `:331`, `:343`) →
+  `GET /api/ingest/jobs`, `GET /api/ingest/jobs/:jobId`
+- `RESOLUTIONS_PATH` (`api-resolutions.ts:52`) + `DECISIONS = ["justify", "reject"]`
+  (`api-resolutions.ts:55`) + `isResolutionRequest` (`:299-302`) → `GET /api/ingest/resolutions`,
+  `POST /api/ingest/resolutions/:token/justify`, `POST /api/ingest/resolutions/:token/reject`
+
+Cross-check that no ingest-related path was missed on this side
+(`grep -rn '"/api/.*\(job\|resolution\|threat\)' …`): the only matches are the four literals
+already listed above, i.e. `/api/ingest/jobs`, `/api/ingest/jobs/`, `/api/ingest/resolutions`.
+**There is no `/api/threat…` route.**
+
+### 3.2 KG service surface — 30 routes in `createApp()`, 2 ingest-related
+
+```
+$ grep -rnE 'router\.(get|post|put|patch|delete|all)\(' --include=*.ts packages/llmwiki-kg/ts/src/routes --exclude='*.test.ts' | wc -l
+29
+```
+
+Output, with the mount prefix from `packages/llmwiki-kg/ts/src/server.ts:222-243` applied:
+
+| Mount | Prefix | Registrations |
+| --- | --- | --- |
+| `createStacksRouter` | `/stacks` | `POST /`, `GET /`, `GET /:stackId`, `PATCH /:stackId`, `DELETE /:stackId` (`routes/stacks.ts:706-710`) |
+| `createStackGraphRouter` | root | `GET /domain/kg/stacks/{stackId}/graph`, `…/graph/health` (`routes/stack_graph.ts:274-275`) |
+| `createAksRouter` | `/aks/v1` | `GET /entities`, `GET /entities/:name`, `GET /traverse`, `POST /context`, `GET /export` (`routes/aks.ts:65-69`) |
+| `createPagesRouter` | `/aks/v1/pages` | `GET /:entity_name`, `GET /` (`routes/pages/router.ts:53-54`) |
+| `createBackfeedRouter` | `/aks/v1/backfeed` | `POST /flag`, `GET /queue`, `POST /approve`, `POST /reject`, `GET /:item_id` (`routes/backfeed/router.ts:52-57`) |
+| `createDocumentsRouter` | root | `POST /stacks/:stackId/documents`, `GET /stacks/:stackId/documents`, `GET …/documents/:doc_id`, `DELETE …/documents/:doc_id` (`routes/documents/router.ts:60-63`) |
+| **`createIngestRouter`** | root | **`POST /stacks/:stackId/documents/:doc_id/ingest`** (`routes/ingest/router.ts:185`), **`POST /stacks/:stackId/documents/:doc_id/compile`** (`routes/ingest/router.ts:189`) |
+| `createSynthesizeRouter` | root | `POST /stacks/:stackId/synthesize-descriptions`, `POST /aks/v1/entities/:name/synthesize-description` (`routes/synthesize/router.ts:52-56`) |
+| `createReclassifyRouter` | root — mounted **inside** `createIngestRouter`, **not** by `createApp()` (`router.use(createReclassifyRouter(…))`, `routes/ingest/router.ts:190-199`) | `POST /stacks/:stackId/reclassify` (`routes/reclassify/router.ts:167`) |
+| `createClassificationLogRouter` | root — mounted **inside** `createIngestRouter`, **not** by `createApp()` (`router.use(createClassificationLogRouter(…))`, `routes/ingest/router.ts:200-207`) | `POST /stacks/:stackId/classification-log/prune` (`routes/classification-log/router.ts:261`) |
+
+**Two of those rows are nested, and the mount column says so.** `installRouters` makes exactly
+eight `app.use` calls (`packages/llmwiki-kg/ts/src/server.ts:222-243`); the reclassify and
+classification-log routers are mounted by `createIngestRouter` on itself
+(`routes/ingest/router.ts:190-207`), so no root-level mount exists for either. That is routing
+only — both still answer at the absolute paths they declare, because each module carries its full
+path.
+
+**The arithmetic.** The `29` the grep prints is **29 registrations, one per matched line**; the
+multi-line `router.post(` at `routes/synthesize/router.ts:53` is its own registration (its path is
+on `:54`, and `:52` is a second, separate one written on a single line), so nothing is
+double-counted and nothing has to be subtracted. Then add the one route a `router.*` grep cannot
+see:
+
+**29 router registrations + `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:196-204`)
+= 30 routes mounted by `createApp()`.**
+
+`createKgApp` — the KG package's own standalone app — adds a 31st route *on top of those*,
+`app.all(MCP_HTTP_PATH, …)` → `/mcp` (`packages/llmwiki-kg/ts/src/app.ts:81-87`). That belongs to
+the KG process's own listener (`packages/llmwiki-kg/ts/src/index.ts:41`), **not to this host**: the
+host builds `createApp()` directly (`packages/api/src/host/server.ts:578-580`) and serves its own
+`/mcp` (§3.4).
+
+**Ingest-related subset: 2.** Routes whose path contains `ingest`, `compile`, `job`, `resolution`
+or `threat`:
+
+```
+$ grep -rnE 'router\.(get|post|put|patch|delete|all)\(\s*"[^"]*(threat|job|resolution)' --include=*.ts packages/llmwiki-kg/ts/src/routes --exclude='*.test.ts' | wc -l
+0
+```
+
+Zero: the KG service has **no** job route, **no** resolution route and **no** threat route. Its
+only path-keyword ingest routes are the two pipeline phases registered by `createIngestRouter`.
+
+### 3.3 Totals
+
+| Surface | Ingest-related endpoints |
+| --- | --- |
+| Host/viewer `/api` (REST) | **9** |
+| KG service `/stacks/.../documents/...` | **2** |
+| **Total in this contract** | **11** |
+| Host `/mcp` — MCP/JSON-RPC transport (§3.4): reachable and ingest-capable, **not** this contract | **1** |
+| **Ingest-capable request paths on the host's one port** | **12** |
+
+Four more routes are *adjacent* (document upload, reclassify, classification-log prune, synthesize)
+and are listed in [§7](#7-adjacent-routes-documented-but-not-part-of-the-contract) so nothing is
+hidden, but they are not part of the 11.
+
+### 3.4 The ingest entry point that is **not** REST: `/mcp`
+
+The host's listener serves one further ingest-capable request path. It is in this population
+**only so the list is complete**: it is a **JSON-RPC/MCP transport, not part of this REST
+contract**, and **a frontend client must not target it** — its bodies are MCP protocol frames, not
+resources, and nothing a browser needs lives behind it.
+
+**Registration.** One constant, so the mount and the path test cannot drift:
+`export const MCP_HTTP_PATH = "/mcp";` (`packages/api/src/host/mcp-http.ts:91-92`), with its
+predicate beside it (`isMcpHttpPath`, `mcp-http.ts:125-130`).
+
+**Mount.** Built only when the host serves a project *and* an MCP server factory was supplied —
+`createMcpHttpHandler(options.mcpServerFactory, host, boundPortHolder)`
+(`packages/api/src/host/server.ts:845-852`), handed to the dispatcher at `:864`, and **claimed
+before the graph and before the viewer** (`packages/api/src/host/server.ts:626-631`), because the
+viewer registers no `/mcp` and would otherwise answer its own 404. Without a project root the route
+is simply absent; `/mcp` then falls through to the viewer's `404`
+(`packages/wiki/src/viewer/server.ts:228-231`).
+
+**Why it counts as ingest-capable.** The tool union it serves names the ingest tools themselves —
+`ingest_source`, `compile_wiki`, `ingest_jobs_list`, `ingest_job_status`, `ingest_job_delete`
+(`WIKI_MCP_TOOL_NAMES`, `packages/wiki/src/mcp/tool-names.ts:39-46`), registered at
+`packages/wiki/src/mcp/tools.ts:70-71` (`ingest_source`) and `:113-114` (`compile_wiki`), and
+composed into the union server at `packages/api/src/host/mcp-union.ts:121-127`. An `ingest_source`
+call reaches the same service `POST /api/ingest` reaches; it is a different **transport**, not a
+different capability.
+
+**What it answers, stated so nobody mistakes it for REST.** `GET` and `POST` reach the transport;
+`DELETE` answers `405` with `Allow: GET, POST` (`packages/api/src/host/mcp-http.ts:240-247`). The
+body is bounded at 1 MiB (`mcp-http.ts:95-101`), and an absent or unparseable JSON body answers
+`400` with the JSON-RPC parse error
+`{"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error: body must be a JSON object"},"id":null}`
+(`mcp-http.ts:103-108`, `:217-222`). Its policy is the **graph's** `X-API-Key`, not the viewer's
+origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:143-144`, `:236-238`).
+
+---
+
+## 4. Endpoint index
+
+| # | Surface | Method | Path as written in code | Effective served path | Handler | Purpose |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | host | POST | `"/api/ingest"` | `POST /api/ingest` | `handleIngest`, `packages/api/src/host/api.ts:261` | Ingest one source **and** compile the wiki in one call (or queue it with `async:true`) |
+| 2 | host | POST | `"/api/compile"` | `POST /api/compile` | `handleCompile`, `packages/api/src/host/api.ts:492` | Compile the wiki from `sources/` without ingesting |
+| 3 | host | GET | `INGEST_JOBS_PATH` | `GET /api/ingest/jobs` | `handleApiIngestJobs`, `packages/wiki/src/viewer/api-ingest-jobs.ts:220` | List ingest jobs this host knows |
+| 4 | host | GET | `INGEST_JOBS_PREFIX` | `GET /api/ingest/jobs/:jobId` | `writeOneJob`, `packages/wiki/src/viewer/api-ingest-jobs.ts:331` | One job's state, with a derived `statusReason` |
+| 5 | host | DELETE | `JOB_PATH_PREFIX` | `DELETE /api/ingest/jobs/:jobId` | `handleJobDelete`, `packages/api/src/host/api.ts:690` | Clear a settled job row |
+| 6 | host | POST | `JOB_PATH_PREFIX + "/retry"` | `POST /api/ingest/jobs/:jobId/retry` | `handleJobRetry`, `packages/api/src/host/api.ts:742` | Re-run a settled job's source as a **new** job |
+| 7 | host | GET | `RESOLUTIONS_PATH` | `GET /api/ingest/resolutions?stackId=` | `handleList`, `packages/api/src/host/api-resolutions.ts:198` | List the blocked ingests waiting on a human |
+| 8 | host | POST | `${RESOLUTIONS_PATH}/:token/justify` | `POST /api/ingest/resolutions/:token/justify` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:271` | Accept the block: publish the held artifact |
+| 9 | host | POST | `${RESOLUTIONS_PATH}/:token/reject` | `POST /api/ingest/resolutions/:token/reject` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:271` | Refuse the block, name the change |
+| 10 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185` | Phase one: chunk + embed a stored document |
+| 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189` | Phase two: extract the graph from stored chunks |
+| 12 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `createMcpHttpHandler`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
+
+---
+
+## 5. Host surface (`/api/…`) — the frontend contract
+
+Most responses on this surface are written by `writeJson` / `writeJsonError`
+(`packages/wiki/src/viewer/respond.ts:21-35`):
+
+```ts
+export function writeJson(res: ServerResponse, status: number, body: unknown): void {
+```
+```ts
+export function writeJsonError(
+  res: ServerResponse,
+  status: number,
+  code: string,
+  message: string,
+): void {
+  writeJson(res, status, { error: { code, message } });
+```
+
+So when a **route** answers an error itself, the envelope is
+`{"error":{"code":"…","message":"…"}}` — not the FastAPI `{"detail": …}` shape the KG surface
+uses. A client must branch on `error.code`.
+
+**One response on this surface is not written that way, and a client must be ready for it.**
+`writeFallbackError` (`packages/api/src/host/server.ts:698-702`) answers a bare `500` with an
+**empty body** and no `Content-Type`:
+
+```ts
+function writeFallbackError(res: ServerResponse): void {
+  if (!res.headersSent) res.statusCode = 500;
+  res.end();
+}
+```
+
+It is the dispatcher's catch-all, used on every path a handler can throw through
+(`packages/api/src/host/server.ts:621`, `:623`, `:629`, `:646`, `:651`), and it is **reachable from
+the ingest surface**: the jobs reads rethrow anything that is not the host's own unnamed-Stack
+refusal (`packages/wiki/src/viewer/api-ingest-jobs.ts:272-275`), and any viewer-path throw lands
+here too. **A `500` with zero bytes on the wire is therefore a real answer.** Treat it as a fatal,
+opaque server fault: there is no `error.code` to branch on, so none of the per-endpoint tables below
+can describe its body.
+
+### 5.1 `POST /api/ingest`
+
+`Provenance: read from code`
+
+**Request.** Validated by **hand-rolled parsing, not a Zod schema**: `readJsonBody`
+(`packages/api/src/host/api-resolutions.ts:85-107`) then `readIngestRequest`
+(`packages/api/src/host/api.ts:286-312`). The accepted shape is the `IngestRequest` interface
+(`packages/api/src/host/api.ts:115-137`), quoted:
+
+```ts
+interface IngestRequest {
+  readonly source: string;
+  /** Set false to ingest without compiling; defaults to compiling. */
+  readonly compile?: boolean;
+  readonly async?: boolean;
+  readonly stackId?: string;
+}
+```
+
+| Field | Type | Required | Default | Bounds / validation | Source |
+| --- | --- | --- | --- | --- | --- |
+| `source` | string | **yes** | — | must be a string; `trim() !== ""`; otherwise `400` | `api.ts:295-300` |
+| `compile` | boolean | no | `true` (compiles) | only `false` is meaningful (`request.compile === false`) | `api.ts:211`, `:430-434` |
+| `async` | boolean | no | `false` (synchronous) | only `true` is meaningful (`request.async === true`) | `api.ts:269-272` |
+| `stackId` | string | conditional | none | shape-checked by `stackIdProblem` → `400`; with a database configured, a request that names **no** Stack is refused `409` | `api.ts:329-341`, `:359-373` |
+
+**Unknown fields are silently ignored, not rejected.** The handler *casts* the parsed body instead
+of validating it — `const request = body.value as IngestRequest | undefined`
+(`packages/api/src/host/api.ts:295`) — and spreads the object into the request as it stands at
+`:315`. Only `source` is actually inspected, and it is re-checked with `typeof` at `:296-300`. So
+`{"Source": "https://…"}` is a `400` for a missing `source`, while
+`{"source": "https://…", "extra": 1}` is a normal `200` with `extra` never read. **The contract is
+the four fields above, and only those four are read.**
+
+Bounds a frontend must know before it hits them:
+
+- **Body size cap: 65 536 bytes.** `MAX_BODY_BYTES = 1024 * 64` (`api-resolutions.ts:49`), enforced
+  at `:95-99` → `413` `{"error":{"code":"invalid_request","message":"body exceeds 65536 bytes"}}`.
+- **Content type is irrelevant to parsing** — `readJsonBody` parses the raw stream
+  (`api-resolutions.ts:95-106`); the origin policy is the gate (see §2.5).
+- `stackId` may also be supplied as a **query parameter**, and the query wins:
+  `resolveRequestStack` returns `fromQuery ?? request?.stackId` (`api.ts:386-392`). This exists so
+  write and read use one shape (`api.ts:378-385`).
+
+**Success — synchronous (default): `200`**
+
+Body is `IngestResult` spread plus `compiled` (`packages/api/src/host/api.ts:435`, `:440`).
+`IngestResult` is `packages/wiki/src/utils/types.ts:522-532`:
+
+| Field | Type | Note |
+| --- | --- | --- |
+| `filename` | string | path of the written source, relative to `sources/` |
+| `charCount` | number | characters ingested |
+| `truncated` | boolean | content exceeded the ingest limit |
+| `source` | string | the source you sent |
+| `sourceType` | string? | `"web" \| "file" \| "image" \| "pdf" \| "docx" \| "transcript"` (`utils/types.ts:517`); absent on legacy results |
+| `writeStatus` | `"created" \| "updated" \| "unchanged"` | `utils/types.ts:520` |
+| `compiled` | `CompileResult \| null` | `null` only when you sent `"compile": false` (`api.ts:433-436`) |
+| `compileBusy` | boolean | present on the non-null-compile path; `true` when the compile never started because another mutation held the lock (`api.ts:437-441`) |
+
+`CompileResult` (`packages/wiki/src/utils/types.ts:193-210`): `compiled` (number), `skipped`
+(number), `deleted` (number), `concepts` (string[]), `pages` (string[]), `errors` (string[]),
+`busy` (`true`, optional).
+
+*Shape derived from code, values illustrative:*
+
+```json
+{
+  "filename": "2026-11-23-example.md",
+  "charCount": 4821,
+  "truncated": false,
+  "source": "https://example.com/article",
+  "sourceType": "web",
+  "writeStatus": "created",
+  "compiled": {
+    "compiled": 3,
+    "skipped": 0,
+    "deleted": 0,
+    "concepts": ["Example Concept"],
+    "pages": ["wiki/example-concept.md"],
+    "errors": []
+  },
+  "compileBusy": false
+}
+```
+
+**Success — asynchronous (`"async": true`): `202`**
+
+`IngestJobAccepted` (`packages/api/src/host/api.ts:231-237`, written at `:238`, type at
+`packages/wiki/src/services/ingest/jobs/types.ts:326-332`):
+
+```ts
+export interface IngestJobAccepted {
+  readonly jobId: string;
+  readonly status: IngestStatus;
+  readonly stage: IngestStage | "queued";
+  readonly ingest: IngestDimensionState;
+  readonly compile: CompileDimensionState;
+}
+```
+
+```json
+{
+  "jobId": "ing_01JEXAMPLE0000000000000000",
+  "status": "queued",
+  "stage": "queued",
+  "ingest": { "status": "queued", "attempts": [] },
+  "compile": { "status": "queued", "progress": null }
+}
+```
+
+**Every error status on this endpoint**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side before the status? |
+| --- | --- | --- | --- | --- |
+| `413` | `{"error":{"code":"invalid_request","message":"body exceeds 65536 bytes"}}` | `api-resolutions.ts:95-99` via `api.ts:291-294` | **Fatal** for this request; the request was never parsed | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"body is not valid JSON"}}` | `api-resolutions.ts:100-105` via `api.ts:291-294` | **Fatal** | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"body must be {\"source\": \"<url-or-path>\"}"}}` | `api.ts:296-300` | **Fatal** | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem text>"}}` | `api.ts:334-340` | **Fatal** (fix the id) | Nothing |
+| `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `api.ts:463-470` | **Fatal** — the client is misdeployed (see §2.5) | Nothing |
+| `409` | `{"error":{"code":"stack_unnamed","message":"This request named no Stack, and a database is configured: name one with ?stackId=."}}` | `packages/wiki/src/viewer/respond.ts:61-67`, written by `writeStackRefusal` (`respond.ts:113-115`) from `api.ts:305-308` | **Must branch** — add `?stackId=` (or `stackId` in the body) and retry | Nothing |
+| `404` | `{"error":{"code":"unknown_stack","message":"No Stack '<id>' exists."}}` | `respond.ts:81-91` | **Must branch** — a wrong Stack id, not a retry | Nothing |
+| `404` | `{"error":{"code":"stack_inactive","message":"Stack '<id>' exists but is inactive, so it cannot serve this request."}}` | `respond.ts:83-89` | **Must branch** — pick another Stack | Nothing |
+| `503` | `{"error":{"code":"stack_lookup_failed","message":"Could not verify Stack '<id>': <detail>"}}` | `respond.ts:103-110` | **Must branch** — retryable infrastructure failure | Nothing |
+| `500` | `{"error":{"code":"internal_error","message":"<error.message>"}}` | `respondThrow`, `api-resolutions.ts:137-149` | Fatal (surface the message) | **Possibly yes** — this is the generic catch; a failure after `ingestSource` began may have written the source file. Ingest is `writeStatus`-idempotent (`created`/`updated`/`unchanged`), so a retry is safe |
+| `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:138-141` | **Must branch** — retryable lock contention | Nothing |
+| `409` | `{"code":"ingest_blocked_by_threat","message":"ingest blocked: a high threat requires human review","pending":{…}\|null}` | `api-resolutions.ts:117-125` | **Must branch** — the block is answerable (§8) | **Nothing** — the coordinator discards prepared writes before throwing (`packages/wiki/src/dimensions/coordinator.ts:626-647`) |
+| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track ingest jobs"}}` | `api.ts:210-216` | **Must branch** — only on `async:true`, when no job registry is mounted | Nothing |
+| `500` | `{"error":{"code":"internal_error","message":"<MissingDimensionsPortError message>"}}` | `api.ts:225-231` via `respondToThrow` | Fatal — a wiring defect | Nothing |
+
+The `413`/`400`-on-body cases share one reader, which is why the messages come from
+`api-resolutions.ts` and are re-wrapped by `api.ts`.
+
+### 5.2 `POST /api/compile`
+
+`Provenance: read from code`
+
+**Request: query string only, no body.** `?stackId=` is read by `resolveRequestStack(req, undefined)`
+(`packages/api/src/host/api.ts:500`). The module comment states why: "a compile carries no body
+to put a Stack in" (`api.ts:497-499`).
+
+| Field | Type | Required | Default | Bounds | Source |
+| --- | --- | --- | --- | --- | --- |
+| `stackId` (query) | string | conditional | none | `stackIdProblem` → `400`; `409 stack_unnamed` when a database is configured and none is named | `api.ts:500-512` |
+
+**Success `200`:** `CompileResult` spread plus a `dimensions` report
+(`packages/api/src/host/api.ts:530`): `{...result, dimensions: compileReportOf(result)}`.
+Keys: `compiled`, `skipped`, `deleted`, `concepts[]`, `pages[]`, `errors[]`, plus the additive
+`dimensions` key (`api.ts:526-530`).
+
+`dimensions` is an **array, never an object**: `compileReportOf` returns
+`readonly DimensionOutcome[]` (`packages/api/src/host/compile-report.ts:79-85`). It always carries
+one entry per known dimension, in canonical order — `wiki` then `kg` (`KNOWN_DIMENSIONS`,
+`packages/wiki/src/dimensions/activation.ts:128`). This route composes `wiki` only, so `wiki` is
+`succeeded` with a summary built from the run's own counts (`compile-report.ts:61-67`) and `kg` is
+`skipped` / `not-in-route` (`packages/wiki/src/dimensions/report.ts:108`).
+
+*Shape derived from code, values illustrative:*
+
+```json
+{
+  "compiled": 0,
+  "skipped": 2,
+  "deleted": 0,
+  "concepts": [],
+  "pages": [],
+  "errors": [],
+  "dimensions": [
+    {
+      "name": "wiki",
+      "status": "succeeded",
+      "summary": "wiki: compiled=0 skipped=2 deleted=0 concepts=0 pages=0 errors=0"
+    },
+    { "name": "kg", "status": "skipped", "reason": "not-in-route" }
+  ]
+}
+```
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api.ts:501-507` | Fatal | Nothing |
+| `403` | origin policy | `api.ts:463-470` | Fatal | Nothing |
+| `409` | `stack_unnamed` / `404` `unknown_stack` / `404` `stack_inactive` / `503` `stack_lookup_failed` | `respond.ts:61-110` via `api.ts:508-512` | **Must branch** | Nothing ("a refused compile takes no lock, passes no journal gate, reads no page and writes no artifact" — `api.ts:484-486`) |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `api.ts:522-525` | **Must branch** — retryable, the compile never started | Nothing |
+| `500` | `internal_error` | `api.ts:531-533` | Fatal | Possibly (a compile that began may have written pages; compile is repeatable) |
+| `500` | **empty body — 0 bytes, no `Content-Type`** | `writeFallbackError`, `packages/api/src/host/server.ts:698-702`, reached through the dispatcher's catch (`:646`, `:651`) | Fatal, opaque — nothing to parse, no `error.code` | Possibly |
+
+### 5.3 `GET /api/ingest/jobs`
+
+`Provenance: read from code`
+
+**Request:** optional `?stackId=`. `namedIdOf` reads and trims it (`api-ingest-jobs.ts:295-297`);
+`jobRequest` shape-validates it (`:309-318`). No body.
+
+| Field | Type | Required | Default | Bounds | Source |
+| --- | --- | --- | --- | --- | --- |
+| `stackId` (query) | string | no | host's own view | `stackIdProblem` → `400 invalid_stack_id` | `api-ingest-jobs.ts:231-234`, `:310-311` |
+
+**Success `200`:** `{"jobs": [<IngestJob>…]}` (`api-ingest-jobs.ts:268`). Durable listings are
+capped at **50** rows: `DURABLE_LIST_LIMIT = 50` (`api-ingest-jobs.ts:50`), newest transition
+first (`:357-370`). Live entries win over durable ones with the same id (`:346-370`).
+
+`IngestJob` (`packages/wiki/src/services/ingest/jobs/types.ts:236-302`): `id`, `source`,
+`createdAt`, `updatedAt`, `ingest`, `compile`, optional `dimensions`
+(`readonly DimensionOutcome[]`, `types.ts:265` — element shape in [§9.3](#93-the-job-model)), optional
+`statusReason`, optional `stalledSince`, optional `abandonedAt`. `statusReason` is `{reason, kind}`
+with `kind: "observed" | "derived"` (`types.ts:313-318`) and is attached **by the read**, never
+stored (`status.ts:257-270`).
+
+*Shape derived from code, values illustrative:*
+
+```json
+{
+  "jobs": [
+    {
+      "id": "ing_01JEXAMPLE0000000000000000",
+      "source": "https://example.com/article",
+      "createdAt": "2026-11-23T18:30:00.000Z",
+      "updatedAt": "2026-11-23T18:31:02.000Z",
+      "ingest": { "status": "succeeded", "stage": "journaling", "attempts": [], "endedAt": "2026-11-23T18:30:41.000Z" },
+      "compile": { "status": "busy", "progress": null, "retryable": true, "message": "Another compile holds the lock; retry." },
+      "statusReason": { "reason": "Compile did not start: the lock was held by another mutation.", "kind": "observed" }
+    }
+  ]
+}
+```
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track ingest jobs"}}` | `api-ingest-jobs.ts:225-229` | **Must branch** — this host keeps no jobs; stop polling | Nothing |
+| `400` | `{"error":{"code":"invalid_stack_id","message":"<stackIdProblem>"}}` | `api-ingest-jobs.ts:230-234` | Fatal | Nothing |
+| `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `packages/wiki/src/viewer/server.ts:222-226` (policy at `:388-398`) | Fatal | Nothing |
+| `409`/`404`/`404`/`503` | `stack_unnamed` / `unknown_stack` / `stack_inactive` / `stack_lookup_failed` | `api-ingest-jobs.ts:235-241`, `respond.ts:61-110` | **Must branch** | Nothing |
+| `409` | `{"error":{"code":"stack_unnamed","message":…}}` | `api-ingest-jobs.ts:261-275` (host's own view with an unnamed authority) | **Must branch** — poll with `?stackId=` | Nothing |
+| `500` | **empty body — 0 bytes, no `Content-Type`** | `writeFallbackError`, `packages/api/src/host/server.ts:698-702`. `answerJobRead` rethrows anything that is not the unnamed-Stack refusal (`packages/wiki/src/viewer/api-ingest-jobs.ts:272-275`), and the viewer's dispatch catches it (`server.ts:646`) | Fatal, opaque — there is no `error.code` | Nothing |
+
+### 5.4 `GET /api/ingest/jobs/:jobId`
+
+`Provenance: read from code`
+
+**Request:** path `:jobId` (decoded, `api-ingest-jobs.ts:316`), optional `?stackId=`.
+
+**Success `200`:** one `IngestJob`, itself — not wrapped in `jobs` (`api-ingest-jobs.ts:343`).
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `404` | `{"error":{"code":"job_not_found","message":"no ingest job '<jobId>'"}}` | `api-ingest-jobs.ts:339-342` | **Must branch** — stop polling, this id is gone | Nothing |
+| `404` | `{"error":{"code":"job_not_found","message":"no ingest job ''"}}` (empty id) | `api-ingest-jobs.ts:332-335` | Fatal | Nothing |
+| `503`, `400`, `403`, stack refusals | as §5.3 | `api-ingest-jobs.ts:225-241` | as §5.3 | Nothing |
+| `500` | **empty body — 0 bytes, no `Content-Type`** | `writeFallbackError`, `packages/api/src/host/server.ts:698-702`: this route shares `answerJobRead`, which rethrows everything but the unnamed-Stack refusal (`packages/wiki/src/viewer/api-ingest-jobs.ts:272-275`) | Fatal, opaque — there is no `error.code` | Nothing |
+
+> **Read asymmetry to know:** with a named `?stackId=`, the **live** registry is deliberately not
+> consulted — only durable rows, because the registry is stack-agnostic
+> (`api-ingest-jobs.ts:323-325`, `:336-338`). A host with no database and a named Stack therefore
+> 404s a job it is running.
+
+### 5.5 `DELETE /api/ingest/jobs/:jobId`
+
+`Provenance: read from code`
+
+**Request:** path `:jobId`; `?stackId=` **required when a database is configured**
+(`api.ts:594-617`). No body.
+
+**Success `200`:** `{"deleted": true, "jobId": "<id>"}` (`api.ts:713-716`).
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `503` | `{"error":{"code":"jobs_unavailable","message":"this host tracks ingest jobs in memory only, so there is no stored job to recover"}}` | `api.ts:597-600` (`NO_STORE_MESSAGE`, `:578-580`) | **Must branch** — no database, nothing durable to delete | Nothing |
+| `400`/`403`/stack refusals | as §5.1 | `api.ts:594-617` | **Must branch** | Nothing |
+| `409` | `{"error":{"code":"mirror_pending","message":"a write for ingest job '<id>' is still landing, so it was not deleted. Retry the delete."}}` | `api.ts:704-710` | **Must branch** — retry | Nothing yet |
+| `404` | `{"error":{"code":"job_not_found","message":"<outcome.message>"}}` | `api.ts:548-553`, `:718-721` | **Must branch** — already gone | Nothing |
+| `409` | `{"error":{"code":"job_still_working","message":"<outcome.message>"}}` | `api.ts:548-553` | **Must branch** — the job is live | Nothing |
+| `409` | `{"error":{"code":"job_changed","message":"<outcome.message>"}}` | `api.ts:548-553` | **Must branch** — the row moved between your read and your delete | Nothing |
+| `500` | `internal_error` | `api.ts:722-724` | Fatal | Nothing for the "cannot drop a live job" case (`api.ts:697-702` throws before any write) |
+
+### 5.6 `POST /api/ingest/jobs/:jobId/retry`
+
+`Provenance: read from code`
+
+**Request:** path `:jobId`; `?stackId=` required with a database. No body — the source is read
+from the existing row (`api.ts:750-756`).
+
+**Success `202`:** exactly `IngestJobAccepted` for a **new** job id (`api.ts:766`, via
+`acceptAsyncIngest`). The old row is never written (`api.ts:736-741`, `:762-765`).
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `404` | `{"error":{"code":"job_not_found","message":"No ingest job '<id>' for this Stack."}}` | `api.ts:750-756` | **Must branch** — nothing to re-run | Nothing |
+| `409` | `{"error":{"code":"job_still_working","message":"Ingest job '<id>' is still working (ingest '<s>', compile '<s>'), so it was not retried. A job that has made no progress for longer than the stuck bound can be retried."}}` | `api.ts:757-764`, message at `:669-681` | **Must branch** — wait, or poll until it settles | Nothing (the row is only read) |
+| `503` | `jobs_unavailable` (`NO_STORE_MESSAGE`) | `api.ts:597-600` | **Must branch** | Nothing |
+| `400`/`403`/stack refusals/`503 jobs_unavailable` | as §5.1 | `api.ts:594-617`, `acceptAsyncIngest` at `:210-216` | **Must branch** | Nothing |
+| `500` | `internal_error` | `api.ts:768-770` | Fatal | Nothing |
+
+### 5.7 `GET /api/ingest/resolutions?stackId=<stack>`
+
+`Provenance: read from code`
+
+**Request:** `?stackId=` is **required**:
+
+```ts
+  const stackId = new URL(req.url ?? "/", "http://localhost").searchParams.get("stackId");
+  if (stackId === null || stackId.trim() === "") {
+    writeJsonError(res, 400, "invalid_request", "a resolution listing requires ?stackId=<stack>");
+```
+(`packages/api/src/host/api-resolutions.ts:198-205`)
+
+**Success `200`:** `{"pending": [<PendingResolutionView>…]}` (`api-resolutions.ts:209`).
+Each entry is `PendingResolutionView` (`packages/wiki/src/services/resolution/resolution-actions.ts:192-207`):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `token` | string | **the identifier a decision needs** |
+| `stackId` | string | the blocked Stack |
+| `createdAt` | string (ISO-8601) | when the block happened |
+| `expiresAt` | string (ISO-8601) | when the record stops being resolvable |
+| `resolutionKeys` | string[] | keys the decision is recorded under, primary first |
+| `findingIds` | string[] | stamped finding identities the decision covers |
+| `remediation` | `FindingRemediation[]` | per finding: `{findingId, whatIsWrong, whatMustChange}` (`packages/wiki/src/linter/remediation.ts:65-72`) |
+
+Only `status === "pending"` and non-expired records are listed
+(`resolution-actions.ts:484-493`). The held artifact is deliberately excluded
+(`resolution-actions.ts:185-191`).
+
+```json
+{
+  "pending": [
+    {
+      "token": "pnd_01JEXAMPLE0000000000000000",
+      "stackId": "11111111-1111-4111-8111-111111111111",
+      "createdAt": "2026-11-23T18:30:41.000Z",
+      "expiresAt": "2026-11-30T18:30:41.000Z",
+      "resolutionKeys": ["cck:example-key"],
+      "findingIds": ["wf:example-finding"],
+      "remediation": [
+        {
+          "findingId": "wf:example-finding",
+          "whatIsWrong": "Example: the source contradicts the existing page.",
+          "whatMustChange": "Example: edit the document so it no longer contradicts."
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `400` | `{"error":{"code":"invalid_request","message":"a resolution listing requires ?stackId=<stack>"}}` | `api-resolutions.ts:199-202` | Fatal (client bug) | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api-resolutions.ts:203-207` | Fatal | Nothing |
+| `403` | origin policy | `api.ts:463-470` (runs before the route, `api.ts:828-833`) | Fatal | Nothing |
+| `500` | `internal_error` | `api-resolutions.ts:145-148` | Fatal | Nothing |
+| `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:138-141` | **Must branch** — retryable | Nothing |
+
+### 5.8 `POST /api/ingest/resolutions/:token/justify`
+
+`Provenance: read from code`
+
+**Request body** — hand-rolled, not Zod (`motiveOf`, `api-resolutions.ts:160-168`):
+
+| Field | Type | Required | Default | Bounds | Source |
+| --- | --- | --- | --- | --- | --- |
+| `motive` | string | **yes** | — | non-empty after `trim()`; a non-object body or a non-string motive is `400` | `api-resolutions.ts:160-168`, `:244-248` |
+| `:token` (path) | string | **yes** | — | must match `/^[A-Za-z0-9_-]+$/` **before** the body is read | `api-resolutions.ts:61`, `:277-280` |
+
+The client obtains the token from the refusal body (§5.9.1) or from the listing (§5.7).
+
+```json
+{ "motive": "Reviewed the contradiction; the newer figure is correct." }
+```
+
+**Success `200`:** `{"outcome": "justified", …JustifyOutcome}`
+(`api-resolutions.ts:251-257`). `JustifyOutcome` (`resolution-actions.ts:153-167`): `token`,
+`stackId`, `artifactPath`, `writeStatus`, `accepted[]` (`{resolutionKey, evidenceFingerprint}`,
+`:145-151`), `findingIds[]`.
+
+```json
+{
+  "outcome": "justified",
+  "token": "pnd_01JEXAMPLE0000000000000000",
+  "stackId": "11111111-1111-4111-8111-111111111111",
+  "artifactPath": "/abs/path/sources/example.md",
+  "writeStatus": "created",
+  "accepted": [{ "resolutionKey": "cck:example-key", "evidenceFingerprint": "ev1:example" }],
+  "findingIds": ["wf:example-finding"]
+}
+```
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `400` | `{"code":"resolution_refused","reason":"malformed-token","message":"that token is not a pending resolution token"}` | check at `api-resolutions.ts:277` (`TOKEN_PATTERN.test`), refusal at `:278`, envelope `:218-224`, status from `REFUSAL_HTTP` at `:70-77` | Fatal | **Nothing** — checked before the body is read |
+| `413`/`400` | `{"error":{"code":"invalid_request","message":…}}` | `api-resolutions.ts:281-285` (the bounded body reader, *after* the token check) | Fatal | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"body must be {\"motive\": \"<why this decision>\"}"}}` | `api-resolutions.ts:244-248` | Fatal | Nothing |
+| `400` | `{"code":"resolution_refused","reason":"missing-motive",…}` | `REFUSAL_HTTP`, `api-resolutions.ts:70-77` | Fatal | Nothing |
+| `404` | `{"code":"resolution_refused","reason":"unresolvable-record",…}` | `api-resolutions.ts:70-77` | **Must branch** — the token names nothing | Nothing |
+| `409` | `{"code":"resolution_refused","reason":"expired" \| "not-pending" \| "missing-fingerprint",…}` | `api-resolutions.ts:70-77` | **Must branch** — too late / already decided | Nothing (decision checked before the commit) |
+| `409` | `{"error":{"code":"busy",…}}` | `api-resolutions.ts:138-141` | **Must branch** — retry | Nothing |
+| `500` | `{"error":{"code":"internal_error",…}}` | `api-resolutions.ts:145-148` | Fatal | Possibly — the justify commits the held artifact; a fault mid-commit is the one case where a retry may see `not-pending` |
+
+### 5.9 `POST /api/ingest/resolutions/:token/reject`
+
+`Provenance: read from code`
+
+**Request:** identical body and token rules to §5.8 (`api-resolutions.ts:160-168`, `:277-280`).
+
+**Success `200`:** `{"outcome": "rejected", …RejectOutcome}`
+(`api-resolutions.ts:251-257`; `RejectOutcome` at `resolution-actions.ts:169-183`): `token`,
+`stackId`, `resolutionKeys[]`, `findingIds[]`, `remediation[]`, `nextStep` — where `nextStep` is
+the constant sentence at `resolution-actions.ts:105-107`.
+
+```json
+{
+  "outcome": "rejected",
+  "token": "pnd_01JEXAMPLE0000000000000000",
+  "stackId": "11111111-1111-4111-8111-111111111111",
+  "resolutionKeys": ["cck:example-key"],
+  "findingIds": ["wf:example-finding"],
+  "remediation": [{ "findingId": "wf:example-finding", "whatIsWrong": "…", "whatMustChange": "…" }],
+  "nextStep": "A rejection publishes nothing and discards the held artifact: edit the document so each `whatMustChange` holds, then re-ingest that document."
+}
+```
+
+**Errors:** identical table to §5.8 — both decisions share `handleDecision`, `writeDecision` and
+`writeRefusal` (`api-resolutions.ts:238-258`).
+
+### 5.9.2 `OntologyError` is not special-cased on this surface
+
+`OntologyError` (`packages/llmwiki-kg/ts/src/core/ontology.ts:205`) is the knowledge graph's
+"the stored declaration cannot be parsed" failure. On the `/api` surface it has **no dedicated
+branch**: `respondToThrow` only recognises `LockBusyError` (→ `409 busy`) and
+`IngestBlockedByThreat` (→ the `409` of §5.9.1), and everything else becomes a `500` carrying the
+error's own message (`packages/api/src/host/api-resolutions.ts:137-148`):
+
+```ts
+  const message = error instanceof Error ? error.message : String(error);
+  writeJsonError(res, 500, "internal_error", message);
+```
+
+So an `OntologyError` reaching `POST /api/ingest` or `POST /api/compile` answers:
+
+```json
+{ "error": { "code": "internal_error", "message": "<the OntologyError message, verbatim>" } }
+```
+
+- **Branch or fatal:** fatal — it is a defect in the Stack's stored declaration, not in the
+  request. Show `error.message`; do not retry.
+- **Written server-side before the 500?** On `/api/ingest` the ingest may already have written the
+  source (the compile is the step that touches the ontology), and a retry is safe because ingest is
+  `writeStatus`-idempotent. On `/api/compile` nothing of the run is expected to land, but this
+  branch is the generic catch, so a partial compile is possible and a re-run is the remedy.
+
+On the **KG** surface the same error is deliberately *not* a refusal: `readBoundVerdict` converts it
+into a `not-evaluated` verdict outcome and lets the compile proceed, because a declaration nobody
+can parse says nothing about the document (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:183-206`).
+
+### 5.9.1 The refusal body a client actually receives, and where the token lives
+
+When ingest is blocked, `POST /api/ingest` answers `409` with this exact structure
+(`packages/api/src/host/api-resolutions.ts:117-125`, quoted verbatim):
+
+```ts
+function writeBlockedByThreat(res: ServerResponse, error: IngestBlockedByThreat): void {
+  writeJson(res, 409, {
+    code: "ingest_blocked_by_threat",
+    message: error.message,
+    // `null`, never omitted: a client that read a missing field as "approved" would believe an
+    // unpublished document had been published.
+    pending: error.pending ?? null,
+  });
+}
+```
+
+The serialized type is `ReviewHoldPending` (`packages/wiki/src/dimensions/review-hold.ts:176-177`):
+
+```ts
+export type ReviewHoldPending = Pick<ReviewHold, "resolutionKeys" | "remediation"> &
+  Pick<ReviewHoldResult, "token">;
+```
+
+built at `packages/wiki/src/dimensions/coordinator.ts:641-646`:
+
+```ts
+  const pending: ReviewHoldPending = {
+    token: held.token,
+    resolutionKeys: hold.resolutionKeys,
+    remediation: hold.remediation,
+  };
+  throw new IngestBlockedByThreat(verdict, runReportsOf(runs), pending);
+```
+
+The message is the one constant at `packages/wiki/src/dimensions/coordinator.ts:254-255`
+(`"ingest blocked: a high threat requires human review"`).
+
+*Shape derived from code, values illustrative* — this is the whole body a client gets:
+
+```json
+{
+  "code": "ingest_blocked_by_threat",
+  "message": "ingest blocked: a high threat requires human review",
+  "pending": {
+    "token": "pnd_01JEXAMPLE0000000000000000",
+    "resolutionKeys": ["cck:example-key", "wf:example-finding"],
+    "remediation": [
+      {
+        "findingId": "wf:example-finding",
+        "whatIsWrong": "Example: the source contradicts the existing page.",
+        "whatMustChange": "Example: edit the document so it no longer contradicts."
+      }
+    ]
+  }
+}
+```
+
+Reading it out, key by key:
+
+- **the pending resolution token → `pending.token`** — pass it verbatim as the `:token` path
+  segment of `/api/ingest/resolutions/:token/justify` (or `/reject`). It is the only identifier a
+  decision needs (`review-hold.ts:125-129`: "the token that names the durable record it just wrote").
+- **the per-finding remediation → `pending.remediation[]`**, each element
+  `{findingId, whatIsWrong, whatMustChange}` (`packages/wiki/src/linter/remediation.ts:65-72`).
+  `whatMustChange` is the sentence to show next to the finding; `findingId` is the `wf:…` identity
+  the remediation is about.
+- `pending.resolutionKeys` lists every key the decision will be recorded under, primary first
+  (`review-hold.ts:95-101`).
+- `pending` may be `null` — the block is real even when nothing was held
+  (`api-resolutions.ts:121-123`). A client must handle `null` and show "blocked, not answerable by
+  API" rather than guessing a token.
+
+> Note the two error envelopes on the **same** endpoint: `ingest_blocked_by_threat` is a
+> top-level `{code, message, pending}`, while every other error on `/api` is
+> `{"error":{code, message}}`. A client must read `code` at the top level first.
+
+---
+
+## 6. KG service surface (`/stacks/…/documents/…`) — internal, documented for completeness
+
+`Provenance: read from code` for both routes.
+
+Reminder from §2: this surface is **not** the frontend contract. It is included because it is
+reachable on the same port, and because a client that accidentally calls it gets very different
+error shapes (`{"detail": …}`).
+
+### 6.1 `POST /stacks/:stackId/documents/:doc_id/ingest` (phase one)
+
+**Request: path parameters plus query flags, no body.** Validated by Zod in
+`parseIngestRequest` (`packages/llmwiki-kg/ts/src/routes/ingest/request.ts:167-196`).
+
+Schemas, quoted (`packages/llmwiki-kg/ts/src/routes/ingest/models.ts`):
+
+```ts
+export const StackIdParams = z.object({ stackId: pydanticUuid() });
+
+export const DocIdParams = z.object({ doc_id: pydanticUuid() });
+```
+(`models.ts:123-126`)
+
+```ts
+export const IngestQuery = z.object({
+  synthesize_descriptions: pydanticBoolean().optional(),
+  ontology_contract: OntologyContractQuery.optional(),
+});
+```
+(`models.ts:178-181`)
+
+| Field | Type | Required | Default | Bounds / validation | Source |
+| --- | --- | --- | --- | --- | --- |
+| `:stackId` | UUID string | **yes** | — | `pydanticUuid()` — **a non-UUID is `422` `uuid_parsing`** | `models.ts:123` |
+| `:doc_id` | UUID string | **yes** | — | same | `models.ts:126` |
+| `?synthesize_descriptions` | boolean | no | `null` → the Stack's own default | `pydanticBoolean()`: accepts `true`/`false`/`1`/`0`; `""` and `"maybe"` are `422 bool_parsing`; a repeated parameter takes the **last** value | `models.ts:129-140`, `request.ts:62-69` |
+| `?ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"open"` | `z.enum(INGEST_CONTRACTS)`; anything else is `422` in the query section | `models.ts:140-176`, `request.ts:182` |
+
+**Bound inside a regex/enum, called out:** the two UUID parameters carry an implicit format limit
+(non-UUID → `422`), and `ontology_contract` is a closed enum — there is no free-text value.
+
+**Success `200`:** `IngestionResult` (`models.ts:32-42`), field order = JSON key order
+(`models.ts:16-20`):
+
+```ts
+export const IngestionResult = z.object({
+  document_id: pydanticUuid(),
+  chunks_created: z.number().int(),
+  entities_extracted: z.number().int(),
+  entities_in_stack: z.number().int(),
+  relationships_extracted: z.number().int(),
+  relationships_written: z.number().int(),
+  relationships_in_stack: z.number().int(),
+  truncated: z.boolean(),
+  descriptions_synthesized: z.boolean(),
+});
+```
+
+sent at `packages/llmwiki-kg/ts/src/routes/ingest/pipeline.ts:171` (`res.status(200).json(payload)`).
+Phase one never writes graph rows, so `entities_extracted` and `relationships_extracted` are
+literal `0` (`pipeline.ts:120-133`).
+
+```json
+{
+  "document_id": "22222222-2222-4222-8222-222222222222",
+  "chunks_created": 12,
+  "entities_extracted": 0,
+  "entities_in_stack": 340,
+  "relationships_extracted": 0,
+  "relationships_written": 0,
+  "relationships_in_stack": 902,
+  "truncated": false,
+  "descriptions_synthesized": false
+}
+```
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `422` | `{"detail": [<PydanticErrorDetail>…]}` | `packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-19` | Fatal (client bug) | Nothing |
+| `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:199-204` | **Must branch** | Nothing |
+| `500` | `{"detail":"Document file is missing on disk"}` | `request.ts:286-290` | Fatal (server state) | Nothing |
+| `415` | `{"detail":"Document is not UTF-8 text. Binary format support (PDF, DOCX) is planned for a later release."}` | `request.ts:291-301` | **Must branch** — re-upload as text | Nothing |
+| `401` | `{"detail":"Invalid or missing API key. Provide it in the X-API-Key header."}` | `packages/llmwiki-kg/ts/src/auth.ts:62-64` | **Must branch** — supply the key | Nothing |
+| `500` | `text/plain` body `Internal Server Error` | `handleError`, `packages/llmwiki-kg/ts/src/server.ts:277-292`; the `text/plain` branch is `:285-288` — `res.status(status).type("text/plain").send("Internal Server Error")`. The adjacent `:290-291` is the **non-5xx** JSON `{detail}` branch, not this one | Fatal | Possibly (chunk write happens before the 200) |
+
+One real `422` element, quoted from the pinned test
+(`packages/llmwiki-kg/ts/src/errors-primitives.test.ts:71-76`; the wire type is
+`packages/llmwiki-kg/ts/src/pydantic/wire.ts:17-28`):
+
+```ts
+    expect(onlyDetail(schema, { flag: "maybe" })).toEqual({
+      type: "bool_parsing",
+      loc: ["body", "flag"],
+      msg: "Input should be a valid boolean, unable to interpret input",
+      input: "maybe",
+    });
+```
+
+and for the path parameters of **this** route, the pinned contract is
+`loc: ["path","stackId"]` / `["path","doc_id"]` with `type: "uuid_parsing"`
+(`packages/llmwiki-kg/ts/src/routes/ingest-contract.test.ts:58-64`). The array is built by
+`toFastApiValidationError` (`packages/llmwiki-kg/ts/src/pydantic/mapper.ts`, exported at
+`errors.ts:51`) and sent by `sendValidationFailure` (`response.ts:15-19`).
+
+### 6.2 `POST /stacks/:stackId/documents/:doc_id/compile` (phase two)
+
+**Request:** the same path parameters and the same `IngestQuery` flags as §6.1, **plus** its own
+`?dry_run=`:
+
+```ts
+export const CompileQuery = z.object({
+  dry_run: pydanticBoolean().optional(),
+});
+```
+(`models.ts:199-201`; read only by this route — parsed by `parseDryRun` at `compile.ts:389-397`,
+called from `readCompileRequest` at `:447`)
+
+| Field | Type | Required | Default | Bounds | Source |
+| --- | --- | --- | --- | --- | --- |
+| all §6.1 fields | — | — | — | — | `request.ts:167-196` |
+| `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:389-397` (`parseDryRun`), read at `:447`, details concatenated at `:449-452` |
+
+**Success `200` (real run):** `CompileResult` (`models.ts:67-76`) — note `chunks_read` instead of
+`chunks_created`, and no `truncated`:
+
+```json
+{
+  "document_id": "22222222-2222-4222-8222-222222222222",
+  "chunks_read": 12,
+  "entities_extracted": 47,
+  "entities_in_stack": 387,
+  "relationships_extracted": 61,
+  "relationships_written": 61,
+  "relationships_in_stack": 963,
+  "descriptions_synthesized": false
+}
+```
+
+**Success `200` (`?dry_run=true`):** `CompilePlan` (`models.ts:111-117`), never refused for cost —
+the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts:474-506`):
+
+```json
+{ "dry_run": true, "planned_chunks": 12, "planned_chat_requests": 12, "cap": 1000, "would_refuse": false }
+```
+
+`cap` is whatever `LLMWIKI_KG_MAX_EXTRACTION_REQUESTS` resolves to, and **`1000` when that variable
+is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extraction-request-cap.ts:59`,
+`:71`).
+
+**Errors**
+
+| Status | Body | Emitted at | Branch or fatal? | Written server-side? |
+| --- | --- | --- | --- | --- |
+| `422` | `{"detail":[…]}` | `response.ts:15-19` | Fatal | Nothing |
+| `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:199-204` | **Must branch** | Nothing |
+| `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | `compile.ts:162`, message built by `noStoredChunksDetail` at `:209-216`, sent at `:310-314` | **Must branch** — run phase one first | Nothing |
+| `500` | `{"detail":"<cap problem>"}` | `compile.ts:178` (`INVALID_CAP_STATUS`), sent at `:480-482` | Fatal (deployment defect) | Nothing |
+| `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:170` (`OVER_CAP_STATUS`), sent at `:503` inside the try/catch at `:496-505` | **Must branch** — raise the cap or ingest less | Nothing |
+| `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:186`, `:551-561`; message built at `verdict-gate.ts:254-278` | **Must branch** — but see §8: unreachable in production today | **Nothing** ("the refusal is read at the head of `compileChunks`… Nothing was written and no provider was called") |
+| `401` | as §6.1 | `auth.ts:62-64` | **Must branch** | Nothing |
+| `500` | `text/plain` `Internal Server Error` | `handleError`, `server.ts:277-292`, branch at `:285-288` | Fatal | Possibly |
+
+---
+
+## 7. Adjacent routes (documented, but not part of the contract)
+
+These share the ingest story and live on the reachable surfaces. They are **not** counted in the
+11, and a client should not need them to ingest:
+
+| Surface | Method | Path | Handler | Why it is adjacent, not ingest |
+| --- | --- | --- | --- | --- |
+| KG | POST | `/stacks/:stackId/documents` | `routes/documents/router.ts:60` (`uploadDocument`) | the upload that produces the `doc_id` phase one needs |
+| KG | POST | `/stacks/:stackId/reclassify` | `routes/reclassify/router.ts:167` | re-decides rows an earlier ingest wrote |
+| KG | POST | `/stacks/:stackId/classification-log/prune` | `routes/classification-log/router.ts:261` | administrative retention bound for ingest failure history |
+| KG | POST | `/stacks/:stackId/synthesize-descriptions` | `routes/synthesize/router.ts:52` | description backfill, not ingest |
+
+---
+
+## 8. Threat tiers — what a client must know, and what it must not expect
+
+### 8.1 The threat union, verbatim
+
+`packages/foundation/src/lint-threat.ts:63`:
+
+```ts
+export type Threat = "HIGH" | "MEDIUM" | "LOW";
+```
+
+### 8.2 The verdict union, verbatim (do not confuse it with the threat union)
+
+`packages/foundation/src/lint-verdict.ts:82-100`:
+
+```ts
+export type LintVerdict<T> =
+  | {
+      /** Nothing blocks: the ingest may complete, and there is nothing to name. */
+      readonly decision: "proceed";
+      /** Always empty — a pass has no cause, and the empty tuple says so in the type. */
+      readonly causes: readonly [];
+    }
+  | {
+      /** Blocked: the ingest does not complete until a human review decides. */
+      readonly decision: "review";
+      /** At least one finding, in input order — the refusal always names what it refused. */
+      readonly causes: readonly [T, ...T[]];
+    }
+  | {
+      /** Dismissed by a human review. Declared for the deferred review store; unproduced today. */
+      readonly decision: "dismiss";
+      /** Whatever the human reviewer saw, in input order. */
+      readonly causes: readonly T[];
+    };
+```
+
+**Both unions exist and they answer different questions**: `threat` says how much a single finding
+menaces an ingest; `decision` says whether the run may finish. The only producer of a decision is
+`lintVerdict` (`lint-verdict.ts:116-120`), which maps exactly one threat value to `review`:
+
+```ts
+export const lintVerdict = <T extends ThreatBearing>(findings: readonly T[]): LintVerdict<T> => {
+  const [cause, ...rest] = findings.filter((finding) => threatOf(finding) === "HIGH");
+  if (cause === undefined) return { decision: "proceed", causes: [] };
+  return { decision: "review", causes: [cause, ...rest] };
+};
+```
+
+The **lint severity** union is a third, separate thing —
+`export type Severity = "info" | "warning" | "error";` (`lint-threat.ts:72`) — and its default
+mapping is `info -> LOW`, `warning -> MEDIUM`, `error -> MEDIUM` (`lint-threat.ts:74-80`). `error`
+deliberately does **not** map to `HIGH`.
+
+### 8.3 What the ingest path does for each value
+
+| Threat on a finding | Verdict | What `POST /api/ingest` does |
+| --- | --- | --- |
+| `LOW` | `proceed` | Ingest completes; the finding is reported by the lint surface, not by this response |
+| `MEDIUM` | `proceed` | **Proceeds**, and the finding is reported (`lint-verdict.ts:104-109`: "a medium threat is a report") |
+| `HIGH` | `review` | The coordinator **discards prepared writes and throws** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat` with the `pending` payload; **nothing is written**, and the caller may justify and retry (`packages/wiki/src/dimensions/coordinator.ts:626-647`, `api-resolutions.ts:117-125`) |
+| (no findings) | `proceed` | Today's production shape: `classifyThreats` absent → `[]` → `proceed` (`coordinator.ts:777-779`) |
+
+### 8.4 ⚠ CAVEAT — the `409` refusal path is unreachable in production today
+
+**No production rule emits `HIGH`, and no production caller supplies `classifyThreats`, so the
+`409 ingest_blocked_by_threat` path cannot fire in production today. A client should be written to
+handle it, but must not expect to see it.**
+
+The code that says so, verbatim (`packages/wiki/src/dimensions/coordinator.ts:144-154`):
+
+```
+   * NO PRODUCTION CALLER SUPPLIES THIS IN THIS UNIT, and the reason is measured, not
+   * pending work: no production rule produces a `HIGH` threat (the threat axis defaults
+   * `error` to the yellow `MEDIUM`), and no document-level linter runs on the ingest path
+   * at all, so no production finding is available at this chokepoint to classify. Its only
+   * supplier today is the fixture rule in `test/lint-threat-blocking.test.ts`, and the first
+   * production supplier is the contradiction engine.
+```
+
+The greps behind it:
+
+```
+$ grep -rn "classifyThreats" --include=*.ts packages | grep -v '\.test\.'
+packages/wiki/src/services/ingest/service.ts:81: * … forwarded here through one pass-through seam …
+packages/wiki/src/services/ingest/service.ts:85: * … `classifyThreats` is synchronous over one …
+packages/wiki/src/services/ingest/service.ts:93:  readonly classifyThreats?: …
+packages/wiki/src/services/ingest/service.ts:569:    ...(runOptions.classifyThreats === undefined
+packages/wiki/src/services/ingest/service.ts:571:      : { classifyThreats: runOptions.classifyThreats }),
+packages/wiki/src/dimensions/coordinator.ts:135,161,741,744,777  (declaration, docs, use)
+```
+
+Every non-test occurrence is a **declaration or a forward** — there is no supplier. And the two
+production entry points into the coordinator never pass `runOptions` at all:
+
+```
+$ grep -rn "ingestSourceWithDimensions(" --include=*.ts packages | grep -v '\.test\.'
+packages/wiki/src/services/ingest/jobs/run.ts:412:    const ingested = await ingestSourceWithDimensions(
+packages/wiki/src/services/ingest/service.ts:697:export async function ingestSourceWithDimensions(
+packages/wiki/src/services/ingest/service.ts:769:  const { result } = await ingestSourceWithDimensions(root, source, observer, env, stack, port);
+```
+
+- `service.ts:769` (the `ingestSource` used by `POST /api/ingest`) omits the 7th argument, so
+  `runOptions` defaults to `{}` (`service.ts:761-771`, signature at `:697-705`).
+- `run.ts:412-420` (the async job runner) also omits it.
+
+**Two consequences a client author must not conflate:**
+
+1. The **hold seam is wired** in production — `holdForReview: holdPendingResolution(root)`
+   (`packages/wiki/src/services/ingest/service.ts:563`) — so *when* a `HIGH` eventually arrives,
+   the `409` **will** carry `pending` with a token. The dead part is the classifier, not the hold.
+2. The **KG compile's** own block (`IngestBlockedByVerdict` → `409 {"detail": …}`) has the same
+   status: `verdict-gate.ts:113-118` says "no shipped KG rule emits a `HIGH` threat
+   (`lint-stack.ts:103-107`), so it is reachable only from a fixture".
+
+Write the client for both blocks; do not ship a UX that depends on seeing one.
+
+---
+
+## 9. Async or sync, and the job model
+
+### 9.1 `POST /api/ingest` is **synchronous by default**
+
+A request without `async` runs ingest **and** compile to completion and answers `200`
+(`packages/api/src/host/api.ts:269-272`, `:406-443`). The design reason is stated as a contract
+(`api.ts:29-40`): the synchronous shape is what "the MCP server, the SDK and every existing test
+already rely on", and `{"async": true}` is an **opt-in** escape that answers `202` and runs the
+work detached.
+
+`{"async": true}` answers `202` (`api.ts:204-241`) and the work is started with `void
+runIngestJob(...)` **after** the response (`api.ts:238-241`).
+
+### 9.2 The KG ingest route differs: always synchronous, never queued
+
+`POST /stacks/:stackId/documents/:doc_id/ingest` has no `async` flag and no job: it runs the two
+short transactions and answers `200` (`packages/llmwiki-kg/ts/src/routes/ingest/pipeline.ts:154-172`).
+The KG surface has **no job route at all** (§3.2).
+
+### 9.3 The job model
+
+**Creation.** One call, with `"async": true`:
+
+```http
+POST /api/ingest?stackId=<uuid>
+{"source": "https://example.com/article", "async": true, "compile": true}
+```
+
+→ `202` `IngestJobAccepted` with `jobId` of the form `ing_<ULID>` (`types.ts:237`). The registry
+entry is created at `api.ts:234` (`registry.create(source, new Date(), stackId)`) and the run is
+detached at `:241`.
+
+**Polling.** Two read routes, both on the viewer (so they inherit its origin policy and headers):
+
+- `GET /api/ingest/jobs?stackId=<uuid>` — registration `REGISTERED_EXACT_PATHS` at
+  `packages/wiki/src/viewer/server.ts:331`, dispatch at `:269-271`, handler
+  `packages/wiki/src/viewer/api-ingest-jobs.ts:220`. Body `{"jobs":[…]}` (`:268`).
+- `GET /api/ingest/jobs/:jobId?stackId=<uuid>` — prefix registration at `server.ts:343`, handler
+  `api-ingest-jobs.ts:331`. Body: one job (`:343`).
+
+There is **no** SSE/events/stream route:
+`grep -rnE 'router\.(get|post|put|patch|delete|all)\(\s*"[^"]*(threat|job|resolution)'` on the KG
+routes returned `0`, and on the host surface the only job paths are the four literals from §3.1.
+Polling is the only mechanism.
+
+**State names, quoted verbatim** (`packages/wiki/src/services/ingest/jobs/types.ts`):
+
+```ts
+export type IngestStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "unchanged"
+  | "failed";
+```
+(`types.ts:74-80`)
+
+```ts
+export type IngestStage =
+  | "detecting"
+  | "fetching"
+  | "extracting"
+  | "preparing"
+  | "committing"
+  | "projecting"
+  | "journaling";
+```
+(`types.ts:90-97`)
+
+```ts
+export type CompileStatus =
+  | "skipped"
+  | "busy"
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed";
+```
+(`types.ts:99-106`)
+
+```ts
+export type CompileStage =
+  | "detect_changes"
+  | "extraction"
+  | "page_generation"
+  | "finalize"
+  | "embeddings";
+```
+(`types.ts:116-121`)
+
+**Terminal states** are decided by one predicate (`packages/wiki/src/services/ingest/jobs/registry.ts:59`, `:74-80`):
+
+```ts
+const SETTLED_INGEST = new Set(["succeeded", "unchanged", "failed"]);
+```
+```ts
+export function isSettled(job: IngestJob): boolean {
+  if (!SETTLED_INGEST.has(job.ingest.status)) return false;
+  return job.compile.status === "skipped"
+    || job.compile.status === "succeeded"
+    || job.compile.status === "failed"
+    || job.compile.status === "busy";
+}
+```
+
+So **the job is done when `ingest.status ∈ {succeeded, unchanged, failed}` AND
+`compile.status ∈ {skipped, succeeded, failed, busy}`**. Poll on that pair, not on either alone.
+`unchanged` is its own terminal state, not success (`types.ts:32-37`); `busy` is settled but
+retryable and never transitions onward (`types.ts:210-219`, `status.ts:261`).
+
+**How a failed job reports its failure** — field names, quoted:
+
+- `ingest.status === "failed"` with `ingest.error` = the thrown message, or
+  `"Another mutation holds the project lock; retry."` for lock contention
+  (`packages/wiki/src/services/ingest/jobs/run.ts:424-441`).
+- `ingest.message` — human-facing detail (`types.ts:172-173`).
+- `compile.status === "failed"` with `compile.error` = the thrown message and
+  `compile.message === "Compile failed."` (`run.ts:378-381`).
+- When the ingest failed before any compile could run, `compile.status` becomes `"skipped"` (or
+  `"busy"` under lock contention) with an explanatory `compile.message` — never a frozen `queued`
+  (`run.ts:473-487`).
+- `dimensions[]` — a `readonly DimensionOutcome[]`
+  (`packages/wiki/src/services/ingest/jobs/types.ts:265`), one entry per known dimension. Each entry
+  is `{name, status, …}`: **`status` is the discriminator, and there is no `state` key and no
+  `dimension` key.** The union has exactly three members — `{name, status: "succeeded", summary}`,
+  `{name, status: "failed", error}`, `{name, status: "skipped", reason}`
+  (`packages/wiki/src/dimensions/outcome.ts:67-74`). `not-attempted` is a **`reason`**, not a
+  status: `DimensionSkipReason = "not-in-route" | "disabled" | "declined" | "not-attempted"`
+  (`outcome.ts:55`), and it always travels with `status: "skipped"`
+  (`packages/wiki/src/dimensions/report.ts:108-119`). So a rolled-back run records `failed` per
+  touched dimension (`run.ts:260-264`), and a run that died before reaching them records
+  `skipped` / `not-attempted` for every composed one (`run.ts:291-297`, described at `:200-211`).
+  The field is **absent** — not empty — for a file-authority run that performed no dimension work at
+  all (`types.ts:259-265`).
+- `statusReason: {reason, kind}` and `stalledSince` are **added by the read**
+  (`status.ts:257-270`); `abandonedAt` marks a row a boot-time reap concluded was abandoned
+  (`types.ts:286-301`), and in that case the failure text is the reap's, so `statusReason.kind`
+  is `"derived"`, not `"observed"` (`status.ts:34-38`).
+- A failed job is also appended to the durable failure log (`run.ts:489-496`, `recordJobFailure`),
+  which is not exposed on these routes.
+
+*Shape derived from code, values illustrative:*
+
+```json
+{
+  "id": "ing_01JEXAMPLE0000000000000000",
+  "source": "https://example.com/article",
+  "createdAt": "2026-11-23T18:30:00.000Z",
+  "updatedAt": "2026-11-23T18:30:12.000Z",
+  "ingest": {
+    "status": "failed",
+    "stage": "fetching",
+    "attempts": [],
+    "endedAt": "2026-11-23T18:30:12.000Z",
+    "error": "ENOENT: no such file or directory"
+  },
+  "compile": {
+    "status": "skipped",
+    "progress": null,
+    "message": "Compile never started: the ingest failed, so there was nothing to compile."
+  },
+  "dimensions": [
+    { "name": "wiki", "status": "skipped", "reason": "not-attempted" },
+    { "name": "kg", "status": "skipped", "reason": "not-attempted" }
+  ],
+  "statusReason": { "reason": "The ingest failed: ENOENT: no such file or directory", "kind": "observed" }
+}
+```
+
+**Recovery verbs** (both mutate, both stay on the `/api` surface): `DELETE
+/api/ingest/jobs/:jobId` clears a settled row that may be cleared, and `POST
+/api/ingest/jobs/:jobId/retry` starts a **new** job for the same source. Both ask the *same*
+policy question — a row may be re-run exactly when it may be cleared (`api.ts:42-56`,
+`:757-764`) — so a `409 job_still_working` on retry and a `409 job_still_working` on delete mean
+the same thing.
+
+---
+
+## 10. Gaps and UNVERIFIED items
+
+| Item | Status | What would verify it |
+| --- | --- | --- |
+| Any endpoint behaviour against a **live server** (status codes, header casing, JSON key order on the wire, actual `Content-Type`) | **UNVERIFIED — read-derived only.** `node_modules` is absent (`ls -d node_modules` → nothing) and nothing was installed or run | `npm ci`, then start `host --port N --root <tmp>` and curl each endpoint; the pinned expectations already exist in `packages/api/src/host/api-endpoints.test.ts`, `api-ingest-jobs.test.ts` and `packages/llmwiki-kg/ts/src/routes/ingest-contract.test.ts` |
+| The **default port a deployment actually uses** | **Closed — verified.** Library default `4173` (`server.ts:105`); CLI default `0`/ephemeral (`serve-bind.ts:101-108`); **a container passes `4173` unless `LLMWIKI_PORT` overrides it** (`docker/entry.sh:81` `port="${LLMWIKI_PORT:-4173}"`), forwarded by `docker-compose.hub.yml:71` | `grep -rn "LLMWIKI_PORT" docker/ docker-compose.yml docker-compose.hub.yml` |
+| The exact `dimensions` report shape on `GET /api/ingest/jobs` (`DimensionOutcome`) | **Closed — verified.** `dimensions?: readonly DimensionOutcome[]` (`packages/wiki/src/services/ingest/jobs/types.ts:265`); members `{name, status:"succeeded", summary}` / `{name, status:"failed", error}` / `{name, status:"skipped", reason}` with `DimensionSkipReason` at `:55` (`packages/wiki/src/dimensions/outcome.ts:67-74`). The command recorded here previously was **malformed** — `grep "interface DimensionOutcome"` cannot match a type alias, so it could never have found anything | `grep -n "type DimensionOutcome" -A 10 packages/wiki/src/dimensions/outcome.ts` → `67:export type DimensionOutcome =` … `74:    };` |
+| The exact body of `POST /api/compile`'s `dimensions` key (`compileReportOf`) | **Closed — verified.** `compileReportOf(result: CompileResult): readonly DimensionOutcome[]` (`packages/api/src/host/compile-report.ts:79-85`); one entry per known dimension, `wiki` `succeeded` with a counts summary (`:61-67`), `kg` `skipped`/`not-in-route` | `grep -n "export function compileReportOf" -A 40 packages/api/src/host/compile-report.ts` → `79:export function compileReportOf(result: CompileResult): readonly DimensionOutcome[] {` |
+| Whether a browser client can call `/api/ingest` from another origin at all | **Verified as NO** from code (no CORS headers, fail-closed origin policy, §2.5) | a live 403 reproduction once `node_modules` exists |
+| `ExtractionRequestCapError` message text (the `413` body) | **Closed — verified.** The class only forwards a caller-supplied string (`packages/foundation/src/extraction-request-cap.ts:91-99`) and its sole throw site builds it at `:142-148`, so the `413` body is `"<LLMWIKI_KG_MAX_EXTRACTION_REQUESTS> is set to <cap>: this document yields <chunks> chunks, and extraction sends one chat request per chunk. Nothing was sent and no chunk was skipped — raise the cap or ingest a smaller document."`. The `500` (unparseable cap) case is a **different** string, `:118-127` | `grep -n "class ExtractionRequestCapError" -A 20 packages/foundation/src/extraction-request-cap.ts` → `91:export class ExtractionRequestCapError extends Error {`, then `:142-148` for the throw |
+| Whether the host's population is complete | **Closed — verified, and it was not.** `/mcp` (`mcp-http.ts:92`, mounted `server.ts:852`, dispatched `:626-631`) is a 12th ingest-capable request path and is now §3.4. Re-derive it with `grep -rn "MCP_HTTP_PATH\|isMcpHttpPath" packages/api/src/host` |
+| Whether `feat/flow-surface-parity` changes any of the above | **UNVERIFIED by construction** (branch in flight) | re-run §3.1 and §3.2 on the merged head |
