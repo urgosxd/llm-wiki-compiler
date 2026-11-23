@@ -235,8 +235,10 @@ for this Stack only, their findings are dropped from `findings`, and `verdict` p
 records that are measured *over* findings are recomputed from what survives — so `review` cannot
 outlive the `HIGH` finding it named, and no axis counts a finding the list beside it no longer
 holds (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:198-205`). `A7` and `A11` travel unchanged
-because neither derives from findings. The read is one `select`: the report-only pass writes
-nothing and takes no lock. A Stack that accepted nothing — or whose stored ids name no finding of
+because neither derives from findings. **The drop is keyed by finding id and never by rule**, so a
+second finding of that same rule which nobody accepted keeps reporting — an acceptance that
+silenced a whole rule would be a bug, not a decision. The read is one `select`: the report-only
+pass writes nothing and takes no lock. A Stack that accepted nothing — or whose stored ids name no finding of
 the current report — is answered with the aggregate's own serialisation, byte for byte.
 
 **The key order is the wire, so a client sees what it did not see before.** `verdict` arrives
@@ -505,11 +507,15 @@ transaction: the advisory lock is `pg_advisory_xact_lock` taken as that transact
 statement, so the lock and the insert are one handle and therefore one DSN by construction. The
 answer is `outcome: "accepted"`, and the detector never learns of it.
 
-**Every rule the lint can fire is accept-capable, and a rule outside the six is still refused by
+**All six rules the registry names are accept-capable, and a rule outside them is still refused by
 name.** The acceptance is keyed by finding id, so it needs no row to land on; what the rule
 registry records is which row anchor a rule would have needed. It is a total map over the six rule
-constants — a seventh rule without an entry is a compile error — and a rule id it does not classify
-answers `unsupported_finding_rule:<rule>` (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:189`).
+constants — a seventh rule added to that union without an entry is a compile error
+(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:189`) — and a rule id it does not classify
+answers `unsupported_finding_rule:<rule>` (`:126-128`) rather than being stored in silence. That
+guard sits on the registry and not on the report for one reason: a lint rule that arrives with no
+entry must fail LOUDLY, because an acceptance recorded against a rule this surface cannot classify
+would be a decision nobody could name afterwards.
 The refusals that remain, each an exact token with its own named constant
 (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:103-115`):
 
@@ -538,6 +544,18 @@ after its insert, so `acceptedCount + 1` holds literally — and a second accept
 answers that same total rather than one more, because the id is the key. A repaired finding would
 leave both unchanged and be absent from the next run. This surface does not answer `repaired`: one
 call cannot prove an absence the next run has to show.
+
+**`verified` is not an acceptance store, and nothing here touches it.** The row this call writes
+lives in `kg_finding_acceptances` and in no other table — no entity row, no relationship row and no
+`verified` flag (`packages/llmwiki-kg/ts/src/core/lint/finding-acceptances.ts:161-166`). Flipping
+`verified` instead would be a different judgement about the graph, and it would carry two permanent
+consequences: it changes which rows a `?verified_only=true` export returns
+(`packages/llmwiki-kg/ts/src/routes/aks/export.ts:84`, the parameter and its `false` default at
+`packages/llmwiki-kg/ts/src/routes/aks/query-params.ts:144`), and it pushes the row into
+`refused_verified` for every later reclassify run
+(`packages/llmwiki-kg/ts/src/routes/reclassify/run.ts:126`). So the two never share a column: an
+acceptance records a human's decision about a finding, and `verified` stays exactly what the
+graph's own classification made it.
 
 **The linter still cannot write.** The acceptance is written by this call and by nothing the
 report runs: `packages/llmwiki-kg/ts/src/core/lint/lint-report-only.test.ts` fingerprints every row

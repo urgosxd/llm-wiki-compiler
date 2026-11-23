@@ -12,13 +12,14 @@ are labelled as measurements.
 
 `serve` (`node /app/dist/api.js serve`, which is what `docker run <tag>` runs —
 `docker/entry.sh:104`) starts the **union** server: the wiki's 16 tools plus
-`query_stack`, `traverse_stack`, `get_entities` and `lint_kg`, with `list_stacks` advertised once
+`query_stack`, `traverse_stack`, `get_entities`, `lint_kg` and `accept_finding`, with
+`list_stacks` advertised once
 (`packages/api/src/host/mcp-union.ts:93`). Four of the graph tools are HTTP clients of a
 graph API rather than database clients
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169`); the fifth, `lint_kg`, reads stored
-rows through the package's own handle instead
-(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:70-71`), so the listener below is bound for the
-four and `lint_kg` would answer without it. Because those four need a server to talk to, the
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:165-169`); the last two, `lint_kg` and
+`accept_finding`, read stored rows through the package's own handle instead
+(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:196-197`), so the listener below is bound for the
+four and those two would answer without it. Because those four need a server to talk to, the
 same process binds the smallest listener that can answer them: `startGraphListener`
 (`packages/api/src/host/mcp-union.ts:220-241`) mounts `createApp()` alone on `127.0.0.1`
 with an OS-assigned port (`:229`, `:247`) and dispatches **only** `/aks/v1`
@@ -42,7 +43,7 @@ Each of those four makes exactly one HTTP request: `list_stacks` a `GET ${deps.b
 (`:279`, `:324`). No SQL statement and no database module call appears in any of the four.
 `lint_kg` is the exception and the reason this section is about four handlers and not five:
 it imports the package's pool and the lint's aggregate entry point directly
-(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:31-33`) and runs every statement the lint issues
+(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:86`, `:91`) and runs every statement the lint issues
 itself, which is why it needs neither `AKS_BASE_URL` nor the listener that is bound for the
 other four.
 
@@ -76,7 +77,7 @@ so tests can import `createMcpServer` without starting a transport.
 It is uncalled by any entrypoint, and **that is no longer a gap to close**: `serve` is the
 stdio entrypoint a client should use, and it serves the graph tools plus the wiki's tools
 from one session. Wiring `runStdio` to a subcommand would ship a second, narrower stdio
-surface — five tools where the image already answers 21 — so it stays where it is.
+surface — six tools where the image already answers 21 — so it stays where it is.
 
 **Nothing about the graph's stdio path ships in a second image.** An earlier version of this
 page said the compiled graph server "already ships in the image" and cited

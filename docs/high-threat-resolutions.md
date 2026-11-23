@@ -339,17 +339,19 @@ line numbers above are the current ones.)
 reports its decision and enforces nothing". KG is not covered by the hold, the resolution
 store or the acceptance store. Do not read the wiki flow above as graph enforcement.
 
-### 3. `accept_finding` is still a deliberate no-op stub
+### 3. `accept_finding` records an acceptance now, and it is not this store
 
-`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:49-55` is the section titled "No store,
-no write": it adds no table, no column and no assertion, issues only `select`s, and refuses
-every request it is asked today. It is KG-scoped, takes only `stackId` + `findingId`, and
-RECOMPUTES the report — the opposite of hold-and-commit.
+That surface used to be a stub whose own header was titled "No store, no write". It is not
+any more: `accept_finding` records one durable row per accepted finding in
+`kg_finding_acceptances`, keyed `(stack_id, finding_id)`
+(`packages/llmwiki-kg/ts/src/core/lint/finding-acceptances.ts`), and `lint_kg` drops those ids
+from the report it serves. It is still KG-scoped, still takes only `stackId` + `findingId`,
+and still RECOMPUTES the report — the opposite of hold-and-commit: one row in one table, and
+nothing about the graph itself changes.
 
-This feature does not change it. The wiki-side acceptance store
-(`.llmwiki/acceptances.json`) is the natural future backend for that stub — a real store
-that can record "this finding is accepted, against this evidence" — but it is NOT wired to
-it: nothing in `accept_finding` reads or writes it. That wiring is follow-up work.
+The wiki-side acceptance store (`.llmwiki/acceptances.json`) is still NOT wired to it, and
+the two record different things: one holds which finding a human accepted, the other holds a
+resolution key against its evidence. Unifying them is follow-up work.
 
 ## Related
 

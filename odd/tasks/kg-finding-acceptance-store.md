@@ -110,8 +110,9 @@ per test file with its count; state which half is git-verified and which is arit
   `current_database()` (the mechanism `test/lock-advisory-database-parity.test.ts` already uses), assert a
   second pool on a different database sees zero such locks, and assert the accepted row lands in the database
   holding the lock. S: S2. Route: gentle-ai-worker. Commit: this commit.
-- [ ] T7 — Docs: `docs/kg-mcp.md` and any help text describing `accept_finding` ("never accepts anything")
-  updated to the store's real contract; pins re-verified. S: S3, S7. Route: gentle-ai-worker. Commit: pending.
+- [x] T7 — Docs: `docs/kg-mcp.md` and any help text describing `accept_finding` ("never accepts anything")
+  updated to the store's real contract; pins re-verified. S: S3, S7. Route: gentle-ai-worker. Commit:
+  this commit.
 
 ## Log
 
@@ -180,3 +181,37 @@ execution. Herdsman automatically hands every completed direct-work response to 
 assignment remains active. If no Manager is available, the handoff remains pending until a Manager can
 receive it. After successfully delegating or continuing managed Agent work, the herd run owns that handoff
 until it settles; summarize outcome, validation, and important unresolved points in your response.
+
+## Follow-ups
+
+Named, unowned, and deliberately not done in T7.
+
+- **`kg_finding_acceptances` carries no tenancy policy.** Every other tenant table enables and
+  forces row-level security with a `tenant_isolation` policy
+  (`packages/llmwiki-kg/db/migration_rls_tenancy.sql:74-90`, and the two kg tables at
+  `packages/llmwiki-kg/db/migration_open_kg_classification.sql:564-567`); the acceptance table has
+  neither, and is appended to `packages/llmwiki-kg/db/schema.sql:698-704`. That is outside the
+  specified shape — S1 asked for a stack-scoped store, S7 for a table plus indexes — so it is a
+  deliberate decision still to be made, not an oversight: every query in
+  `core/lint/finding-acceptances.ts` binds `stack_id`, so no query can cross Stacks today, and what
+  is missing is the database-level guarantee its sibling tables carry.
+- **`subject_ambiguous` still refuses for `kg.orphan-entity`.** The ambiguity pre-check
+  (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:551`) survives from the unit that could not
+  write at all, and acceptance no longer needs it: the store is keyed by finding id, not by a row,
+  so an orphan finding whose subject names zero or two entity rows could be recorded. Removing it
+  would change the refusal surface S3 fixed, so it was preserved — worth revisiting, not silently
+  dropped.
+- **The store's `MalformedFindingIdError` is unreachable through the handler.** `decisionFor`
+  pre-checks the id with `isFindingId` (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:543`)
+  before the store is called, so neither the store's own error nor the `instanceof` translation
+  beside it (`:510`) is exercised by any `accept_finding` case. Defence in depth, not a
+  case-exercised branch.
+- **`refoldedAxes` re-reads five population denominators when acceptances actually drop a
+  finding** (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:148-160`): each `measure…` call reads its
+  own population again. If that cost matters, the `core/lint` measurement functions need a
+  population overload so the denominators can be read once and passed in.
+- **The `describe` title `"the writer family is report-only too"` is now false of the
+  `accept_finding` member** (`packages/llmwiki-kg/ts/src/core/lint/lint-report-only.test.ts:311`):
+  the case beneath it proves the writer DID write, to `kg_finding_acceptances` (`:336`). The case
+  was re-pinned; the title was left alone because renaming it is a test-file change outside T7's
+  surfaces.
