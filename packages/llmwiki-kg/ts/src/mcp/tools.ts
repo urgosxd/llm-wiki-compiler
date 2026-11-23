@@ -102,10 +102,10 @@ const LIST_STACK_ID_TAIL = " Omit it to mark no entry current: this endpoint has
  * answer. Both halves are load-bearing: a finding reproduces from stored rows, and nothing the
  * tool returns is a repair already applied.
  *
- * The list of rules is deliberately NOT a promise that every rule fires. Two of the nine axes
- * ship as refusals (S5, S7), the axis records say so in their own `state` and `reason`, and a
- * description that implied nine measurements would be the overclaim the refusal exists to
- * prevent — a consumer reads the inventory before it reads a payload.
+ * The list of rules is deliberately NOT a promise that every rule fires. One axis ships as a
+ * refusal always (S5) and one refuses only while nothing is declared acyclic (S7); the records
+ * say so in their own `state` and `reason`, and a description implying nine measurements would
+ * be the overclaim the refusal exists to prevent — a consumer reads the inventory first.
  *
  * ## The verdict and the threat, stated with both halves
  *
@@ -130,14 +130,14 @@ const LINT_KG_DESCRIPTION =
   " and a finding whose rule declares none takes the default its severity implies (info is LOW;" +
   " warning and error are MEDIUM). No rule produces HIGH yet: the high tier is proven by a" +
   " fixture, and its first production producer is the contradiction engine." +
-  " The rules judge orphan entities, entity pairs that share a source chunk with no relationship" +
-  " joining them, entity and relationship types the index ontology does not declare, declared" +
-  " types no row uses, and relationship domain and range violations; type composition is" +
-  " measured into two of the records and emits no finding of its own. Two of the nine are" +
-  " refusals rather than counts: duplicate identity is unrepresentable under this schema's" +
-  " unique identity constraint, and no relationship type is declared acyclic, so cycle" +
-  " validation is unavailable. An axis whose ontology declaration is missing is refused with" +
-  " its reason too. A refused axis is never a clean zero. Every finding is deterministic." +
+  " The rules judge orphan entities, entity pairs that share a source chunk with no relationship joining" +
+  " them, entity and relationship types the index ontology does not declare, declared types no row uses," +
+  " relationship domain and range violations, and cycles among the relationship types it declares acyclic;" +
+  " type composition is measured into two of the records and emits no finding of its own. One of the nine" +
+  " is always a refusal, not a count: duplicate identity is unrepresentable under this schema's unique" +
+  " identity constraint. A second refuses only while the ontology declares no acyclic relationship type," +
+  " and measures the declared types once one is declared; an axis whose declaration is missing is refused" +
+  " with its reason too. A refused axis is never a clean zero. Every finding is deterministic." +
   " No LLM call, and nothing is written. " +
   REQUIRED_STACK_DESCRIPTION;
 

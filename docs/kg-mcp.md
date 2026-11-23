@@ -231,14 +231,14 @@ gained one in this delivery.
 
 **The key order is the wire, so a client sees what it did not see before.** `verdict` arrives
 *between* `findings` and `axes` because that is where the result declares it
-(`lint-stack.ts:136-152`); the key is additive — no field was removed, renamed or retyped — and
+(`lint-stack.ts:140-156`); the key is additive — no field was removed, renamed or retyped — and
 no test in this repository pinned the payload's key set before it landed (the tool's own test
 reads `findings` and `axes` by name). A client that validates the tool result strictly against a
 fixed list of keys will therefore see one key it has never seen; a client that reads named
 fields, which is what the tool description has always invited, is unaffected.
 
 **That `verdict` is computed and NOT enforced is the specification, not an omission.** It is a
-`LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:102`) — a discriminated union of three members,
+`LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:104`) — a discriminated union of three members,
 `{ decision: "proceed", causes: [] }`, `{ decision: "review", causes: [cause, ...rest] }` and
 `{ decision: "dismiss", causes: readonly T[] }`, so a verdict that looks enforced and names no
 cause cannot be constructed (`packages/foundation/src/lint-verdict.ts:82-99`). `lintVerdict`
@@ -257,7 +257,7 @@ all, so every finding takes the default its severity implies and the graph canno
 blocking tier; the mechanism is proven by a fixture, never by inventing a rule (S11).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
-`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:117`), which is
+`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:119`), which is
 the same function the health route calls
 (`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
 would be a second composer, free to decide a Stack was judged by fewer rules than the route
@@ -306,10 +306,11 @@ the two must never share one list unlabelled — mixing them is how a missing-ow
 an "inferred fact" nobody can check. A9 is the concrete case in this delivery: the sentence it
 emits is the sentence the TypeScript rule emitted, and only the two labels beside it changed.
 
-**Which engines exist today, and nothing more.** Five rules run in `typescript` and say so —
+**Which engines exist today, and nothing more.** Six rules run in `typescript` and say so —
 A5 orphan (`packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:129`), A6 missing relation
-(`packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:267`), A8's two rules and A10's
-refusal (`packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:96`) — and all five are
+(`packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:267`), A8's two rules and A10's two
+(`packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:96`,
+`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:111-128`) — and all six are
 `closed-world`, because every one of them treats a row nobody stored as a defect. A9 is `shacl`
 now (`packages/llmwiki-kg/ts/src/core/rdf/rules.ts:83`), `closed-world` as well. `owl` is a
 **reserved label with nothing behind it**: this delivery declares no axiom and invokes no OWL
@@ -320,7 +321,7 @@ here either: the classifier's answers are stored as columns (`jev_choice`, `jev_
 left for a reader to infer from silence.
 
 **The nine records, in this order**
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:141-151`): `A5-orphan-entity`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:145-155`): `A5-orphan-entity`,
 `A6-missing-relation`, `A7-duplicate-entity`, `A8-type-undeclared`, `A8-type-unused`,
 `A9-relationship-domain-range`, `A10-graph-cycles`, `A11-type-composition/entities`,
 `A11-type-composition/relationships`. Each carries its `count`, the `population` it was
@@ -331,8 +332,8 @@ the **wide** graph — every ontology verdict class — and every label says so
 `packages/llmwiki-kg/ts/src/core/lint/type-consistency-axis.ts:68-70`), which is the same
 position the health report takes.
 
-**The six rules, with the severity and the engine each ships.** No rule here ships `error`: the
-two `warning`s describe a graph the declaration cannot describe, and the four `info`s are
+**The seven rules, with the severity and the engine each ships.** No rule here ships `error`: the
+three `warning`s describe a graph the declaration cannot describe, and the four `info`s are
 observations an agent can act on without a defect to name.
 
 | Rule id | Severity | Engine | Class | Fires when | Declared at |
@@ -342,15 +343,17 @@ observations an agent can act on without a defect to name.
 | `kg.type-undeclared` | `warning` | `typescript` | the class of the value | a stored `type` is not declared in the index ontology | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:75`, `:191-200` |
 | `kg.type-unused` | `info` | `typescript` | the class of the declaration | a declared type has no row using it | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:78`, `:210-219` |
 | `kg.relationship-domain-range` | `warning` | `shacl` | `relationship` | a relationship joins a `(from, to)` pair outside the domains and ranges declared for its type | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:35`, `:67-86` |
-| `kg.ontology-acyclicity-undeclared` | `info` | `typescript` | `relationship` | once per Stack, always: the ontology declares no acyclic relationship type | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:81`, `:227-236` |
+| `kg.ontology-acyclicity-undeclared` | `info` | `typescript` | `relationship` | once per Stack, while the ontology declares no acyclic relationship type: the record `A10` measures is a refusal, which is what makes the silence the only thing to report | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:92`, `:238-248` |
+| `kg.relationship-cycle` | `warning` | `typescript` | `relationship` | the stored edges of a relationship type the ontology declares acyclic form a cycle: one finding per strongly connected component, naming the type and the full ordered path | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:96`, `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:111-129` |
 
 **A record is not the same thing as a rule.** `A11` type composition is measured into two
 records and declares no rule, because a declared type at zero is already `kg.type-unused` and
 a second rule over one fact would report the same collision twice inside one report
-(`packages/llmwiki-kg/ts/src/core/lint/type-composition-axis.ts:6-13`). In the other
-direction, `A10`'s refusal emits no rule either, and the one `info` recording that silence is
-`kg.ontology-acyclicity-undeclared` — that finding is the part of `A10` an agent can act on,
-because a refused record is not actionable.
+(`packages/llmwiki-kg/ts/src/core/lint/type-composition-axis.ts:6-13`). `A10` is the other
+case, and its rule changes with the declaration: while the ontology declares no acyclic
+relationship type the record refuses and emits nothing, so the one `info` an agent can act on
+is `kg.ontology-acyclicity-undeclared`; once a type is declared acyclic the record measures,
+and each cycle found is a `kg.relationship-cycle` finding naming the type and the path.
 
 **A9 is a shapes engine now, and its shapes come from the Stack's own declaration.** The
 projection states one node per stored row under one fixed vocabulary (`ex:` is
@@ -381,13 +384,16 @@ pairwise TypeScript comparison it replaced was deleted in the commit that wired 
   leaving both sides empty says nothing, so a shape for it would invent a requirement its Stack
   never adopted. Free-form rows keep the general validation they already had, and nothing forces
   them into an ontology.
-- **No OWL and no reasoning (S5).** Nothing here declares an axiom, infers a fact or closes a
+- **No OWL and no reasoning (S5).** Nothing here declares an OWL axiom, infers a fact or closes a
   class; the only hierarchy stated is the one the declaration already carries, reproduced and
-  never extended.
+  never extended. The one axiom the declaration can state is acyclicity, and it is measured by a
+  traversal over stored edges, not by a reasoner.
 - **No transitivity (S5).** A `RelationshipConstraint` carries a type, its domains and its ranges
   and nothing else, so no relationship type can be declared transitive and no chain is collapsed
   into a direct edge: "A requires B, B requires C" says nothing here about "A requires C", and
-  the graph reports nothing about it.
+  the graph reports nothing about it. `acyclicRelationshipTypes` is a separate key and states
+  acyclicity only: it says a chain of a declared type may not close on itself, never that a chain
+  is a direct edge.
 - **No SPARQL endpoint and no triplestore (S6).** The data graph and the shapes graph are built
   in memory per call from `select` reads, validated and dropped; the whole delivery adds two
   libraries, `n3` and `rdf-validate-shacl`, and no service to deploy or operate.
@@ -403,20 +409,39 @@ vanished into a counter would be the dropped-row failure this projection exists 
 That id is deliberately not A9's: a caller filtering on `kg.relationship-domain-range` must be
 able to see that a coverage diagnostic is not a verdict about its declaration. `accept_finding`
 refuses it the way it refuses every rule with no row anchor, through the rule registry's
-fallback entry, since that registry names the six rules above and not this diagnostic
+fallback entry, since that registry names six of the seven rules above and neither this
+diagnostic nor `kg.relationship-cycle`
 (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:409`).
 
-**Two refusals, and neither is a zero.** `A7-duplicate-entity` **cannot fire**: an exact
-duplicate is unrepresentable under `unique_identity_per_stack` and the `fill_identity_key`
-trigger, so no query over stored rows could find one, and the record carries the shipped
-reason instead of a `0` that would claim a search which could not have found anything
+**One refusal, and a second that refuses only while nothing is declared.** `A7-duplicate-entity`
+**cannot fire**: an exact duplicate is unrepresentable under `unique_identity_per_stack` and the
+`fill_identity_key` trigger, so no query over stored rows could find one, and the record carries
+the shipped reason instead of a `0` that would claim a search which could not have found anything
 (`packages/llmwiki-kg/ts/src/core/lint/axis-identity.ts:69-82`,
-`packages/llmwiki-kg/ts/src/core/lint/duplicate-entity-axis.ts`). `A10-graph-cycles`
-**cannot fire** for the same kind of reason: no relationship type is declared acyclic —
-`RelationshipConstraint` carries only `type`, `domains` and `ranges` — so no type can be
-selected for a trail, and the record ships
+`packages/llmwiki-kg/ts/src/core/lint/duplicate-entity-axis.ts`). `A10-graph-cycles` refuses on a
+condition of the DECLARATION rather than of the schema: while no relationship type is declared
+acyclic there is no graph to measure — a cycle in a symmetric, directional or unspecified
+relation is not a defect at all — so no type can be selected for a trail and the record ships
 `the ontology declares no acyclic relationship type, so cycle validation is unavailable`
-(`packages/llmwiki-kg/ts/src/core/lint/cycle-axis.ts:40`, `:46-47`).
+(`packages/llmwiki-kg/ts/src/core/lint/cycle-axis.ts:53-54`). That is the default, and it is not
+a verdict about the rows: `A10` never reads an absence of cycles as a declaration of acyclicity.
+
+**Declare one and the same axis measures.** `acyclicRelationshipTypes` names the relationship
+types the Stack asserts acyclic, and `A10` then walks the stored edges of those types only — an
+edge of a type nobody declared can never contribute. `measured-empty` says the declared types
+hold no live edge, a `0` over a non-empty population states which types were searched and that
+superseded edges were left out (`packages/llmwiki-kg/ts/src/core/lint/cycle-axis.ts:77-82`), and
+a cycle is one `warning` whose message names the type, the whole ordered path and that the axiom
+for that type is declared — `declared acyclic relationship type "<TYPE>" forms a cycle: <id1> ->
+<id2> -> ... -> <id1>` — because "a cycle was detected" cannot be acted on. The walk is a
+traversal over the projection, never an entailment: nothing here declares an OWL axiom, derives
+`A→C` from `A→B→C`, or reuses the traversal as a reasoner.
+
+**A superseded relationship is history, so it never participates.** A cycle is computed over the
+edges the model currently asserts, and a row carrying `superseded_at` is a retracted claim, so a
+cycle that closes only through one is not reported — it is a defect the human's own supersession
+already removed. The exclusion lives in the cycle detector and not in the RDF projection, which
+keeps projecting superseded rows because `A9`'s population depends on them.
 
 **An axis whose ontology declaration is missing is refused with its reason, not reported as
 zero.** A Stack may carry no ontology at all, and then the declaration an axis would judge is
@@ -480,7 +505,7 @@ both). The four reasons, each an exact token with its own named constant
 (`packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:82`), where `occurrence` is the 0-based
 index of a finding among findings sharing one `(rule, class, subject, message)` tuple; the
 composed list is stamped once, after every rule has spoken
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:130-135`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:133-139`,
 `packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:100`). A stale id therefore names no
 finding rather than a different one, and the answer is `finding_not_found`.
 

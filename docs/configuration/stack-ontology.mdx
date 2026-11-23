@@ -69,6 +69,7 @@ belongs to neither of them.
 | `relationshipTypes` | Yes | Non-empty list of relationship type names the extractor may produce |
 | `subtypes` | No | `child IS_A parent` edges between declared entity types |
 | `relationships` | No | Pair constraints: which entity types one relationship may connect |
+| `acyclicRelationshipTypes` | No | Relationship types the declaration asserts acyclic, each one a name in `relationshipTypes` |
 
 Type names are normalised before they are stored: spaces become underscores and
 the result is upper-cased, so `organic organization` is stored as
@@ -96,6 +97,22 @@ A subtype edge is `{ "child": "STARTUP", "parent": "COMPANY" }`. Both endpoints
 must be declared in `entityTypes`, and a cycle is refused. The hierarchy relaxes
 upward only: a requirement on `COMPANY` is satisfied by `STARTUP` when the edge is
 declared, never by a bare `ORGANIZATION`.
+
+`acyclicRelationshipTypes` is `["DEPENDS_ON"]`, or any list of relationship type
+names. It is an axiom and not a pair constraint: it says a chain of that
+relationship type may not close back on itself, which is a different statement
+from which entity types an edge may connect, so it is its own top-level key
+after the same normalisation. Every name must appear in `relationshipTypes`, and a
+name that does not is refused; a name repeated declares the same axiom twice, so
+the duplicate is folded rather than refused.
+
+The axiom is what the graph health report's `A10-graph-cycles` record measures: a
+cycle among the stored edges of a declared type becomes a `kg.relationship-cycle`
+finding naming the type and the whole ordered path. A type left out of the list is
+unknown, never acyclic, so a Stack that declares nothing here gets a refusal from
+`A10` instead of a clean zero - an empty list is the default, not permission. A
+superseded relationship is a retracted claim rather than a live edge, so it never
+participates in a cycle.
 
 ## Create a Stack with a declaration
 
@@ -238,8 +255,9 @@ of rejected ones.
 ## Verify it took effect
 
 `GET /stacks/:stackId` returns the stored declaration exactly as it was written:
-type names normalised, `subtypes` and `relationships` always present (empty lists
-when you declared none), and `null` when the Stack has none:
+type names normalised, `subtypes`, `relationships` and `acyclicRelationshipTypes`
+always present (empty lists when you declared none), and `null` when the Stack has
+none:
 
 ```bash
 curl -sS http://localhost:8000/stacks/$STACK_ID -H "X-API-Key: $AKS_API_KEY"
@@ -295,6 +313,8 @@ or type:
 | Same relationship constrained twice | `ontology "relationships" constrains "EMPLOYS" more than once` |
 | Constraint on an undeclared relationship | `ontology "relationships" constrains "MANAGES", which is not declared in "relationshipTypes"` |
 | Constraint naming an undeclared entity type | `ontology "relationships" domains references "TEAM", which is not declared in "entityTypes"` |
+| `acyclicRelationshipTypes` not a list | `ontology field "acyclicRelationshipTypes" must be an array` |
+| Acyclic name not declared as a relationship type | `ontology "acyclicRelationshipTypes" declares "SUPPLIES", which is not declared in "relationshipTypes"` |
 | Declaration is not a JSON object | Refused by the body's shape check before ontology validation runs, so this entry is a `dict_type` rather than a `value_error`: `{"type":"dict_type","msg":"Input should be a valid dictionary","loc":["body","ontology"]}` |
 
 `ontology must be a JSON object` is not reachable over HTTP. The shape check has
@@ -306,10 +326,10 @@ validator, so that message only appears when library code calls
 
 To state it once, because it is the mistake this page exists to prevent:
 
-- Entity types, relationship types, pair constraints, and subtypes come from the
-  Stack's `ontology` column, written through `POST /stacks` and
-  `PATCH /stacks/:stackId`. There is no variable, flag, or project file that sets
-  them.
+- Entity types, relationship types, pair constraints, subtype edges, and acyclic
+  relationship types come from the Stack's `ontology` column, written through
+  `POST /stacks` and `PATCH /stacks/:stackId`. There is no variable, flag, or
+  project file that sets them.
 - `LLMWIKI_DIMENSIONS` selects which dimensions an ingest writes. It does not
   configure what those dimensions extract, and setting it is what activates the
   `kg` dimension in the first place:

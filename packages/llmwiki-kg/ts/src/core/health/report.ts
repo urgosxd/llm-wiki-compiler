@@ -24,11 +24,11 @@
  * records the lint composed, in the lint's own fixed order. A second detector beside it is how one
  * report starts stating two counts of one fact.
  *
- * Two of them are REFUSALS rather than counts: `A7` refuses because duplicate identity is
- * inexpressible under `unique_identity_per_stack`, and `A10` refuses because the ontology declares
- * no acyclic relationship type, so nothing selects which types a cycle could be judged over. They
- * sit beside `A2` as the report's other `no-verificado` records. That is the point of them: a `0`
- * from a search that could not have found anything is a false zero, and this report carries none.
+ * `A7` is a REFUSAL rather than a count: duplicate identity is inexpressible under
+ * `unique_identity_per_stack`. `A10` refuses only while the ontology declares no acyclic
+ * relationship type, because nothing then selects which types a cycle could be judged over, and a
+ * declared type measures it instead. Both sit beside `A2` as `no-verificado` records: a `0` from a
+ * search that could not have found anything is a false zero, and this report carries none.
  *
  * ## Why the scope statement lives here too
  *

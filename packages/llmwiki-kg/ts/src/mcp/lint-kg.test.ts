@@ -102,6 +102,12 @@ describe("lint_kg — the MCP twin of the KG lint, as advertised", () => {
       expect(tool?.description).toContain("a verdict");
       expect(tool?.description).toContain("computed and not enforced");
       expect(tool?.description).toContain("No rule produces HIGH yet");
+      // The cycle record is no longer an unconditional refusal, so the description has to state the
+      // condition: a client that read "no type is declared acyclic" as permanent would skip an axis
+      // the Stack's own declaration makes measurable (S1).
+      expect(tool?.description).toContain(
+        "refuses only while the ontology declares no acyclic relationship type",
+      );
     } finally {
       await close();
     }
