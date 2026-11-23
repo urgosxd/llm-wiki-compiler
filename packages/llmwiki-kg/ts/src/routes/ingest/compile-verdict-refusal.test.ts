@@ -4,11 +4,12 @@
  * BEFORE the first write and before the first provider call, and the refusal is proved
  * against the database rather than against the exception it raised.
  *
- * WHY THIS FILE EXISTS. `core/lint/lint-stack.ts:85-91` records that the verdict was
+ * WHY THIS FILE EXISTS. `core/lint/lint-stack.ts:86-114` records that the verdict was
  * computed and not enforced, because the compile seam committed the candidate rows
  * (`prepareIngest`) before anything could judge them — so a refusal at `finishCompile`
  * would have left committed rows behind while telling the caller nothing had landed. That
- * is why the enforcement is proved HERE, at the level a caller can observe:
+ * block now records the order that moved instead, and that is why the enforcement is proved
+ * HERE, at the level a caller can observe:
  *
  * 1. the refusal is the status and the `detail` envelope this router already uses;
  * 2. the `detail` names the finding that refused it, by id, by rule and by message, so the
@@ -22,7 +23,7 @@
  *
  * ## How a `review` verdict is reachable at all
  *
- * No shipped KG rule declares a `HIGH` threat (`lint-stack.ts:95-98`), so the blocking tier
+ * No shipped KG rule declares a `HIGH` threat (`lint-stack.ts:103-107`), so the blocking tier
  * is only reachable from a fixture. The route's `findings` dependency is that seam: the
  * production default is `lintKgStack`'s own findings, and the fixture below replaces the
  * READ, never the enforcement — the accepted-filter and the verdict refold run below the port

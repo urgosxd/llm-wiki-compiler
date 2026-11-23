@@ -27,7 +27,7 @@
  * ## Why an unreadable declaration does not refuse a compile, and why that exemption is VISIBLE
  *
  * `lintKgStack` throws `OntologyError` when the Stack's stored declaration is present but
- * malformed (`core/lint/lint-stack.ts:116`). That is the right answer for a report — a lint that
+ * malformed (`core/lint/lint-stack.ts:127`). That is the right answer for a report — a lint that
  * skipped a declaration it could not read would publish a clean graph it never compared — but it
  * is not evidence about an INGEST. A declaration nobody can parse says nothing about whether a
  * document contradicts the graph, so {@link readBoundVerdict} answers `not-evaluated` with the
@@ -114,7 +114,7 @@ export function unreadableDeclarationReason(detail: string): string {
  * How a run obtains the findings the Stack's lint produced.
  *
  * A port rather than a direct call so a test can force the blocking tier: no shipped KG rule
- * emits a `HIGH` threat (`lint-stack.ts:95-98`), so it is reachable only from a fixture. The
+ * emits a `HIGH` threat (`lint-stack.ts:103-107`), so it is reachable only from a fixture. The
  * port supplies EVIDENCE, not a decision — the acceptance filter and the refold run below it,
  * unconditionally, so no injected reader can skip them.
  *

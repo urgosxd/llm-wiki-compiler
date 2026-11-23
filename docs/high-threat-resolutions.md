@@ -334,7 +334,7 @@ line numbers above are the current ones.)
 
 ### 2. KG enforces nothing today, and that is deliberate
 
-`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:85-91` states it: the decision is
+`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:86-114` states it: the decision is
 "COMPUTED AND NOT ENFORCED", and until the graph's earliest commit moves, "this dimension
 reports its decision and enforces nothing". KG is not covered by the hold, the resolution
 store or the acceptance store. Do not read the wiki flow above as graph enforcement.
