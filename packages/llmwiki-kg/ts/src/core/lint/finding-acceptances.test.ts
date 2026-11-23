@@ -51,6 +51,11 @@
  *   TOTAL after its insert, read inside the same transaction — not the number of rows this call
  *   happened to write, which is 0 on the idempotent second call and would break the contract by
  *   answering 0 there.
+ * - S1 at the DATABASE level: the table carries the same forced `tenant_isolation` policy its
+ *   sibling tenant tables do, so the store must establish `app.stack_id` before it writes or
+ *   reads. The case for that runs as `llmwiki_app`, because the shared per-run database is reached
+ *   as a SUPERUSER with `BYPASSRLS` under which the policy is inert: without the role drop, an
+ *   unbound store would pass here and fail only in a deployment that cannot bypass.
  */
 import { randomUUID } from "node:crypto";
 
@@ -416,5 +421,64 @@ describe("the acceptance lock rides the transaction that inserts", () => {
       expect(await acceptedCount(client, unknownStack)).toBe(0);
       expect(await advisoryLockCount(client)).toBe(0);
     });
+  });
+});
+
+/**
+ * The application role: created by `migration_rls_tenancy.sql`, and neither a superuser nor
+ * `BYPASSRLS`, so a policy on this table really runs against it.
+ */
+const APP_ROLE = "llmwiki_app";
+
+/**
+ * Run `work` on a connection whose SESSION role is {@link APP_ROLE}.
+ *
+ * `set role` is session-scoped where `set_config(..., true)` is transaction-scoped, so it
+ * survives into every transaction the store opens on this connection — which is what makes the
+ * policy run at all. Without it this file could not tell a tenant-bound store from an unbound
+ * one: the shared per-run database is reached as `aks`, a SUPERUSER with `BYPASSRLS`, under
+ * which every policy here is inert and an unbound insert would pass for the wrong reason.
+ *
+ * @param work - What to run as the application role.
+ */
+async function onAppRole(work: (client: Sql) => Promise<void>): Promise<void> {
+  await withClient(freshDatabaseUrl(), async (client) => {
+    await client.unsafe(`set role ${APP_ROLE}`);
+    await work(client);
+  });
+}
+
+describe("the store establishes the tenant its policy reads", () => {
+  it("writes and reads back one Stack's acceptance as the policy-bound role, seeing no other Stack's", async () => {
+    // The Stacks are made by the bypassing connection: a Stack is the tenant, so creating one is
+    // a write of the row that IS the tenant rather than a tenanted write.
+    const stacks = await withClient(freshDatabaseUrl(), async (client) => ({
+      own: await newStack(client, "t11-own-tenant"),
+      other: await newStack(client, "t11-other-tenant"),
+    }));
+
+    await onAppRole(async (client) => {
+      const database = createDatabase(client);
+      const input = { stackId: stacks.own, findingId: FINDING_ID, rule: RULE };
+
+      // The write: `force row level security` binds the owner too, so an insert that did not bind
+      // `app.stack_id` is refused with 42501 rather than silently stored elsewhere.
+      expect(await recordAcceptance(database, input)).toBe(1);
+      // And both readers: an unbound read matches no row, which would answer 0 acceptances and
+      // report every accepted finding again.
+      expect([...(await loadAcceptedFindingIds(database, stacks.own))]).toEqual([FINDING_ID]);
+      expect(await storedAcceptanceCount(database, stacks.own)).toBe(1);
+      // The policy still refuses the other Stack: binding one tenant is not a licence for all.
+      expect([...(await loadAcceptedFindingIds(database, stacks.other))]).toEqual([]);
+      expect(await storedAcceptanceCount(database, stacks.other)).toBe(0);
+    });
+
+    // Read back from outside the policy-bound session, so the row is shown to exist rather than
+    // the test merely not having thrown: one decision, in the Stack that made it and no other.
+    const stored = await withClient(freshDatabaseUrl(), async (client) => ({
+      own: await acceptedCount(client, stacks.own),
+      other: await acceptedCount(client, stacks.other),
+    }));
+    expect(stored).toEqual({ own: 1, other: 0 });
   });
 });

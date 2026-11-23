@@ -49,13 +49,29 @@
  * convention issues it through `sql` (`routes/reclassify/persist.ts:200`,
  * `routes/classification-log/prune.ts:244`) — so that one statement stays raw.
  *
- * Read-only readers ({@link countAcceptances}, {@link loadAcceptedFindingIds}) issue `select` and
- * nothing else; only {@link recordAcceptance} writes.
+ * ## Why every statement below binds the tenant first
+ *
+ * The table carries `enable row level security` AND `force row level security` with the same
+ * uniform `tenant_isolation` policy every other tenant relation has
+ * (`db/schema.sql`, end of the file), so the policy compares `stack_id` against the
+ * `app.stack_id` GUC **including for the table owner**. A statement issued with no binding
+ * therefore matches no row: an insert is refused with 42501 and both reads answer zero, which is
+ * how a store that skipped this step would break rewriting nothing and reporting every accepted
+ * finding again. The binding is not re-implemented here — {@link bindTenant} in
+ * `core/stack_resolver.ts` is the one place that knows the GUC's name and the `is_local` flag
+ * that scopes it to the transaction, and every other tenanted write in this package calls it.
+ * Because `set_config(..., true)` is TRANSACTION-scoped, the readers open a transaction of their
+ * own rather than issuing a bare `select`: on a pooled handle two statements can land on two
+ * connections, and the second one would carry no binding.
+ *
+ * Read-only readers ({@link countAcceptances}, {@link loadAcceptedFindingIds}) still issue
+ * `select` and nothing else; only {@link recordAcceptance} writes.
  */
 import { eq, sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
 import { kgFindingAcceptances } from "../../schema.js";
+import { bindTenant } from "../stack_resolver.js";
 
 /**
  * The shape `deriveFindingId` emits, and nothing else.
@@ -141,6 +157,11 @@ export function acceptanceLockKey(stackId: string): string {
  * second waits for the first to commit, then counts a table the first already wrote. A hash
  * collision between two Stacks costs a wait, never a row.
  *
+ * The tenant is bound behind the lock and before the insert: the policy is forced, so the row
+ * this statement writes is checked against `app.stack_id` even though this handle is the table
+ * owner. Binding after the lock keeps the lock the transaction's first statement (S2) while
+ * still leaving nothing between the binding and the write that depends on it.
+ *
  * @param tx - The caller's database handle; this function opens its own transaction on it and
  *   builds no connection of its own, which is what keeps the lock on the work's own DSN (S2).
  * @param input - Which Stack accepted which finding, for which rule.
@@ -158,24 +179,28 @@ export async function recordAcceptance(
     await inside.execute(
       sql`select pg_advisory_xact_lock(hashtext(${acceptanceLockKey(input.stackId)}))`,
     );
+    await bindTenant(inside, input.stackId, null);
     await inside
       .insert(kgFindingAcceptances)
       .values({ stackId: input.stackId, findingId: input.findingId, rule: input.rule })
       .onConflictDoNothing({
         target: [kgFindingAcceptances.stackId, kgFindingAcceptances.findingId],
       });
-    return countAcceptances(inside, input.stackId);
+    return countRows(inside, input.stackId);
   });
 }
 
 /**
- * How many acceptances one Stack holds.
+ * How many acceptances one Stack holds, on a handle that is already inside its own transaction.
  *
- * @param tx - The database handle to read through.
+ * The tenant is the CALLER's to have bound: {@link countAcceptances} and {@link recordAcceptance}
+ * both bind before they reach here, and each of them owns the transaction this counts in.
+ *
+ * @param tx - The bound database handle to read through.
  * @param stackId - The Stack to count; another Stack's rows never contribute.
  * @returns The row count, as a number.
  */
-export async function countAcceptances(tx: Database, stackId: string): Promise<number> {
+async function countRows(tx: Database, stackId: string): Promise<number> {
   const rows = await tx
     .select({ total: sql<number>`count(*)::int` })
     .from(kgFindingAcceptances)
@@ -184,10 +209,47 @@ export async function countAcceptances(tx: Database, stackId: string): Promise<n
 }
 
 /**
+ * How many acceptances one Stack holds.
+ *
+ * Opens its own transaction so the tenant binding can be established for exactly these
+ * statements: on a pooled handle a `set_config` and a later `select` can land on two different
+ * connections, and the select would then be unbound and match nothing.
+ *
+ * @param tx - The database handle to read through.
+ * @param stackId - The Stack to count; another Stack's rows never contribute.
+ * @returns The row count, as a number.
+ */
+export async function countAcceptances(tx: Database, stackId: string): Promise<number> {
+  return tx.transaction(async (inside) => {
+    await bindTenant(inside, stackId, null);
+    return countRows(inside, stackId);
+  });
+}
+
+/**
+ * The finding ids one Stack has accepted, on a handle that is already inside its own transaction.
+ *
+ * The tenant is the CALLER's to have bound; see {@link loadAcceptedFindingIds}.
+ *
+ * @param tx - The bound database handle to read through.
+ * @param stackId - The Stack whose decisions are being read.
+ * @returns The accepted ids; an empty set when the Stack accepted nothing, never `undefined`.
+ */
+async function loadRows(tx: Database, stackId: string): Promise<ReadonlySet<string>> {
+  const rows = await tx
+    .select({ findingId: kgFindingAcceptances.findingId })
+    .from(kgFindingAcceptances)
+    .where(eq(kgFindingAcceptances.stackId, stackId));
+  return new Set(rows.map((row) => row.findingId));
+}
+
+/**
  * The finding ids one Stack has accepted.
  *
  * Stack-scoped on purpose (S1): a caller filtering a report must not see a decision another Stack
- * made about a finding that happens to carry the same id.
+ * made about a finding that happens to carry the same id. Both scopes now apply — the `stack_id`
+ * predicate below, and the policy that reads `app.stack_id`, which this call binds for the
+ * transaction it opens for exactly these statements.
  *
  * @param tx - The database handle to read through.
  * @param stackId - The Stack whose decisions are being read.
@@ -197,9 +259,8 @@ export async function loadAcceptedFindingIds(
   tx: Database,
   stackId: string,
 ): Promise<ReadonlySet<string>> {
-  const rows = await tx
-    .select({ findingId: kgFindingAcceptances.findingId })
-    .from(kgFindingAcceptances)
-    .where(eq(kgFindingAcceptances.stackId, stackId));
-  return new Set(rows.map((row) => row.findingId));
+  return tx.transaction(async (inside) => {
+    await bindTenant(inside, stackId, null);
+    return loadRows(inside, stackId);
+  });
 }

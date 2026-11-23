@@ -708,3 +708,25 @@ create table if not exists kg_finding_acceptances (
 -- Stack's whole decision list on every lint pass.
 create index if not exists idx_kg_finding_acceptances_rule
     on kg_finding_acceptances (stack_id, rule);
+
+-- ------------------------------------------------------------
+-- Tenancy for the table above
+-- ------------------------------------------------------------
+-- `migration_rls_tenancy.sql` lists the tables that existed when it was written, so this one
+-- would otherwise be the only `stack_id`-keyed relation in the schema with no policy — and
+-- `test/dimensions/kg-rls-tenant-catalog.test.ts` derives its population from the catalog, so
+-- an ungoverned tenant table is a failure there rather than a smaller loop.
+--
+-- The DDL and the policy travel together here, in the one file a per-run database replays: the
+-- predicates are the same uniform `stack_id` form `migration_rls_tenancy.sql` uses, and FORCE
+-- matters because the application connects as the table OWNER in some deployments, where a
+-- policy that did not bind the owner would govern nothing. A missing binding fails CLOSED —
+-- `nullif(..., '')` turns both an unset GUC and a RESET empty string into NULL, which matches
+-- no row — so the store must bind `app.stack_id` before it writes or reads (see
+-- `packages/llmwiki-kg/ts/src/core/lint/finding-acceptances.ts`).
+alter table kg_finding_acceptances enable row level security;
+alter table kg_finding_acceptances force row level security;
+
+drop policy if exists tenant_isolation on kg_finding_acceptances;
+create policy tenant_isolation on kg_finding_acceptances
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);

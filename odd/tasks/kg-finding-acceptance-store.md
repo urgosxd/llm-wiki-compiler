@@ -123,7 +123,14 @@ per test file with its count; state which half is git-verified and which is arit
   `:698-704` (table) and `:709-710` (index), `lint-kg.ts`'s two comments corrected from five to six
   refolded axis records with the file's line count held at 207, the `lint-report-only.test.ts`
   `describe` title renamed to what its case proves, and that follow-up bullet removed. S: S8. Route:
-  gentle-ai-worker. Commit: this commit.
+  gentle-ai-worker. Commit: e97ae296.
+- [x] T11 — Tenancy, the gate red: `kg_finding_acceptances` gains `enable row level security`,
+  `force row level security` and the uniform `tenant_isolation` policy, appended at EOF of
+  `db/schema.sql` (the one file a per-run database actually replays), and the store binds the tenant
+  through `bindTenant` before its insert and inside each reader's own transaction, so a policy-bound
+  role can still write and read. The four gate reds in `kg-rls-tenant-catalog.test.ts` and
+  `kg-rls-write-refusal.test.ts` go green, plus one app-role case proving the store's own write path
+  survives the forced policy. S: S7, S1. Route: gentle-ai-worker. Commit: this commit.
 
 ## Log
 
@@ -197,16 +204,19 @@ until it settles; summarize outcome, validation, and important unresolved points
 
 Named, unowned, and deliberately not done in T7.
 
-- **`kg_finding_acceptances` carries no tenancy policy.** Every other tenant table enables and
-  forces row-level security with a `tenant_isolation` policy
+- **`kg_finding_acceptances` carries no tenancy policy.** CLOSED by T11. Every other tenant table
+  enables and forces row-level security with a `tenant_isolation` policy
   (`packages/llmwiki-kg/db/migration_rls_tenancy.sql:74-90`, and the two kg tables at
-  `packages/llmwiki-kg/db/migration_open_kg_classification.sql:564-567`); the acceptance table has
-  neither, and is appended to `packages/llmwiki-kg/db/schema.sql:698-704` (the table statement; its
-  index follows at `:709-710`). That is outside the
-  specified shape — S1 asked for a stack-scoped store, S7 for a table plus indexes — so it is a
-  deliberate decision still to be made, not an oversight: every query in
-  `core/lint/finding-acceptances.ts` binds `stack_id`, so no query can cross Stacks today, and what
-  is missing is the database-level guarantee its sibling tables carry.
+  `packages/llmwiki-kg/db/migration_open_kg_classification.sql:564-567`); the acceptance table now
+  carries the same three statements at EOF of `packages/llmwiki-kg/db/schema.sql` — table at
+  `:698-704`, index at `:709-710`, `enable`/`force` at `:727-728`, policy at `:730-732` — because
+  `scripts/apply-schemas.sh`'s `SCHEMA_FILES` is the list `testing/per-run-database.ts` parses and
+  replays, and `migration_open_kg_classification.sql` is not on it. The gate proves it rather than
+  the file claiming it: the catalog query over every `stack_id`-keyed relation and the app-role write
+  probe both include `public.kg_finding_acceptances` and refuse a cross-tenant and an unbound INSERT
+  with 42501. The store binds `app.stack_id` with `bindTenant`
+  (`core/lint/finding-acceptances.ts:182,:224,:263`) before its insert and inside each reader's own
+  transaction, which is what keeps the write path working under a FORCED policy.
 - **`subject_ambiguous` still refuses for `kg.orphan-entity`.** The ambiguity pre-check
   (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:551`) survives from the unit that could not
   write at all, and acceptance no longer needs it: the store is keyed by finding id, not by a row,
