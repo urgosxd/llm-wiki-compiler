@@ -90,9 +90,10 @@ per test file with its count; state which half is git-verified and which is arit
 ## Tasks
 
 - [x] T1 — Write this feature document. S: all. Route: gentle-ai-worker. Commit: pending.
-- [ ] T2 — Migration: append `kg_finding_acceptances` (PK `(stack_id, finding_id)`, `stack_id` referencing
+- [x] T2 — Migration: append `kg_finding_acceptances` (PK `(stack_id, finding_id)`, `stack_id` referencing
   `stacks(id) on delete cascade`, rule + timestamps) and its indexes at EOF of `schema.sql`; RED first: a
-  test proving the table is absent before, present after. S: S1, S7. Route: gentle-ai-worker. Commit: pending.
+  test proving the table is absent before, present after. S: S1, S7. Route: gentle-ai-worker. Commit: this
+  commit.
 - [ ] T3 — Store module: `recordAcceptance` / `loadAcceptedFindingIds` / `countAcceptances`, stack-scoped,
   `on conflict do nothing` idempotency, lock inside the inserting transaction. RED first, DB-backed.
   S: S1, S2, S3. Route: gentle-ai-worker. Commit: pending.

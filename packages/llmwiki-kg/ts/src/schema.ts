@@ -305,6 +305,39 @@ export const backfeedQueue = pgTable(
 );
 
 /**
+ * A human's "this finding is fine" decision, kept so the next compilation does not report it
+ * again.
+ *
+ * The primary key is `(stackId, findingId)` and NEVER `findingId` alone. The acceptance is
+ * Stack-scoped even though a finding id's derivation may or may not carry the Stack, so two
+ * Stacks that happen to share a finding cannot silence each other. There is deliberately no
+ * `verified` column: that flag is an export-membership decision, and it is not reversible.
+ */
+export const kgFindingAcceptances = pgTable(
+  "kg_finding_acceptances",
+  {
+    stackId: uuid("stack_id")
+      .notNull()
+      .references(() => stacks.id, { onDelete: "cascade" }),
+    // A `kgf:` id from `core/lint/finding-id.ts`; text, because the id is derived, not stored.
+    findingId: text("finding_id").notNull(),
+    rule: text("rule").notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true, mode: "string" })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // The database names it kg_finding_acceptances_pkey; the name is spelled so a generated
+    // migration and the SQL file cannot disagree about it.
+    primaryKey({
+      name: "kg_finding_acceptances_pkey",
+      columns: [t.stackId, t.findingId],
+    }),
+    index("idx_kg_finding_acceptances_rule").on(t.stackId, t.rule),
+  ],
+);
+
+/**
  * Indexes that Drizzle ORM cannot express, kept as raw SQL.
  *
  * `document_chunks` has two index families that are not part of Drizzle's

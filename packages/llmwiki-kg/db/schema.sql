@@ -681,3 +681,30 @@ alter table ontology_relationships add column if not exists superseded_reason te
 -- reject the second version the ingest path legally writes before anything is superseded.
 create index if not exists idx_docs_current on stack_documents (stack_id, storage_path) where superseded_at is null;
 create index if not exists idx_rels_current on ontology_relationships (stack_id) where superseded_at is null;
+
+-- ============================================================
+-- GROUP 12: Finding acceptances
+-- ============================================================
+
+-- A human's "this finding is fine" decision, kept so the next compilation does not report it
+-- again. The key is `(stack_id, finding_id)`, NEVER `finding_id` alone: the acceptance is
+-- Stack-scoped even though a finding id's derivation may or may not carry the Stack, so two
+-- Stacks that happen to share a finding cannot silence each other.
+--
+-- There is deliberately no `verified` column. Flipping that flag changes `?verified_only=true`
+-- export membership AND permanently pushes the row into `refused_verified`, which is a different
+-- decision about a different question; an acceptance must stay reversible and must never touch
+-- export membership.
+create table if not exists kg_finding_acceptances (
+    stack_id uuid not null references stacks(id) on delete cascade,
+    finding_id text not null,
+    rule text not null,
+    accepted_at timestamptz not null default now(),
+    primary key (stack_id, finding_id)
+);
+
+-- The report reads a Stack's decisions back by rule — "is a DIFFERENT finding of this rule
+-- still reported?" — so the pair is the index. Without it that read is correct and scans the
+-- Stack's whole decision list on every lint pass.
+create index if not exists idx_kg_finding_acceptances_rule
+    on kg_finding_acceptances (stack_id, rule);
