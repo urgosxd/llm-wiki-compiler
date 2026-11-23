@@ -24,16 +24,23 @@
  * escaped. `mcp/lint-kg.ts` reports over the same filtered list for the same reason; this is the
  * ingest half of one rule, and the fold is the shared one.
  *
- * ## Why an unreadable declaration does not refuse a compile
+ * ## Why an unreadable declaration does not refuse a compile, and why that exemption is VISIBLE
  *
  * `lintKgStack` throws `OntologyError` when the Stack's stored declaration is present but
  * malformed (`core/lint/lint-stack.ts:116`). That is the right answer for a report — a lint that
  * skipped a declaration it could not read would publish a clean graph it never compared — but it
  * is not evidence about an INGEST. A declaration nobody can parse says nothing about whether a
- * document contradicts the graph, so {@link readBoundVerdict} degrades it to "no verdict
- * available" and the compile proceeds; every other error still propagates untouched. The
- * consequence is stated rather than hidden: for a Stack whose declaration cannot be read, this
- * gate enforces nothing, because it has no verdict to enforce.
+ * document contradicts the graph, so {@link readBoundVerdict} answers `not-evaluated` with the
+ * reason and the compile proceeds; every other error still propagates untouched. The consequence
+ * is stated rather than hidden: for a Stack whose declaration cannot be read, this gate enforces
+ * nothing, because it has no verdict to enforce.
+ *
+ * That exemption used to be INVISIBLE: the read answered `undefined`, which travelled as "the
+ * compile proceeds" and was indistinguishable from an evaluated `proceed`. The outcome is
+ * discriminated now ({@link VerdictOutcome}) and carried on the compile's result, so a caller can
+ * tell a decision from the absence of one. `LintVerdict` already makes a block without a cause a
+ * type error; this is the same discipline applied to the other wrong state — an enforcement that
+ * silently did not happen.
  *
  * ## Why the read gets its own transaction, and why it re-binds the tenant
  *
@@ -72,6 +79,36 @@ import type { Database, TransactionRunner } from "../../db.js";
  * are not "a human has not ruled yet" both end the question.
  */
 export type StackVerdict = LintVerdict<KgIdentifiedFinding>;
+
+/**
+ * What one gate read produced: a verdict, or the reason there is none.
+ *
+ * A discriminated outcome rather than `StackVerdict | undefined`, because the two states mean
+ * completely different things and used to be indistinguishable: the absence travelled as "the
+ * compile proceeds", exactly like an evaluated `proceed`. An exemption nobody can see is how a
+ * gate rots into a no-op that still reports success.
+ */
+export type VerdictOutcome =
+  | { readonly kind: "evaluated"; readonly verdict: StackVerdict }
+  | { readonly kind: "not-evaluated"; readonly reason: string };
+
+/**
+ * The reason an unreadable declaration yields, spelled once so a caller and a test read the same
+ * sentence.
+ *
+ * It names the cause (`the stored ontology cannot be parsed`), what the gate did about it (nothing:
+ * it has no verdict), and the compile's own state (admitted, unevaluated), because those are the
+ * three facts an operator needs to tell this apart from a graph that was judged and cleared.
+ *
+ * @param detail - The parse failure's own message, kept verbatim.
+ * @returns The reason a `not-evaluated` outcome carries.
+ */
+export function unreadableDeclarationReason(detail: string): string {
+  return (
+    "the Stack's stored ontology is present but cannot be parsed, so this gate has no verdict " +
+    `to enforce and admitted the compile unevaluated: ${detail}`
+  );
+}
 
 /**
  * How a run obtains the findings the Stack's lint produced.
@@ -115,47 +152,55 @@ export const readStackFindings: FindingReader = async (tx, stackId) =>
  * @param run - How this deployment opens a short transaction.
  * @param readFindings - The port that answers the findings.
  * @param stackId - The Stack named by the request path.
- * @returns What the accepted-filtered findings decide, or `undefined` when the Stack's stored
- *   declaration cannot be read and the gate therefore has no verdict to offer.
+ * @returns What the accepted-filtered findings decide, or `not-evaluated` with the reason when the
+ *   Stack's stored declaration cannot be read and the gate therefore has no verdict to offer.
  */
 export async function readBoundVerdict(
   run: TransactionRunner,
   readFindings: FindingReader,
   stackId: string,
-): Promise<StackVerdict | undefined> {
-  return run(async (tx) => {
+): Promise<VerdictOutcome> {
+  return run(async (tx): Promise<VerdictOutcome> => {
     // A fresh transaction, so the tenant binding has to be made again.
     await bindCallerStack(tx, stackId, null);
-    const findings = await findingsOrNothing(tx, readFindings, stackId);
-    if (findings === undefined) return undefined;
+    const read = await findingsOrReason(tx, readFindings, stackId);
+    if (read.kind === "unreadable") return { kind: "not-evaluated", reason: read.reason };
     const accepted = await loadAcceptedFindingIds(tx, stackId);
-    return lintVerdict(findings.filter((finding) => !accepted.has(finding.id)));
+    return {
+      kind: "evaluated",
+      verdict: lintVerdict(read.findings.filter((finding) => !accepted.has(finding.id))),
+    };
   });
 }
 
+/** What a findings read produced: the findings, or why there are none to fold a verdict over. */
+type FindingsRead =
+  | { readonly kind: "read"; readonly findings: readonly KgIdentifiedFinding[] }
+  | { readonly kind: "unreadable"; readonly reason: string };
+
 /**
- * The Stack's findings, or `undefined` when its stored declaration cannot be read.
+ * The Stack's findings, or the reason its stored declaration could not be read.
  *
- * ONLY `OntologyError` is answered with `undefined`: it is the one failure that says the lint
- * could not compare anything, which is a reason to withhold a verdict rather than to refuse an
- * unrelated document. Every other error — a lost connection, a permission failure — is a real
- * fault and keeps travelling.
+ * ONLY `OntologyError` is answered with a `not-evaluated` reason: it is the one failure that says
+ * the lint could not compare anything, which is a reason to withhold a verdict rather than to
+ * refuse an unrelated document. Every other error — a lost connection, a permission failure — is a
+ * real fault and keeps travelling.
  *
  * @param tx - The bound transaction the read runs in.
  * @param readFindings - The port that answers the findings.
  * @param stackId - The Stack whose stored rows are judged.
- * @returns The findings, or `undefined` when the declaration is present but malformed.
+ * @returns The findings, or the reason the declaration is present but malformed.
  */
-async function findingsOrNothing(
+async function findingsOrReason(
   tx: Database,
   readFindings: FindingReader,
   stackId: string,
-): Promise<readonly KgIdentifiedFinding[] | undefined> {
+): Promise<FindingsRead> {
   try {
-    return await readFindings(tx, stackId);
+    return { kind: "read", findings: await readFindings(tx, stackId) };
   } catch (error) {
     if (!(error instanceof OntologyError)) throw error;
-    return undefined;
+    return { kind: "unreadable", reason: unreadableDeclarationReason(error.message) };
   }
 }
 
@@ -257,20 +302,21 @@ function causeOf(finding: KgIdentifiedFinding): VerdictRefusalCause {
  * Refuses a compile whose Stack's verdict wants a human decision.
  *
  * `proceed` and `dismiss` both let the run through: the first says nothing blocks, and the
- * second says a human already ruled. `undefined` also lets it through — it is the answer for a
- * Stack whose declaration cannot be read, where there is no verdict to act on. Only `review` —
- * the decision that means "nobody has ruled yet" — stops it.
+ * second says a human already ruled. `not-evaluated` also lets it through — it is the answer for a
+ * Stack whose declaration cannot be read, where there is no verdict to act on. Only an EVALUATED
+ * `review` — the decision that means "nobody has ruled yet" — stops it, and the `evaluated` half
+ * of that condition is what keeps a reason from being read as a decision.
  *
- * @param verdict - What the Stack's filtered findings decided, or `undefined` when unreadable.
+ * @param outcome - What the Stack's filtered findings decided, or why there is no decision.
  * @param stackId - The Stack whose lint decided it.
  * @param documentId - The document about to be compiled.
- * @throws {IngestBlockedByVerdict} When the verdict is `review`.
+ * @throws {IngestBlockedByVerdict} When the outcome is evaluated and its verdict is `review`.
  */
 export function refuseUnlessClear(
-  verdict: StackVerdict | undefined,
+  outcome: VerdictOutcome,
   stackId: string,
   documentId: string,
 ): void {
-  if (verdict === undefined || verdict.decision !== "review") return;
-  throw new IngestBlockedByVerdict(verdict.causes.map(causeOf), stackId, documentId);
+  if (outcome.kind !== "evaluated" || outcome.verdict.decision !== "review") return;
+  throw new IngestBlockedByVerdict(outcome.verdict.causes.map(causeOf), stackId, documentId);
 }

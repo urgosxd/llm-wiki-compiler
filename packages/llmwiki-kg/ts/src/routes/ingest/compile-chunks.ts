@@ -37,6 +37,9 @@
  * 0. VERDICT — the Stack's lint verdict, read on its own bound transaction. The gate lives
  *    at the HEAD, before the provider stage and before the first write, so a `review`
  *    decision refuses having spent nothing and written nothing ({@link refuseUnlessClear}).
+ *    What the gate decided — and, when it could not decide at all, why — travels back on
+ *    {@link CompiledChunks.verdict}, because a proceed that was never evaluated must not
+ *    look like one that was.
  * 1. provider stage — extraction (`extractGraphFromChunks`) and the optional
  *    description synthesis. NO transaction is open, so no connection is held across
  *    an external call (S44).
@@ -77,7 +80,7 @@ import { CLASSIFIER_VERSION, classifySpans, stateCounts } from "./classify-stage
 import type { ClassificationOutcome, ClassificationRuntime } from "./classify-stage.js";
 import { persistClassification } from "./persist-classification.js";
 import { readBoundVerdict, refuseUnlessClear } from "./verdict-gate.js";
-import type { FindingReader } from "./verdict-gate.js";
+import type { FindingReader, VerdictOutcome } from "./verdict-gate.js";
 import type { ChunkResult, ExtractionResult } from "../../core/extraction-types.js";
 import type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from "../../core/graph-extraction.js";
 import { deriveIdentityKey } from "../../core/identity/key.js";
@@ -249,6 +252,16 @@ export interface CompiledChunks<TCommitted> {
   readonly classification: ClassificationAudit;
   /** What `commitWith` returned. */
   readonly committed: TCommitted;
+  /**
+   * What the pre-write gate decided — or why it could not decide.
+   *
+   * Carried on the RESULT rather than only consumed inside the seam, because a `proceed` that was
+   * never evaluated used to be indistinguishable from one that was: a Stack whose stored
+   * declaration cannot be parsed is exempted from the gate on purpose, and an exemption nobody can
+   * observe is a gate that silently stopped running. A caller holding this value can tell the two
+   * apart without re-reading the gate's source or the database.
+   */
+  readonly verdict: VerdictOutcome;
 }
 
 /**
@@ -266,7 +279,8 @@ export interface CompiledChunks<TCommitted> {
  *
  * @param request - The chunks, the resolved context, the request, the runner and the
  *   caller's last step.
- * @returns The prepared run, its audit section, and what `commitWith` returned.
+ * @returns The prepared run, its audit section, what `commitWith` returned, and what the gate
+ *   decided (or why it could not).
  * @throws {IngestBlockedByVerdict} When the Stack's lint verdict is `review`: the refusal
  *   happens before the provider stage and before the first write.
  */
@@ -305,7 +319,7 @@ export async function compileChunks<TCommitted>(
     );
     return commitWith(tx, prepared, report);
   });
-  return { prepared, classification: report, committed };
+  return { prepared, classification: report, committed, verdict };
 }
 
 /**

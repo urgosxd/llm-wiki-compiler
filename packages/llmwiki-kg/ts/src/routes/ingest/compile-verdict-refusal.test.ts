@@ -76,7 +76,7 @@ import {
   useDomainPrefix,
 } from "../ingest-harness.js";
 import { IngestBlockedByVerdict, refuseUnlessClear } from "./verdict-gate.js";
-import type { FindingReader, StackVerdict } from "./verdict-gate.js";
+import type { FindingReader, StackVerdict, VerdictOutcome } from "./verdict-gate.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
 
 useDomainPrefix("verdict");
@@ -388,19 +388,22 @@ describe.skipIf(skipReason !== false)("only a HIGH threat blocks: MEDIUM finding
 });
 
 describe.skipIf(skipReason !== false)("the decisions that are not review do not block (S1)", () => {
-  it("lets a dismissed, proceeded or unreadable Stack past the gate", () => {
+  it("lets a dismissed, proceeded or unevaluated Stack past the gate", () => {
     // `dismiss` is a human decision the refold over findings never produces and no findings
     // list can carry, so the guarantee is asserted where the decision is READ rather than
-    // through a port that could not express it. `undefined` is the third pass: a Stack whose
-    // stored declaration cannot be read has no verdict, and no verdict blocks nothing.
+    // through a port that could not express it. `not-evaluated` is the third pass: a Stack whose
+    // stored declaration cannot be read has no verdict, and an unevaluated run blocks nothing —
+    // while still being reported as unevaluated rather than as a proceed.
+    const evaluated = (verdict: StackVerdict): VerdictOutcome => ({ kind: "evaluated", verdict });
+    const unreadable: VerdictOutcome = { kind: "not-evaluated", reason: "declaration unparseable" };
     const review: StackVerdict = { decision: "review", causes: [BLOCKING_FINDING] };
-    expect(() => refuseUnlessClear(DISMISS_VERDICT, "stack-id", "doc-id")).not.toThrow();
+    expect(() => refuseUnlessClear(evaluated(DISMISS_VERDICT), "stack-id", "doc-id")).not.toThrow();
     expect(() =>
-      refuseUnlessClear({ decision: "proceed", causes: [] }, "stack-id", "doc-id"),
+      refuseUnlessClear(evaluated({ decision: "proceed", causes: [] }), "stack-id", "doc-id"),
     ).not.toThrow();
-    expect(() => refuseUnlessClear(undefined, "stack-id", "doc-id")).not.toThrow();
+    expect(() => refuseUnlessClear(unreadable, "stack-id", "doc-id")).not.toThrow();
     // And the one decision that does stop a run still does.
-    expect(() => refuseUnlessClear(review, "stack-id", "doc-id")).toThrow(
+    expect(() => refuseUnlessClear(evaluated(review), "stack-id", "doc-id")).toThrow(
       IngestBlockedByVerdict,
     );
   });

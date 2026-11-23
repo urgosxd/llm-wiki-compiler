@@ -49,11 +49,19 @@ import type { Express, NextFunction, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
+import { OntologyError } from "../../core/ontology.js";
+import { bindCallerStack } from "../../core/stack_resolver.js";
+import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
 import { createRequireApiKey } from "../../auth.js";
 import { parseConfig } from "../../config.js";
 import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
+import type { Database } from "../../db.js";
 import { createIngestRouter } from "../ingest.js";
 import type { IngestRouterDependencies } from "../ingest.js";
+import { compileChunks } from "./compile-chunks.js";
+import type { CompileChunk, CompiledChunks } from "./compile-chunks.js";
+import { findDocument } from "./request.js";
+import type { IngestParams } from "./request.js";
 import {
   installFetchStub,
   setToolResponse,
@@ -103,6 +111,29 @@ const MALFORMED_ONTOLOGY = { entityTypes: "not-a-list", relationshipTypes: 7 };
 const NO_FINDINGS: FindingReader = () => Promise.resolve([] as readonly KgIdentifiedFinding[]);
 
 /**
+ * The failure `lintKgStack` raises for a declaration that is present but malformed.
+ *
+ * The message is the one `validateOntology` really produces for {@link MALFORMED_ONTOLOGY}.
+ */
+const UNREADABLE_DECLARATION = new OntologyError(
+  'ontology field "entityTypes" must be a non-empty array of type names',
+);
+
+/**
+ * A reader that fails the way the production read fails over an unreadable declaration.
+ *
+ * The port is the only honest way to reach this state from a direct `compileChunks` call: the
+ * ROUTE never gets here with a malformed column, because its read stage resolves the catalog first
+ * and refuses with the same `OntologyError` (see this file's header), while `lintKgStack` — the
+ * production reader — is what parses the declaration on the gate's own path.
+ *
+ * @returns The injected reader.
+ */
+function unreadableFindings(): FindingReader {
+  return () => Promise.reject(UNREADABLE_DECLARATION);
+}
+
+/**
  * Builds an app with the production transaction shape, no classifier, and a recording handler.
  *
  * @param findings - The findings reader to inject, or absent for the production one.
@@ -143,20 +174,111 @@ async function setOntology(stackId: string, value: unknown): Promise<void> {
 }
 
 /**
+ * A Stack holding one ingested document, declaring `ontology` when one is given.
+ *
+ * @param app - The app whose ingest route stores the chunks.
+ * @param ontology - A declaration to store before the ingest, or absent to declare none.
+ * @returns The Stack and the document, both ready to compile.
+ */
+async function ingestedWorld(
+  app: Express,
+  ontology?: unknown,
+): Promise<{ stackId: string; documentId: string }> {
+  const stackId = await createStack();
+  const documentId = await createDocument(stackId, BODY);
+  if (ontology !== undefined) await setOntology(stackId, ontology);
+  setToolResponse([ANSWER]);
+  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+  uninstallFetchStub();
+  installFetchStub();
+  return { stackId, documentId };
+}
+
+/**
+ * Compiles one document through the SEAM, so the gate's own outcome is readable.
+ *
+ * The route answers its DTO and never exposes `CompiledChunks`, which is exactly the value these
+ * cases are about. The transaction runner, the catalog and the document row are production's.
+ *
+ * @param stackId - The Stack the document belongs to.
+ * @param documentId - The document whose stored chunks are compiled.
+ * @param readFindings - The port the gate reads its findings through.
+ * @returns What the seam reported, verdict included.
+ */
+async function compileDirectly(
+  stackId: string,
+  documentId: string,
+  readFindings: FindingReader,
+): Promise<CompiledChunks<{ readonly done: true }>> {
+  const run = createTransactionRunner(database());
+  const params: IngestParams = {
+    ok: true,
+    stackId,
+    docId: documentId,
+    synthesizeDescriptions: false,
+    ontologyContract: "open",
+  };
+  const { document, chunks, catalog } = await run(async (tx) => {
+    const found = await findDocument(tx, stackId, documentId);
+    if (found === undefined) throw new Error(`fixture document ${documentId} vanished`);
+    return {
+      document: found,
+      chunks: await storedChunks(tx, stackId, documentId),
+      catalog: await loadStackCatalog(tx, stackId),
+    };
+  });
+  setToolResponse([ANSWER]);
+  return await compileChunks({
+    chunks,
+    input: { document, catalog, truncated: false },
+    params,
+    run,
+    readFindings,
+    commitWith: () => Promise.resolve({ done: true } as const),
+  });
+}
+
+/**
+ * The document's stored chunks, in order, exactly as the compile route reads them back.
+ *
+ * @param tx - The transaction the read runs in; the tenant is bound here.
+ * @param stackId - The Stack that owns the document.
+ * @param documentId - The document whose chunks are read.
+ * @returns One chunk per stored row, ordered by `chunk_index`.
+ */
+async function storedChunks(
+  tx: Database,
+  stackId: string,
+  documentId: string,
+): Promise<readonly CompileChunk[]> {
+  await bindCallerStack(tx, stackId, null);
+  const rows = await tx.execute<{
+    document_id: string;
+    stack_id: string;
+    chunk_index: number;
+    content: string;
+  }>(sql`
+    select document_id, stack_id, chunk_index, content
+    from document_chunks
+    where document_id = ${documentId} and stack_id = ${stackId}
+    order by chunk_index
+  `);
+  return rows.map((row) => ({
+    documentId: row.document_id,
+    stackId: row.stack_id,
+    chunkIndex: row.chunk_index,
+    content: row.content,
+  }));
+}
+
+/**
  * A Stack holding one ingested document whose stored declaration is malformed.
  *
  * @param app - The app whose ingest route stores the chunks.
  * @returns The Stack and the document, both ready to compile.
  */
 async function malformedWorld(app: Express): Promise<{ stackId: string; documentId: string }> {
-  const stackId = await createStack();
-  const documentId = await createDocument(stackId, BODY);
-  await setOntology(stackId, MALFORMED_ONTOLOGY);
-  setToolResponse([ANSWER]);
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  uninstallFetchStub();
-  installFetchStub();
-  return { stackId, documentId };
+  return await ingestedWorld(app, MALFORMED_ONTOLOGY);
 }
 
 /**
@@ -188,18 +310,23 @@ afterEach(async () => {
 });
 
 describe.skipIf(skipReason !== false)("an unreadable declaration is not a verdict", () => {
-  it("answers no verdict instead of raising the parse failure, so nothing blocks", async () => {
+  it("answers a not-evaluated outcome instead of raising the parse failure, so nothing blocks", async () => {
     const stackId = await createStack();
     await setOntology(stackId, MALFORMED_ONTOLOGY);
-
-    // The read the gate makes on every compile, isolated: it degrades to "no verdict".
+    // The read the gate makes on every compile, isolated: it degrades, and says why.
     const verdict = await readBoundVerdict(
       createTransactionRunner(database()),
       readStackFindings,
       stackId,
     );
 
-    expect(verdict).toBeUndefined();
+    // The whole outcome, not a field of it: the discriminant and the reason that caused it.
+    expect(verdict).toEqual({
+      kind: "not-evaluated",
+      reason: expect.stringContaining(
+        'ontology field "entityTypes" must be a non-empty array of type names',
+      ),
+    });
   });
 
   it("still propagates every other failure of the read unchanged", async () => {
@@ -213,7 +340,7 @@ describe.skipIf(skipReason !== false)("an unreadable declaration is not a verdic
     ).rejects.toBe(fault);
     await expect(
       readBoundVerdict(createTransactionRunner(database()), readStackFindings, stackId),
-    ).resolves.toBeDefined();
+    ).resolves.toMatchObject({ kind: "evaluated" });
   });
 
   it("compiles to exactly what the path without the gate's graph read compiles to", async () => {
@@ -231,5 +358,38 @@ describe.skipIf(skipReason !== false)("an unreadable declaration is not a verdic
     expect(before).toEqual({ status: 500, name: "OntologyError", message: expect.any(String) });
     expect(after).toEqual(before);
     expect(after.status).not.toBe(409);
+  });
+});
+
+describe.skipIf(skipReason !== false)("a compile reports whether its verdict was evaluated", () => {
+  it("compiles an unevaluated run and reports that no verdict was evaluated", async () => {
+    const world = await ingestedWorld(buildApp(NO_FINDINGS));
+    const compiled = await compileDirectly(world.stackId, world.documentId, unreadableFindings());
+
+    // The exemption still holds: the compile ran to the end, wrote its rows and reported them.
+    expect(compiled.committed).toEqual({ done: true });
+    expect(compiled.prepared.writtenRelationships).toBeGreaterThan(0);
+    expect(compiled.prepared.entityIds.size).toBeGreaterThan(0);
+    // And it no longer looks like a proceed that WAS evaluated: the outcome says so, in its own
+    // discriminant and with the parse failure that caused it.
+    expect(compiled.verdict.kind).toBe("not-evaluated");
+    expect(compiled.verdict).toEqual({
+      kind: "not-evaluated",
+      reason: expect.stringContaining(UNREADABLE_DECLARATION.message),
+    });
+  });
+
+  it("reports an evaluated verdict when the gate could read the declaration", async () => {
+    const world = await ingestedWorld(buildApp(NO_FINDINGS));
+    const compiled = await compileDirectly(world.stackId, world.documentId, readStackFindings);
+
+    // The other half of the discriminant, over the same Stack shape: an empty graph decides
+    // `proceed`, and the caller sees that a verdict exists rather than an absence that happens to
+    // admit the run.
+    expect(compiled.committed).toEqual({ done: true });
+    expect(compiled.verdict).toEqual({
+      kind: "evaluated",
+      verdict: { decision: "proceed", causes: [] },
+    });
   });
 });
