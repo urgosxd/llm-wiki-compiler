@@ -18,8 +18,10 @@ import {
 import { StackCreate, StackResponse, StackUpdate } from "../dto.js";
 import type { StackResponseDto } from "../dto.js";
 import { bindCallerStack, bindCreatingStackDomain } from "../core/stack_resolver.js";
-import { apiError, pydanticUuid, toFastApiValidationError } from "../errors.js";
+import { apiError, pydanticString, pydanticUuid, toFastApiValidationError } from "../errors.js";
 import type { ApiError, ValidationFailure } from "../errors.js";
+import { acceptFinding } from "../mcp/accept-finding.js";
+import { lintKg } from "../mcp/lint-kg.js";
 
 /**
  * `/stacks` router — the TypeScript port of `app/routers/stacks.py`.
@@ -172,6 +174,21 @@ function ontologyLiteral(ontology: unknown): SQL | null {
  * container.
  */
 const StackIdParams = z.object({ stackId: pydanticUuid() });
+
+/**
+ * Path-parameter validator for `:findingId` on the acceptance route.
+ *
+ * A PRESENT-BUT-BLANK id is the argument error this route can actually receive over HTTP: an
+ * absent segment cannot match the path at all, and a non-string cannot arrive through a URL. So
+ * the constraint is "at least one non-space character", refused as Pydantic's
+ * `string_pattern_mismatch` with `loc: ["path", "findingId"]`, and the finding-for-shape check
+ * stays where the store keeps it — `malformed_finding_id:<value>` is a DOMAIN refusal (a
+ * well-formed request about an id no report carries), answered 200 by the tool and by this route
+ * alike (S4 of `odd/tasks/flow-surface-parity.md`).
+ */
+const FindingIdParams = z.object({
+  findingId: pydanticString({ pattern: { regex: /\S/, source: "\\S" } }),
+});
 
 /** Result of validating the path parameter, before any SQL runs. */
 type StackIdParse =
@@ -425,6 +442,98 @@ async function boundStackId(
   }
   await bindCallerStack(tx, stackId.stackId, null);
   return stackId.stackId;
+}
+
+/**
+ * Validates `:findingId` the way the acceptance route needs it.
+ *
+ * @param raw - The path parameter as Express decoded it.
+ * @returns The id, or the 422 body to answer with.
+ */
+function parseFindingId(raw: unknown): FindingIdParse {
+  const parsed = FindingIdParams.safeParse({ findingId: raw });
+  if (!parsed.success) {
+    return { ok: false, failure: toFastApiValidationError(parsed.error, "path", { findingId: raw }) };
+  }
+  return { ok: true, value: parsed.data.findingId };
+}
+
+/** Result of validating `:findingId`, before the domain is consulted. */
+type FindingIdParse =
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly failure: ValidationFailure };
+
+/**
+ * The object an MCP tool answered with, unwrapped from its transport envelope.
+ *
+ * Both twins below (`lint_kg`, `accept_finding`) answer ONE JSON payload inside
+ * `{content: [{type: "text", text}]}`, which is the MCP transport's requirement and not part of
+ * the answer. The HTTP body IS that payload (S4): a client that already reads the tool's answer
+ * must not have to learn a second envelope, and one serialisation is what keeps the two
+ * transports from drifting.
+ *
+ * `isError` is refused rather than parsed: the tools use it for ARGUMENT errors, and both routes
+ * validate their arguments before calling them, so an error result here means those guards and
+ * the tools' own disagree — an invariant failure, not a caller's mistake.
+ *
+ * @param result - The tool result, as returned.
+ * @returns The payload it carries.
+ */
+function toolPayload(result: {
+  readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+  readonly isError?: boolean;
+}): unknown {
+  const [first] = result.content ?? [];
+  if (result.isError === true || first?.text === undefined) {
+    throw new Error("an MCP twin answered an error result for a request this route validated");
+  }
+  return JSON.parse(first.text) as unknown;
+}
+
+/**
+ * `POST /stacks/:stackId/lint` — the graph lint, report-only, as the `lint_kg` tool computes it.
+ *
+ * The lint itself is NOT here: `lintKg` is imported and its payload served, so the two transports
+ * cannot disagree about which rules judged a Stack, and nothing is written on this path (the
+ * acceptances the report is filtered by are READ through the same handle).
+ *
+ * A Stack no row carries is the sibling routes' own 404 — the answer `GET /stacks/:stackId`
+ * gives — instead of an empty report, which would read as "this Stack has nothing wrong with it".
+ */
+async function lintStack(req: Request, res: Response, tx: Database): Promise<void> {
+  const stackId = await boundStackId(req, res, tx);
+  if (stackId === undefined) {
+    return;
+  }
+  if (!(await stackRowExists(tx, stackId))) {
+    sendApiError(res, apiError(404, `Stack ${stackId} not found`));
+    return;
+  }
+  res.json(toolPayload(await lintKg({ stackId }, { database: tx })));
+}
+
+/**
+ * `POST /stacks/:stackId/findings/:findingId/accept` — the HTTP twin of `accept_finding` (S4).
+ *
+ * The DECISION is not here either: `decisionFor` chooses between the acceptance and its named
+ * refusals, and this route only maps the outcome onto a status. Every well-formed request —
+ * including one for a Stack that does not exist, and one whose id is not a `kgf:` id — is
+ * answered 200 with the tool's own body, because the tool answers those with a refusal payload and
+ * `isError` unset; a 4xx/5xx here would tell a caller its request was malformed when it was a real
+ * question with a real answer. The one ARGUMENT error a URL can carry, a blank id, is refused 422
+ * on the path axis BEFORE the domain is consulted.
+ */
+async function acceptStackFinding(req: Request, res: Response, tx: Database): Promise<void> {
+  const stackId = await boundStackId(req, res, tx);
+  if (stackId === undefined) {
+    return;
+  }
+  const findingId = parseFindingId(req.params["findingId"]);
+  if (!findingId.ok) {
+    sendValidationError(res, findingId.failure);
+    return;
+  }
+  res.json(toolPayload(await acceptFinding({ stackId, findingId: findingId.value }, { database: tx })));
 }
 
 /** `GET /stacks/:stackId` — one Stack, or 404. */
@@ -708,6 +817,11 @@ export function createStacksRouter(
   router.get("/:stackId", deps.wrap(getStack));
   router.patch("/:stackId", deps.wrap(updateStack));
   router.delete("/:stackId", deps.wrap(deleteStack));
+  // ADDITIVE, beside the oracle port above and not inside it: the two flow routes S0 of
+  // `odd/tasks/flow-surface-parity.md` demands over HTTP, each serving the payload of the MCP tool
+  // it is the twin of. Same router-level auth, same request transaction as their siblings.
+  router.post("/:stackId/lint", deps.wrap(lintStack));
+  router.post("/:stackId/findings/:findingId/accept", deps.wrap(acceptStackFinding));
 
   // Last, so it sees what any route above threw. See {@link handleMissingMigration} for
   // why the missing-migration refusal is answered here and nowhere else.
