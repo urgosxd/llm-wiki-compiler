@@ -261,3 +261,11 @@ the sufficiency question gates, a probability of correctness does not.
 **L9 (decision) — the Score answer is observable, and severity escalates `investigate` to `human_review`**
 
 S2 forbids adding a severity field to `SemanticConflictAssessment`, so the `Score` answer is reported through an exported `scoreSemanticSeverity` and consumed by the recommendation policy: a base recommendation of `investigate` escalates to `human_review` when the severity band is at or above `severe`. `confidence` remains outside the policy entirely (S10); sufficiency below `SUFFICIENCY_THRESHOLD` forces `human_review`.
+
+**L10 (correction) — the assessment names the caller's claims; canonicalisation governs the state and the key**
+
+L5's phrasing "every assessment carries the canonically ordered pair" was loose. The assessment reports
+`claimAId`/`claimBId` in the caller's order, because it answers a question about the caller's A and B.
+Canonical order (`orderClaimPair`) governs the request `state`, so (A,B) and (B,A) send identical
+bytes, and it will govern the `cck:` key iteration 2 mints. Pinned by tests: the two assessments agree
+field by field and the two requests carry one identical `state`.

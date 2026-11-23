@@ -1,8 +1,8 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/semantic/assess.test.ts
  * @description Assembling one assessment: the guards outrank the judgement, evidence
- * ids are enforced structurally, and confidence is carried but never consulted
- * (S8, S9, S10, S12).
+ * ids are enforced structurally, confidence is carried but never consulted, and the
+ * result is invariant to the order the caller names the pair (S8, S9, S10, S11, S12).
  *
  * WHY THIS FILE EXISTS. `assessSemanticConflict` is where an opinion becomes a
  * decision somebody acts on, and the three failures worth pinning there are all
@@ -17,6 +17,12 @@
  * never mutates" is also a statement about the caller's objects: an implementation
  * that annotated the claims would throw in strict mode here instead of quietly
  * succeeding.
+ *
+ * S11/L5's failure is the one that hides in the vendor's inbox rather than in the
+ * result: an assessment that depended on which claim the caller named first would
+ * still return a plausible answer, and the two orders would only be two requests. So
+ * the order-invariance test compares the two requests' `state` strings as well as the
+ * two assessments' fields (L10).
  *
  * Every test drives the scripted double (S12). Nothing here can reach the vendor, and
  * `vendor-contract.test.ts` stays the only real-vendor test.
@@ -275,6 +281,55 @@ describe("assessSemanticConflict: a malformed response is a fault (S8)", () => {
 
   it.each(MALFORMED)("throws SemanticAssessmentError when %s", async (_description, patch) => {
     await expect(assess(respond(patch))).rejects.toBeInstanceOf(SemanticAssessmentError);
+  });
+});
+
+describe("assessSemanticConflict: the assessment is order-invariant (S11, L5, L10)", () => {
+  /**
+   * Assesses ONE pair twice, once in each caller order, over one scripted client.
+   *
+   * Both scripted responses are identical, so nothing but the order the caller named
+   * the claims can make the two assessments differ. The pair is the deep-frozen S8
+   * contradiction, so the guards decide it and the policy has a recommendation to
+   * compare.
+   *
+   * @returns Both assessments and the client, so a test can inspect what was asked.
+   */
+  async function assessBothOrders(): Promise<{
+    forward: SemanticConflictAssessment;
+    reversed: SemanticConflictAssessment;
+    client: ScriptedJevClient;
+  }> {
+    const client = new ScriptedJevClient([respond(), respond()]);
+    const deps: SemanticAssessmentDeps = { client, model: "jev-test" };
+    const forward = await assessSemanticConflict(
+      { claimA: ASSERTED, claimB: DENIED, evidenceIds: PROVIDED_EVIDENCE },
+      deps,
+    );
+    const reversed = await assessSemanticConflict(
+      { claimA: DENIED, claimB: ASSERTED, evidenceIds: PROVIDED_EVIDENCE },
+      deps,
+    );
+    return { forward, reversed, client };
+  }
+
+  it("agrees field by field whichever way the caller names the pair, except the two id fields", async () => {
+    const { forward, reversed } = await assessBothOrders();
+
+    expect(forward.classification).toBe(reversed.classification);
+    expect(forward.confidence).toBe(reversed.confidence);
+    expect(forward.evidenceIds).toEqual(reversed.evidenceIds);
+    expect(forward.recommendation).toBe(reversed.recommendation);
+    expect(forward.explanation).toBe(reversed.explanation);
+    expect(forward).toEqual({ ...reversed, claimAId: "claim-a", claimBId: "claim-b" });
+    expect(reversed).toEqual({ ...forward, claimAId: "claim-b", claimBId: "claim-a" });
+  });
+
+  it("sends one identical state for both caller orders, which is what makes the agreement structural", async () => {
+    const { client } = await assessBothOrders();
+
+    expect(client.requests).toHaveLength(2);
+    expect(client.requests[0]?.state).toBe(client.requests[1]?.state);
   });
 });
 
