@@ -14,8 +14,13 @@
  * The state is asserted through `JSON.parse`, never by searching the rendered text
  * for a substring: the point of T3 is that polarity, modality and context travel as
  * FIELDS, and a substring assertion would pass on a blob that carries none of them
- * and fails only on wording. The last test is the S12 one: it scripts ONE response
- * holding all three answers and proves the client saw exactly one request.
+ * and fails only on wording. The last describe is the S12 one: it scripts ONE
+ * response holding all three answers and proves the client saw exactly one request.
+ *
+ * The describes are split by question — count and classification options, the other
+ * two questions, the shared state, the single call — so a failure names which part of
+ * the shape moved instead of pointing at one 80-line block that covers all of S3.
+ * The pair and the request input come from `semantic-test-fixtures.ts`.
  */
 
 import { describe, expect, it } from "vitest";
@@ -23,49 +28,18 @@ import { describe, expect, it } from "vitest";
 import { requestDecision } from "../jev/client.js";
 import { ScriptedJevClient, choiceAnswer, noulAnswer, vendorResponse } from "../jev/doubles.js";
 import { SEVERITY_BANDS, buildSemanticConflictRequest } from "./questions.js";
-import type { SemanticClaim } from "./types.js";
+import { REDIS_NOT_REQUIRED, REDIS_REQUIRED, SEMANTIC_PAIR_REQUEST } from "./semantic-test-fixtures.js";
 
-const REDIS_REQUIRED: SemanticClaim = {
-  id: "claim-1",
-  subjectId: "auth-service",
-  predicate: "requires",
-  objectId: "redis",
-  statement: "AuthService requires Redis in production",
-  polarity: "positive",
-  modality: "required",
-  context: { domainId: "infrastructure", environment: "production" },
-  provenance: { sourceId: "source-1" },
-};
-
-const REDIS_NOT_REQUIRED: SemanticClaim = {
-  id: "claim-2",
-  subjectId: "auth-service",
-  predicate: "requires",
-  objectId: "redis",
-  statement: "AuthService does not require Redis in production",
-  polarity: "negative",
-  modality: "prohibited",
-  context: { domainId: "infrastructure", environment: "production" },
-  provenance: { sourceId: "source-2" },
-};
-
-const INPUT = {
-  claimA: REDIS_REQUIRED,
-  claimB: REDIS_NOT_REQUIRED,
-  evidenceIds: ["evidence-2", "evidence-1"],
-  model: "jev-test",
-} as const;
-
-describe("buildSemanticConflictRequest", () => {
+describe("buildSemanticConflictRequest: three questions, keyed as S3 declares", () => {
   it("asks exactly three questions, keyed classification, severity and sufficiency", () => {
-    const request = buildSemanticConflictRequest(INPUT);
+    const request = buildSemanticConflictRequest(SEMANTIC_PAIR_REQUEST);
     expect(Object.keys(request.questions)).toHaveLength(3);
     expect(Object.keys(request.questions).sort()).toEqual(["classification", "severity", "sufficiency"]);
     expect(request.model).toBe("jev-test");
   });
 
   it("offers exactly the seven S2 classifications as the only classification options", () => {
-    const question = buildSemanticConflictRequest(INPUT).questions["classification"];
+    const question = buildSemanticConflictRequest(SEMANTIC_PAIR_REQUEST).questions["classification"];
     expect(question?.type).toBe("choice");
     const options = Object.keys(question?.type === "choice" ? question.criteria : {});
     expect(options).toHaveLength(7);
@@ -79,9 +53,11 @@ describe("buildSemanticConflictRequest", () => {
       "temporal_change",
     ]);
   });
+});
 
+describe("buildSemanticConflictRequest: the severity and sufficiency questions (S3)", () => {
   it("asks severity as a choice whose criteria band SEVERITY_BANDS in ascending order", () => {
-    const question = buildSemanticConflictRequest(INPUT).questions["severity"];
+    const question = buildSemanticConflictRequest(SEMANTIC_PAIR_REQUEST).questions["severity"];
     expect(question?.type).toBe("choice");
     if (question?.type !== "choice") throw new Error("severity must be a choice question");
     expect(Object.keys(question.criteria)).toEqual([...SEVERITY_BANDS]);
@@ -91,23 +67,29 @@ describe("buildSemanticConflictRequest", () => {
   });
 
   it("asks sufficiency as a noul with both criteria stated", () => {
-    const question = buildSemanticConflictRequest(INPUT).questions["sufficiency"];
+    const question = buildSemanticConflictRequest(SEMANTIC_PAIR_REQUEST).questions["sufficiency"];
     expect(question?.type).toBe("noul");
     if (question?.type !== "noul") throw new Error("sufficiency must be a noul question");
     expect(Object.keys(question.criteria)).toEqual(["true", "false"]);
     expect(question.criteria.true.length).toBeGreaterThan(0);
     expect(question.criteria.false.length).toBeGreaterThan(0);
   });
+});
 
+describe("buildSemanticConflictRequest: the shared state (S3, T3)", () => {
   it("renders byte-identical state whichever claim the caller names first", () => {
-    const forward = buildSemanticConflictRequest(INPUT);
-    const reversed = buildSemanticConflictRequest({ ...INPUT, claimA: REDIS_NOT_REQUIRED, claimB: REDIS_REQUIRED });
+    const forward = buildSemanticConflictRequest(SEMANTIC_PAIR_REQUEST);
+    const reversed = buildSemanticConflictRequest({
+      ...SEMANTIC_PAIR_REQUEST,
+      claimA: REDIS_NOT_REQUIRED,
+      claimB: REDIS_REQUIRED,
+    });
     expect(reversed.state).toBe(forward.state);
     expect(JSON.parse(reversed.state)).toEqual(JSON.parse(forward.state));
   });
 
   it("carries both claims' polarity, modality and context as fields, plus sorted evidence ids", () => {
-    const state = JSON.parse(buildSemanticConflictRequest(INPUT).state) as {
+    const state = JSON.parse(buildSemanticConflictRequest(SEMANTIC_PAIR_REQUEST).state) as {
       claims: readonly {
         polarity: string;
         modality: string;
@@ -128,8 +110,10 @@ describe("buildSemanticConflictRequest", () => {
     ]);
     expect(state.evidenceIds).toEqual(["evidence-1", "evidence-2"]);
   });
+});
 
-  it("S12: collects all three answers from ONE scripted request, never a chain of calls", async () => {
+describe("buildSemanticConflictRequest: one request, all three answers (S12)", () => {
+  it("collects all three answers from ONE scripted request, never a chain of calls", async () => {
     const client = new ScriptedJevClient([
       vendorResponse({
         classification: choiceAnswer("direct_contradiction", { direct_contradiction: 0.9 }, 0.8),
@@ -137,7 +121,7 @@ describe("buildSemanticConflictRequest", () => {
         sufficiency: noulAnswer(0.8),
       }),
     ]);
-    const outcome = await requestDecision(client, buildSemanticConflictRequest(INPUT));
+    const outcome = await requestDecision(client, buildSemanticConflictRequest(SEMANTIC_PAIR_REQUEST));
     expect(client.requests).toHaveLength(1);
     expect(outcome.status).toBe("answered");
     const answers = outcome.status === "answered" ? outcome.response.answers : {};

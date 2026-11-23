@@ -14,6 +14,12 @@
  * There is no digest test here, and none may be added: this module mints no hash
  * at all. The one pair key in the repository is `cck:` in the linter, derived from
  * the ordered pair this module returns.
+ *
+ * WHY THE EXHAUSTIVE SWITCH IS A NAMED FUNCTION. It was inline in the S2 test, which
+ * made that test two assertions in one body: "these literals satisfy the declared
+ * types" and "the union is closed". Naming the switch keeps both — the function is
+ * the narrowing assertion, since it compiles only while every declared arm has one —
+ * and lets the test read as the one thing it checks.
  */
 
 import { describe, expect, it } from "vitest";
@@ -58,6 +64,36 @@ export type _ClaimKeysAreExact = Assert<
   >
 >;
 
+/**
+ * States in words what one arm of the classification union means.
+ *
+ * A closed union narrows: the switch has no `default`, and its declared return type
+ * is `string`, so a classification added to S2 without an arm here fails to compile
+ * with "not all code paths return a value". That is the property the test below
+ * relies on, and it is why this function exists at all.
+ *
+ * @param classification - The classification to describe.
+ * @returns The meaning S2 assigns it.
+ */
+function describeClassification(classification: SemanticClassification): string {
+  switch (classification) {
+    case "compatible":
+      return "both can hold";
+    case "equivalent":
+      return "same statement";
+    case "direct_contradiction":
+      return "opposite polarity";
+    case "temporal_change":
+      return "one supersedes the other";
+    case "context_mismatch":
+      return "different contexts";
+    case "partial_conflict":
+      return "overlap without opposition";
+    case "insufficient_information":
+      return "not enough material";
+  }
+}
+
 describe("orderClaimPair", () => {
   it("returns the same pair whichever claim is named first", () => {
     expect(orderClaimPair("claim-a", "claim-b")).toEqual(["claim-a", "claim-b"]);
@@ -99,27 +135,8 @@ describe("the S2 vocabulary", () => {
       evidenceIds: [],
       recommendation: "human_review",
     };
-    // A closed union narrows: the exhaustive switch below compiles only because
-    // every declared classification has an arm.
-    const describes = (classification: SemanticClassification): string => {
-      switch (classification) {
-        case "compatible":
-          return "both can hold";
-        case "equivalent":
-          return "same statement";
-        case "direct_contradiction":
-          return "opposite polarity";
-        case "temporal_change":
-          return "one supersedes the other";
-        case "context_mismatch":
-          return "different contexts";
-        case "partial_conflict":
-          return "overlap without opposition";
-        case "insufficient_information":
-          return "not enough material";
-      }
-    };
-    expect(describes(assessment.classification)).toBe("opposite polarity");
+
+    expect(describeClassification(assessment.classification)).toBe("opposite polarity");
     expect(assessment.confidence).toBeCloseTo(0.82);
   });
 });

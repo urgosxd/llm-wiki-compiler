@@ -10,11 +10,18 @@
  * classification and basis — because a verdict with the right classification for the
  * wrong reason is one a later policy would trust for the wrong thing.
  *
- * WHY S5 NEEDS SEVERAL TESTS. `possible` against `prohibited` is not a contradiction,
- * while optional use is compatible with not requiring: opposite outcomes. The
- * compatibility one is pinned both with a shared predicate and with S5's two literal
- * predicates, and the tension stays OPEN. Pinning every direction is what keeps a
- * later "not opposed, therefore compatible" refactor from passing unnoticed.
+ * WHY S5 NEEDS SEVERAL DESCRIBES. `possible` against `prohibited` is not a
+ * contradiction, while optional use is compatible with not requiring: opposite
+ * outcomes. The compatibility one is pinned both with a shared predicate and with S5's
+ * two literal predicates, and the tension stays OPEN. Pinning every direction is what
+ * keeps a later "not opposed, therefore compatible" refactor from passing unnoticed.
+ * Each describe below therefore holds ONE direction of that argument, and no describe
+ * mixes the compatible reading with the tension one: a single block made the two
+ * indistinguishable to a reader skimming for which case failed.
+ *
+ * The shared claim builder lives in `semantic-test-fixtures.ts`, so a change to the S2
+ * vocabulary reaches every file at once instead of leaving three private copies that
+ * disagree silently.
  */
 
 import { describe, expect, it } from "vitest";
@@ -24,34 +31,12 @@ import {
   evaluateSemanticGuards,
   OPPOSED_MODALITY_POLARITY_PAIRS,
 } from "./guards.js";
-import type { SemanticClaim } from "./types.js";
-
-/**
- * A claim with every field filled, so each test overrides exactly the field its rule
- * is about and no test passes because of a default it did not name.
- *
- * @param overrides - The fields this test varies.
- * @returns A complete claim.
- */
-function claim(overrides: Partial<SemanticClaim> = {}): SemanticClaim {
-  return {
-    id: "claim-a",
-    subjectId: "auth-service",
-    predicate: "requires",
-    objectId: "redis",
-    statement: "AuthService requires Redis in production",
-    polarity: "positive",
-    modality: "required",
-    context: { domainId: "infrastructure", environment: "production" },
-    provenance: { sourceId: "source-1" },
-    ...overrides,
-  };
-}
+import { semanticClaim } from "./semantic-test-fixtures.js";
 
 describe("evaluateSemanticGuards: polarity (S4)", () => {
   it("decides a direct contradiction on opposite polarity with everything else equal", () => {
-    const positive = claim();
-    const negative = claim({
+    const positive = semanticClaim();
+    const negative = semanticClaim({
       id: "claim-b",
       statement: "AuthService does not require Redis in production",
       polarity: "negative",
@@ -67,8 +52,8 @@ describe("evaluateSemanticGuards: polarity (S4)", () => {
   });
 
   it("decides the same verdict when the caller names the claims in the other order", () => {
-    const positive = claim();
-    const negative = claim({ id: "claim-b", polarity: "negative", statement: "AuthService does not require Redis" });
+    const positive = semanticClaim();
+    const negative = semanticClaim({ id: "claim-b", polarity: "negative", statement: "AuthService does not require Redis" });
 
     expect(evaluateSemanticGuards({ claimA: negative, claimB: positive })).toEqual(
       evaluateSemanticGuards({ claimA: positive, claimB: negative }),
@@ -76,7 +61,7 @@ describe("evaluateSemanticGuards: polarity (S4)", () => {
   });
 });
 
-describe("evaluateSemanticGuards: modality (S5)", () => {
+describe("evaluateSemanticGuards: a permission against a negation is compatible (S5)", () => {
   it("decides `possible` against a negated `required` compatible, not a contradiction", () => {
     // S5 verbatim: "AuthService may use Redis" vs "AuthService does not require
     // Redis" is NOT a contradiction, and S5's own words are that "optional use is
@@ -87,14 +72,14 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
     // The statements stay quoted as the human wrote them: they are the text a reader
     // of the explanation sees. The guard reads the fields, and S5 encodes "does not
     // require R" as `required` with `polarity: negative` over the same predicate.
-    const mayUse = claim({
+    const mayUse = semanticClaim({
       statement: "AuthService may use Redis",
       predicate: "requires",
       polarity: "positive",
       modality: "possible",
       context: { domainId: "infrastructure" },
     });
-    const doesNotRequire = claim({
+    const doesNotRequire = semanticClaim({
       id: "claim-b",
       statement: "AuthService does not require Redis",
       predicate: "requires",
@@ -112,14 +97,16 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
     });
     expect(verdict).toEqual({ kind: "decided", classification: "compatible", basis: "compatible_modality" });
   });
+});
 
+describe("evaluateSemanticGuards: S5 compatibility never rides on a shared predicate", () => {
   it("decides S5's two literal sentences compatible even though their predicates differ", () => {
     // S5's sentences field for field: "AuthService may use Redis" uses the predicate
     // `use`, "AuthService does not require Redis" uses `require`. Compatibility comes
     // from the modality pair, not from a shared predicate — otherwise S5's guarantee
     // rides on how the caller modelled the claim, the fragility S5 exists to rule out.
-    const mayUse = claim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
-    const doesNotRequire = claim({
+    const mayUse = semanticClaim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
+    const doesNotRequire = semanticClaim({
       id: "claim-b",
       predicate: "require",
       polarity: "negative",
@@ -141,19 +128,21 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
     // while a `compatible` granted on two absences suppresses a real conflict.
     // `exactOptionalPropertyTypes` refuses an explicit `undefined`, so the field is
     // omitted rather than set.
-    const { objectId: _namedA, ...mayUse } = claim({ predicate: "use", modality: "possible" });
-    const { objectId: _namedB, ...doesNotRequire } = claim({
+    const { objectId: _namedA, ...mayUse } = semanticClaim({ predicate: "use", modality: "possible" });
+    const { objectId: _namedB, ...doesNotRequire } = semanticClaim({
       id: "claim-b", predicate: "require", polarity: "negative", modality: "required",
     });
 
     expect(evaluateSemanticGuards({ claimA: mayUse, claimB: doesNotRequire })).toEqual({ kind: "open", excluded: [], basis: "unsettled" });
   });
+});
 
+describe("evaluateSemanticGuards: S5 compatibility is asserted about one subject", () => {
   it("stays open for S5's modality pair when the subjects differ", () => {
     // Not "this modality pair is compatible, full stop": compatibility is asserted
     // about one subject, object and context, so two subjects stay open.
-    const mayUse = claim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
-    const otherSubject = claim({
+    const mayUse = semanticClaim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
+    const otherSubject = semanticClaim({
       id: "claim-b",
       subjectId: "billing-service",
       predicate: "require",
@@ -168,16 +157,18 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
       basis: "unsettled",
     });
   });
+});
 
+describe("evaluateSemanticGuards: a permission against a prohibition stays open (S5)", () => {
   it("never decides a contradiction for `possible` against `prohibited`", () => {
-    const mayUse = claim({
+    const mayUse = semanticClaim({
       statement: "AuthService may use Redis",
       predicate: "use",
       polarity: "positive",
       modality: "possible",
       context: { domainId: "infrastructure" },
     });
-    const prohibited = claim({
+    const prohibited = semanticClaim({
       id: "claim-b",
       statement: "AuthService is prohibited from using Redis",
       predicate: "use",
@@ -197,7 +188,9 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
     });
     expect(verdict).toEqual({ kind: "open", excluded: [], basis: "unsettled" });
   });
+});
 
+describe("evaluateSemanticGuards: the exported modality tables mean only what they list", () => {
   it("declares no opposite for `possible` in the exported opposition table", () => {
     // Absence from the table must mean "no contradiction asserted", never
     // "contradiction", so a single `possible` entry would be a silent reversal.
@@ -218,12 +211,12 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
   });
 });
 
-describe("evaluateSemanticGuards: opposed modality pairs (S4, S5)", () => {
+describe("evaluateSemanticGuards: same-polarity oppositions (S4, S5)", () => {
   it("decides a contradiction for `required` against `prohibited` on the same polarity", () => {
     // "must use" against "must not use": the table lists this pair and its keys carry
     // polarity, so a second polarity test made the entry unreachable.
-    const required = claim();
-    const prohibited = claim({ id: "claim-b", modality: "prohibited" });
+    const required = semanticClaim();
+    const prohibited = semanticClaim({ id: "claim-b", modality: "prohibited" });
 
     expect(evaluateSemanticGuards({ claimA: required, claimB: prohibited })).toEqual({
       kind: "decided",
@@ -234,8 +227,8 @@ describe("evaluateSemanticGuards: opposed modality pairs (S4, S5)", () => {
 
   it("decides a contradiction for `asserted` against `prohibited` on the same polarity", () => {
     // Held to be true and forbidden: the table's other same-polarity entry.
-    const asserted = claim({ modality: "asserted" });
-    const prohibited = claim({ id: "claim-b", modality: "prohibited" });
+    const asserted = semanticClaim({ modality: "asserted" });
+    const prohibited = semanticClaim({ id: "claim-b", modality: "prohibited" });
 
     expect(evaluateSemanticGuards({ claimA: asserted, claimB: prohibited })).toEqual({
       kind: "decided",
@@ -243,12 +236,14 @@ describe("evaluateSemanticGuards: opposed modality pairs (S4, S5)", () => {
       basis: "opposed_polarity",
     });
   });
+});
 
+describe("evaluateSemanticGuards: over-reach and symmetry (S4, S5)", () => {
   it("keeps a permission against a prohibition open, so the rule never swallows it", () => {
     // Over-reach guard: same subject, object and context with differing polarity — a
     // compatibility rule widened to "not opposed" would decide this compatible.
-    const mayUse = claim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
-    const prohibited = claim({
+    const mayUse = semanticClaim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
+    const prohibited = semanticClaim({
       id: "claim-b",
       predicate: "use",
       modality: "prohibited",
@@ -264,8 +259,8 @@ describe("evaluateSemanticGuards: opposed modality pairs (S4, S5)", () => {
 
   it("decides the same verdict whichever claim of a same-polarity opposition is named first", () => {
     // Every rule is symmetric, so a same-polarity entry has to be too.
-    const required = claim({ modality: "required" });
-    const prohibited = claim({ id: "claim-b", modality: "prohibited" });
+    const required = semanticClaim({ modality: "required" });
+    const prohibited = semanticClaim({ id: "claim-b", modality: "prohibited" });
 
     expect(evaluateSemanticGuards({ claimA: prohibited, claimB: required })).toEqual(
       evaluateSemanticGuards({ claimA: required, claimB: prohibited }),
@@ -273,12 +268,12 @@ describe("evaluateSemanticGuards: opposed modality pairs (S4, S5)", () => {
   });
 });
 
-describe("evaluateSemanticGuards: context and time (S6)", () => {
-  it("outranks opposite polarity when the environment differs (S6a)", () => {
+describe("evaluateSemanticGuards: the environment separates the pair (S6a)", () => {
+  it("outranks opposite polarity when the environment differs", () => {
     // S6a is the test that proves opposite polarity cannot outrank context: the pair
     // below IS the S4 contradiction until the environments separate.
-    const production = claim();
-    const staging = claim({
+    const production = semanticClaim();
+    const staging = semanticClaim({
       id: "claim-b",
       statement: "AuthService does not require Redis in staging",
       polarity: "negative",
@@ -298,12 +293,14 @@ describe("evaluateSemanticGuards: context and time (S6)", () => {
       basis: "opposed_polarity",
     });
   });
+});
 
-  it("decides a temporal change, not a contradiction, when only the validity window differs (S6b)", () => {
-    const earlier = claim({
+describe("evaluateSemanticGuards: only the validity window differs (S6b)", () => {
+  it("decides a temporal change, not a contradiction, when only the validity window differs", () => {
+    const earlier = semanticClaim({
       context: { domainId: "infrastructure", environment: "production", validFrom: "2024-01-01" },
     });
-    const later = claim({
+    const later = semanticClaim({
       id: "claim-b",
       statement: "AuthService does not require Redis in production",
       polarity: "negative",
@@ -323,9 +320,11 @@ describe("evaluateSemanticGuards: context and time (S6)", () => {
       basis: "opposed_polarity",
     });
   });
+});
 
-  it("decides a context mismatch when the domain or the version differs (S6c)", () => {
-    const negative = claim({
+describe("evaluateSemanticGuards: the domain and the version (S6c)", () => {
+  it("decides a context mismatch when the domain or the version differs", () => {
+    const negative = semanticClaim({
       id: "claim-b",
       statement: "AuthService does not require Redis in production",
       polarity: "negative",
@@ -333,15 +332,15 @@ describe("evaluateSemanticGuards: context and time (S6)", () => {
 
     expect(
       evaluateSemanticGuards({
-        claimA: claim(),
-        claimB: claim({ ...negative, context: { domainId: "security", environment: "production" } }),
+        claimA: semanticClaim(),
+        claimB: semanticClaim({ ...negative, context: { domainId: "security", environment: "production" } }),
       }),
     ).toEqual({ kind: "decided", classification: "context_mismatch", basis: "context_divergence" });
 
     expect(
       evaluateSemanticGuards({
-        claimA: claim({ context: { domainId: "infrastructure", environment: "production", version: "v1" } }),
-        claimB: claim({
+        claimA: semanticClaim({ context: { domainId: "infrastructure", environment: "production", version: "v1" } }),
+        claimB: semanticClaim({
           ...negative,
           context: { domainId: "infrastructure", environment: "production", version: "v2" },
         }),
@@ -351,13 +350,13 @@ describe("evaluateSemanticGuards: context and time (S6)", () => {
 });
 
 describe("evaluateSemanticGuards: two different objects (S7)", () => {
-  const postgres = claim({
+  const postgres = semanticClaim({
     statement: "AuthService uses PostgreSQL",
     predicate: "uses",
     objectId: "postgresql",
     modality: "asserted",
   });
-  const redis = claim({
+  const redis = semanticClaim({
     id: "claim-b",
     statement: "AuthService uses Redis",
     predicate: "uses",
@@ -387,8 +386,8 @@ describe("evaluateSemanticGuards: two different objects (S7)", () => {
 
 describe("evaluateSemanticGuards: nothing decided out of nothing", () => {
   it("opens a pair of identical claims instead of deciding a contradiction", () => {
-    const first = claim();
-    const second = claim({ id: "claim-b" });
+    const first = semanticClaim();
+    const second = semanticClaim({ id: "claim-b" });
 
     expect(evaluateSemanticGuards({ claimA: first, claimB: second })).toEqual({
       kind: "open",
