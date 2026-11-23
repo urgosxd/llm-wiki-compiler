@@ -7,8 +7,9 @@
  * ## The measured facts this file exists because of
  *
  * `lintKgStack` throws `OntologyError` when the stored declaration is present but malformed
- * (`core/lint/lint-stack.ts:127`), and the pre-write gate now runs on EVERY compile — so without
- * a degrade, a gate read would decide ingest admission from a declaration nobody can read.
+ * (`core/lint/lint-stack.ts:127`), and the gate now runs on EVERY compile — after the graph
+ * write, inside the write transaction — so without a degrade, a gate read would decide ingest
+ * admission from a declaration nobody can read.
  *
  * MEASURED on this branch, same input (a Stack holding one ingested document and a stored
  * declaration `{"entityTypes": "not-a-list", "relationshipTypes": 7}`), before and after the
