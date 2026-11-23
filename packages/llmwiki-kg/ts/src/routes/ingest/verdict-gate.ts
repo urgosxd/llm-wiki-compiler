@@ -7,12 +7,18 @@
  * ## Where the decision is made, and why it is not injectable
  *
  * The seam here replaces the READ of the Stack's stored graph, never the decision. It supplies
- * FINDINGS ({@link FindingReader}); the filter that drops the findings this Stack has accepted,
- * and the refold of the verdict over what survives, happen below it in
- * {@link readBoundVerdict} — production code no caller and no test can switch off. A seam that
- * answered a verdict would let the acceptance filter hide behind it, and a test could then pass
- * while production never consulted `kg_finding_acceptances` at all. That is the failure this
- * shape exists to make impossible.
+ * FINDINGS ({@link FindingReader}), read by `core/lint/findings-on-transaction.ts`; the filter
+ * that drops the findings this Stack has accepted, and the refold of the verdict over what
+ * survives, happen below it in {@link readBoundVerdict} — production code no caller and no test
+ * can switch off. A seam that answered a verdict would let the acceptance filter hide behind it,
+ * and a test could then pass while production never consulted `kg_finding_acceptances` at all.
+ * That is the failure this shape exists to make impossible.
+ *
+ * The READ itself is NOT private to this module, and the reason is visibility rather than taste:
+ * this gate opens its own transaction, so it can only ever see committed state. A lint that has to
+ * judge the rows a compile just wrote needs the same read on the transaction that wrote them, so
+ * `core/lint/findings-on-transaction.ts` publishes it and this module consumes it. The acceptance
+ * filter travels with the read; the verdict stays here, alone, where the confinement pin wants it.
  *
  * ## Why the accepted findings are FILTERED and the verdict RECOMPUTED
  *
@@ -52,6 +58,10 @@
  * report a clean graph it never inspected. The bind therefore happens here, exactly as
  * `compile.ts` does it in `finishCompile`.
  *
+ * That binding is why the shared read cannot bind for itself: the setting is transaction-scoped,
+ * so it belongs to whoever opened the transaction, and a second binding inside the read would be a
+ * rival idea of the tenant rather than the same one.
+ *
  * ## Why the refusal is a TYPED error and not a returned sentinel
  *
  * A refusal has to travel from the seam up to the route that owns the HTTP status, and it has to
@@ -64,9 +74,12 @@
 import type { LintVerdict } from "@repo/foundation";
 import { lintVerdict } from "@repo/foundation";
 
-import { loadAcceptedFindingIds } from "../../core/lint/finding-acceptances.js";
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
-import { lintKgStack } from "../../core/lint/lint-stack.js";
+import type { FindingReader } from "../../core/lint/findings-on-transaction.js";
+import {
+  readFindingsOnTransaction,
+  readStackFindings,
+} from "../../core/lint/findings-on-transaction.js";
 import { OntologyError } from "../../core/ontology.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { Database, TransactionRunner } from "../../db.js";
@@ -111,39 +124,23 @@ export function unreadableDeclarationReason(detail: string): string {
 }
 
 /**
- * How a run obtains the findings the Stack's lint produced.
+ * The finding port and the production reader, re-published here rather than declared here.
  *
- * A port rather than a direct call so a test can force the blocking tier: no shipped KG rule
- * emits a `HIGH` threat (`lint-stack.ts:103-107`), so it is reachable only from a fixture. The
- * port supplies EVIDENCE, not a decision — the acceptance filter and the refold run below it,
- * unconditionally, so no injected reader can skip them.
- *
- * @param tx - The transaction the read runs in; the caller has bound the tenant on it.
- * @param stackId - The Stack whose stored rows are judged.
- * @returns Every finding that lint run composed, in its own order, each carrying its id.
+ * They live in `core/lint/findings-on-transaction.ts` because that module's read is not this
+ * gate's alone any more: a compile holding its own transaction needs the same read on that
+ * transaction, and a gate that kept the port private would force a second one. Every existing
+ * importer of this module keeps its path, and every one of them gets the one definition.
  */
-export type FindingReader = (
-  tx: Database,
-  stackId: string,
-) => Promise<readonly KgIdentifiedFinding[]>;
-
-/**
- * The production read: the findings `lintKgStack` composes, and nothing else from it.
- *
- * @param tx - The transaction the read runs in.
- * @param stackId - The Stack whose stored rows are judged.
- * @returns The findings of that lint run.
- */
-export const readStackFindings: FindingReader = async (tx, stackId) =>
-  (await lintKgStack(tx, stackId)).findings;
+export { readStackFindings };
+export type { FindingReader };
 
 /**
  * Reads one Stack's findings and decides what they mean, inside a fresh tenant-bound transaction.
  *
  * The order is the contract: read the findings, load the ids this Stack has accepted, drop the
- * accepted ones, and fold a verdict over the remainder. The acceptance read is not conditional
- * and not behind the port — a Stack that accepted nothing gets an empty set and the same verdict
- * the unfiltered list decides.
+ * accepted ones, and fold a verdict over the remainder. All of that but the fold is
+ * {@link readFindingsOnTransaction}, which is where the acceptance filter lives so that no reader
+ * of this lint can be handed a finding a human already ruled on; the fold stays here.
  *
  * The bind is unconditional and precedes the read for the reason in the file header: an unbound
  * read on an RLS table returns nothing, and a gate that refused or admitted based on nothing
@@ -165,11 +162,7 @@ export async function readBoundVerdict(
     await bindCallerStack(tx, stackId, null);
     const read = await findingsOrReason(tx, readFindings, stackId);
     if (read.kind === "unreadable") return { kind: "not-evaluated", reason: read.reason };
-    const accepted = await loadAcceptedFindingIds(tx, stackId);
-    return {
-      kind: "evaluated",
-      verdict: lintVerdict(read.findings.filter((finding) => !accepted.has(finding.id))),
-    };
+    return { kind: "evaluated", verdict: lintVerdict(read.findings) };
   });
 }
 
@@ -179,12 +172,16 @@ type FindingsRead =
   | { readonly kind: "unreadable"; readonly reason: string };
 
 /**
- * The Stack's findings, or the reason its stored declaration could not be read.
+ * The Stack's accepted-filtered findings, or the reason its stored declaration could not be read.
  *
  * ONLY `OntologyError` is answered with a `not-evaluated` reason: it is the one failure that says
  * the lint could not compare anything, which is a reason to withhold a verdict rather than to
  * refuse an unrelated document. Every other error — a lost connection, a permission failure — is a
  * real fault and keeps travelling.
+ *
+ * The acceptance filter runs inside {@link readFindingsOnTransaction}, and the declaration is read
+ * before it: a malformed declaration throws out of the finding read, so the acceptance query is
+ * never reached on that path — the same order this module had when it held the filter itself.
  *
  * @param tx - The bound transaction the read runs in.
  * @param readFindings - The port that answers the findings.
@@ -197,7 +194,7 @@ async function findingsOrReason(
   stackId: string,
 ): Promise<FindingsRead> {
   try {
-    return { kind: "read", findings: await readFindings(tx, stackId) };
+    return { kind: "read", findings: await readFindingsOnTransaction(tx, stackId, readFindings) };
   } catch (error) {
     if (!(error instanceof OntologyError)) throw error;
     return { kind: "unreadable", reason: unreadableDeclarationReason(error.message) };

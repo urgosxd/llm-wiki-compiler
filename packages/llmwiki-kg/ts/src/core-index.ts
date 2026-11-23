@@ -323,6 +323,24 @@ export type {
   TransitionCaseOutcome,
 } from "./core/registry/index.js";
 
+// The finding read the ingest gate runs, published so a CALLER can run it on its OWN
+// transaction.
+//
+// Exported because the compiler's `kg` dimension is the caller: a compile that writes the graph
+// inside a transaction has to be linted on THAT transaction, or the lint reads a snapshot that
+// predates the rows it is judging — and under READ COMMITTED it cannot see them, so it reports a
+// clean Stack over them instead of failing. The gate keeps its own transaction and consumes this
+// read; the read carries the acceptance filter and no judgement, which keeps the verdict
+// vocabulary in the one module that enforces it. `KgIdentifiedFinding` travels with it because a
+// consumer folding those findings needs their type, and reaching `core/lint/` by path would put a
+// storage-shaped subpath on the package's public face for a symbol this block already names.
+export {
+  readFindingsOnTransaction,
+  readStackFindings,
+} from "./core/lint/findings-on-transaction.js";
+export type { FindingReader } from "./core/lint/findings-on-transaction.js";
+export type { KgIdentifiedFinding } from "./core/lint/findings.js";
+
 // The Stack-id rule both dimensions validate against (spec S1).
 //
 // Exported through this barrel because the compiler is the other consumer that has
