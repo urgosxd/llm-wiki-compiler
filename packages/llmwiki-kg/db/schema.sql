@@ -767,10 +767,16 @@ create table if not exists contradiction_cases (
     claim_a_id text not null,
     claim_b_id text not null,
     detected_at timestamptz not null default now(),
+    -- Defaulted here and updated BY THE STORE, not by a trigger: T3 sets it explicitly on every
+    -- transition, so the case's timestamp and its transition row are written in one statement.
     updated_at timestamptz not null default now(),
     constraint valid_case_state check (state in
         ('detected', 'under_review', 'resolved', 'unresolved', 'false_positive', 'reopened')),
-    constraint unique_case_per_stack unique (stack_id, contradiction_key)
+    constraint unique_case_per_stack unique (stack_id, contradiction_key),
+    -- The reference target for a child that also stores the tenant: an acceptance carries its
+    -- own `stack_id`, and this is what lets the database refuse one whose tenant disagrees with
+    -- its case's tenant. Redundant with the primary key as a uniqueness rule, and deliberate.
+    constraint unique_case_id_per_stack unique (id, stack_id)
 );
 
 create index if not exists idx_cases_stack_state on contradiction_cases (stack_id, state);
@@ -794,12 +800,18 @@ create index if not exists idx_case_transitions_case
 
 create table if not exists contradiction_acceptances (
     id uuid primary key default gen_random_uuid(),
-    case_id uuid not null references contradiction_cases(id) on delete restrict,
+    case_id uuid not null,
     stack_id uuid not null references stacks(id) on delete cascade,
     evidence_ids jsonb not null,
     evidence_fingerprint text not null,
     accepted_at timestamptz not null default now(),
     constraint valid_acceptance_evidence_ids check (jsonb_typeof(evidence_ids) = 'array'),
+    -- The tenant check: `stack_id` is duplicated from the case on purpose (the policy needs a
+    -- local column), and this COMPOSITE reference keeps the copy honest, so an acceptance
+    -- naming another tenant's case is refused with 23503 instead of silent.
+    constraint contradiction_acceptance_case_tenant_fkey
+        foreign key (case_id, stack_id) references contradiction_cases (id, stack_id)
+        on delete restrict,
     constraint unique_acceptance_per_case unique (case_id)
 );
 
@@ -818,6 +830,9 @@ drop policy if exists tenant_isolation on contradiction_cases;
 create policy tenant_isolation on contradiction_cases
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
+-- The single-column predicate here is backed by the database, not by convention: the composite
+-- `contradiction_acceptance_case_tenant_fkey` makes `stack_id` unable to disagree with its case's
+-- tenant, so checking this column IS checking the case's tenant.
 drop policy if exists tenant_isolation on contradiction_acceptances;
 create policy tenant_isolation on contradiction_acceptances
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);

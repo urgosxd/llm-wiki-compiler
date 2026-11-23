@@ -101,6 +101,8 @@ create table if not exists contradiction_cases (
     claim_b_id text not null,
 
     detected_at timestamptz not null default now(),
+    -- Defaulted here and updated BY THE STORE, not by a trigger: T3 sets it explicitly on every
+    -- transition, so the case's timestamp and its transition row are written in one statement.
     updated_at timestamptz not null default now(),
 
     constraint valid_case_state check (state in
@@ -111,7 +113,14 @@ create table if not exists contradiction_cases (
     -- the first Stack to accept silence the second Stack's identical disagreement, and the
     -- silencing would be invisible -- the second Stack would simply never report. The
     -- duplicate-prevention this constraint exists for is per tenant.
-    constraint unique_case_per_stack unique (stack_id, contradiction_key)
+    constraint unique_case_per_stack unique (stack_id, contradiction_key),
+
+    -- THE REFERENCE TARGET FOR A CHILD THAT ALSO STORES THE TENANT. Redundant with the
+    -- primary key as a uniqueness rule, and deliberate: an acceptance carries `stack_id` of
+    -- its own, and this is what lets the database refuse an acceptance whose duplicated
+    -- tenant disagrees with its case's tenant. Without it the two columns are unrelated
+    -- copies and a cross-tenant row is accepted silently.
+    constraint unique_case_id_per_stack unique (id, stack_id)
 );
 
 -- Cases are read as "this Stack's cases in this state" (an open-case list, a review queue),
@@ -160,9 +169,14 @@ create index if not exists idx_case_transitions_case
 create table if not exists contradiction_acceptances (
     id uuid primary key default gen_random_uuid(),
 
-    -- `on delete restrict` for the same reason as the transition table: an acceptance is
-    -- evidence that a human closed a case, and deleting the case must not erase it.
-    case_id uuid not null references contradiction_cases(id) on delete restrict,
+    -- The pair, not the case alone. `on delete restrict` for the same reason as the
+    -- transition table: an acceptance is evidence that a human closed a case, and deleting the
+    -- case must not erase it. The COMPOSITE reference is what makes the duplicated `stack_id`
+    -- below unable to disagree with its case -- the database validates both columns against
+    -- `contradiction_cases (id, stack_id)` in one check, so an acceptance naming another
+    -- tenant's case is refused with 23503 instead of occupying that case's single
+    -- live-acceptance slot and silencing another Stack's finding.
+    case_id uuid not null,
     stack_id uuid not null references stacks(id) on delete cascade,
 
     -- S4's evidence identity set and its fingerprint. The set is stored sorted and deduped
@@ -176,6 +190,13 @@ create table if not exists contradiction_acceptances (
     -- The column holds a SET, so anything but an array is a shape the reader would have to
     -- guess at. Same style as `valid_ontology_is_object` on `stacks`.
     constraint valid_acceptance_evidence_ids check (jsonb_typeof(evidence_ids) = 'array'),
+
+    -- THE TENANT CHECK. `stack_id` is duplicated from the case on purpose (the policy needs a
+    -- local column, and reads take the tenant without a join), and this reference is what keeps
+    -- the copy honest: case and tenant are validated together or not at all.
+    constraint contradiction_acceptance_case_tenant_fkey
+        foreign key (case_id, stack_id) references contradiction_cases (id, stack_id)
+        on delete restrict,
 
     -- One live acceptance per case. The staleness rule is expressed by replacing or
     -- invalidating that row, never by appending a second live one that a reader might pick
@@ -197,6 +218,10 @@ drop policy if exists tenant_isolation on contradiction_cases;
 create policy tenant_isolation on contradiction_cases
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
+-- The single-column predicate here is BACKED BY THE DATABASE, not by convention: the composite
+-- `contradiction_acceptance_case_tenant_fkey` makes `stack_id` unable to disagree with its
+-- case's tenant, so checking this column is checking the case's tenant. The duplicated column
+-- exists because reads take the tenant without a join; the reference is why it cannot drift.
 drop policy if exists tenant_isolation on contradiction_acceptances;
 create policy tenant_isolation on contradiction_acceptances
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
