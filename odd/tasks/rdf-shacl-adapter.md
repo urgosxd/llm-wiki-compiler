@@ -132,3 +132,56 @@ repair `5a8eb9ad`, which was in the history and in no row. T6 and T7 stay `pendi
 - Skips: 12, unchanged from base, none in a changed file. `jev/vendor-contract.test.ts` reports **SKIPPED** with `TYPESAFE_API_KEY absent — the vendor contract is UNVERIFIED in this run`; it is never a pass, and CI must never be given that key.
 - Independent of the suite, an external probe over the projection, shapes and engine returned 28/28 passing checks, including disjoint entity/relationship type classes and an unattributable result surfacing as `kg.relationship-unattributed-result` rather than a counter.
 - S5 is the only spec whose behaviour predates the pin, so its two cases went green on first run — recorded as a characterization pin, not as a failing-first test.
+
+**L9 — the durable properties this feature installs.**
+
+The three results below outlive the week they were measured in. Each one is a property the repository
+now holds and a later change must keep, so each is stated as the invariant it is — not as a report of
+what happened during this feature. Recorded as incident reports they would read as history; recorded as
+invariants they bind the next change. Each entry names the invariant, what it forbids, where its pin
+lives, and, where there is one, the literal value that must not move.
+
+1. **Finding identity is independent of the engine and of the assumption (S3's other half).**
+`deriveFindingId` (`core/lint/finding-id.ts`) hashes an explicit field array —
+`[stackId, rule, class, subject, message, occurrence]` — and not the whole record, so `engine` and
+`assumption` sit outside the hash by construction rather than by luck. Consequence, measured: the same
+content relabelled `shacl`/`open-world` derives the identical id `kgf:1616bc7301a1b9a7`. **Invariant:
+adding or changing `engine`/`assumption` can never orphan an existing acceptance record.** It forbids
+the refactor that would look harmless — making the id a function of the whole record — and it forbids
+it as a *behaviour* change, not as a style objection. The pin is `core/lint/lint-stack.test.ts`, which
+holds the exact literal: a change that makes the id a function of the whole record must **fail that
+test**, not merely be noticed in review. Literal that must not move: `kgf:1616bc7301a1b9a7`.
+
+2. **The engine judges stored rows and infers nothing (S5).** `core/rdf/no-entailment.test.ts` drives
+a two-row chain whose endpoints **and** whose *would-be entailed* pair are all violations, and requires
+**2 findings, not 3**: the pair no row states is never judged, so absence of a stored edge is absence
+of a judgement rather than a gap the engine fills. Its second case inspects the serialised shapes and
+requires no `owl:` term, no `TransitiveProperty`, no `symmetric`, no `inverseOf`, and exactly one
+`rdfs:subClassOf` edge — the one the declaration states, and none the shapes supply. **Invariant: no
+axiom, no transitivity, no inferred edge enters the graph without a shape change and a test that says
+so.** It forbids declaring transitivity for a dependency-like relationship (P1 in L4 stays a proposal,
+never a permission) and forbids any closure computed over data instead of declared over types. Pin:
+`core/rdf/no-entailment.test.ts`, whose counting assertion is the part that moves if entailment ever
+arrives unannounced.
+
+3. **The projection neither loses nor invents a quad (S1).** The parity test
+(`core/rdf/projection.test.ts`) asserts the projection's subject sets **bidirectionally** against the
+SQL population it names — every entity and every relationship row is present, **and** no subject exists
+that is not a row — and it requires the N-Triples round-trip to compare quad sets for **set equality in
+both directions**. **Invariant: a projection that silently drops a row is a test failure, and so is one
+that adds a quad nobody stores.** It forbids a projection that filters rows out (supersession included)
+or mints a quad no row backs. Pin: `core/rdf/projection.test.ts`. Every later validation rests on this
+one, which is why the assertion is symmetric: with the data graph wrong in either direction the shapes
+judge a graph nobody stores, and a clean report over the wrong graph is worse than a red one over the
+right graph.
+
+Two reasons this feature's process is itself a standing requirement, one sentence each:
+
+- **Why the differential is kept.** `rdf-validate-shacl` evaluates `sh:class` closure in the **data**
+graph, so a hierarchy present only in the shapes graph emitted a false domain violation that would have
+shipped had S2 been executed as "delete the old validator and trust the new tests" — the differential,
+not the review, is what made a second implementation's disagreement visible before the first was
+deleted.
+- **Why a red static gate is reported as a failure.** `fallow:kg`'s ten findings were paid at the cause
+with no suppression, because a green suite beside a red static gate is a partial outcome and this
+feature returns it as a failure rather than as a pass with a note.
