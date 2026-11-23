@@ -30,8 +30,11 @@
  * more evidence arrives, and an opinion that lived on the row it judges would be
  * overwritten by the next judgement. The two ids on the assessment are also the
  * reason the pair is its own type of value — an assessment always names both
- * sides, in canonical order, so a caller cannot hold an opinion about "half" a
- * pair.
+ * sides, so a caller cannot hold an opinion about "half" a pair. `claimAId` and
+ * `claimBId` follow the CALLER's order, because the assessment answers a question
+ * about the caller's A and B; canonicalisation (`orderClaimPair`) governs the
+ * request `state`, so (A,B) and (B,A) send identical bytes, and it will govern the
+ * `cck:` key iteration 2 mints — never these two id fields. See L10.
  */
 
 /**

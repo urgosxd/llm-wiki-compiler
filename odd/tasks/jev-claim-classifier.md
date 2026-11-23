@@ -269,3 +269,7 @@ L5's phrasing "every assessment carries the canonically ordered pair" was loose.
 Canonical order (`orderClaimPair`) governs the request `state`, so (A,B) and (B,A) send identical
 bytes, and it will govern the `cck:` key iteration 2 mints. Pinned by tests: the two assessments agree
 field by field and the two requests carry one identical `state`.
+
+**L11 (decision) — opposition is decided by the table alone, and S5's compatibility does not require a shared predicate**
+
+The verifier found two blocking defects. First, rule 5 required differing polarity while the opposition table's keys already carry polarity, which made `required:positive` vs `prohibited:positive` — "must use" vs "must not use" — unreachable, so the contradiction was never reported. Rule 5 now decides from table membership alone. Second, S5's literal sentences use two predicates (`use` / `require`), so the old rule could not protect them and the guarantee rode on the model. A new rule decides `compatible` for the compatibility-table pair whenever the claims share subject, object and context, **without** requiring a shared predicate: S5's compatibilty is a property of the modality pair, not of the predicate. Both rules fire only on table entries, so neither is a general "not opposed implies compatible".

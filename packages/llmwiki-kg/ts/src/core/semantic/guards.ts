@@ -6,9 +6,9 @@
  * ## Why guards exist beside the JEV answer
  *
  * S8 says the final decision must not depend on a single JEV output. Most of what
- * the classifier must get right is not a judgement call at all: two claims with
- * opposite polarity over the same subject, object, context and opposed modality
- * contradict each other by construction, and two claims about different
+ * the classifier must get right is not a judgement call at all: two claims whose
+ * `modality:polarity` pair the opposition table lists, over the same subject,
+ * predicate, object and context, contradict each other by construction, and two claims about different
  * environments cannot refute each other whatever a model answers. Those facts have
  * to hold every time, in the same way, with no vendor in the path — so they are
  * evaluated here as a pure function of the fields, before and independently of any
@@ -36,24 +36,33 @@
  *    predicate exclusive: the pair is OPEN with `compatible` and `equivalent`
  *    excluded. The guards never invent exclusivity; when a source asserts it, the
  *    structural answer is not available and the relation needs a judgement.
- * 5. `opposed_polarity` — same subject, predicate, object and context, opposite
- *    polarity, and opposed modality: `direct_contradiction`. This is the only verdict
+ * 5. `opposed_polarity` — same subject, predicate, object and context whose
+ *    `modality:polarity` pair the opposition table lists: `direct_contradiction`.
+ *    Table membership ALONE decides it. The table is keyed on `modality:polarity`, so
+ *    its keys already carry polarity and there is no second polarity test: a separate
+ *    one would make the same-polarity entries — `required:positive` against
+ *    `prohibited:positive`, "must use" against "must not use", and
+ *    `asserted:positive` against `prohibited:positive` — unreachable, and the
+ *    contradiction they describe would never be reported. This is the only verdict
  *    that accuses the claims of disagreeing, so every structural reason they might not
  *    be comparable is checked above it.
- * 6. `compatible_modality` — same subject, predicate, object and context, opposite
- *    polarity, modality NOT opposed, and the pair listed in
- *    {@link COMPATIBLE_MODALITY_POLARITY_PAIRS}: `compatible`. S5's own sentence —
- *    "optional use is compatible with not requiring" — is a fact about one pair of
- *    modality/polarity keys, so it is decided from one table entry rather than from
- *    the absence of opposition. Not-opposed means "no contradiction asserted"; it
- *    does NOT mean "compatible", and reading it that way would bless a permission
- *    against a prohibition.
+ * 6. `compatible_modality` — the same subject, object and context with differing
+ *    polarity and a pair listed in {@link COMPATIBLE_MODALITY_POLARITY_PAIRS}:
+ *    `compatible`. A shared PREDICATE is deliberately NOT required. S5's own
+ *    sentences are "AuthService may use Redis" and "AuthService does not require
+ *    Redis", which use two predicates; their compatibility is a property of the
+ *    modality pair, not of the predicate, and requiring a shared predicate would make
+ *    S5's guarantee depend on how the caller happened to model the claim. S5 is
+ *    decided from one table entry rather than from the absence of opposition.
+ *    Not-opposed means "no contradiction asserted"; it does NOT mean "compatible", and
+ *    reading it that way would bless a permission against a prohibition.
  * 7. Anything else is OPEN with nothing excluded: the fields do not settle the
  *    relation, and an unsettled relation is left to the judgement, not guessed.
  *
- * Rule 6 sits after rule 5 rather than before it because opposition is the stronger
- * statement: a pair the table lists as opposed is a contradiction even if some other
- * entry of the compatibility table could be construed to cover it.
+ * Rule 6 sits after rule 5 because opposition is the stronger statement: a pair is
+ * accused before it is blessed, and an asserted contradiction may never be outranked
+ * by a granted compatibility. The two tables are also disjoint, so no pair can reach
+ * both and the order records the precedence rather than breaking a tie.
  *
  * The order is not a preference. Each earlier rule is a reason the later ones do not
  * apply, so reordering them silently reverses a spec.
@@ -74,6 +83,9 @@
  *   against a prohibition (`possible:positive` / `prohibited:positive`) is NOT
  *   decided compatible: that is a genuine tension, and it stays open for the
  *   judgement to answer rather than being blessed or accused here.
+ *
+ * The two tables are disjoint, which is why the compatibility rule needs no
+ * "not opposed" test: a pair listed compatible cannot be listed opposed.
  *
  * ## Every verdict says why
  *
@@ -217,7 +229,9 @@ const OPPOSED_KEYS: ReadonlySet<string> = new Set(
  *
  * Exactly one entry, and it is S5's own sentence: "optional use is compatible with
  * not requiring", read structurally as `possible` + positive against `required` +
- * negative over the same subject, predicate, object and context.
+ * negative over the same subject, object and context. The predicate is NOT part of
+ * the entry, because S5's two sentences use two different predicates (`use` and
+ * `require`) and their compatibility follows from the modality pair.
  *
  * Absence from this table means "no compatibility asserted", never "compatible".
  * That distinction is the whole point of keeping the list instead of inferring
@@ -356,8 +370,8 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
     return decided("temporal_change", "temporal_divergence");
   }
 
-  const sameSubjectAndPredicate =
-    claimA.subjectId === claimB.subjectId && claimA.predicate === claimB.predicate;
+  const sameSubject = claimA.subjectId === claimB.subjectId;
+  const sameSubjectAndPredicate = sameSubject && claimA.predicate === claimB.predicate;
   const bothObjectsNamed = claimA.objectId !== undefined && claimB.objectId !== undefined;
   const distinctObjects = bothObjectsNamed && claimA.objectId !== claimB.objectId;
 
@@ -373,23 +387,23 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
   const sameObject = claimA.objectId === claimB.objectId;
   const oppositePolarity = claimA.polarity !== claimB.polarity;
 
-  // 5. Same subject, predicate, object and context with opposite polarity is a direct
-  //    contradiction only when the modality is genuinely opposed (S4, S5). `possible`
-  //    is never opposed, so the S5 pair cannot be decided here.
-  if (sameSubjectAndPredicate && sameObject && oppositePolarity && isOpposed(claimA, claimB)) {
+  // 5. Same subject, predicate, object and context whose `modality:polarity` pair the
+  //    opposition table lists is a direct contradiction (S4). Membership alone
+  //    decides it: the table's keys already carry polarity, so a separate polarity
+  //    test would make its same-polarity entries unreachable (S4's "must use" against
+  //    "must not use" among them).
+  if (sameSubjectAndPredicate && sameObject && isOpposed(claimA, claimB)) {
     return decided("direct_contradiction", "opposed_polarity");
   }
 
-  // 6. The same shape, but with a modality pair the design declares compatible, is
-  //    S5's "optional use is compatible with not requiring" — decided from one table
-  //    entry, never from the mere absence of opposition (S5).
-  if (
-    sameSubjectAndPredicate &&
-    sameObject &&
-    oppositePolarity &&
-    !isOpposed(claimA, claimB) &&
-    isDeclaredCompatible(claimA, claimB)
-  ) {
+  // 6. S5's "optional use is compatible with not requiring" — decided from one entry
+  //    of the compatibility table, never from the mere absence of opposition (S5).
+  //    A shared predicate is NOT required: S5's two sentences use `use` and
+  //    `require`, and the compatibility is a property of the modality pair. Shared
+  //    context and validity window are already established by rules 1 and 2, so this
+  //    rule tests only what remains: subject, object, polarity and table membership.
+  //    No `!isOpposed` test is needed — the two tables are disjoint.
+  if (sameSubject && sameObject && oppositePolarity && isDeclaredCompatible(claimA, claimB)) {
     return decided("compatible", "compatible_modality");
   }
 

@@ -4,21 +4,17 @@
  *
  * WHY THIS FILE EXISTS. A JEV answer is one opinion, and S8 says the final decision
  * must not rest on a single JEV output. Some relations are not opinions at all: two
- * claims with opposite polarity, the same subject, object and context and opposed
- * modality contradict each other as a matter of structure, and a differing
- * environment means neither refutes the other no matter what any model answers. The
- * tests below pin each of those structural facts by asserting the WHOLE verdict
- * object — kind, classification and basis — because a verdict that carries the right
- * classification for the wrong reason is a verdict a later policy would trust for the
- * wrong thing.
+ * claims whose `modality:polarity` pair the opposition table lists contradict each
+ * other by structure, and a differing environment means neither refutes the other
+ * whatever a model answers. Every test asserts the WHOLE verdict object — kind,
+ * classification and basis — because a verdict with the right classification for the
+ * wrong reason is one a later policy would trust for the wrong thing.
  *
- * WHY THERE ARE TWO S5 SENTENCES AND THREE S5 TESTS. S5 says `possible` and
- * `prohibited` are not opposites, and that optional use is compatible with not
- * requiring. They are two different claims and they get opposite outcomes: the
- * second is DECIDED compatible from the compatibility table, the first stays OPEN,
- * because a permission against a prohibition is a genuine tension the guards must
- * not settle. Pinning both directions is what keeps a later "not opposed, therefore
- * compatible" refactor from passing unnoticed.
+ * WHY S5 NEEDS SEVERAL TESTS. `possible` against `prohibited` is not a contradiction,
+ * while optional use is compatible with not requiring: opposite outcomes. The
+ * compatibility one is pinned both with a shared predicate and with S5's two literal
+ * predicates, and the tension stays OPEN. Pinning every direction is what keeps a
+ * later "not opposed, therefore compatible" refactor from passing unnoticed.
  */
 
 import { describe, expect, it } from "vitest";
@@ -117,6 +113,47 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
     expect(verdict).toEqual({ kind: "decided", classification: "compatible", basis: "compatible_modality" });
   });
 
+  it("decides S5's two literal sentences compatible even though their predicates differ", () => {
+    // S5's sentences field for field: "AuthService may use Redis" uses the predicate
+    // `use`, "AuthService does not require Redis" uses `require`. Compatibility comes
+    // from the modality pair, not from a shared predicate — otherwise S5's guarantee
+    // rides on how the caller modelled the claim, the fragility S5 exists to rule out.
+    const mayUse = claim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
+    const doesNotRequire = claim({
+      id: "claim-b",
+      predicate: "require",
+      polarity: "negative",
+      modality: "required",
+      context: { domainId: "infrastructure" },
+    });
+
+    expect(evaluateSemanticGuards({ claimA: mayUse, claimB: doesNotRequire })).toEqual({
+      kind: "decided",
+      classification: "compatible",
+      basis: "compatible_modality",
+    });
+  });
+
+  it("stays open for S5's modality pair when the subjects differ", () => {
+    // Not "this modality pair is compatible, full stop": compatibility is asserted
+    // about one subject, object and context, so two subjects stay open.
+    const mayUse = claim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
+    const otherSubject = claim({
+      id: "claim-b",
+      subjectId: "billing-service",
+      predicate: "require",
+      polarity: "negative",
+      modality: "required",
+      context: { domainId: "infrastructure" },
+    });
+
+    expect(evaluateSemanticGuards({ claimA: mayUse, claimB: otherSubject })).toEqual({
+      kind: "open",
+      excluded: [],
+      basis: "unsettled",
+    });
+  });
+
   it("never decides a contradiction for `possible` against `prohibited`", () => {
     const mayUse = claim({
       statement: "AuthService may use Redis",
@@ -163,6 +200,61 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
       expect(left.startsWith("prohibited:")).toBe(false);
       expect(right.startsWith("prohibited:")).toBe(false);
     }
+  });
+});
+
+describe("evaluateSemanticGuards: opposed modality pairs (S4, S5)", () => {
+  it("decides a contradiction for `required` against `prohibited` on the same polarity", () => {
+    // "must use" against "must not use": the table lists this pair and its keys carry
+    // polarity, so a second polarity test made the entry unreachable.
+    const required = claim();
+    const prohibited = claim({ id: "claim-b", modality: "prohibited" });
+
+    expect(evaluateSemanticGuards({ claimA: required, claimB: prohibited })).toEqual({
+      kind: "decided",
+      classification: "direct_contradiction",
+      basis: "opposed_polarity",
+    });
+  });
+
+  it("decides a contradiction for `asserted` against `prohibited` on the same polarity", () => {
+    // Held to be true and forbidden: the table's other same-polarity entry.
+    const asserted = claim({ modality: "asserted" });
+    const prohibited = claim({ id: "claim-b", modality: "prohibited" });
+
+    expect(evaluateSemanticGuards({ claimA: asserted, claimB: prohibited })).toEqual({
+      kind: "decided",
+      classification: "direct_contradiction",
+      basis: "opposed_polarity",
+    });
+  });
+
+  it("keeps a permission against a prohibition open, so the rule never swallows it", () => {
+    // Over-reach guard: same subject, object and context with differing polarity — a
+    // compatibility rule widened to "not opposed" would decide this compatible.
+    const mayUse = claim({ predicate: "use", modality: "possible", context: { domainId: "infrastructure" } });
+    const prohibited = claim({
+      id: "claim-b",
+      predicate: "use",
+      modality: "prohibited",
+      context: { domainId: "infrastructure" },
+    });
+
+    expect(evaluateSemanticGuards({ claimA: mayUse, claimB: prohibited })).toEqual({
+      kind: "open",
+      excluded: [],
+      basis: "unsettled",
+    });
+  });
+
+  it("decides the same verdict whichever claim of a same-polarity opposition is named first", () => {
+    // Every rule is symmetric, so a same-polarity entry has to be too.
+    const required = claim({ modality: "required" });
+    const prohibited = claim({ id: "claim-b", modality: "prohibited" });
+
+    expect(evaluateSemanticGuards({ claimA: prohibited, claimB: required })).toEqual(
+      evaluateSemanticGuards({ claimA: required, claimB: prohibited }),
+    );
   });
 });
 

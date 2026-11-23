@@ -86,3 +86,56 @@ describe("the S2 vocabulary", () => {
     expect(assessment.confidence).toBeCloseTo(0.82);
   });
 });
+
+describe("the S2 declarations add no field", () => {
+  it("gives an assessment exactly its seven declared keys", () => {
+    // S2 says "No field may be added to these three declarations". A literal with an
+    // excess-property check cannot catch an added OPTIONAL field — a literal simply
+    // omits it — so the key set itself is pinned here.
+    const assessment: SemanticConflictAssessment = {
+      claimAId: "claim-a",
+      claimBId: "claim-b",
+      classification: "compatible",
+      confidence: 0.5,
+      evidenceIds: [],
+      explanation: "both can hold",
+      recommendation: "no_action",
+    };
+
+    expect(Object.keys(assessment).sort()).toEqual([
+      "claimAId",
+      "claimBId",
+      "classification",
+      "confidence",
+      "evidenceIds",
+      "explanation",
+      "recommendation",
+    ]);
+  });
+
+  it("gives a claim exactly its nine declared keys", () => {
+    const claim: SemanticClaim = {
+      id: "claim-a",
+      subjectId: "auth-service",
+      predicate: "requires",
+      objectId: "redis",
+      statement: "AuthService requires Redis in production",
+      polarity: "positive",
+      modality: "required",
+      context: { domainId: "infrastructure", environment: "production" },
+      provenance: { sourceId: "source-1" },
+    };
+
+    expect(Object.keys(claim).sort()).toEqual([
+      "context",
+      "id",
+      "modality",
+      "objectId",
+      "polarity",
+      "predicate",
+      "provenance",
+      "statement",
+      "subjectId",
+    ]);
+  });
+});
