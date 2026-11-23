@@ -58,17 +58,17 @@
  * `packages/foundation/src/lint-verdict.ts`), never re-implemented here: the `HIGH` rule has one
  * home and this surface only supplies a shorter list to it.
  *
- * The axes carry the same obligation in a different shape. Five of the nine records are
+ * The axes carry the same obligation in a different shape. Six of the nine records are
  * measurements OVER the findings their own rule produced — `count` is the length of that rule's
  * items and `items` are those findings named — so leaving them whole would publish a count that
- * includes a finding the list beside it no longer holds. Those five are therefore re-measured from
+ * includes a finding the list beside it no longer holds. Those six are therefore re-measured from
  * the filtered list, through the same `measure…` functions `lintKgStack` calls, and spliced back
  * into the served order by axis id: the aggregate still decides WHICH records exist and in what
  * order, and this surface only refreshes the ones whose content derives from findings. The other
- * two are left exactly as composed, because they do not derive from findings at all — `A7` is a
- * REFUSAL explaining why duplicate identity is unrepresentable, and `A11` composes declared types
- * over stored rows — and re-measuring a record that counts rows would be a second composition of a
- * figure the findings cannot change.
+ * three are left exactly as composed, because they do not derive from findings at all — `A7` is a
+ * REFUSAL explaining why duplicate identity is unrepresentable, while `A11`'s two records compose
+ * declared types over stored rows — and re-measuring a record that counts rows would be a second
+ * composition of a figure the findings cannot change.
  *
  * ## Why a Stack that accepted nothing is answered with the lint's own serialisation
  *
@@ -133,7 +133,7 @@ export function withoutAcceptedFindings(
 }
 
 /**
- * The five axis records that are measured OVER their own rule's findings, re-measured from a
+ * The six axis records that are measured OVER their own rule's findings, re-measured from a
  * filtered list, spliced back into the order the aggregate served.
  *
  * `A7` and `A11` are deliberately absent: neither derives from findings (see the file header), so

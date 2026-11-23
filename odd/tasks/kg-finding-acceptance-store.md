@@ -89,35 +89,41 @@ per test file with its count; state which half is git-verified and which is arit
 
 ## Tasks
 
-- [x] T1 — Write this feature document. S: all. Route: gentle-ai-worker. Commit: pending.
+- [x] T1 — Write this feature document. S: all. Route: gentle-ai-worker. Commit: f3d1cee0.
 - [x] T2 — Migration: append `kg_finding_acceptances` (PK `(stack_id, finding_id)`, `stack_id` referencing
   `stacks(id) on delete cascade`, rule + timestamps) and its indexes at EOF of `schema.sql`; RED first: a
   test proving the table is absent before, present after. S: S1, S7. Route: gentle-ai-worker. Commit:
   20f734ea.
 - [x] T3 — Store module: `recordAcceptance` / `loadAcceptedFindingIds` / `countAcceptances`, stack-scoped,
   `on conflict do nothing` idempotency, lock inside the inserting transaction. RED first, DB-backed.
-  S: S1, S2, S3. Route: gentle-ai-worker. Commit: this commit.
+  S: S1, S2, S3. Route: gentle-ai-worker. Commit: a8451a63.
 - [x] T4 — `accept_finding` becomes the writer: all six rules accept-capable, `RULE_ANCHORS` totality
   preserved, unknown rule still refuses by name, `acceptedCount`/`findingCount` semantics as settled in S3,
   `verified` untouched; flip the five rule-refusal tests, keep alien/missing/ambiguous refusals green; update
   the tool description and any moved citation pin **in the same commit**. S: S3, S4, S7. Route:
-  gentle-ai-worker. Commit: this commit.
+  gentle-ai-worker. Commit: cdd2737d.
 - [x] T5 — `lint_kg` goes quiet on accepted ids: filter findings and recompute `decision`/`verdict` from the
   filtered set, filter read-only, `lintKgStack` untouched. RED first; includes the S6 second-run pin (run 1
   reports, accept, run 2 silent, a different finding of the same rule still reports) and the S5 read-only pin
-  (a lint pass writes no row and takes no lock). S: S5, S6. Route: gentle-ai-worker. Commit: this commit.
+  (a lint pass writes no row and takes no lock). S: S5, S6. Route: gentle-ai-worker. Commit: 9f1c66ce.
 - [x] T6 — S2 structural lock pin as its own test: observe the acceptance lock through `pg_locks` filtered to
   `current_database()` (the mechanism `test/lock-advisory-database-parity.test.ts` already uses), assert a
   second pool on a different database sees zero such locks, and assert the accepted row lands in the database
-  holding the lock. S: S2. Route: gentle-ai-worker. Commit: this commit.
+  holding the lock. S: S2. Route: gentle-ai-worker. Commit: 320e3e43.
 - [x] T7 — Docs: `docs/kg-mcp.md` and any help text describing `accept_finding` ("never accepts anything")
   updated to the store's real contract; pins re-verified. S: S3, S7. Route: gentle-ai-worker. Commit:
-  this commit.
+  eeefb676.
 - [x] T8 — Registry totality: `RULE_ANCHORS` classifies all EIGHT exported rule constants
   (`kg.relationship-cycle` and `kg.relationship-unattributed-result` added), so a served cycle finding
   is acceptable; the totality guarded by a case that derives the exported `KG_*_RULE` set from the
   package's own sources, plus a behavioural pin of the cycle rule; `docs/kg-mcp.md` corrected and its
-  five moved citation rows re-pinned. S: S3. Route: gentle-ai-worker. Commit: this commit.
+  five moved citation rows re-pinned. S: S3. Route: gentle-ai-worker. Commit: 6218274d.
+- [x] T9 — Bookkeeping raised by independent verification, no behaviour change: the six T3–T8 commit
+  shas recorded in `## Tasks`, the `schema.sql` line ranges in the tenancy follow-up corrected to
+  `:698-704` (table) and `:709-710` (index), `lint-kg.ts`'s two comments corrected from five to six
+  refolded axis records with the file's line count held at 207, the `lint-report-only.test.ts`
+  `describe` title renamed to what its case proves, and that follow-up bullet removed. S: S8. Route:
+  gentle-ai-worker. Commit: this commit.
 
 ## Log
 
@@ -195,7 +201,8 @@ Named, unowned, and deliberately not done in T7.
   forces row-level security with a `tenant_isolation` policy
   (`packages/llmwiki-kg/db/migration_rls_tenancy.sql:74-90`, and the two kg tables at
   `packages/llmwiki-kg/db/migration_open_kg_classification.sql:564-567`); the acceptance table has
-  neither, and is appended to `packages/llmwiki-kg/db/schema.sql:698-704`. That is outside the
+  neither, and is appended to `packages/llmwiki-kg/db/schema.sql:698-704` (the table statement; its
+  index follows at `:709-710`). That is outside the
   specified shape — S1 asked for a stack-scoped store, S7 for a table plus indexes — so it is a
   deliberate decision still to be made, not an oversight: every query in
   `core/lint/finding-acceptances.ts` binds `stack_id`, so no query can cross Stacks today, and what
@@ -215,8 +222,3 @@ Named, unowned, and deliberately not done in T7.
   finding** (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:148-160`): each `measure…` call reads its
   own population again. If that cost matters, the `core/lint` measurement functions need a
   population overload so the denominators can be read once and passed in.
-- **The `describe` title `"the writer family is report-only too"` is now false of the
-  `accept_finding` member** (`packages/llmwiki-kg/ts/src/core/lint/lint-report-only.test.ts:311`):
-  the case beneath it proves the writer DID write, to `kg_finding_acceptances` (`:336`). The case
-  was re-pinned; the title was left alone because renaming it is a test-file change outside T7's
-  surfaces.

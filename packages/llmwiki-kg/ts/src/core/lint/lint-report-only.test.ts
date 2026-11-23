@@ -308,7 +308,7 @@ async function acceptanceCount(db: Database, stackId: string): Promise<number> {
   return rows[0]?.total ?? 0;
 }
 
-describe("the writer family is report-only too", () => {
+describe("the accept writer writes the acceptance store and no read table", () => {
   it("writes the acceptance store and no read table, across three accept_finding calls", async () => {
     await withKgAxisFixture("accept-finding-report-only", async (fixture) => {
       const { db, stackId } = fixture;
