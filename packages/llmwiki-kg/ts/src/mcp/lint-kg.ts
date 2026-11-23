@@ -18,15 +18,14 @@
  * which rules a Stack was judged by, and a rule quietly dropped from one of them would look
  * exactly like a graph with nothing wrong in it. So the entry point is imported, never rebuilt.
  *
- * ## Why the database handle is a dependency
+ * ## Why the database handle is a dependency, and why the Stack is resolved through it
  *
  * The other tools in this surface format JSON they received over HTTP; this one reads stored rows,
  * because the lint is a query over the graph and the route's envelope carries the records without
  * the findings. The handle arrives through {@link McpDependencies} so a test can point it at its
- * own per-run database, and defaults to this package's own pool — the same one every measurement
- * in the package reads through. Nothing is written through it (S1), and the acceptances it is
- * filtered by are READ through it too (S5).
- *
+ * own per-run database, and defaults to this package's own pool. Nothing is written through it
+ * (S1), and the acceptances it is filtered by are READ through it too (S5).
+ * *
  * ## Why the answer is filtered by the Stack's acceptances (S6)
  *
  * A human's decision to accept a finding is not a fact about the graph, so no rule re-derives it
@@ -93,8 +92,9 @@ import { measureMissingRelations } from "../core/lint/missing-relation-axis.js";
 import { measureOrphanEntities } from "../core/lint/orphan-entity-axis.js";
 import { measureRelationshipConsistency } from "../core/lint/relationship-consistency-axis.js";
 import { measureTypeConsistency } from "../core/lint/type-consistency-axis.js";
+import { resolveStack } from "../core/stack_resolver.js";
 import type { McpDependencies } from "./handlers.js";
-import { checkedStackId, textResult } from "./handlers.js";
+import { checkedStackId, errorResult, textResult } from "./handlers.js";
 
 /** What a report says once the Stack's recorded acceptances are taken out of it. */
 export interface AcceptedFilteredReport {
@@ -167,10 +167,10 @@ async function refoldedAxes(
  *
  * The refusals come first and come from the shared prologue: {@link checkedStackId} answers an
  * absent `stackId` with the wording every graph tool uses and a malformed one with the sentence
- * `stackIdProblem` produces, so this tool refuses in the same words as its siblings instead of
- * inventing a third phrasing for one argument — and shares that prologue with the one other tool
- * that reads stored rows, `accept_finding`, rather than keeping a second copy of it. Only a
- * well-formed id reaches the database.
+ * `stackIdProblem` produces. This tool refuses in the same words as its siblings instead of
+ * inventing a third phrasing for one argument, and shares that prologue with `accept_finding`. Only
+ * a well-formed id reaches the database, and only one it HOLDS is measured: `graph_health`'s own
+ * sentence refuses the rest, as the HTTP twin's 404 does — a clean report reads as a healthy graph.
  *
  * The answer is the lint's own result, serialised in its own shape: `findings` in rule order and
  * `axes` in the lint's fixed order. A payload assembled field by field here would be a second
@@ -190,10 +190,10 @@ export async function lintKg(
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
   const checked = checkedStackId(args);
-  if (checked.refusal !== undefined) {
-    return checked.refusal;
-  }
+  if (checked.refusal !== undefined) return checked.refusal;
   const database: Database = dependencies.database ?? db;
+  const resolved = await resolveStack(database, checked.stackId, null);
+  if (!resolved.ok) return errorResult(`Error: ${resolved.error.body.detail}`);
   const lint = await lintKgStack(database, checked.stackId);
   const accepted = await loadAcceptedFindingIds(database, checked.stackId);
   const report = withoutAcceptedFindings(lint.findings, accepted);

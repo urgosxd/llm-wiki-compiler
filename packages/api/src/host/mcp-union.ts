@@ -67,6 +67,19 @@
  * for the requests the session already ACCEPTED to be answered before it closes the listener, and
  * closes the MCP transport only after that — `Protocol.close()` aborts in-flight handlers, so
  * closing it first would cancel the very call the teardown is protecting.
+ *
+ * ## Why the teardown also closes the graph package's POOL
+ *
+ * The graph tools that answer from the graph's HTTP surface open no local resource, but the ones
+ * that read ROWS do: `lint_kg`, `list_findings`, `graph_health`, `accept_finding` and
+ * `kg_maintenance` go through `dependencies.database ?? db`, and `db` is this package's own
+ * process-wide postgres-js pool (`packages/llmwiki-kg/ts/src/db.ts`, memoized in `resolvedClient`). A
+ * pooled socket is a live handle, so a session that read one row kept the event loop alive forever:
+ * MEASURED, a stream of `initialize` / `tools/list` / `lint_wiki` left in ~2 s while the same stream
+ * with `lint_kg` or `list_findings` was still running past 20 s. `closeDatabase()` is the pool's own
+ * close path and nothing on this teardown called it — the listener's `close` was the only resource
+ * this module retired. It is retired here, after the listener, because the listener's own route
+ * handlers transact on that same pool while they answer the session's last call.
  */
 
 import http from "node:http";
@@ -76,6 +89,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import { requireDimensionsPort } from "@repo/foundation";
 import { createApp } from "@repo/kg/server";
+import { closeDatabase } from "@repo/kg/db";
 import { registerKgToolsOn } from "@repo/kg/mcp";
 import { createWikiMcpServer, type ServerOptions } from "@repo/wiki/mcp";
 import { INGEST_DIMENSIONS } from "@repo/wiki/ingest-service";
@@ -211,12 +225,39 @@ function trackInFlightRequests(transport: StdioServerTransport): { whenDrained()
 }
 
 /**
+ * Retire everything one stdio session opened, in the order that keeps its last answer honest.
+ *
+ * The listener first: the session's final `tools/call` reaches a graph route through it, and those
+ * routes transact on the pool. The pool second: it is the handle that outlives the session when
+ * nothing closes it, and `serve` is documented to exit 0 once its client closes stdin.
+ *
+ * A failing close is REPORTED and does not reorder the two: stderr is the only channel a stdio
+ * server may write to, and a teardown that swallowed the reason the process stayed alive would
+ * leave the next reader exactly where the defect left this one.
+ *
+ * @param onSessionEnd - The session's own close hook, when the caller supplied one.
+ */
+async function endSession(onSessionEnd?: () => Promise<void> | void): Promise<void> {
+  try {
+    await onSessionEnd?.();
+  } finally {
+    await closeDatabase().catch((error: unknown) => {
+      process.stderr.write(`[kg] could not close the database pool: ${String(error)}\n`);
+    });
+  }
+}
+
+/**
  * Start the union over stdio, for the container's default mode.
  *
  * The dimensions port is REQUIRED here for the same reason `startMCPServer` requires it:
  * `serve` is an entry point a deployment starts, and a wiring mistake that handed the ingest
  * tool no port must be refused at construction rather than discovered mid-ingest. The graph
  * tools need no such port — they reach a graph API over HTTP or fail their own call.
+ *
+ * The `end` hook is installed whether or not the caller supplied a session hook, because the pool
+ * is this process's own resource and not the listener's: a deployment that named an external graph
+ * API closes nothing of ours there, and a session that read rows still has to leave.
  *
  * @param options - Root, version, dimensions port, the graph tools' base URL, and the session's
  *   own close hook.
@@ -227,18 +268,16 @@ export async function startUnionMcpServer(options: UnionStdioOptions): Promise<v
   const server = createUnionMcpServer({ ...options, dimensionsPort });
   const transport = new StdioServerTransport();
   const onSessionEnd = options.onSessionEnd;
-  if (onSessionEnd !== undefined) {
-    // `end`, NOT `transport.onclose`: the SDK's stdio transport notifies `onclose` from its own
-    // `close()`, and it listens for `data` and `error` only — an ended stdin never reaches it.
-    // `serve` exits because an ended stdin leaves the process with no handles, so a listener bound
-    // for this session would keep it alive forever without this line — and would die too early,
-    // under an in-flight graph call, without the wait. The MCP server is deliberately NOT closed
-    // first: `Protocol.close()` aborts in-flight request handlers, which is the call being drained.
-    const drain = trackInFlightRequests(transport);
-    process.stdin.once("end", () => {
-      void drain.whenDrained().then(onSessionEnd);
-    });
-  }
+  // `end`, NOT `transport.onclose`: the SDK's stdio transport notifies `onclose` from its own
+  // `close()`, and it listens for `data` and `error` only — an ended stdin never reaches it.
+  // `serve` exits because an ended stdin leaves the process with no handles, so a listener bound
+  // for this session would keep it alive forever without this line — and would die too early,
+  // under an in-flight graph call, without the wait. The MCP server is deliberately NOT closed
+  // first: `Protocol.close()` aborts in-flight request handlers, which is the call being drained.
+  const drain = trackInFlightRequests(transport);
+  process.stdin.once("end", () => {
+    void drain.whenDrained().then(() => endSession(onSessionEnd));
+  });
   await server.connect(transport);
 }
 

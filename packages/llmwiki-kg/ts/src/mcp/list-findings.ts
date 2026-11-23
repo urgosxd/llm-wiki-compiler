@@ -40,8 +40,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { db } from "../db.js";
 import type { Database } from "../db.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
+import { resolveStack } from "../core/stack_resolver.js";
 import type { McpDependencies } from "./handlers.js";
-import { checkedStackId, textResult } from "./handlers.js";
+import { checkedStackId, errorResult, textResult } from "./handlers.js";
 
 /**
  * List one Stack's current findings, as JSON.
@@ -54,6 +55,12 @@ import { checkedStackId, textResult } from "./handlers.js";
  * The answer is the findings array and nothing else — no verdict, no axes, no envelope. A Stack
  * with nothing wrong answers `[]`, which is a successful empty answer and not a refusal: the
  * refusal envelope (`isError`) is reserved for the argument errors above.
+ *
+ * A Stack id that names NO ROW is not one of those empty answers. Resolved first, exactly as
+ * `graph_health` resolves and for the same measured reason (S4): answering `[]` for an id nothing
+ * holds told a client the Stack has no findings when the Stack does not exist — the same lie
+ * `lint_kg` told with a clean report, in the shorter payload this tool serves. The refusal text is
+ * that tool's, unchanged.
  *
  * @param args - The tool arguments; only `stackId` is read.
  * @param dependencies - Where the reads go through; the package's pool when none is injected.
@@ -68,6 +75,10 @@ export async function listFindings(
     return checked.refusal;
   }
   const database: Database = dependencies.database ?? db;
+  const resolved = await resolveStack(database, checked.stackId, null);
+  if (!resolved.ok) {
+    return errorResult(`Error: ${resolved.error.body.detail}`);
+  }
   const lint = await lintKgStack(database, checked.stackId);
   return textResult(JSON.stringify(lint.findings));
 }

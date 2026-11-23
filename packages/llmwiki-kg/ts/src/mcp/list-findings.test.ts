@@ -43,6 +43,9 @@ interface ServedFinding {
   readonly subject: string;
 }
 
+/** A well-formed Stack id no fixture created, so the lookup resolves nothing. */
+const UNRESOLVED_STACK = "3f1a6c2e-8a1b-4c5d-9e7f-0a1b2c3d4e5f";
+
 /** A connected client, the database behind it, and the Stack the fixture created. */
 interface Surface {
   readonly client: Client;
@@ -131,6 +134,24 @@ describe("list_findings answers the Stack's findings as a list", () => {
       const answer = await answerFor(client, stackId);
       expect(flaggedError(answer)).toBe(false);
       expect(payloadOf(answer)).toEqual([]);
+    });
+  });
+});
+
+describe("list_findings — a Stack id nothing holds is refused, never answered `[]` (S4)", () => {
+  it("refuses it in graph_health's words, and still lists a Stack that exists", async () => {
+    // A MEDIUM listing that answers "no findings" for a Stack that does not exist is the same
+    // lie `lint_kg` told: the refusal envelope is what tells a client the id was wrong rather
+    // than the graph clean. The valid half is pinned beside it — the same client still answers
+    // the real Stack's own list — so the refusal is not a blanket one.
+    await withSurface("s2-list-findings-unresolved", nothing, async ({ client, stackId }) => {
+      const unknown = await answerFor(client, UNRESOLVED_STACK);
+      expect(flaggedError(unknown)).toBe(true);
+      expect(textOf(unknown)).toBe(`Error: Stack '${UNRESOLVED_STACK}' not found`);
+
+      const known = await answerFor(client, stackId);
+      expect(flaggedError(known)).toBe(false);
+      expect(payloadOf(known)).toEqual([]);
     });
   });
 

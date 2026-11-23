@@ -32,8 +32,10 @@
  * (`routes/stack_graph.ts`, `getStackGraphHealth`). Measuring first and answering a report for an
  * unknown id would tell a client the Stack is healthy AND empty — a different statement from "that
  * Stack does not exist" — so this tool resolves through the same {@link resolveStack} and refuses
- * with the route's own sentence. `lint_kg` deliberately does NOT resolve, because its own route twin
- * does not exist yet (that gap is the HTTP half of this feature); this tool mirrors the twin it has.
+ * with the route's own sentence. Every graph tool that reads rows now resolves the same way and
+ * refuses in the same words: `lint_kg` and `list_findings` were the two that measured before they
+ * resolved, and a clean report for a Stack that does not exist is the one answer a client cannot
+ * tell from a healthy graph.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 

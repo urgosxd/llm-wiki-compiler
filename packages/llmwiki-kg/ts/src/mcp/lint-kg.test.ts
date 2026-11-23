@@ -180,6 +180,9 @@ async function acceptVia(
   return payloadOf(answer) as AcceptAnswer;
 }
 
+/** A well-formed Stack id no fixture created, so the lookup resolves nothing. */
+const UNRESOLVED_STACK = "3f1a6c2e-8a1b-4c5d-9e7f-0a1b2c3d4e5f";
+
 /** How many acceptance rows one Stack holds, read straight from the table. */
 async function acceptanceRows(client: Sql, stackId: string): Promise<number> {
   const rows = await client<{ n: number }[]>`
@@ -297,6 +300,40 @@ describe("lint_kg — the findings and axes it answers with", () => {
     } finally {
       await close();
     }
+  });
+});
+
+describe("lint_kg — a Stack id nothing holds is refused, never reported clean (S4)", () => {
+  it("refuses it in graph_health's words, and keeps reporting for a Stack that exists", async () => {
+    // S4: the HTTP twin answers 404 for an id nothing holds. A tool that answered the normal
+    // empty report instead told a client the graph is healthy when the Stack does not exist —
+    // and `isError` unset is what makes that lie indistinguishable from a clean lint.
+    await withClient(freshDatabaseUrl(), async (client) => {
+      const stackId = await stackWithOneOrphan(client, "mcp-lint-kg-unresolvable");
+      const database = createDatabase(client);
+      const mcp = await connectMcpClient({ database }, CLIENT_NAME);
+      try {
+        const unknown = await mcp.client.callTool({
+          name: "lint_kg",
+          arguments: { stackId: UNRESOLVED_STACK },
+        });
+        expect(unknown.isError).toBe(true);
+        // graph_health's own sentence, and the route's: one wording for one refusal.
+        expect(textOf(unknown)).toBe(`Error: Stack '${UNRESOLVED_STACK}' not found`);
+
+        // The other half: the refusal is not blanket, so a Stack that exists still reports.
+        const known = await mcp.client.callTool({
+          name: "lint_kg",
+          arguments: { stackId },
+        });
+        expect(known.isError).toBeUndefined();
+        expect((payloadOf(known) as LintPayload).findings).toEqual([
+          orphanFindingWithId(stackId),
+        ]);
+      } finally {
+        await mcp.close();
+      }
+    });
   });
 });
 
