@@ -66,6 +66,42 @@ function recommend(overrides: Partial<Parameters<typeof recommendSemanticAction>
   });
 }
 
+/** A validity window as the rule sees it: the two string bounds, nothing parsed. */
+type Window = readonly [validFrom: string, validTo?: string];
+
+/**
+ * Builds a production claim carrying exactly the window given.
+ *
+ * The rule compares the caller's strings and nothing else — no clock, no parsing — so
+ * a test states the two bounds it means. A window passed without an upper bound stays
+ * open, which is what the shared-boundary and gap cases need from the later claim.
+ *
+ * @param id - Which claim of the pair this is.
+ * @param window - The lower bound, and the upper bound when the window is closed.
+ * @returns The claim.
+ */
+function claimWithWindow(id: string, [validFrom, validTo]: Window): SemanticClaim {
+  const context: SemanticClaim["context"] = { domainId: "infrastructure", environment: "production", validFrom };
+  return claim({ id, context: validTo === undefined ? context : { ...context, validTo } });
+}
+
+/**
+ * Asserts the rule accepts two windows it can order, in the argument order given.
+ *
+ * One helper for the three accepted pairs, so the claim construction is written once
+ * while each call site still states the pair it is about.
+ *
+ * @param first - The window of the claim passed first.
+ * @param second - The window of the claim passed second.
+ */
+function expectAcceptedAsOrdered(first: Window, second: Window): void {
+  const ruleAccepts = validityWindowsAreOrderedAndDisjoint(
+    claimWithWindow("claim-a", first),
+    claimWithWindow("claim-b", second),
+  );
+  expect(ruleAccepts).toBe(true);
+}
+
 const BASE_TABLE: readonly (readonly [SemanticClassification, SemanticRecommendation])[] = [
   ["compatible", "no_action"],
   ["equivalent", "no_action"],
@@ -83,21 +119,15 @@ describe("recommendSemanticAction: the base table (L8)", () => {
 
 describe("validityWindowsAreOrderedAndDisjoint (L8)", () => {
   it("accepts an earlier window that ends before the later one starts", () => {
-    const earlier = claim();
-    const later = claim({ context: { domainId: "infrastructure", environment: "production", validFrom: "2024-06-01" } });
-    expect(validityWindowsAreOrderedAndDisjoint(earlier, later)).toBe(true);
+    expectAcceptedAsOrdered(["2024-01-01", "2024-06-01"], ["2024-07-01"]);
   });
 
   it("accepts the same windows named in the other order, so the rule is symmetric", () => {
-    const earlier = claim();
-    const later = claim({ context: { domainId: "infrastructure", environment: "production", validFrom: "2024-07-01" } });
-    expect(validityWindowsAreOrderedAndDisjoint(later, earlier)).toBe(true);
+    expectAcceptedAsOrdered(["2024-07-01"], ["2024-01-01", "2024-06-01"]);
   });
 
   it("treats a shared boundary instant as non-overlapping, since a window ends where the next begins", () => {
-    const earlier = claim();
-    const later = claim({ context: { domainId: "infrastructure", environment: "production", validFrom: "2024-06-01" } });
-    expect(validityWindowsAreOrderedAndDisjoint(earlier, later)).toBe(true);
+    expectAcceptedAsOrdered(["2024-01-01", "2024-06-01"], ["2024-06-01"]);
   });
 
   it("refuses two overlapping windows", () => {

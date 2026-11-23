@@ -26,13 +26,13 @@
  * carried onto the assessment verbatim and read by nothing here, so a confident answer
  * buys no authority over the guards or the policy (S10).
  *
- * ## The severity answer is observable even though S2 forbids storing it
+ * ## The severity answer is observable through its effect, and only through it
  *
  * S2 closes {@link SemanticConflictAssessment}, so no severity field may be added to
- * it. The Score answer is therefore reported through {@link scoreSemanticSeverity},
- * a pure function of the answers, and consumed by the policy; a test can assert the
- * band and its numeric value directly instead of inferring them from a recommendation
- * (L9).
+ * it. The Score answer reaches the caller through the recommendation the policy
+ * derives from its band, and through the band named in `explanation`; the value is
+ * read off {@link SEVERITY_BANDS} by INDEX and never restated as a number, so the
+ * ordered scale stays the only table and nothing can drift from it (L3, L9, L13).
  *
  * ## What the assessment says about the pair
  *
@@ -175,33 +175,25 @@ function noulAnswerFor(answers: Readonly<Record<string, JevAnswer>>, questionId:
   return answer;
 }
 
-/** The severity band, and the 0..1 value derived from its position on the scale (L3, L9). */
-export interface SemanticSeverityScore {
-  /** The band the Score question answered. */
-  readonly band: SemanticSeverityBand;
-  /** `index / (bands - 1)`, so the least band is 0 and the last band is 1. */
-  readonly value: number;
-}
-
 /**
- * Scores the answers' severity band on the declared scale (L3, L9).
+ * Reads the Score answer's band, refusing a question that went unanswered or a label
+ * outside the declared scale (L3, L9, L13).
  *
- * Pure and exported so the Score question is observable and testable even though S2
- * forbids a severity field on the assessment. The value is read off
- * {@link SEVERITY_BANDS} by index, so the band order is the only scale in the
- * repository and no second table can disagree with it.
+ * The band is what the policy compares against its escalation band, so it is read
+ * once, validated once, and carried no further than the call that needs it. A
+ * numeric restatement of the band would be a second scale with no consumer.
  *
  * @param answers - Question id to answer, as the response delivered it.
- * @returns The band and its scaled value.
+ * @returns The declared severity band.
  * @throws {SemanticAssessmentError} when the answer is missing, is not a choice, or
  * names a label that is not a declared band.
  */
-export function scoreSemanticSeverity(answers: Readonly<Record<string, JevAnswer>>): SemanticSeverityScore {
+function severityBandFrom(answers: Readonly<Record<string, JevAnswer>>): SemanticSeverityBand {
   const answer = choiceAnswerFor(answers, SEMANTIC_CONFLICT_QUESTION_IDS.severity);
   if (!isSeverityBand(answer.choice)) {
     throw new SemanticAssessmentError(`the severity answer ${answer.choice} is not a band of the declared scale`);
   }
-  return { band: answer.choice, value: SEVERITY_BANDS.indexOf(answer.choice) / (SEVERITY_BANDS.length - 1) };
+  return answer.choice;
 }
 
 /**
@@ -316,7 +308,7 @@ export async function assessSemanticConflict(
   const response: JevDecisionResponse = await deps.client.decide(request);
   const classificationAnswer = choiceAnswerFor(response.answers, SEMANTIC_CONFLICT_QUESTION_IDS.classification);
   const sufficiency = noulAnswerFor(response.answers, SEMANTIC_CONFLICT_QUESTION_IDS.sufficiency).noul;
-  const severity = scoreSemanticSeverity(response.answers);
+  const severityBand = severityBandFrom(response.answers);
   const guards = guardVerdictOf(input);
   const classification = reconcile(guards, modelClassification(classificationAnswer.choice));
   return {
@@ -325,10 +317,10 @@ export async function assessSemanticConflict(
     classification,
     confidence: classificationAnswer.confidence,
     evidenceIds: [...evidenceIds],
-    explanation: buildExplanation(classification, guards, severity.band),
+    explanation: buildExplanation(classification, guards, severityBand),
     recommendation: recommendSemanticAction({
       classification,
-      severityBand: severity.band,
+      severityBand,
       sufficiency,
       claimA: input.claimA,
       claimB: input.claimB,

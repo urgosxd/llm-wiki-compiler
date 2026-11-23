@@ -20,8 +20,9 @@
  * numeric output, and `confidence` is a dispersion measure, not a score. So severity
  * is asked as a `choice` over {@link SEVERITY_BANDS}, declared in ascending order,
  * with one description per band. The band order IS the scale: index 0 is `none` and
- * the last index is `critical`, so a consumer maps band to a numeric severity by
- * index without a second table that could disagree with the criteria.
+ * the last index is `critical`, so a consumer compares two bands by index — the
+ * policy escalates at or above a named band — without a second table that could
+ * disagree with the criteria.
  *
  * ## The state is structured, and it is the point of this module
  *
@@ -80,14 +81,16 @@ export const SEVERITY_BANDS = ["none", "low", "moderate", "severe", "critical"] 
 export type SemanticSeverityBand = (typeof SEVERITY_BANDS)[number];
 
 /**
- * What each severity band means, and at the same time the severity question's
- * `criteria`.
+ * What each severity band means: the severity question's own `criteria`, and the
+ * only place a band's meaning is written down.
  *
- * Exported because the band-to-number mapping a later stage needs must be read off
- * {@link SEVERITY_BANDS} by index while the meaning of each band lives here; one
- * table, so the two can never drift.
+ * Module-private on purpose. The descriptions are the substance of the `Score`
+ * question rather than a value anything else reads, so the only consumer is
+ * {@link buildSemanticConflictRequest} and exporting them would advertise an API
+ * with no reader (L13). The band order stays in {@link SEVERITY_BANDS}, which is
+ * what a consumer compares against.
  */
-export const SEVERITY_BAND_DESCRIPTIONS: Readonly<Record<SemanticSeverityBand, string>> = Object.freeze({
+const SEVERITY_BAND_DESCRIPTIONS: Readonly<Record<SemanticSeverityBand, string>> = Object.freeze({
   none: "None: both claims can be current at once, so nothing is lost — they agree, or they speak about different objects or contexts.",
   low: "Low: both can be current with a difference a reader could resolve on their own, such as wording or scope; acting on either costs little.",
   moderate:
