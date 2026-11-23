@@ -36,9 +36,15 @@ import {
   KG_TYPE_UNDECLARED_RULE,
   KG_TYPE_UNUSED_RULE,
 } from "../core/lint/type-consistency.js";
+import { KG_RELATIONSHIP_UNATTRIBUTED_RULE } from "../core/rdf/rules.js";
 import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
 import { entityRef } from "../routes/ingest/candidates.js";
-import { kgAxisStack, withKgAxisFixture, type KgAxisFixture } from "../testing/kg-axis-suite.js";
+import {
+  idOf,
+  kgAxisStack,
+  withKgAxisFixture,
+  type KgAxisFixture,
+} from "../testing/kg-axis-suite.js";
 
 /** The name this suite's client announces, so a server log names the suite that connected. */
 const CLIENT_NAME = "accept-finding-test-client";
@@ -258,6 +264,41 @@ describe("accept_finding — every rule reaches the writer", () => {
       }
       // The orphan finding resolves to exactly one row, so acceptance is representable and absent.
       expect(payloads[0]?.reason).toBe("acceptance_unavailable");
+    });
+  });
+});
+
+describe("accept_finding — a rule id the anchor registry never named", () => {
+  it("refuses it through the fallback entry, naming the anchor it has no entry for", async () => {
+    await withKgAxisFixture("accept-anchorless-rule", async (fixture) => {
+      // One relationship of THIS Stack pointing at ANOTHER Stack's entity: the endpoint the shape
+      // judges states no type in this Stack's projection, so A9's adapter reports its coverage
+      // diagnostic instead of a pair — a rule id the anchor registry never classified.
+      const elsewhere = await kgAxisStack(fixture.client, "accept-anchorless-rule-elsewhere");
+      const foreign = await elsewhere.namedEntities([{ name: "Acme", type: "COMPANY" }]);
+      const local = await fixture.namedEntities([{ name: "Ada", type: "PERSON" }]);
+      await fixture.ontology(ONTOLOGY);
+      await fixture.relationships([idOf(foreign, "Acme"), idOf(local, "Ada")], [["EMPLOYS", 0, 1]]);
+      const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
+      try {
+        const report = await reportOf(mcp.client, fixture.stackId);
+        const { flagged, payload } = await refusalFor(
+          mcp.client,
+          fixture.stackId,
+          idFor(report, KG_RELATIONSHIP_UNATTRIBUTED_RULE),
+        );
+        // Spelled out, so a renamed constant cannot quietly change what a caller filters on.
+        expect(payload.reason).toBe("unsupported_finding_rule:kg.relationship-unattributed-result");
+        expect(payload.rule).toBe(KG_RELATIONSHIP_UNATTRIBUTED_RULE);
+        expect(payload.outcome).toBe("refused");
+        expect(payload.acceptedCount).toBe(0);
+        expect(payload.findingCount).toBe(report.findings.length);
+        expect(flagged).toBeUndefined();
+        // The fallback's own clause: the registry declares no anchor for this rule.
+        expect(payload.message).toContain("no anchor for it is declared in the rule registry");
+      } finally {
+        await mcp.close();
+      }
     });
   });
 });

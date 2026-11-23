@@ -458,7 +458,7 @@ The server includes a separate MCP (Model Context Protocol) server that exposes 
 > report-only one — it runs the deterministic KG lint over one Stack and answers with findings,
 > the nine axis records, and a verdict that is computed and not enforced; calls no model and
 > writes nothing. Its rule ids and their severities are documented at
-> [`docs/kg-mcp.md`](../../docs/kg-mcp.md#lint_kg-the-report-only-lint-and-the-six-rules-it-can-fire).
+> [`docs/kg-mcp.md`](../../docs/kg-mcp.md#lint_kg-the-report-only-lint-and-the-rules-it-can-fire).
 > The tables and the four-tool counts in this section are the upstream Python server's and are
 > left as upstream wrote them.
 

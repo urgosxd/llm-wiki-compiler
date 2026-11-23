@@ -74,7 +74,7 @@ The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
 `packages/llmwiki-kg/ts/src/mcp/tools.ts:185-354`), minus the name both
 declare: **21 names**, with `list_stacks` advertised **once**. Two of the six graph tools read
 the Stack's stored rows instead of calling the graph API: `lint_kg`, the detector
-([below](#lint_kg-the-report-only-lint-and-the-six-rules-it-can-fire)), and `accept_finding`,
+([below](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire)), and `accept_finding`,
 the repair surface — served from those rows, writing nothing, and refusing every request it is
 asked today ([below](#accept_finding-the-repair-surface-that-refuses-by-name)).
 
@@ -203,7 +203,7 @@ or the image, so an HTTP-only health report is invisible to the client that actu
 consumes the product, and that is not cosmetic. The MCP twin was a **named follow-up** in
 `odd/tasks/kg-graph-health.md` (T11), because the MCP tool list is a consumer-visible surface
 of its own. What shipped is narrower than a twin and is not a second report: `lint_kg`,
-[below](#lint_kg-the-report-only-lint-and-the-six-rules-it-can-fire), serves the nine
+[below](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire), serves the nine
 records the lint composes plus every finding, while the report's own seven (`A1a` through
 `A4/relationships`) stay reachable over HTTP only. So a client that speaks only MCP can reach
 nine of the sixteen figures and every rule id the lint can fire, and cannot reach the seven
@@ -215,7 +215,7 @@ against a real Stack's data, and the bisected fixtures are the only source of re
 this delivery. Read the figures as a measurement of the schema's shape and of what the
 database returns, not as a census of any production graph.
 
-### `lint_kg`: the report-only lint, and the six rules it can fire
+### `lint_kg`: the report-only lint, and the rules it can fire
 
 `lint_kg` is one of the graph's six MCP tools and the only one that returns findings
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:322-331`). It takes one required argument,

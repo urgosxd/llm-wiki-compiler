@@ -170,9 +170,9 @@ const RULE_ANCHORS: Readonly<Record<string, RuleAnchor>> = {
 /**
  * How a rule the registry does not name is described.
  *
- * The registry is total over the six rules the lint can emit, so this entry is unreachable today; it
- * exists so the branch that reads the registry cannot describe `undefined` if a rule is ever added
- * to a detector without being classified here.
+ * REACHABLE, not defensive: this registry classifies the rules that existed when it was written,
+ * and a rule id added later — `kg.relationship-unattributed-result`, A9's shapes adapter, is one —
+ * has no accept anchor here, so a finding of it is refused through this entry and says so.
  */
 const UNRESOLVABLE_ANCHOR: RuleAnchor = {
   rowAnchored: false,
