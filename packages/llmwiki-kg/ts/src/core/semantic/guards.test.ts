@@ -14,14 +14,20 @@
  *
  * WHY THERE ARE TWO S5 SENTENCES AND THREE S5 TESTS. S5 says `possible` and
  * `prohibited` are not opposites, and that optional use is compatible with not
- * requiring. The first claim is pinned by asserting the contradiction verdict is
- * impossible; the second is pinned as "not a contradiction" without inventing a
- * guard the fixed precedence does not declare.
+ * requiring. They are two different claims and they get opposite outcomes: the
+ * second is DECIDED compatible from the compatibility table, the first stays OPEN,
+ * because a permission against a prohibition is a genuine tension the guards must
+ * not settle. Pinning both directions is what keeps a later "not opposed, therefore
+ * compatible" refactor from passing unnoticed.
  */
 
 import { describe, expect, it } from "vitest";
 
-import { evaluateSemanticGuards, OPPOSED_MODALITY_POLARITY_PAIRS } from "./guards.js";
+import {
+  COMPATIBLE_MODALITY_POLARITY_PAIRS,
+  evaluateSemanticGuards,
+  OPPOSED_MODALITY_POLARITY_PAIRS,
+} from "./guards.js";
 import type { SemanticClaim } from "./types.js";
 
 /**
@@ -75,13 +81,19 @@ describe("evaluateSemanticGuards: polarity (S4)", () => {
 });
 
 describe("evaluateSemanticGuards: modality (S5)", () => {
-  it("never decides a contradiction for `possible` against a negated `required`", () => {
+  it("decides `possible` against a negated `required` compatible, not a contradiction", () => {
     // S5 verbatim: "AuthService may use Redis" vs "AuthService does not require
-    // Redis" is NOT a contradiction. This is the pair a naive similarity check
+    // Redis" is NOT a contradiction, and S5's own words are that "optional use is
+    // compatible with not requiring" — so this pair is decided COMPATIBLE from the
+    // compatibility table, not left open. This is the pair a naive similarity check
     // calls a contradiction because the two statements read alike.
+    //
+    // The statements stay quoted as the human wrote them: they are the text a reader
+    // of the explanation sees. The guard reads the fields, and S5 encodes "does not
+    // require R" as `required` with `polarity: negative` over the same predicate.
     const mayUse = claim({
       statement: "AuthService may use Redis",
-      predicate: "use",
+      predicate: "requires",
       polarity: "positive",
       modality: "possible",
       context: { domainId: "infrastructure" },
@@ -89,7 +101,7 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
     const doesNotRequire = claim({
       id: "claim-b",
       statement: "AuthService does not require Redis",
-      predicate: "require",
+      predicate: "requires",
       polarity: "negative",
       modality: "required",
       context: { domainId: "infrastructure" },
@@ -102,9 +114,7 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
       classification: "direct_contradiction",
       basis: "opposed_polarity",
     });
-    // The fixed precedence declares no rule that decides this pair: nothing about it
-    // is a structural fact, so it stays open for JEV to answer.
-    expect(verdict).toEqual({ kind: "open", excluded: [] });
+    expect(verdict).toEqual({ kind: "decided", classification: "compatible", basis: "compatible_modality" });
   });
 
   it("never decides a contradiction for `possible` against `prohibited`", () => {
@@ -126,12 +136,14 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
 
     const verdict = evaluateSemanticGuards({ claimA: mayUse, claimB: prohibited });
 
+    // A permission against a prohibition is a genuine tension: not a contradiction
+    // the fields can prove, and certainly not compatible. It stays open for JEV.
     expect(verdict).not.toEqual({
       kind: "decided",
       classification: "direct_contradiction",
       basis: "opposed_polarity",
     });
-    expect(verdict).toEqual({ kind: "open", excluded: [] });
+    expect(verdict).toEqual({ kind: "open", excluded: [], basis: "unsettled" });
   });
 
   it("declares no opposite for `possible` in the exported opposition table", () => {
@@ -140,6 +152,16 @@ describe("evaluateSemanticGuards: modality (S5)", () => {
     for (const [left, right] of OPPOSED_MODALITY_POLARITY_PAIRS) {
       expect(left.startsWith("possible:")).toBe(false);
       expect(right.startsWith("possible:")).toBe(false);
+    }
+  });
+
+  it("declares no compatibility for a prohibition, so tension is never decided compatible", () => {
+    // The failure this catches: reading "not opposed" as "therefore compatible".
+    // `prohibited:positive` is opposed to nothing that would make it compatible, and
+    // a permission against a prohibition has to stay open rather than be blessed.
+    for (const [left, right] of COMPATIBLE_MODALITY_POLARITY_PAIRS) {
+      expect(left.startsWith("prohibited:")).toBe(false);
+      expect(right.startsWith("prohibited:")).toBe(false);
     }
   });
 });
@@ -251,6 +273,7 @@ describe("evaluateSemanticGuards: two different objects (S7)", () => {
     expect(evaluateSemanticGuards({ claimA: postgres, claimB: redis, exclusivePredicates: ["uses"] })).toEqual({
       kind: "open",
       excluded: ["compatible", "equivalent"],
+      basis: "exclusive_predicate",
     });
   });
 });
@@ -260,6 +283,10 @@ describe("evaluateSemanticGuards: nothing decided out of nothing", () => {
     const first = claim();
     const second = claim({ id: "claim-b" });
 
-    expect(evaluateSemanticGuards({ claimA: first, claimB: second })).toEqual({ kind: "open", excluded: [] });
+    expect(evaluateSemanticGuards({ claimA: first, claimB: second })).toEqual({
+      kind: "open",
+      excluded: [],
+      basis: "unsettled",
+    });
   });
 });

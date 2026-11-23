@@ -37,61 +37,88 @@
  *    excluded. The guards never invent exclusivity; when a source asserts it, the
  *    structural answer is not available and the relation needs a judgement.
  * 5. `opposed_polarity` — same subject, predicate, object and context, opposite
- *    polarity, and opposed modality: `direct_contradiction`. Last among the
- *    decided rules because it is the only verdict that accuses the claims of
- *    disagreeing, so every structural reason they might not be comparable is
- *    checked above it.
- * 6. Anything else is OPEN with nothing excluded: the fields do not settle the
+ *    polarity, and opposed modality: `direct_contradiction`. This is the only verdict
+ *    that accuses the claims of disagreeing, so every structural reason they might not
+ *    be comparable is checked above it.
+ * 6. `compatible_modality` — same subject, predicate, object and context, opposite
+ *    polarity, modality NOT opposed, and the pair listed in
+ *    {@link COMPATIBLE_MODALITY_POLARITY_PAIRS}: `compatible`. S5's own sentence —
+ *    "optional use is compatible with not requiring" — is a fact about one pair of
+ *    modality/polarity keys, so it is decided from one table entry rather than from
+ *    the absence of opposition. Not-opposed means "no contradiction asserted"; it
+ *    does NOT mean "compatible", and reading it that way would bless a permission
+ *    against a prohibition.
+ * 7. Anything else is OPEN with nothing excluded: the fields do not settle the
  *    relation, and an unsettled relation is left to the judgement, not guessed.
+ *
+ * Rule 6 sits after rule 5 rather than before it because opposition is the stronger
+ * statement: a pair the table lists as opposed is a contradiction even if some other
+ * entry of the compatibility table could be construed to cover it.
  *
  * The order is not a preference. Each earlier rule is a reason the later ones do not
  * apply, so reordering them silently reverses a spec.
  *
- * ## Absence means "no contradiction asserted"
+ * ## Two tables, and absence in either means "nothing asserted"
  *
- * The modality opposition table is data, and it is deliberately short. A pair that
- * is absent from it is not opposed — never opposed-by-default. `possible` appears in
- * no pair at all: S5 requires `possible` plus "AuthService may use Redis" against
- * "AuthService does not require Redis" to be NOT a contradiction, and an entry
- * involving `possible` would decide that pair the other way. A genuinely tense
- * permission pair therefore falls through to an open verdict for the judgement to
- * answer, which is the safe direction: an open verdict asks for review, a wrong
- * decided verdict reports a disagreement that does not exist.
+ * Both tables are data, and both are deliberately short:
  *
- * ## Basis on a decided verdict only
+ * - {@link OPPOSED_MODALITY_POLARITY_PAIRS} lists the modality/polarity pairs that
+ *   contradict each other. Absence from it is "no contradiction asserted", never
+ *   "contradiction". `possible` appears in none: S5 requires `possible` plus
+ *   "AuthService may use Redis" against "AuthService does not require Redis" to be
+ *   NOT a contradiction, and an entry involving `possible` there would decide that
+ *   pair the other way.
+ * - {@link COMPATIBLE_MODALITY_POLARITY_PAIRS} lists the modality/polarity pairs the
+ *   design declares compatible. Absence from it is "no compatibility asserted",
+ *   never "compatible". It holds exactly one entry — S5's sentence — so a permission
+ *   against a prohibition (`possible:positive` / `prohibited:positive`) is NOT
+ *   decided compatible: that is a genuine tension, and it stays open for the
+ *   judgement to answer rather than being blessed or accused here.
  *
- * A decided verdict always says why, through {@link SemanticClassificationBasis}, so
- * a later policy can tell a structural fact from a guess. `exclusive_predicate` is
- * declared for that review trail even though an open verdict carries no basis by the
- * contract's own shape: the exclusivity rule's reason is documented here rather than
- * minted into the union at open time.
+ * ## Every verdict says why
+ *
+ * Both verdict kinds carry a basis. A decided verdict names the structural fact that
+ * settled it, and an open verdict names why it stayed open: `exclusive_predicate`
+ * when a source asserted the predicate exclusive, `unsettled` when the fields simply
+ * do not settle the relation. `unsettled` lives on the open variant only — it is not
+ * a reason for deciding anything — so a later policy can tell a structural fact, a
+ * ruled-out reading and a genuinely open question apart from one field.
  */
 
 import { orderClaimPair } from "./pair.js";
 import type { SemanticClaim, SemanticClassification } from "./types.js";
 
 /**
- * Why a guard decided a classification, so a consumer can weigh the reason.
+ * Why a guard reached its verdict, so a consumer can weigh the reason.
  *
  * - `context_divergence` — differing `domainId`, `environment` or `version`.
  * - `temporal_divergence` — differing `validFrom`/`validTo` with context otherwise shared.
  * - `distinct_object` — same subject and predicate over two different objects (S7).
  * - `exclusive_predicate` — the reason the distinct-object pair stayed open instead.
  * - `opposed_polarity` — opposite polarity with opposed modality (S4).
+ * - `compatible_modality` — opposite polarity with a modality pair the design
+ *   declares compatible (S5).
+ *
+ * Every member is a reason a verdict can carry, decided or open. `unsettled`, which
+ * says the fields settled nothing, is not a member here: it is a reason for NOT
+ * deciding, so it lives only on the open variant of {@link GuardVerdict}.
  */
 export type SemanticClassificationBasis =
   | "context_divergence"
   | "temporal_divergence"
   | "distinct_object"
   | "exclusive_predicate"
-  | "opposed_polarity";
+  | "opposed_polarity"
+  | "compatible_modality";
 
 /**
  * What the guards conclude about a pair, or which readings they rule out.
  *
  * `decided` is a structural fact and outranks any judgement. `open` means the fields
  * did not settle the relation: `excluded` lists the classifications a structural fact
- * has ruled out, and an empty list excludes nothing.
+ * has ruled out, an empty list excludes nothing, and `basis` says why the pair is
+ * open — `exclusive_predicate` when a source asserted the predicate exclusive,
+ * `unsettled` when the fields simply do not settle it.
  */
 export type GuardVerdict =
   | {
@@ -99,7 +126,11 @@ export type GuardVerdict =
       readonly classification: SemanticClassification;
       readonly basis: SemanticClassificationBasis;
     }
-  | { readonly kind: "open"; readonly excluded: readonly SemanticClassification[] };
+  | {
+      readonly kind: "open";
+      readonly excluded: readonly SemanticClassification[];
+      readonly basis: SemanticClassificationBasis | "unsettled";
+    };
 
 /** What the guards need from their caller: the pair, and any asserted exclusivity. */
 export interface GuardInput {
@@ -158,15 +189,16 @@ const OPPOSITION_KEY_SEPARATOR = "\u0000";
  * The canonical lookup key for two `modality:polarity` keys.
  *
  * Both halves go through the repository's one canonical ordering (S11), so a pair
- * written either way in the table, and a pair looked up either way by the caller,
- * reach the same key. Reusing {@link orderClaimPair} rather than comparing here keeps
- * a second comparator from existing.
+ * written either way in a table, and a pair looked up either way by the caller, reach
+ * the same key. Reusing {@link orderClaimPair} rather than comparing here keeps a
+ * second comparator from existing, and one helper serves BOTH tables so the two can
+ * never disagree about what constitutes the same unordered pair.
  *
  * @param left - One `modality:polarity` key.
  * @param right - The other.
  * @returns Both keys in canonical order, joined.
  */
-function oppositionKey(left: string, right: string): string {
+function unorderedPairKey(left: string, right: string): string {
   const [first, second] = orderClaimPair(left, right);
   return `${first}${OPPOSITION_KEY_SEPARATOR}${second}`;
 }
@@ -177,7 +209,32 @@ function oppositionKey(left: string, right: string): string {
  * semantics and the lookup cannot drift from it.
  */
 const OPPOSED_KEYS: ReadonlySet<string> = new Set(
-  OPPOSED_MODALITY_POLARITY_PAIRS.map(([left, right]) => oppositionKey(left, right)),
+  OPPOSED_MODALITY_POLARITY_PAIRS.map(([left, right]) => unorderedPairKey(left, right)),
+);
+
+/**
+ * The modality/polarity pairs the design declares COMPATIBLE (S5).
+ *
+ * Exactly one entry, and it is S5's own sentence: "optional use is compatible with
+ * not requiring", read structurally as `possible` + positive against `required` +
+ * negative over the same subject, predicate, object and context.
+ *
+ * Absence from this table means "no compatibility asserted", never "compatible".
+ * That distinction is the whole point of keeping the list instead of inferring
+ * compatibility from the absence of opposition: `possible:positive` against
+ * `prohibited:positive` is a permission against a prohibition, and calling that
+ * compatible would be plainly wrong. It stays open for the judgement instead.
+ */
+export const COMPATIBLE_MODALITY_POLARITY_PAIRS: readonly (readonly [ModalityPolarityKey, ModalityPolarityKey])[] =
+  Object.freeze([["possible:positive", "required:negative"]]);
+
+/**
+ * The compatibility table as canonical lookup keys, derived from
+ * {@link COMPATIBLE_MODALITY_POLARITY_PAIRS} so the table stays the single source of
+ * the semantics and the lookup cannot drift from it.
+ */
+const COMPATIBLE_KEYS: ReadonlySet<string> = new Set(
+  COMPATIBLE_MODALITY_POLARITY_PAIRS.map(([left, right]) => unorderedPairKey(left, right)),
 );
 
 /**
@@ -190,7 +247,20 @@ const OPPOSED_KEYS: ReadonlySet<string> = new Set(
 function isOpposed(claimA: SemanticClaim, claimB: SemanticClaim): boolean {
   const left: ModalityPolarityKey = `${claimA.modality}:${claimA.polarity}`;
   const right: ModalityPolarityKey = `${claimB.modality}:${claimB.polarity}`;
-  return OPPOSED_KEYS.has(oppositionKey(left, right));
+  return OPPOSED_KEYS.has(unorderedPairKey(left, right));
+}
+
+/**
+ * Whether the design declares the two claims' modality and polarity compatible (S5).
+ *
+ * @param claimA - One claim.
+ * @param claimB - The other.
+ * @returns `true` only when the pair is listed in the compatibility table.
+ */
+function isDeclaredCompatible(claimA: SemanticClaim, claimB: SemanticClaim): boolean {
+  const left: ModalityPolarityKey = `${claimA.modality}:${claimA.polarity}`;
+  const right: ModalityPolarityKey = `${claimB.modality}:${claimB.polarity}`;
+  return COMPATIBLE_KEYS.has(unorderedPairKey(left, right));
 }
 
 /**
@@ -296,23 +366,34 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
   //    case the structure cannot answer and the pair opens (S7).
   if (sameSubjectAndPredicate && distinctObjects) {
     return isExclusivePredicate(claimA.predicate, input.exclusivePredicates)
-      ? { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS }
+      ? { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "exclusive_predicate" }
       : decided("compatible", "distinct_object");
   }
 
+  const sameObject = claimA.objectId === claimB.objectId;
+  const oppositePolarity = claimA.polarity !== claimB.polarity;
+
   // 5. Same subject, predicate, object and context with opposite polarity is a direct
   //    contradiction only when the modality is genuinely opposed (S4, S5). `possible`
-  //    is never opposed, so the S5 pair falls through instead of being decided here.
-  if (
-    sameSubjectAndPredicate &&
-    claimA.objectId === claimB.objectId &&
-    claimA.polarity !== claimB.polarity &&
-    isOpposed(claimA, claimB)
-  ) {
+  //    is never opposed, so the S5 pair cannot be decided here.
+  if (sameSubjectAndPredicate && sameObject && oppositePolarity && isOpposed(claimA, claimB)) {
     return decided("direct_contradiction", "opposed_polarity");
   }
 
-  // 6. The fields do not settle the relation, and an unsettled relation is left to
+  // 6. The same shape, but with a modality pair the design declares compatible, is
+  //    S5's "optional use is compatible with not requiring" — decided from one table
+  //    entry, never from the mere absence of opposition (S5).
+  if (
+    sameSubjectAndPredicate &&
+    sameObject &&
+    oppositePolarity &&
+    !isOpposed(claimA, claimB) &&
+    isDeclaredCompatible(claimA, claimB)
+  ) {
+    return decided("compatible", "compatible_modality");
+  }
+
+  // 7. The fields do not settle the relation, and an unsettled relation is left to
   //    the judgement rather than guessed. Nothing is excluded.
-  return { kind: "open", excluded: [] };
+  return { kind: "open", excluded: [], basis: "unsettled" };
 }
