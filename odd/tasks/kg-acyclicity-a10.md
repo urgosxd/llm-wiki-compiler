@@ -32,13 +32,16 @@ Pinned by tests: a cycle whose every edge is superseded is not reported; a cycle
 
 ## Tasks
 
-| ID | Specs | Route | Commit |
+| ID | Specs | Route | Outcome |
 | --- | --- | --- | --- |
-| T1 | S1-S8 (document itself) | `gentle-ai-worker` | docs(odd): add kg-acyclicity-a10 feature document |
-| T2 | S1 | `gentle-ai-worker` | feat(kg): declare acyclic relationship types in the stack ontology |
-| T3 | S2, S3, S4, S5, S6, S7 | `gentle-ai-worker` | feat(kg): detect graph cycles over the RDF projection |
-| T4 | S1, S2, S3, S4, S5 | `gentle-ai-worker` | feat(kg): measure A10 from declared acyclicity |
-| T5 | S8 | `gentle-ai-verify` then Lead | evidence only, no commit |
+| T1 | S1-S8 (this document) | `gentle-ai-worker` | `f989f7fc` docs(odd): add kg-acyclicity-a10 feature document |
+| T2 | S1 | `gentle-ai-worker` | `a0bc32b7` feat(kg): declare acyclic relationship types in the stack ontology |
+| T3 | S2, S3, S4, S5, S6, S7 | `gentle-ai-worker` | `dad2d873` + `004ce707` feat(kg): detect graph cycles over the RDF projection |
+| T4 | S1, S2, S3, S4, S5 | `gentle-ai-worker` | `9316560c` feat(kg): measure A10 from declared acyclicity |
+| T4b | S1 | `gentle-ai-worker` | `42a3572e` fix(kg): stop asserting acyclicity is undeclared when it is declared |
+| T5 | S1, S4, S6 (documentation) | `gentle-ai-worker` | `bdf51f57` docs(kg): document the acyclicity declaration and A10's measured behaviour |
+| T6 | S8 | `gentle-ai-verify` | evidence only, no commit |
+| T7 | S8 | full gate, one run | evidence only, no commit |
 
 ### Binding implementation decisions
 
@@ -80,3 +83,15 @@ Pinned by tests: a cycle whose every edge is superseded is not reported; a cycle
 > **Reporting** Verdict per `S#`, the cycle-identity pin quoted, the S6 decision with its reason, `Risk: item N`. An axiom declared in production that changes what the linter reports is `item 6` if no test would catch a wrong answer, and stating it is the whole point of the unit — say which items you considered and why they do or do not hold.
 
 **L2 — Lead decisions, recorded before the first source write.** The S6 ruling above and decisions D1-D9 are mine, taken from the reconnaissance of this checkout: A10 is refused in `core/lint/cycle-axis.ts:8-15`; `HealthAxisRecord` lives in `packages/foundation/src/health-report.ts:118-146` with `refusedAxis` at `:269-276`; the projection entry point is `projectStack(tx, stackId)` returning `ProjectedStack`; `deriveFindingId` hashes `[stackId, rule, class, subject, message, occurrence]` (`core/lint/finding-id.ts:82-96`); `Ontology` is `core/ontology.ts:84-96` and `validateOntology` ignores unknown top-level keys.
+
+**L3 — Discovery and decision: `kg.ontology-acyclicity-undeclared` had to become conditional.** T4 (`9316560c`) landed and reported that `acclicityFinding()` in `core/lint/type-consistency.ts` still emitted that finding unconditionally. Until T4 the sentence was always true, because nothing could be declared; afterwards a Stack that declares an acyclic type printed *no relationship type is declared acyclic* in the same report where A10 measured the declaration. I ruled this in scope rather than follow-up: it is the direct consequence of S1, whose whole point is that a refusal must stay honest in the new state. T4b (`42a3572e`) made the emission conditional on `Ontology.acyclicRelationshipTypes` being empty. The rule id, class, subject, severity, tier, message text and engine/assumption pair are unchanged, `mcp/accept-finding.ts` and the registry are untouched, and no replacement positive finding was invented. No stored acceptance could be stranded: the rule is classified `rowAnchored: false`, so every acceptance of it was already refused.
+
+**L4 — Documentation is part of the change.** T5 (`bdf51f57`) corrected the served `lint_kg` description, the health-report module comment, three passages of `docs/kg-mcp.md`, and the accepted-keys, stored-shape and rejection tables of `docs/configuration/stack-ontology.mdx`, and stated the S6 decision to a reader. The served description is a contract an MCP client reads, so its wording change is reported as such: the schema, the payload keys and every finding id are identical, and the previous text claimed an axis was unmeasurable when it is measurable.
+
+**L5 — Known limitations, named rather than hidden.**
+
+- **The insertion-order half of the S3 pin is proven at unit level, not end to end.** `ontology_relationships` carries `unique_edge_per_stack`, so one Stack holds one graph and a permuted storage order needs a second Stack — whose finding ids are hashed with its own `stackId` and are therefore not comparable. What is proven instead: three rotations of one cycle derive one identical id in one Stack (`kgf:974678191814a628`), and T3 pins that the detector's output is byte-identical when the input quads are shuffled. The gap this leaves is real and is stated here instead of being papered over.
+- **`engine` is the existing `typescript` member, and no member was added.** The union names the substrate (`shacl`, `owl`, `jev`, `typescript`); a `graph-traversal` member would name a technique and change what the field means for one rule. The original instruction asked for a member naming traversal honestly; that instruction was wrong and was overruled by the evidence.
+- **One finding per strongly connected component (D3)** rather than one per simple cycle: bounded output on a linter path, at the cost that a second, distinct cycle inside the same component surfaces only after the first is broken. Chosen deliberately; the alternative enumerates simple cycles, which is exponential on a pathological graph.
+- **Two verification slips, both caught by the next worker rather than by the one that caused them.** T3 left `core/health/served-prose-citations.test.ts` red, because a new file naming `supersededAt` was not classified in that suite's naming inventory. T4 displaced five `lint-stack.ts` citations on the KG-MCP page, leaving `kg-mcp-citations.test.ts` red. Neither was visible to a focused run of the files each worker touched. T6 therefore runs `vitest related` across the whole change set rather than per unit.
+- **`cycle-detection.ts` keeps an unreachable branch unpinned**: an entity IRI lacking `ENTITY_IRI_PREFIX` is passed through rather than truncated, and the projection cannot produce such a term.
