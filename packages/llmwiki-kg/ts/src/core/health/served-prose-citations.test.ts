@@ -35,12 +35,100 @@ import { STALENESS_REASON } from "./staleness.js";
 /** This package's `ts/src` root: the tree a supersession writer would have to live in. */
 const SRC_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
+/** One production source as the designation scan reads it: its `ts/src`-relative path and text. */
+interface ProductionSource {
+  readonly path: string;
+  readonly text: string;
+}
+
 /** Every production source under that root, tests excluded, read once. */
-const PRODUCTION_SOURCES: readonly { readonly path: string; readonly text: string }[] = (
+const PRODUCTION_SOURCES: readonly ProductionSource[] = (
   readdirSync(SRC_ROOT, { recursive: true }) as string[]
 )
   .filter((entry) => entry.endsWith(".ts") && !entry.endsWith(".test.ts"))
   .map((entry) => ({ path: entry, text: readFileSync(join(SRC_ROOT, entry), "utf8") }));
+
+/** Any naming of the designation: snake_case in SQL, camelCase in the drizzle maps. */
+const DESIGNATION_NAMING = /\bsuperseded(?:_at|At|_by|By|_reason|Reason)\b/;
+
+/** The same spelling as a source fragment, for the write rules built below. */
+const DESIGNATION = String.raw`\bsuperseded(?:_at|At|_by|By|_reason|Reason)\b`;
+
+/**
+ * What a WRITE of the designation looks like, in the two dialects this package writes in.
+ *
+ * SQL: `update <table> … set <column>`, and `insert into <table> … <column>`, over a window that
+ * spans newlines because the `sql` templates here are multi-line. Query builders: the object
+ * literal handed to `.set(…)` or `.values(…)`, which carries the camelCase key. A write has to
+ * NAME the column it assigns, so this question asked of the sources the naming scan already found
+ * misses no writer — and it is the question the served sentence actually answers: the designation
+ * is readable everywhere, and assigned nowhere.
+ */
+const DESIGNATION_WRITES: readonly RegExp[] = [
+  new RegExp(`\\bupdate\\s+(?:only\\s+)?[\\w."']+[\\s\\S]{0,300}?\\bset\\b[\\s\\S]{0,500}?${DESIGNATION}`, "i"),
+  new RegExp(`\\binsert\\s+into\\s+[\\w."']+[\\s\\S]{0,800}?${DESIGNATION}`, "i"),
+  new RegExp(`\\bdelete\\s+from\\s+[\\w."']+[\\s\\S]{0,500}?${DESIGNATION}`, "i"),
+  /\.set\s*\(\s*\{?[^\n]{0,200}?\bsuperseded(?:At|By|Reason)\b/,
+  /\.values\s*\(\s*\{?[^\n]{0,200}?\bsuperseded(?:At|By|Reason)\b/,
+];
+
+/**
+ * The windows of one source a write could hide in: every template literal whole, and every
+ * non-blank line. Templates rather than lines alone because a `sql` write here is multi-line; lines
+ * as well because a builder call is one.
+ *
+ * @param text - One production source.
+ * @returns The windows, templates first.
+ */
+function statementWindows(text: string): readonly string[] {
+  const templates = [...text.matchAll(/`[^`]*`/g)].map((match) => match[0]);
+  const lines = text.split("\n").filter((line) => line.trim() !== "");
+  return [...templates, ...lines];
+}
+
+/**
+ * The sorted paths of the sources that NAME the designation: the population the pin accounts for.
+ *
+ * @param sources - The population to scan, so a synthetic one can be scanned too.
+ * @returns The paths, sorted.
+ */
+function namingSources(sources: readonly ProductionSource[]): readonly string[] {
+  return sources
+    .filter(({ text }) => DESIGNATION_NAMING.test(text))
+    .map(({ path }) => path)
+    .sort();
+}
+
+/**
+ * The sorted paths of the sources that WRITE the designation — the population the served reason
+ * says does not exist, and the subject the naming list is only an index into.
+ *
+ * @param sources - The population to scan, so a synthetic one can be scanned too.
+ * @returns The paths of the writers, sorted; empty while the served sentence is true.
+ */
+function designationWriters(sources: readonly ProductionSource[]): readonly string[] {
+  const writers = sources
+    .filter(({ text }) => DESIGNATION_NAMING.test(text))
+    .filter(({ text }) =>
+      statementWindows(text).some((window) => DESIGNATION_WRITES.some((rule) => rule.test(window))),
+    )
+    .map(({ path }) => path);
+  return [...new Set(writers)].sort();
+}
+
+/**
+ * Every source allowed to name the designation, with the role it names it in.
+ *
+ * The exact list is the accounting: a sixth source reopening the sentence is a failure, because a
+ * source that has not been classified as declarer, describer or reader has not been checked.
+ */
+const EXPECTED_NAMING_SOURCES: readonly string[] = [
+  "schema-kg-ontology.ts",
+  "schema.ts",
+  "core/health/report.ts",
+  "core/health/staleness.ts",
+  "core/rdf/projection.ts",
+].sort();
 
 /** The schema, one entry per line, so a citation's line number is a zero-based array read. */
 const SCHEMA_LINES: readonly string[] = readFileSync(
@@ -332,20 +420,42 @@ describe("S2 and S3 — the designation exists, and what the prose calls absent 
   });
 
   it("declares the designation in the two schema maps and writes it nowhere else", () => {
-    const naming = PRODUCTION_SOURCES.filter(({ text }) =>
-      /\bsuperseded(?:_at|At|_by|By|_reason|Reason)\b/.test(text),
-    )
-      .map(({ path }) => path)
-      .sort();
-    // Two drizzle schema maps DECLARE the columns and the two served strings DESCRIBE them. Any
-    // other source naming a supersession column is the writer the reason says does not exist, and
-    // that arrival must reopen the sentence rather than quietly make it false.
-    expect(naming).toEqual([
-      "core/health/report.ts",
-      "core/health/staleness.ts",
-      "schema-kg-ontology.ts",
-      "schema.ts",
-    ]);
+    // Two drizzle schema maps DECLARE the columns, the two served strings DESCRIBE them, and the
+    // RDF projection READS one of them. Any OTHER source naming a supersession column is
+    // unclassified, and that arrival must reopen the sentence rather than quietly make it false.
+    expect(namingSources(PRODUCTION_SOURCES)).toEqual(EXPECTED_NAMING_SOURCES);
+    // The naming list is an index, not the claim: the sentence says nothing WRITES the designation,
+    // and a reader is not a writer. Measured directly, because a source can begin writing without
+    // ever changing the population above — so the accounting alone would not notice.
+    expect(designationWriters(PRODUCTION_SOURCES)).toEqual([]);
+  });
+
+  it("still rejects a sixth naming source and a writer hidden inside an already-named one", () => {
+    const sixth = [
+      ...PRODUCTION_SOURCES,
+      { path: "core/lint/reads-current.ts", text: "select id from stack_documents where superseded_at is null" },
+    ];
+    // A sixth source — even another pure reader — breaks the accounting, so it reopens the sentence.
+    expect(namingSources(sixth)).not.toEqual(EXPECTED_NAMING_SOURCES);
+    expect(namingSources(sixth)).toContain("core/lint/reads-current.ts");
+
+    // And a source that already names the designation can start WRITING it with the population
+    // unchanged, which is the case the naming list alone cannot see. Three shapes, one per rule.
+    const writing = (body: string): readonly ProductionSource[] =>
+      PRODUCTION_SOURCES.map((source) =>
+        source.path === "core/rdf/projection.ts"
+          ? { ...source, text: `${source.text}\n${body}\n` }
+          : source,
+      );
+    const bodies = [
+      "await tx.execute(sql`update ontology_relationships set superseded_at = now() where id = ${id}`);",
+      "await tx.insert(ontologyRelationships).values({ supersededAt: instant, supersededReason: why });",
+      "await tx.update(ontologyRelationships).set({ supersededBy: by });",
+    ];
+    for (const body of bodies) {
+      expect(namingSources(writing(body))).toEqual(EXPECTED_NAMING_SOURCES);
+      expect(designationWriters(writing(body)), body).toEqual(["core/rdf/projection.ts"]);
+    }
   });
 
   it("keeps the current-version gap named in both served strings", () => {
