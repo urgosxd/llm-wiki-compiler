@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/caveats.test.ts
+ * @file packages/api/src/parity/openapi-ingest/caveats.test.ts
  * @description S3, S4 and S8: the honest caveats live in the document as `description` text
  * and cannot be deleted without reddening this file.
  *

@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/source-text.ts
+ * @file packages/api/src/parity/openapi-ingest/source-text.ts
  * @description Reading the CODE side of the drift pin: a repository-relative path and a
  * 1-based line number in, the bytes on that line out.
  *

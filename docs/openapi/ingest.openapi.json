@@ -230,7 +230,7 @@
             }
           },
           "409": {
-            "description": "Two conflicts. {error:{code: busy}} meansanother compile is in progress and the request never started — retry it. {error:{code: stack_unnamed}} means the request named no Stack.",
+            "description": "Two conflicts. {error:{code: busy}} means another compile is in progress and the request never started — retry it. {error:{code: stack_unnamed}} means the request named no Stack.",
             "x-client-action": "branch",
             "content": {
               "application/json": {
@@ -600,7 +600,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:626",
+            "x-source": "packages/api/src/host/api.ts:628",
             "x-source-anchor": "raw.includes(\"%\")"
           },
           {
@@ -721,7 +721,7 @@
             "schema": {
               "type": "string"
             },
-            "x-source": "packages/api/src/host/api.ts:626",
+            "x-source": "packages/api/src/host/api.ts:628",
             "x-source-anchor": "raw.includes(\"%\")"
           },
           {
@@ -1377,7 +1377,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "x-source": "packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:150",
+            "x-source": "packages/llmwiki-kg/ts/src/routes/classification-log/router.ts:151",
             "x-source-anchor": "const stackId = parseStackId(req.params[\"stackId\"]);"
           },
           {

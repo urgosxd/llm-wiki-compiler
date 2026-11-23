@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/x-source.ts
+ * @file packages/api/src/parity/openapi-ingest/x-source.ts
  * @description Resolving one `x-source` + `x-source-anchor` pair to the line of code it
  * promises, and failing with the node's JSON pointer when the promise does not hold.
  *

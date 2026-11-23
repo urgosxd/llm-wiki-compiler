@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/literals.ts
+ * @file packages/api/src/parity/openapi-ingest/literals.ts
  * @description Reading the members a source construct DECLARES — a union's values, a
  * `Set`'s members, an interface's properties, an object literal's keys — so a pin compares
  * the document against what the code says instead of against a copy written here.

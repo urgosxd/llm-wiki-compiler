@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/host-routes.ts
+ * @file packages/api/src/parity/openapi-ingest/host-routes.ts
  * @description The LIVE route table of the host `/api` surface, extracted from the dispatch
  * source as text — the extraction half of S1's "confirm the path exists in the live route
  * table", with the runtime half in `probe.ts`.

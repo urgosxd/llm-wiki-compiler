@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/probe.ts
+ * @file packages/api/src/parity/openapi-ingest/probe.ts
  * @description The RUNTIME half of S1: ask the real dispatcher whether it claims a request,
  * so "the path exists" is answered by the code that serves it rather than by a comment.
  *

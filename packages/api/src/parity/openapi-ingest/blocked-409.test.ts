@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/blocked-409.test.ts
+ * @file packages/api/src/parity/openapi-ingest/blocked-409.test.ts
  * @description S9: the 409 blocked-ingest body the document promises is exactly the object
  * the code writes, and the pending id and per-finding remediation a client is told to read
  * are the fields the record actually carries.

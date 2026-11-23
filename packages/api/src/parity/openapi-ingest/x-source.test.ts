@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/x-source.test.ts
+ * @file packages/api/src/parity/openapi-ingest/x-source.test.ts
  * @description S2: every operation and every schema node traces to a line of code that still
  * says what the document claims it says, and a field without a trace cannot ship.
  *

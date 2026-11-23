@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/document.ts
+ * @file packages/api/src/parity/openapi-ingest/document.ts
  * @description Loading the DOCUMENT side of the drift pin, and naming every part of it by
  * JSON pointer so a failure says which node drifted instead of "the file is wrong".
  *

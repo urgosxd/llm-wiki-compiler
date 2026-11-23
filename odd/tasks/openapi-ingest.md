@@ -24,11 +24,11 @@ S9 — The questions. The pending-resolution flow: list pending, justify, reject
 
 ## Tasks
 
-- T1 — S1-S9 (evidence base + this document) — route: worker — commit: pending
-- T2 — S1, S6 (drift pin at `test/docs/openapi-ingest/`, 42 tests, RED observed: 26 failed / 16 passed with the document absent) — route: worker — commit: pending
-- T3 — S1-S5, S7-S12 (the OpenAPI 3.1 document at docs/openapi/ingest.openapi.json, 12 paths / 13 operations, 60 pins GREEN, redocly valid) — route: worker — commit: pending
-- T4 — S3, S4, S5 (caveat `description`s, excluded operations, per-operation error contract) — route: worker — commit: pending
-- T5 — S1, S6 (parser validation + gate accounting) — route: verify — commit: pending
+- T1 — S1-S9 (evidence base + this document) — route: worker — commit: 818c4600 — done
+- T2 — S1, S6 (drift pin at `packages/api/src/parity/openapi-ingest/`, 9 files / 62 tests, RED observed before the document existed) — route: worker — commit: c8744657, c4 — done
+- T3 — S1-S5, S7-S12 (the OpenAPI 3.1 document at docs/openapi/ingest.openapi.json, 12 paths / 13 operations, 20 schemas, redocly valid) — route: worker — commit: c8744657 — done
+- T4 — S1, S6 (static gates, build, affected tier, work-unit commits c1-c3) — route: worker — commit: 92392610 — done
+- T5 — S1, S6, S2 (verifier findings, whole-document x-source pin, gate of record) — route: worker — commit: c4 — done
 
 ## Evidence
 
@@ -634,3 +634,15 @@ fallow:ci FAILED on the first run and the fix re-opened T3 inside its own allowe
 `pnpm run test:affected` exits 78 verbatim: "affected: scope resolves to the full unit tier; run what CI runs instead". The suite-wide reach is real, so the gate of record covers it and it is NOT claimed as run.
 
 GATE OF RECORD: PENDING. `turbo run test --filter=//` has NOT been run on this head; it runs once, next, and nothing may be committed after it.
+
+L9: The verifier's FAIL closed, and the pin now covers the whole document.
+
+THE FINDING. An independent audit walked all 132 x-source nodes and found 102 resolved by the pin, 30 not: 21 `parameters/*` and 9 response content schemas. All three drifted citations lived in that blind spot — the two `/api/ingest/jobs/{jobId}` `jobId` parameters cited `api.ts:626`, a COMMENT line, for a guard that is `api.ts:628`; the prune `stackId` parameter cited `router.ts:150`, the function signature, for a guard at `router.ts:151`. A pin that resolves the nodes its author thought of protects the nodes its author thought of.
+
+THE FIX, test-first. `x-source-scope.test.ts` descends every object and array and takes a node into scope iff it carries an `x-source`, so adding a parameter or a response schema adds it to the pin automatically. It was written against the three wrong citations and run first: `Test Files 1 failed`, one assertion naming EXACTLY those three pointers, and the run before that proved the file itself had to be fixed (a `*/` inside its own JSDoc closed the comment — a syntax error, not a proof, so it was corrected and the RED re-taken). Then the three citations were fixed and the suite went 9 files / 62 tests green. A deliberate three-line shift on the prune `retentionDays` parameter reddened the same pin and was reverted.
+
+THE ADVISORIES. The `## Tasks` table now records 818c4600 and c8744657 and marks each task's true state; T2's stale `test/docs/openapi-ingest/` path and 42-test figure are corrected to `packages/api/src/parity/openapi-ingest/` at 9 files / 62 tests; 13 pin files had the same stale `@file` path and were corrected (the two remaining mentions in `locator.test.ts` are the migration note and the assertion that the old location is gone — deliberately kept). The `meansanother` typo in the `/api/compile` 409 description is fixed.
+
+CHECKS BEFORE c4, all green: `pnpm run gates:static` — all 6 passed (36.2 s); `vitest run …/openapi-ingest/` — 9 files / 62 tests; `node scripts/test-partition.ts integration` — 0 files from this suite, so it stays unit-tier; `npx @redocly/cli lint` — "Woohoo! Your API description is valid."
+
+c4 = the commit that carries this entry. Its SHA cannot appear inside itself; the handed-off head is the SHA the gate of record ran on. THE GATE OF RECORD RESULT IS RECORDED IN THE HANDOFF, NOT HERE, because nothing may be committed after the gate starts.

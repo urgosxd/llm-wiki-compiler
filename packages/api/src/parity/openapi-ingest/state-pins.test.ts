@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/state-pins.test.ts
+ * @file packages/api/src/parity/openapi-ingest/state-pins.test.ts
  * @description S7: the documented job status vocabularies are the code's, both of them, and
  * the terminal states the document marks are exactly the ones the code accepts.
  *

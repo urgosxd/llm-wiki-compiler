@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/report.ts
+ * @file packages/api/src/parity/openapi-ingest/report.ts
  * @description Turning many small checks into ONE aggregated failure, so a run reports the
  * whole list of offenders instead of the first one and a reader does not need five runs to
  * learn five things.

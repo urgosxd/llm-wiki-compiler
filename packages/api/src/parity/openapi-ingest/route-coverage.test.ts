@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/route-coverage.test.ts
+ * @file packages/api/src/parity/openapi-ingest/route-coverage.test.ts
  * @description S1's enumeration: the document must name exactly the operations the host
  * dispatcher really claims, and each of them must answer at runtime.
  *

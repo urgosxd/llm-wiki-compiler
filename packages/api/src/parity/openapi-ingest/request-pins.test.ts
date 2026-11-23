@@ -1,5 +1,5 @@
 /**
- * @file test/docs/openapi-ingest/request-pins.test.ts
+ * @file packages/api/src/parity/openapi-ingest/request-pins.test.ts
  * @description S1's request half and L5(a): every documented request field, and every
  * documented enum bound, is pinned to the line that GUARDS it — and no operation claims a
  * schema validation the code does not perform.
