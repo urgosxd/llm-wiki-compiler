@@ -13,7 +13,7 @@
  * states the TIER that consumes the operation, what this dimension serves over HTTP and over MCP,
  * and, where it serves nothing, WHY. `packages/api/src/parity/flow-surface-parity.test.ts` compares
  * it against the real surface in both directions — the running host's dispatcher, proved by REQUEST because
- * packages/api/src/host/api.ts:818 dispatches imperatively, and the real registry
+ * packages/api/src/host/api.ts:880 dispatches imperatively, and the real registry
  * (`WIKI_MCP_TOOL_NAMES`, packages/wiki/src/mcp/tool-names.ts:39) — so a `present` entry naming a
  * route the host does not answer, or a tool the server does not register, fails.
  *
@@ -158,14 +158,14 @@ const MEDIUM_IS_MCP_ONLY =
  * Why this dimension serves no MCP tool for finding acceptance.
  *
  * The findings are the graph linter's: `accept_finding` is a graph registry entry
- * (packages/llmwiki-kg/ts/src/mcp/tools.ts:341) writing `kg_finding_acceptances` rows, and it is
+ * (packages/llmwiki-kg/ts/src/mcp/tools.ts:407) writing `kg_finding_acceptances` rows, and it is
  * not tier-gated (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582). This dimension's own
  * report (`lint_wiki`) carries no acceptance decision, so there is nothing here to accept — the
  * operation is declared, and served over MCP, by the graph dimension on the shared surface.
  */
 const FINDINGS_ARE_THE_GRAPH_DIMENSIONS =
   "The wiki registers no finding acceptance because the findings belong to the graph dimension:" +
-  " accept_finding is a registry entry there (packages/llmwiki-kg/ts/src/mcp/tools.ts:341) and its" +
+  " accept_finding is a registry entry there (packages/llmwiki-kg/ts/src/mcp/tools.ts:407) and its" +
   " acceptances are kg_finding_acceptances rows. It is not tier-gated" +
   " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582). This dimension's report (lint_wiki)" +
   " carries no acceptance decision, so finding_accept is declared, and served over MCP, on the" +
@@ -177,7 +177,7 @@ const FINDINGS_ARE_THE_GRAPH_DIMENSIONS =
  * The write is the GRAPH's, on both transports: `accept_finding`
  * (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts) records a `kg_finding_acceptances` row, and the
  * HTTP twin that write owes is the graph register's `finding_accept` route on the shared listener —
- * declared there and BUILT at packages/llmwiki-kg/ts/src/routes/stacks.ts:824, as that register now
+ * declared there and BUILT at packages/llmwiki-kg/ts/src/routes/stacks.ts:828, as that register now
  * says. A `wiki:http` twin of the same write would be a SECOND implementation of one table, which
  * nobody asked for and which could disagree with the first: two handlers accepting one finding is a
  * race with a specification, not a feature.
@@ -186,7 +186,7 @@ const FINDING_ACCEPT_IS_THE_GRAPHS =
   "Finding acceptance is the graph's, not this dimension's: the write is kg_finding_acceptances" +
   " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts) and the HTTP twin it owes is built on the" +
   " shared listener at POST /stacks/:stackId/findings/:findingId/accept" +
-  " (packages/llmwiki-kg/ts/src/routes/stacks.ts:824), declared under finding_accept on the graph" +
+  " (packages/llmwiki-kg/ts/src/routes/stacks.ts:828), declared under finding_accept on the graph" +
   " register. A wiki:http twin would be a second implementation of the same write.";
 
 /**
@@ -327,7 +327,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       tier: "ALL_TIERS",
       reachableToday: true,
       evidence:
-        "POST /api/ingest is dispatched at packages/api/src/host/api.ts:818, and ingest_source is" +
+        "POST /api/ingest is dispatched at packages/api/src/host/api.ts:880, and ingest_source is" +
         " registered at packages/wiki/src/mcp/tool-names.ts:46.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/ingest" }] },
       mcp: { kind: "present", tool: "ingest_source" },
@@ -337,21 +337,21 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       tier: "ALL_TIERS",
       reachableToday: true,
       evidence:
-        "POST /api/compile is dispatched at packages/api/src/host/api.ts:823, and compile_wiki is" +
+        "POST /api/compile is dispatched at packages/api/src/host/api.ts:885, and compile_wiki is" +
         " registered at packages/wiki/src/mcp/tool-names.ts:40.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/compile" }] },
       mcp: { kind: "present", tool: "compile_wiki" },
     },
     {
       // SERVED on both transports: S0's "el linter también vía api" is this dimension's HTTP twin
-      // of `lint_wiki`, claimed and answered at packages/api/src/host/api.ts:569.
+      // of `lint_wiki`, claimed and answered at packages/api/src/host/api.ts:586.
       id: "lint",
       tier: "ALL_TIERS",
       reachableToday: true,
       evidence:
         "lint_wiki is registered (packages/wiki/src/mcp/tool-names.ts:47) and answers over MCP" +
         " today; its HTTP twin is POST /api/lint, claimed and answered at" +
-        " packages/api/src/host/api.ts:569.",
+        " packages/api/src/host/api.ts:586.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/lint" }] },
       mcp: { kind: "present", tool: "lint_wiki" },
     },
