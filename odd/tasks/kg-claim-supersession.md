@@ -135,3 +135,64 @@ Measured read-only on `ba3584c6`:
 - 151 references of the form `db/schema.sql:<line>` exist across `packages/`, `test/`, `scripts/`, `docs/`. This is why S6 appends.
 
 Decision recorded: the migration appends at EOF, so no documented line moves and no citation row has to be updated.
+
+### L3 — acceptance evidence, corrections, and the closure decision
+
+**Independent acceptance verification (read-only, separate agent, adversarial per S#):** S1 PASS, S2 PASS,
+S3 PASS, S4 PASS, S5 PASS, S6 PASS, S7 PASS. Notable measurements:
+
+- S1: a before/after row-hash probe (baseline schema, fixture rows, hash of every table with `superseded_*`
+  stripped, apply the companion migration) returned **ROWS_IDENTICAL_AFTER_COMPANION_MIGRATION**, and a second
+  apply changed nothing again. No DELETE/UPDATE/TRUNCATE/INSERT/DROP exists in
+  `db/migration_claim_supersession.sql`.
+- S4: every `db/schema.sql:<line>` citation in the corrected `STALENESS_REASON` and `HEALTH_SCOPE_STATEMENT`
+  was checked line by line and holds — `:61`, `:75`, `:101`, `:159`, `:162`, `:168`, `:181-204`, `:194`,
+  `:417`, `:420`, `:588`, `:593`, `:605`, `:672-677`, `:682-683`. The false clause is absent from every
+  served string, and no sentence claims a writer, engine, backfill or job.
+- S5: `LICENSE.md` and `ts/oracle/` are untouched (empty diff). `verified` appears only in new test assertions
+  that it keeps its value. `mcp/kg-mcp-citations.test.ts` is green, so no documented line moved.
+  **Unverifiable, stated rather than claimed:** that no commit used `--no-verify` or `HUSKY=0` cannot be proven
+  from the commit graph; what is checked is that no commit message mentions either and the tree is linear.
+
+**Gate of record on `c25cec9e`:** `GATE_EXIT=0`, `1 successful / 1 total`, `0 cached`,
+`Test Files 1044 passed | 5 skipped (1049)`, `Tests 7589 passed | 12 skipped (7601)`, 8m31s.
+Delta against the stated baseline: **+1 file, +17 tests**, attributed per file — new
+`schema-claim-supersession.test.ts` +7, `staleness.test.ts` 8→12 (+4), `report-scope-truth.test.ts` 21→25 (+4),
+`served-prose-citations.test.ts` 12→14 (+2), `stack-graph-health.test.ts` 7→7. Measured at `ba3584c6`, so
+`7589 + 12 - 17 = 7572` corroborates the baseline exactly. The earlier prediction of +18 was arithmetic error
+on my part (`served-prose-citations` gained 2, not 3), not a lost test.
+
+**Host-state failure cleared, and why it is not a branch defect.** The first gate run exited 1 on 3 tests in
+`test/fixtures/reuse-opt-out-adoption.test.ts`. Cause: a reusable testcontainers container left up 32 hours
+(`lucid_volhard`, `llmwiki.role=shared-test-db`) was adopted and then refused by this repository's own
+`declaredSchemaDrift` guard, because its live catalogue lacks the six new columns. `ba3584c6` passed 4/4 against
+that same container only because it declares no such columns. After `docker rm -f lucid_volhard`, the gate run
+above is green. The refusal is the guard working: a stale reused database must not be adopted by a branch that
+declares more columns than it has.
+
+**Correction to L2.** L2 records "151 references of the form `db/schema.sql:<line>`". Re-measured with
+`git grep -hoE 'db/schema\.sql:[0-9]+'` at `ba3584c6`: **199** (292 for the broader `schema\.sql:<line>`
+pattern). The 151 figure came from an earlier recon that also errored on a nonexistent `src/` path and is not
+reproducible; S6's decision to append does not depend on the exact count, only on the fact that the number is
+large. L2 stands as the record of what was believed at the time; this line supersedes its figure.
+
+**Closure work unit.** `packages/llmwiki-kg/ts/src/schema-claim-supersession-migration.test.ts` is added as the
+durable pin for S1 and S3: it asserts the companion migration carries no statement that deletes or rewrites a
+row, that re-applying it twice leaves every stored row identical, and that a superseded row still reads as of an
+instant before the marking. Written and executed by the verification agent, adopted here because the
+non-destructive and idempotent properties of an operator migration are exactly the properties that would
+otherwise regress silently.
+
+**Risk decision, stated rather than inferred.** L1 calls this feature `item 1`; the same L1 defines item 1 as "a
+migration that rewrites or deletes stored rows", and the row-hash probe measured that no row is rewritten or
+deleted. The item-1 condition therefore does not hold on this branch's mechanism. Item 5 does: every
+environment must apply the migration, and the two `create index if not exists` statements hold a SHARE lock that
+blocks writes on `stack_documents` and `ontology_relationships` while they build. `Risk: item 5`, and
+independent verification was run because of it. The served contract text of `STALENESS_REASON` and
+`HEALTH_SCOPE_STATEMENT` changed, but that is exactly what S4 asked for, so it is not item 3.
+
+**Left open by design.** Nothing in this branch writes the designation: no ingest path, route or job marks a row
+superseded. That is S4's corrected prose, not an omission — the Semantic Contradiction Engine is the writer, and
+building it is out of scope here. Deliberately not done: supersession on `ontology_entities`, `kg_evidence` or
+`entity_source_documents` (S7); a uniqueness rule over `storage_path` (S7); and `CREATE INDEX CONCURRENTLY`,
+which would need the runner to handle the no-transaction caveat.
