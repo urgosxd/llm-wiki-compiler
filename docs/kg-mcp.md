@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 21 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 24 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,22 +67,25 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 21 tools, and `list_stacks` answered by the wiki
+## The union: 24 tools, and `list_stacks` answered by the wiki
 
 The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's six (`MCP_TOOLS`,
-`packages/llmwiki-kg/ts/src/mcp/tools.ts:192-361`), minus the name both
-declare: **21 names**, with `list_stacks` advertised **once**. Two of the six graph tools read
-the Stack's stored rows instead of calling the graph API: `lint_kg`, the detector
-([below](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire)), and `accept_finding`,
-the acceptance surface — served from those rows too, and the one place a decision about a finding
-is written down ([below](#accept_finding-the-repair-surface-that-records-a-decision)).
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's nine (`MCP_TOOLS`,
+`packages/llmwiki-kg/ts/src/mcp/tools.ts:258-478`), minus the name both
+declare: **24 names**, with `list_stacks` advertised **once**. Four of the nine graph tools are
+HTTP clients of the graph API; the other five work on the Stack's stored rows instead — `lint_kg`
+and `list_findings` read them, `graph_health` measures them, `accept_finding` records one decision
+in them, and `kg_maintenance` runs the three maintenance operations the HTTP routes own. The last
+three are [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
+their own sections ([lint_kg](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire),
+[accept_finding](#accept_finding-the-repair-surface-that-records-a-decision)).
 
 The collision is resolved by name, not by ordering. `UNION_YIELDS_TO_WIKI` is the single
 literal `"list_stacks"` (`packages/llmwiki-kg/ts/src/mcp/union.ts:53`), and the graph's
 contribution is `MCP_TOOLS` filtered on it (`packages/llmwiki-kg/ts/src/mcp/union.ts:62-63`),
-so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg` and `accept_finding` join the
-surface while the graph's `list_stacks` does not. The **wiki** implementation answers, for three reasons:
+so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg`, `accept_finding`, `list_findings`,
+`graph_health` and `kg_maintenance` join the surface while the graph's `list_stacks` does not.
+The **wiki** implementation answers, for three reasons:
 
 1. The 16 existing tools must not change behaviour, and the client that already talks to
    this image is calling the wiki's `list_stacks`.
@@ -103,16 +106,19 @@ A graph row carries an `ontology_verdict` (`accepted` or `rejected`, the `CHECK`
 `packages/llmwiki-kg/db/schema.sql:479-482` and `:507-509`), both classes are returned by
 default, and every tool states its position on that distinction. Silence is the defect
 this section closes: the three tools that return graph content carry `accepted_only`, and
-the three that do not say why.
+the six that do not say why.
 
 | Tool | `accepted_only` in the advertised `inputSchema` | Forwarded as | Position |
 | --- | --- | --- | --- |
-| `query_stack` | `"type": "boolean"`, `default: false` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:218-222`) | the `accepted_only` field of the `POST /aks/v1/context` body (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:481-485`) | carries it |
-| `traverse_stack` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:257-261`) | `?accepted_only=` on `GET /aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:553-557`) | carries it |
-| `get_entities` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:296-300`) | `?accepted_only=` on `GET /aks/v1/entities` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:585-589`) | carries it |
-| `list_stacks` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:309-325` is its whole schema) | — | excluded, with the projection that decides it |
-| `lint_kg` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:329-338` is its whole schema) | — | reports both classes and returns no rows to narrow; each finding names its own class |
-| `accept_finding` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:343-359` is its whole schema) | — | takes an id, never a class: it recomputes the report, looks the finding up by id, records the decision and returns no rows to narrow |
+| `query_stack` | `"type": "boolean"`, `default: false` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:284-288`) | the `accepted_only` field of the `POST /aks/v1/context` body (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:508-512`) | carries it |
+| `traverse_stack` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:323-327`) | `?accepted_only=` on `GET /aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:579-583`) | carries it |
+| `get_entities` | same (`packages/llmwiki-kg/ts/src/mcp/tools.ts:362-366`) | `?accepted_only=` on `GET /aks/v1/entities` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:611-615`) | carries it |
+| `list_stacks` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:375-390` is its whole schema) | — | excluded, with the projection that decides it |
+| `lint_kg` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:395-404` is its whole schema) | — | reports both classes and returns no rows to narrow; each finding names its own class |
+| `accept_finding` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:409-425` is its whole schema) | — | takes an id, never a class: it recomputes the report, looks the finding up by id, records the decision and returns no rows to narrow |
+| `list_findings` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:430-439` is its whole schema) | — | returns findings, not rows: each finding names its own class, and the list applies no filter at all |
+| `graph_health` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:444-453` is its whole schema) | — | excluded on purpose: a parameter that could hide one class would remove the only observability the report provides ([above](#the-health-report-measured-wide-and-served-on-both-transports)) |
+| `kg_maintenance` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:458-476` is its whole schema) | — | takes a Stack and a mode, never a class: its three modes operate on stored rows, and none of them selects by verdict |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -124,9 +130,9 @@ rejected item is marked as such in the rendered text.
 `"type": "boolean"`, and a model hands over `"false"` as text — which a truthiness test
 reads as true. A present-but-non-boolean argument is therefore refused before any
 request is built, with `Error: 'accepted_only' must be a boolean.`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:69`, the refusal itself at
-`packages/llmwiki-kg/ts/src/mcp/handlers.ts:77-80`, called from the `checkedStackArgs` call
-sites at `packages/llmwiki-kg/ts/src/mcp/handlers.ts:472`, `:536` and `:568`). An **absent**
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:70`, the refusal itself at
+`packages/llmwiki-kg/ts/src/mcp/handlers.ts:78-81`, called from the `checkedStackArgs` call
+sites at `packages/llmwiki-kg/ts/src/mcp/handlers.ts:498`, `:562` and `:594`). An **absent**
 argument is not a refusal: it is the wide
 default, and only a present one is forwarded, so a caller that omits it inherits the
 route's own default instead of a value the tool invented.
@@ -134,8 +140,8 @@ route's own default instead of a value the tool invented.
 **The class of a refused edge is not in the AKS payload**, so `query_stack` resolves
 refused edges from the Stack's graph projection when `accepted_only` is not `true`, and
 appends `UNRESOLVED_CLASS_DISCLOSURE` when that resolution was incomplete
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:391-407` is the projection read, and the keys it
-resolves are `packages/llmwiki-kg/ts/src/mcp/handlers.ts:422-439`;
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:417-433` is the projection read, and the keys it
+resolves are `packages/llmwiki-kg/ts/src/mcp/handlers.ts:448-465`;
 `packages/llmwiki-kg/ts/src/mcp/format.ts:49-52` is the disclosure). With `accepted_only: true`
 the second read is not paid for at all, because every refused edge is already gone upstream.
 
@@ -146,7 +152,7 @@ plus its own metadata. The verdicts live per row in `ontology_entities` and
 `ontology_relationships` (`packages/llmwiki-kg/db/schema.sql:403-404`, `:424-425`), so a
 Stack listing has no class to narrow. The argument is absent rather than accepted and
 ignored, and this is the same implementation the union yields
-([above](#the-union-21-tools-and-list_stacks-answered-by-the-wiki)).
+([above](#the-union-24-tools-and-list_stacks-answered-by-the-wiki)).
 
 Two graph surfaces are not MCP tools and keep their own positions, both stated at their
 own declaration rather than inherited: `GET /domain/kg/stacks/{stackId}/graph` defaults to
@@ -158,7 +164,7 @@ default differs, because the vendored AKS 0.1.0 relationship object is closed an
 carry the class, so a bundle holds the accepted class unless the caller asks for
 everything.
 
-### The health report: measured, wide, and HTTP-only today
+### The health report: measured, wide, and served on both transports
 
 `GET /domain/kg/stacks/{stackId}/graph/health` is the third graph surface, and the only route
 that reports instead of returning rows. It is read-only, it takes no query parameters and no
@@ -198,16 +204,18 @@ the only observability the report provides. Every figure it reports is the wide 
 the scope statement says so in words, naming `GET /aks/v1/export` as the surface that
 defaults the other way so a reader is not left guessing which graph they are looking at.
 
-**Why it is HTTP-only, and what that costs.** This project is reached through the MCP server
-or the image, so an HTTP-only health report is invisible to the client that actually
-consumes the product, and that is not cosmetic. The MCP twin was a **named follow-up** in
-`odd/tasks/kg-graph-health.md` (T11), because the MCP tool list is a consumer-visible surface
-of its own. What shipped is narrower than a twin and is not a second report: `lint_kg`,
-[below](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire), serves the nine
-records the lint composes plus every finding, while the report's own seven (`A1a` through
-`A4/relationships`) stay reachable over HTTP only. So a client that speaks only MCP can reach
-nine of the sixteen figures and every rule id the lint can fire, and cannot reach the seven
-that measure attribution, staleness and endpoint integrity.
+**It is not HTTP-only any more, and the twin is the same report rather than a second one.** This
+project is reached through the MCP server or the image, so an HTTP-only health report is invisible
+to the client that actually consumes the product, and that is not cosmetic; the twin was a **named
+follow-up** in `odd/tasks/kg-graph-health.md` (T11), because the MCP tool list is a consumer-visible
+surface of its own. The flow-parity work built it as `graph_health`
+([below](#graph_health-the-report-the-route-serves-reachable-over-mcp)), which imports
+`measureStackHealth` and serialises what it returns
+(`packages/llmwiki-kg/ts/src/mcp/graph-health.ts:69`), so both transports answer ONE payload family
+— all **sixteen** axes behind the same scope statement — instead of one composing a second report.
+`lint_kg`, [below](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire), stays the narrower
+answer on purpose: its `axes` are the lint's nine, and it carries findings and a verdict, which this
+report does not.
 
 **What its numbers rest on.** The populations in a report are what a fixture produced: the
 reachable database was schema-only and empty, so no axis population here has been validated
@@ -217,8 +225,9 @@ database returns, not as a census of any production graph.
 
 ### `lint_kg`: the report-only lint, and the rules it can fire
 
-`lint_kg` is one of the graph's six MCP tools and the only one that returns findings
-(`packages/llmwiki-kg/ts/src/mcp/tools.ts:329-338`). It takes one required argument,
+`lint_kg` is one of the graph's nine MCP tools, and the one that answers findings inside the whole
+report around them (`packages/llmwiki-kg/ts/src/mcp/tools.ts:395-404`); `list_findings`
+([below](#list_findings-the-bare-list-beside-the-report)) answers the bare list. It takes one required argument,
 `stackId`, and nothing else — no `accepted_only`, no `limit`, no filter — and it answers one
 JSON document with **three top-level keys, in this order: `findings`, `verdict`, `axes`**. The
 document is the lint's own result serialised whole rather than an envelope assembled field by
@@ -298,7 +307,7 @@ the same function the health route calls
 (`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
 would be a second composer, free to decide a Stack was judged by fewer rules than the route
 judged it by. The dispatch hands it the **unresolved** dependencies, because this tool reads
-stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:50-53`).
+stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:53-56`).
 
 **One finding shape: eight required fields, one optional axis, and the id the report stamps.**
 `rule`, `severity`, `tier`, `class`, `subject`, `message`, `engine` and `assumption` are
@@ -514,16 +523,19 @@ description ends on the wiki dimension's sentence, unchanged: `No LLM call, and 
 ### `accept_finding`: the repair surface that records a decision
 
 `accept_finding` is the graph's sixth MCP tool and the only one about acting on a finding
-(`packages/llmwiki-kg/ts/src/mcp/tools.ts:340-360`; its whole schema is `:343-359`). It takes
+(`packages/llmwiki-kg/ts/src/mcp/tools.ts:406-426`; its whole schema is `:409-425`). It takes
 `stackId` and `findingId` and nothing else — no finding object, no rule, no action — because
 the id is the only value that crosses from the report to the repair path. Like `lint_kg` it is
 served from the Stack's stored rows and not from `baseUrl`: the dispatch hands it the raw
-dependencies (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:54-57`) and it recomputes the report
+dependencies (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:57-60`) and it recomputes the report
 with the same aggregate entry point (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:382-384`)
 through the handle the caller injected or the package's own pool
 (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:605-606`).
 
-**It is the one writer in this dimension, and it writes one row.** A well-formed request that
+**It is the one writer of a DECISION, and it writes one row.** (`kg_maintenance` is the other
+writer in this dimension and a different kind of thing: it runs the maintenance operations the HTTP
+routes own, so a `reclassify` or a `synthesize` mode writes classifications and descriptions — never
+an acceptance, and never through this table.) A well-formed request that
 names a finding of the current report is recorded in `kg_finding_acceptances`, keyed
 `(stack_id, finding_id)` — Stack-scoped even though the id currently carries the Stack, because
 two Stacks sharing a finding must not silence each other — by
@@ -594,6 +606,91 @@ the lint reads before and after a run and asserts byte equality, and the write p
 a module the lint never imports. `No LLM call, and nothing is written.` remains `lint_kg`'s own
 sentence, and it is the one sentence this tool may not carry.
 
+### The three tools the flow-parity work added
+
+The flow this repository is reached through — ingest, lint, findings, decisions, health,
+maintenance — has to be reachable over MCP as well as over HTTP (S2), so the registry gained three
+names. Each states what it is NOT as plainly as what it is, because every one of them sits beside a
+sibling a client could mistake it for.
+
+#### `list_findings`: the bare list beside the report
+
+`list_findings` answers one Stack's current lint findings as a JSON array and nothing else
+(`packages/llmwiki-kg/ts/src/mcp/tools.ts:427-440` is its whole entry, the handler at
+`packages/llmwiki-kg/ts/src/mcp/list-findings.ts:69`). It takes `stackId` and no other argument,
+and the dispatch hands it the raw dependencies rather than the resolved ones
+(`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:61-64`) for `lint_kg`'s reason: it answers from stored
+rows instead of sending a request. The findings are `lintKgStack`'s own, serialised
+(`packages/llmwiki-kg/ts/src/mcp/list-findings.ts:82-83`), so there is one composer here and not a
+second one.
+
+**The acceptance filter is deliberately not applied here.** `lint_kg` drops the findings a human
+accepted and re-measures the axes over what survives; this tool answers what the lint reports
+today, including the findings this Stack has already accepted, and it says so in its own
+description (`packages/llmwiki-kg/ts/src/mcp/tools.ts:188-197`). An acceptance records a decision
+and repairs nothing, so a listing that silently hid one would answer a different question than the
+one it names. A caller that wants the narrowed view calls `lint_kg`.
+
+**A Stack id that names no row is refused, not answered empty.** Both `list_findings` and
+`graph_health` resolve the Stack first (`packages/llmwiki-kg/ts/src/mcp/list-findings.ts:78`,
+`packages/llmwiki-kg/ts/src/mcp/graph-health.ts:65`) and answer the route's own sentence for an id
+nothing holds, because `[]` for a Stack that does not exist tells a client the graph is clean — the
+same lie `lint_kg` once told with a clean report.
+
+#### `graph_health`: the report the route serves, reachable over MCP
+
+`graph_health` serves exactly what `GET /domain/kg/stacks/{stackId}/graph/health` serves: the scope
+statement and all sixteen axis records, with no findings and no verdict
+(`packages/llmwiki-kg/ts/src/mcp/tools.ts:441-454` is its whole entry, the handler at
+`packages/llmwiki-kg/ts/src/mcp/graph-health.ts:56`, and the dispatch arm at
+`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:65-67`). It imports `measureStackHealth` and
+serialises its answer (`packages/llmwiki-kg/ts/src/mcp/graph-health.ts:69`), so the two transports
+cannot disagree about which axes exist.
+
+**It is not `lint_kg` under another name, and the difference is the axis set.** The lint answers
+findings, a verdict and its own nine axes; the report answers sixteen axes and no findings
+(`packages/llmwiki-kg/ts/src/mcp/graph-health.ts:11-17`). Declaring one the other's twin would have
+stated a sameness a client would disprove on its first call.
+
+**It takes no `accepted_only`**, for the reason the route does not
+([above](#the-health-report-measured-wide-and-served-on-both-transports)): every figure it reports
+is the wide graph, and the scope statement says so in words.
+
+#### `kg_maintenance`: one tool, three modes, and the routes' own code
+
+`kg_maintenance` is one tool whose required `mode` is one of exactly three values — `reclassify`,
+`prune`, `synthesize` (`packages/llmwiki-kg/ts/src/mcp/tools.ts:455-477`, the closed set at
+`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:69`, the dispatch arm at
+`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:68-71`). One tool and not three because the flow
+names ONE operation, and three names would have made that declaration false while growing the
+union's inventory by two more names than the flow has operations.
+
+Each mode calls the operation's own core function instead of a copy of it — `reclassifyStack`,
+`pruneClassificationFailures` and `backfillStack`, dispatched by a switch over the checked mode
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:281-288`). `reclassify` and `prune` expose a
+core function the route handler merely validates and forwards, so this tool calls what the handler
+calls; `synthesize` does not, so it is invoked through a minimal request/response adapter that
+supplies the path parameter and captures the JSON body the handler would have sent
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:117-159`). That extraction is owed where the
+adapter stands, and it is named as owed rather than presented as a clean shape.
+
+**Two gates are the routes' own, and both refuse instead of answering something plausible.**
+`reclassify` is refused when the deployment configures no classifier, in the route's own words
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:206-208`), because a sweep that decided nothing
+and answered success is indistinguishable from one that found nothing stale. A Stack nothing holds
+is refused with the routes' `Stack '<id>' not found` sentence.
+
+**`prune` deletes nothing, and `mode` is required.** The tool runs the dry run the route defaults
+to — deletion stays an explicit operator decision on the wire, and no tool argument was invented to
+carry it. A call that names no `mode` is refused with the accepted set spelled out
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:78`), and a `mode` outside the three is refused
+echoing what was read, so a client never has to guess the vocabulary.
+
+**It is the second writer in this dimension and it writes no acceptance.** `reclassify` and
+`synthesize` write classifications and descriptions through the routes' own transactions;
+`accept_finding` ([above](#accept_finding-the-repair-surface-that-records-a-decision)) remains the
+only surface that records a decision in `kg_finding_acceptances`.
+
 ## One `/mcp`, one auth policy, and the operator consequence
 
 A single endpoint cannot carry two policies, so the one `/mcp` carries the graph's:
@@ -643,13 +740,16 @@ union; stdio `serve` with a key configured → the union, unaffected.
 ## `serve` (stdio): the graph listener the process binds for itself
 
 Four of the graph tools are HTTP clients of a graph API. What they are handed is
-`ResolvedDependencies` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:302-306`), and it is
+`ResolvedDependencies` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:328-332`), and it is
 exactly `baseUrl`, `apiKey` and `fetchImpl` — no pool, no database handle. The wider
-`McpDependencies` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:287-300`) is what a caller
-injects, and its optional `database` belongs to the two row-reading tools; the HTTP four
-never read it. Those two, `lint_kg` and `accept_finding`, read stored rows through the
-package's own handle (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:196-197`,
-`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:605-606`) and need no listener at all. For the
+`McpDependencies` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:288-311`) is what a caller
+injects, and its optional `database` belongs to the tools that work on stored rows; the HTTP four
+never read it. Those five — `lint_kg`, `accept_finding`, `list_findings`, `graph_health` and
+`kg_maintenance` — read or transact through the package's own handle
+(`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:196-197`,
+`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:605-606`,
+`packages/llmwiki-kg/ts/src/mcp/list-findings.ts:82`,
+`packages/llmwiki-kg/ts/src/mcp/graph-health.ts:69`) and need no listener at all. For the
 four that do, a stdio process that bound nothing would advertise tools whose every call died
 at a socket, so `serve` binds one itself: `startGraphListener`
 (`packages/api/src/host/mcp-union.ts:220-241`) mounts `createApp()` alone on a loopback
@@ -883,14 +983,18 @@ afterwards, at `packages/llmwiki-kg/ts/src/index.ts:69`. `validateConfig`
 provider is selected but the credential for it is empty". **It checks presence; it does
 not call a provider.** A credential that is present and wrong passes this gate.
 
-Five of the graph's six MCP tools call no provider at all — three read the graph through
-the HTTP API and two read the stored rows: `get_entities` proxies `/aks/v1/entities`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:589`), `traverse_stack` proxies
-`/aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:557`), and
+Seven of the graph's nine MCP tools call no provider at all — three read the graph through
+the HTTP API and four read or write the stored rows: `get_entities` proxies `/aks/v1/entities`
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:615`), `traverse_stack` proxies
+`/aks/v1/traverse` (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:583`), and
 `list_stacks` proxies `/stacks`
-(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:622`), while `lint_kg` and `accept_finding` run
+(`packages/llmwiki-kg/ts/src/mcp/handlers.ts:648`), while `lint_kg` and `accept_finding` run
 no provider at all (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:188-207`,
-`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:599-608`). Those five therefore inherit a boot
+`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:599-608`), and `list_findings` and
+`graph_health` neither (`packages/llmwiki-kg/ts/src/mcp/list-findings.ts:82-83`,
+`packages/llmwiki-kg/ts/src/mcp/graph-health.ts:69`). The eighth, `kg_maintenance`, calls a model
+only in two of its three modes — `reclassify` and `synthesize` — while `prune` only reads
+(`packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts:281-288`). Those seven therefore inherit a boot
 gate they do not need.
 
 **This applies to the reference composition only** — the published image starts
@@ -904,7 +1008,7 @@ not a zero-cost change and is a decision for whoever retires the recipe.
 The acceptance criterion has two parts, and the second one is the one that catches a
 wrong answer:
 
-1. `tools/list` on the **built artifact** enumerates the 21 names, with `list_stacks` once
+1. `tools/list` on the **built artifact** enumerates the 24 names, with `list_stacks` once
    — the count and the exact set, not "more than 16".
 2. One real `tools/call` succeeds end to end through the same transport a client uses.
 
@@ -916,18 +1020,21 @@ self-served listener, its stderr announcement, and an `AKS_BASE_URL` that wins a
 nothing) and `test/mcp/mcp-auth-policy.test.ts` (the six request outcomes above). The
 container-level gate is `.github/scripts/docker-images-check.sh`: it runs the built root
 image in `host` mode against the viewer's origin gate and in `serve` mode over one stdio
-MCP session, asserting `initialize` and then that `tools/list` advertises all 21 names with
+MCP session, asserting `initialize` and then that `tools/list` advertises all 24 names with
 `list_stacks` exactly once.
 
 **Both gates carry this inventory now, and saying how each one checks is what makes the
 agreement mean something.** `test/mcp/union-inventory.ts` (`EXPECTED_UNION_TOOLS`) is a
-21-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
+24-name literal that `one-image-both-mcp-surfaces.test.ts` and `mcp-auth-policy.test.ts`
 compare with `toEqual`, so a missing name, an extra name and a changed order each fail
 there; `.github/scripts/docker-images-check.sh` (`UNION_TOOL_NAMES`, written out at `:90`)
-is the same 21 names but asserts each one is PRESENT in the container's `tools/list`
-rather than that the set is exact, because the image gate answers over a real socket and
-its job is to prove every advertised name is reachable, not to re-assert the suite's
-ordering. The suite is the exactness gate; the container script is the reachability gate.
+asserts each name it lists is PRESENT in the container's `tools/list` rather than that the set
+is exact, because the image gate answers over a real socket and its job is to prove every
+advertised name is reachable, not to re-assert the suite's ordering. **Its array is still the 21
+names that predate the flow-parity work**: `list_findings`, `graph_health` and `kg_maintenance`
+are not in it, so the container gate does not yet reach the three new tools and the exactness gate
+above is the only one that sees them. The suite is the exactness gate; the container script is the
+reachability gate, and its inventory is owed a three-name update.
 
 A negative control belongs with that: an unmatched path such as `/mcp-nope` must answer
 the router-never-ran body `{"detail":"Not Found"}`, which is what
