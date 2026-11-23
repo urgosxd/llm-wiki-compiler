@@ -197,11 +197,12 @@ describe("POST /stacks/:stackId/lint — the graph lint over HTTP", () => {
     await withKgAxisFixture("flow-http-lint-absent", async (fixture) => {
       const app = appFor(fixture.db);
       const response = await request(app).post(`/stacks/${ABSENT_STACK}/lint`);
-      // The convention every `:stackId` route in this router follows: the 404 the read route
-      // answers, `{detail: "Stack <id> not found"}`, and never an empty report that reads as "this
-      // Stack has nothing wrong with it".
+      // The SENTENCE THE TOOL ANSWERS, `Stack '<id>' not found`, quotes included: this route and
+      // `lint_kg` refuse one condition in one wording, and the answer is never the empty report that
+      // would read as "this Stack has nothing wrong with it". Pinned exactly — a shape that passed
+      // both spellings would let the twin drift again.
       expect(response.status).toBe(404);
-      expect(response.body).toEqual({ detail: `Stack ${ABSENT_STACK} not found` });
+      expect(response.body).toEqual({ detail: `Stack '${ABSENT_STACK}' not found` });
     });
   });
 

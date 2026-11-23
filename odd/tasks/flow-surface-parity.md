@@ -132,33 +132,45 @@ the register. Four operations are `no` on this tree — the three resolution ope
 
 ### Population, counted not assumed
 
-- **KG HTTP: 32 route patterns.** By walking the real Express stack of `createApp()`
-  (`packages/llmwiki-kg/ts/src/server.ts:306`) recursively and counting every `layer.route` of every
-  mounted router: 31 `router.<verb>(` registrations across `packages/llmwiki-kg/ts/src/routes/**` plus
-  `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:197`).
-- **KG MCP: 9 tool names.** By counting the `name:` of every entry in `MCP_TOOLS`
-  (`packages/llmwiki-kg/ts/src/mcp/tools.ts:260,294,333,372,393,407,428,442,456`) — the six that
-  existed (`query_stack`, `traverse_stack`, `get_entities`, `list_stacks`, `lint_kg`,
-  `accept_finding`) plus the three added here (`list_findings`, `graph_health`, `kg_maintenance`).
-- **wiki HTTP: 19 route patterns.** 12 in the viewer dispatcher (`REGISTERED_EXACT_PATHS`, 8 entries,
-  plus `REGISTERED_PATH_PREFIXES`, 4 entries — `packages/wiki/src/viewer/server.ts:318,342`) and 7 in
-  the host's mutation mount (`POST /api/ingest` `packages/api/src/host/api.ts:880`,
-  `POST /api/compile` `:885`, `POST /api/lint` `:586`, the resolution surface
-  `packages/api/src/host/api-resolutions.ts:52` list and `:169`'s justify/reject decision branch, and
-  the ingest-job recovery branch `packages/api/src/host/api.ts:847`, which carries DELETE and
-  `POST …/retry` on one branch).
-- **wiki MCP: 16 tool names.** `WIKI_MCP_TOOL_NAMES` (`packages/wiki/src/mcp/tool-names.ts:39`),
-  counted by its array literal and held against the real `tools/list` by
-  `test/mcp/advertised-tools-are-registered.test.ts`.
-- **Union MCP surface: 24 names.** 16 wiki + 9 KG − 1 shared name: `list_stacks` is registered by
-  both and one implementation answers, so the union is 24 and not 25 (`test/mcp/union-inventory.ts:28`).
-- **One `host` listener serves all of it plus `/mcp`.** 32 + 19 = 51 route patterns, the same walk's
-  total over the composed app, and the MCP endpoint (`packages/api/src/host/server.ts`,
-  `packages/api/src/host/mcp-http.ts`).
+Every figure names the TREE it was counted on, because this feature moved three of them. `base` is
+`0894af2e`, `head` is the tip of `feat/flow-surface-parity`, and `<number>` is whichever tree the
+clause names — a count without its tree is the defect S1 describes.
 
-Every count above was produced by the method its clause names, on this tree. The 51-route
-cross-check (32 + 19) is what makes the two HTTP counts consistent with each other rather than two
-independent guesses.
+- **KG HTTP.** `base` = **30** route patterns: 29 `router.<verb>(` registrations across
+  `packages/llmwiki-kg/ts/src/routes/**`, counted by grep per file (`aks.ts` 5, `backfeed/router.ts`
+  5, `documents/router.ts` 4, `ingest/router.ts` 2, `pages/router.ts` 2, `stack_graph.ts` 2,
+  `synthesize/router.ts` 2, `classification-log/router.ts` 1, `reclassify/router.ts` 1, `stacks.ts`
+  5), plus `app.get("/health")` (`packages/llmwiki-kg/ts/src/server.ts:197`). `head` = **32** (+2):
+  `POST /stacks/:stackId/lint` and `POST /stacks/:stackId/findings/:findingId/accept`, added by T4
+  (`packages/llmwiki-kg/ts/src/routes/stacks.ts:823,824`). The head figure was confirmed by walking
+  the real Express stack of `createApp()` (`packages/llmwiki-kg/ts/src/server.ts:306`) recursively and
+  counting every `layer.route`; the base figure is the registration count, since the base tree is not
+  checked out here.
+- **KG MCP.** `base` = **6** tool names in `MCP_TOOLS`; `head` = **9** (+3: `list_findings`,
+  `graph_health`, `kg_maintenance`, added by T5), by counting the `name:` of every registry entry
+  (`packages/llmwiki-kg/ts/src/mcp/tools.ts:260,294,333,372,393,407,428,442,456`).
+- **wiki HTTP.** The viewer's **12** route patterns are unchanged by this feature
+  (`REGISTERED_EXACT_PATHS`, 8 entries, plus `REGISTERED_PATH_PREFIXES`, 4 entries —
+  `packages/wiki/src/viewer/server.ts:318,342`). The host's mutation mount held **6** branches at
+  `base` — `POST /api/ingest` (`packages/api/src/host/api.ts:880`), `POST /api/compile` (`:885`), the
+  resolution surface (`packages/api/src/host/api-resolutions.ts:52` list plus `:169`'s justify/reject
+  decision branch) and the ingest-job recovery branch (`packages/api/src/host/api.ts:847`, carrying
+  DELETE and `POST …/retry` on one branch) — and holds **7** at `head`: T4 added `POST /api/lint`
+  (`:586`, claimed through `claimLintRoute`). So `base` = 12 + 6 = **18**, `head` = 12 + 7 = **19**
+  (+1). `/api/lint` IS counted in the mutation figure, and it is the only wiki route this feature adds.
+- **wiki MCP.** **16** tool names at both trees, `WIKI_MCP_TOOL_NAMES`
+  (`packages/wiki/src/mcp/tool-names.ts:39`) — unchanged by this feature, and held against the real
+  `tools/list` by `test/mcp/advertised-tools-are-registered.test.ts`.
+- **Union MCP surface.** `base` = **21** names (16 wiki + 6 KG − 1 shared); `head` = **24** (+3, the T5
+  tools). The subtraction is one because `list_stacks` is registered by both and one implementation
+  answers, so the union is 24 and not 25 (`test/mcp/union-inventory.ts:28`).
+- **One `host` listener serves all of it plus `/mcp`.** `head` = 32 + 19 = **51** route patterns
+  (`base` = 30 + 18 = 48), plus the MCP endpoint (`packages/api/src/host/server.ts`,
+  `packages/api/src/host/mcp-http.ts`). The 51 is this sum of the two figures above, not a second
+  measurement.
+
+Read with its tree, each figure is arithmetic anyone can redo: this feature added TWO KG routes, ONE
+wiki route and THREE KG tools, and no count here moved for any other reason.
 
 ### Corrections to the brief
 
@@ -183,9 +195,6 @@ Measured on this tree; each was a premise the brief stated as fact and the code 
   (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:530`). The HTTP twin is what T4 added
   (`packages/llmwiki-kg/ts/src/routes/stacks.ts:824`), so "acceptance already had an HTTP face" was
   never true before this feature.
-- **The `T2` line's "KG 30 HTTP routes" is two short.** The stack walk above measures **32**, and the
-  same line's own total corroborates it: 32 KG + 19 wiki = the 51 route patterns it records. The 30
-  is the miscount shape S1 exists to prevent, so the counted number stands here.
 
 ### Blocked, out of this Lead's edit surfaces
 
@@ -343,12 +352,12 @@ mcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lint_kg","a
 ```
 
 Success: 200 `{"findings":[],"verdict":{"decision":"proceed","causes":[]},"axes":[…9 axes…]}`.
-Refusal, unknown Stack: 404 `{"detail":"Stack <id> not found"}`. On this head's `de8accb6` the
+Refusal, unknown Stack: 404 `{"detail":"Stack '<id>' not found"}`. On this head's `de8accb6` the
 transports DISAGREED on the case: the same unknown id over MCP answered the empty report above with
-`isError` unset, so a Stack nothing holds read as a clean one. `3a7cd87f` closed that side — the tool
-now refuses with `isError: true` and `Stack '<id>' not found` (see defect 1 at the end). What remains
-is spelling and not meaning: this route answers the id unquoted while the tool quotes it, and both
-refuse the same condition.
+`isError` unset, so a Stack nothing holds read as a clean one. `3a7cd87f` fixed the tool side
+(`isError: true` with `Stack '<id>' not found`) and this feature's follow-up unit (`L8`) moved this
+route's 404 onto the same sentence, quotes included — the two transports now refuse an unknown Stack
+in ONE wording (see defect 1 at the end).
 
 ### 9. findings listing
 
@@ -393,7 +402,8 @@ mcp '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"graph_healt
 
 Success: 200 `{"scope":{"statement":"…"},"axes":[…16 axes…]}` — A1a/A1b/A1c/A2/A3/A4-entities/A4-relationships
 plus the lint's nine, and no `findings`. Refusal, unknown Stack: 404
-`{"detail":"Stack '<id>' not found"}` (this route quotes the id; `/stacks/:id/lint` does not).
+`{"detail":"Stack '<id>' not found"}` (both flow routes quote the id; the Stack lifecycle routes in
+the same router still do not).
 
 ### 13. maintenance (`kg_maintenance` has one tool for three routes)
 
@@ -437,7 +447,7 @@ listing, `findings: []` with `verdict: proceed` from `lint_kg`, and `matchedCoun
 flow PRODUCES findings, resolutions or entities — that needs a populated graph, which needs a real
 embedding provider (see below).
 
-### Observed defects (two FIXED in `3a7cd87f`, one OPEN)
+### Observed defects (two FIXED, one OPEN)
 
 1. **FIXED in `3a7cd87f` — `lint_kg` and `list_findings` refuse an unknown Stack instead of reporting
    it clean.** Observed before the fix: HTTP answered 404 `{"detail":"Stack <id> not found"}` while
@@ -448,8 +458,10 @@ embedding provider (see below).
    pinned by the new cases in `packages/llmwiki-kg/ts/src/mcp/lint-kg.test.ts` and
    `packages/llmwiki-kg/ts/src/mcp/list-findings.test.ts`. Every sibling already agreed with its twin
    in the pre-fix run — `graph_health`, `kg_maintenance` synthesize, reclassify (the classifier
-   refusal wins on both) and `accept_finding`. The residual is the wording of this dimension's HTTP
-   404, which still answers the id unquoted (step 8): same condition, same meaning, two spellings.
+   refusal wins on both) and `accept_finding`. The wording followed in the same feature: `/stacks/:stackId/lint`
+   answered the id unquoted at `3a7cd87f` and now answers `Stack '<id>' not found`, quotes included
+   (`L8`), so route and tool refuse one condition in one sentence — pinned exactly, not by shape, at
+   `packages/llmwiki-kg/ts/src/routes/stacks-flow-http.test.ts:204`.
 2. **FIXED in `3a7cd87f` — `node dist/api.js serve` exits after stdin EOF, graph tool call or not.**
    Observed before the fix: with only `initialize` / `tools/list` / `lint_wiki` in the stream the
    process exited after ~3 s, but after `list_findings`, `graph_health` or `kg_maintenance` it stayed
@@ -498,3 +510,4 @@ embedding provider (see below).
 - L5 (implementation, T5, MCP side): three graph tools added and the registers corrected — `list_findings` (the lint's own finding objects from `lintKgStack` as a bare JSON array, no acceptance filter, no verdict, no axes; `[]` is a successful empty answer), `kg_maintenance` (ONE tool, required `mode` in `reclassify|prune|synthesize`, required `stackId`, forwarding to the routes' own core functions — `reclassifyStack` / `pruneClassificationFailures` / `backfillStack` — with the routes' own refusals: `NOT_CONFIGURED_DETAIL` for a deployment with no classifier, `Stack '<id>' not found` for an id nothing holds; `prune` stays the DRY RUN the route defaults to, and `synthesize` goes through `backfillStack` because that handler IS the operation and `routes/synthesize/` is outside this unit's edit surface) and `graph_health` BUILT rather than declared as a twin, on measurement: `GET /domain/kg/stacks/:stackId/graph/health` answers `measureStackHealth` = SIXTEEN axis records (A1a/A1b/A1c/A2/A3/A4-entities/A4-relationships plus the lint's nine) behind `scope.statement` and NO findings, while `lint_kg` answers the lint's NINE axes beside `findings` and `verdict` — different axis sets and different payload families, so the tool serves `measureStackHealth` verbatim and resolves the Stack first to refuse with the route's 404 sentence instead of reporting an empty healthy Stack; registry 6 → 9 names (union surface 21 → 24; `list_stacks` still yielded to the wiki, no name collides with any wiki tool), which means `test/mcp/union-inventory.ts` (16 wiki + 9 KG − 1 = 24) and `test/mcp/no-graph-inventory.test.ts`'s `GRAPH_ONLY_TOOLS` must gain the three new names and are OUTSIDE this unit's edit surface; registers: KG `findings_list`/`graph_health`/`maintenance` now cite the real transports with `reachableToday: true`, and the wiki register declares `findings_list` and `graph_health` ABSENT naming the graph dimension and its real transport (`list_findings` / `graph_health` on the shared surface, and `/api/health`'s viewer corpus counts as NOT the graph's axis report), so neither is a demand for a wiki twin; tests first and RED observed — `MCP_TOOLS advertises no list_findings` / `advertises no graph_health` and `Unknown tool: list_findings` on the JSON parse (8/8 failing), and 7/7 failing for `kg_maintenance` — then GREEN 16/16 across `packages/llmwiki-kg/ts/src/mcp/{list-findings,graph-health,kg-maintenance}.test.ts`; `packages/api/src/parity/flow-surface-parity.test.ts` 11/11 PASSED (the HTTP half of `lint`/`finding_accept` and `/api/lint` landed in the tree from the parallel unit); `pnpm run lint` "2061 files scanned; 556 baseline violations in 394 files across 421 rule/file entries; no regression", `tsc --noEmit -p tsconfig.json` exit 0 (that config excludes `**/*.test.ts`).
 - L5 (implementation, T4): the three HTTP twins landed — `POST /stacks/:stackId/lint` and `POST /stacks/:stackId/findings/:findingId/accept` in `packages/llmwiki-kg/ts/src/routes/stacks.ts` (both registered on the existing router, behind its own `deps.apiKey`, each serving `toolPayload(...)` of the tool it twins: `lintKg` for the report, `acceptFinding` for the write, so neither re-derives a decision), and `POST /api/lint` in `packages/api/src/host/api.ts` calling `lint(root, buildIngestEnv(stackId))` — the same entry point `lint_wiki` calls — with the Stack settled by the existing `namedStackOf`/`stackRefusalFor` prologue; the accept status mapping is refusal→200 (identical body to the tool), argument error (blank `:findingId`)→422 `{detail:[{type:"string_pattern_mismatch",loc:["path","findingId"],msg,input,ctx}]}`, success→200 accepted, and a Stack no row carries→200 refusal (not 404, because the tool answers that well-formed request with a refusal and a 404 would make the transport disagree with its twin); the graph lint keeps the sibling convention for that case instead: 404 `{detail:"Stack <id> not found"}` from `stackRowExists`; RED first — `stacks-flow-http.test.ts` 8/8 and `api-lint.test.ts` 4/4 both failing on `expected 404 to be 200` (route absent), GREEN 12/12 after; PRESERVE 76/76 across `http-contract.test.ts`, the five `stacks-*.test.ts` route suites and `api-endpoints.test.ts`; parity suite 11/11 PASSED (all three declared routes now resolve); `tsc --noEmit -p tsconfig.json` exit 0; `pnpm run lint` reports the ratchet RED only on the concurrent unit's `packages/llmwiki-kg/ts/src/mcp/kg-maintenance.test.ts` (2 `max-lines-per-function`), nothing in the four files this task touched.
 - L6 (product decision, Manager relay of the human, verbatim): "el flujo solo debe ser para cuando es high tier, para medium tier es por mcp" — read out: HIGH is the blocking/resolution flow on BOTH transports; MEDIUM is reported over MCP only, is never blocking, and owns no HTTP resolution route. Recorded reading: this sentence describes the blocking GATE and not a filter on acceptance — `accept_finding` applies no threat test (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582`) and is deliberately not tier-gated, which is why `finding_accept` is `ALL_TIERS` and owes both transports on both registers.
+- L7 (documentation, T13): corrected the population provenance in `## Inventory` — the `T2` figure of 30 KG HTTP routes was CORRECT on the base tree `0894af2e` (29 `router.<verb>(` registrations — aks 5, backfeed 5, documents 4, ingest 2, pages 2, stack_graph 2, synthesize 2, classification-log 1, reclassify 1, stacks 5 — plus `app.get("/health")` at `packages/llmwiki-kg/ts/src/server.ts:197`), and the two extra routes at head are this feature's own T4 additions (`POST /stacks/:stackId/lint` and `POST /stacks/:stackId/findings/:findingId/accept`, `packages/llmwiki-kg/ts/src/routes/stacks.ts:823,824`), so reading 30 as a miscount was wrong and that accusation is deleted; every figure in the section now states its tree and delta — KG HTTP 30 → 32, KG MCP 6 → 9, wiki HTTP 18 → 19 (T4's `/api/lint` IS counted in the mutation figure: 6 → 7 branches beside the viewer's unchanged 12), wiki MCP 16 → 16, union surface 21 → 24, host total 48 → 51 — and the 51 is the sum of the two HTTP counts, not a second measurement.

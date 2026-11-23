@@ -506,7 +506,7 @@ async function lintStack(req: Request, res: Response, tx: Database): Promise<voi
     return;
   }
   if (!(await stackRowExists(tx, stackId))) {
-    sendApiError(res, apiError(404, `Stack ${stackId} not found`));
+    sendApiError(res, apiError(404, `Stack '${stackId}' not found`));
     return;
   }
   res.json(toolPayload(await lintKg({ stackId }, { database: tx })));
