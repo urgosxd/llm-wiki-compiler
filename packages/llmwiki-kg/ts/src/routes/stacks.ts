@@ -481,7 +481,11 @@ type FindingIdParse =
  */
 function toolPayload(result: {
   readonly content?: readonly { readonly type?: string; readonly text?: string }[];
-  readonly isError?: boolean;
+  // `| undefined` is required, not stylistic: `exactOptionalPropertyTypes` is on in this
+  // package's build config, and the tool result this receives (the MCP SDK's `CallToolResult`)
+  // declares `isError?: boolean | undefined`. Without it the call sites are TS2379, "consider
+  // adding 'undefined' to the types of the target's properties".
+  readonly isError?: boolean | undefined;
 }): unknown {
   const [first] = result.content ?? [];
   if (result.isError === true || first?.text === undefined) {

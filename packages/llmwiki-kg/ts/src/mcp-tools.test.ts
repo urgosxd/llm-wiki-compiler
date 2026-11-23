@@ -7,16 +7,19 @@ import { describe, expect, it } from "vitest";
 import { MCP_TOOLS, listTools } from "./mcp.js";
 
 describe("listTools", () => {
-  it("advertises the four Python tools, then lint_kg and accept_finding, in registry order", () => {
+  it("advertises the four Python tools, then lint_kg, accept_finding and the three graph operations, in registry order", () => {
     // The Python module docstring claims "Three tools exposed" and omits
     // list_stacks, but `list_tools()` contains four `Tool(...)` calls and
     // `call_tool` has four dispatch branches. The registry is the contract.
     // This test exists so a future reader cannot "repair" four back to three.
-    // Neither `lint_kg` nor `accept_finding` has a Python counterpart: the lint and
-    // its repair path are this dimension's own, and they sit LAST because the
-    // registry appends them after the four mirrored tools, whose order still
-    // matches the Python source. `accept_finding` follows `lint_kg` because the
-    // writer's subject is a finding only the detector can name.
+    // None of `lint_kg`, `accept_finding`, `list_findings`, `graph_health` or
+    // `kg_maintenance` has a Python counterpart: the lint, its repair path and the
+    // three read operations over the same stored rows are this dimension's own, and
+    // they sit LAST because the registry appends them after the four mirrored tools,
+    // whose order still matches the Python source. `accept_finding` follows `lint_kg`
+    // because the writer's subject is a finding only the detector can name; the three
+    // graph operations follow it because each one serves a view of those same findings
+    // and of the graph they were measured on.
     expect(MCP_TOOLS.map((tool) => tool.name)).toEqual([
       "query_stack",
       "traverse_stack",
@@ -24,22 +27,26 @@ describe("listTools", () => {
       "list_stacks",
       "lint_kg",
       "accept_finding",
+      "list_findings",
+      "graph_health",
+      "kg_maintenance",
     ]);
   });
 
-  it("advertises six tools: four mirrored from Python, plus lint_kg and accept_finding", () => {
-    // Guards the exact staleness documented in the module header: four of the six
+  it("advertises nine tools: four mirrored from Python, plus lint_kg, accept_finding and the three graph operations", () => {
+    // Guards the exact staleness documented in the module header: four of the nine
     // are `Tool(...)` literals in the Python source, where the prose says three; the
-    // other two, `lint_kg` and `accept_finding`, have no Python counterpart at all.
+    // other five — `lint_kg`, `accept_finding`, `list_findings`, `graph_health` and
+    // `kg_maintenance` — have no Python counterpart at all.
     // Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(6);
+    expect(MCP_TOOLS).toHaveLength(9);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(6);
+    expect(listTools()).toHaveLength(9);
   });
 
   it("requires stackId on all three graph tools", () => {

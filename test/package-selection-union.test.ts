@@ -140,6 +140,11 @@ const FROZEN_ORPHANS: readonly string[] = [
   "test/pnpm-migration-wiring.test.ts",
   "test/provenance-metadata-shape.test.ts",
   "test/query-candidate-id-absent.test.ts",
+  // LEGITIMATELY ORPHAN, investigated not pasted: this file imports no repo module - only
+  // node:fs, node:path, node:url and vitest - and reads scripts/apply-schemas.sh as TEXT to
+  // derive the tenant-table population, so no @repo/* package filter can select it and it runs
+  // in the full suite only. A test written this way lands here by construction.
+  "test/schema/tenant-registration-coverage.test.ts",
   "test/sdk/published-dimensions-port.test.ts",
   "test/vendor-fonts-target.test.ts",
   "test/viewer-client-graph.test.ts",

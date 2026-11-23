@@ -880,7 +880,7 @@ accept text/event-stream"}}` — which means the MCP chain ran, where the pre-br
 had answered `404`. The exact-path route answers `404 {"detail":"Not Found"}` for
 `/mcp/mcp` and `/mcp/<anything>`, identical to any path no router knows, and the test
 `does not claim /mcp/mcp: only the exact path is served`
-(`packages/llmwiki-kg/ts/src/kg-app.test.ts:138`) compares the nested path against a
+(`packages/llmwiki-kg/ts/src/kg-app.test.ts:145`) compares the nested path against a
 non-KG route inside the same test, so the assertion is "the MCP handler never ran" rather
 than a literal string.
 
@@ -891,7 +891,7 @@ chain for the other two methods at all, so the SSE stream would be silently drop
 no error, just a client that waits forever — and session teardown would answer as an
 unmounted path. That is why the registration is `app.all`, and
 `still serves GET and DELETE, the transport's SSE and session methods`
-(`packages/llmwiki-kg/ts/src/kg-app.test.ts:154`) pins both.
+(`packages/llmwiki-kg/ts/src/kg-app.test.ts:161`) pins both.
 
 ### The error middleware is what keeps a parse failure in the KG envelope
 
@@ -915,7 +915,7 @@ the parser's `next(err)`. It answers a parse failure with a fixed
 fix: `400`, `application/json; charset=utf-8`, body exactly
 `{"detail":"Invalid JSON body"}`, and no `SyntaxError`, no `node_modules`, no stack frame.
 `is answered with the KG error envelope, never an HTML stack trace`
-(`packages/llmwiki-kg/ts/src/kg-app.test.ts:81`) asserts that envelope and each of those
+(`packages/llmwiki-kg/ts/src/kg-app.test.ts:88`) asserts that envelope and each of those
 absences.
 
 **Why this is spelled out.** The middleware does not explain itself. An error handler
@@ -1038,4 +1038,4 @@ reachability gate, and its inventory is owed a three-name update.
 
 A negative control belongs with that: an unmatched path such as `/mcp-nope` must answer
 the router-never-ran body `{"detail":"Not Found"}`, which is what
-`packages/llmwiki-kg/ts/src/kg-app.test.ts:138` asserts for `/mcp/mcp`.
+`packages/llmwiki-kg/ts/src/kg-app.test.ts:145` asserts for `/mcp/mcp`.
