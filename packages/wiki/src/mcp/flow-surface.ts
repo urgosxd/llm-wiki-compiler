@@ -418,7 +418,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: false,
       evidence:
         "No transport serves a case, and the first production HIGH producer is the contradiction" +
-        " engine, which is not built (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:96).",
+        " engine, which is not built (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:107).",
       http: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
       mcp: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
     },

@@ -39,7 +39,7 @@
  * A transport that exists is not a flow that can be exercised. The wiki hold path has TWO
  * independent unreachabilities, both pinned by code: no production rule raises a `HIGH` threat
  * (guard test packages/api/src/lint-threat-axis.test.ts:222-250; packages/llmwiki-kg/ts/src/
- * core/lint/lint-stack.ts:95 caps the graph at `MEDIUM`), and production never supplies the
+ * core/lint/lint-stack.ts:100 caps the graph at `MEDIUM`), and production never supplies the
  * classifier that would produce the findings at all (packages/wiki/src/dimensions/coordinator.ts:777
  * is `options.classifyThreats?.(input) ?? []`, and no production caller sets it). Each declaration
  * therefore carries `reachableToday` and its one-line evidence: `true` cites the code that serves
@@ -182,39 +182,55 @@ const MEDIUM_IS_MCP_ONLY =
 /**
  * Why the graph dimension serves no MCP tool for ingest or compile.
  *
- * The reason is the ingest gate: `MCP_TOOLS` (packages/llmwiki-kg/ts/src/mcp/tools.ts) carries nine
- * names and none of them ingests, because an MCP client drives the flow through the wiki's
- * `ingest_source`, which writes through the configured dimensions
- * (packages/api/src/host/server.ts composes that port). The graph's HTTP pipeline
- * (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:174) stores a document's chunks and then
- * extracts; it is the indexer's own phase, not a gate with a decision to hand to a client.
+ * The reason is WHERE the decision lives, not the absence of one. `MCP_TOOLS`
+ * (packages/llmwiki-kg/ts/src/mcp/tools.ts) carries nine names and none of them ingests, because an
+ * MCP client drives the flow through the wiki's `ingest_source`, which writes through the configured
+ * dimensions (packages/api/src/host/server.ts composes that port). The graph's own ingest and
+ * compile routes (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the
+ * indexer's phases, and the compile route carries a REAL decision: its pre-write verdict gate
+ * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) refuses a Stack whose lint verdict is
+ * `review` before the extraction call and before the first write. That gate lives on the graph's
+ * HTTP routes only — an MCP client asks the dimensions port, which is a different pipeline — so an
+ * MCP ingest has no surface for that refusal to arrive on. The asymmetry is declared here so it is
+ * not mistaken for a missing tool.
  */
 const NO_MCP_INGEST_GATE =
   "The graph dimension registers no MCP ingest tool: the nine names in MCP_TOOLS" +
   " (packages/llmwiki-kg/ts/src/mcp/tools.ts) are query_stack, traverse_stack, get_entities," +
   " list_stacks, lint_kg, accept_finding, list_findings, graph_health and kg_maintenance, and ingest" +
   " arrives over MCP through the wiki's ingest_source, which writes through the configured" +
-  " dimensions port (packages/api/src/host/server.ts). The graph's HTTP pipeline" +
-  " (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:174) stores chunks and extracts; it is the" +
-  " indexer's phase, not a gate that could refuse a source.";
+  " dimensions port (packages/api/src/host/server.ts). The graph's ingest and compile routes" +
+  " (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the indexer's own phases," +
+  " and the compile route's pre-write verdict gate" +
+  " (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) refuses on the Stack's lint verdict" +
+  " before any extraction or write; that gate has no MCP twin because an MCP client ingests through" +
+  " the dimensions port instead of those routes.";
 
 /**
  * Why the graph dimension has no resolution store to list, justify or reject against.
  *
- * Same asymmetry as {@link NO_MCP_INGEST_GATE}, one step further: a resolution exists because an
- * ingest was BLOCKED, and only the wiki ingest blocks (the store and its three endpoints live in
- * packages/api/src/host/api-resolutions.ts:299). The graph computes a verdict and enforces none
- * (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:80-104), so there is no held decision here to
- * answer. The graph's own human gate is `accept_finding`
- * (packages/llmwiki-kg/ts/src/mcp/tools.ts:341), declared under `finding_accept`.
+ * The graph ENFORCES at ingest now, and it still holds nothing. A resolution is a decision kept for
+ * later; this dimension's block keeps no artifact: the compile route's pre-write verdict gate
+ * refuses BEFORE the extraction call and before the first write
+ * (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:295-302, gate at
+ * packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:315), so the refusal answers the request
+ * and leaves nothing behind to list, justify or reject. Both ways out are named in the refusal
+ * itself: accept the blocking finding by id through `accept_finding`, declared under
+ * `finding_accept`, which records a `kg_finding_acceptances` row
+ * (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts), or fix the graph so the finding stops
+ * recurring. The store and its three endpoints
+ * (packages/api/src/host/api-resolutions.ts:299) answer the WIKI ingest's hold, which is a different
+ * pipeline and does keep the decision.
  */
 const NO_GRAPH_RESOLUTION_STORE =
-  "A resolution answers an ingest that was BLOCKED, and only the wiki ingest blocks: the store and" +
-  " its list/justify/reject endpoints are packages/api/src/host/api-resolutions.ts:299. The graph" +
-  " dimension enforces nothing at ingest (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:80-104" +
-  " records that nothing on the ingest path reads the verdict), so there is no held decision here" +
-  " to list, justify or reject. The graph's own human gate is accept_finding" +
-  " (packages/llmwiki-kg/ts/src/mcp/tools.ts:341), declared under finding_accept.";
+  "A resolution is a decision kept for later, and this dimension's block keeps none: the compile" +
+  " route's pre-write verdict gate refuses before the extraction call and before the first write" +
+  " (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:295-302), so the refusal answers" +
+  " the request and leaves no record to list, justify or reject. The block ends by accepting the" +
+  " blocking finding by id with accept_finding, which records a kg_finding_acceptances row" +
+  " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts), or by fixing the graph. The store and its" +
+  " list/justify/reject endpoints belong to the WIKI ingest's hold" +
+  " (packages/api/src/host/api-resolutions.ts:299).";
 
 /**
  * Why contradiction cases appear on neither transport of either dimension.
@@ -251,7 +267,7 @@ const NOTHING_IS_HELD_TODAY =
   "Nothing is ever held today, so no record exists to list, justify or reject. It needs BOTH a" +
   " HIGH emitter — no production rule declares one, pinned by the guard test" +
   " packages/api/src/lint-threat-axis.test.ts:222-250 and capped at MEDIUM in" +
-  " packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:95 — and a production classifier, which no" +
+  " packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:100 — and a production classifier, which no" +
   " caller supplies: packages/wiki/src/dimensions/coordinator.ts:777 is" +
   " `options.classifyThreats?.(input) ?? []`.";
 
@@ -301,7 +317,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: true,
       evidence:
         "POST /stacks/:stackId/documents/:doc_id/ingest is registered at" +
-        " packages/llmwiki-kg/ts/src/routes/ingest/router.ts:174.",
+        " packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185.",
       http: {
         kind: "present",
         routes: [{ method: "POST", path: "/stacks/:stackId/documents/:doc_id/ingest" }],
@@ -314,7 +330,10 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: true,
       evidence:
         "POST /stacks/:stackId/documents/:doc_id/compile is registered at" +
-        " packages/llmwiki-kg/ts/src/routes/ingest/router.ts:178.",
+        " packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189, and the pre-write verdict gate it" +
+        " runs before the extraction call and before the first write" +
+        " (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts) refuses a Stack whose lint" +
+        " verdict is review.",
       http: {
         kind: "present",
         routes: [{ method: "POST", path: "/stacks/:stackId/documents/:doc_id/compile" }],
@@ -323,14 +342,14 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
     },
     {
       // SERVED on both transports: S0's "el linter también vía api" is this dimension's HTTP twin
-      // of `lint_kg`, declared at packages/llmwiki-kg/ts/src/routes/stacks.ts:823.
+      // of `lint_kg`, declared at packages/llmwiki-kg/ts/src/routes/stacks.ts:827.
       id: "lint",
       tier: "ALL_TIERS",
       reachableToday: true,
       evidence:
-        "lint_kg is a registry entry (packages/llmwiki-kg/ts/src/mcp/tools.ts:327) and answers over" +
+        "lint_kg is a registry entry (packages/llmwiki-kg/ts/src/mcp/tools.ts:393) and answers over" +
         " MCP today; its HTTP twin is POST /stacks/:stackId/lint" +
-        " (packages/llmwiki-kg/ts/src/routes/stacks.ts:823).",
+        " (packages/llmwiki-kg/ts/src/routes/stacks.ts:827).",
       http: { kind: "present", routes: [{ method: "POST", path: "/stacks/:stackId/lint" }] },
       mcp: { kind: "present", tool: "lint_kg" },
     },
@@ -350,7 +369,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
     {
       // SERVED on both transports, and NOT tier-gated: no threat test exists in the acceptance
       // path, which is why this operation is ALL_TIERS and owes both sides. The HTTP twin is
-      // packages/llmwiki-kg/ts/src/routes/stacks.ts:824.
+      // packages/llmwiki-kg/ts/src/routes/stacks.ts:828.
       id: "finding_accept",
       tier: "ALL_TIERS",
       reachableToday: true,
@@ -359,7 +378,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:565-582 checks finding-id presence, the" +
         " rule anchor and single-row ambiguity only), so it accepts MEDIUM and LOW findings now; its" +
         " HTTP twin is POST /stacks/:stackId/findings/:findingId/accept" +
-        " (packages/llmwiki-kg/ts/src/routes/stacks.ts:824).",
+        " (packages/llmwiki-kg/ts/src/routes/stacks.ts:828).",
       http: {
         kind: "present",
         routes: [{ method: "POST", path: "/stacks/:stackId/findings/:findingId/accept" }],
@@ -396,7 +415,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: false,
       evidence:
         "No transport serves a case, and the first production HIGH producer is the contradiction" +
-        " engine, which is not built (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:96).",
+        " engine, which is not built (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:107).",
       http: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
       mcp: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
     },
@@ -512,7 +531,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       ],
       reason:
         "The Stack lifecycle: create, list, read, update, delete" +
-        " (packages/llmwiki-kg/ts/src/routes/stacks.ts:815-819). Provisioning and teardown of the" +
+        " (packages/llmwiki-kg/ts/src/routes/stacks.ts:819-823). Provisioning and teardown of the" +
         " container a flow runs against, not a step of it — MCP declares list_stacks out of flow" +
         " for the same reason.",
     },
@@ -532,7 +551,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
     {
       routes: [{ method: "GET", path: "/health" }],
       reason:
-        "The liveness probe (packages/llmwiki-kg/ts/src/server.ts:199), mirrored from the oracle for" +
+        "The liveness probe (packages/llmwiki-kg/ts/src/server.ts:197), mirrored from the oracle for" +
         " an orchestrator to poll. It is not the flow's graph_health report, which is" +
         " GET /domain/kg/stacks/:stackId/graph/health.",
     },
