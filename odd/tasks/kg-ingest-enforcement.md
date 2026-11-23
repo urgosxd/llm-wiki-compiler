@@ -86,6 +86,12 @@ Two byte-identical findings are separated only by an `occurrence` ordinal (`core
 
 KG acceptance is MCP-only today: `lint_kg` → `accept_finding` → `recordAcceptance`, with no HTTP surface. Bringing the flow to both transports belongs to the parity unit. This unit does not forget it; it does not own it.
 
+### Documented limit — the citation pin binds line numbers and token presence, not truth
+
+`packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts` is the only thing in this repository that reads `docs/kg-mcp.md`, and what it binds is narrow: a cited range must still be spelled on the page, and the lines it names must still carry the tokens the claim depends on. It does not bind truth. A page can be fully green while stating the opposite of what ships.
+
+This page proved both halves at once. At base `0894af2e` it was cited-consistent — every claim green — and it documented the verdict as "computed and NOT enforced", which is exactly what this unit removed. The two failures the gate found at `b83f9658` were therefore of different severity, and the difference is the point: the moved line numbers (`lint-stack.ts:119` → `:123`, `145-155` → `149-159`) are the pin working as designed, a documented line moved and the suite noticed; the untrue prose is the limit of the pin, because no assertion on this page reads the sentence a citation sits in, and none can.
+
 ## Log
 
 ### L1
@@ -152,3 +158,21 @@ Implementation order directed: T1/T2 → T3 → T5.
 Manager relayed the human's product decision verbatim — "el flujo solo debe ser para cuando es high tier, para medium tier es por mcp" — and two consequences: verify by observable effect that the gate cannot block on `MEDIUM` (a `MEDIUM`-only graph must ingest AND write its rows), and build no `MEDIUM` reading surface, which belongs to the parity unit. Manager also directed that the document state, in exactly these terms, that with no production `HIGH` rule `MEDIUM` is what every finding is today, so the enforcement is unexercised in production and provable only against a fixture-labelled id: correct, and inert until a real `HIGH` exists.
 
 The P1 citation was corrected from `accept-finding.ts:584-588` (a doc comment) to the live sites `:580`, `:458`, `:467`.
+
+### L9
+
+Gate of record, run on the clean tip `b83f9658` with `turbo run test --filter=//` and `$?` read from the unpiped invocation: `GATE_EXIT=1`, population `Test Files 1 failed | 1073 passed | 5 skipped (1079)` / `Tests 2 failed | 7864 passed | 12 skipped (7878)`. Both failures were in `packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts`, and their cause is documentation this unit invalidated: four lines landed in `core/lint/lint-stack.ts` above `:119`, so every citation below them moved.
+
+What the gate could not see is the larger defect. `docs/kg-mcp.md` stated that the verdict "is computed and NOT enforced is the specification, not an omission" — the opposite of what ships after S1 — and no test could catch that, because the citation pin binds line numbers and token presence, not truth. The page was cited-consistent at `0894af2e` while being wrong about the behaviour. The citations now resolve again, and the prose states that the verdict is enforced before the first write, that only a `HIGH` threat refuses while `MEDIUM` is consumed over MCP, and that the enforcement is inert until a real `HIGH` producer exists.
+
+The two-halves rule held, and the halves are not equally proven. File counts are git-verified: 1077 at base to 1080 at `b83f9658`, and the executed population is 1079 because `vitest.config.ts:83` excludes one of the 1080. Test counts are observed only: the base's 7864 was not re-run by this unit, so no per-file test delta is git-verified, only the population the gate printed.
+
+Verifier note: do not copy this worktree with `cp -a`. That copies `.git` as a POINTER, and a `checkout --detach` inside the copy moves THIS worktree's HEAD and index. Copy the tree, not the pointer: `git archive` or a fresh clone, never `cp -a`.
+
+### L10
+
+Manager rejected a net-zero-line-count fix to the `lint-stack.ts` doc block, and the reason is the standard to apply next time: a pin exists to notice that documented lines moved, not to decide how much may be said. Shrinking true text so a cited number stays constant is the quiet form of routing around a pin, and it plants a latent defect that fires on someone else's work — an unrelated future sentence in that comment would land red with two failures that look like that author's bug, which is how a gate teaches people to distrust it and then to disable it. The remedy is to move the numbers, in the page and in the pin's own claim table, with the tokens unchanged.
+
+Recorded as a contrast too, so this is not misread as a rule against the same mitigation everywhere: appending at EOF to avoid disturbing existing lines is legitimate when the content must exist and the lines can be recovered elsewhere; it is not legitimate for shrinking to fit.
+
+The two-row `CLAIMS` edit in `packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts` — `119` → `123` and `145-155` → `149-159`, tokens unchanged — was a surfaces amendment granted for this unit alone. That file otherwise belongs to the parity unit.

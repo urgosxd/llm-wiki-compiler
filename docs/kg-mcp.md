@@ -249,8 +249,16 @@ reads `findings` and `axes` by name). A client that validates the tool result st
 fixed list of keys will therefore see one key it has never seen; a client that reads named
 fields, which is what the tool description has always invited, is unaffected.
 
-**That `verdict` is computed and NOT enforced is the specification, not an omission.** It is a
-`LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:104`) — a discriminated union of three members,
+**The `verdict` is enforced, and it is decided before the first write.**
+`routes/ingest/verdict-gate.ts` reads it on a transaction of its own, ahead of `extractAndSynthesize`
+and ahead of the first `prepareIngest` write, so a refusal leaves the graph untouched — no row
+written and no extraction paid for. Only a `HIGH` threat refuses; a `MEDIUM` is consumed over MCP and
+never blocks an ingest. The enforcement is INERT until a real `HIGH` producer exists — no production
+KG rule declares one, so every finding shipped today is `MEDIUM` and the blocking tier is provable
+only against a fixture-annotated finding (S11).
+
+The field is a
+`LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:108`) — a discriminated union of three members,
 `{ decision: "proceed", causes: [] }`, `{ decision: "review", causes: [cause, ...rest] }` and
 `{ decision: "dismiss", causes: readonly T[] }`, so a verdict that looks enforced and names no
 cause cannot be constructed (`packages/foundation/src/lint-verdict.ts:82-99`). `lintVerdict`
@@ -269,7 +277,7 @@ all, so every finding takes the default its severity implies and the graph canno
 blocking tier; the mechanism is proven by a fixture, never by inventing a rule (S11).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
-`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:119`), which is
+`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:123`), which is
 the same function the health route calls
 (`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
 would be a second composer, free to decide a Stack was judged by fewer rules than the route
@@ -333,7 +341,7 @@ here either: the classifier's answers are stored as columns (`jev_choice`, `jev_
 left for a reader to infer from silence.
 
 **The nine records, in this order**
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:145-155`): `A5-orphan-entity`,
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:149-159`): `A5-orphan-entity`,
 `A6-missing-relation`, `A7-duplicate-entity`, `A8-type-undeclared`, `A8-type-unused`,
 `A9-relationship-domain-range`, `A10-graph-cycles`, `A11-type-composition/entities`,
 `A11-type-composition/relationships`. Each carries its `count`, the `population` it was
