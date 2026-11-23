@@ -426,10 +426,15 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       // maintenance routes are one operation, and `kg_maintenance`
       // (packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts) reaches its first three by `mode`.
       //
-      // What MCP does NOT reach, said here instead of implied: mode=prune runs the route's default
-      // DRY RUN and never sends `confirm=true`, so the route's destructive half
-      // (?confirm=true&retentionDays=N, packages/llmwiki-kg/ts/src/routes/classification-log/
-      // router.ts) has no MCP twin and is not described as one; and mode=synthesize runs the STACK
+      // PARITY on the destructive half, and it is `confirm` that made the two sides equal: mode=prune
+      // is a DRY RUN unless the call sends `confirm: true`, and the tool forwards that flag to
+      // `pruneClassificationFailures` (packages/llmwiki-kg/ts/src/routes/classification-log/prune.ts)
+      // — the same core function the route handler validates and calls — so the deletion is reachable
+      // on BOTH transports and the report stays the default on both. It used to be an asymmetry: a
+      // tool that could never send the flag made one operation name mean "report" over MCP and
+      // "report or delete" over HTTP.
+      //
+      // What MCP does NOT reach, said here instead of implied: mode=synthesize runs the STACK
       // backfill, never the single-entity variant (POST /aks/v1/entities/:name/
       // synthesize-description, packages/llmwiki-kg/ts/src/routes/synthesize/one-entity.ts).
       id: "maintenance",
@@ -443,8 +448,11 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " POST /stacks/:stackId/synthesize-descriptions and" +
         " POST /aks/v1/entities/:name/synthesize-description" +
         " (packages/llmwiki-kg/ts/src/routes/synthesize/router.ts:52-56). MCP reaches reclassify," +
-        " prune (dry run only: the tool never sends confirm) and synthesize through" +
-        " kg_maintenance's three modes (packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts).",
+        " prune and synthesize through kg_maintenance's three modes" +
+        " (packages/llmwiki-kg/ts/src/mcp/kg-maintenance.ts): prune is a dry run unless the call" +
+        " confirms, forwarding `confirm` to the same pruneClassificationFailures" +
+        " (packages/llmwiki-kg/ts/src/routes/classification-log/prune.ts) the prune route calls, so" +
+        " the deletion is reachable on both transports.",
       http: {
         kind: "present",
         routes: [
