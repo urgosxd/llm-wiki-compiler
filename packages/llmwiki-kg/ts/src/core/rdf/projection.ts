@@ -75,7 +75,7 @@ const { literal, namedNode, quad } = DataFactory;
 export const RDF_TYPE_IRI = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 /** `xsd:string`, the datatype of every textual literal stated here. */
-export const XSD_STRING_IRI = "http://www.w3.org/2001/XMLSchema#string";
+const XSD_STRING_IRI = "http://www.w3.org/2001/XMLSchema#string";
 
 /** `xsd:dateTime`, the datatype of `ex:supersededAt`. */
 export const XSD_DATE_TIME_IRI = "http://www.w3.org/2001/XMLSchema#dateTime";
@@ -123,7 +123,7 @@ export const EX_SUPERSEDED_AT = `${KG_NAMESPACE}supersededAt`;
  * `Record<string, unknown>`, and only a type literal carries the implicit index signature that
  * satisfies it.
  */
-export type ProjectedEntityRow = {
+type ProjectedEntityRow = {
   readonly id: string;
   readonly name: string;
   readonly type: string;
@@ -131,7 +131,7 @@ export type ProjectedEntityRow = {
 };
 
 /** One relationship row, reduced to the columns the projection states. See the note above. */
-export type ProjectedRelationshipRow = {
+type ProjectedRelationshipRow = {
   readonly id: string;
   readonly type: string;
   readonly from_entity_id: string;

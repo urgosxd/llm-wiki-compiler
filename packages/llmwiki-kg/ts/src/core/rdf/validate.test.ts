@@ -27,7 +27,7 @@ import type { Quad } from "n3";
 import type { KgFinding } from "../lint/findings.js";
 import { detectRelationshipConsistency } from "../lint/relationship-consistency.js";
 import { validateOntology } from "../ontology.js";
-import type { KgAxisFixture } from "../../testing/kg-axis-suite.js";
+import type { EntityRow, KgAxisFixture, RelationshipTriple } from "../../testing/kg-axis-suite.js";
 import { withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import {
   CORPUS_ONTOLOGY,
@@ -38,7 +38,7 @@ import {
   type SeededCorpus,
 } from "./differential-corpus.js";
 import { EX_FROM, EX_TO, RDF_TYPE_IRI, entityIri, entityTypeIri, relationshipIri, relationshipTypeIri } from "./projection.js";
-import { validateRelationshipsWithShapes, validateWithShapes } from "./validate.js";
+import { validateRelationshipsWithShapes, validateWithShapes, type ShaclOutcome } from "./validate.js";
 
 /** S4's rule id, which the migrated engine must keep: a consumer filters on it. */
 const RULE = "kg.relationship-domain-range";
@@ -146,6 +146,43 @@ function stackQuads(
   return quads;
 }
 
+/**
+ * Store one pair under the corpus' declaration and hand the Stack to the engine.
+ *
+ * Both collapse cases below open the same way — the declaration, the rows, the engine — and the
+ * rows are the only thing that differs between them, so the rows are the only arguments.
+ *
+ * @param fixture - The fixture whose Stack receives the rows.
+ * @param entities - The entity rows to store, in the order the edges index them.
+ * @param edges - One `[type, from index, to index]` triple per relationship row.
+ * @returns The engine's outcome for that Stack.
+ */
+async function judgePair(
+  fixture: KgAxisFixture,
+  entities: readonly EntityRow[],
+  edges: readonly RelationshipTriple[],
+): Promise<ShaclOutcome> {
+  await fixture.ontology(CORPUS_ONTOLOGY);
+  const entityIds = await fixture.entities(entities);
+  await fixture.relationships(entityIds, edges);
+  return await onCorpus(fixture);
+}
+
+/**
+ * Assert the collapse both cases are about: two failed shapes, one finding, in the exact words.
+ *
+ * The engine answers one result per failed property shape and the rule states one fact about the
+ * PAIR, so a consumer must receive one finding whatever the report counted.
+ *
+ * @param outcome - The engine's answer for one forbidden pair.
+ * @param message - The sentence the rule states for that pair.
+ */
+function expectCollapsed(outcome: ShaclOutcome, message: string): void {
+  expect(outcome.report.results.length).toBe(2);
+  expect(outcome.findings.length).toBe(1);
+  expect(outcome.findings[0]?.message).toBe(message);
+}
+
 describe("S3 — a finding names the engine that produced it and what it assumed", () => {
   it("labels every finding `shacl` and `closed-world`, keeping the rule, class and severity", async () => {
     await withKgAxisFixture("rdf-validate-labels", async (fixture) => {
@@ -182,19 +219,18 @@ describe("S2 — the engine states A9's sentence verbatim", () => {
 describe("S2 — a row failing both sides is still one forbidden pair", () => {
   it("collapses a row that violates BOTH sides into one finding", async () => {
     await withKgAxisFixture("rdf-validate-both-sides", async (fixture) => {
-      await fixture.ontology(CORPUS_ONTOLOGY);
-      const entityIds = await fixture.entities([
-        { name: "Ada", type: "PERSON" },
-        { name: "Claim one", type: "CLAIM" },
-      ]);
-      await fixture.relationships(entityIds, [["REQUIRES", 0, 1]]);
-      const { findings, report } = await onCorpus(fixture);
+      const outcome = await judgePair(
+        fixture,
+        [
+          { name: "Ada", type: "PERSON" },
+          { name: "Claim one", type: "CLAIM" },
+        ],
+        [["REQUIRES", 0, 1]],
+      );
 
-      // Two shapes failed — the domain on `ex:from` and the range on `ex:to` — and the rule states
-      // one fact about the pair, so one finding is what a consumer must receive.
-      expect(report.results.length).toBe(2);
-      expect(findings.length).toBe(1);
-      expect(findings[0]?.message).toBe(
+      // One row, failing the domain on `ex:from` and the range on `ex:to`.
+      expectCollapsed(
+        outcome,
         'relationship type "REQUIRES" connects PERSON to CLAIM, which the ontology does not ' +
           'permit: "REQUIRES" allows domains [COMPANY] and ranges [SYSTEM]',
       );
@@ -205,22 +241,22 @@ describe("S2 — a row failing both sides is still one forbidden pair", () => {
 describe("S2 — two rows on one forbidden pair are one statement, not two", () => {
   it("collapses two rows joining the same forbidden pair into one finding", async () => {
     await withKgAxisFixture("rdf-validate-same-pair", async (fixture) => {
-      await fixture.ontology(CORPUS_ONTOLOGY);
-      const entityIds = await fixture.entities([
-        { name: "Ada", type: "PERSON" },
-        { name: "Ledger", type: "SYSTEM" },
-        { name: "Ada again", type: "PERSON" },
-        { name: "Ledger again", type: "SYSTEM" },
-      ]);
-      await fixture.relationships(entityIds, [
-        ["REQUIRES", 0, 1],
-        ["REQUIRES", 2, 3],
-      ]);
-      const { findings, report } = await onCorpus(fixture);
+      const outcome = await judgePair(
+        fixture,
+        [
+          { name: "Ada", type: "PERSON" },
+          { name: "Ledger", type: "SYSTEM" },
+          { name: "Ada again", type: "PERSON" },
+          { name: "Ledger again", type: "SYSTEM" },
+        ],
+        [
+          ["REQUIRES", 0, 1],
+          ["REQUIRES", 2, 3],
+        ],
+      );
 
-      expect(report.results.length).toBe(2);
-      expect(findings.length).toBe(1);
-      expect(findings[0]?.message).toBe(REQUIRES_DOMAIN_VIOLATION);
+      // Two ROWS joining one pair: the pair, not the row, is what the rule forbids.
+      expectCollapsed(outcome, REQUIRES_DOMAIN_VIOLATION);
     });
   });
 });

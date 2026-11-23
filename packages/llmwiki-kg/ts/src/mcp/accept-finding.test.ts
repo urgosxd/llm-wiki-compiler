@@ -139,6 +139,35 @@ async function refusalFor(
   };
 }
 
+/**
+ * Connect, read this Stack's report, and ask for one live finding's acceptance — then close.
+ *
+ * Both Stack-based cases below open the same way, and one copy of that prologue per case is the
+ * drift nobody needs: the rule whose finding is asked for is the only thing that differs, so the
+ * rule is the only argument. The client is closed on every path, including a failing assertion.
+ *
+ * @param fixture - The fixture whose Stack is read.
+ * @param rule - The rule whose live finding the refusal is asked for.
+ * @returns The report it was read from, and the answer to the request.
+ */
+async function refusalFromFixture(
+  fixture: KgAxisFixture,
+  rule: string,
+): Promise<{
+  readonly report: Report;
+  readonly flagged: boolean | undefined;
+  readonly payload: Refusal;
+}> {
+  const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
+  try {
+    const report = await reportOf(mcp.client, fixture.stackId);
+    const answer = await refusalFor(mcp.client, fixture.stackId, idFor(report, rule));
+    return { report, ...answer };
+  } finally {
+    await mcp.close();
+  }
+}
+
 /** One entity row per identity key, plus the pair's shared chunk: A5 and A6 both fire on this. */
 async function seedSixRules(fixture: KgAxisFixture): Promise<void> {
   await fixture.ontology(ONTOLOGY);
@@ -279,26 +308,19 @@ describe("accept_finding — a rule id the anchor registry never named", () => {
       const local = await fixture.namedEntities([{ name: "Ada", type: "PERSON" }]);
       await fixture.ontology(ONTOLOGY);
       await fixture.relationships([idOf(foreign, "Acme"), idOf(local, "Ada")], [["EMPLOYS", 0, 1]]);
-      const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
-      try {
-        const report = await reportOf(mcp.client, fixture.stackId);
-        const { flagged, payload } = await refusalFor(
-          mcp.client,
-          fixture.stackId,
-          idFor(report, KG_RELATIONSHIP_UNATTRIBUTED_RULE),
-        );
-        // Spelled out, so a renamed constant cannot quietly change what a caller filters on.
-        expect(payload.reason).toBe("unsupported_finding_rule:kg.relationship-unattributed-result");
-        expect(payload.rule).toBe(KG_RELATIONSHIP_UNATTRIBUTED_RULE);
-        expect(payload.outcome).toBe("refused");
-        expect(payload.acceptedCount).toBe(0);
-        expect(payload.findingCount).toBe(report.findings.length);
-        expect(flagged).toBeUndefined();
-        // The fallback's own clause: the registry declares no anchor for this rule.
-        expect(payload.message).toContain("no anchor for it is declared in the rule registry");
-      } finally {
-        await mcp.close();
-      }
+      const { report, flagged, payload } = await refusalFromFixture(
+        fixture,
+        KG_RELATIONSHIP_UNATTRIBUTED_RULE,
+      );
+      // Spelled out, so a renamed constant cannot quietly change what a caller filters on.
+      expect(payload.reason).toBe("unsupported_finding_rule:kg.relationship-unattributed-result");
+      expect(payload.rule).toBe(KG_RELATIONSHIP_UNATTRIBUTED_RULE);
+      expect(payload.outcome).toBe("refused");
+      expect(payload.acceptedCount).toBe(0);
+      expect(payload.findingCount).toBe(report.findings.length);
+      expect(flagged).toBeUndefined();
+      // The fallback's own clause: the registry declares no anchor for this rule.
+      expect(payload.message).toContain("no anchor for it is declared in the rule registry");
     });
   });
 });
@@ -340,22 +362,12 @@ describe("accept_finding — a subject that names more than one row", () => {
         { name: "Jordan", type: "SYSTEM", identityKey: "jordan-one" },
         { name: "Jordan", type: "SYSTEM", identityKey: "jordan-two" },
       ]);
-      const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
-      try {
-        const report = await reportOf(mcp.client, fixture.stackId);
-        const { flagged, payload } = await refusalFor(
-          mcp.client,
-          fixture.stackId,
-          idFor(report, KG_ORPHAN_ENTITY_RULE),
-        );
-        expect(payload.reason).toBe("subject_ambiguous");
-        expect(payload.rule).toBe(KG_ORPHAN_ENTITY_RULE);
-        expect(payload.message).toContain("Jordan");
-        expect(payload.message).toContain("2");
-        expect(flagged).toBeUndefined();
-      } finally {
-        await mcp.close();
-      }
+      const { flagged, payload } = await refusalFromFixture(fixture, KG_ORPHAN_ENTITY_RULE);
+      expect(payload.reason).toBe("subject_ambiguous");
+      expect(payload.rule).toBe(KG_ORPHAN_ENTITY_RULE);
+      expect(payload.message).toContain("Jordan");
+      expect(payload.message).toContain("2");
+      expect(flagged).toBeUndefined();
     });
   });
 });

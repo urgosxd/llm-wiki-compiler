@@ -52,7 +52,7 @@ import type { EntityRow, KgAxisFixture, RelationshipTriple } from "../../testing
 export const FREE_FORM_TYPE = "GHOST";
 
 /** The entity type the ontology declares and no entity row uses, so `S4`'s silence is pinned. */
-export const DECLARED_UNUSED_TYPE = "VENDOR";
+const DECLARED_UNUSED_TYPE = "VENDOR";
 
 /** The relationship type nothing declares, so an undeclared edge is present in the corpus. */
 export const FREE_FORM_RELATIONSHIP_TYPE = "TOUCHES";
@@ -90,7 +90,7 @@ export const CORPUS_ONTOLOGY = {
 } as const;
 
 /** The corpus' entity rows: one per case a domain or range rule has to tell apart. */
-export const CORPUS_ENTITIES: readonly EntityRow[] = [
+const CORPUS_ENTITIES: readonly EntityRow[] = [
   { name: "Acme", type: "COMPANY" },
   { name: "Ada", type: "PERSON" },
   { name: "Rocket", type: "STARTUP" },
@@ -100,7 +100,7 @@ export const CORPUS_ENTITIES: readonly EntityRow[] = [
 ];
 
 /** One relationship the corpus stores, with the case it exists to prove. */
-export interface CorpusEdge {
+interface CorpusEdge {
   /** The relationship type as stored. */
   readonly type: string;
   /** The `from` entity's name; the name, not an index, so the corpus survives row reordering. */
@@ -127,7 +127,7 @@ export interface CorpusEdge {
  * Ordered so a reader sees the permitted cases before the violations; the order carries no meaning
  * to either implementation, which both key their answer by the pair rather than by the row.
  */
-export const CORPUS_EDGES: readonly CorpusEdge[] = [
+const CORPUS_EDGES: readonly CorpusEdge[] = [
   { type: "EMPLOYS", from: "Acme", to: "Ada", proves: "a permitted pair: neither side reports it" },
   {
     type: "REQUIRES",
@@ -233,8 +233,3 @@ export async function seedDifferentialCorpus(fixture: KgAxisFixture): Promise<Se
   }
   return { fixture, entityIds, relationshipIds, retiredRelationshipId };
 }
-
-/** Every edge whose pair the declaration FORBIDS — the answer both implementations must produce. */
-export const VIOLATING_EDGES: readonly CorpusEdge[] = CORPUS_EDGES.filter(
-  (edge) => edge.violates === true,
-);

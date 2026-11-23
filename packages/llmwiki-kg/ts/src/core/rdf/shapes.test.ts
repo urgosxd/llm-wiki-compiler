@@ -75,12 +75,31 @@ function corpusShapes(): ReturnType<typeof buildShapes> {
   return buildShapes(validateOntology(CORPUS_ONTOLOGY));
 }
 
-/** Every object `subject` states for `predicate`, sorted, as IRI strings. */
-function objectsOf(quads: readonly Quad[], subject: string, predicate: string): readonly string[] {
-  return quads
-    .filter((quad) => quad.subject.value === subject && quad.predicate.value === predicate)
-    .map((quad) => quad.object.value)
-    .sort();
+/**
+ * Every object `subject` states for `predicate`, sorted: a shape's class list is a SET, not an order.
+ *
+ * Deliberately NOT the order-preserving query `projection.test.ts` uses: there the emission order of
+ * `rdf:type` is the fact being pinned (the kind's own class before the declared type IRI), while a
+ * generated shape states which classes are allowed, and the order the generator emitted them in is
+ * an artefact of the loop rather than part of the rule.
+ *
+ * @param quads - The shapes graph.
+ * @param subject - The subject IRI the objects are stated by.
+ * @param predicate - The predicate IRI the objects are stated for.
+ * @returns The object values, sorted.
+ */
+function statedObjects(
+  quads: readonly Quad[],
+  subject: string,
+  predicate: string,
+): readonly string[] {
+  const stated: string[] = [];
+  for (const quad of quads) {
+    if (quad.subject.value === subject && quad.predicate.value === predicate) {
+      stated.push(quad.object.value);
+    }
+  }
+  return stated.sort();
 }
 
 /** Every subject under `prefix`, deduplicated and sorted. */
@@ -92,18 +111,18 @@ function subjectsUnder(quads: readonly Quad[], prefix: string): readonly string[
 
 /** The class the `sh:or` list of one endpoint shape allows, as a sorted list of IRIs. */
 function allowedClasses(quads: readonly Quad[], propertyShape: string): readonly string[] {
-  const nodeShape = objectsOf(quads, propertyShape, `${SHACL_NS}node`)[0];
+  const nodeShape = statedObjects(quads, propertyShape, `${SHACL_NS}node`)[0];
   if (nodeShape === undefined) return [];
-  const listHead = objectsOf(quads, nodeShape, `${SHACL_NS}or`)[0];
+  const listHead = statedObjects(quads, nodeShape, `${SHACL_NS}or`)[0];
   if (listHead === undefined) return [];
   // A SHACL `sh:or` is an RDF list; each cell is `rdf:first` branch + `rdf:rest` next.
   const branches: string[] = [];
   let cell: string | undefined = listHead;
   while (cell !== undefined && cell !== "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil") {
-    branches.push(...objectsOf(quads, cell, `${SHACL_NS}class`));
-    const branch = objectsOf(quads, cell, "http://www.w3.org/1999/02/22-rdf-syntax-ns#first")[0];
-    if (branch !== undefined) branches.push(...objectsOf(quads, branch, `${SHACL_NS}class`));
-    cell = objectsOf(quads, cell, "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest")[0];
+    branches.push(...statedObjects(quads, cell, `${SHACL_NS}class`));
+    const branch = statedObjects(quads, cell, "http://www.w3.org/1999/02/22-rdf-syntax-ns#first")[0];
+    if (branch !== undefined) branches.push(...statedObjects(quads, branch, `${SHACL_NS}class`));
+    cell = statedObjects(quads, cell, "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest")[0];
   }
   return branches.sort();
 }
@@ -148,17 +167,17 @@ describe("S4 — a shape targets its own kind of class and both endpoints", () =
     const shapes = corpusShapes();
     const shape = relationshipShapeIri("REQUIRES").value;
 
-    expect(objectsOf(shapes.quads, shape, RDF_TYPE)).toEqual([NODE_SHAPE]);
+    expect(statedObjects(shapes.quads, shape, RDF_TYPE)).toEqual([NODE_SHAPE]);
     // The per-kind helper: never the entity type IRI of the same spelling.
-    expect(objectsOf(shapes.quads, shape, `${SHACL_NS}targetClass`)).toEqual([
+    expect(statedObjects(shapes.quads, shape, `${SHACL_NS}targetClass`)).toEqual([
       `${RELATIONSHIP_TYPE_IRI_PREFIX}REQUIRES`,
     ]);
-    expect(objectsOf(shapes.quads, shape, `${SHACL_NS}property`)).toEqual([
+    expect(statedObjects(shapes.quads, shape, `${SHACL_NS}property`)).toEqual([
       `${shape}/from`,
       `${shape}/to`,
     ]);
     for (const endpoint of [`${shape}/from`, `${shape}/to`]) {
-      expect(objectsOf(shapes.quads, endpoint, `${SHACL_NS}nodeKind`)).toEqual([
+      expect(statedObjects(shapes.quads, endpoint, `${SHACL_NS}nodeKind`)).toEqual([
         `${SHACL_NS}IRI`,
       ]);
     }
@@ -176,7 +195,7 @@ describe("S4 — each declared side is an `sh:or` over the declared classes only
     ] as const;
     for (const [type, side, path, declared] of expects) {
       const propertyShape = `${relationshipShapeIri(type).value}/${side}`;
-      expect(objectsOf(quads, propertyShape, `${SHACL_NS}path`)).toEqual([path]);
+      expect(statedObjects(quads, propertyShape, `${SHACL_NS}path`)).toEqual([path]);
       expect(allowedClasses(quads, propertyShape)).toEqual(
         declared.map((name) => `${ENTITY_TYPE_IRI_PREFIX}${name}`).sort(),
       );
