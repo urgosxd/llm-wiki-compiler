@@ -192,6 +192,23 @@ export type ReviewHoldPending = Pick<ReviewHold, "resolutionKeys" | "remediation
  * filter that derived a key of its own could disagree with the record a justify wrote, and the
  * disagreement would be invisible — the finding would simply re-report.
  *
+ * ## The wiki-side exclusion point, and why the branch is still here
+ *
+ * The guard below is where the wiki's origin rule is enforced at resolve time: a wiki finding names
+ * no contradiction, so it resolves on its own `wf:` id and never on a `cck:` key. That is the
+ * human's rule in one line — contradictions are `HIGH`, only the KG may report `HIGH`, so they are
+ * DISABLED for the wiki and ENABLED for the KG — and `./linter/contradiction-surface.test.ts` is
+ * the pin that fails if a wiki rule ever hands a finding with a `contradiction` through here.
+ *
+ * The contradiction branch is KEPT even though nothing fills that field in production today, and
+ * the absence has one specific cause: there is no PAIR SOURCE, so the semantic engine has no input
+ * and `portFindings` (`./kg/index.ts`) copies no contradiction across from a KG finding. Deleting
+ * the branch would change no behaviour and would still foreclose the enabled-for-KG path — the only
+ * path a KG-origin disagreement could ever be resolved by the human's decision rather than
+ * re-reported — so it is declared here instead of removed. What is NOT vestigial is
+ * {@link findingEvidenceFingerprint} below: `acceptanceState` compares its `ev1:` value to decide
+ * `live` versus `stale`.
+ *
  * @param stackId - The Stack the report belongs to.
  * @param stamped - One finding, already carrying its id.
  * @returns The `cck:` key for a contradiction, else the finding's `wf:` id.

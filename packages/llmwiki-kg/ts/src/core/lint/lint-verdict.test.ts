@@ -13,8 +13,8 @@
  * `severity: "error"`, which the default table (`@repo/foundation`) makes yellow, because a medium
  * threat is a report and only a high one is a refusal — and a run holding one `HIGH` names exactly
  * that finding, because a verdict that only knew it was blocked would be a refusal with no reason.
- * A fixture HIGH is the only way to write those cases: no production KG rule declares one (S3),
- * and inventing a rule to make the red tier reachable is what S11 forbids.
+ * A fixture HIGH keeps those cases independent of any shipped rule's message and class: a production
+ * KG rule DOES declare one today (`kg.relationship-cycle`), and inventing a rule is what S11 forbids.
  *
  * The real run answers the question the fixture cannot: is the field COMPUTED? A hardcoded
  * `{ decision: "proceed", causes: [] }` passes every fixture case above, because those cases call

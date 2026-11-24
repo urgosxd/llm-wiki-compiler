@@ -101,11 +101,12 @@ export interface KgLintResult {
    * ONLY `HIGH` REFUSES. A finding whose threat is `MEDIUM` is consumed over MCP and never blocks an
    * ingest; `lintVerdict` reviews on a `HIGH` threat alone.
    *
-   * INERT until a real `HIGH` producer exists, and that is a fact about the rules rather than about
-   * this field: no production KG rule declares a `HIGH` threat, so every finding shipped today is
-   * `MEDIUM`, nothing blocks, and the blocking tier is provable only against a fixture-annotated
-   * finding in `lint-verdict.test.ts` — never by inventing a rule to make it reachable (S11). The
-   * first production producer is the contradiction engine.
+   * REACHABLE, and that is a fact about the rules rather than about this field: a production KG rule
+   * DOES declare a `HIGH` threat today — `kg.relationship-cycle` in `./graph-cycles.ts`, which
+   * {@link lintKgStack} runs below — so the blocking tier is reachable from a real detector and not
+   * only from the fixture-annotated finding in `lint-verdict.test.ts`. What that does NOT license is
+   * inventing a rule to make a tier reachable (S11): the producer arrived as a detector for a defect
+   * an operator can see, and that bar is what any further producer has to clear.
    *
    * What the lint test pins is confinement and order, not absence: it scans every non-test file
    * under `routes/` and under the wiki's `dimensions/kg/` and fails, naming the file, if a module

@@ -5,6 +5,28 @@
  * still true. Both derivations are pure and both are computed elsewhere; this module is the shape
  * the wiki linter and the review store already call.
  *
+ * ## What this module IS, and what it is NOT (declared, not vestigial)
+ *
+ * It is the wiki-side face of the ONE channel a KG-origin contradiction finding would reach the
+ * wiki's resolution machinery through. A contradiction is `HIGH`, only the KG may report `HIGH`,
+ * and the human's rule is therefore that contradictions are DISABLED for the wiki and ENABLED for
+ * the KG — this adapter exists for the enabled half. It is **not** a wiki feature, and the wiki
+ * dimension must never fill `LintResult.contradiction`; `./contradiction-surface.test.ts` is the
+ * pin that fails if it ever does.
+ *
+ * Nothing fills the field in production today, and the reason is specific rather than forgotten:
+ * **there is no pair source.** The semantic engine assesses a pair of claims and nothing supplies
+ * one (the KG package's `core-index.ts`: "pairs come from the caller"), and `portFindings`
+ * (`../dimensions/kg/index.ts`) does not yet copy the field across from a KG finding. So
+ * `resolutionKeyOf` always takes its `wf:` fallback and no stored record is keyed on a `cck:`
+ * value.
+ *
+ * DELETING this adapter was considered and rejected: it would change no behaviour, since nothing
+ * produces the input, and it would foreclose the enabled-for-KG path and remove the only proof that
+ * a KG-origin finding resolves on a `cck:` key. `evidenceFingerprint` below is LIVE regardless —
+ * `acceptanceState` (`../services/resolution/acceptance-store.ts`) compares it to decide `live`
+ * versus `stale` — so it is not vestigial and must not be removed with the rest.
+ *
  * ## Why the derivation is no longer here
  *
  * It used to be. That was right while the wiki linter was the only minter, and it stopped being
