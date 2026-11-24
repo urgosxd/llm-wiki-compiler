@@ -18,9 +18,10 @@
  * a document that typed `pending` as required would describe a body the code never sends in that
  * case. The null branch is asserted rather than assumed.
  *
- * THE LIMIT, STATED: no pin here proves the 409 body's field list against the writer any more,
- * and none proves the 409 can fire in production — it cannot, and that caveat is pinned in
- * `caveats.test.ts`.
+ * THE LIMIT, STATED: what a client is promised about the FIELD LIST is proved by the `pending`
+ * comparison above, against `review-hold.ts:179` — the line this file names, not a citation the
+ * artifact carries. Nothing here proves the 409 can fire in production; it cannot, and that is a
+ * caveat no test may assert now that documentation is consult-only.
  *
  * Unit tier: file reads. No child process, no git, no network.
  */
@@ -96,7 +97,7 @@ describe("the 409 pins can fail", () => {
     expect(compare("#/fabricated", renamed, code).join("\n")).toContain("whatMustChange");
   });
 
-  it("reads the writer's three keys from the source it cites", () => {
+  it("reads the writer's three keys from the fixed line this file names", () => {
     const point = splitXSource("packages/api/src/host/api-resolutions.ts:125");
     expect(writeJsonBodyKeys(point.file, point.line)).toEqual(["code", "message", "pending"]);
   });

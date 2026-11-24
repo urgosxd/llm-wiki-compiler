@@ -1,7 +1,7 @@
 /**
  * @file packages/api/src/parity/openapi-ingest/selectors.ts
  * @description The few lookups two or more pin files need — an operation by its method and
- * template, a schema by the anchor it claims, a node's own description — declared once.
+ * template, a schema by the anchor it claims — declared once.
  *
  * WHY THIS MODULE EXISTS. Every one of these started life as a private helper copied into each
  * file that wanted it, and the duplication gate said so: three clone groups across
@@ -20,12 +20,6 @@
  */
 import type { JsonObject, SchemaEntry } from "./document.js";
 import { loadDocument, operationsOf, propertiesOf, schemasOf } from "./document.js";
-
-/** The description text of a node, or `""` when it declares none. */
-export function descriptionOf(node: JsonObject): string {
-  const value = node["description"];
-  return typeof value === "string" ? value : "";
-}
 
 /**
  * The operation at one method and path template.

@@ -1,26 +1,20 @@
 /**
  * @file test/config-prose-rot-guard.test.ts
- * @description Makes configuration and prose rot self-detecting, so the next
- * stale reference fails loudly in CI instead of waiting for the next manual
- * audit.
+ * @description Every path a tracked configuration file declares still resolves,
+ * so a config that names a deleted file fails loudly instead of waiting for the
+ * next manual audit.
  *
- * WHY THIS EXISTS. This repository accumulates documents that describe a
- * repository that no longer exists. Each of these was found by hand, one audit
- * at a time: `.fallowrc.json` had 17 of 18 `ignoreExports` entries pointing at
- * files that do not exist; `tsconfig.json` carried alias groups aimed at a
- * deleted directory; `contract-cordination.json` carried 16 dead `sharedPaths`;
- * `AGENTS.md` claimed a three-digit-plus file count for a suite that was
- * smaller; and the header of `scripts/test-partition.ts` carried six counts,
- * every one wrong. None of it was caught by a gate, because no gate read those
- * files.
+ * WHY THIS EXISTS. Each of these was found by hand, one audit at a time:
+ * `.fallowrc.json` had 17 of 18 `ignoreExports` entries pointing at files that
+ * do not exist; `tsconfig.json` carried alias groups aimed at a deleted
+ * directory; and `contract-cordination.json` carried 16 dead `sharedPaths`. None
+ * of it was caught by a gate, because no gate resolved those declarations
+ * against the tree.
  *
  * THE RULE THIS TEST OBEYS ITSELF: it DERIVES truth and never bakes it. Every
- * assertion reads the config or document in question and asks the filesystem
- * whether what it names still exists. There is no expected path list, no
- * expected count, and nothing to edit here when the repository grows or shrinks.
- * A test that hardcoded the suite size would be the same defect it exists to
- * catch, one level up — which is why {@link BAKED_COUNT_PATTERNS} rejects any
- * counts in prose rather than checking that a count is right.
+ * assertion reads the config in question and asks the filesystem whether what it
+ * names still exists. There is no expected path list, no expected count, and
+ * nothing to edit here when the repository grows or shrinks.
  *
  * Each guard is proved twice: once against the real repository, and once against
  * a planted defect fed straight to the same finder, so a guard that quietly
@@ -28,8 +22,8 @@
  *
  * SCOPE — what this guard does NOT cover. It proves a name resolves, not that it
  * resolves to the right thing: an alias aimed at the wrong existing file passes.
- * It scans the two prose surfaces that carried count claims (`AGENTS.md` and the
- * `scripts/test-partition.ts` header), not every document in the tree.
+ * It reads no documentation, because documentation is consult-only in this
+ * repository: prose drift is a reader's problem, never a failing check.
  *
  * Unit tier: file reads, JSON parsing and one directory walk. No child process,
  * no git, no database, no network.
@@ -51,32 +45,6 @@ const SKIPPED_TREES = new Set(["node_modules", ".git", "dist", ".worktrees", ".l
 
 /** Only configs with this basename shape declare compiler options a consumer resolves. */
 const TSCONFIG_NAME = /^tsconfig.*\.json$/;
-
-/**
- * The two prose surfaces that carried baked suite-size counts. `AGENTS.md` is
- * scanned whole; a `.ts` file is scanned through its header comment only, since
- * a count inside code is a constant, not prose.
- */
-const PROSE_FILES = ["AGENTS.md", "scripts/test-partition.ts"];
-
-/**
- * Count phrasing that must never appear as prose again: a three-digit-or-more
- * number (comma separators allowed, optional `+`) directly followed by
- * `files`/`tests`.
- *
- * NARROWED DELIBERATELY against the content that exists today. `AGENTS.md`
- * carries durations and sizes — "~9 minutes", "~42 s", "~48 s", "400-line
- * files", "40-line functions" — and none of them is a count of files or tests.
- * So the unit must be the literal word `files`/`tests` separated from the number
- * by whitespace only: a hyphenated "400-line files" is a size, and a duration
- * carries a time unit, so both are out of scope by construction rather than by
- * an exception list.
- */
-const BAKED_COUNT_PATTERNS = [
-  /\b(?:\d{1,3}(?:,\d{3})+|\d{3,})\+?\s+(?:test\s+)?(?:files|tests)\b/g,
-  /\b(?:one|two|three|four|five|six|seven|eight|nine)\s+(?:hundred|thousand)\+?\s+(?:test\s+)?(?:files|tests)\b/gi,
-  /\b(?:hundreds|thousands)\s+of\s+(?:test\s+)?(?:files|tests)\b/gi,
-];
 
 /** The slice of `.fallowrc.json` this guard reads. */
 interface FallowConfig {
@@ -152,11 +120,6 @@ function readRepositoryJson<T>(relative: string): T {
   return JSON.parse(readFileSync(path.join(REPO_ROOT, relative), "utf8")) as T;
 }
 
-/** Read a repository text file. */
-function readRepositoryText(relative: string): string {
-  return readFileSync(path.join(REPO_ROOT, relative), "utf8");
-}
-
 /** Every `ignoreExports[].file` in the fallow config that no longer exists. */
 function findDeadIgnoreExports(config: FallowConfig, resolves: Resolver): string[] {
   return (config.ignoreExports ?? [])
@@ -187,20 +150,6 @@ function findDeadSharedPaths(contract: CoordinationContract, resolves: Resolver)
   return (contract.sharedPaths ?? [])
     .filter((entry) => !resolves(entry))
     .map((entry) => `contract-cordination.json sharedPaths entry does not exist: ${entry}`);
-}
-
-/** The prose region of a document: the whole file, or a `.ts` file's header comment. */
-function proseRegion(relative: string, text: string): string {
-  if (!relative.endsWith(".ts")) return text;
-  return /^\/\*\*([\s\S]*?)\*\//.exec(text)?.[1] ?? "";
-}
-
-/** Every baked suite-size count in one document's prose, quoted with its file. */
-function findBakedCounts(relative: string, text: string): string[] {
-  const region = proseRegion(relative, text);
-  return BAKED_COUNT_PATTERNS.flatMap((pattern) =>
-    [...region.matchAll(pattern)].map((match) => `${relative} carries a baked suite-size count in prose: "${match[0]}"`),
-  );
 }
 
 describe("fallow ignoreExports guard", () => {
@@ -299,20 +248,3 @@ describe("guards are not silently vacuous", () => {
 
 });
 
-describe("prose baked-count guard", () => {
-  it("AGENTS.md and the test-partition header carry no baked suite-size count", () => {
-    const texts = PROSE_FILES.map((file) => readRepositoryText(file));
-    expect(texts.map((text, index) => proseRegion(PROSE_FILES[index] ?? "", text).trim().length > 0)).toEqual([true, true]);
-    expect(PROSE_FILES.flatMap((file, index) => findBakedCounts(file, texts[index] ?? ""))).toEqual([]);
-  });
-
-  it("the prose guard reports planted counts and ignores durations, hyphenated sizes and code", () => {
-    const planted = "Runs in ~9 minutes. The tree has 1300+ files, 12,000 tests and three hundred files. 400-line files are fine; ~42 s is a build.";
-    expect(findBakedCounts("AGENTS.md", planted)).toEqual([
-      'AGENTS.md carries a baked suite-size count in prose: "1300+ files"',
-      'AGENTS.md carries a baked suite-size count in prose: "12,000 tests"',
-      'AGENTS.md carries a baked suite-size count in prose: "three hundred files"',
-    ]);
-    expect(findBakedCounts("scripts/test-partition.ts", "/** Units run fast. */\nconst FILES = 918; // 918 files here is code, not prose\n")).toEqual([]);
-  });
-});

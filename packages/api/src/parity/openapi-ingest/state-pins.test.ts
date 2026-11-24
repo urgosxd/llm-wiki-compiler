@@ -73,8 +73,15 @@ describe("the state pins can fail", () => {
   it("rejects a node with no x-terminal-source", () => {
     expect(failureOf(() => terminalMembers("#/fabricated", { enum: ["queued"] })).join("\n")).toContain("x-terminal-source");
   });
+});
 
-  it("reads the settled set from the predicate, not from the union", () => {
+describe("the settled vocabulary is the constant the registry declares", () => {
+  it("reads the settled set from the registry's own constant, not from the union", () => {
+    // The scan starts on `registry.ts:59`, the doc comment above the constant, and lands on
+    // `registry.ts:60`, `const SETTLED_INGEST = new Set([...])`, because the comment line holds no
+    // quoted literal and does not end in `;`, so the scan continues to the next line. The predicate
+    // that consumes the constant (`isSettled`) opens further down. This pin reads the CONSTANT, so
+    // its title names the constant rather than the predicate it used to claim.
     const settled = membersFrom("packages/wiki/src/services/ingest/jobs/registry.ts", 59);
     expect(settled).toEqual(expect.arrayContaining(["succeeded", "unchanged", "failed"]));
   });

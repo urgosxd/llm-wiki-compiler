@@ -1,16 +1,22 @@
 /**
  * @file packages/api/src/parity/openapi-ingest/request-pins.test.ts
- * @description S1's request half, kept to the assertions that read the artifact itself: every
- * documented request body declares a validation kind, and a body the host does not
- * schema-validate says so in the place a client reads.
+ * @description S1's request half, kept to the one assertion that reads the artifact's own
+ * declaration: every documented request body names a validation kind.
  *
- * WHY THE FIELD, ENUM AND VALIDATOR PINS ARE NO LONGER HERE. Each of them resolved the line a
- * property cited and failed when that line stopped carrying the guard, the quoted enum member or
- * the `z.` validator. Those are citation checks over a document, and documentation is
- * consult-only (`AGENTS.md`, "Documentation is consult-only"): no gate may fail because a
- * document drifted, is uncited or is miscited. What the document promises a client is its own
- * shape — the validation kind it declares and the sentence it carries — and the surviving pins
- * assert exactly that, from the loaded artifact, without opening the code it cites.
+ * WHY THE FIELD, ENUM, VALIDATOR AND PROSE PINS ARE NO LONGER HERE. Each of them resolved the line
+ * a property cited, or read a `description` sentence, and failed when the document drifted.
+ * Documentation is consult-only (`AGENTS.md`, "Documentation is consult-only"): no gate may fail
+ * because a document drifted, is uncited or is miscited. The last prose assertion — that a
+ * `hand-rolled` body's description carries "not schema-validated" — went with them; what a client
+ * can rely on is the DECLARATION itself, which a generator reads and a human can falsify against
+ * the handler.
+ *
+ * THE DECLARATION IS STRUCTURE, NOT CONTENT. `x-validation` is the one place the artifact states
+ * how a body is checked, and an operation that names no kind leaves a generated client with nothing
+ * to say. This file therefore fails when the value is missing or outside the two legal spellings,
+ * and it deliberately does NOT check that a `schema` claim has a `z.` validator behind it: that
+ * check read prose and code together and was removed with the content pins (see the handoff note on
+ * `x-validation: "schema"`).
  *
  * Unit tier: file reads. No child process, no git, no network.
  */
@@ -18,17 +24,8 @@ import { describe, expect, it } from "vitest";
 import type { JsonObject, OperationEntry } from "./document.js";
 import { loadDocument, operationsOf, requestSchemaOf } from "./document.js";
 
-/** The sentence an operation with a hand-rolled body must carry, verbatim. */
-export const NO_SCHEMA_PHRASE = "not schema-validated";
-
 /** The legal values of one operation's `x-validation` declaration. */
 const VALIDATION_KINDS = ["schema", "hand-rolled"];
-
-/** The text of an operation's description, or `""` when it declares none. */
-function descriptionOf(operation: JsonObject): string {
-  const value = operation["description"];
-  return typeof value === "string" ? value : "";
-}
 
 /** The operations that declare a JSON request body. */
 function bodyOperations(): readonly { readonly entry: OperationEntry; readonly schema: JsonObject }[] {
@@ -45,15 +42,6 @@ describe("a request body claims only the validation the code performs", () => {
       const kind = schema["x-validation"];
       return typeof kind === "string" && VALIDATION_KINDS.includes(kind) ? [] : [`${entry.pointer} declares no usable x-validation`];
     });
-    expect(problems, problems.join("\n")).toEqual([]);
-  });
-
-  it("states in the description when a body is not schema-validated", () => {
-    const problems = bodyOperations().flatMap(({ entry, schema }) =>
-      schema["x-validation"] !== "hand-rolled" || descriptionOf(entry.node).includes(NO_SCHEMA_PHRASE)
-        ? []
-        : [`${entry.pointer} has a hand-rolled body but its description omits ${JSON.stringify(NO_SCHEMA_PHRASE)}`],
-    );
     expect(problems, problems.join("\n")).toEqual([]);
   });
 });

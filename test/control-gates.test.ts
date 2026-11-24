@@ -75,35 +75,6 @@ const ENV_EXEMPT: Readonly<Record<string, string>> = {};
 /** A string literal (kept) or a comment (dropped), so a `//` inside a string survives. */
 const STRING_OR_COMMENT = /"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 
-/** The gates `AGENTS.md` lists, in the order it lists them. */
-const GATE_COMMANDS = [
-  "pnpm exec tsc --noEmit",
-  "pnpm run typecheck:tests",
-  "pnpm run build",
-  "pnpm run test:affected",
-  "pnpm run fallow:ci",
-  "pnpm run lint",
-] as const;
-
-/** The commands the README block that follows `anchor` lists, in order. */
-function fencedCommands(text: string, anchor: string): string[] {
-  const start = text.indexOf(anchor);
-  const block = start === -1 ? null : /```bash\n([\s\S]*?)```/.exec(text.slice(start));
-  if (!block?.[1]) return [];
-  return block[1]
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-}
-
-/** The gate commands an `AGENTS.md` numbered list names, in order. */
-function numberedGateCommands(text: string): string[] {
-  return text
-    .split("\n")
-    .map((line) => /^\d+\. `([^`]+)`/.exec(line))
-    .flatMap((match) => (match?.[1] ? [match[1]] : []));
-}
-
 /** Read a repository file relative to this test file. */
 function readRepositoryFile(relative: string): string {
   return readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
@@ -337,17 +308,6 @@ describe("control gates — one source of truth", () => {
     expect(existsSync(new URL("../CLAUDE.md", import.meta.url))).toBe(false);
   });
 
-  it("lists the six gates in AGENTS.md", () => {
-    expect(numberedGateCommands(readRepositoryFile("AGENTS.md"))).toEqual([...GATE_COMMANDS]);
-  });
-
-  it("lists the same gates, in the same order, in README.md", () => {
-    const readme = fencedCommands(readRepositoryFile("README.md"), "Before committing code changes, run:");
-    expect(readme.length).toBeGreaterThan(0);
-    const positions = GATE_COMMANDS.map((command) => readme.indexOf(command));
-    expect(positions).not.toContain(-1);
-    expect([...positions].sort((left, right) => left - right)).toEqual(positions);
-  });
 });
 
 describe("control gates — the ESLint ratchet", () => {

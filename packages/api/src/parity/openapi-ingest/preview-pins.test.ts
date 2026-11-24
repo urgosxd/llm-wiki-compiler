@@ -2,25 +2,27 @@
  * @file packages/api/src/parity/openapi-ingest/preview-pins.test.ts
  * @description S2, S3 and S5 of `odd/tasks/job-lint-and-artifact-preview.md`: the document must
  * carry the read-only preview, the fields it really answers with, and the one thing it CANNOT
- * carry.
+ * carry — as ARTIFACT shape, never as prose.
  *
  * WHY THE FIELD LIST IS ASSERTED AS LITERAL ARTIFACT CONTENT. Documentation is consult-only
- * (`AGENTS.md`, "Documentation is consult-only"): no gate may fail because a citation in the
- * artifact moved. A documented field is still a promise to a client, so the promise is pinned
- * against the artifact itself — the held write is exactly `slug` and `writeStatus`, and the
- * surface a preview may never model is refused by name. What is deliberately NOT pinned here is
- * member parity with the interface the document cites: a citation that drifted would redden
- * that comparison while telling nobody anything about the promise a client reads.
+ * (`AGENTS.md`, "Documentation is consult-only"): no gate may fail because a citation or a
+ * sentence in the artifact moved. A documented field is still a promise to a client, so the
+ * promise is pinned against the artifact itself — the held write is exactly `slug` and
+ * `writeStatus`, and the surface a preview may never model is refused by name. Two assertion
+ * classes that used to sit beside these were removed with the rest of the content pins: member
+ * parity with the interface the document cites (a citation that drifted reddened it while telling
+ * nobody anything about the promise a client reads), and the `description` sentences that said
+ * what the preview cannot transport.
  *
  * WHY THE ABSENT FIELD GETS A PIN OF ITS OWN. `StoredWikiWrite` carries `input`, the caller's own
  * source document. A preview that echoed it would turn a pending record into a read path for a
  * document (the record read is capped at 16MB, `pending-store.ts:92`) that the listing already
- * refuses to ship. Absence is the requirement, so a `input` property fails by name.
+ * refuses to ship. Absence is the requirement, so an `input` property fails by name.
  *
- * WHY THE COMPILED PAGES ARE DECLARED AND NOT MODELLED (S5). The record holds no compiled pages:
- * `services/resolution/types.ts:25-28` states the pages do not exist yet, because they are
- * produced BY the commit. Modelling a `pages` field would model a field that is empty in every
- * production answer, so the document must SAY the gap and must carry no field for it.
+ * WHY THE COMPILED PAGES ARE REFUSED AS A FIELD (S5). The record holds no compiled pages: they are
+ * produced BY the commit, so a `pages` field would be empty in every production answer. The
+ * artifact's prose may say so — that is the document's business, and no test here reads it — but
+ * the FIELD is refused, because a modelled gap is a promise to serve nothing.
  *
  * Unit tier: file reads. No child process, no git, no network.
  */
@@ -28,7 +30,7 @@ import { describe, expect, it } from "vitest";
 import type { JsonObject } from "./document.js";
 import { isJsonObject, loadDocument, resolveLocalRef, schemaByAnchor } from "./document.js";
 import { failureOf } from "./report.js";
-import { descriptionOf, operationAt } from "./selectors.js";
+import { operationAt } from "./selectors.js";
 
 /** The operation this file is about. */
 export const PREVIEW_OPERATION = "POST /api/ingest/resolutions/{token}/preview";
@@ -38,15 +40,6 @@ export const PREVIEW_SCHEMA_ANCHOR = "interface PendingResolutionPreview";
 
 /** The interface the held write is answered from, without the caller's own document. */
 export const HELD_WRITE_SCHEMA_ANCHOR = "interface HeldWikiWritePreview";
-
-/** S5: the sentence that declares the compiled pages as untransportable before the decision. */
-export const PAGES_GAP_PHRASE = "the compiled pages do not exist yet";
-
-/** S3, S5: the sentence that says why the caller's own document is not echoed. */
-export const NOT_ECHOED_PHRASE = "the caller's own source document";
-
-/** S8: the reason the preview cannot fire in production, in the document's own words. */
-export const PREVIEW_UNREACHABLE_REASON = "classifyThreats";
 
 /** Properties a preview may never declare: a document, a path, a handle, or the pages. */
 const FORBIDDEN_PREVIEW_PROPERTIES = /^(input|document|body|pages|diff|handle|path|artifactPath)$/i;
@@ -81,7 +74,7 @@ function heldWriteNode(doc: JsonObject): { readonly pointer: string; readonly no
 }
 
 describe("the preview is documented as the read-only route the dispatcher serves", () => {
-  it("declares the POST on one token, keyed by the pending token, with no request body", () => {
+  it("declares no request body, because it answers from the record alone", () => {
     const problems = failureOf(() => {
       const operation = previewOperation();
       if (operation["requestBody"] !== undefined) {
@@ -91,7 +84,7 @@ describe("the preview is documented as the read-only route the dispatcher serves
     expect(problems, problems.join("\n")).toEqual([]);
   });
 
-  it("documents the token parameter as required, with the store's own grammar", () => {
+  it("documents the token parameter as required, carrying the pattern this suite pins", () => {
     const problems = failureOf(() => {
       const operation = previewOperation();
       const parameters = operation["parameters"];
@@ -107,11 +100,10 @@ describe("the preview is documented as the read-only route the dispatcher serves
 });
 
 describe("the preview documents the fields it answers with (S3)", () => {
-  it("documents the held write as slug and writeStatus, without the caller's own source document", () => {
+  it("documents the held write as exactly slug and writeStatus", () => {
     const doc = loadDocument();
     const held = heldWriteNode(doc);
     expect([...documentedProperties(held.node)].sort()).toEqual(["slug", "writeStatus"]);
-    expect(descriptionOf(held.node)).toContain(NOT_ECHOED_PHRASE);
   });
 
   it("declares no field for the document, a path, a handle, the pages or a diff", () => {
@@ -122,21 +114,10 @@ describe("the preview documents the fields it answers with (S3)", () => {
   });
 });
 
-describe("the document declares what cannot be transported (S5)", () => {
-  it("says the compiled pages do not exist before the decision", () => {
-    const doc = loadDocument();
-    const said = [previewOperation(), schemaByAnchor(doc, PREVIEW_SCHEMA_ANCHOR).node]
-      .map((node) => descriptionOf(node))
-      .join("\n");
-    expect(said, `the preview must state ${JSON.stringify(PAGES_GAP_PHRASE)}`).toContain(PAGES_GAP_PHRASE);
-  });
-
-  it("marks the preview unreachable today, naming the classifier no production caller supplies", () => {
+describe("the preview declares its own reachability (S5)", () => {
+  it("marks the preview unreachable today", () => {
     const operation = previewOperation();
     expect(operation["x-reachable-today"]).toBe(false);
-    expect(descriptionOf(operation), `the preview must name ${PREVIEW_UNREACHABLE_REASON}`).toContain(
-      PREVIEW_UNREACHABLE_REASON,
-    );
   });
 });
 

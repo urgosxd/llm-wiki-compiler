@@ -1,121 +1,49 @@
 /**
  * @file packages/api/src/parity/openapi-ingest/caveats.test.ts
- * @description S3, S4 and S8: the honest caveats live in the document as `description` text
- * and cannot be deleted without reddening this file.
+ * @description S3's artifact pins for the job schema: the `lint` reference, the fields it requires,
+ * the verdict enum a client branches on, the artifact fields the job response refuses, and the
+ * threat-count property list against the vocabulary the CODE declares.
  *
- * WHY THE CAVEATS ARE PINNED AS STRINGS. A caveat is the one part of a contract nobody is
- * forced to keep: it is prose, it describes what a client must NOT expect, and the next
- * person polishing the document deletes it as noise. Every caveat here therefore has a
- * distinctive phrase and a named place it must appear, so removing the sentence fails the
- * same way removing a field does.
+ * WHY THE CAVEAT PHRASES ARE GONE. Documentation is consult-only (`AGENTS.md`, "Documentation is
+ * consult-only"): no gate may fail because a document drifted, is uncited, miscited or short of a
+ * count. This file used to pin six sentences of `description` prose — "unreachable in production",
+ * "carried whenever a classifier observed the run", "means lint did not run", "an absent level means
+ * not reported", "dry-run by default", "confirm" — plus the prefix a deprecated operation reason
+ * had to carry and the "always 0" sentence a threat count was forbidden to use. Every one of them
+ * reddened on a paragraph edit while telling a client nothing its field list did not already say,
+ * and the policy forbids re-adding a content pin. Prose is not asserted here any more; what a
+ * client is PROMISED is the artifact's own shape.
  *
- * WHERE EACH PHRASE MUST LIVE — the contract this file imposes on T3:
- *   - `POST /api/ingest` description    → {@link UNREACHABLE_409_PHRASE} (S3: the HIGH tier has
- *     no production producer, so the 409 is answered by nobody today);
- *   - the `IngestJob` schema            → {@link LINT_ON_OBSERVATION_PHRASE} and
- *     {@link LINT_ABSENT_MEANS_NOT_RUN_PHRASE} (S1 of `job-lint-and-artifact-preview.md`, as
- *     widened by `wire-classify-threats.md`: the lint phase is carried WHENEVER a classifier
- *     observed the run, a pass and a refusal alike, and a reader tells "lint ran and found
- *     nothing" from "lint did not run" by KEY PRESENCE on `IngestJob.lint` — never by `blocked`
- *     and never by a zero count);
- *   - the `findingsByThreat` node       → {@link NOT_REPORTED_PHRASE} (S5: a threat level the
- *     verdict did not carry is ABSENT, and absence means NOT REPORTED rather than "none found",
- *     because a promised zero is a field that is empty in production);
- *   - the `classification-log/prune` operation → {@link DRY_RUN_PHRASE} and
- *     {@link CONFIRM_PHRASE} (S3: both transports);
- *   - any node that mentions `contradiction_cases` or `page_override` → `deprecated: true`
- *     plus a reason (S4).
+ * WHAT SURVIVES, AND WHY EACH IS STRUCTURE AND NOT PROSE:
+ *   - `IngestJob.lint` is a `$ref` into `JobLintState`, so the block is typed as documented;
+ *   - `JobLintState.required` names exactly the fields the schema documents, and nothing else —
+ *     compared INSIDE the artifact, so an undocumented requirement and an unrequired field both
+ *     fail;
+ *   - the verdict enum documents `proceed` and `review`, the two members a run can carry;
+ *   - no job schema models `pages`, `preview`, `diff` or `artifact`: the preview is a ROUTE;
+ *   - no threat level is `required`, because a level the verdict did not carry is ABSENT;
+ *   - `findingsByThreat` documents exactly the members of the `Threat` union, read from the union
+ *     rather than copied here.
  *
- * WHY THE `lint` PROPERTY WAS A PROHIBITION, THEN A REFUSAL-ONLY PIN, AND IS NOW A PASS-AND-REFUSAL
- * PIN. While the job carried no lint state, S8 said the absence must be marked as a gap RATHER THAN
- * modelled, and the property was refused by name. The job then CARRIED that state on a refusal
- * (`JobLintState`, filled by a verdict that refused the run) and the prohibition was inverted into
- * the refusal-only pins. Since the wiki ingest service supplies a classifier, a PASSING run carries
- * `verdict: "proceed"` too, so the pins now require the block on every observed run and the two
- * phrases above name the surviving distinction instead of the retired one: absent means lint did
- * not run. What has never changed is the prohibition on modelling an artifact: `pages`, `preview`,
- * `diff` and `artifact` stay refused on every job schema, because the preview is a ROUTE and not a
- * job field.
- *
- * WHY THE THREAT COUNTS GET THEIR OWN PINS. The first version of that field modelled every level as
- * required and documented MEDIUM and LOW as "Always 0", which is guaranteed-empty contract surface:
- * a client renders it as "no medium finding exists" and is wrong whenever the classifier returned
- * one. A level the verdict did not carry is ABSENT, so the pins below refuse a required level, a
- * level documented at zero, and a level the `Threat` union does not declare — the last one read from
- * the union rather than copied here.
+ * WHY THE LEVEL LIST IS STILL READ FROM THE CODE. The union is vocabulary, not documentation: a
+ * fourth level added to `Threat` must appear in the artifact, and a level the union does not
+ * declare is invented contract surface a client would branch on. That comparison is between two
+ * declarations of the same vocabulary and opens no document prose.
  *
  * Unit tier: file reads. No child process, no git, no network.
  */
 import { describe, expect, it } from "vitest";
 import type { JsonObject } from "./document.js";
-import { isJsonObject, loadDocument, operationsOf, schemasOf } from "./document.js";
+import { isJsonObject } from "./document.js";
 import { membersFrom } from "./literals.js";
-import { failureOf } from "./report.js";
-import { assertNoForbiddenJobProperties, descriptionOf, operationAt, schemaAnchored } from "./selectors.js";
+import { assertNoForbiddenJobProperties, schemaAnchored } from "./selectors.js";
 import { sourceLines } from "./source-text.js";
-
-/** S3: the sentence that says the blocking tier has no production producer. */
-export const UNREACHABLE_409_PHRASE = "unreachable in production";
-
-/** S1: the sentence that says the lint phase is carried whenever a classifier observed the run. */
-export const LINT_ON_OBSERVATION_PHRASE = "carried whenever a classifier observed the run";
-
-/** S1: the sentence that says an ABSENT record means lint did not run, and why that is the distinction. */
-export const LINT_ABSENT_MEANS_NOT_RUN_PHRASE = "means lint did not run";
-
-/** S5: the sentence that says an ABSENT threat level means NOT REPORTED, never "none found". */
-export const NOT_REPORTED_PHRASE = "an absent level means not reported";
 
 /** The file that declares the threat vocabulary, and the union that names every level. */
 const THREAT_SOURCE = "packages/foundation/src/lint-threat.ts";
 
 /** The opening of the union whose members are the levels a count may be keyed by. */
 const THREAT_UNION = "export type Threat =";
-
-/** S3: the prune default on both transports. */
-export const DRY_RUN_PHRASE = "dry-run by default";
-
-/** S3: the flag destruction requires. */
-export const CONFIRM_PHRASE = "confirm";
-
-/** S4: the operations that have no implementation and must be marked if they appear at all. */
-export const UNIMPLEMENTED_TOKENS = ["contradiction_cases", "page_override"];
-
-/** One message per way a node can mention an unimplemented operation without marking it. */
-function deprecationProblems(pointer: string, node: JsonObject): readonly string[] {
-  return failureOf(() => {
-    const mentioned = UNIMPLEMENTED_TOKENS.filter((token) => JSON.stringify(node).includes(token));
-    if (mentioned.length === 0) return;
-    if (node["deprecated"] !== true) throw new Error(`${pointer} mentions ${mentioned.join(", ")} but is not deprecated: true`);
-    if (!/no implementation|no store|unwritten/i.test(descriptionOf(node))) {
-      throw new Error(`${pointer} is deprecated with no reason naming why`);
-    }
-  });
-}
-
-/** True when the phrase appears in the description of any of the given nodes. */
-function phraseIn(phrase: string, nodes: readonly JsonObject[]): boolean {
-  return nodes.some((node) => descriptionOf(node).toLowerCase().includes(phrase.toLowerCase()));
-}
-
-describe("the caveats a client must not have to guess at", () => {
-  it("says the 409 is unreachable in production on POST /api/ingest", () => {
-    const operation = operationAt("POST", "/api/ingest");
-    expect(phraseIn(UNREACHABLE_409_PHRASE, [operation]), `POST /api/ingest must state ${JSON.stringify(UNREACHABLE_409_PHRASE)}`).toBe(true);
-  });
-
-  it("states when the lint phase is carried, and that an absent key means lint did not run", () => {
-    const job = schemaAnchored("export interface IngestJob");
-    expect(phraseIn(LINT_ON_OBSERVATION_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(LINT_ON_OBSERVATION_PHRASE)}`).toBe(true);
-    expect(phraseIn(LINT_ABSENT_MEANS_NOT_RUN_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(LINT_ABSENT_MEANS_NOT_RUN_PHRASE)}`).toBe(true);
-  });
-
-  it("states the prune dry-run default and the confirm gate", () => {
-    const prune = operationAt("POST", "/stacks/{stackId}/classification-log/prune");
-    expect(phraseIn(DRY_RUN_PHRASE, [prune])).toBe(true);
-    expect(phraseIn(CONFIRM_PHRASE, [prune])).toBe(true);
-  });
-});
 
 /** The property node of a schema, by name, or `undefined` when it declares none. */
 function propertyNodeOf(schema: JsonObject, name: string): JsonObject | undefined {
@@ -145,8 +73,7 @@ describe("the job schema carries the lint phase the code now has", () => {
     const lint = schemaAnchored("export interface JobLintState");
     const documented = [...documentedProperties(lint)].sort();
     // Compared INSIDE the artifact: a field the schema documents without requiring it, or `required`
-    // naming a field it does not document, fails here. The field LIST itself is no longer read out
-    // of the cited interface — documentation is consult-only, so no pin may fail over a citation.
+    // naming a field it does not document, fails here.
     expect([...(lint["required"] as readonly string[])].sort(), JSON.stringify(documented)).toEqual(documented);
   });
 
@@ -191,11 +118,7 @@ describe("the threat counts document only the levels the verdict carries (S5)", 
     expect(Array.isArray(required) ? required : [], "a required level promises a count the verdict does not carry").toEqual([]);
   });
 
-  it("says in the node's own words that an absent level is not reported", () => {
-    expect(descriptionOf(threatCountsNode()), `findingsByThreat must state ${JSON.stringify(NOT_REPORTED_PHRASE)}`).toContain(NOT_REPORTED_PHRASE);
-  });
-
-  it("documents the code's threat levels, none promised at zero", () => {
+  it("documents exactly the code's threat levels, each with a schema", () => {
     const counts = threatCountsNode();
     // The documented keys are the union's members, read from the source: a fourth level added to
     // `Threat` fails here until the document carries it, and a level the union does not declare
@@ -203,32 +126,8 @@ describe("the threat counts document only the levels the verdict carries (S5)", 
     expect([...documentedProperties(counts)].sort()).toEqual([...threatMembers()]);
     const problems = documentedProperties(counts).flatMap((name) => {
       const pointer = `#/components/schemas/JobLintState/properties/findingsByThreat/properties/${name}`;
-      const node = propertyNodeOf(counts, name);
-      if (node === undefined) return [`${pointer} declares no schema`];
-      // "Always 0" is the sentence that made MEDIUM and LOW guaranteed-empty fields in a consumed
-      // contract: a client renders it as "no finding of this class", which is not what it means.
-      return /always 0\b/i.test(descriptionOf(node)) ? [`${pointer} is documented as a count that is always 0`] : [];
+      return propertyNodeOf(counts, name) === undefined ? [`${pointer} declares no schema`] : [];
     });
     expect(problems, problems.join("\n")).toEqual([]);
-  });
-});
-
-describe("an operation that cannot fire is marked, not modelled", () => {
-  it("marks any unimplemented operation deprecated with a reason", () => {
-    const nodes: readonly { readonly pointer: string; readonly node: JsonObject }[] = [
-      ...operationsOf(loadDocument()).map((entry) => ({ pointer: entry.pointer, node: entry.node })),
-      ...schemasOf(loadDocument()).map((entry) => ({ pointer: entry.pointer, node: entry.node })),
-    ];
-    expect(nodes.flatMap(({ pointer, node }) => deprecationProblems(pointer, node))).toEqual([]);
-  });
-
-  it("reports a node that mentions one without deprecating it", () => {
-    const fabricated: JsonObject = { description: "the page_override store is coming" };
-    expect(deprecationProblems("#/fabricated", fabricated).join("\n")).toContain("not deprecated");
-  });
-
-  it("accepts the same node once it is deprecated with a reason", () => {
-    const marked: JsonObject = { description: "page_override: no implementation exists", deprecated: true };
-    expect(deprecationProblems("#/fabricated", marked)).toEqual([]);
   });
 });
