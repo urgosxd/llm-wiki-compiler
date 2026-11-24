@@ -33,7 +33,6 @@ import { sql } from "drizzle-orm";
 import { expect } from "vitest";
 
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
-import { lintKgStack } from "../../core/lint/lint-stack.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../../core/rdf/rules.js";
 import { createRequireApiKey } from "../../auth.js";
 import { parseConfig } from "../../config.js";
@@ -234,12 +233,19 @@ export async function declareOntology(stackId: string, ontology: unknown): Promi
  * they compiled CARRIES findings, so that an ingest succeeding is evidence about a graph with
  * something to block on rather than about an empty one.
  *
+ * The read is the production one, {@link readStackFindings} — every finding the Stack's lint run
+ * composes, ids already stamped, and filtered by NOTHING. It is deliberately the UNFILTERED read:
+ * one case accepts a finding and then asserts this read STILL reports it, which is what separates
+ * an acceptance filter from a detector that stopped finding a cycle. Reaching it through the gate
+ * module's re-export rather than the lint module keeps this fixture inside the ingest-path
+ * vocabulary confinement (`core/lint/lint-verdict.test.ts`), whose allowed list is exact and which
+ * no non-test ingest-path file may widen.
+ *
  * @param stackId - The Stack to lint.
- * @returns The findings those stored rows produce, in the report's order.
+ * @returns The findings those stored rows produce, in the report's order, each carrying its id.
  */
 export async function realFindings(stackId: string): Promise<readonly KgIdentifiedFinding[]> {
-  const lint = await withFixtureTenant(database(), { stackId }, (tx) => lintKgStack(tx, stackId));
-  return lint.findings;
+  return withFixtureTenant(database(), { stackId }, (tx) => readStackFindings(tx, stackId));
 }
 
 /**
