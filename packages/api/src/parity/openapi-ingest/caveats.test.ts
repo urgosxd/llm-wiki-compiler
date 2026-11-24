@@ -12,9 +12,12 @@
  * WHERE EACH PHRASE MUST LIVE — the contract this file imposes on T3:
  *   - `POST /api/ingest` description    → {@link UNREACHABLE_409_PHRASE} (S3: the HIGH tier has
  *     no production producer, so the 409 is answered by nobody today);
- *   - the `IngestJob` schema            → {@link LINT_ON_REFUSAL_PHRASE} and
- *     {@link LINT_NO_PROCEED_PHRASE} (S1 of `job-lint-and-artifact-preview.md`: the lint phase is
- *     carried ONLY on a refusal, and a pass is not carried at all);
+ *   - the `IngestJob` schema            → {@link LINT_ON_OBSERVATION_PHRASE} and
+ *     {@link LINT_ABSENT_MEANS_NOT_RUN_PHRASE} (S1 of `job-lint-and-artifact-preview.md`, as
+ *     widened by `wire-classify-threats.md`: the lint phase is carried WHENEVER a classifier
+ *     observed the run, a pass and a refusal alike, and a reader tells "lint ran and found
+ *     nothing" from "lint did not run" by KEY PRESENCE on `IngestJob.lint` — never by `blocked`
+ *     and never by a zero count);
  *   - the `findingsByThreat` node       → {@link NOT_REPORTED_PHRASE} (S5: a threat level the
  *     verdict did not carry is ABSENT, and absence means NOT REPORTED rather than "none found",
  *     because a promised zero is a field that is empty in production);
@@ -23,13 +26,16 @@
  *   - any node that mentions `contradiction_cases` or `page_override` → `deprecated: true`
  *     plus a reason (S4).
  *
- * WHY THE `lint` PROPERTY WAS A PROHIBITION AND IS NOW A PIN. While the job carried no lint state,
- * S8 said the absence must be marked as a gap RATHER THAN modelled, and the property was refused by
- * name. The job now CARRIES that state (`JobLintState`, filled only by a verdict that refused the
- * run), so the prohibition is inverted: the property must be present, referenced, typed as the code
- * declares it, and sourced. What does NOT change is the prohibition on modelling an artifact: `pages`,
- * `preview`, `diff` and `artifact` stay refused on every job schema, because the preview is a ROUTE
- * and not a job field.
+ * WHY THE `lint` PROPERTY WAS A PROHIBITION, THEN A REFUSAL-ONLY PIN, AND IS NOW A PASS-AND-REFUSAL
+ * PIN. While the job carried no lint state, S8 said the absence must be marked as a gap RATHER THAN
+ * modelled, and the property was refused by name. The job then CARRIED that state on a refusal
+ * (`JobLintState`, filled by a verdict that refused the run) and the prohibition was inverted into
+ * the refusal-only pins. Since the wiki ingest service supplies a classifier, a PASSING run carries
+ * `verdict: "proceed"` too, so the pins now require the block on every observed run and the two
+ * phrases above name the surviving distinction instead of the retired one: absent means lint did
+ * not run. What has never changed is the prohibition on modelling an artifact: `pages`, `preview`,
+ * `diff` and `artifact` stay refused on every job schema, because the preview is a ROUTE and not a
+ * job field.
  *
  * WHY THE THREAT COUNTS GET THEIR OWN PINS. The first version of that field modelled every level as
  * required and documented MEDIUM and LOW as "Always 0", which is guaranteed-empty contract surface:
@@ -52,11 +58,11 @@ import { assertXSourceHolds, splitXSource, xSourceString } from "./x-source.js";
 /** S3: the sentence that says the blocking tier has no production producer. */
 export const UNREACHABLE_409_PHRASE = "unreachable in production";
 
-/** S1: the sentence that says the lint phase is carried ONLY when a verdict refused the run. */
-export const LINT_ON_REFUSAL_PHRASE = "carried only when a verdict refused";
+/** S1: the sentence that says the lint phase is carried whenever a classifier observed the run. */
+export const LINT_ON_OBSERVATION_PHRASE = "carried whenever a classifier observed the run";
 
-/** S1: the sentence that says a passing verdict is NOT carried, and why that is a measurement. */
-export const LINT_NO_PROCEED_PHRASE = "proceed verdict is not carried";
+/** S1: the sentence that says an ABSENT record means lint did not run, and why that is the distinction. */
+export const LINT_ABSENT_MEANS_NOT_RUN_PHRASE = "means lint did not run";
 
 /** S5: the sentence that says an ABSENT threat level means NOT REPORTED, never "none found". */
 export const NOT_REPORTED_PHRASE = "an absent level means not reported";
@@ -99,10 +105,10 @@ describe("the caveats a client must not have to guess at", () => {
     expect(phraseIn(UNREACHABLE_409_PHRASE, [operation]), `POST /api/ingest must state ${JSON.stringify(UNREACHABLE_409_PHRASE)}`).toBe(true);
   });
 
-  it("states when the lint phase is carried, and that a pass is not", () => {
+  it("states when the lint phase is carried, and that an absent key means lint did not run", () => {
     const job = schemaAnchored("export interface IngestJob");
-    expect(phraseIn(LINT_ON_REFUSAL_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(LINT_ON_REFUSAL_PHRASE)}`).toBe(true);
-    expect(phraseIn(LINT_NO_PROCEED_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(LINT_NO_PROCEED_PHRASE)}`).toBe(true);
+    expect(phraseIn(LINT_ON_OBSERVATION_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(LINT_ON_OBSERVATION_PHRASE)}`).toBe(true);
+    expect(phraseIn(LINT_ABSENT_MEANS_NOT_RUN_PHRASE, [job]), `the IngestJob schema must state ${JSON.stringify(LINT_ABSENT_MEANS_NOT_RUN_PHRASE)}`).toBe(true);
   });
 
   it("states the prune dry-run default and the confirm gate", () => {
@@ -156,13 +162,18 @@ describe("the job schema carries the lint phase the code now has", () => {
     expect(problems, problems.join("\n")).toEqual([]);
   });
 
-  it("documents no verdict a passing run could be rendered from", () => {
+  it("documents the verdict a passing run carries, and the ones a refusal can", () => {
     const lint = schemaAnchored("export interface JobLintState");
     const verdict = propertyNodeOf(lint, "verdict");
     const members = verdict?.["enum"];
     expect(Array.isArray(members), "the lint verdict must document its enum").toBe(true);
-    // `proceed` is the one member the job NEVER carries: the field exists only on a refusal.
-    expect(members).not.toContain("proceed");
+    // `proceed` is what a PASSING run carries, so a client can tell "lint ran and found nothing"
+    // from an absent record. It was the one member this enum used to forbid, when the block was
+    // written only on a refusal; the code widened `JobLintState.verdict` to the whole
+    // `LintDecision` union and this pin moves with it rather than being dropped.
+    expect(members, "a passing run carries `proceed`, so the enum must document it").toContain("proceed");
+    // The refusal member is still documented: a client branching on the vocabulary needs both.
+    expect(members, "a refusing run carries `review`").toContain("review");
   });
 
   it("models no field for pages, a preview, a diff or an artifact on any job schema", () => {
