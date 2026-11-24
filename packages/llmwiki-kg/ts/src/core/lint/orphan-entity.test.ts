@@ -46,7 +46,7 @@ function orphan(name: string): KgFinding {
     class: "entity",
     subject: name,
     message: `entity "${name}" has no relationship in this index`,
-    engine: "typescript",
+    engine: "deterministic",
     assumption: "closed-world",
   };
 }
@@ -106,14 +106,14 @@ describe("A5 — determinism: one order, whatever the rows say", () => {
 });
 
 describe("S3 — the finding names the engine that produced it and the assumption it rests on", () => {
-  it("says typescript and closed-world: the rule runs in TypeScript and reads absence as a violation", async () => {
+  it("says deterministic and closed-world: the rule reads absence as a violation", async () => {
     const findings = await lint("lint-orphan-engine", ["Ledger"], []);
 
     // A6's rule reads stored rows and reports a value nobody stored as a violation, so its pair is
-    // the closed-world TypeScript one. Pinned here so that moving the rule onto another substrate
-    // is a visible change to this line rather than a silent rewrite of what the finding claims.
+    // the deterministic closed-world one. Pinned here so that relabelling the rule is a visible
+    // change to this line rather than a silent rewrite of what the finding claims.
     expect(findings.map((finding) => [finding.engine, finding.assumption])).toEqual([
-      ["typescript", "closed-world"],
+      ["deterministic", "closed-world"],
     ]);
   });
 });

@@ -76,7 +76,7 @@ const ORPHAN_FINDING = {
   class: "entity",
   subject: "Ledger",
   message: 'entity "Ledger" has no relationship in this index',
-  engine: "typescript",
+  engine: "deterministic",
   assumption: "closed-world",
 } as const;
 
@@ -228,7 +228,7 @@ function orphan(subject: string, threat?: "HIGH"): KgFinding {
     class: "entity",
     subject,
     message: `entity "${subject}" has no relationship in this index`,
-    engine: "typescript",
+    engine: "deterministic",
     assumption: "closed-world",
     ...(threat === undefined ? {} : { threat }),
   };

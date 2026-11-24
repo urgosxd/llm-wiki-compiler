@@ -114,7 +114,7 @@ const BLOCKING_FINDING: KgIdentifiedFinding = {
   class: "relationship",
   subject: "runbook|deja sin efecto|política anterior",
   message: "Two stored documents assert predicates that contradict each other on this pair.",
-  engine: "typescript",
+  engine: "deterministic",
   assumption: "closed-world",
   threat: "HIGH",
   id: "kgf:0123456789abcdef",

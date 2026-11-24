@@ -67,8 +67,9 @@ const EMPLOYS_VIOLATION: KgFinding = {
     'relationship type "EMPLOYS" connects PERSON to COMPANY, which the ontology does not permit: ' +
     '"EMPLOYS" allows domains [COMPANY, ORGANIZATION] and ranges [PERSON]',
   // THE FLIP, in the commit that deleted the TypeScript comparison: the finding is now the shapes
-  // engine's, and `closed-world` is what a shape assumes — it reports what the graph does not hold.
-  engine: "shacl",
+  // engine's expression of the deterministic engine, and `closed-world` is what a shape assumes —
+  // it reports what the graph does not hold.
+  engine: "deterministic",
   assumption: "closed-world",
 };
 
@@ -179,7 +180,7 @@ describe("A9 — a Stack with nothing to compare", () => {
 });
 
 describe("S3 — A9 names the engine that produced it and the assumption it rests on", () => {
-  it("says shacl and closed-world, and names no engine this unit does not run", async () => {
+  it("says deterministic and closed-world, and names no engine this unit does not run", async () => {
     const findings = await lint("a9-engine", {
       ontology: EMPLOYS_ONTOLOGY,
       entityTypes: ["PERSON", "COMPANY"],
@@ -187,11 +188,12 @@ describe("S3 — A9 names the engine that produced it and the assumption it rest
     });
 
     expect(findings.map((finding) => [finding.engine, finding.assumption])).toEqual([
-      ["shacl", "closed-world"],
+      ["deterministic", "closed-world"],
     ]);
-    // S5: no OWL in this unit, so no finding may claim an entailment produced it. Asserted over
-    // the whole list rather than over the one finding, so an added engine label cannot hide here.
-    expect(findings.map((finding) => finding.engine)).not.toContain("owl");
+    // S5: no entailment and no model judgement in this unit, so no finding may claim one. Asserted
+    // over the whole list rather than over the one finding, so an added engine label cannot hide
+    // here; `semantic` is the label any such claim would have to carry.
+    expect(findings.map((finding) => finding.engine)).not.toContain("semantic");
   });
 });
 
@@ -234,7 +236,7 @@ describe("S1 — a result this projection cannot attribute is reported, never co
           `the shapes engine reported a violation on "${subject}" that this projection cannot ` +
           "attribute to a forbidden pair: the relationship or one of its endpoints states no entity " +
           "type in this Stack's projection",
-        engine: "shacl",
+        engine: "deterministic",
         assumption: "closed-world",
       },
     ]);

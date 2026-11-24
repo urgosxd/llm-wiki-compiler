@@ -261,10 +261,11 @@ function missingRelationFinding(unit: ChunkUnit, pair: Pair): KgFinding {
     message:
       `entities "${left}" and "${right}" co-occur in document ${unit.documentId} chunk ` +
       `${String(unit.chunkIndex)} but no relationship connects them`,
-    // `typescript` because this rule IS this file, and `closed-world` because the finding IS an
-    // absence: the pair is co-observed and no edge joins it. An open-world reading would say the
-    // edge may exist elsewhere and report nothing, which is the opposite of what A6 is for.
-    engine: "typescript",
+    // `deterministic` because a declared constraint settles this rule, and `closed-world` because
+    // the finding IS an absence: the pair is co-observed and no edge joins it. An open-world
+    // reading would say the edge may exist elsewhere and report nothing, which is the opposite of
+    // what A6 is for.
+    engine: "deterministic",
     assumption: "closed-world",
   };
 }

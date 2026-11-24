@@ -79,8 +79,10 @@ export function relationshipDomainRangeFinding(
       `which the ontology does not permit: "${pair.type}" allows domains ` +
       `[${constraint.domains.join(", ")}] and ranges [${constraint.ranges.join(", ")}]`,
     // A shape states what the graph requires and reports what it did not find: absence is
-    // evidence of absence here, never an entailment about a value that may exist elsewhere.
-    engine: "shacl",
+    // evidence of absence here, never an entailment about a value that may exist elsewhere. The
+    // constraint is what decides this finding, so the engine is the deterministic one; that a
+    // shape expressed it rather than this package's code is not a different reasoning system.
+    engine: "deterministic",
     assumption: "closed-world",
   };
 }
@@ -132,7 +134,7 @@ export function unattributedResultFinding(focusNode: string | undefined): KgFind
       `the shapes engine reported a violation on ${focusLabel(focusNode)} that this projection ` +
       "cannot attribute to a forbidden pair: the relationship or one of its endpoints states no " +
       "entity type in this Stack's projection",
-    engine: "shacl",
+    engine: "deterministic",
     assumption: "closed-world",
   };
 }

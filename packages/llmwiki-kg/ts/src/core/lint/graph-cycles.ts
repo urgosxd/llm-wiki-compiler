@@ -120,9 +120,9 @@ export function cycleFinding(type: string, path: readonly string[]): KgFinding {
     message:
       `declared acyclic relationship type "${type}" forms a cycle: ` +
       statedPath(path).join(" -> "),
-    // The traversal this package runs over the stored edges: not a shape, not an entailment, and
-    // never a model's judgement. Saying so is what lets a reader weigh the claim without reading it.
-    engine: "typescript",
+    // The traversal this package runs over the stored edges: a declared axiom over stored rows,
+    // not a model's judgement. Saying so is what lets a reader weigh the claim without reading it.
+    engine: "deterministic",
     // The axiom is declared and the edges are stored, so the cycle is a violation rather than an
     // open-world possibility: absence of a breaking edge is not what this finding rests on.
     assumption: "closed-world",

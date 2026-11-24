@@ -51,12 +51,13 @@
  * missing-value defect becomes an "inferred" fact nobody can check.
  *
  * So the pair travels IN the finding and not in the documentation: {@link FindingEngine} names the
- * validator that produced it and {@link FindingAssumption} names what that validator assumed about
- * the values it did not find. Both are REQUIRED, for the reason `tier` is required — an optional
- * field lets a producer stay silent, and a silent producer is indistinguishable from one nobody has
- * looked at yet. The honest label for a rule still implemented here is `typescript`, naming the
- * engine a rule WILL move to is the same defect as naming none at all, and that is why a migration
- * onto shapes flips this field in the same commit that deletes the old implementation.
+ * reasoning system that decided it and {@link FindingAssumption} names what that system assumed
+ * about the values it did not find. Both are REQUIRED, for the reason `tier` is required — an
+ * optional field lets a producer stay silent, and a silent producer is indistinguishable from one
+ * nobody has looked at yet. The honest label for a rule a declared constraint settles is
+ * `deterministic`, whatever expression of that constraint evaluated it: naming the engine a rule
+ * WILL move to is the same defect as naming none at all, and moving a rule from code onto shapes
+ * changes no reasoning, so it changes no label here.
  *
  * The two fields are NOT part of a finding's identity: `finding-id.ts` hashes an explicit array of
  * `[stackId, rule, class, subject, message, occurrence]`, so relabelling a rule onto another engine
@@ -142,15 +143,24 @@ export type KgTier = "deterministic" | "provider-judgement" | "derived-view";
 export type KgFindingClass = "entity" | "relationship";
 
 /**
- * Which validator produced a finding — the substrate, not the rule's vocabulary.
+ * Which of the two reasoning systems decided a finding — the reasoning, not the library.
  *
- * `typescript` is a rule this package evaluates in code, which is where every rule shipped today
- * runs. `shacl` is a shape evaluated by a shapes engine, `owl` is an entailment, and `jev` is a
- * judgement a model returned. Naming the engine is what lets a reader weigh a finding without
- * reading the rule: two findings can share a rule id, a severity and a class and still be
- * different kinds of claim.
+ * `deterministic` is everything a declared constraint settles: the rules this package evaluates in
+ * code, and the shapes a shapes engine evaluates over the same declaration. Which of those two
+ * expressed the rule is not a difference in ENGINE, because both read one closed set of stored
+ * rows against one declared constraint; the axis that actually differs between them is
+ * {@link FindingAssumption}, not this one.
+ *
+ * `semantic` is judgement rather than a constraint: a contradiction stated in natural language, a
+ * question of context, of ambiguity, of two spellings meaning one thing. JEV and the model decide
+ * those, and a library name is not what a reader weighs a finding by.
+ *
+ * Naming the engine is what lets a reader weigh a finding without reading the rule: two findings
+ * can share a rule id, a severity and a class and still be different kinds of claim. OWL is
+ * deliberately absent: this system never adopted a reasoner, so an `owl` value would claim a
+ * capability nothing here has. If OWL is ever adopted it enters as `deterministic` + `open-world`.
  */
-export type FindingEngine = "shacl" | "owl" | "jev" | "typescript";
+export type FindingEngine = "semantic" | "deterministic";
 
 /**
  * What a validator assumed about the values it did not find.
@@ -161,6 +171,9 @@ export type FindingEngine = "shacl" | "owl" | "jev" | "typescript";
  * `open-world` — absence is NOT evidence: an entailment states what follows from the stored rows
  * and stays silent about what it cannot see, because the value it wants may exist where this graph
  * cannot look. An unknown owner does not make a missing owner.
+ *
+ * `assumption` is the axis that distinguishes a SHACL presence check from an OWL entailment: if
+ * OWL is ever adopted it enters as `deterministic` + `open-world`, not as a third engine.
  */
 export type FindingAssumption = "closed-world" | "open-world";
 
@@ -191,12 +204,13 @@ export interface KgFinding {
   /** What the rule found, in one sentence, naming the subject and the declaration it judged. */
   readonly message: string;
   /**
-   * Which validator produced this finding. See {@link FindingEngine}.
+   * Which reasoning system decided this finding. See {@link FindingEngine}.
    *
    * Required: a finding that cannot say what produced it leaves the reader guessing at how far to
-   * trust it, and every rule in this package states `typescript` because that is where they run. A
-   * rule migrated onto shapes answers `shacl`, in the commit that deletes its TypeScript
-   * implementation and never before.
+   * trust it, and every rule in this package answers `deterministic`, because a declared constraint
+   * settles them all — whether this package's code or a shapes engine evaluates that constraint. A
+   * rule that ever judges meaning instead of a constraint answers `semantic`, in the commit that
+   * wires the judgement and never before.
    */
   readonly engine: FindingEngine;
   /**
@@ -205,8 +219,8 @@ export interface KgFinding {
    * Required, and required beside `engine` rather than folded into it, because the assumption is
    * the part a reader must not have to infer. Closed-world presence says "this graph requires the
    * value and does not hold it"; open-world entailment says "this follows from what is stored" and
-   * makes no claim about what is missing. Every `typescript` finding here is closed-world, because
-   * all of them treat a row nobody stored as a defect.
+   * makes no claim about what is missing. Every finding here is `deterministic` and closed-world,
+   * because all of them treat a row nobody stored as a defect.
    */
   readonly assumption: FindingAssumption;
   /**

@@ -182,7 +182,7 @@ const KG_FINDING: KgFinding = {
   class: "entity",
   subject: "Widget",
   message: 'entity type "Widget" is not declared in the index ontology',
-  engine: "typescript",
+  engine: "deterministic",
   assumption: "closed-world",
 };
 

@@ -76,7 +76,7 @@ const REPRESENTATIVE_FINDING: KgFinding = {
   class: "entity",
   subject: "Ledger",
   message: 'entity "Ledger" has no relationship in this index',
-  engine: "typescript",
+  engine: "deterministic",
   assumption: "closed-world",
 };
 
@@ -159,11 +159,11 @@ describe("S3 — the two new fields do not move a finding's id", () => {
 
   it("derives the same id when only the engine and the assumption differ", () => {
     // The derivation hashes `[stackId, rule, class, subject, message, occurrence]` and nothing
-    // else, so a finding relabelled onto another engine keeps its id — the accept surface still
-    // names the same finding after a migration instead of losing it.
+    // else, so a finding relabelled onto the other engine — a semantic judgement instead of a
+    // declared constraint — keeps its id: the accept surface still names the same finding.
     const relabelled: KgFinding = {
       ...REPRESENTATIVE_FINDING,
-      engine: "shacl",
+      engine: "semantic",
       assumption: "open-world",
     };
 

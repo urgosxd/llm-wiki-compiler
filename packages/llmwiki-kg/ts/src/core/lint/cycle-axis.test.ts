@@ -328,8 +328,8 @@ function expectCycleFinding(finding: KgFinding, path: readonly string[]): void {
   // The axiom is declared and the edges are stored, so a found cycle is a violation rather than
   // an open-world possibility.
   expect(finding.assumption).toBe("closed-world");
-  // The traversal this package runs itself: not a shape, and not an entailment.
-  expect(finding.engine).toBe("typescript");
+  // The traversal this package runs itself, over a declared axiom: deterministic, not a judgement.
+  expect(finding.engine).toBe("deterministic");
   expect(finding.message).toBe(expectedMessage(path));
   // S3: the subject IS the cycle key, so every rotation of this cycle names one finding.
   expect(finding.subject).toBe(expectedSubject(path));

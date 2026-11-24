@@ -54,7 +54,7 @@ const ACYCLICITY: KgFinding = {
   class: "relationship",
   subject: "ontology:acyclicity",
   message: "no relationship type is declared acyclic, so cycle validation is unavailable",
-  engine: "typescript",
+  engine: "deterministic",
   assumption: "closed-world",
 };
 
@@ -66,7 +66,7 @@ const ALIEN_UNDECLARED: KgFinding = {
   class: "entity",
   subject: "ALIEN_CONSTRUCT",
   message: 'entity type "ALIEN_CONSTRUCT" is not declared in the index ontology',
-  engine: "typescript",
+  engine: "deterministic",
   assumption: "closed-world",
 };
 
@@ -96,7 +96,7 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
         class: "entity",
         subject: "ALIEN_CONSTRUCT",
         message: 'entity type "ALIEN_CONSTRUCT" is not declared in the index ontology',
-        engine: "typescript",
+        engine: "deterministic",
         assumption: "closed-world",
       },
       {
@@ -106,7 +106,7 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
         class: "entity",
         subject: "COMPANY",
         message: 'ontology declares entity type "COMPANY" but no entity in this index uses it',
-        engine: "typescript",
+        engine: "deterministic",
         assumption: "closed-world",
       },
     ]);
@@ -130,7 +130,7 @@ describe("A8 — a type the rows use and the ontology does not declare, relation
         class: "relationship",
         subject: "DRIVES",
         message: 'relationship type "DRIVES" is not declared in the index ontology',
-        engine: "typescript",
+        engine: "deterministic",
         assumption: "closed-world",
       },
       {
@@ -140,7 +140,7 @@ describe("A8 — a type the rows use and the ontology does not declare, relation
         class: "relationship",
         subject: "SUPPLIES",
         message: 'ontology declares relationship type "SUPPLIES" but no relationship in this index uses it',
-        engine: "typescript",
+        engine: "deterministic",
         assumption: "closed-world",
       },
     ]);
@@ -164,7 +164,7 @@ describe("A8 — a declared ENTITY type the rows never use", () => {
         class: "entity",
         subject: "COMPANY",
         message: 'ontology declares entity type "COMPANY" but no entity in this index uses it',
-        engine: "typescript",
+        engine: "deterministic",
         assumption: "closed-world",
       },
     ]);
@@ -188,7 +188,7 @@ describe("A8 — a declared RELATIONSHIP type the rows never use", () => {
         class: "relationship",
         subject: "EMPLOYS",
         message: 'ontology declares relationship type "EMPLOYS" but no relationship in this index uses it',
-        engine: "typescript",
+        engine: "deterministic",
         assumption: "closed-world",
       },
     ]);
@@ -300,7 +300,7 @@ describe("A8 — a Stack that declared no ontology", () => {
 });
 
 describe("S3 — every A8 finding names the engine that produced it and the assumption it rests on", () => {
-  it("says typescript and closed-world on all three directions and on the acyclicity silence", async () => {
+  it("says deterministic and closed-world on all three directions and on the acyclicity silence", async () => {
     const fixture = await lint("lint-engine-pair", {
       ontology: { entityTypes: ["ORGANIZATION", "COMPANY"], relationshipTypes: ["SUPPLIES"] },
       entityTypes: ["ORGANIZATION", "ALIEN_CONSTRUCT"],
@@ -309,16 +309,16 @@ describe("S3 — every A8 finding names the engine that produced it and the assu
 
     // One pair per finding, never one default for the whole list: the acyclicity silence and both
     // halves of A8 are listed, so a rule that stated the pair on one direction and stayed silent on
-    // the other fails here. The pair itself is the closed-world TypeScript one because the rule
-    // reads stored rows, and pinned so that a later engine swap is a visible diff.
+    // the other fails here. The pair itself is the deterministic closed-world one because a declared
+    // constraint over stored rows decides the rule, and pinned so that a relabel is a visible diff.
     expect(
       fixture.findings.map((finding) => [finding.rule, finding.engine, finding.assumption]),
     ).toEqual([
-      ["kg.ontology-acyclicity-undeclared", "typescript", "closed-world"],
-      ["kg.type-undeclared", "typescript", "closed-world"],
-      ["kg.type-undeclared", "typescript", "closed-world"],
-      ["kg.type-unused", "typescript", "closed-world"],
-      ["kg.type-unused", "typescript", "closed-world"],
+      ["kg.ontology-acyclicity-undeclared", "deterministic", "closed-world"],
+      ["kg.type-undeclared", "deterministic", "closed-world"],
+      ["kg.type-undeclared", "deterministic", "closed-world"],
+      ["kg.type-unused", "deterministic", "closed-world"],
+      ["kg.type-unused", "deterministic", "closed-world"],
     ]);
   });
 });

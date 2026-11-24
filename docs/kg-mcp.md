@@ -315,15 +315,15 @@ stored rows rather than sending a request (`packages/llmwiki-kg/ts/src/mcp/dispa
 
 **One finding shape: eight required fields, one optional axis, and the id the report stamps.**
 `rule`, `severity`, `tier`, `class`, `subject`, `message`, `engine` and `assumption` are
-required and readonly (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:180-226`, members at
-`:182-211`), and the composed report serves each of them as a `KgIdentifiedFinding` — the eight
+required and readonly (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:193-240`, members at
+`:195-225`), and the composed report serves each of them as a `KgIdentifiedFinding` — the eight
 fields unchanged plus the `id` `accept_finding` accepts
-(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:240-243`). `severity`
-is the wiki linter's three — `error`, `warning`, `info` (`:122`) — and is never a provenance
-tier. `class` is `entity` or `relationship` (`:142`), because this schema carries no
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:254-257`). `severity`
+is the wiki linter's three — `error`, `warning`, `info` (`:123`) — and is never a provenance
+tier. `class` is `entity` or `relationship` (`:143`), because this schema carries no
 discriminator column: a row's class is the table it lives in, and a count of "findings" over a
 graph with two classes is a number whose unit is unknown. The ninth, `threat`, is **optional
-on the type only** (`:225`): an absent value means "the default my severity implies", the
+on the type only** (`:239`): an absent value means "the default my severity implies", the
 blocking tier is reachable only by a rule that declares it, and because `JSON.stringify` omits
 a field that is not there, no finding in this payload carries `threat` today — no shipped rule
 declares one.
@@ -332,18 +332,21 @@ declares one.
 answers a different question from the severity: not how bad the finding is but whether it can
 be reproduced. `deterministic` means it follows from stored rows alone, with no model in the
 loop; `provider-judgement` and `derived-view` are named in the union and emitted by nothing
-yet (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:133`). The field is required rather than
-optional (`:186`) because a missing tier reads as "unknown provenance" in a report where every
+yet (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:134`). The field is required rather than
+optional (`:199`) because a missing tier reads as "unknown provenance" in a report where every
 other finding has one.
 
 **Every finding names the engine that produced it and the assumption it rests on.** The two
 fields are required and readonly, and they answer a question neither the severity nor the tier
-can answer: what KIND of claim is this, and how far does it reach. `engine` is one of four —
-`shacl`, `owl`, `jev`, `typescript` (`packages/llmwiki-kg/ts/src/core/lint/findings.ts:153`) —
-and `assumption` is one of two, `closed-world` or `open-world` (`:165`). Neither is part of a
+can answer: what KIND of claim is this, and how far does it reach. `engine` names one of exactly
+two reasoning systems — `semantic` or `deterministic`
+(`packages/llmwiki-kg/ts/src/core/lint/findings.ts:163`) — and `assumption` is one of two,
+`closed-world` or `open-world` (`:178`). Neither is part of a
 finding's identity: the id hashes an explicit `[stackId, rule, class, subject, message,
 occurrence]` (`packages/llmwiki-kg/ts/src/core/lint/finding-id.ts:82`), so relabelling a rule
-onto another engine does not rename a finding a consumer already holds.
+onto another engine does not rename a finding a consumer already holds — pinned by
+`core/lint/finding-id.test.ts`, which derives one `kgf:` id for the same content under both
+engine values.
 
 **Closed-world presence says absence is a violation; open-world entailment says absence is not
 evidence.** A closed-world finding is about a value that something in this graph requires and
@@ -353,21 +356,35 @@ exist where this graph cannot look, so it claims nothing about what is missing: 
 is not an inferred owner. That is why every entailment is open-world by construction, and why
 the two must never share one list unlabelled — mixing them is how a missing-owner bug becomes
 an "inferred fact" nobody can check. A9 is the concrete case in this delivery: the sentence it
-emits is the sentence the TypeScript rule emitted, and only the two labels beside it changed.
+emits is the sentence the TypeScript rule emitted, and only the assumption beside it reads the
+same — because both expressions belong to the one deterministic engine, and what changed when
+the rule moved onto shapes was the validator, never the reasoning.
 
-**Which engines exist today, and nothing more.** Six rules run in `typescript` and say so —
-A5 orphan (`packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:129`), A6 missing relation
-(`packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:267`), A8's two rules and A10's two
-(`packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:96`,
-`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:111-128`) — and all six are
-`closed-world`, because every one of them treats a row nobody stored as a defect. A9 is `shacl`
-now (`packages/llmwiki-kg/ts/src/core/rdf/rules.ts:83`), `closed-world` as well. `owl` is a
-**reserved label with nothing behind it**: this delivery declares no axiom and invokes no OWL
-reasoner, so no finding can carry it, and claiming an OWL check existed would be the very
-defect the field removes. `jev` names the semantic engine's own findings and has no emitter
-here either: the classifier's answers are stored as columns (`jev_choice`, `jev_confidence`,
-`jev_model`) rather than served as lint findings. A reserved label is named as reserved, never
-left for a reader to infer from silence.
+**Two engines, not four.** `shacl` and `typescript` were two labels for one reasoning system: a
+declared constraint over stored rows, evaluated either by this package's code or by a shapes
+engine. The axis that actually separates that from an entailment is `assumption`, not `engine`,
+so collapsing the label loses nothing. `owl` was worse than redundant — nothing here declares an
+axiom or invokes a reasoner, so the value claimed a capability this system never adopted, which
+is exactly the invented field the `x-source` pin forbids elsewhere. `jev` named a library rather
+than a reasoning system, and it folds into `semantic`.
+
+**Which engines exist today, and nothing more.** Six rules answer `deterministic` and say so —
+A5 orphan (`packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:130`), A6 missing relation
+(`packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:268`), A8's two rules and A10's two
+(`packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:108`,
+`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:125`) — and all six are
+`closed-world`, because every one of them treats a row nobody stored as a defect. A9 answers
+`deterministic` too (`packages/llmwiki-kg/ts/src/core/rdf/rules.ts:85`), `closed-world` as well,
+because a shape over the same declaration is the same engine expressed another way.
+
+**`semantic` is the one value with no emitter in this dimension today.** The classifier's
+answers are stored as columns (`jev_choice`, `jev_confidence`, `jev_model`) rather than served
+as lint findings, and the semantic pipeline in `packages/llmwiki-kg/ts/src/core/semantic/`
+assesses claim pairs (`assess.ts`) without composing a `KgFinding`: no rule in
+`core/lint/` reads a JEV verdict. So the slot is defined and unproduced, and it stays in the
+union because a reader who one day receives a `semantic` finding must not have to guess what it
+means. An unproduced value is named as unproduced, never left for a reader to infer from
+silence.
 
 **The nine records, in this order**
 (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:157-167`): `A5-orphan-entity`,
@@ -387,13 +404,13 @@ observations an agent can act on without a defect to name.
 
 | Rule id | Severity | Engine | Class | Fires when | Declared at |
 | --- | --- | --- | --- | --- | --- |
-| `kg.orphan-entity` | `info` | `typescript` | `entity` | an entity has no relationship row naming it on either side | `packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:59`, `:117-131` |
-| `kg.missing-relation` | `info` | `typescript` | `relationship` | two entities share a source chunk and no relationship connects them; one finding per pair per chunk | `packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:57`, `:253-269` |
-| `kg.type-undeclared` | `warning` | `typescript` | the class of the value | a stored `type` is not declared in the index ontology | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:75`, `:191-200` |
-| `kg.type-unused` | `info` | `typescript` | the class of the declaration | a declared type has no row using it | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:78`, `:210-219` |
-| `kg.relationship-domain-range` | `warning` | `shacl` | `relationship` | a relationship joins a `(from, to)` pair outside the domains and ranges declared for its type | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:35`, `:67-86` |
-| `kg.ontology-acyclicity-undeclared` | `info` | `typescript` | `relationship` | once per Stack, while the ontology declares no acyclic relationship type: the record `A10` measures is a refusal, which is what makes the silence the only thing to report | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:92`, `:238-248` |
-| `kg.relationship-cycle` | `warning` | `typescript` | `relationship` | the stored edges of a relationship type the ontology declares acyclic form a cycle: one finding per strongly connected component, naming the type and the full ordered path | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:96`, `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:111-129` |
+| `kg.orphan-entity` | `info` | `deterministic` | `entity` | an entity has no relationship row naming it on either side | `packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:59`, `:117-132` |
+| `kg.missing-relation` | `info` | `deterministic` | `relationship` | two entities share a source chunk and no relationship connects them; one finding per pair per chunk | `packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:57`, `:253-270` |
+| `kg.type-undeclared` | `warning` | `deterministic` | the class of the value | a stored `type` is not declared in the index ontology | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:75`, `:191-200` |
+| `kg.type-unused` | `info` | `deterministic` | the class of the declaration | a declared type has no row using it | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:78`, `:210-219` |
+| `kg.relationship-domain-range` | `warning` | `deterministic` | `relationship` | a relationship joins a `(from, to)` pair outside the domains and ranges declared for its type | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:35`, `:67-88` |
+| `kg.ontology-acyclicity-undeclared` | `info` | `deterministic` | `relationship` | once per Stack, while the ontology declares no acyclic relationship type: the record `A10` measures is a refusal, which is what makes the silence the only thing to report | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:92`, `:238-248` |
+| `kg.relationship-cycle` | `warning` | `deterministic` | `relationship` | the stored edges of a relationship type the ontology declares acyclic form a cycle: one finding per strongly connected component, naming the type and the full ordered path | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:98`, `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:111-129` |
 
 **A record is not the same thing as a rule.** `A11` type composition is measured into two
 records and declares no rule, because a declared type at zero is already `kg.type-unused` and
@@ -420,7 +437,7 @@ endpoints (`:167`), stating the invariant the projection already holds rather th
 constraint the Stack chose. Declared subtypes travel as `rdfs:subClassOf` edges between type
 classes (`:215`), so a `STARTUP` satisfies a domain declared on `COMPANY`; those same quads are
 validated with the DATA graph too, because `sh:class` closure is evaluated there and not in
-the shapes graph (`packages/llmwiki-kg/ts/src/core/rdf/validate.ts:258`) — one function, two
+the shapes graph (`packages/llmwiki-kg/ts/src/core/rdf/validate.ts:261`) — one function, two
 graphs, no second statement of the hierarchy, and no second validator to disagree with it (S2).
 `detectRelationshipConsistency` calls that one function and returns its findings, and the
 pairwise TypeScript comparison it replaced was deleted in the commit that wired it
@@ -453,7 +470,7 @@ type)` triple A9 states — but a relationship whose endpoint belongs to another
 projected while that endpoint is not, and the shape then judges a node the adapter cannot
 resolve to a pair. Each such focus node becomes a finding of its own rule,
 `kg.relationship-unattributed-result`, severity `warning`, subject the focus node
-(`packages/llmwiki-kg/ts/src/core/rdf/rules.ts:44`, `:114-127`), because a violation that
+(`packages/llmwiki-kg/ts/src/core/rdf/rules.ts:44`, `:116-129`), because a violation that
 vanished into a counter would be the dropped-row failure this projection exists to prevent.
 That id is deliberately not A9's: a caller filtering on `kg.relationship-domain-range` must be
 able to see that a coverage diagnostic is not a verdict about its declaration. It is a served

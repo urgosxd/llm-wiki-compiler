@@ -135,7 +135,7 @@ describe("A6 — a pair that shares a chunk and carries no relationship", () => 
         class: "relationship",
         subject: "'Billing Service' and 'Ledger'",
         message: messageOf(fixture.documentId, "Billing Service", "Ledger", 0),
-        engine: "typescript",
+        engine: "deterministic",
         assumption: "closed-world",
       },
     ]);
@@ -174,14 +174,14 @@ describe("A6 — one finding per distinct (pair, document, chunk)", () => {
 });
 
 describe("S3 — the finding names the engine that produced it and the assumption it rests on", () => {
-  it("says typescript and closed-world: absence of a row is reported as a violation", async () => {
+  it("says deterministic and closed-world: absence of a row is reported as a violation", async () => {
     const fixture = await lint("a6-engine", PAIR, SAME_CHUNK, []);
 
-    // The rule judges stored evidence in TypeScript and treats "no relationship row joins this
-    // pair" as the finding itself, which is a closed-world reading: pinned so a later engine swap
-    // cannot relabel a finding while every other assertion stays green.
+    // The rule judges stored evidence against a declared constraint and treats "no relationship row
+    // joins this pair" as the finding itself, which is a closed-world reading: pinned so a later
+    // relabel cannot happen while every other assertion stays green.
     expect(fixture.findings.map((finding) => [finding.engine, finding.assumption])).toEqual([
-      ["typescript", "closed-world"],
+      ["deterministic", "closed-world"],
     ]);
   });
 });

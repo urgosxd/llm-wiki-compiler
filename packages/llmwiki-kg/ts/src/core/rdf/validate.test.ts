@@ -84,7 +84,7 @@ const EXPECTED_LABEL = {
   class: "relationship",
   severity: "warning",
   tier: "deterministic",
-  engine: "shacl",
+  engine: "deterministic",
   assumption: "closed-world",
 } as const;
 
@@ -184,7 +184,7 @@ function expectCollapsed(outcome: ShaclOutcome, message: string): void {
 }
 
 describe("S3 — a finding names the engine that produced it and what it assumed", () => {
-  it("labels every finding `shacl` and `closed-world`, keeping the rule, class and severity", async () => {
+  it("labels every finding `deterministic` and `closed-world`, keeping the rule, class and severity", async () => {
     await withKgAxisFixture("rdf-validate-labels", async (fixture) => {
       await seedCorpus(fixture);
       const { findings } = await onCorpus(fixture);
@@ -388,10 +388,10 @@ describe("S3 — a class violation is closed-world presence, and claims no entai
         "http://www.w3.org/ns/shacl#NodeConstraintComponent",
       ]);
       // The pair a reader needs: which engine answered, and what it assumed. An entailment would
-      // answer `owl` and `open-world` — it would have to admit the endpoint may be something this
-      // graph cannot see, and could therefore never report a missing value at all.
+      // answer `deterministic` too, but with `open-world` — it would have to admit the endpoint may
+      // be something this graph cannot see, and could therefore never report a missing value at all.
       expect(findings.map((finding) => [finding.engine, finding.assumption])).toEqual([
-        ["shacl", "closed-world"],
+        ["deterministic", "closed-world"],
       ]);
       // Nothing in the served findings claims an inference, by label or by wording.
       expect(JSON.stringify(findings)).not.toMatch(/entail|inferr?|implied/iu);

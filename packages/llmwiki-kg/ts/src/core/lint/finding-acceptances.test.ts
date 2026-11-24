@@ -118,7 +118,7 @@ const REAL_FINDING: KgFinding = {
   class: "entity",
   subject: "Orphan",
   message: "Orphan names an entity no relationship references.",
-  engine: "typescript",
+  engine: "deterministic",
   assumption: "closed-world",
 };
 

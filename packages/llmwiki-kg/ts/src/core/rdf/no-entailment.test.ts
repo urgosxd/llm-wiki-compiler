@@ -106,10 +106,10 @@ describe("S5 — nothing infers an edge; the engine judges the rows it was given
       PERSON_TO_CLAIM,
     ]);
     // Both are judgments about rows that exist, so both rest on presence in THIS graph. A finding
-    // labelled `owl`/`open-world` would be claiming an inference, which is what S5 forbids.
+    // labelled `open-world` would be claiming an inference, which is what S5 forbids.
     expect(outcome.findings.map((finding) => [finding.engine, finding.assumption])).toEqual([
-      ["shacl", "closed-world"],
-      ["shacl", "closed-world"],
+      ["deterministic", "closed-world"],
+      ["deterministic", "closed-world"],
     ]);
   });
 

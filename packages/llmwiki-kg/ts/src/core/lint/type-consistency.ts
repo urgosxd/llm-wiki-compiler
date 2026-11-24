@@ -99,12 +99,13 @@ export const ACYCLICITY_SUBJECT = "ontology:acyclicity";
  *
  * One constant rather than three literal pairs because the three findings are one rule family over
  * one read, so three copies could drift into three claims about where they were produced. What it
- * says: `typescript`, because this file IS the validator — no shape, no entailment, no model — and
- * `closed-world`, because each direction reads a value the rows or the declaration do not hold as a
- * defect (an undeclared type, an unused declaration, a silence about acyclicity). An open-world
- * reading would report none of them, since the missing side may exist where this graph cannot look.
+ * says: `deterministic`, because a declared constraint settles all three and no model or entailment
+ * is consulted, and `closed-world`, because each direction reads a value the rows or the
+ * declaration do not hold as a defect (an undeclared type, an unused declaration, a silence about
+ * acyclicity). An open-world reading would report none of them, since the missing side may exist
+ * where this graph cannot look.
  */
-const DECLARATION_ENGINE = { engine: "typescript", assumption: "closed-world" } as const;
+const DECLARATION_ENGINE = { engine: "deterministic", assumption: "closed-world" } as const;
 
 /** The distinct `type` values one Stack's rows hold, per class. */
 export interface UsedTypes {

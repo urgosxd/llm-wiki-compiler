@@ -32,7 +32,8 @@ import { describe, expect, it } from "vitest";
 
 import type { KgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { withKgAxisFixture } from "../../testing/kg-axis-suite.js";
-import type { KgIdentifiedFinding } from "./findings.js";
+import type { KgFinding, KgIdentifiedFinding } from "./findings.js";
+import { deriveFindingId, stampFindingIds } from "./finding-id.js";
 import { lintKgStack } from "./lint-stack.js";
 
 /** The id format S24 fixes: the `kgf:` prefix and sixteen lowercase hex characters. */
@@ -156,6 +157,40 @@ describe("S24 — an id derived from content, not from position", () => {
       expect(after[0]?.id).not.toBe(before[0]?.id);
       expect(after[1]?.id).toBe(before[1]?.id);
     });
+  });
+});
+
+describe("the engine a finding names, and the id it cannot move", () => {
+  /**
+   * The id this exact content earned on the base of this branch, measured there rather than here.
+   *
+   * A comparison of two derivations proves only that the hash ignores one field; it would still
+   * pass if the hash input itself moved. This literal is what pins identity to the id the base
+   * derived, so an existing human acceptance that named this finding keeps naming it.
+   */
+  const PINNED_ID = "kgf:eeffd0606d16a349";
+
+  it("gives the identical kgf: id, the one the base derived, to the same content under either engine", () => {
+    const content: Omit<KgFinding, "engine"> = {
+      rule: "kg.type-undeclared",
+      severity: "warning",
+      tier: "deterministic",
+      class: "entity",
+      subject: "Widget",
+      message: 'entity type "Widget" is not declared in the index ontology',
+      assumption: "closed-world",
+    };
+    const semantic: KgFinding = { ...content, engine: "semantic" };
+    const deterministic: KgFinding = { ...content, engine: "deterministic" };
+
+    expect(deriveFindingId("stack-1", semantic, 0)).toMatch(FINDING_ID);
+    expect(deriveFindingId("stack-1", semantic, 0)).toBe(PINNED_ID);
+    expect(deriveFindingId("stack-1", deterministic, 0)).toBe(PINNED_ID);
+    expect(deriveFindingId("stack-1", semantic, 0)).toBe(
+      deriveFindingId("stack-1", deterministic, 0),
+    );
+    expect(stampFindingIds("stack-1", [semantic])[0]?.id).toBe(PINNED_ID);
+    expect(stampFindingIds("stack-1", [deterministic])[0]?.id).toBe(PINNED_ID);
   });
 });
 

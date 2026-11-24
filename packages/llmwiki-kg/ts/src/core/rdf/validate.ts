@@ -45,12 +45,14 @@
  * named (`core/rdf/rules.ts`). {@link ShaclOutcome.unattributedResults} still counts the raw
  * results, so the report's own arithmetic stays readable beside the findings.
  *
- * ## Why every finding says `shacl` and `closed-world`
+ * ## Why every finding says `deterministic` and `closed-world`
  *
- * S3 asks each finding to name the engine that produced it and the assumption it rests on. The
- * engine is this one, and the assumption is closed-world presence: a shape states what the graph
- * requires and reports what it did not find, which is evidence of absence — unlike an entailment,
- * which would have to admit that the missing value may simply be unknown to this graph.
+ * S3 asks each finding to name the reasoning system that decided it and the assumption it rests
+ * on. The system is the deterministic one — a declared constraint over stored rows — and the
+ * assumption is closed-world presence: a shape states what the graph requires and reports what it
+ * did not find, which is evidence of absence. That a shape rather than this package's code
+ * expressed the constraint is not a difference in engine; the axis that separates this from an
+ * entailment is `assumption`, which an OWL check would state as `open-world`.
  *
  * ## Why this is the ONLY domain-and-range validator
  *

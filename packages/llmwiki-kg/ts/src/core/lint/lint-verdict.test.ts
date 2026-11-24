@@ -100,7 +100,7 @@ function finding(severity: KgSeverity, subject: string, threat?: Threat): KgFind
     class: "entity",
     subject,
     message: `entity "${subject}" has no relationship in this index`,
-    engine: "typescript",
+    engine: "deterministic",
     assumption: "closed-world",
     ...(threat === undefined ? {} : { threat }),
   };
