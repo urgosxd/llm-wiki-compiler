@@ -5,6 +5,80 @@
 
 import { describe, expect, it } from "vitest";
 import { MCP_TOOLS, listTools } from "./mcp.js";
+import { MCP_INPUT_SCHEMA_DIVERGENCES } from "./mcp/tools.js";
+import { ENTITIES_QUERY_KEYS, EntitiesQuery } from "./routes/aks/query-params.js";
+
+/** The operation both transports expose, and the key this file's parity assertions read. */
+const GET_ENTITIES = "get_entities";
+
+/** One advertised input property; only the keywords these assertions read. */
+type PropertySchema = {
+  type?: string;
+  description?: string;
+  default?: unknown;
+  minimum?: number;
+  maximum?: number;
+};
+
+/**
+ * One advertised inputSchema, located by NAME.
+ *
+ * The registry index is not a name: `schemas[2]` stops naming `get_entities` the
+ * day a tool is inserted ahead of it, so the parity assertions read the tool a
+ * client reads, found the way a client finds it.
+ */
+function schemaNamed(name: string): {
+  properties: Record<string, PropertySchema>;
+  required: readonly string[];
+} {
+  const tool = MCP_TOOLS.find((candidate) => candidate.name === name);
+  if (tool === undefined) {
+    throw new Error(`the registry advertises no ${name} tool`);
+  }
+  return {
+    properties: (tool.inputSchema.properties ?? {}) as Record<string, PropertySchema>,
+    required: (tool.inputSchema.required ?? []) as readonly string[],
+  };
+}
+
+/** The `get_entities` inputSchema, the operation both transports expose. */
+function getEntitiesSchema(): {
+  properties: Record<string, PropertySchema>;
+  required: readonly string[];
+} {
+  return schemaNamed(GET_ENTITIES);
+}
+
+/** Reads one query value through the HTTP schema, the way the route does. */
+function parseHttpQuery(field: string, value: number): boolean {
+  return EntitiesQuery.safeParse({ [field]: value }).success;
+}
+
+/**
+ * Asserts HTTP refuses one step outside the bounds the MCP schema declares, and
+ * accepts the bounds themselves.
+ *
+ * This is what makes a removed bound fail on EITHER side. The MCP declaration is
+ * pinned by value in the caller; the HTTP half can only be probed, because its
+ * bounds are imperative `ge`/`le` comparisons inside `pydantic/primitives.ts`, not
+ * zod keywords a test could read back.
+ */
+function expectBoundEnforced(field: string, declared: PropertySchema | undefined): void {
+  const minimum = declared?.minimum;
+  const maximum = declared?.maximum;
+  expect(minimum, `${field} declares no minimum`).toBeTypeOf("number");
+  expect(maximum, `${field} declares no maximum`).toBeTypeOf("number");
+  if (minimum === undefined || maximum === undefined) {
+    return;
+  }
+  const step = declared?.type === "integer" ? 1 : 0.1;
+  for (const value of [minimum, maximum]) {
+    expect(parseHttpQuery(field, value), `${field}=${value} is within the bounds`).toBe(true);
+  }
+  for (const value of [minimum - step, maximum + step]) {
+    expect(parseHttpQuery(field, value), `${field}=${value} is outside the bounds`).toBe(false);
+  }
+}
 
 describe("listTools", () => {
   it("advertises the four Python tools, then lint_kg, accept_finding and the three graph operations, in registry order", () => {
@@ -100,15 +174,103 @@ describe("listTools", () => {
       description: "Maximum hops from the starting entity (default 2)",
       default: 2,
     });
-    expect(schemas[2]?.properties?.["min_confidence"]).toEqual({
+  });
+
+  it("declares the get_entities bounds the HTTP surface enforces, beside the defaults", () => {
+    // This assertion used to be a strict equality WITHOUT `minimum`/`maximum`, which
+    // is a seal over the divergence: it forbade the fix. `min_confidence` and `limit`
+    // are the same two keys on both transports, so the MCP declaration carries the
+    // bounds `EntitiesQuery` enforces (`ge: 0, le: 1` and `ge: 1, le: 1000`).
+    const { properties } = getEntitiesSchema();
+    expect(properties["min_confidence"]).toEqual({
       type: "number",
       description: "Minimum confidence (0.0-1.0)",
       default: 0.0,
+      minimum: 0,
+      maximum: 1,
     });
-    expect(schemas[2]?.properties?.["limit"]).toEqual({
+    expect(properties["limit"]).toEqual({
       type: "integer",
       description: "Maximum entities to return (default 100, max 1000)",
       default: 100,
+      minimum: 1,
+      maximum: 1000,
     });
+  });
+
+  it("pins the get_entities key surface in both directions, derived from the registrations", () => {
+    // Registration-derived enumeration of BOTH transports is not feasible here and this
+    // is WHY: no route->schema registry exists (`routes/aks.ts` never names a query schema,
+    // handlers call `readQuery(req, ENTITIES_QUERY_KEYS)`), the MCP tool entries encode no
+    // HTTP path, and the HTTP bounds are imperative `ge`/`le` comparisons inside
+    // `pydantic/primitives.ts`, not zod constraints a test could introspect. So the HTTP
+    // side is derived from its own registration and the differences are DECLARED in
+    // `MCP_INPUT_SCHEMA_DIVERGENCES`: an undeclared absence and a declared exclusion would
+    // otherwise be indistinguishable.
+    const httpKeys = Object.keys(EntitiesQuery.shape);
+    expect(httpKeys).toEqual([...ENTITIES_QUERY_KEYS]);
+    const { properties, required } = getEntitiesSchema();
+    const declared = MCP_INPUT_SCHEMA_DIVERGENCES[GET_ENTITIES] ?? [];
+    const declaredOf = (kind: string): string[] =>
+      declared.filter((entry) => entry.kind === kind).map((entry) => entry.field);
+    // Forward: every key HTTP reads is advertised by MCP, or declared omitted with a reason.
+    for (const key of httpKeys) {
+      expect(Object.hasOwn(properties, key) || declaredOf("omitted").includes(key), key).toBe(true);
+    }
+    // Reverse: MCP advertises no key HTTP does not read.
+    for (const key of Object.keys(properties)) {
+      expect(httpKeys.includes(key), key).toBe(true);
+    }
+    // A requirement HTTP does not impose is declared stricter, never silent. Derived from
+    // the HTTP schema itself: the keys it refuses to parse an EMPTY query without.
+    const empty = EntitiesQuery.safeParse({});
+    const httpRequired = empty.success ? [] : empty.error.issues.map((issue) => String(issue.path[0]));
+    for (const key of required) {
+      expect(httpRequired.includes(key) || declaredOf("stricter").includes(key), key).toBe(true);
+    }
+    // And no declaration is stale or hollow: every entry names a key HTTP reads, carries a
+    // reason, and an `omitted` field is genuinely absent from the MCP schema — declaring a
+    // field omitted while still advertising it is exactly the silent drop the table stops.
+    for (const entry of declared) {
+      expect(httpKeys.includes(entry.field), entry.field).toBe(true);
+      expect(entry.reason.length, entry.field).toBeGreaterThan(0);
+      if (entry.kind === "omitted") {
+        expect(Object.hasOwn(properties, entry.field), entry.field).toBe(false);
+      }
+    }
+  });
+
+  it("declares divergences only against advertised operations, once per field, and never hollow", () => {
+    // The table is keyed by arbitrary `string`, so an entry can name an operation that does
+    // not exist and nothing else in this file would notice. Every assertion below runs over
+    // EVERY operation key, not just the one the parity pin reads.
+    const advertised = new Set(MCP_TOOLS.map((tool) => tool.name));
+    for (const [operation, entries] of Object.entries(MCP_INPUT_SCHEMA_DIVERGENCES)) {
+      expect(advertised.has(operation), operation).toBe(true);
+      const { properties, required } = schemaNamed(operation);
+      // A field declared twice could carry two kinds, and the first one wins silently.
+      const fields = entries.map((entry) => entry.field);
+      expect(new Set(fields).size, `${operation} declares a field twice`).toBe(fields.length);
+      for (const entry of entries) {
+        const id = `${operation}.${entry.field}`;
+        if (entry.kind === "omitted") {
+          // Declared absent while still advertised is a false declaration.
+          expect(Object.hasOwn(properties, entry.field), id).toBe(false);
+        } else {
+          // A `stricter` field the schema does not require exempts nothing.
+          expect(required.includes(entry.field), id).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("pins the four bound keys and proves the HTTP side enforces each one", () => {
+    // S5: the four keys that must agree. Pinned by value here, and probed against the
+    // HTTP schema, so removing a bound from either transport fails this file.
+    const { properties } = getEntitiesSchema();
+    expect(properties["min_confidence"]).toMatchObject({ minimum: 0, maximum: 1 });
+    expect(properties["limit"]).toMatchObject({ minimum: 1, maximum: 1000 });
+    expectBoundEnforced("min_confidence", properties["min_confidence"]);
+    expectBoundEnforced("limit", properties["limit"]);
   });
 });
