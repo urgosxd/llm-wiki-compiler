@@ -49,6 +49,7 @@ T4 — commit each reviewable slice.
 T5 — static gates, the before/after gate timing per S6, and population accounting per S8.
 T6 — independent verification per `S#`.
 T7 — L8: strip the surviving citation assertions from `x-source-scope.test.ts` (deleted whole), `caveats.test.ts`, `request-pins.test.ts` and `preview-pins.test.ts`, and remove the now-dead `assertXSourceHolds`; commit `test: delete the remaining documentation-citation pins (consult-only docs)` (SHA reported to the Lead: a tree cannot name the commit that contains it).
+T8 — L9: strip the last citation-class `it`s (`preview-pins` body parity, plus the residue the drift measurement found in `blocked-409.test.ts` and `state-pins.test.ts`), remove the helpers they orphaned, and measure ZERO redness under total `x-source` drift in two passes; commit `test: strip the last citation-derived property parity`.
 
 ## Log
 
@@ -236,3 +237,146 @@ while also saying a kept `it` that reddens under a drift probe is citation-class
 won and the evidence is recorded here, because deleting them would remove the only doc-vs-code
 member parity those two schemas have.
 
+
+L9 (T8 at HEAD `368e7b8d`, branch `chore/docs-consult-only-final`). Two things: a rule applied to the
+`it`s L8 left flagged, and the first measurement of the POST-edit tree. L8's open question is closed
+here by the Lead's withdrawn keep ruling; the drift residue below is what L8's method could not see.
+
+The rule, stated once and applied to everything below: any `it` that can go red because a citation in
+`docs/openapi/ingest.openapi.json` points somewhere else is citation-class and does not survive.
+Literal or self-contained artifact assertions are structure and stay.
+
+TASK 1 — the two flagged `its`, both citation-class.
+- DELETED `preview-pins > documents the preview body the host module declares, member for member`.
+  Its whole body was `compare(pointer, node, codeProperties(...))`, and `codeProperties` resolved the
+  artifact's own `x-source` to read `PendingResolutionPreview` — the api.ts drift reddened it. Deleted
+  with the `describe` retitled `the preview documents the fields it answers with (S3)`.
+- STRIPPED, not deleted, `preview-pins > documents the held write without the caller's own source
+  document` -> retitled `documents the held write as slug and writeStatus, without the caller's own
+  source document`. Removed exactly one expectation:
+  `const problems = compare(held.pointer, held.node, codeProperties(held.pointer, held.node)); expect(problems, ...).toEqual([])`.
+  KEPT unchanged: `expect([...documentedProperties(held.node)].sort()).toEqual(["slug", "writeStatus"])`
+  and `expect(descriptionOf(held.node)).toContain(NOT_ECHOED_PHRASE)`.
+- `caveats.test.ts` CONFIRMED, by reading and by grep: the retitled lint-fields `it` (`requires every
+  lint field the schema documents`) reads no code at all — `schemaAnchored` + `documentedProperties` +
+  `lint["required"]`, compared INSIDE the artifact. `grep -n "propertyNamesFrom\|lineAt" caveats.test.ts`
+  prints nothing, so no such read survived; nothing removed there. The file's remaining code read is
+  `membersFrom`/`sourceLines` on the hardcoded `THREAT_SOURCE = "packages/foundation/src/lint-threat.ts"`
+  + `export type Threat =` marker, which is a fixed path in the test, not a citation in the artifact.
+- File header of `preview-pins.test.ts` rewritten: the paragraph that said the field list is "read from
+  the source and not copied here" is false once the parity comparison is gone; it now says the field
+  list is asserted as literal artifact content and why member parity is deliberately not pinned.
+
+TASK 2 — the acceptance condition, measured for the first time on the post-edit tree.
+Consumer population, from the two assigned greps, not from memory:
+- `grep -rln "ingest.openapi.json" --include=*.ts .` -> ONE file, `packages/api/src/parity/openapi-ingest/document.ts`
+  (the loader). The artifact has no other direct consumer.
+- `grep -rln "loadDocument\|DOCUMENT_PATH" --include=*.ts packages/ test/` -> `document.ts`,
+  `selectors.ts`, and exactly 8 test files: `blocked-409`, `caveats`, `flow-labels`, `locator`,
+  `preview-pins`, `request-pins`, `route-coverage`, `state-pins`. The three
+  `packages/llmwiki-kg/ts/src/routes/...` hits are `loadDocumentText`/`uploadDocument`, unrelated
+  identifiers, not the artifact. `anchor.test.ts` is NOT in the population (it reads `mkdtemp` fixture
+  copies); it was still run, because it is cheaper to include it than to argue.
+So the consumer test population is exactly those 8 files; every run below used
+`corepack pnpm exec vitest run packages/api/src/parity/openapi-ingest` (9 files with `anchor.test.ts`).
+
+Two drift passes, each on the tree about to be committed, each reverted to committed bytes afterwards
+(`git checkout -- docs/openapi/ingest.openapi.json`, then `git status --porcelain` and
+`git diff --stat -- docs/openapi/ingest.openapi.json` both empty of that path, plus
+`sha1sum` of the working file equal to `git show HEAD:...`'s `e16a97c6`). No citation was ever "fixed";
+no prose, description, phrase or count was touched — the scripts rewrite the integer after the colon in
+`"x-source": "path:N"` and nothing else (156 values, 156 changed lines, 1:1 before/after in the diff).
+
+- PASS A — every `x-source` line moved to a WRONG BUT EXISTING line of its own file (`drift_existing.py`:
+  deterministic, half the file's length away, so it lands AFTER the cited construct about half the time).
+  `drift=156/156`. PRE-EDIT tree: **6 failed | 67 passed**, 2 files failed — and BOTH files were absent
+  from every red list L8 collected. POST-EDIT tree: **0 failed | 67 passed, 9 files passed**.
+- PASS B — every `x-source` line set to `path:1` (L8's method, `drift.py '*'`). `drift=156/156`.
+  PRE-EDIT tree: **5 failed | 68 passed**, 2 files failed. POST-EDIT tree: **0 failed | 67 passed,
+  9 files passed**.
+ACCEPTANCE: zero failed tests on both passes, post-edit. MET.
+
+WHY L8's FIVE PASSES FOUND NONE OF THIS. `writeJsonBodyKeys`, `propertyNamesFrom` and `membersFrom` all
+scan FORWARD from the cited line, so rewinding a citation to `:1` still finds the construct and stays
+green: pass B alone is blind to them. Pass A caught one `it` that pass B did not
+(`blocked-409 > documents exactly the keys writeBlockedByThreat passes to writeJson`,
+`writeJsonBodyKeys` at `api-resolutions.ts:389` after drift vs `:125` committed). The predecessor's
+method could not have found this residue; moving a line number to a *wrong but later* line is what makes
+a forward scanner fail.
+
+RESIDUE STRIPPED (6 `it`s in 2 files, all measured red, none of them in L8's record):
+- `blocked-409.test.ts`, 8 -> 5 tests, `describe the 409 blocked body is the body the writer produces`
+  retitled `the pending payload a client reads is the hold record's`:
+  - DELETED `documents exactly the keys writeBlockedByThreat passes to writeJson` (body:
+    `compare(pointer, node, writerKeysOf(...))` reading the writer at the schema's `x-source`).
+  - DELETED `documents the three fields of FindingRemediation and no others` (body:
+    `compare(..., codeProperties(...))`), and the `describe the remediation a client renders is the shape
+    the source produces` that held it, which is left with no `it`.
+  - DELETED `documents the pending type's own members` (`compare(..., membersAt(xSourceString(...)))`;
+    the red was `review-hold.ts:361 does not name a construct with members within 40 lines`).
+  - KEPT `documents the pending payload the hold record carries` — it reads `review-hold.ts:179`, a
+    FIXED line written in the test, not an artifact citation, so it stayed green under both passes and
+    is outside the class; also kept `allows the null pending...` and the three self-tests that read
+    fixed lines.
+- `state-pins.test.ts`, 6 -> 3 tests, `describe the job status vocabularies are the code's` retitled
+  `the job status vocabularies hold together`:
+  - DELETED `documents the ingest status union the code declares` and `documents the compile status
+    union the code declares` (body: `unionProblems`, i.e. documented enum vs `codeMembers` read at the
+    node's `x-source`, plus the `x-terminal` list vs `terminalMembers` read at `x-terminal-source` — both
+    are reads of code through the artifact, so both halves are citation-derived and the `it` has nothing
+    left without them).
+  - DELETED `rejects a status the union does not declare` (a self-test whose body called
+    `codeMembers(schema.pointer, schema.node)` on the real node, so it reddened with the artifact's
+    citation; it also proved a pin that no longer exists).
+  - KEPT, retitled `marks no state terminal that its own enum does not document` (was `marks exactly the
+    terminal states the settling predicates accept`; the artifact-internal `x-terminal` subset check,
+    green under both passes, and the title no longer claims the predicate), plus `rejects a node with no
+    x-terminal-source` and `reads the settled set from the predicate, not from the union` (fixed line).
+- `preview-pins.test.ts`, 10 -> 9 tests (the Task 1 deletion above).
+
+HELPERS ORPHANED AND REMOVED (fallow:ci named them, so none of this is judgement):
+- `preview-pins.test.ts`: `codeProperties`, and the now-unused `propertyNamesFrom`, `splitXSource`,
+  `xSourceString` imports. `compare` STAYS (the two self-tests that prove it can fail use it) and
+  `documentedProperties` stays.
+- `blocked-409.test.ts`: `writerKeysOf`, `codeProperties`, the now-unused anchors `PENDING_TYPE_ANCHOR`
+  and `REMEDIATION_TYPE_ANCHOR`, and the `xSourceString` import. `membersAt`, `compare`,
+  `documentedProperties`, `propertyNamesFrom`, `writeJsonBodyKeys`, `splitXSource` all stay in use.
+- `state-pins.test.ts`: `unionProblems`, `codeMembers`, `compareList`, and the `xSourceString` import.
+- `x-source.ts`: `xSourceString` and `X_SOURCE_PATTERN` — first `fallow:ci` run said
+  "1 dead-code: x-source.ts:21 X_SOURCE_PATTERN, :38 xSourceString", i.e. this slice removed the last
+  consumer of both. Removed with the `JsonObject`/`JsonValue` import; `splitXSource` and `SourcePoint`
+  stay (`blocked-409`, `state-pins` and `request-pins` import `splitXSource`). Header rewritten: it now
+  records that the shape check went with the citation pins.
+
+Per-file counts AFTER this slice (`vitest run packages/api/src/parity/openapi-ingest`, 9 files / 67
+tests): anchor 12, blocked-409 5, caveats 13, flow-labels 12, locator 4, preview-pins 9, request-pins 2,
+route-coverage 7, state-pins 3. Delta from `368e7b8d` (74): -7, fully attributed — preview-pins -1
+(Task 1), blocked-409 -3, state-pins -3. No `it` disappeared without a name here.
+
+FENCE RESPECTED: the artifact's prose, descriptions, phrases and counts are untouched (the drift is a
+line number and it was reverted; identical sha1). The prose-containment checks survive and were GREEN
+under both passes — `PAGES_GAP_PHRASE`, `PREVIEW_UNREACHABLE_REASON`, `NOT_ECHOED_PHRASE`, both threat
+count `it`s and every `descriptionOf(...).toContain(...)`, which is why `caveats.test.ts` is still 13/13
+and `preview-pins` only lost the one parity `it`. That a PROSE drift reddens them is untouched and is a
+separate decision going to the Manager.
+
+Checks: `vitest run packages/api/src/parity/openapi-ingest` rc=0, 9 files / 67 tests; `tsc --noEmit`
+rc=0; `typecheck:tests` rc=0, "2011 files checked; 234 baseline diagnostics in 85 files; no regression";
+`fallow:ci` rc=0, "0 dead-code, 0 complexity, 0 duplication introduced since main" (first run was rc=1
+with the two x-source.ts exports, fixed by deleting them, not by a suppression); `lint` rc=1 on exactly
+the two pre-existing files named in S8 (`packages/api/src/host/api-resolutions.test.ts`,
+`test/services/preview-readonly.test.ts`), no violation in any file this slice touched, not fixed, not
+baselined. Limits: preview-pins 162 lines, blocked-409 103, state-pins 81, x-source.ts 45; longest test
+well under 40 lines. Turbo full gate NOT run (the Lead runs it next, alone).
+
+Consequence, recorded not acted on: this slice widens L8's silent-change list. What can now change with
+no gate failing: every item in L8's list, plus the 409 body's field list against `writeBlockedByThreat`
+and against `FindingRemediation`/`ReviewHoldPending`, the documented `IngestStatus`/`CompileStatus` enums
+against the unions they cite, the `x-terminal` list against the predicates it cites, the preview body's
+member parity against `PendingResolutionPreview`, and the SHAPE of an `x-source` value itself (nothing
+validates it any more: `X_SOURCE_PATTERN` is gone). Still loud: `anchor.ts`/`anchor.test.ts` construct
+resolution, every prose pin, and the artifact-internal structure pins (property presence, `$ref`,
+`required` vs documented, forbidden sets, `x-terminal` subset, `x-reachable-today`).
+
+Commit: this commit (`test: strip the last citation-derived property parity`) — a tree cannot name its
+own SHA; the SHA is reported to the Lead in the handoff.

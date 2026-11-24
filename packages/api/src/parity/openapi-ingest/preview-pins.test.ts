@@ -4,11 +4,13 @@
  * carry the read-only preview, the fields it really answers with, and the one thing it CANNOT
  * carry.
  *
- * WHY THE FIELD LIST IS READ FROM THE SOURCE AND NOT COPIED HERE. A documented field is a
- * promise to a client. The promise is kept by `PendingResolutionPreview` in the host module, so
- * the pin compares the document's properties, member for member, against the interface the
- * document itself cites: a renamed field, an omitted one, or an invented one fails, and a copy
- * of the list here could not tell.
+ * WHY THE FIELD LIST IS ASSERTED AS LITERAL ARTIFACT CONTENT. Documentation is consult-only
+ * (`AGENTS.md`, "Documentation is consult-only"): no gate may fail because a citation in the
+ * artifact moved. A documented field is still a promise to a client, so the promise is pinned
+ * against the artifact itself — the held write is exactly `slug` and `writeStatus`, and the
+ * surface a preview may never model is refused by name. What is deliberately NOT pinned here is
+ * member parity with the interface the document cites: a citation that drifted would redden
+ * that comparison while telling nobody anything about the promise a client reads.
  *
  * WHY THE ABSENT FIELD GETS A PIN OF ITS OWN. `StoredWikiWrite` carries `input`, the caller's own
  * source document. A preview that echoed it would turn a pending record into a read path for a
@@ -25,10 +27,8 @@
 import { describe, expect, it } from "vitest";
 import type { JsonObject } from "./document.js";
 import { isJsonObject, loadDocument, resolveLocalRef, schemaByAnchor } from "./document.js";
-import { propertyNamesFrom } from "./literals.js";
 import { failureOf } from "./report.js";
 import { descriptionOf, operationAt } from "./selectors.js";
-import { splitXSource, xSourceString } from "./x-source.js";
 
 /** The operation this file is about. */
 export const PREVIEW_OPERATION = "POST /api/ingest/resolutions/{token}/preview";
@@ -60,12 +60,6 @@ function previewOperation(): JsonObject {
 function documentedProperties(node: JsonObject): readonly string[] {
   const properties = node["properties"];
   return isJsonObject(properties) ? Object.keys(properties) : [];
-}
-
-/** The property names the code declares at a node's own `x-source`. */
-function codeProperties(pointer: string, node: JsonObject): readonly string[] {
-  const point = splitXSource(xSourceString(pointer, node));
-  return propertyNamesFrom(point.file, point.line);
 }
 
 /** Every way a documented field list disagrees with the code it cites. */
@@ -112,19 +106,10 @@ describe("the preview is documented as the read-only route the dispatcher serves
   });
 });
 
-describe("the preview documents exactly the fields the code answers with (S3)", () => {
-  it("documents the preview body the host module declares, member for member", () => {
-    const doc = loadDocument();
-    const schema = schemaByAnchor(doc, PREVIEW_SCHEMA_ANCHOR);
-    const problems = compare(schema.pointer, schema.node, codeProperties(schema.pointer, schema.node));
-    expect(problems, problems.join("\n")).toEqual([]);
-  });
-
-  it("documents the held write without the caller's own source document", () => {
+describe("the preview documents the fields it answers with (S3)", () => {
+  it("documents the held write as slug and writeStatus, without the caller's own source document", () => {
     const doc = loadDocument();
     const held = heldWriteNode(doc);
-    const problems = compare(held.pointer, held.node, codeProperties(held.pointer, held.node));
-    expect(problems, problems.join("\n")).toEqual([]);
     expect([...documentedProperties(held.node)].sort()).toEqual(["slug", "writeStatus"]);
     expect(descriptionOf(held.node)).toContain(NOT_ECHOED_PHRASE);
   });
