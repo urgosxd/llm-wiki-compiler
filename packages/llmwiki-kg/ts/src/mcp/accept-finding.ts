@@ -44,10 +44,13 @@
  * by finding id and scoped by Stack (S1), so acceptance does not need a row to land on and every
  * rule the lint can fire is accept-capable. The entry therefore keeps its other job: it is the
  * record of which row anchor a rule would have needed, so a refusal can name a concrete anchor and
- * a reader can see why seven of the eight have none. The one `rowAnchored` rule keeps one precondition
- * — its subject must resolve to exactly one stored row — because that is the ambiguity test the
- * previous unit established for it and no acceptance should record a decision about an anchor that
- * names zero rows or two.
+ * a reader can see why seven of the eight have none. The one `rowAnchored` rule keeps one
+ * CONSEQUENCE and no longer a precondition: its subject is a display NAME that more than one row of
+ * the Stack may carry, so this surface counts the rows that carry it and, when there are several,
+ * says in the answer that the acceptance covers only the occurrence the finding names. The count
+ * refuses nothing — a finding a human cannot close is a block with no exit — and it never guesses
+ * which row was meant, because the store is keyed by finding id and that id already names one
+ * occurrence (`core/lint/finding-id.ts`).
  *
  * A rule id the map does not classify still refuses BY NAME through {@link unsupportedRuleRefusal},
  * which is exported precisely so that refusal is reachable and testable without faking a report.
@@ -110,9 +113,6 @@ import { checkedStackId, errorResult, textResult } from "./handlers.js";
 /** No finding in the recomputed report carries the id: the data moved, or the id is not ours. */
 const FINDING_NOT_FOUND = "finding_not_found";
 
-/** The rule anchors to rows, but its subject names zero rows or more than one of them. */
-const SUBJECT_AMBIGUOUS = "subject_ambiguous";
-
 /** The token an acceptance answers with, so both outcomes name themselves the same way. */
 const ACCEPTED = "accepted";
 
@@ -154,9 +154,9 @@ export interface RuleAnchor {
    * True when the subject names stored rows at all; only `kg.orphan-entity` does.
    *
    * It does NOT decide whether an acceptance is possible: the store is keyed by finding id, so
-   * every classified rule is accept-capable. What it decides is whether this surface has to
-   * confirm the subject resolves to exactly one row before recording a decision — which is the
-   * one rule that has a row to name.
+   * every classified rule is accept-capable. What it decides is whether the answer has to COUNT
+   * the rows the subject names, so a name several rows carry is answered with the occurrence the
+   * acceptance covers instead of leaving a caller to guess which row the decision was about.
    */
   readonly rowAnchored: boolean;
   /** What the subject IS, in one clause, so a refusal can name the concrete anchor. */
@@ -207,7 +207,7 @@ export const RULE_ANCHORS: Readonly<Record<RuleId, RuleAnchor>> = {
   [KG_ORPHAN_ENTITY_RULE]: {
     rowAnchored: true,
     anchor: "an entity name that ontology_entities rows carry",
-    why: "the subject names rows, so the acceptance has a row it can name",
+    why: "the subject names rows this Stack holds, so an acceptance names one occurrence of that name rather than the row itself",
   },
   [KG_MISSING_RELATION_RULE]: {
     rowAnchored: false,
@@ -301,12 +301,16 @@ function checkedFindingId(
 }
 
 /**
- * How many entity rows of one Stack carry `name` — the resolution the ambiguity test needs.
+ * How many entity rows of one Stack carry `name` — the count the answer states when there are
+ * several.
  *
- * `unique_name_per_stack` was dropped, so a name is a display value and two rows may share it;
- * counting is therefore the only honest way to say whether the subject names one row, none, or
- * several. Read-only: one `select`, no verdict filter, the same "a stored row is a row" premise
- * every axis states.
+ * `unique_name_per_stack` was dropped, so a name is a display value and two rows may share it (the
+ * schema's only uniqueness is `unique_identity_per_stack`, and a homonym pair is disambiguated by
+ * identity key rather than by spelling); counting is therefore the only honest way to say how many
+ * rows the subject names. The figure decides the WORDING and never the outcome: a homonym pair is
+ * accepted like any other finding, and this count is what lets the answer say the decision covers
+ * one occurrence and not every row of that name. Read-only: one `select`, no verdict filter, the
+ * same "a stored row is a row" premise every axis states.
  *
  * @param database - Handle carrying the read.
  * @param stackId - The Stack whose rows are counted.
@@ -454,23 +458,45 @@ export function unsupportedRuleRefusal(
   });
 }
 
-/** The refusal for a row-anchored rule whose subject resolves to zero rows or more than one. */
-function ambiguousRefusal(
-  finding: KgIdentifiedFinding,
-  named: number,
-  findingCount: number,
-): CallToolResult {
-  return payloadResult({
-    outcome: "refused",
-    findingId: finding.id,
-    rule: finding.rule,
-    reason: SUBJECT_AMBIGUOUS,
-    findingCount,
-    acceptedCount: 0,
-    message:
-      `${finding.rule} names the entity "${finding.subject}", which ${String(named)} rows of` +
-      " this Stack carry, so the decision has no single row it can name",
-  });
+/**
+ * The acceptance message for a finding whose subject is a name SEVERAL rows of the Stack carry.
+ *
+ * One sentence carrying both halves a caller must not have to infer from the graph: how many rows
+ * carry the name, and that the decision covers ONE occurrence rather than every row of that name.
+ * It names no row, because this surface does not know which one a human meant and must not guess;
+ * the finding id already names the occurrence the detector reported.
+ *
+ * It reads as an acceptance and never as a refusal: an answer that said the decision cannot be
+ * made while a path exists would be the lie this campaign keeps deleting.
+ *
+ * @param finding - The finding whose subject is a shared name.
+ * @param named - How many rows of this Stack carry that name.
+ * @returns The message an acceptance of one occurrence carries.
+ */
+function occurrenceMessage(finding: KgIdentifiedFinding, named: number): string {
+  return (
+    `${finding.rule} names the entity "${finding.subject}", which ${String(named)} rows of this` +
+    " Stack carry; this acceptance covers only the occurrence this finding names, not every row" +
+    " of that name"
+  );
+}
+
+/**
+ * The acceptance message for every finding whose subject is not a name several rows carry.
+ *
+ * It states both halves a caller must not have to infer: the decision is durable, and the graph
+ * was not touched.
+ *
+ * @param finding - The finding the decision is about.
+ * @param acceptedCount - The Stack's stored total after this acceptance.
+ * @returns The message an ordinary acceptance carries.
+ */
+function plainAcceptanceMessage(finding: KgIdentifiedFinding, acceptedCount: number): string {
+  return (
+    `the ${finding.rule} finding ${finding.id} is accepted for this Stack: the decision is` +
+    ` stored and survives recompilation, this Stack now holds ${String(acceptedCount)}` +
+    " acceptance(s), and no entity, relationship or verified flag was touched"
+  );
 }
 
 /**
@@ -478,18 +504,19 @@ function ambiguousRefusal(
  *
  * `acceptedCount` is the store's own answer — the Stack's total after this call's insert — so it is
  * literally the previous value plus one, and `findingCount` is the report this call recomputed,
- * unfiltered: accepting a finding never changes what the detector found. The message states both
- * halves a caller must not have to infer: the decision is durable, and the graph was not touched.
+ * unfiltered: accepting a finding never changes what the detector found.
  *
  * @param finding - The finding the decision is about.
  * @param findingCount - The recomputed report's own length.
  * @param acceptedCount - The Stack's stored total after this acceptance.
+ * @param message - The sentence this acceptance earned its branch.
  * @returns The accepted answer.
  */
 function acceptedResult(
   finding: KgIdentifiedFinding,
   findingCount: number,
   acceptedCount: number,
+  message: string,
 ): CallToolResult {
   return payloadResult({
     outcome: "accepted",
@@ -498,10 +525,7 @@ function acceptedResult(
     reason: ACCEPTED,
     findingCount,
     acceptedCount,
-    message:
-      `the ${finding.rule} finding ${finding.id} is accepted for this Stack: the decision is` +
-      ` stored and survives recompilation, this Stack now holds ${String(acceptedCount)}` +
-      " acceptance(s), and no entity, relationship or verified flag was touched",
+    message,
   });
 }
 
@@ -518,6 +542,8 @@ function acceptedResult(
  * @param acceptance - The validated request.
  * @param finding - The finding the request names.
  * @param findingCount - The recomputed report's own length.
+ * @param named - How many rows carry the subject, when the rule is row-anchored; `undefined` for
+ *   every rule whose subject is not a stored name.
  * @returns The accepted answer, or the malformed-id refusal the store raised.
  */
 async function recordedResult(
@@ -525,6 +551,7 @@ async function recordedResult(
   acceptance: Acceptance,
   finding: KgIdentifiedFinding,
   findingCount: number,
+  named?: number,
 ): Promise<CallToolResult> {
   try {
     const acceptedCount = await recordAcceptance(database, {
@@ -532,7 +559,11 @@ async function recordedResult(
       findingId: finding.id,
       rule: finding.rule,
     });
-    return acceptedResult(finding, findingCount, acceptedCount);
+    const message =
+      named !== undefined && named > 1
+        ? occurrenceMessage(finding, named)
+        : plainAcceptanceMessage(finding, acceptedCount);
+    return acceptedResult(finding, findingCount, acceptedCount, message);
   } catch (error) {
     if (error instanceof MalformedFindingIdError) {
       return malformedIdRefusal(error.findingId, findingCount);
@@ -551,8 +582,9 @@ async function recordedResult(
  *    names no finding, and one that is not even a `kgf:` id is refused by the store's own pattern;
  * 2. a rule the anchor registry never classified is refused by name, so no rule is silenced by
  *    omission;
- * 3. the one row-anchored rule must name exactly one row, which is the ambiguity test preserved
- *    from the unit that could not write at all;
+ * 3. the one row-anchored rule has its subject COUNTED, so an acceptance of a name several rows
+ *    carry says which occurrence it covers; the count refuses nothing, because a finding a human
+ *    cannot close is a block with no exit;
  * 4. everything else is recorded by the store, which answers the Stack's total.
  *
  * @param database - Handle carrying the reads and the write.
@@ -575,11 +607,10 @@ async function decisionFor(
   if (anchor === undefined) {
     return unsupportedRuleRefusal(finding.id, finding.rule, report.findingCount);
   }
-  if (anchor.rowAnchored) {
-    const named = await rowsNamed(database, acceptance.stackId, finding.subject);
-    if (named !== 1) return ambiguousRefusal(finding, named, report.findingCount);
-  }
-  return await recordedResult(database, acceptance, finding, report.findingCount);
+  const named = anchor.rowAnchored
+    ? await rowsNamed(database, acceptance.stackId, finding.subject)
+    : undefined;
+  return await recordedResult(database, acceptance, finding, report.findingCount, named);
 }
 
 /**

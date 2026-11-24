@@ -516,24 +516,6 @@ describe("accept_finding — an id that names no finding", () => {
   });
 });
 
-describe("accept_finding — a subject that names more than one row", () => {
-  it("refuses `subject_ambiguous` for an orphan name two rows carry, and writes nothing", async () => {
-    await withKgAxisFixture("accept-ambiguous", async (fixture) => {
-      // Two rows, one name, two identity keys: the schema's only uniqueness is the identity key.
-      await fixture.namedEntities([
-        { name: "Jordan", type: "SYSTEM", identityKey: "jordan-one" },
-        { name: "Jordan", type: "SYSTEM", identityKey: "jordan-two" },
-      ]);
-      const answer = await answerFromFixture(fixture, KG_ORPHAN_ENTITY_RULE);
-      expectRefused(answer, "subject_ambiguous");
-      expect(answer.payload.rule).toBe(KG_ORPHAN_ENTITY_RULE);
-      expect(answer.payload.message).toContain("Jordan");
-      expect(answer.payload.message).toContain("2");
-      expect(await storedAcceptances(fixture)).toEqual([]);
-    });
-  });
-});
-
 describe("accept_finding — the counts the contract fixes (S3)", () => {
   it("grows acceptedCount by one per acceptance while findingCount stays the report's own", async () => {
     await withSeededReport("accept-counts-grow", async ({ fixture, client, stackId, report }) => {
