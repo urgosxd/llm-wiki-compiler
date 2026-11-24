@@ -309,6 +309,7 @@ function expectedDetail(
         rule: finding.rule,
         subject: finding.subject,
         message: finding.message,
+        threat: "HIGH",
       },
     ],
     stackId,

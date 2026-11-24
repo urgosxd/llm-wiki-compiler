@@ -113,12 +113,11 @@ export interface AcceptedFilteredReport {
 /**
  * Drop the findings one Stack has accepted, and decide the verdict on what is left.
  *
- * Exported because the `HIGH` branch of that decision has no production producer yet — every
- * shipped KG rule declares no threat and caps at the yellow `MEDIUM` tier — so a fixture cannot
- * move a real report's decision, and the shapes that DO move it are reachable only through this
- * function. It is the same function the tool calls, so pinning it here pins the tool's rule rather
- * than a copy of it, exactly as `accept-finding.ts` exports its own refusal helper for the same
- * reason.
+ * Exported because a caller that already holds a findings list and the ids a Stack accepted has to
+ * reach the SAME filter the tool applies — the two verdict shapes that move a report's decision are
+ * not both reachable from one stored graph, so the cases that pin them apply the filter directly.
+ * It is the same function the tool calls, so pinning it here pins the tool's rule rather than a copy
+ * of it, exactly as `accept-finding.ts` exports its own refusal helper for the same reason.
  *
  * @param findings - Every finding the aggregate composed, in its own order.
  * @param accepted - The finding ids this Stack accepted; another Stack's ids never travel here.

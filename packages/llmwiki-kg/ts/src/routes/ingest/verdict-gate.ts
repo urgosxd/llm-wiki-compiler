@@ -73,15 +73,23 @@
  * ## Why the refusal is a TYPED error and not a returned sentinel
  *
  * A refusal has to travel from the seam up to the route that owns the HTTP status, and it has to
- * arrive with its payload intact: the caller needs the finding id, the rule, the subject and the
- * sentence a human acts on. A `false` return or a prose `Error` would either lose that payload on
- * the way or force the route to parse a sentence back into fields, so
- * {@link IngestBlockedByVerdict} carries it as {@link VerdictRefusalCause} entries and the route
- * reads them instead of re-deriving them.
+ * arrive with its payload intact: the caller needs the finding id, the rule, the tier the refusal
+ * is raised for, the subject and the sentence a human acts on. A `false` return or a prose `Error`
+ * would either lose that payload on the way or force the route to parse a sentence back into
+ * fields, so {@link IngestBlockedByVerdict} carries it as {@link VerdictRefusalCause} entries and
+ * the route reads them instead of re-deriving them.
+ *
+ * ## Why the cause carries the TIER, and not only the finding's own words
+ *
+ * A block that does not say which tier it was raised for is a red light with no colour: the
+ * sentence said `review`, and a reader could not tell whether a rule declared the blocking class
+ * or the gate changed its mind. The tier is also the one field of a cause that is FILLED rather
+ * than copied — `threatOf` resolves it, because a finding that declares none takes the default its
+ * severity implies and reading the raw field would report `undefined` for every shipped rule.
  */
 // @cite-anchor: unreadable-declaration-exemption
-import type { LintVerdict } from "@repo/foundation";
-import { lintVerdict } from "@repo/foundation";
+import type { LintVerdict, Threat } from "@repo/foundation";
+import { lintVerdict, threatOf } from "@repo/foundation";
 
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
 import type { FindingReader } from "../../core/lint/findings-on-transaction.js";
@@ -232,12 +240,12 @@ async function findingsOrReason(
 /**
  * One blocking cause, in the words a caller can act on.
  *
- * The finding's own id, rule, subject and message, and nothing invented: the id is what a
- * further acceptance names, the rule is what a reader filters on, the subject is the row a
- * human edits, and the message is the sentence the rule wrote. No remediation field travels
- * here because no KG rule produces one — `core/lint/findings.ts` declares no counterpart to the
- * wiki's `FindingRemediation`, so a refusal cannot claim to carry what the finding does not
- * have.
+ * The finding's own id, rule, subject and message, the tier the refusal is raised for, and nothing
+ * invented: the id is what a further acceptance names, the rule is what a reader filters on, the
+ * subject is the row a human edits, the tier is what makes the block a block, and the message is
+ * the sentence the rule wrote. No remediation field travels here because no KG rule produces one —
+ * `core/lint/findings.ts` declares no counterpart to the wiki's `FindingRemediation`, so a refusal
+ * cannot claim to carry what the finding does not have.
  */
 export interface VerdictRefusalCause {
   /** The stamped finding id (`kgf:…`) the report serves, and the only way to accept it. */
@@ -248,6 +256,22 @@ export interface VerdictRefusalCause {
   readonly subject: string;
   /** What the rule found, in one sentence, naming the subject it judged. */
   readonly message: string;
+  /**
+   * The tier this block was raised for, as the finding states it.
+   *
+   * `HIGH` is the only tier a `review` verdict is produced for — `lintVerdict` blocks on nothing
+   * else — so this field is what lets a refusal SAY that it is red instead of only that it is a
+   * refusal. It is the one field of a cause that is resolved rather than copied: {@link causeOf}
+   * fills it through `threatOf`, the one place a finding's undeclared tier takes the default its
+   * severity implies.
+   *
+   * Required, and required rather than optional because a cause that could omit it is exactly the
+   * defect this field exists to remove: a refusal carries the tier or it is not a cause this system
+   * can produce. The one projection production has always fills it, and the renderer below has no
+   * branch for a cause without one — so there is no path on which a red block stays silent about
+   * being red, and none on which a tier nobody read could be stated.
+   */
+  readonly threat: Threat;
 }
 
 /**
@@ -258,7 +282,7 @@ export interface VerdictRefusalCause {
  * sentence they were rendered into.
  */
 export class IngestBlockedByVerdict extends Error {
-  /** The blocking findings, in report order, each naming its id, rule, subject and message. */
+  /** The blocking findings, in report order, each naming its id, rule, tier, subject and message. */
   readonly causes: readonly VerdictRefusalCause[];
 
   /**
@@ -277,11 +301,16 @@ export class IngestBlockedByVerdict extends Error {
  * The operator-facing sentence one refusal reports.
  *
  * It states the decision, what it means for this document, what the refusal did NOT do, every
- * finding that caused it, and the two actions that actually end the block. The last part is the
+ * finding that caused it — with the TIER that made each one blocking, because a red block has to
+ * say that it is red — and the two actions that actually end the block. The last part is the
  * actionable half: a caller told only "review" has to run the lint again to learn why, and one
  * told only why would still be stuck. "Accept it or fix the graph" is the whole resolution
  * vocabulary this system has — there is no per-finding remediation to offer, and a held artifact
  * to commit later does not exist on this side (see `odd/tasks/kg-ingest-enforcement.md`, S3).
+ *
+ * Nothing the finding is NAMED by moves: the `kgf:` id, the rule and the rule's own sentence are
+ * interpolated exactly as they were, because the id is the resolution token a human submits and
+ * the sentence is the rule's statement rather than this gate's.
  *
  * What it did NOT do is stated as two different facts, because they no longer coincide: nothing
  * was WRITTEN (the transaction that carried the graph write is rolled back), and the extraction
@@ -301,7 +330,8 @@ export function verdictRefusalDetail(
   const named = causes
     .map(
       (cause) =>
-        `${cause.findingId} (${cause.rule}, subject "${cause.subject}"): ${cause.message}`,
+        `${cause.findingId} (${cause.rule}, ${cause.threat} threat, ` +
+        `subject "${cause.subject}"): ${cause.message}`,
     )
     .join("; ");
   return (
@@ -318,7 +348,7 @@ export function verdictRefusalDetail(
  * Projects a blocking finding onto the payload a refusal carries.
  *
  * @param finding - The finding the verdict named as a cause.
- * @returns Its id, its rule, its subject and its message.
+ * @returns Its id, its rule, its subject, its message, and the tier it threatens.
  */
 function causeOf(finding: KgIdentifiedFinding): VerdictRefusalCause {
   return {
@@ -326,6 +356,9 @@ function causeOf(finding: KgIdentifiedFinding): VerdictRefusalCause {
     rule: finding.rule,
     subject: finding.subject,
     message: finding.message,
+    // Resolved, not copied: a rule that declares no threat takes the default its severity implies,
+    // and reading the raw field here would report `undefined` for every one of them.
+    threat: threatOf(finding),
   };
 }
 

@@ -2,7 +2,7 @@
  * @file packages/api/src/lint-threat-axis.test.ts
  * @description The one place both dimensions are visible at once, pinning the threat axis they
  * now share: the three oracle values, the ONE default table, the stored override that is the only
- * route to `HIGH`, and the absence of any production rule that takes it.
+ * route to `HIGH`, and the ONE production rule that takes it.
  *
  * ## Why this test lives in `packages/api`, and could not live anywhere else
  *
@@ -24,8 +24,9 @@
  * `warning` -> `MEDIUM`, `error` -> `MEDIUM`. Deriving `HIGH` from `error` was rejected because it
  * would promote four shipped wiki `error` rules — broken wikilink, broken citation, duplicate
  * concept and the event-store integrity rules — to blocking on the day the mechanism lands. So
- * `HIGH` is reachable ONLY by a rule that declares it, and the last case here proves no production
- * rule does. On the day this unit lands, nothing new blocks.
+ * `HIGH` is reachable ONLY by a rule that declares it, and the cases below name the ONE production
+ * rule that does, `kg.relationship-cycle`, and prove no other rule in either dimension takes the
+ * value. The tier was DECLARED there; no severity was raised to produce it.
  *
  * ## Why the axis is taken from the published door
  *
@@ -47,6 +48,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { threatOf } from "@repo/foundation";
 import type { KgFinding, KgSeverity } from "../../llmwiki-kg/ts/src/core/lint/findings.js";
+import { KG_RELATIONSHIP_CYCLE_RULE } from "../../llmwiki-kg/ts/src/core/rdf/rules.js";
 import type { LintResult } from "../../wiki/src/linter/types.js";
 import type { Severity, Threat, ThreatBearing } from "@repo/foundation";
 
@@ -202,7 +204,9 @@ describe("one severity is one threat, in both dimensions (S10)", () => {
   });
 });
 
-/** The two trees a production rule lives in. Neither may declare `HIGH` (S3, S11). */
+/**
+ * The two trees a production rule lives in. Exactly one rule declares `HIGH`, and it is in the KG's.
+ */
 const RULE_TREES = ["packages/wiki/src/linter", "packages/llmwiki-kg/ts/src/core/lint"] as const;
 
 /** One test file is not a production rule: its fixture may declare anything a test needs. */
@@ -210,6 +214,9 @@ const TEST_FILE = /\.test\.ts$/;
 
 /** A `threat` field set to the blocking value, however the quotes are spelled. */
 const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']/;
+
+/** A `severity` field set to the loudest value, which no KG rule states: `HIGH` is declared. */
+const DECLARED_ERROR = /severity\s*:\s*["']error["']/;
 
 /**
  * Every non-test TypeScript source file under one tree, repository-relative and sorted.
@@ -225,26 +232,66 @@ async function sourceFiles(tree: string): Promise<string[]> {
     .sort();
 }
 
-describe("no production rule declares HIGH", () => {
-  it("finds no file in either linter declaring a HIGH threat", async () => {
-    const scanned: string[] = [];
-    const offenders: string[] = [];
-    for (const tree of RULE_TREES) {
-      for (const file of await sourceFiles(tree)) {
-        scanned.push(file);
-        if (DECLARED_HIGH.test(await readFile(path.resolve(file), "utf8"))) offenders.push(file);
-      }
-    }
+/** What one scan over the rule trees found: the files it read, and the ones that matched. */
+interface TreeScan {
+  /** Every non-test source file the scan read, so a case can prove the scan was not vacuous. */
+  readonly scanned: readonly string[];
+  /** The files whose source matched the pattern, in scan order. */
+  readonly matching: readonly string[];
+}
 
-    // The file list, not a match count: a failure names the rule that took the blocking value.
-    expect(offenders, `production file(s) declaring a HIGH threat:\n${offenders.join("\n")}`).toEqual(
-      [],
+/**
+ * Read every production rule file under the given trees and collect the ones that match.
+ *
+ * @param trees - The repository-relative directories to read.
+ * @param pattern - What a matching file's source must contain.
+ * @returns The files read and the files that matched.
+ */
+async function scanTrees(trees: readonly string[], pattern: RegExp): Promise<TreeScan> {
+  const scanned: string[] = [];
+  const matching: string[] = [];
+  for (const tree of trees) {
+    for (const file of await sourceFiles(tree)) {
+      scanned.push(file);
+      if (pattern.test(await readFile(path.resolve(file), "utf8"))) matching.push(file);
+    }
+  }
+  return { scanned, matching };
+}
+
+describe("the production producers of HIGH: exactly one, and it is the cycle rule (S1)", () => {
+  it("names kg.relationship-cycle as the only declaring rule, and no wiki rule at all", async () => {
+    const high = await scanTrees(RULE_TREES, DECLARED_HIGH);
+
+    // The file list, not a match count: the ONE rule that takes the blocking value is named here,
+    // so a second rule promoting itself — or this one quietly reverting — fails naming its path.
+    expect(high.matching).toEqual([path.join(RULE_TREES[1], "graph-cycles.ts")]);
+
+    // The rule that file declares, read from the module that names it rather than retyped here —
+    // and read back off the declaring file, so the tier is attributed to the rule it belongs to.
+    expect(KG_RELATIONSHIP_CYCLE_RULE).toBe("kg.relationship-cycle");
+    const [declaring] = high.matching;
+    if (declaring === undefined) throw new Error("the scan named no declaring rule");
+    expect(await readFile(path.resolve(declaring), "utf8")).toContain(
+      "rule: KG_RELATIONSHIP_CYCLE_RULE",
     );
+
     // And the scan is not vacuous: both trees contributed, the rule files are in the list, and the
     // test files beside them were excluded rather than scanned.
-    expect(scanned).toContain(path.join("packages/wiki/src/linter", "rules.ts"));
-    expect(scanned).toContain(path.join("packages/llmwiki-kg/ts/src/core/lint", "type-consistency.ts"));
-    expect(scanned.filter((file) => file.startsWith(RULE_TREES[1]))).not.toHaveLength(0);
-    expect(scanned.filter((file) => TEST_FILE.test(file))).toEqual([]);
+    expect(high.scanned).toContain(path.join("packages/wiki/src/linter", "rules.ts"));
+    expect(high.scanned).toContain(
+      path.join("packages/llmwiki-kg/ts/src/core/lint", "type-consistency.ts"),
+    );
+    expect(high.scanned.filter((file) => file.startsWith(RULE_TREES[1]))).not.toHaveLength(0);
+    expect(high.scanned.filter((file) => TEST_FILE.test(file))).toEqual([]);
+  });
+
+  it("promotes no KG rule to `error`: the tier was declared, the severity was not raised", async () => {
+    const loud = await scanTrees([RULE_TREES[1]], DECLARED_ERROR);
+
+    expect(loud.matching).toEqual([]);
+    // The scan walked the tree the declaring rule lives in, so an empty answer is a statement about
+    // the same population the case above read rather than about a directory nobody opened.
+    expect(loud.scanned).toContain(path.join(RULE_TREES[1], "graph-cycles.ts"));
   });
 });

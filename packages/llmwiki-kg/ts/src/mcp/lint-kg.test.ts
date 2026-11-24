@@ -60,13 +60,30 @@ import { createDatabase } from "../db.js";
 import { deriveFindingId, stampFindingIds } from "../core/lint/finding-id.js";
 import type { KgFinding, KgIdentifiedFinding } from "../core/lint/findings.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
+import { KG_RELATIONSHIP_CYCLE_RULE } from "../core/rdf/rules.js";
 import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
 import { freshDatabaseUrl, newStack } from "../schema-open-classification-harness.js";
+import {
+  SERVICE_ROWS,
+  idOf,
+  serviceCycle,
+  withKgAxisFixture,
+} from "../testing/kg-axis-suite.js";
 import { withClient } from "../testing/per-run-database.js";
 import { withoutAcceptedFindings, type AcceptedFilteredReport } from "./lint-kg.js";
 
 /** The name this suite's client announces, so a server log names the suite that connected. */
 const CLIENT_NAME = "lint-kg-test-client";
+
+/** The relationship type the acyclic-declaration case calls acyclic; every edge of it carries it. */
+const CYCLE_TYPE = "DEPENDS_ON";
+
+/** The declaration the cycle case stores: one entity type, one relationship type, declared acyclic. */
+const ACYCLIC_ONTOLOGY = {
+  entityTypes: ["SERVICE"],
+  relationshipTypes: [CYCLE_TYPE],
+  acyclicRelationshipTypes: [CYCLE_TYPE],
+};
 
 /** The one rule a Stack holding one unlinked entity can produce, and the words it emits. */
 const ORPHAN_FINDING = {
@@ -86,6 +103,8 @@ interface ServedFinding {
   readonly rule: string;
   readonly subject: string;
   readonly message: string;
+  /** The tier the rule declared, when it declared one; absent means "the default for my severity". */
+  readonly threat?: string;
 }
 
 /** One served axis, narrowed to the fields these cases read. */
@@ -210,11 +229,13 @@ async function advisoryLockCount(client: Sql): Promise<number> {
 }
 
 /**
- * One orphan finding as a fixture can spell it, with the threat no shipped rule declares.
+ * One orphan finding as a fixture can spell it, with a threat its own rule does not declare.
  *
  * `severity: "error"` implies the yellow `MEDIUM` threat through the foundation's default table,
- * so only an explicit `"HIGH"` reaches the blocking tier — and the point of this helper is to
- * reach it in a test, which `lint-stack.ts` records no production rule does yet.
+ * so only an explicit `"HIGH"` reaches the blocking tier — and the fixture reaches it precisely
+ * because `kg.orphan-entity` declares no threat of its own: the one production rule that declares
+ * `HIGH` is `kg.relationship-cycle`, so this helper can exercise the blocking branch without the
+ * detector earning it.
  *
  * @param subject - The entity name the finding is about.
  * @param threat - The blocking tier, when the case needs one.
@@ -247,11 +268,12 @@ describe("lint_kg — the MCP twin of the KG lint, as advertised", () => {
       expect(tool?.inputSchema.required).toEqual(["stackId"]);
       // The payload gained a verdict and a finding may now carry a threat, so the sentence a client
       // reads first has to say so — and has to say the two halves that keep it honest: the verdict
-      // decides nothing in this dimension, and the blocking tier has no producer yet. A description
-      // that promised a block would describe a dimension that does not exist (S7, L9).
+      // decides nothing in this dimension, and the blocking tier HAS a producer, which the
+      // description must name. A description that still said no rule produces `HIGH` would deny a
+      // tier the served payload now reports (S2).
       expect(tool?.description).toContain("a verdict");
       expect(tool?.description).toContain("computed and not enforced");
-      expect(tool?.description).toContain("No rule produces HIGH yet");
+      expect(tool?.description).toContain("One rule produces HIGH: kg.relationship-cycle");
       // The cycle record is no longer an unconditional refusal, so the description has to state the
       // condition: a client that read "no type is declared acyclic" as permanent would skip an axis
       // the Stack's own declaration makes measurable (S1).
@@ -300,6 +322,39 @@ describe("lint_kg — the findings and axes it answers with", () => {
     } finally {
       await close();
     }
+  });
+});
+
+describe("lint_kg — the tier a rule declares reaches the payload (S2)", () => {
+  it("serves the HIGH threat of kg.relationship-cycle over real rows, and the decision it forces", async () => {
+    // The rows here are the ones the detector reads: a declaration that calls a type acyclic, and
+    // the edges that close a cycle in it. The point of building them instead of hand-writing a
+    // finding is that `threat` has to survive the whole composition — the detector's literal, the
+    // id stamp, the aggregate entry point and the tool's own serialisation — rather than a fixture.
+    const answer = await withKgAxisFixture("mcp-lint-kg-threat", async (fixture) => {
+      await fixture.ontology(ACYCLIC_ONTOLOGY);
+      const ids = await fixture.namedEntities(SERVICE_ROWS);
+      const path = [idOf(ids, "service a"), idOf(ids, "service b"), idOf(ids, "service c")];
+      await fixture.relationships(path, serviceCycle(CYCLE_TYPE));
+      const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
+      try {
+        return await mcp.client.callTool({ name: "lint_kg", arguments: { stackId: fixture.stackId } });
+      } finally {
+        await mcp.close();
+      }
+    });
+
+    const payload = payloadOf(answer) as LintPayload;
+    const cycle = payload.findings.find((finding) => finding.rule === KG_RELATIONSHIP_CYCLE_RULE);
+    expect(cycle).toBeDefined();
+    // The tier the payload serves IS the tier the rule wrote, not the default its severity implies
+    // (`warning` would read MEDIUM through `threatOf`), so a payload that dropped the field would
+    // answer `undefined` here even while its verdict said `review`.
+    expect(cycle?.threat).toBe("HIGH");
+    // And the verdict beside the list is the decision that tier forces, naming the same finding —
+    // the pair a client reads to learn a red block is red and why.
+    expect(payload.verdict.decision).toBe("review");
+    expect(payload.verdict.causes.map((cause) => cause.id)).toEqual([cycle?.id]);
   });
 });
 
