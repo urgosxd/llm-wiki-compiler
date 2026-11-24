@@ -4,6 +4,30 @@
  * reconcile the answers with the deterministic guards, and derive the action from the
  * deterministic policy (S3, S8, S9, S10, L3, L9).
  *
+ * ## THE `semantic` ENGINE HAS NO PRODUCTION PRODUCER, AND THE REASON IS ONE MISSING THING
+ *
+ * This is the `semantic` engine: it decides one {@link SemanticConflictAssessment} over one PAIR of
+ * claims, and no production code path ever reaches it. That is a DECLARED boundary, not an
+ * oversight, and the cause is specific rather than vague — **there is no pair source.** Pairs come
+ * from the caller (`core-index.ts` states it in words: *"pairs come from the caller"*), and no
+ * caller supplies one. The same absence is why the `contradiction` channel on the wiki side has no
+ * producer either; see `packages/wiki/src/linter/types.ts`.
+ *
+ * Three facts make the absence checkable from here, and none of them is a complaint about it:
+ *
+ * - `assessPairWithCache` (`../registry/assessment-cache.ts`), the one path that reaches this code
+ *   and the cache table, has exactly two callers and both are tests (`assessment-cache.test.ts`,
+ *   `pair-sourcing.test.ts`).
+ * - `semantic_assessment_cache` (`db/schema.sql`) has no production writer and no production
+ *   reader: the SQL that touches it lives in that same registry module, and only those tests reach
+ *   the functions holding it.
+ * - `core-index.ts` publishes no producer on purpose, and says so: the absence "is the boundary, not
+ *   an oversight".
+ *
+ * Do not read this as an invitation to build the producer here. Retrieval is its own unit, and a
+ * pair source inside the engine would put candidate selection behind the door the registry closes.
+ * When one arrives it arrives AT THE CALLER, and this file needs no change to accept it.
+ *
  * ## The order of operations, and why it is this order
  *
  * 1. the evidence selection is validated BEFORE the vendor is asked (S9), so a

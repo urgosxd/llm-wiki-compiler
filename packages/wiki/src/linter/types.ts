@@ -66,6 +66,32 @@ export interface LintResult {
    * same key no matter which source reported it or in what order, whereas the per-occurrence
    * finding id would name one report row and a re-report from another source would be a new row.
    *
+   * DECLARED, NOT VESTIGIAL — and nothing fills it in production today. This field is the wiki-side
+   * half of the one channel a KG-origin contradiction would reach the resolution machinery through:
+   * a contradiction is `HIGH`, only the KG may report `HIGH` (the wiki dimension has no blocking
+   * tier at all), so the finding is the KG's and the decision is the wiki's. Two halves are still
+   * missing for it to carry anything, and both are known rather than forgotten:
+   *
+   * 1. NO PRODUCER, and the reason is specific — there is NO PAIR SOURCE. The semantic engine
+   *    assesses a PAIR of claims, and nothing in production supplies one; the KG package's
+   *    `core-index.ts` states that boundary in words: "pairs come from the caller".
+   * 2. NO TRANSPORT YET. `portFindings` (`dimensions/kg/index.ts`) is where a KG finding is
+   *    translated into this shape, and it does not copy this field across.
+   *
+   * Until both exist, `resolutionKeyOf` (`dimensions/review-hold.ts`) always takes its `wf:`
+   * fallback, so no production record is keyed on a `cck:` value.
+   *
+   * WHAT MUST NEVER FILL IT: the wiki dimension. Contradictions are DISABLED for the wiki and
+   * ENABLED for the KG, and that exclusion is pinned rather than asserted —
+   * `./contradiction-surface.test.ts` fails if a wiki rule ever sets this field or mints a
+   * `cck:`-keyed finding.
+   *
+   * DELETION WAS CONSIDERED AND REJECTED. Removing this field, its adapter
+   * (`./contradiction-key.ts`) and the fixtures would change no behaviour — nothing produces the
+   * field — and would still foreclose the enabled-for-KG path and delete the only proof that a
+   * KG-origin finding resolves on a `cck:` key. An undeclared vestige and a declared exclusion are
+   * indistinguishable to a reader, so the choice is stated here instead of being left as an absence.
+   *
    * Optional on the TYPE only, so every existing producer keeps building a `LintResult` unchanged
    * and the frozen parity goldens stay byte-identical: JSON omits a field that is not there.
    */

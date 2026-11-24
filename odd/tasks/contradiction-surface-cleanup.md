@@ -1,0 +1,62 @@
+# Contradiction surface cleanup
+
+Stop the tree claiming a contradiction engine the wiki does not have. Decision taken: **declare the
+KG channel, delete nothing** — no test is removed by this unit. Gate is the deliverable; push and
+merge are not ours.
+
+## Specs
+
+**S1 — the stale claim is corrected where it is made.** `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:104-108`
+currently asserts *"no production KG rule declares a `HIGH` threat, so every finding shipped today is
+`MEDIUM`, nothing blocks"* and *"The first production producer is the contradiction engine."* Both are
+false since `952b5e40`: `graph-cycles.ts:129` emits `threat: "HIGH"` and is reachable from
+`lint-stack.ts:136` (`detectGraphCycles`). Replace `:104-108` with what is now true, keeping the
+still-true `:100-103` ("ONLY `HIGH` REFUSES") intact. The same falsified claim appears at
+`test/lint-threat-blocking.test.ts:19-20` (*"No production rule produces a HIGH threat (S3, S11) ... the
+first production producer is the contradiction engine, which does not exist."*) and is corrected the
+same way. No test is added for a comment: a comment needs no pin.
+
+**S2 — the wiki contradiction surface is DECLARED, not removed.** The field `contradiction` on
+`LintResult` (`packages/wiki/src/linter/types.ts:72`), the adapter
+`packages/wiki/src/linter/contradiction-key.ts` (`contradictionKey:96`, `resolutionKey:112`,
+`evidenceFingerprint:137`), and the `resolutionKeyOf` guard (`packages/wiki/src/dimensions/review-hold.ts:199-202`)
+stay, and are marked in code for what they are: **the channel by which a KG-origin contradiction
+finding would reach the wiki-side resolution machinery — enabled for KG by the directive below, with
+no production producer today because there is no pair source (S3) — and which the wiki dimension must
+never fill (S4).** The declaration must also state why deletion was rejected: it would foreclose the
+enabled-for-KG path and remove the only proof that a KG-origin finding resolves on a `cck:` key.
+`evidenceFingerprint` is LIVE (`acceptance-store.ts:216` compares fingerprints for staleness) and must
+not be touched or deleted. The fixtures stay untouched: `resolution-hold.test.ts` (437 lines) and
+`pending-store.test.ts` (its `:102, :117, :137, :249` are `cck:` literals proving a stored record
+validates, which is live behaviour).
+
+**S3 — the `semantic` engine's status is stated where a reader will see it.** At the engine's own
+in-code documentation (and at the type it produces, where one is identifiable): the `semantic` engine
+has **no production producer, and the reason is specific — there is no pair source.**
+`assessPairWithCache` (`core/registry/assessment-cache.ts:496`) has exactly two callers, both tests;
+`semantic_assessment_cache` (`db/schema.sql:827`) has no production writer or reader; and
+`core-index.ts:269-274` states the boundary in words: *"pairs come from the caller."* No pair source
+is built. No `docs/` file is edited.
+
+**S4 — a regression pin that a contradiction finding cannot be minted from a wiki origin.** A test
+must fail if anyone later makes the wiki dimension produce a `contradiction` field or a `cck:`-keyed
+finding. It runs the public wiki lint entry point (`lint` at `packages/wiki/src/linter/index.ts:496`)
+over a fixture and asserts, for every result: `contradiction === undefined`, and
+`resolutionKeyOf(stackId, stamped) === stamped.id` — i.e. every wiki-origin finding resolves on its
+`wf:` id, never on a `cck:` key. Proven to bite by a temporary mutation observed RED and reverted.
+
+## Tasks
+
+- T1 — S1: correct both stale comments (`lint-stack.ts:104-108`, `test/lint-threat-blocking.test.ts:19-20`). Route: worker. Commit: pending.
+- T2 — S2: declare the KG channel at `types.ts`, `contradiction-key.ts`, `review-hold.ts`. Route: worker. Commit: pending.
+- T3 — S3: declare the `semantic` engine's no-pair-source status in its in-code documentation. Route: worker. Commit: pending.
+- T4 — S4: add the wiki-origin exclusion pin and prove it RED under a reverted mutation. Route: worker. Commit: pending.
+- T5 — typechecks, focused tests, work-unit commit, then the independent gate. Route: verify. Commit: pending.
+
+## Log
+
+- **L1** (user, verbatim): "Motor de contradicciones son para errores HIGH por ende desabilitado para wiki, y habilitado para KG, en KG el linter es que hace de graph health igual el linter de wiki hace eso entonces manten esos nombres"
+- **L2** (decision): read as — contradictions are `HIGH`; only `HIGH` blocks (`BLOCKING_DIMENSIONS = ["kg"]`, `coordinator.ts:157`); therefore disabled for wiki, enabled for KG; keep the tool names `lint_kg` (`mcp/tools.ts:394`) and `lint_wiki` (`wiki-read-tools.ts:372`).
+- **L3** (evidence, audit `result:contradiction-evidence-audit#1`): no production code sets `LintResult.contradiction` — the only two sites that do are tests (`resolution-hold.test.ts:181`, `review-hold.test.ts:80`). The engine is already KG-side; `cck:`/`ev1:` already live in `packages/foundation/src/contradiction-key.ts:50,56`. Nothing moves.
+- **L4** (decision, delete-vs-declare): **declare**. `LintResult.contradiction` is the KG→wiki port channel (`dimensions/kg/index.ts:870-877`); no rule fills it yet only because there is no pair source. Deleting the field, the adapter and the fixtures would foreclose the enabled-for-KG path and remove the only proof the KG-origin channel resolves on `cck:` — for zero behaviour change, since nothing produces the field. Consequence: **this unit deletes no test.**
+- **L5** (evidence): `resolution-hold.test.ts` is already 437 lines, over the 400 limit; no lines are added to it.
