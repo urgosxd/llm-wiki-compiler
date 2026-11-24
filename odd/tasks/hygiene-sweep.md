@@ -165,8 +165,11 @@ One line per task: ID, spec, route, commit.
   one source on disk), not merely that nothing throws.
 
 - `L8` (work-unit commit) — the checks above share one commit because the whole unit is a few
-  hundred authored lines across five disjoint areas; see the line below for the SHA. The gate of
-  record (`turbo run test --filter=//`) runs after this commit, because `fallow:ci`'s
-  `--gate new-only` compares against `main` and is vacuously green while the branch holds no
-  commits. The gate's population accounting is therefore recorded in the Lead's handoff, not here:
-  nothing may be committed after the gate.
+  hundred authored lines across five disjoint areas. The commit is
+  `1cbb2be5c4dad9f31a99de09e2cb1132d32ece48` — `chore: correct stale comments, dedupe
+  accept-finding fixtures, pin ??:[] tolerance`, 11 files, `301 insertions(+), 74 deletions(-)`.
+  The gate of record runs after this commit, because `fallow:ci`'s `--gate new-only` compares
+  against `main` and is vacuously green while the branch holds no commits; and this entry is itself
+  carried by a second, documentation-only commit, since a commit cannot name its own SHA. The gate's
+  population accounting is therefore recorded in the Lead's handoff, not here: nothing may be
+  committed after the gate.
