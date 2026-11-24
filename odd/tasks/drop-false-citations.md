@@ -33,7 +33,7 @@ S12. Report the populations, not the vibes. For each of the four in-scope popula
 ## Tasks
 
 T1 — Measure all four populations read-only and record the commands with their counts. Route: read-only (no edit surfaces). Commit: none.
-T2 — Delete proven-false citations in `docs/ingest-api-contract.md`. Specs: S1-S4, S12. Commit: pending.
+T2 — Delete proven-false citations in `docs/ingest-api-contract.md`. Specs: S1-S4, S12. Commit: `2b8e32fa` (20 deletions, 316 read at both ends, 296 true and left, 38 ambiguous and left; pins 74/74 before and after; no pin edited).
 T3 — Delete proven-false `line`/`line-range` members in `docs/openapi/ingest.openapi.json`, keeping `x-source.path`. Specs: S1, S2, S3, S5, S12. Commit: pending.
 T4 — Adjust count pins in the four cited test files downward to measured reality, or report why not. Specs: S7. Commit: pending.
 T5 — Gate of record alone on the host, delta against 1108 files / 8101 tests. Specs: S8, S9, S10, S11. Commit: pending.
