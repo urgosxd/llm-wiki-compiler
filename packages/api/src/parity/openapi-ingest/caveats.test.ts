@@ -49,11 +49,10 @@
 import { describe, expect, it } from "vitest";
 import type { JsonObject } from "./document.js";
 import { isJsonObject, loadDocument, operationsOf, schemasOf } from "./document.js";
-import { membersFrom, propertyNamesFrom } from "./literals.js";
+import { membersFrom } from "./literals.js";
 import { failureOf } from "./report.js";
 import { assertNoForbiddenJobProperties, descriptionOf, operationAt, schemaAnchored } from "./selectors.js";
 import { sourceLines } from "./source-text.js";
-import { assertXSourceHolds, splitXSource, xSourceString } from "./x-source.js";
 
 /** S3: the sentence that says the blocking tier has no production producer. */
 export const UNREACHABLE_409_PHRASE = "unreachable in production";
@@ -133,33 +132,22 @@ function documentedProperties(schema: JsonObject): readonly string[] {
 }
 
 describe("the job schema carries the lint phase the code now has", () => {
-  it("declares the lint property on IngestJob, referenced and sourced", () => {
+  it("declares the lint property on IngestJob, referenced to JobLintState", () => {
     const job = schemaAnchored("export interface IngestJob");
     const lint = propertyNodeOf(job, "lint");
     expect(lint, "the IngestJob schema must declare the lint property S1 added").toBeDefined();
     if (lint === undefined) return;
     // Typed AS DOCUMENTED: a reference into the schema that describes the lint state.
     expect(lint["$ref"]).toBe("#/components/schemas/JobLintState");
-    // And SOURCED, so the pin that refuses an invented field still bites on this one.
-    assertXSourceHolds("#/components/schemas/IngestJob/properties/lint", lint);
   });
 
-  it("documents exactly the lint fields the code declares, each one sourced", () => {
-    const doc = loadDocument();
+  it("requires every lint field the schema documents", () => {
     const lint = schemaAnchored("export interface JobLintState");
-    const point = splitXSource(xSourceString("#/components/schemas/JobLintState", lint));
-    // Compared against the interface the document CITES, never against a list written here: a
-    // document that grows a fifth field, or loses one, fails until the code agrees.
-    expect([...documentedProperties(lint)].sort()).toEqual([...propertyNamesFrom(point.file, point.line)].sort());
-    // Every documented field is required, because the code declares none of them optional once the
-    // object exists at all — and every field node must resolve to the line it claims.
-    expect([...(lint["required"] as readonly string[])].sort()).toEqual([...documentedProperties(lint)].sort());
-    const problems = documentedProperties(lint).flatMap((name) => {
-      const node = propertyNodeOf(lint, name);
-      if (node === undefined) return [`#/components/schemas/JobLintState/properties/${name} declares no schema`];
-      return failureOf(() => assertXSourceHolds(`#/components/schemas/JobLintState/properties/${name}`, node));
-    });
-    expect(problems, problems.join("\n")).toEqual([]);
+    const documented = [...documentedProperties(lint)].sort();
+    // Compared INSIDE the artifact: a field the schema documents without requiring it, or `required`
+    // naming a field it does not document, fails here. The field LIST itself is no longer read out
+    // of the cited interface — documentation is consult-only, so no pin may fail over a citation.
+    expect([...(lint["required"] as readonly string[])].sort(), JSON.stringify(documented)).toEqual(documented);
   });
 
   it("documents the verdict a passing run carries, and the ones a refusal can", () => {
@@ -207,7 +195,7 @@ describe("the threat counts document only the levels the verdict carries (S5)", 
     expect(descriptionOf(threatCountsNode()), `findingsByThreat must state ${JSON.stringify(NOT_REPORTED_PHRASE)}`).toContain(NOT_REPORTED_PHRASE);
   });
 
-  it("documents the code's threat levels, each sourced, none promised at zero", () => {
+  it("documents the code's threat levels, none promised at zero", () => {
     const counts = threatCountsNode();
     // The documented keys are the union's members, read from the source: a fourth level added to
     // `Threat` fails here until the document carries it, and a level the union does not declare
@@ -217,11 +205,9 @@ describe("the threat counts document only the levels the verdict carries (S5)", 
       const pointer = `#/components/schemas/JobLintState/properties/findingsByThreat/properties/${name}`;
       const node = propertyNodeOf(counts, name);
       if (node === undefined) return [`${pointer} declares no schema`];
-      const issues = [...failureOf(() => assertXSourceHolds(pointer, node))];
       // "Always 0" is the sentence that made MEDIUM and LOW guaranteed-empty fields in a consumed
       // contract: a client renders it as "no finding of this class", which is not what it means.
-      if (/always 0\b/i.test(descriptionOf(node))) issues.push(`${pointer} is documented as a count that is always 0`);
-      return issues;
+      return /always 0\b/i.test(descriptionOf(node)) ? [`${pointer} is documented as a count that is always 0`] : [];
     });
     expect(problems, problems.join("\n")).toEqual([]);
   });

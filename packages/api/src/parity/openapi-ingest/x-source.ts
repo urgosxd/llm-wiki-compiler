@@ -1,23 +1,21 @@
 /**
  * @file packages/api/src/parity/openapi-ingest/x-source.ts
- * @description Resolving one `x-source` + `x-source-anchor` pair to the line of code it
- * promises, and failing with the node's JSON pointer when the promise does not hold.
+ * @description Reading one `x-source` extension: its shape, and the file and line it names.
  *
- * WHY THERE ARE TWO EXTENSIONS AND NOT ONE. `x-source: "packages/api/src/host/api.ts:880"`
- * says WHERE, and on its own it is unfalsifiable: any line number that exists satisfies it,
- * so inserting twenty lines above the dispatcher would leave every pin green while every
- * citation pointed at prose. `x-source-anchor` says WHAT the line must still contain — the
- * path literal for an operation, the guard token or field name for a property — so a shifted
- * line fails, which is the only failure S2 is worth having.
+ * WHAT THIS FILE NO LONGER DOES, AND WHY. It used to resolve a citation to the line it promised
+ * and fail when the anchor had drifted (`assertXSourceHolds`, over `x-source-anchor`). That was a
+ * check over a document, and documentation is consult-only (`AGENTS.md`, "Documentation is
+ * consult-only"): no gate may fail because a document drifted, is uncited or is miscited. What
+ * remains is what a reader of the artifact needs — a well-formed `packages/…:line` and the
+ * parse of it — plus the property-set comparisons that locate a schema in the code it names.
  *
- * WHY THE ANCHOR IS A SUBSTRING TEST AND NOT AN EQUALITY TEST. An equality test would pin
- * whitespace, so reformatting the dispatcher would redden the contract without changing what
- * it promises. A substring test pins the token a reader would check by hand.
+ * The anchor mechanism itself is not gone: `anchor.ts` and `anchor.test.ts` still resolve a
+ * marker against `mkdtemp` copies of a fixture, which is a test of the tool and not of a
+ * document.
  *
- * Unit tier: one file read per cited file per assertion. No child process, no git, no network.
+ * Unit tier: no reads at all; both functions inspect the value handed to them.
  */
 import type { JsonObject, JsonValue } from "./document.js";
-import { lineAt, lineCount } from "./source-text.js";
 
 /** The shape every `x-source` must have: a repository-relative file and a 1-based line. */
 export const X_SOURCE_PATTERN = /^(packages|src|scripts)\/.+:\d+$/;
@@ -45,21 +43,6 @@ export function xSourceString(pointer: string, node: JsonObject): string {
 }
 
 /**
- * The anchor a node claims for its `x-source`.
- *
- * @param pointer - The node's JSON pointer, used verbatim in the failure.
- * @param node - The node carrying the extension.
- * @returns The anchor token that must appear on the cited line.
- */
-function anchorString(pointer: string, node: JsonObject): string {
-  const value: JsonValue | undefined = node["x-source-anchor"];
-  if (typeof value !== "string" || value.trim() === "") {
-    throw new Error(`${pointer} has no x-source-anchor, so its x-source cannot be falsified`);
-  }
-  return value;
-}
-
-/**
  * Split a well-formed `x-source` into its file and line.
  *
  * @param xSource - A value that already passed {@link X_SOURCE_PATTERN}.
@@ -68,34 +51,4 @@ function anchorString(pointer: string, node: JsonObject): string {
 export function splitXSource(xSource: string): SourcePoint {
   const cut = xSource.lastIndexOf(":");
   return { file: xSource.slice(0, cut), line: Number(xSource.slice(cut + 1)) };
-}
-
-/**
- * The line a node's `x-source` names, failing when the file or the line is gone.
- *
- * @param pointer - The node's JSON pointer, used verbatim in the failure.
- * @param point - The resolved source point.
- * @returns The text of the cited line.
- */
-function resolveLine(pointer: string, point: SourcePoint): string {
-  const text = lineAt(point.file, point.line);
-  if (text === undefined) {
-    throw new Error(`${pointer}: ${point.file}:${point.line} is past the end of the file (${lineCount(point.file)} lines)`);
-  }
-  return text;
-}
-
-/**
- * Every way one node's `x-source` can fail, checked in order, or nothing when it holds.
- *
- * @param pointer - The node's JSON pointer.
- * @param node - The node carrying `x-source` and `x-source-anchor`.
- */
-export function assertXSourceHolds(pointer: string, node: JsonObject): void {
-  const point = splitXSource(xSourceString(pointer, node));
-  const anchor = anchorString(pointer, node);
-  const text = resolveLine(pointer, point);
-  if (!text.includes(anchor)) {
-    throw new Error(`${pointer}: ${point.file}:${point.line} no longer contains ${JSON.stringify(anchor)}; it reads ${JSON.stringify(text.trim())}`);
-  }
 }

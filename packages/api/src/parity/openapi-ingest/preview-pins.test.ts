@@ -2,7 +2,7 @@
  * @file packages/api/src/parity/openapi-ingest/preview-pins.test.ts
  * @description S2, S3 and S5 of `odd/tasks/job-lint-and-artifact-preview.md`: the document must
  * carry the read-only preview, the fields it really answers with, and the one thing it CANNOT
- * carry — with the line of code that prevents it.
+ * carry.
  *
  * WHY THE FIELD LIST IS READ FROM THE SOURCE AND NOT COPIED HERE. A documented field is a
  * promise to a client. The promise is kept by `PendingResolutionPreview` in the host module, so
@@ -28,7 +28,7 @@ import { isJsonObject, loadDocument, resolveLocalRef, schemaByAnchor } from "./d
 import { propertyNamesFrom } from "./literals.js";
 import { failureOf } from "./report.js";
 import { descriptionOf, operationAt } from "./selectors.js";
-import { assertXSourceHolds, splitXSource, xSourceString } from "./x-source.js";
+import { splitXSource, xSourceString } from "./x-source.js";
 
 /** The operation this file is about. */
 export const PREVIEW_OPERATION = "POST /api/ingest/resolutions/{token}/preview";
@@ -90,7 +90,6 @@ describe("the preview is documented as the read-only route the dispatcher serves
   it("declares the POST on one token, keyed by the pending token, with no request body", () => {
     const problems = failureOf(() => {
       const operation = previewOperation();
-      assertXSourceHolds("#/paths//api/ingest/resolutions/{token}/preview/post", operation);
       if (operation["requestBody"] !== undefined) {
         throw new Error(`${PREVIEW_OPERATION} declares a request body, but the preview answers from the record alone`);
       }
@@ -104,7 +103,6 @@ describe("the preview is documented as the read-only route the dispatcher serves
       const parameters = operation["parameters"];
       const token = Array.isArray(parameters) ? parameters[0] : undefined;
       if (!isJsonObject(token)) throw new Error(`${PREVIEW_OPERATION} documents no token parameter`);
-      assertXSourceHolds(`${PREVIEW_OPERATION}#/parameters/0`, token);
       if (token["required"] !== true) throw new Error(`${PREVIEW_OPERATION} does not mark the token required`);
       const schema = token["schema"];
       const pattern = isJsonObject(schema) ? schema["pattern"] : undefined;
@@ -140,15 +138,12 @@ describe("the preview documents exactly the fields the code answers with (S3)", 
 });
 
 describe("the document declares what cannot be transported (S5)", () => {
-  it("says the compiled pages do not exist before the decision, and names the line that prevents it", () => {
+  it("says the compiled pages do not exist before the decision", () => {
     const doc = loadDocument();
     const said = [previewOperation(), schemaByAnchor(doc, PREVIEW_SCHEMA_ANCHOR).node]
       .map((node) => descriptionOf(node))
       .join("\n");
     expect(said, `the preview must state ${JSON.stringify(PAGES_GAP_PHRASE)}`).toContain(PAGES_GAP_PHRASE);
-    expect(said, "the preview must name services/resolution/types.ts:25 as what prevents it").toContain(
-      "services/resolution/types.ts:25",
-    );
   });
 
   it("marks the preview unreachable today, naming the classifier no production caller supplies", () => {

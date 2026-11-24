@@ -48,6 +48,7 @@ T3 — add the consult-only section to `AGENTS.md` per S5.
 T4 — commit each reviewable slice.
 T5 — static gates, the before/after gate timing per S6, and population accounting per S8.
 T6 — independent verification per `S#`.
+T7 — L8: strip the surviving citation assertions from `x-source-scope.test.ts` (deleted whole), `caveats.test.ts`, `request-pins.test.ts` and `preview-pins.test.ts`, and remove the now-dead `assertXSourceHolds`; commit `test: delete the remaining documentation-citation pins (consult-only docs)` (SHA reported to the Lead: a tree cannot name the commit that contains it).
 
 ## Log
 
@@ -100,3 +101,138 @@ removes policing for, still live in the product and now a documentation-quality 
 Open for the Manager, NOT acted on here: `x-source-scope.test.ts` (and `caveats.test.ts`) still call
 `assertXSourceHolds`, so they still fail over a miscited document -- the same class of check this
 unit deleted. S7 named only five pins and `anchor.test.ts`, so deleting them was out of scope.
+
+L8 (T7 at HEAD `432bc84c`, branch `chore/docs-consult-only-final`; this is the slice L7 left open).
+Ruling executed: citation-class assertions fail because a document citation no longer matches the
+code at that location, and they go; structural assertions read only the already-loaded JSON
+artifact and they stay. Where an `it` mixed both, the structure stayed and only the citation
+assertion was removed, with the title rewritten so it no longer claims what went away.
+
+Environment (owner-authorized, prerequisite for every check): this worktree had no `node_modules`.
+`corepack pnpm install --frozen-lockfile` rc=0 (628 packages, 1.4 s, warm store); afterwards
+`node_modules/.pnpm` and all four `@repo/*` links exist and `node_modules/.package-lock.json` does
+not, so `test/global-setup.ts` accepts the tree. `git status --porcelain` empty before and after;
+`HEAD:package.json` = `d549058b`, `HEAD:pnpm-lock.yaml` = `52587d44`, both unchanged. `node_modules`
+is covered by `.gitignore:8`.
+
+Base state of the four files: 4 files / 35 tests, all green (x-source-scope 2, caveats 13,
+request-pins 10, preview-pins 10).
+
+RED probe, exactly as assigned (`docs/openapi/ingest.openapi.json`, one `x-source` line number
+`types.ts:169` -> `types.ts:1`, line 1715 of the artifact): **1 failed / 34 passed**.
+RED: `x-source-scope.test.ts > every x-source in the document resolves, not just the walked
+subtrees > resolves every node carrying an x-source to the anchor it claims`.
+GREEN (every other `it` in the four files), including every `it` whose citation subject the probe
+did not touch. That probe is one node, so it cannot by itself redden a pin that resolves a
+different citation; the P/S ruling was therefore made empirical per file with four further
+temporary drifts, each reverted to committed bytes with `git checkout --`, after which
+`git status --porcelain` and `git diff --stat` showed the artifact clean:
+- drift every citation in `packages/api/src/host/api*.ts` (49 values) -> RED:
+  `preview-pins > declares the POST on one token, keyed by the pending token, with no request body`,
+  `preview-pins > documents the token parameter as required, with the store's own grammar`,
+  `preview-pins > documents the preview body the host module declares, member for member`,
+  `preview-pins > documents the held write without the caller's own source document`,
+  `request-pins > resolves the x-source of every REQUIRED request field`,
+  `request-pins > documents as required exactly the fields the code refuses to do without`,
+  `x-source-scope > resolves every node carrying an x-source to the anchor it claims`. 7 failed.
+- drift every `jobs/types.ts` citation (48) -> RED: `caveats > declares the lint property on
+  IngestJob, referenced and sourced`, `caveats > documents exactly the lint fields the code
+  declares, each one sourced`, `caveats > documents the code's threat levels, each sourced, none
+  promised at zero`, `x-source-scope > resolves every node ...`. 4 failed.
+- drift every `packages/llmwiki-kg` citation (18) -> RED: `x-source-scope > resolves every node ...`
+  only. 1 failed.
+- drift all 156 citations -> 10 failed, the union of the above plus nothing new: the four
+  `preview-pins` above, the three `caveats` above, the two `request-pins` above, and
+  `x-source-scope > resolves every node ...`. The other 25 stayed green under a total drift, which
+  is the empirical definition of structure: they never read the code a citation points at.
+- Two pins were vacuous and never appear in any red list, even with all 156 citations drifted:
+  `request-pins > backs a claimed schema validator with a validator on the cited line` (no body
+  declares `x-validation: "schema"`; both bodies are `hand-rolled`, so its body never ran) and
+  `request-pins > keeps every documented enum member a quoted literal on its cited line` (no
+  request-body property carries an `enum`). They are the debt class S4 describes, deleted with
+the rest.
+
+Deleted, per file (10 `it`s in total: 8 in `request-pins.test.ts` and 2 with the whole deleted file):
+- `x-source-scope.test.ts` DELETED (2 `it`s): `resolves every node carrying an x-source to the
+  anchor it claims` (citation) and `covers the parameter and response-schema nodes the
+  operations-and-schemas walk skips` (green under every probe, deleted per the ruling: it asserts
+  that citations EXIST on `parameters`/`responses` nodes, which is coverage of the provenance walk
+  whose only consumer was the deleted anchor check, not a schema or `paths` guarantee).
+- `request-pins.test.ts` (8 `it`s, leaving 2): `backs a claimed schema validator with a validator on the cited
+  line`, `resolves the x-source of every REQUIRED request field`, `documents as required exactly the
+  fields the code refuses to do without`, `keeps every documented enum member a quoted literal on
+  its cited line`, and the whole `the request pins can fail` describe with its four `it`s: `rejects
+  an enum member the cited line does not quote`, `reports a required list that dropped a field the
+  guard refuses to do without`, `accepts the two members the cited line really quotes`, `reports a
+  required field whose node carries no x-source`. Helpers that went
+  with them: `requiredFromCode`, `REQUIRED_GUARDS`, `enumProblems`, `requiredOf`, `propertyNode`,
+  `CONFIRM_SOURCE`.
+- `caveats.test.ts`: no `it` deleted; 3 had only their citation assertions removed.
+- `preview-pins.test.ts`: no `it` deleted; 2 lost an `assertXSourceHolds` call and 1 lost a citation
+  expectation.
+
+Kept, with the citation assertion removed and the title rewritten where it claimed one:
+- `caveats > declares the lint property on IngestJob, referenced to JobLintState` (was `... referenced
+  and sourced`): `toBeDefined` + `$ref === "#/components/schemas/JobLintState"` kept.
+- `caveats > requires every lint field the schema documents` (was `documents exactly the lint fields
+  the code declares, each one sourced`): `required` vs documented names inside the artifact kept;
+  the `propertyNamesFrom(point.file, point.line)` comparison and the per-field `assertXSourceHolds`
+  flatMap removed.
+- `caveats > documents the code's threat levels, none promised at zero` (was `..., each sourced,
+  none promised at zero`): the union-members-vs-documented-keys comparison and the "always 0"
+  refusal kept; per-level `assertXSourceHolds` removed. The assignment's caveats bullet named only
+  two `it`s in that file; this third one also called `assertXSourceHolds` (line 220 at base) and the
+  drift probe reddened it, so the class rule applied.
+- `preview-pins > declares the POST on one token, keyed by the pending token, with no request body`:
+  `assertXSourceHolds` on the operation removed, `requestBody` absence kept.
+- `preview-pins > documents the token parameter as required, with the store's own grammar`:
+  `assertXSourceHolds` on the parameter removed; `isJsonObject` guard, `required === true` and the
+  `^[A-Za-z0-9_-]+$` pattern kept.
+- `preview-pins > says the compiled pages do not exist before the decision` (was `..., and names the
+  line that prevents it`): `PAGES_GAP_PHRASE` kept, the `toContain("services/resolution/types.ts:25")`
+  expectation removed.
+- Untouched: the verdict-enum, forbidden-job-properties, threat-required, absent-level-prose and
+  deprecation `it`s in `caveats`; the validation-kind and `NO_SCHEMA_PHRASE` `it`s in
+  `request-pins`; the preview property-set, forbidden-property, `x-reachable-today` and failure-case
+  `it`s in `preview-pins`; every prose-containment assertion; `anchor.test.ts`; the artifact.
+
+`x-source.ts`: `assertXSourceHolds`, `anchorString` and `resolveLine` removed as dead, together with
+the `source-text.js` import they needed; `X_SOURCE_PATTERN`, `SourcePoint`, `xSourceString` and
+`splitXSource` kept (`blocked-409.test.ts`, `state-pins.test.ts` and `preview-pins.test.ts` import
+the last two). Post-edit population of `grep -rn "assertXSourceHolds" --include=*.ts .`: exactly 1
+line, `x-source.ts:6`, and it is the header comment that records why the function is gone -- no code
+reference survives.
+
+`AGENTS.md` UNCHANGED: its "Documentation is consult-only" section is still true sentence by
+sentence after these deletions (the policy, the 938/947 evidence, "ones that survive are legacy, not
+precedent" -- which now covers the surviving preview property-set pins -- and the carve-out naming
+behaviour and structural artifact checks, which still exist). Editing it would have been a style
+change, not a correction.
+
+Checks: `vitest run packages/api/src/parity/openapi-ingest` rc=0, 9 files / 74 tests passed (base
+directory had 10 files; the one file and its 2 tests are the deletion above, and `request-pins`
+went 10 -> 2; `caveats` 13 -> 13 and `preview-pins` 10 -> 10 by retitle only). `pnpm exec tsc
+--noEmit` rc=0. `pnpm run typecheck:tests` rc=0, "2011 files checked; 234 baseline diagnostics in 85
+files; no regression" (2012 before: the deleted file). `pnpm run fallow:ci` rc=0, "0 dead-code, 0
+complexity, 0 duplication introduced since main". `pnpm run lint` rc=1 on exactly the two
+pre-existing files named in S8 (`packages/api/src/host/api-resolutions.test.ts`,
+`test/services/preview-readonly.test.ts`), no violation in any file this slice touched; not fixed,
+not baselined, `eslint-baseline.json` untouched.
+
+Consequence, recorded not acted on: `x-source` lines are now read by no gate at all. What can
+change silently from here: a miscited `x-source` line number anywhere in the artifact, a citation
+that points past the end of its file, a `x-source-anchor` that no longer matches the line it names
+(the extension is now read by nothing), a request field marked `required` that no guard enforces,
+a request enum member the code rejects, and a `JobLintState` field the cited interface does not
+declare. The construct-identity tool (`anchor.ts` + `anchor.test.ts`) and the artifact-schema pins
+still fail loudly.
+
+Open decision handed to the Manager, not taken here: `preview-pins > documents the preview body the
+host module declares, member for member` and `preview-pins > documents the held write without the
+caller's own source document` read the code through `codeProperties()` (`splitXSource` +
+`propertyNamesFrom` at the cited line) and BOTH go red when the artifact's citations drift -- the
+api.ts drift probe reddened them. The assignment said to leave the property-set `it`s untouched
+while also saying a kept `it` that reddens under a drift probe is citation-class; the explicit keep
+won and the evidence is recorded here, because deleting them would remove the only doc-vs-code
+member parity those two schemas have.
+
