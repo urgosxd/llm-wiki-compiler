@@ -36,15 +36,18 @@
  *
  * ## Why `reachableToday` exists
  *
- * A transport that exists is not a flow that can be exercised. The wiki hold path has TWO
- * independent unreachabilities, both pinned by code: no production rule raises a `HIGH` threat
- * (guard test packages/api/src/lint-threat-axis.test.ts:222-250; packages/llmwiki-kg/ts/src/
- * core/lint/lint-stack.ts:100 caps the graph at `MEDIUM`), and production never supplies the
- * classifier that would produce the findings at all (packages/wiki/src/dimensions/coordinator.ts:777
- * is `options.classifyThreats?.(input) ?? []`, and no production caller sets it). Each declaration
- * therefore carries `reachableToday` and its one-line evidence: `true` cites the code that serves
- * it, `false` names what is missing. A flow that looks testable and answers nothing is worse than
- * one honestly marked as awaiting its producer.
+ * A transport that exists is not a flow that can be exercised. What this register still marks
+ * unreachable is the resolution HOLD, and that verdict is now NARROW rather than absolute: the one
+ * production `HIGH` producer, `kg.relationship-cycle`
+ * (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), refuses the KG's own compile
+ * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386), and a KG ingest folds the same
+ * finding into the coordinator's review refusal (packages/wiki/src/dimensions/coordinator.ts:916) —
+ * a path whose service supplies a hold hook
+ * (packages/wiki/src/services/ingest/service.ts:604), so a durable hold is possible there while no
+ * case in this register drives it end to end. Each declaration therefore carries `reachableToday`
+ * and its one-line evidence: `true` cites the code that serves it, `false` names what is missing.
+ * A flow that looks testable and answers nothing is worse than one honestly marked as awaiting its
+ * producer.
  *
  * ## Why a `present` entry may be written BEFORE the route exists
  *
@@ -262,19 +265,31 @@ const NO_PAGE_OVERRIDE_STORE =
   " route exists on any transport of either dimension to write one.";
 
 /**
- * Why nothing is ever held for review today, which is what makes the resolution surface inert.
+ * What a `HIGH` block now costs, and why the three resolution operations below stay unreachable.
  *
- * TWO independent unreachabilities, not one: no production rule raises a `HIGH` threat, and
- * production never supplies the classifier that would produce the findings in the first place. A
- * HIGH emitter alone would still hold nothing, so both are cited.
+ * Warning and error are `MEDIUM` (packages/foundation/src/lint-threat.ts:89), and exactly one
+ * production rule declares `HIGH` — `kg.relationship-cycle`, when a type the Stack's ontology
+ * declares acyclic carries stored edges closing a cycle
+ * (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129). A `HIGH` block requires human review,
+ * and it arrives two ways: the KG's own compile refuses it
+ * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386), and a KG ingest folds the same
+ * finding, stamped as `kg` (packages/wiki/src/dimensions/coordinator.ts:198), into the
+ * coordinator's review refusal (packages/wiki/src/dimensions/coordinator.ts:916), whose service
+ * supplies a hold hook (packages/wiki/src/services/ingest/service.ts:604) — so a durable hold IS
+ * now possible on that path. `reachableToday: false` below is therefore NOT a verified absence: no
+ * case in this register drives either block end to end, and that gap is named, not assumed.
  */
-const NOTHING_IS_HELD_TODAY =
-  "Nothing is ever held today, so no record exists to list, justify or reject. It needs BOTH a" +
-  " HIGH emitter — no production rule declares one, pinned by the guard test" +
-  " packages/api/src/lint-threat-axis.test.ts:222-250 and capped at MEDIUM in" +
-  " packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:100 — and a production classifier, which no" +
-  " caller supplies: packages/wiki/src/dimensions/coordinator.ts:777 is" +
-  " `options.classifyThreats?.(input) ?? []`.";
+const THE_HIGH_BLOCK_AND_ITS_HOLD =
+  "A HIGH block requires human review, and it now has a producer: warning and error are MEDIUM" +
+  " (packages/foundation/src/lint-threat.ts:89), and exactly one production rule declares HIGH:" +
+  " kg.relationship-cycle, when a type the Stack's ontology declares acyclic carries stored edges" +
+  " closing a cycle (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129). The KG's own" +
+  " compile refuses it (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386), and a KG" +
+  " ingest folds the same finding into the coordinator's review refusal" +
+  " (packages/wiki/src/dimensions/coordinator.ts:916, stamped as kg at :198) whose service supplies" +
+  " a hold hook (packages/wiki/src/services/ingest/service.ts:604), so a durable hold is now" +
+  " possible here. reachableToday: false on these operations is NOT a verified absence: no case" +
+  " in this register drives either block end to end, and that gap is named rather than assumed.";
 
 /** Freeze every part of each declaration, so a consumer cannot mutate the inventory. */
 function frozenOps(ops: readonly FlowDeclaration[]): readonly FlowDeclaration[] {
@@ -394,7 +409,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       id: "pending_resolution_list",
       tier: "HIGH",
       reachableToday: false,
-      evidence: NOTHING_IS_HELD_TODAY,
+      evidence: THE_HIGH_BLOCK_AND_ITS_HOLD,
       http: { kind: "absent", reason: NO_GRAPH_RESOLUTION_STORE },
       mcp: { kind: "absent", reason: NO_GRAPH_RESOLUTION_STORE },
     },
@@ -402,7 +417,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       id: "pending_resolution_justify",
       tier: "HIGH",
       reachableToday: false,
-      evidence: NOTHING_IS_HELD_TODAY,
+      evidence: THE_HIGH_BLOCK_AND_ITS_HOLD,
       http: { kind: "absent", reason: NO_GRAPH_RESOLUTION_STORE },
       mcp: { kind: "absent", reason: NO_GRAPH_RESOLUTION_STORE },
     },
@@ -410,7 +425,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       id: "pending_resolution_reject",
       tier: "HIGH",
       reachableToday: false,
-      evidence: NOTHING_IS_HELD_TODAY,
+      evidence: THE_HIGH_BLOCK_AND_ITS_HOLD,
       http: { kind: "absent", reason: NO_GRAPH_RESOLUTION_STORE },
       mcp: { kind: "absent", reason: NO_GRAPH_RESOLUTION_STORE },
     },
@@ -419,8 +434,12 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       tier: "HIGH",
       reachableToday: false,
       evidence:
-        "No transport serves a case, and the first production HIGH producer is the contradiction" +
-        " engine, which is not built (packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:107).",
+        "No transport serves a case on either dimension: the `cck:` key and its `ev1:`" +
+        " fingerprint exist (packages/wiki/src/linter/contradiction-key.ts), and the persisted" +
+        " case rows (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts) have no route and no" +
+        " tool. The KG's one HIGH producer is kg.relationship-cycle" +
+        " (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), which emits a finding" +
+        " rather than a case: the case surface itself is unbuilt.",
       http: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
       mcp: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
     },

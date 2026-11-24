@@ -126,8 +126,9 @@ const MEDIUM_EXCLUSION =
  *
  * Hardcoded ON PURPOSE: it is the closed set the feature allows, so an operation the requirement
  * names cannot be excused here by writing a reason — adding to this set is a visible edit to the
- * guard itself. `contradiction_cases` has no transport and no production HIGH producer, and
- * `page_override` has no store (`odd/tasks/page-override-layer.md`).
+ * guard itself. `contradiction_cases` has no transport — a case is not a finding, and the KG's one
+ * `HIGH` producer emits findings — and `page_override` has no store
+ * (`odd/tasks/page-override-layer.md`).
  */
 const NOT_IMPLEMENTED_ANYWHERE = new Set<string>(["contradiction_cases", "page_override"]);
 
@@ -487,5 +488,51 @@ describe("the declared surface matches the real one", () => {
   it("answers every declared wiki route on a real host listener", async () => {
     if (hosted === undefined) throw new Error("the host did not start");
     expect(await wikiRouteProblems(hosted.base)).toEqual([]);
+  });
+});
+
+/**
+ * A served sentence that denies the blocking tier a production producer.
+ *
+ * `kg.relationship-cycle` emits `HIGH` (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`),
+ * so a sentence claiming no rule does is false wherever a client reads it — and a register that is
+ * only read by a test is still the place the next reader learns what the tree does.
+ */
+const HIGH_DENIAL = /no production (rule|producer)|no shipped (KG |wiki )?rule|no rule (produces|declares|emits)/i;
+
+/** Every sentence a register serves for an operation: its evidence, plus each absence reason. */
+function servedSentences(): { where: string; text: string }[] {
+  return rows().flatMap((row) => [
+    { where: `${label(row)}:evidence`, text: row.declaration.evidence },
+    ...SIDES.flatMap((side) => {
+      const transport = transportOf(row, side);
+      const text = transport.kind === "absent" ? transport.reason : undefined;
+      return text === undefined ? [] : [{ where: `${label(row)}:${side}`, text }];
+    }),
+  ]);
+}
+
+/** The three resolution operations' evidence, with the dimension that stated it. */
+function resolutionEvidence(): { dimension: string; text: string }[] {
+  return rows()
+    .filter((row) => row.declaration.id.startsWith("pending_resolution_"))
+    .map((row) => ({ dimension: row.dimension, text: row.declaration.evidence }));
+}
+
+describe("the declarations state the blocking tier the code now has", () => {
+  it("keeps every served sentence in step with the rule that now declares HIGH", () => {
+    expect(servedSentences().filter((entry) => HIGH_DENIAL.test(entry.text)).map((entry) => entry.where)).toEqual([]);
+  });
+
+  it("states one HIGH producer, its trigger and its human review, identically on both registers", () => {
+    const evidence = resolutionEvidence();
+    expect(evidence.map((entry) => entry.dimension)).toEqual(["kg", "kg", "kg", "wiki", "wiki", "wiki"]);
+    const texts = new Set(evidence.map((entry) => entry.text));
+    expect(texts.size).toBe(1);
+    const [sentence] = [...texts];
+    if (sentence === undefined) throw new Error("no resolution evidence");
+    expect(sentence).toMatch(/exactly one production rule declares HIGH: kg\.relationship-cycle/);
+    expect(sentence).toMatch(/declares acyclic/);
+    expect(sentence).toMatch(/human review/);
   });
 });
