@@ -80,4 +80,14 @@ describe("classifyDocumentThreats", () => {
   it("lets a MEDIUM-only finding set proceed", () => {
     expect(lintVerdict(classifyDocumentThreats(MALFORMED)).decision).toBe("proceed");
   });
+
+  it("mints no contradiction and never reaches the blocking tier on any fixture", () => {
+    const seen = FIXTURES.flatMap((fixture) => classifyDocumentThreats(fixture));
+
+    expect(seen.length, "an empty sweep would prove nothing").toBeGreaterThan(0);
+    for (const finding of seen) {
+      expect(finding.contradiction, `${finding.rule} must not mint one`).toBeUndefined();
+      expect(threatOf(finding), `${finding.rule} must not reach HIGH`).not.toBe("HIGH");
+    }
+  });
 });

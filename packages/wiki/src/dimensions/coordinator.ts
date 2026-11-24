@@ -160,9 +160,10 @@ const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
  * The dimension a classifier's findings belong to.
  *
  * `classifyThreats` is the WIKI linter's output - `services/ingest/service.ts` forwards it, and its
- * default supplier is `classifyDocumentThreats` (`services/ingest/classify-document.ts`), the wiki
- * linter itself - so its findings are wiki-origin: folded into the same report as a dimension's own,
- * and ineligible to form a verdict for the same reason. No wiki-side contradiction engine exists and
+ * default supplier is `classifyDocumentThreats` (`services/ingest/classify-document.ts`), which runs
+ * ONE rule - `checkPageMalformedCitations` over a single page - and is not the whole wiki linter -
+ * so its findings are wiki-origin: folded into the same report as a dimension's own, and ineligible
+ * to form a verdict for the same reason. No wiki-side contradiction engine exists and
  * the wiki dimension cannot produce a contradiction finding at all, which is exactly why it is
  * absent from {@link BLOCKING_DIMENSIONS}: only the KG may emit `HIGH`. That is why the classifier's
  * list can no longer refuse anything, and why the pre-transaction refusal is gone rather than left
