@@ -11,34 +11,48 @@ today: `threatForSeverity` (`packages/foundation/src/lint-threat.ts:89-96`) maps
 `info -> LOW` and both `warning` and `error -> MEDIUM`, and deliberately says so — "`error`
 deliberately does NOT map to `HIGH`" (`:79-80`). So a `HIGH` reaches the gate only from a
 finding that declares it: an explicit `threat` override (no shipped rule declares one) or a
-caller-supplied `classifyThreats` (`coordinator.ts:745`, and nothing in this repository
-passes one). Today only tests do either. So a reader should not expect a `HIGH` block in a
-normal run: what follows is the path a future contradiction engine will take, proven by
-fixtures and integration tests rather than by a rule.
+caller-supplied `classifyThreats` (`coordinator.ts:261`, used at `:938`). The ingest service
+does supply one — it defaults to the wiki dimension's own classifier
+(`packages/wiki/src/services/ingest/service.ts:610`) — and a `HIGH` arriving from THAT seam
+could not block even if the classifier declared one: a classifier's findings are wiki-origin
+(`coordinator.ts:167`), and only a `kg`-origin finding forms a blocking verdict
+(`coordinator.ts:156`). Today only tests reach the block at all. So a reader should not
+expect a `HIGH` block in a normal run: what follows is the path a future KG contradiction
+engine will take, proven by fixtures and integration tests rather than by a rule.
 
 ## The gate
 
-`lintVerdict` turns a report into a decision, and the decision `review` stops the ingest
-(`packages/wiki/src/dimensions/coordinator.ts:773-775`):
+`lintVerdict` turns the BLOCKABLE part of a report into a decision, and the decision `review`
+throws out of the ingest transaction (`packages/wiki/src/dimensions/coordinator.ts:908-912`):
 
 ```ts
-const verdict = lintVerdict(reviewed.findings);
-if (verdict.decision !== "review") return;
-await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
+const folded = [...fold.classifierFindings, ...runs.flatMap((run) => run.reported)];
+const reviewed = await reviewedFindings(stackId, folded, fold.suppressResolved, runs);
+const verdict = lintVerdict(reviewed.eligible);
+if (verdict.decision === "review") throw new IngestReviewRefusal(reviewed, verdict);
+return fold.lintRan ? { decision: verdict.decision, findings: reviewed.findings } : undefined;
 ```
 
-`blockOnVerdict` (`coordinator.ts:801-829`) is the whole refusal, and its ORDER is the
+Two things in that block ARE the rule. `reviewed.eligible` is the `kg`-origin part of the
+report (`mayFormBlockingVerdict`, `coordinator.ts:180-182`), so a `HIGH` the wiki side
+declares is reported in `reviewed.findings` and never decides a run — that is why a passing
+run can carry a `proceed` decision beside a non-empty findings list. And the throw happens
+INSIDE the transaction body: `judgeCompiledState` is what `commitOrReport` runs through
+`attemptWithRetry` (`coordinator.ts:729-730`), so the rollback is the transaction's own, not
+an exit taken before it opened.
+
+`blockOnVerdict` (`coordinator.ts:971-999`) is the whole refusal, and its ORDER is the
 contract:
 
 1. The findings that refused the run are stamped (`wf:` identities) and turned into a
    hold — the keys the block resolves by, the per-finding remediation text, the evidence
    fingerprints captured right now, and the prepared writes of every dimension that
    prepared one (`buildReviewHold` / `buildReviewHoldFromStamped`,
-   `packages/wiki/src/dimensions/review-hold.ts:322`, `:344`).
+   `packages/wiki/src/dimensions/review-hold.ts:325`, `:347`).
 2. `holdForReview` is awaited, so the pending record is durable on disk BEFORE anything
    else happens. Its answer is the token.
 3. `discardPreparedWrites(runs)` releases every in-process prepared handle.
-4. Only then the `IngestBlockedByThreat` is thrown (`coordinator.ts:828`).
+4. Only then the `IngestBlockedByThreat` is thrown (`coordinator.ts:998`).
 
 That ordering is what makes an out-of-band decision safe: nothing stays open, no lock
 survives the response, and a process restart between the block and the decision loses
@@ -71,7 +85,7 @@ The gate is not reached on every ingest path; see [named gaps](#named-gaps-do-no
 ```
 
 - `message` is the error's own constant, `INGEST_BLOCKED_BY_THREAT_MESSAGE`
-  (`coordinator.ts:259-260`). It says an ingest stopped and a human has to look; it is not
+  (`coordinator.ts:394-395`). It says an ingest stopped and a human has to look; it is not
   per finding and never was.
 - `resolutionKeys` is the list of keys the decision will be recorded under, deduped, in
   report order with the primary finding's key first. A `cck:` key resolves a
@@ -80,8 +94,8 @@ The gate is not reached on every ingest path; see [named gaps](#named-gaps-do-no
   that clears it) are two different fields by construction
   (`packages/wiki/src/linter/remediation.ts`, `FindingRemediation`).
 - `pending` is `null`, never omitted, when the block was raised with no hold
-  (`coordinator.ts:808-810`). The shipped ingest service always supplies the hold hook
-  (`packages/wiki/src/services/ingest/service.ts:563`), so a real blocked ingest carries a
+  (`coordinator.ts:978-980`). The shipped ingest service always supplies the hold hook
+  (`packages/wiki/src/services/ingest/service.ts:599`), so a real blocked ingest carries a
   token — but the field stays `null`-able because a client that read a missing field as
   "approved" would believe an unpublished document had been published.
 
@@ -234,15 +248,17 @@ again (`resolution-tools.ts:72-94`).
 
 ## The lifecycle, in the order a reader needs it
 
-1. **A `HIGH` blocks.** `lintVerdict(...).decision === "review"`
-   (`coordinator.ts:773-774`). A `HIGH` is blocked whether or not it is a contradiction —
-   the user is always asked.
+1. **A `kg`-origin `HIGH` blocks.** `lintVerdict(reviewed.eligible).decision === "review"`
+   (`coordinator.ts:910-911`), and `eligible` is the `kg`-origin part of the report alone
+   (`coordinator.ts:156`, `:180-182`): a `HIGH` the wiki side declares is reported and
+   proceeds. A blockable `HIGH` is blocked whether or not it is a contradiction — the user
+   is always asked.
 2. **Already-decided findings are removed first.** The suppression filter runs BEFORE the
-   verdict, on the stamped report (`coordinator.ts:645-662`, `:772`), so an accepted
+   verdict, on the stamped report (`coordinator.ts:804-829`, `:909`), so an accepted
    contradiction never even reaches the gate.
 3. **The prepared artifact is held and every connection is closed.** The record is written
    before the throw; the prepared handles are discarded after it is durable
-   (`coordinator.ts:812-828`). No transaction, no lock and no open handle survives the
+   (`coordinator.ts:982-998`). No transaction, no lock and no open handle survives the
    response.
 4. **The human is asked out of band.** The record is
    `.llmwiki/pending-resolutions/<token>.json` (`packages/wiki/src/utils/constants.ts:469`),
@@ -260,7 +276,7 @@ again (`resolution-tools.ts:72-94`).
    record holds the fingerprint the human approved, the finding in hand carries the
    population as it stands NOW, and only equality keeps it quiet
    (`suppression.ts:69-88`, `acceptanceState` at `acceptance-store.ts:209`,
-   `findingEvidenceFingerprint` at `review-hold.ts:240`).
+   `findingEvidenceFingerprint` at `review-hold.ts:243`).
 8. **An acceptance in another Stack never applies.** The lookup is scoped to one Stack
    (`listAcceptances(root, stackId)`, `suppression.ts:74`), because the same `cck:` key
    legitimately exists in more than one Stack and a decision taken in one says nothing

@@ -19,7 +19,11 @@
  *      threat counts of the findings it names, and that it blocked -- while a run no verdict
  *      refused carries the `proceed` verdict it observed with `blocked: false` and only the
  *      threat levels it actually found (S2), and a run whose only findings are `MEDIUM`
- *      SUCCEEDS and writes its rows (S3) of `odd/tasks/wire-classify-threats.md`.
+ *      SUCCEEDS and writes its rows (S3) of `odd/tasks/wire-classify-threats.md`;
+ *   6. a wiki-origin `HIGH` -- the classifier's own finding -- is REPORTED and still SUCCEEDS,
+ *      because the wiki dimension has no blocking tier: only a `kg`-origin `HIGH` refuses a run
+ *      (S5 of `odd/tasks/wiki-medium-only.md`). The refused case and this one carry the SAME
+ *      rule name, so what separates them is provenance and nothing else.
  *
  * The lint cases are read against ONE distinction that must not decay: a carried `proceed` says
  * lint RAN over this document and found nothing this gate blocks on, while an ABSENT `lint` says
@@ -369,6 +373,66 @@ function fixtureFinding(rule: string, threat?: Threat): LintResult {
   };
 }
 
+/**
+ * Run one job whose classifier reports exactly one fixture finding, and answer the settlement.
+ *
+ * The three cases below that differ only in the CLASS a finding declares - an explicit `MEDIUM`, the
+ * same `MEDIUM` through the default, and a wiki-origin `HIGH` - differ in nothing else: same pair of
+ * dimension doubles, same one-finding classifier, same record read. So the run is written once and
+ * each case states its own threat and its own consequences.
+ *
+ * `classified` is RETURNED rather than asserted here: whether the runner called the classifier is a
+ * case's non-vacuity fact, not a property of the harness.
+ *
+ * @param rule - The fixture rule's name.
+ * @param threat - The declared class; omitted means "take the default for my severity".
+ * @returns The settled job, the dimensions that committed in order, and the classifier call count.
+ */
+async function runJobClassified(
+  rule: string,
+  threat?: Threat,
+): Promise<{ settled: IngestJob | undefined; commits: DimensionName[]; classified: number }> {
+  const commits: DimensionName[] = [];
+  let classified = 0;
+  const { registry, jobId } = await runJob(
+    [dimensionNamed("wiki", undefined, commits), dimensionNamed("kg", undefined, commits)],
+    () => {
+      classified += 1;
+      return [fixtureFinding(rule, threat)];
+    },
+  );
+  return { settled: registry.get(jobId), commits, classified };
+}
+
+/**
+ * The facts a run whose finding was REPORTED must show, whatever class that finding declared.
+ *
+ * Shared because they are the same question in both cases: did the run CALL the classifier (a
+ * classifier the runner dropped would leave the run exactly as it was, so the counter is what makes
+ * these cases falsifiable rather than a restatement of the default path), did it SETTLE, did the rows
+ * actually get written, and does the record carry the `proceed` verdict it observed with only the
+ * level it really found? What differs between the cases is the class declared, which is the second
+ * argument, and each case still states its own consequence on top of these.
+ *
+ * @param settlement - The settled job, the dimensions that committed, and the classifier call count.
+ * @param level - The class the fixture finding declared, and therefore the only key expected.
+ */
+function expectReportedRun(
+  settlement: { settled: IngestJob | undefined; commits: DimensionName[]; classified: number },
+  level: Threat,
+): void {
+  expect(settlement.classified).toBe(1);
+  expect(settlement.settled?.ingest.status).toBe("succeeded");
+  expect(settlement.commits).toEqual(["wiki", "kg"]);
+  expect(stub.counted.transactions).toBe(1);
+  expect(settlement.settled?.lint).toEqual({
+    verdict: "proceed",
+    findingsByThreat: { [level]: 1 },
+    findingCount: 1,
+    blocked: false,
+  });
+}
+
 describe("the lint phase a settled job carries (S2)", () => {
   it("records the refusing verdict, its threat counts and that it blocked", async () => {
     const commits: DimensionName[] = [];
@@ -386,7 +450,11 @@ describe("the lint phase a settled job carries (S2)", () => {
     // The refusal is a real failed settle, with the refusal's own sentence.
     expect(settled?.ingest.status).toBe("failed");
     expect(settled?.ingest.error).toBe(REFUSAL_MESSAGE);
-    // A refused run leaves nothing written: the refusal IS the rollback, so both report `failed`.
+    // `["wiki", "kg"]`, where a refusal taken BEFORE the transaction would have left this EMPTY,
+    // and that difference is not a bug in the assertion: a `kg`-origin refusal is decided INSIDE
+    // the transaction, so both dimensions' writes executed and the refusal IS the rollback that
+    // discarded them. Durability now rests on that rollback rather than on an early exit, which is
+    // the observable trace of the `item 1` downgrade, and it is why both report `failed` below.
     expect(commits).toEqual(["wiki", "kg"]);
     expect(reportOf(settled)).toEqual(refusedReport());
     expect(settled?.lint).toEqual(REFUSED_LINT);
@@ -426,46 +494,16 @@ describe("the lint phase a settled job carries (S2)", () => {
 
 describe("a job whose only findings are MEDIUM succeeds (S3)", () => {
   it("settles succeeded, writes its rows, and carries the proceed verdict it observed", async () => {
-    const commits: DimensionName[] = [];
-    let classified = 0;
-    const { registry, jobId } = await runJob(
-      [dimensionNamed("wiki", undefined, commits), dimensionNamed("kg", undefined, commits)],
-      () => {
-        classified += 1;
-        return [fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM")];
-      },
-    );
-    const settled = registry.get(jobId);
-
-    // Non-vacuity: a classifier the runner dropped would leave the run exactly as it was, so
-    // the call counter is what makes this case falsifiable rather than a restatement of the
-    // default path.
-    expect(classified).toBe(1);
-    // The observable effect S4 asks for: the job SUCCEEDS and the rows are written.
-    expect(settled?.ingest.status).toBe("succeeded");
-    expect(commits).toEqual(["wiki", "kg"]);
-    expect(stub.counted.transactions).toBe(1);
-    // MEDIUM never blocks, and the record now SAYS so instead of staying silent: the passing run
-    // carries the verdict it observed with `blocked: false`, and the one level it did observe is
-    // the only key present. A `HIGH: 0` or `LOW: 0` key here would be the invented field S2
-    // forbids, so the map is compared by EQUALITY rather than by reading a single key.
-    expect(settled?.lint).toEqual({
-      verdict: "proceed",
-      findingsByThreat: { MEDIUM: 1 },
-      findingCount: 1,
-      blocked: false,
-    });
+    // MEDIUM never blocks, and the record now SAYS so instead of staying silent. The map is compared
+    // by EQUALITY rather than by reading one key, because `HIGH: 0` or `LOW: 0` would be the invented
+    // field S2 forbids: an unobserved level is ABSENT, not promised at zero.
+    expectReportedRun(await runJobClassified(FIXTURE_MEDIUM_THREAT, "MEDIUM"), "MEDIUM");
   }, 30_000);
 
   it("takes the default threat for an error-severity finding, which is also MEDIUM", async () => {
-    const commits: DimensionName[] = [];
     // No `threat` field at all: every shipped wiki rule looks like this, so a default that
     // blocked would refuse every ingest in production.
-    const { registry, jobId } = await runJob(
-      [dimensionNamed("wiki", undefined, commits), dimensionNamed("kg", undefined, commits)],
-      () => [fixtureFinding(FIXTURE_MEDIUM_THREAT)],
-    );
-    const settled = registry.get(jobId);
+    const { settled, commits } = await runJobClassified(FIXTURE_MEDIUM_THREAT);
 
     expect(settled?.ingest.status).toBe("succeeded");
     expect(commits).toEqual(["wiki", "kg"]);
@@ -475,5 +513,22 @@ describe("a job whose only findings are MEDIUM succeeds (S3)", () => {
     expect(settled?.lint?.verdict).toBe("proceed");
     expect(settled?.lint?.blocked).toBe(false);
     expect(settled?.lint?.findingsByThreat).toEqual({ MEDIUM: 1 });
+  }, 30_000);
+});
+
+describe("a wiki-origin HIGH is reported and never blocks (S5)", () => {
+  it("settles succeeded, writes both dimensions, and carries the finding with blocked false", async () => {
+    // The SAME rule name the `kg` double declares in the refusal case above, and the opposite
+    // outcome: what makes this one wiki-origin is the SEAM it arrives through - `classifyThreats` is
+    // the wiki linter's output (`CLASSIFIER_DIMENSION`) - and not the name it carries (S1).
+    const settlement = await runJobClassified(FIXTURE_HIGH_THREAT, "HIGH");
+
+    // The rule's consequence, observed end to end: the wiki has no `HIGH` tier, so this runs to
+    // completion and its writes stand. A reintroduced wiki blocking branch settles `failed` here.
+    expectReportedRun(settlement, "HIGH");
+    // And the non-blocking finding is NOT LOST: the record counts the `HIGH` it saw while carrying
+    // the `proceed` it observed. Stated again on its own, because `blocked` is the field a client
+    // branches on first.
+    expect(settlement.settled?.lint?.blocked).toBe(false);
   }, 30_000);
 });

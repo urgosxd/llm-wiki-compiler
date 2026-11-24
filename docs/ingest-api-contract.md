@@ -670,7 +670,7 @@ export interface IngestJobAccepted {
 | `503` | `{"error":{"code":"stack_lookup_failed","message":"Could not verify Stack '<id>': <detail>"}}` | `respond.ts:103-110` | **Must branch** — retryable infrastructure failure | Nothing |
 | `500` | `{"error":{"code":"internal_error","message":"<error.message>"}}` | `respondToThrow`, `api-resolutions.ts:145-156` | Fatal (surface the message) | **Possibly yes** — this is the generic catch; a failure after `ingestSource` began may have written the source file. Ingest is `writeStatus`-idempotent (`created`/`updated`/`unchanged`), so a retry is safe |
 | `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:146-149` | **Must branch** — retryable lock contention | Nothing |
-| `409` | `{"code":"ingest_blocked_by_threat","message":"ingest blocked: a high threat requires human review","pending":{…}\|null}` | `api-resolutions.ts:125-133` | **Must branch** — the block is answerable (§8) | **Nothing** — the coordinator discards prepared writes before throwing (`packages/wiki/src/dimensions/coordinator.ts:626-647`) |
+| `409` | `{"code":"ingest_blocked_by_threat","message":"ingest blocked: a high threat requires human review","pending":{…}\|null}` | `api-resolutions.ts:125-133` | **Must branch** — the block is answerable (§8) | **Nothing** — the coordinator discards prepared writes before throwing (`packages/wiki/src/dimensions/coordinator.ts:971-999`) |
 | `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track ingest jobs"}}` | `api.ts:212-218` | **Must branch** — only on `async:true`, when no job registry is mounted | Nothing |
 | `500` | `{"error":{"code":"internal_error","message":"<MissingDimensionsPortError message>"}}` | `api.ts:227-233` via `respondToThrow` | Fatal — a wiring defect | Nothing |
 
@@ -1032,14 +1032,14 @@ function writeBlockedByThreat(res: ServerResponse, error: IngestBlockedByThreat)
 }
 ```
 
-The serialized type is `ReviewHoldPending` (`packages/wiki/src/dimensions/review-hold.ts:176-177`):
+The serialized type is `ReviewHoldPending` (`packages/wiki/src/dimensions/review-hold.ts:179-180`):
 
 ```ts
 export type ReviewHoldPending = Pick<ReviewHold, "resolutionKeys" | "remediation"> &
   Pick<ReviewHoldResult, "token">;
 ```
 
-built at `packages/wiki/src/dimensions/coordinator.ts:641-646`:
+built at `packages/wiki/src/dimensions/coordinator.ts:993-998`:
 
 ```ts
   const pending: ReviewHoldPending = {
@@ -1050,7 +1050,7 @@ built at `packages/wiki/src/dimensions/coordinator.ts:641-646`:
   throw new IngestBlockedByThreat(verdict, runReportsOf(runs), pending);
 ```
 
-The message is the one constant at `packages/wiki/src/dimensions/coordinator.ts:254-255`
+The message is the one constant at `packages/wiki/src/dimensions/coordinator.ts:394-395`
 (`"ingest blocked: a high threat requires human review"`).
 
 *Shape derived from code, values illustrative* — this is the whole body a client gets:
@@ -1332,60 +1332,73 @@ deliberately does **not** map to `HIGH`.
 | --- | --- | --- |
 | `LOW` | `proceed` | Ingest completes; the finding is reported by the lint surface, not by this response |
 | `MEDIUM` | `proceed` | **Proceeds**, and the finding is reported (`lint-verdict.ts:104-109`: "a medium threat is a report") |
-| `HIGH` | `review` | The coordinator **discards prepared writes and throws** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat` with the `pending` payload; **nothing is written**, and the caller may justify and retry (`packages/wiki/src/dimensions/coordinator.ts:626-647`, `api-resolutions.ts:125-133`) |
-| (no findings) | `proceed` | Today's production shape: `classifyThreats` absent → `[]` → `proceed` (`coordinator.ts:777-779`) |
+| `HIGH` | `review` | **Only from a `kg`-origin finding.** The verdict is formed over the blockable subset alone (`coordinator.ts:156`, `:910`), so a wiki-origin `HIGH` is REPORTED and the ingest proceeds; a blockable one makes the coordinator **discard prepared writes and throw** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat` with the `pending` payload; **nothing is written**, and the caller may justify and retry (`packages/wiki/src/dimensions/coordinator.ts:971-999`, `api-resolutions.ts:125-133`) |
+| (no findings) | `proceed` | The ordinary shape: the report holds nothing blockable, so the verdict is `proceed` and the run settles (`coordinator.ts:908-913`) |
 
 ### 8.4 ⚠ CAVEAT — the `409` refusal path is unreachable in production today
 
-**No production rule emits `HIGH`, and no production caller supplies `classifyThreats`, so the
+**No production rule in either package declares a `HIGH` threat, so the
 `409 ingest_blocked_by_threat` path cannot fire in production today. A client should be written to
 handle it, but must not expect to see it.**
 
-The code that says so, verbatim (`packages/wiki/src/dimensions/coordinator.ts:144-154`):
+Two independent facts keep it shut: the measured absence of a producer, and the rule that a
+wiki-origin finding cannot block — which is why the classifier this path now DOES run by default is
+not a candidate even if it declared a `HIGH`.
 
-```
-   * NO PRODUCTION CALLER SUPPLIES THIS IN THIS UNIT, and the reason is measured, not
-   * pending work: no production rule produces a `HIGH` threat (the threat axis defaults
-   * `error` to the yellow `MEDIUM`), and no document-level linter runs on the ingest path
-   * at all, so no production finding is available at this chokepoint to classify. Its only
-   * supplier today is the fixture rule in `test/lint-threat-blocking.test.ts`, and the first
-   * production supplier is the contradiction engine.
+1. **No producer.** `threatForSeverity` maps `error` to `MEDIUM` and never to `HIGH` (§8.2), no
+   shipped rule declares a `threat` override, and the classifier the ingest service supplies by
+   default (`packages/wiki/src/services/ingest/service.ts:610`) declares none either.
+2. **A wiki-origin `HIGH` could not block even if one existed.** The verdict is formed from the
+   `kg`-origin findings alone, and a classifier's findings are wiki-origin, so they are reported
+   and never decide a run.
+
+The code that says (2), verbatim (`packages/wiki/src/dimensions/coordinator.ts:156`, `:167`,
+`:180-182`; three separate declarations, quoted in source order):
+
+```ts
+const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
+
+const CLASSIFIER_DIMENSION: DimensionName = "wiki";
+
+function mayFormBlockingVerdict(dimension: DimensionName | undefined): boolean {
+  return dimension !== undefined && BLOCKING_DIMENSIONS.includes(dimension);
+}
 ```
 
-The greps behind it:
+The grep behind (1):
 
 ```
 $ grep -rn "classifyThreats" --include=*.ts packages | grep -v '\.test\.'
-packages/wiki/src/services/ingest/service.ts:81: * … forwarded here through one pass-through seam …
-packages/wiki/src/services/ingest/service.ts:85: * … `classifyThreats` is synchronous over one …
-packages/wiki/src/services/ingest/service.ts:93:  readonly classifyThreats?: …
-packages/wiki/src/services/ingest/service.ts:569:    ...(runOptions.classifyThreats === undefined
-packages/wiki/src/services/ingest/service.ts:571:      : { classifyThreats: runOptions.classifyThreats }),
-packages/wiki/src/dimensions/coordinator.ts:135,161,741,744,777  (declaration, docs, use)
+packages/wiki/src/dimensions/coordinator.ts:261:  readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
+packages/wiki/src/dimensions/coordinator.ts:938:    return (options.classifyThreats?.(input) ?? []).map((finding) => ({
+packages/wiki/src/services/ingest/service.ts:98:  readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
+packages/wiki/src/services/ingest/service.ts:610:    classifyThreats: runOptions.classifyThreats ?? classifyDocumentThreats,
+… plus doc comments and two forwards (`jobs/run.ts:101`, `:532`)
 ```
 
-Every non-test occurrence is a **declaration or a forward** — there is no supplier. And the two
-production entry points into the coordinator never pass `runOptions` at all:
+Every production supplier of that option is a DEFAULT and never a rule that declares a threat, and
+the two entry points into the coordinator pass no `runOptions` of their own:
 
 ```
 $ grep -rn "ingestSourceWithDimensions(" --include=*.ts packages | grep -v '\.test\.'
-packages/wiki/src/services/ingest/jobs/run.ts:412:    const ingested = await ingestSourceWithDimensions(
-packages/wiki/src/services/ingest/service.ts:697:export async function ingestSourceWithDimensions(
-packages/wiki/src/services/ingest/service.ts:769:  const { result } = await ingestSourceWithDimensions(root, source, observer, env, stack, port);
+packages/wiki/src/services/ingest/jobs/run.ts:522:    const ingested = await ingestSourceWithDimensions(
+packages/wiki/src/services/ingest/service.ts:739:export async function ingestSourceWithDimensions(
+packages/wiki/src/services/ingest/service.ts:812:  const { result } = await ingestSourceWithDimensions(root, source, observer, env, stack, port);
 ```
 
-- `service.ts:769` (the `ingestSource` used by `POST /api/ingest`) omits the 7th argument, so
-  `runOptions` defaults to `{}` (`service.ts:761-771`, signature at `:697-705`).
-- `run.ts:412-420` (the async job runner) also omits it.
+`service.ts:812` is the `ingestSource` used by `POST /api/ingest` and `run.ts:522` is the async job
+runner; both omit the `runOptions` argument, so what runs is the wiki dimension's own classifier.
 
 **Two consequences a client author must not conflate:**
 
 1. The **hold seam is wired** in production — `holdForReview: holdPendingResolution(root)`
-   (`packages/wiki/src/services/ingest/service.ts:563`) — so *when* a `HIGH` eventually arrives,
-   the `409` **will** carry `pending` with a token. The dead part is the classifier, not the hold.
+   (`packages/wiki/src/services/ingest/service.ts:599`) — so *when* a `HIGH` arrives from the KG,
+   the `409` **will** carry `pending` with a token. What is missing is a producer, not the
+   classifier and not the hold.
 2. The **KG compile's** own block (`IngestBlockedByVerdict` → `409 {"detail": …}`) has the same
-   status: `verdict-gate.ts:113-118` says "no shipped KG rule emits a `HIGH` threat
-   (`lint-stack.ts:103-107`), so it is reachable only from a fixture".
+   status: `lint-stack.ts:103-107` says "no production KG rule declares a `HIGH` threat, so every
+   finding shipped today is `MEDIUM`, nothing blocks, and the blocking tier is provable only
+   against a fixture-annotated finding".
 
 Write the client for both blocks; do not ship a UX that depends on seeing one.
 

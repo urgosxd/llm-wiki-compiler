@@ -337,26 +337,26 @@ export interface IngestOutcome {
 /**
  * The lint observation one settled ingest carries out to its caller.
  *
- * It holds the two facts the coordinator already computed and used to throw away: the decision the
- * gate acted on, and the findings that decision was formed over. Both are the POST-REVIEW values
- * and not a re-derivation over the classifier's raw output: {@link judgeCompiledState} reviews the
- * folded report through the caller's suppression filter, and this is what that pass produced.
+ * POST-REVIEW values only, and not a re-derivation over the classifier's raw output: the folded
+ * report was reviewed through the caller's suppression filter by {@link judgeCompiledState}.
  *
- * `findings` is the WHOLE surviving report, and not only the part that could refuse the run: the
- * wiki dimension has no blocking tier, so a wiki-origin finding is REPORTED here while being
- * ineligible to form the decision, and counting only the eligible ones would report a wiki-only run
- * as having observed nothing. `decision` is formed from the eligible subset alone
- * ({@link ReviewedFindings.eligible}).
- *
- * Deliberately narrow. No count by threat level, because a count is a derivation over
- * {@link IngestLintObservation.findings} that belongs to whichever contract publishes it; and no
- * `blocked` flag, because that is not a fact about a SETTLED run at all - a refused run throws, and
- * carries its verdict on {@link IngestBlockedByThreat} instead.
+ * Deliberately narrow: no count by threat level, because a count is a derivation the publishing
+ * contract owns; and no `blocked` flag, because a refused run throws and carries its verdict on
+ * {@link IngestBlockedByThreat} instead.
  */
 export interface IngestLintObservation {
   /** The decision the gate acted on; `proceed` for every run that returns from {@link ingestDimensions}. */
   readonly decision: LintDecision;
-  /** The findings that decision was computed from, in the run's own order. */
+  /**
+   * The REPORT: every surviving finding, in the run's own order — NOT the population the decision
+   * was computed from.
+   *
+   * That difference IS the rule: {@link IngestLintObservation.decision} is derived from the
+   * BLOCKABLE subset alone (the findings whose provenance is in {@link BLOCKING_DIMENSIONS},
+   * `kg` today), while a wiki-origin finding — the classifier's own output included
+   * ({@link CLASSIFIER_DIMENSION}) — is carried here. So `decision: "proceed"` beside a
+   * NON-EMPTY `findings` is the rule working, not an inconsistency.
+   */
   readonly findings: readonly LintResult[];
 }
 
