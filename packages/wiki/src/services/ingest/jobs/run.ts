@@ -31,9 +31,10 @@
 
 import { LockBusyError } from "../../../utils/lock.js";
 import { compileAndReport } from "../../../compiler/index.js";
-import { threatOf, type DimensionsPort, type Threat } from "@repo/foundation";
+import { threatOf, type DimensionsPort, type LintDecision, type Threat } from "@repo/foundation";
 import { IngestDimensionFailure } from "../../../dimensions/index.js";
 import { IngestBlockedByThreat } from "../../../dimensions/coordinator.js";
+import type { IngestLintObservation } from "../../../dimensions/coordinator.js";
 import type { Dimension, DimensionInput } from "../../../dimensions/index.js";
 import type { LintResult } from "../../../linter/types.js";
 import {
@@ -88,10 +89,9 @@ export interface RunJobInput {
    * The same seam the synchronous entry points expose through `IngestRunOptions`, travelling ON
    * the job for the same reason the Stack and the port do: a background job runs after the HTTP
    * response that created it, so whatever decided its findings has to be carried to where the job
-   * runs. ABSENT means the coordinator's own default (`[]` findings, a `proceed` verdict), which is
-   * what every production caller gets today — no production caller supplies this, and the wiki
-   * linter cannot: it is an asynchronous whole-wiki pass while this seam is synchronous over one
-   * document's input.
+   * runs. ABSENT now means the ingest service's OWN default -- the wiki dimension's document
+   * classifier -- because that service supplies it whenever a caller says nothing, so the absent
+   * branch is the ordinary production path rather than the `?? []` the coordinator falls back to.
    *
    * It is here rather than only on the service because a job's lint phase is otherwise impossible
    * to observe: without a classifier no verdict can exist, and without a verdict the job has no lint
@@ -181,6 +181,7 @@ function settleIngestFromResult(
   registry: JobRegistry,
   jobId: string,
   writeStatus: string | undefined,
+  lint: JobLintState | undefined,
   now: Date,
 ): void {
   const unchanged = writeStatus === "unchanged";
@@ -190,6 +191,11 @@ function settleIngestFromResult(
       status: unchanged ? "unchanged" : "succeeded",
       endedAt: now.toISOString(),
       message: unchanged ? "Content unchanged; nothing was written." : "Source ingested.",
+      // The lint phase rides the SAME transition as the status it explains, exactly as the refusal
+      // path does: a job that settled without saying what lint decided is the silence this field
+      // was added to remove. Omitted rather than set to `undefined` when no classifier ran, so a
+      // job that observed nothing keeps NO key.
+      ...(lint === undefined ? {} : { lint }),
     },
     now,
   );
@@ -403,21 +409,63 @@ async function runCompileHalf(
 }
 
 /**
+ * Count a run's findings by the threat level `threatOf` answers for each.
+ *
+ * The ONE reducer both lint readers below go through, and there is one because the alternative is
+ * two copies that drift: a refusal counts the verdict's CAUSES and a pass counts the observation's
+ * findings, and "what does a count here mean" must have a single answer.
+ *
+ * An absent `threat` on a finding means "the default for my severity", so reading
+ * `LintResult.threat` directly would call every shipped `error` finding threatless.
+ *
+ * The counts carry ONLY the levels the findings have. A level nothing produced stays absent instead
+ * of being written as `0`: `MEDIUM: 0` is read by a client as "no medium finding exists", and a
+ * level guaranteed zero is a field that is empty in production. Zero findings answer `{}`, an empty
+ * object that is PRESENT -- see `JobLintState.findingsByThreat`.
+ *
+ * @param findings - The findings the record reports, in the run's own order.
+ * @returns One count per level present, and no key at all for a level absent.
+ */
+function findingsByThreatOf(findings: readonly LintResult[]): Partial<Record<Threat, number>> {
+  const counts: Partial<Record<Threat, number>> = {};
+  for (const finding of findings) {
+    const level = threatOf(finding);
+    counts[level] = (counts[level] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/**
+ * One lint record, from the decision a gate acted on and the findings it acted on.
+ *
+ * @param decision - The verdict's own decision.
+ * @param findings - The findings that decision was computed from.
+ * @param blocked - Whether that decision refused the run.
+ * @returns The record the job carries.
+ */
+function lintStateFor(
+  decision: LintDecision,
+  findings: readonly LintResult[],
+  blocked: boolean,
+): JobLintState {
+  return {
+    verdict: decision,
+    findingsByThreat: findingsByThreatOf(findings),
+    findingCount: findings.length,
+    blocked,
+  };
+}
+
+/**
  * The lint phase a refusal names, as the job carries it.
  *
  * The verdict is read off the CAUGHT error, whose `verdict` is a public member, and its causes are
- * counted through `threatOf`: an absent `threat` on a finding means "the default for my severity",
- * so reading `LintResult.threat` here would call every shipped `error` finding threatless.
+ * counted through {@link findingsByThreatOf} -- the same reducer the passing path uses, so the two
+ * paths cannot report one run's findings in two shapes.
  *
  * A `proceed` verdict is answered `undefined` rather than recorded. The type admits it (the escape
- * hatch is the class's, not this module's) but a refusal that reached no refusal has nothing to
- * report, and recording a pass for a run that threw would be the fabricated lint state
- * {@link JobLintState} exists to prevent.
- *
- * The counts carry ONLY the levels the verdict has. A level it did not carry stays absent instead
- * of being written as `0`: `MEDIUM: 0` is read by a client as "no medium finding exists", which is
- * false whenever the classifier returned one, and a level that is guaranteed zero is a field that
- * is empty in production. See `JobLintState.findingsByThreat`.
+ * hatch is the class's, not this module's) but a run that THREW reached no pass, and recording one
+ * would be the fabricated lint state {@link JobLintState} exists to prevent.
  *
  * @param error - The caught refusal.
  * @returns What the job records, or `undefined` when the verdict refused nothing.
@@ -425,17 +473,23 @@ async function runCompileHalf(
 function lintStateOf(error: IngestBlockedByThreat): JobLintState | undefined {
   const { verdict } = error;
   if (verdict.decision === "proceed") return undefined;
-  const findingsByThreat: Partial<Record<Threat, number>> = {};
-  for (const cause of verdict.causes) {
-    const level = threatOf(cause);
-    findingsByThreat[level] = (findingsByThreat[level] ?? 0) + 1;
-  }
-  return {
-    verdict: verdict.decision,
-    findingsByThreat,
-    findingCount: verdict.causes.length,
-    blocked: true,
-  };
+  return lintStateFor(verdict.decision, verdict.causes, true);
+}
+
+/**
+ * The lint phase a PASSING run observed, as the job carries it.
+ *
+ * `undefined` when the service reports no observation, and that omission is the information: no
+ * classifier ran, so there is no phase to record. It must NOT collapse into an empty record, which
+ * is why the caller omits the key instead of writing `{}` with a `proceed` verdict -- "lint did not
+ * run" and "lint ran and found nothing" are the two facts this field exists to keep apart.
+ *
+ * @param observation - What the ingest service carried out, absent when no classifier ran.
+ * @returns What the job records, or `undefined` when lint did not run.
+ */
+function observedLintStateOf(observation: IngestLintObservation | undefined): JobLintState | undefined {
+  if (observation === undefined) return undefined;
+  return lintStateFor(observation.decision, observation.findings, false);
 }
 
 /**
@@ -478,7 +532,8 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
       input.classifyThreats === undefined ? {} : { classifyThreats: input.classifyThreats },
     );
     recordReport(registry, job.id, ingested.dimensions, now);
-    settleIngestFromResult(registry, job.id, ingested.result.writeStatus, now());
+    // The lint phase a passing run observed rides the settle, exactly as a refusal's does below.
+    settleIngestFromResult(registry, job.id, ingested.result.writeStatus, observedLintStateOf(ingested.lint), now());
     await runCompileHalf(input, now, env, ingested.dimensions);
   } catch (error) {
     // The report is recorded BEFORE the settle, so the durable mirror that persists the next
@@ -487,9 +542,9 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
     // Lock contention is the caller's retry signal, not a failure of the source:
     // nothing was written, so `failed` with the reason is the honest record.
     const busy = error instanceof LockBusyError;
-    // The ONE place a lint phase is observable from the job side: a verdict that REFUSED the run.
-    // It rides on this same transition, because a job that is `failed` and does not yet say why
-    // lint was involved is a state no reader should be able to observe.
+    // The REFUSAL half of the lint phase; a settled run carries the same record from
+    // `observedLintStateOf`. It rides this transition because a job that is `failed` and does not
+    // yet say why lint was involved is a state no reader should be able to observe.
     const lint = error instanceof IngestBlockedByThreat ? lintStateOf(error) : undefined;
     registry.patchIngest(
       job.id,

@@ -17,8 +17,14 @@
  *      work that was performed and then discarded;
  *   5. a run a VERDICT refused reports the lint phase it can observe -- the decision, the
  *      threat counts of the findings it names, and that it blocked -- while a run no verdict
- *      refused carries no lint key at all (S1), and a run whose only findings are `MEDIUM`
- *      SUCCEEDS and writes its rows (S4) of `odd/tasks/job-lint-and-artifact-preview.md`.
+ *      refused carries the `proceed` verdict it observed with `blocked: false` and only the
+ *      threat levels it actually found (S2), and a run whose only findings are `MEDIUM`
+ *      SUCCEEDS and writes its rows (S3) of `odd/tasks/wire-classify-threats.md`.
+ *
+ * The lint cases are read against ONE distinction that must not decay: a carried `proceed` says
+ * lint RAN over this document and found nothing this gate blocks on, while an ABSENT `lint` says
+ * lint did not run at all. The last case in the first describe is the only job-side shape that
+ * still takes the absent branch, and it exists so the two cannot be collapsed by a later patch.
  *
  * ## Why the lint cases live here instead of in a suite of their own
  *
@@ -172,6 +178,7 @@ async function projectRoot(): Promise<string> {
 async function runJob(
   dimensions: readonly Dimension[],
   classifyThreats?: (input: DimensionInput) => readonly LintResult[],
+  authority: "stack" | "file" = "stack",
 ): Promise<{
   registry: ReturnType<typeof createJobRegistry>;
   jobId: string;
@@ -181,12 +188,17 @@ async function runJob(
   const job = registry.create(path.join(root, "note.md"), new Date());
   // Reset before every run so a case reads only ITS OWN transactions.
   stub.counted.transactions = 0;
+  // The `file` authority is what a project with NO database configured gets: the source lands on
+  // disk and no coordinator -- and therefore no classifier -- is reached. A case asks for it by
+  // naming no Stack, because the Stack is the authority's first precedence and naming one settles
+  // the question before the environment is read.
+  if (authority === "file") vi.stubEnv("AKS_DATABASE_URL", "");
   await runIngestJob({
     root,
     registry,
     job,
     compile: true,
-    stackId: STACK_ID,
+    ...(authority === "file" ? {} : { stackId: STACK_ID }),
     dimensionsPort: portOf(dimensions),
     ...(classifyThreats === undefined ? {} : { classifyThreats }),
   });
@@ -321,7 +333,7 @@ function fixtureFinding(rule: string, threat?: Threat): LintResult {
   };
 }
 
-describe("the lint phase a settled job carries (S1)", () => {
+describe("the lint phase a settled job carries (S2)", () => {
   it("records the refusing verdict, its threat counts and that it blocked", async () => {
     const commits: DimensionName[] = [];
     const { registry, jobId } = await runJob(
@@ -350,18 +362,38 @@ describe("the lint phase a settled job carries (S1)", () => {
     expect(Object.keys(settled?.lint?.findingsByThreat ?? {})).toEqual(["HIGH"]);
   }, 30_000);
 
-  it("carries NO lint state on a run no verdict refused", async () => {
+  it("carries the lint phase a PASSING run observed (S2)", async () => {
     const { registry, jobId } = await runJob([dimensionNamed("wiki"), dimensionNamed("kg")]);
     const settled = registry.get(jobId);
 
     expect(settled?.ingest.status).toBe("succeeded");
-    // Absent, not empty: a `proceed` verdict would assert a lint run nothing performed.
+    // PRESENT, and empty rather than omitted: lint ran over this document and found nothing the
+    // gate blocks on, which is a different fact from a run where nobody looked.
+    expect(settled?.lint).toEqual({
+      verdict: "proceed",
+      findingsByThreat: {},
+      findingCount: 0,
+      blocked: false,
+    });
+    // Stated again through KEY PRESENCE: an invented `MEDIUM: 0` reads to a client as "no medium
+    // finding exists", and an empty map is the only honest spelling of "none observed" here.
+    expect(Object.keys(settled?.lint?.findingsByThreat ?? {})).toEqual([]);
+  }, 30_000);
+
+  it("carries no lint key on a run where no classifier observed one", async () => {
+    // No database configured, so the source lands on disk through `ingestAsFiles`, which reaches
+    // no coordinator and runs no classifier. That is the ONE job-side shape in which `lint` is
+    // ABSENT, and it must stay absent rather than be written as an empty pass.
+    const { registry, jobId } = await runJob([dimensionNamed("wiki")], undefined, "file");
+    const settled = registry.get(jobId);
+
+    expect(settled?.ingest.status).toBe("succeeded");
     expect(settled).not.toHaveProperty("lint");
   }, 30_000);
 });
 
-describe("a job whose only findings are MEDIUM succeeds (S4)", () => {
-  it("settles succeeded, writes its rows, and records no lint state", async () => {
+describe("a job whose only findings are MEDIUM succeeds (S3)", () => {
+  it("settles succeeded, writes its rows, and carries the proceed verdict it observed", async () => {
     const commits: DimensionName[] = [];
     let classified = 0;
     const { registry, jobId } = await runJob(
@@ -381,8 +413,16 @@ describe("a job whose only findings are MEDIUM succeeds (S4)", () => {
     expect(settled?.ingest.status).toBe("succeeded");
     expect(commits).toEqual(["wiki", "kg"]);
     expect(stub.counted.transactions).toBe(1);
-    // MEDIUM never blocks, so there is no refusal for this record to carry.
-    expect(settled).not.toHaveProperty("lint");
+    // MEDIUM never blocks, and the record now SAYS so instead of staying silent: the passing run
+    // carries the verdict it observed with `blocked: false`, and the one level it did observe is
+    // the only key present. A `HIGH: 0` or `LOW: 0` key here would be the invented field S2
+    // forbids, so the map is compared by EQUALITY rather than by reading a single key.
+    expect(settled?.lint).toEqual({
+      verdict: "proceed",
+      findingsByThreat: { MEDIUM: 1 },
+      findingCount: 1,
+      blocked: false,
+    });
   }, 30_000);
 
   it("takes the default threat for an error-severity finding, which is also MEDIUM", async () => {
@@ -397,6 +437,11 @@ describe("a job whose only findings are MEDIUM succeeds (S4)", () => {
 
     expect(settled?.ingest.status).toBe("succeeded");
     expect(commits).toEqual(["wiki", "kg"]);
-    expect(settled).not.toHaveProperty("lint");
+    // The same observable as the explicit-MEDIUM case, through the DEFAULT this time: the level
+    // the record carries is the level `threatOf` answered, not `LintResult.threat`, which every
+    // shipped wiki rule leaves absent.
+    expect(settled?.lint?.verdict).toBe("proceed");
+    expect(settled?.lint?.blocked).toBe(false);
+    expect(settled?.lint?.findingsByThreat).toEqual({ MEDIUM: 1 });
   }, 30_000);
 });

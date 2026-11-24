@@ -240,86 +240,75 @@ export interface CompileDetail {
 }
 
 /**
- * The lint phase's own outcome, carried on a job ONLY when a verdict REFUSED the run.
+ * The lint phase's own outcome, carried on a job whenever a classifier OBSERVED the run.
  *
- * ## Why a pass is not represented, and why that is the honest shape rather than an omission
+ * ## What presence means now, and what absence still means
  *
- * The ONE place on the ingest path where a run's findings can be classified is the coordinator's
+ * The ONE place on the ingest path where a run's findings are classified is the coordinator's
  * chokepoint (`dimensions/coordinator.ts`, `findings = options.classifyThreats?.(input) ?? []`),
- * and that option's own documentation records that NO PRODUCTION CALLER SUPPLIES IT: no shipped
- * wiki rule declares a `HIGH` threat (the default table in `@repo/foundation` maps `error` to the
- * yellow `MEDIUM`), and its only supplier is a test fixture. So on a run that COMPLETES there is
- * no observation that separates "the lint ran and passed" from "no lint ran at all" — the two
- * are the same silence. A field carrying `proceed` would assert a lint run nothing performed, and
- * a fabricated field is worse than the gap it papers over: a client would render a passed check
- * for a phase that never happened.
+ * and the wiki ingest service supplies the wiki dimension's own classifier there by default. So a
+ * run that SETTLES has an observation, and this record now carries it: `verdict: "proceed"` with
+ * `blocked: false` for a run the gate let through, `verdict: "review"` with `blocked: true` for
+ * the run it refused.
  *
- * A REFUSAL, by contrast, is observable from the job side and only from there: the run throws
- * `IngestBlockedByThreat` and that error's `verdict` is a public member. So the one instant at
- * which this record can state the lint phase truthfully is the instant lint refused the run, and
- * that is the only instant this field exists. Reporting `ran` and a `proceed` verdict for EVERY
- * ingest needs the chokepoint above to know whether a classifier was supplied, which is a
- * required follow-up outside this module — declared, not simulated by an invented field here.
+ * The distinction the previous wording existed to protect survives the change instead of being
+ * retired with it. "Lint ran and found nothing this gate blocks on" is NOT "lint did not run", and
+ * a reader tells them apart by KEY PRESENCE on {@link IngestJob.lint} — never by `blocked` and
+ * never by a zero count, because a zero is indistinguishable from an observed nothing:
  *
- * ## What the counts count, and what they do not
+ *   - ABSENT: no classifier ran, so nobody looked. The file-authority ingest path reaches no
+ *     coordinator at all, and a caller that comes to the coordinator without a classifier is the
+ *     other shape that omits the observation. Nothing here can be claimed about a phase that did
+ *     not execute.
+ *   - PRESENT and empty — `{ verdict: "proceed", findingsByThreat: {}, findingCount: 0,
+ *     blocked: false }` — lint ran over this document and found nothing at this gate's level. The
+ *     empty object IS the fact, and it is why the block is carried rather than omitted.
  *
- * {@link JobLintState.findingsByThreat} counts the verdict's own CAUSES through `threatOf`, and
- * never `LintResult.threat` directly: an absent `threat` on a finding means "the default for MY
- * severity", so a reader that took the raw field would call every shipped `error` finding
- * threatless. That default has exactly one home and this record goes through it.
- *
- * A refusing verdict's causes are its `HIGH` findings alone — `LintVerdict` filters to them —
- * so these counts describe what the REFUSAL NAMES, not every finding the run produced, and
- * `HIGH` is the only level the map carries today. A level the verdict did not carry is ABSENT
- * rather than `0`, for the reason the field itself states at length. The non-blocking findings a
- * run may also have produced are not part of the verdict the throw carries; they remain
- * reachable through `POST /api/lint`, and this record does not pretend to have them.
- *
- * ## Why the vocabulary is quoted rather than minted
- *
- * `verdict` is `LintDecision` (`@repo/foundation`) — the same three words `LintVerdict<T>`
- * declares, with `proceed` EXCLUDED here rather than documented away, because a pass is not
- * carried and a type that could express one would let the next writer carry it. The threat
- * spelling is `Threat`, so a client renders the values it already knows.
+ * The counts, the levels, and why `blocked` is stated rather than derived are documented on the
+ * fields themselves.
  */
 export interface JobLintState {
   /**
-   * What the verdict decided, which is never `proceed`.
+   * What the gate decided about this run.
    *
-   * `review` today (the decision the coordinator throws `IngestBlockedByThreat` for); `dismiss` is
-   * declared by the same union for the review store that does not exist yet, so a client that
-   * branches on the vocabulary is right about the value it can receive.
+   * The whole `LintDecision` union, `proceed` included, because a passing run carries its verdict
+   * now: `proceed` is what every run that settles carries, `review` is what a refusal carries, and
+   * `dismiss` is declared by the same union for the review store that does not exist yet, so a
+   * client that branches on the vocabulary is right about each value it can receive.
    */
-  readonly verdict: Exclude<LintDecision, "proceed">;
+  readonly verdict: LintDecision;
   /**
-   * How many findings the refusal names per threat class — only the levels it DOES carry.
+   * How many findings the run observed per threat class — and only the levels it DID observe.
    *
-   * An absent level means NOT REPORTED, never "no finding of that class": a level the verdict
-   * did not carry is left OUT rather than written as `0`. `{ HIGH: 1, MEDIUM: 0, LOW: 0 }` reads
-   * to a client as "no medium finding exists", which is false whenever the classifier returned
-   * one — and on every refusal today it is false by construction, because `causes` holds the
-   * refusal's `HIGH` findings alone. A level promised as `0` is a field that is empty in
-   * production, and a zero standing for "not reported" is how a client renders a pass that
-   * never happened.
+   * An absent level means NOT OBSERVED, never "no finding of that class": a level the run did not
+   * produce is left OUT rather than written as `0`. So `{}` is how a run that found nothing says
+   * so, and `{ MEDIUM: 1 }` is how a run that found one medium finding says so. A level promised
+   * at zero reads to a client as a positive claim — "no medium finding exists" — that the
+   * observation behind this record never made.
    *
-   * Typed over the WHOLE `Threat` vocabulary rather than narrowed to `HIGH`, so the follow-up that
-   * lets the coordinator report every finding (`dimensions/coordinator.ts`, where `classifyThreats`
-   * is consulted) fills this same field with every level it carries and NO shape changes here.
-   * Until it lands, a per-run total of EVERY finding is a separate question answered by
-   * `POST /api/lint`; this record does not pretend to have it.
+   * Counted through `threatOf` and never from `LintResult.threat`: an absent `threat` on a finding
+   * means "the default for MY severity", so a reader that took the raw field would call every
+   * shipped `error` finding threatless. That default has exactly one home and this record goes
+   * through it.
    *
-   * See the type's documentation for which findings a refusal's causes are.
+   * Typed over the WHOLE `Threat` vocabulary because the observed set is not narrowed to one level:
+   * the shipped wiki classifier produces `MEDIUM` (`threatForSeverity` maps `error` to it), and
+   * only the KG may declare a `HIGH`.
    */
   readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
-  /** How many findings the refusal names in total; the sum of {@link JobLintState.findingsByThreat}. */
+  /**
+   * How many findings the run observed in total; the sum of
+   * {@link JobLintState.findingsByThreat}. `0` on a run that observed nothing, which is a
+   * measurement rather than an omission.
+   */
   readonly findingCount: number;
   /**
    * Whether lint refused this run.
    *
-   * Always `true` where this record is present, because only a refusal carries it. It is stated
-   * rather than left to be derived from `verdict` because the question "did lint block this" is
-   * the one a client renders first, and the status union it would otherwise read does not answer
-   * it: `ingest.status: failed` is also what an unreadable source settles.
+   * `true` on the refusal and `false` on the pass, stated rather than left to be derived from
+   * `verdict` because "did lint block this" is the question a client renders first, and the status
+   * union it would otherwise read does not answer it: `ingest.status: failed` is also what an
+   * unreadable source settles.
    */
   readonly blocked: boolean;
 }
@@ -337,15 +326,16 @@ export interface IngestJob {
   readonly ingest: IngestDimensionState;
   readonly compile: CompileDimensionState;
   /**
-   * The lint phase, carried ONLY when a verdict refused this run.
+   * The lint phase, carried whenever a classifier OBSERVED this run: a pass and a refusal alike.
    *
-   * Absent on every other run — including a successful one — for the reason {@link JobLintState}
-   * documents at length: with no production classifier at the chokepoint, a `proceed` verdict is
-   * not distinguishable from a lint run that never happened, so this field exists only where lint
-   * has spoken.
+   * ABSENT — not empty — on a run where lint did not run, and that absence is itself the
+   * information: the file-authority ingest path reaches no coordinator, so no classifier can have
+   * reported anything. A reader tells the two shapes apart by KEY PRESENCE, never by `blocked` and
+   * never by a zero count; see {@link JobLintState}.
    *
    * OPTIONAL because the store persists the record whole as `payload jsonb` (`job-store.ts`), so
-   * every row written before the field existed lacks the key and must read back as it always did.
+   * every row written before the field existed lacks the key and must read back as it always did —
+   * and because the absent shapes above are real runs, not legacy ones.
    */
   readonly lint?: JobLintState;
   /**
