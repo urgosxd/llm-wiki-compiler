@@ -1,0 +1,58 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/lint/graph-cycles.test.ts
+ * @description The threat `kg.relationship-cycle` declares, read off the detector over the rows a
+ * Stack actually stores.
+ *
+ * ## Why this reads real rows through `detectGraphCycles` and not `cycleFinding` directly
+ *
+ * The tier decides whether an ingest refuses. A case that built the finding by calling the literal's
+ * constructor could assert the field and prove nothing about the path that ships: the question is
+ * what the DETECTOR answers from a declaration plus the edges that close a cycle, so the case stores
+ * those rows and reads what `lintKgStack` reads.
+ *
+ * ## Why the finding's existence is asserted before its threat
+ *
+ * A detector that answered `[]` would satisfy a bare `threat` assertion on an empty list, and the
+ * silence would look like a pass. Asserting one finding of this rule first keeps the tier assertion
+ * about a finding that exists.
+ */
+import { describe, expect, it } from "vitest";
+
+import {
+  SERVICE_ROWS,
+  idOf,
+  serviceCycle,
+  withKgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
+import { KG_RELATIONSHIP_CYCLE_RULE } from "../rdf/rules.js";
+import { detectGraphCycles } from "./graph-cycles.js";
+
+/** The relationship type the declaring Stack calls acyclic; every edge of the case carries it. */
+const TYPE = "DEPENDS_ON";
+
+/** The declaration the case stores: one relationship type, and it is declared acyclic. */
+const ACYCLIC_ONTOLOGY = {
+  entityTypes: ["SERVICE"],
+  relationshipTypes: [TYPE],
+  acyclicRelationshipTypes: [TYPE],
+};
+
+describe("detectGraphCycles — the threat the cycle rule declares", () => {
+  it("classifies a cycle it found over stored rows as HIGH", async () => {
+    const findings = await withKgAxisFixture("a10-threat-high", async (fixture) => {
+      await fixture.ontology(ACYCLIC_ONTOLOGY);
+      const ids = await fixture.namedEntities(SERVICE_ROWS);
+      const path = [
+        idOf(ids, "service a"),
+        idOf(ids, "service b"),
+        idOf(ids, "service c"),
+      ];
+      await fixture.relationships(path, serviceCycle(TYPE));
+      return await detectGraphCycles(fixture.db, fixture.stackId);
+    });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.rule).toBe(KG_RELATIONSHIP_CYCLE_RULE);
+    expect(findings[0]?.threat).toBe("HIGH");
+  });
+});

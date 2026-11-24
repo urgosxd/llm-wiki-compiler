@@ -126,6 +126,7 @@ export function cycleFinding(type: string, path: readonly string[]): KgFinding {
     // The axiom is declared and the edges are stored, so the cycle is a violation rather than an
     // open-world possibility: absence of a breaking edge is not what this finding rests on.
     assumption: "closed-world",
+    threat: "HIGH",
   };
 }
 
