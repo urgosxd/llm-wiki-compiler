@@ -11,7 +11,7 @@
  * cannot, and it is the field this branch exists for: the mutation lock is NOT part of
  * the dimension contract, because no dimension takes it. It is
  * taken once, around the whole fan-out, in `writeToDimensions`
- * (`packages/wiki/src/services/ingest/service.ts:255`), inside
+ * (`packages/wiki/src/services/ingest/service.ts:543`), inside
  * `tryWithOrdinaryMutationLock` (`packages/wiki/src/utils/mutation-lock.ts:152`).
  * A harness that called `prepare` and `commit` itself would therefore report a lock
  * span of ZERO — and would keep reporting zero after the lock is narrowed, since the

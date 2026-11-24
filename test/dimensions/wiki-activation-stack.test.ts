@@ -105,7 +105,7 @@ async function assertDimensionWrites(
       const projected = await committed.afterCommit?.({ tx: undefined });
 
       // The dimension must report a write path: ingest throws without one
-      // (services/ingest/service.ts:130).
+      // (services/ingest/service.ts:564-566).
       expect(projected?.artifactPath).toBeDefined();
 
       const rows = await probe.execute<{ n: number }>(

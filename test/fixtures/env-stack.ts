@@ -6,10 +6,11 @@
  * ## Why this exists at all
  *
  * `resolveDimensions` reads `AKS_STACK_ID` from the environment
- * (`src/dimensions/activation.ts:222`) and `writeToDimensions` builds its handle
- * with `createDimensionsDatabase()` called with NO argument
- * (`src/services/ingest/service.ts:117`) -- so `process.env` is the only
- * environment that path ever sees. `ingestSource`, `ingestTextSource` and the SDK
+ * (`src/dimensions/activation.ts:324`, inside `requireStackId`) and
+ * `writeToDimensions` builds its handle with `createDimensionsDatabase(env)`,
+ * where `env` itself DEFAULTS to `process.env`
+ * (`src/services/ingest/service.ts:519`, called at `:534`) -- so `process.env`
+ * is the only environment that path ever sees. `ingestSource`, `ingestTextSource` and the SDK
  * facade take no options object, so there is no seam to inject an env through.
  * Setting the variables is therefore not a shortcut; it is the only available
  * route short of changing three production signatures.
@@ -17,10 +18,10 @@
  * ## Why a Stack PER FILE and never one shared Stack
  *
  * `ingestText` derives source identity as `manual:<sha256(title, text)>`
- * (`service.ts:183-188`), which is stable across runs. Against a persistent
+ * (`service.ts:845-849`), which is stable across runs. Against a persistent
  * Stack the SECOND run finds the page already present, reports `unchanged`, and
  * `journalIngest` is skipped because it is gated on
- * `writeStatus !== "unchanged"` (`:153`, `:200`). A suite asserting on the
+ * `writeStatus !== "unchanged"` (`:770`, `:868`). A suite asserting on the
  * journal line then fails -- green on a fresh volume, red forever after. A fresh
  * Stack per file, with a fresh `stackId` from the harness, is what defeats that.
  *

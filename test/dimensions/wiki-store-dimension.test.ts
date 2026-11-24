@@ -238,7 +238,7 @@ describe("the stored wiki dimension", () => {
 
 describe("the L1 bridge that keeps ingest->compile alive", () => {
   it.skipIf(!provisioned)("returns artifactPath, because ingest throws without one", async () => {
-    // services/ingest/service.ts:120 refuses an outcome with no artifactPath, so
+    // services/ingest/service.ts:564-566 refuses an outcome with no artifactPath, so
     // a dimension that returned none would break EVERY ingest.
     const committed = await write(dimension(), inputOf("Bridge Artefact", "src://bridge-a"));
     expect(committed.artifactPath).toBeDefined();

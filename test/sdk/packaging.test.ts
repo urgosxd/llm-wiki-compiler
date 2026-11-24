@@ -291,7 +291,7 @@ await writeFile(process.env.WIKI_INGEST_RESULT, JSON.stringify({
  * needs a Stack: the repository's probe fixture provides one and applies the shared
  * loud no-database rule, which FAILS rather than silently skipping. There is no
  * database-free ingest to use instead — `writeToDimensions` provisions the default
- * Stack at `packages/wiki/src/services/ingest/service.ts:190` before any
+ * Stack at `packages/wiki/src/services/ingest/service.ts:545` before any
  * `dimensionsPort` is consulted, and the wiki dimension writes pages as Postgres rows.
  *
  * @param fixture - The clean project the tarball was installed into.
@@ -372,7 +372,7 @@ async function resolveInstalledCompilerSdk(fixture: string): Promise<string> {
  * exists to replace.
  *
  * `ingestText` is the emitting operation because it is the one whose engine path writes
- * through `utils/output.ts` (`services/ingest/service.ts:251` prints
+ * through `utils/output.ts` (`services/ingest/service.ts:750` prints
  * `Ingesting [<type>]: <source>` via `output.status`). Both streams are captured, not
  * filtered: quiet means SILENT, and a warning on stderr is as much a defect as a status
  * line on stdout.
