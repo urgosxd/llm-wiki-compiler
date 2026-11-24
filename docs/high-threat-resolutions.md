@@ -11,7 +11,7 @@ today: `threatForSeverity` (`packages/foundation/src/lint-threat.ts:89-96`) maps
 `info -> LOW` and both `warning` and `error -> MEDIUM`, and deliberately says so — "`error`
 deliberately does NOT map to `HIGH`" (`:79-80`). So a `HIGH` reaches the gate only from a
 finding that declares it: an explicit `threat` override (no shipped rule declares one) or a
-caller-supplied `classifyThreats` (`coordinator.ts:777`, and nothing in this repository
+caller-supplied `classifyThreats` (`coordinator.ts:745`, and nothing in this repository
 passes one). Today only tests do either. So a reader should not expect a `HIGH` block in a
 normal run: what follows is the path a future contradiction engine will take, proven by
 fixtures and integration tests rather than by a rule.
@@ -19,16 +19,15 @@ fixtures and integration tests rather than by a rule.
 ## The gate
 
 `lintVerdict` turns a report into a decision, and the decision `review` stops the ingest
-(`packages/wiki/src/dimensions/coordinator.ts:789-796`):
+(`packages/wiki/src/dimensions/coordinator.ts:773-775`):
 
 ```ts
 const verdict = lintVerdict(reviewed.findings);
-if (verdict.decision === "review") {
-  await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
-}
+if (verdict.decision !== "review") return;
+await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
 ```
 
-`blockOnVerdict` (`coordinator.ts:619-646`) is the whole refusal, and its ORDER is the
+`blockOnVerdict` (`coordinator.ts:801-829`) is the whole refusal, and its ORDER is the
 contract:
 
 1. The findings that refused the run are stamped (`wf:` identities) and turned into a
@@ -39,7 +38,7 @@ contract:
 2. `holdForReview` is awaited, so the pending record is durable on disk BEFORE anything
    else happens. Its answer is the token.
 3. `discardPreparedWrites(runs)` releases every in-process prepared handle.
-4. Only then the `IngestBlockedByThreat` is thrown (`coordinator.ts:646`).
+4. Only then the `IngestBlockedByThreat` is thrown (`coordinator.ts:828`).
 
 That ordering is what makes an out-of-band decision safe: nothing stays open, no lock
 survives the response, and a process restart between the block and the decision loses
@@ -51,7 +50,7 @@ The gate is not reached on every ingest path; see [named gaps](#named-gaps-do-no
 ## What a blocked ingest answers
 
 `POST /api/ingest` answers **409** with the code, the message and what is pending
-(`packages/api/src/host/api-resolutions.ts:117-125`):
+(`packages/api/src/host/api-resolutions.ts:125-133`):
 
 ```json
 {
@@ -72,7 +71,7 @@ The gate is not reached on every ingest path; see [named gaps](#named-gaps-do-no
 ```
 
 - `message` is the error's own constant, `INGEST_BLOCKED_BY_THREAT_MESSAGE`
-  (`coordinator.ts:254-255`). It says an ingest stopped and a human has to look; it is not
+  (`coordinator.ts:259-260`). It says an ingest stopped and a human has to look; it is not
   per finding and never was.
 - `resolutionKeys` is the list of keys the decision will be recorded under, deduped, in
   report order with the primary finding's key first. A `cck:` key resolves a
@@ -81,20 +80,20 @@ The gate is not reached on every ingest path; see [named gaps](#named-gaps-do-no
   that clears it) are two different fields by construction
   (`packages/wiki/src/linter/remediation.ts`, `FindingRemediation`).
 - `pending` is `null`, never omitted, when the block was raised with no hold
-  (`coordinator.ts:626-628`). The shipped ingest service always supplies the hold hook
+  (`coordinator.ts:808-810`). The shipped ingest service always supplies the hold hook
   (`packages/wiki/src/services/ingest/service.ts:563`), so a real blocked ingest carries a
   token — but the field stays `null`-able because a client that read a missing field as
   "approved" would believe an unpublished document had been published.
 
 A job (`POST /api/ingest` with `"async": true`) is the exception: it records the block as
-a failed ingest with that message only (`packages/wiki/src/services/ingest/jobs/run.ts:260-271`),
+a failed ingest with that message only (`packages/wiki/src/services/ingest/jobs/run.ts:280-291`),
 so the token is NOT in the job payload. The pending record is durable regardless — read the
 token from the listing route below.
 
 ## The three routes
 
 They live in their own module (`packages/api/src/host/api-resolutions.ts`) and are
-dispatched from the mutation mount (`packages/api/src/host/api.ts:827-831`) behind the same
+dispatched from the mutation mount (`packages/api/src/host/api.ts:894-900`) behind the same
 origin policy as `POST /api/ingest`.
 
 | Route | Body | Effect |
@@ -104,9 +103,9 @@ origin policy as `POST /api/ingest`.
 | `POST /api/ingest/resolutions/<token>/reject` | `{"motive": "<why>"}` | publishes nothing, records nothing, returns per finding `whatMustChange` plus `nextStep`, closes the record as `rejected` |
 
 `stackId` is required on the listing and its SHAPE is checked before the store is read, so
-a malformed id answers `400` instead of an empty list (`api-resolutions.ts:198-210`). The
+a malformed id answers `400` instead of an empty list (`api-resolutions.ts:206-218`). The
 token is checked against the store's own filename grammar before the body is read and
-before any record is touched (`:61`, `:277-280`).
+before any record is touched (`:69`, `:285-288`).
 
 ### `GET` — what is waiting
 
@@ -180,7 +179,7 @@ rejection records no acceptance because S5 is about contradictions that were RES
 ## Refusals
 
 A decision may be refused. The wire body is flat and the reason is a closed set
-(`api-resolutions.ts:218-227`):
+(`api-resolutions.ts:226-232`):
 
 ```json
 { "code": "resolution_refused", "reason": "not-pending", "message": "that pending resolution was already resolved, and a token is resolved exactly once" }
@@ -195,7 +194,7 @@ A decision may be refused. The wire body is flat and the reason is a closed set
 | `not-pending` | `409` | the token was already answered, or rejected |
 | `missing-fingerprint` | `409` | a `cck:` key whose evidence the record cannot name |
 
-The status table is `REFUSAL_HTTP` (`api-resolutions.ts:70-77`); the reasons are
+The status table is `REFUSAL_HTTP` (`api-resolutions.ts:78-85`); the reasons are
 `ResolutionRefusalReason` (`resolution-actions.ts:117-123`).
 
 Two request mistakes answer a DIFFERENT envelope, `{"error": {"code", "message"}}`
@@ -236,17 +235,17 @@ again (`resolution-tools.ts:72-94`).
 ## The lifecycle, in the order a reader needs it
 
 1. **A `HIGH` blocks.** `lintVerdict(...).decision === "review"`
-   (`coordinator.ts:789-790`). A `HIGH` is blocked whether or not it is a contradiction —
+   (`coordinator.ts:773-774`). A `HIGH` is blocked whether or not it is a contradiction —
    the user is always asked.
 2. **Already-decided findings are removed first.** The suppression filter runs BEFORE the
-   verdict, on the stamped report (`coordinator.ts:577-595`, `:788`), so an accepted
+   verdict, on the stamped report (`coordinator.ts:645-662`, `:772`), so an accepted
    contradiction never even reaches the gate.
 3. **The prepared artifact is held and every connection is closed.** The record is written
    before the throw; the prepared handles are discarded after it is durable
-   (`coordinator.ts:632-646`). No transaction, no lock and no open handle survives the
+   (`coordinator.ts:812-828`). No transaction, no lock and no open handle survives the
    response.
 4. **The human is asked out of band.** The record is
-   `.llmwiki/pending-resolutions/<token>.json` (`packages/wiki/src/utils/constants.ts:470`),
+   `.llmwiki/pending-resolutions/<token>.json` (`packages/wiki/src/utils/constants.ts:469`),
    the token is `res_` plus the shared ULID (`resolution-actions` counterpart
    `pending-store.ts:253`). The client is free to show the remediation, ask a person and
    come back in another request or another process.
@@ -255,7 +254,7 @@ again (`resolution-tools.ts:72-94`).
 6. **An acceptance is recorded per contradiction key**, with the evidence fingerprint it
    covered (`recordAcceptance`, `acceptance-store.ts:124`). Acceptances are durable and
    live in ONE document, `.llmwiki/acceptances.json`
-   (`constants.ts:507`): a decision outlives every token and every artifact.
+   (`constants.ts:506`): a decision outlives every token and every artifact.
 7. **Later compilations of OTHER sources stay silent while that fingerprint holds**, and
    re-report the moment the evidence grows. The comparison is stored-versus-current: the
    record holds the fingerprint the human approved, the finding in hand carries the
@@ -267,17 +266,26 @@ again (`resolution-tools.ts:72-94`).
    legitimately exists in more than one Stack and a decision taken in one says nothing
    about the other.
 9. **An unresolved record expires.** Default TTL 24 hours
-   (`DEFAULT_PENDING_RESOLUTION_TTL_MS`, `constants.ts:492`), overridable with
-   `LLMWIKI_PENDING_RESOLUTION_TTL_MS` (`:480`; a missing, non-numeric, zero or negative
+   (`DEFAULT_PENDING_RESOLUTION_TTL_MS`, `constants.ts:491`), overridable with
+   `LLMWIKI_PENDING_RESOLUTION_TTL_MS` (`:479`; a missing, non-numeric, zero or negative
    value falls back to the default, `pending-store.ts:191-195`). Expired records are swept
    when an ingest starts (`packages/wiki/src/services/ingest/service.ts:389`, `:496`), a
    decision past `expiresAt` is refused with `expired`, and the document must be ingested
    again — the held artifact is no longer something a human is looking at.
 
+(The four `constants.ts` citations in this section were accurate as written, and every one of the
+four numbers now sits one line PAST its construct rather than one line short: `4871bf3b` REMOVED
+`QUERIES_DIR` above all four, so the 470 that pointed at `PENDING_RESOLUTIONS_DIR` is a blank line
+today and the constant is at 469. The line numbers above are the current ones.)
+
 ## Why the contradiction key is order-free
 
 The key a contradiction resolves by is `cck:` plus the first 16 hex characters of the
-sha256 over the two sides' identities **sorted** (`contradiction-key.ts:110-113`). A
+sha256 over the two sides' identities **sorted** (`contradictionKeyOfIdentities`,
+`packages/foundation/src/contradiction-key.ts:95`). This sentence used to cite the wiki
+linter's own `contradiction-key.ts:110-113`, and that was accurate for the code it then
+described: the derivation moved to `@repo/foundation` so the KG registry could mint the same
+key, and the wiki file is now the face of it (`contradiction-key.ts:96-98` delegates). A
 contradiction is reported by whichever source arrived second, and "second" is not a
 property of the disagreement: ingesting A-then-B and B-then-A yield the same key.
 
@@ -297,11 +305,11 @@ plain code-unit comparison, not `localeCompare`, so two hosts cannot disagree ab
 The key deliberately does NOT cover evidence. Evidence is the population that grows as
 sources accumulate, and a key that moved with it would make every new source a new
 disagreement — the opposite of what suppression is for. Its CHANGE is what staleness
-means, so it gets its own derivation: `evidenceFingerprint` (`contradiction-key.ts:165-168`)
+means, so it gets its own derivation: `evidenceFingerprint` (`contradiction-key.ts:135-141`)
 hashes the sorted, deduped union of both sides' evidence identities.
 
 A `HIGH` with no contradiction resolves on its `wf:` finding id instead
-(`resolutionKey`, `contradiction-key.ts:130-133`): the user is always asked, and a
+(`resolutionKey`, `contradiction-key.ts:115-118`): the user is always asked, and a
 non-contradiction must not become an unresolvable dead end. The two families are told apart
 by prefix — `cck:` never equals a `wf:` id.
 
@@ -341,7 +349,7 @@ is deliberate", and the paragraph under it quoted the verdict field's own commen
 comment says now (ENFORCED on the graph the compile produced, only a `HIGH` refusing, inert until
 a real producer exists), and neither was wrong about the code it described. The ingest committed
 entities and relationships through `prepareIngest`
-(`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:302`) BEFORE it classified them,
+(`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:306`) BEFORE it classified them,
 so a refusal after that commit would have written graph rows while telling the caller the
 ingest did not complete. Enforcement was absent on purpose, and that absence was the right
 answer for that order. This unit moved the commit, not the honesty, and a later one moved the
