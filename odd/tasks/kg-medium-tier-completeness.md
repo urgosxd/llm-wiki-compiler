@@ -33,7 +33,7 @@ T5b. Reverse-RED for the second tolerance site (`service.ts:488`, the file autho
 T6. Reconcile this document with what shipped: fill every `Commit:`, correct T4's record count, append the audit findings to `## Log`. Aggregate measured at `e8bc93b4` over `8a7ebe89..HEAD`: 13 files, 1205 insertions, 9 deletions, and no commit touches `eslint-baseline.json`, `package.json`, `pnpm-lock.yaml`, `docs/**`, `packages/foundation/**`, `coordinator.ts` or `ingest/service.ts`. Specs S1-S8. Route: gentle-ai-worker. Surfaces: `odd/tasks/kg-medium-tier-completeness.md`. Commit: a8c568b4
 T7. Independent verification and the gate of record, carrying the static gates and focused suites S8 requires (the task originally drafted under the T6 id). Two parts, and only one of them is closed: part A, independent spec verification, is DONE and returned PASS on S1-S8 with mutation probes; part B, the gate of record and the static gates, is PENDING and runs after this commit — it is not recorded here as done. Specs S1-S8. Route: gentle-ai-verify. Surfaces: none. Commit: none
 T8. Close the two residual holes the independent verifier named: pin the binding against the rule constants' own modules, and pin `UNREFOLDED_AXES` against its three imported ids; also correct the builder citation in the module's own prose. Specs S2, S3, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.test.ts`, `packages/llmwiki-kg/ts/src/mcp/lint-kg-unrefolded.test.ts`, `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.ts`. Commit: 07caa970
-T9. Name the builder's FUNCTION inside the `kg.relationship-unattributed-result` reason string, whose citation named `core/rdf/rules.ts:126-131` — the builder's JSDoc block — while `unattributedResultFinding` begins at `:132`; audit T8's disclosed attempt to edit that file as a no-op; and reconcile this document with T8 and T9. Specs S2, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.ts`, `odd/tasks/kg-medium-tier-completeness.md`. Commit: pending
+T9. Name the builder's FUNCTION inside the `kg.relationship-unattributed-result` reason string, whose citation named `core/rdf/rules.ts:126-131` — the builder's JSDoc block — while `unattributedResultFinding` begins at `:132`; audit T8's disclosed attempt to edit that file as a no-op; and reconcile this document with T8 and T9. Specs S2, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.ts`, `odd/tasks/kg-medium-tier-completeness.md`. Commit: 908f9f0723ac7f9b69315dec0f95a40f6647d57b
 
 ## Log
 
@@ -118,3 +118,10 @@ L13 — Citation accuracy, twice over: the verifier found the unattributed build
   lists nothing for the path. Positive control that the path filter itself works: `git log --oneline
   -3 -- packages/llmwiki-kg/ts/src/core/rdf/rules.ts` names `239f58df` as the last commit to touch
   that file, so an empty range means "untouched after 239f58df", not "wrong path".
+L14 — Integration is merge, not rebase, and it produced `908f9f0723ac7f9b69315dec0f95a40f6647d57b`
+  as a merge commit on this branch (parents `d050daf1` and `2df5cbd8`, the local `main` tip). Herdsman
+  refuses divergent integration, so the merge commit has to live on this branch, and a rebase would
+  have staled all nine documented SHAs above. The nine recorded SHAs are still the live ones:
+  `git rev-list --count main..HEAD` is 10 (the nine plus the merge) and every one of
+  `ff710a34`, `239f58df`, `3c48cb5f`, `e8bc93b4`, `105f26e1`, `4ffc6aba`, `a8c568b4`, `07caa970`,
+  `d050daf1` still resolves via `git rev-parse --verify`.
