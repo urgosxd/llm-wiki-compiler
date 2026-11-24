@@ -153,6 +153,7 @@ interface DimensionRun {
  * report a finding that refuses an ingest. A dimension listed here can block; a dimension absent
  * from it is reported and never blocks, which is the safe side of the default to forget.
  */
+// @cite-anchor: blocking-dimensions
 const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
 
 /**
@@ -164,6 +165,7 @@ const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
  * reason. That is why the classifier's list can no longer refuse anything, and why the
  * pre-transaction refusal is gone rather than left unreachable.
  */
+// @cite-anchor: classifier-dimension
 const CLASSIFIER_DIMENSION: DimensionName = "wiki";
 
 /**
@@ -178,6 +180,7 @@ const CLASSIFIER_DIMENSION: DimensionName = "wiki";
  * @returns `true` only for a dimension in {@link BLOCKING_DIMENSIONS}.
  */
 function mayFormBlockingVerdict(dimension: DimensionName | undefined): boolean {
+  // @cite-anchor: may-form-blocking-verdict
   return dimension !== undefined && BLOCKING_DIMENSIONS.includes(dimension);
 }
 
@@ -227,6 +230,7 @@ function clearCommit(run: DimensionRun): void {
  * blocking tier (see {@link CLASSIFIER_DIMENSION}).
  */
 export interface IngestDimensionsOptions {
+  // @cite-anchor: classify-threats-option
   /** Observe the transaction's retry attempts. */
   readonly attempts?: AttemptReporter;
   /** ISO-8601 clock, injected so a test can pin attempt timestamps. */
@@ -726,6 +730,7 @@ async function commitOrReport(
   now: () => string,
   fold: VerdictFold,
 ): Promise<IngestLintObservation | undefined> {
+  // @cite-anchor: commit-or-report
   try {
     return await attemptWithRetry(db, stackId, runs, attempts, now, () =>
       judgeCompiledState(stackId, runs, fold),
@@ -907,6 +912,7 @@ async function judgeCompiledState(
   runs: readonly DimensionRun[],
   fold: VerdictFold,
 ): Promise<IngestLintObservation | undefined> {
+  // @cite-anchor: judge-compiled-state
   const folded = [...fold.classifierFindings, ...runs.flatMap((run) => run.reported)];
   const reviewed = await reviewedFindings(stackId, folded, fold.suppressResolved, runs);
   const verdict = lintVerdict(reviewed.eligible);

@@ -79,6 +79,7 @@
  * {@link IngestBlockedByVerdict} carries it as {@link VerdictRefusalCause} entries and the route
  * reads them instead of re-deriving them.
  */
+// @cite-anchor: unreadable-declaration-exemption
 import type { LintVerdict } from "@repo/foundation";
 import { lintVerdict } from "@repo/foundation";
 

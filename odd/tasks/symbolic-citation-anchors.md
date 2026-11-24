@@ -428,3 +428,114 @@ L16 — T11, the THIRD placement: `module`. One work unit commit, `feat(parity):
 (h) **Checks.** `corepack pnpm exec tsc --noEmit` → exit **0**, zero output lines. `corepack pnpm run lint` → exit **1** on the SAME six pre-existing violations recorded since L5(h) (`packages/api/src/host/api-resolutions.test.ts` `max-lines` 408 and `max-lines-per-function` 52; `test/services/preview-readonly.test.ts` `max-lines-per-function` 57 and 55, two `no-restricted-imports`), **identical to the base**, with zero mentions of either file this unit carries; neither was touched. House limits: `anchor.ts` is 411 lines of which **127** are code, so it is inside the 399 counting rule (`max-lines`, `skipComments`); every function including the two new helpers is under 40 lines; `anchor.test.ts` is 245. No `--no-verify`, no `HUSKY=0`, nothing pushed, nothing merged, no full suite run. One scratch directory outside the worktree (`/tmp/sweep/`, plus the `/tmp/mine-anchor*.ts` staging copies) is named for removal; `git status --short` lists only this unit's three files.
 
 (i) **The prose page's module-header citation is now MIGRATABLE, and this task did NOT migrate it.** `docs/high-threat-resolutions.md` citing `verdict-gate.ts:27-43` can become `packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#<id>` with a marker at the end of that file's leading block, because that is now a legal `module` placement with a pinned deletion failure. It stays a line citation here: this task's surfaces carry no document and no marked source file, and one obstacle is recorded for whoever owns the migration — `prose-citations.test.ts`'s `LEGAL_PLACEMENTS` is `["inside", "above"]`, so its anchor rule would REJECT a `module` resolution until that list admits the third placement.
+
+L17 — T10, citation truth re-established on the REBASED tree (main `35743319`, HEAD `6970b549`). One work unit commit, `docs(threat): migrate the page onto main and re-derive the pinned citations`, carrying the page, the OpenAPI document, the prose pin, nine marker lines across four source files, and this entry. Its hash is reported in the handoff rather than written here, because a commit cannot spell its own hash (the L6/L8/L10/L11/L16 precedent). Closes **S1** on the page (no line number left in it), **S2/S3** by reuse (no new resolver case was needed), **S4** (the pin now admits the third placement), **S5** (the page reaches zero with its command recorded) and **S8** (every citation decided by reading the construct, and the reading verdict kept apart from the pin verdicts); **S6** was honored — `docs/ingest-api-contract.md` was measured and capped, never repaired — and **S7**'s gate is the Lead's, on this commit.
+
+(a) **What the rebase left, measured first, and it matched the handoff.** Page `docs/high-threat-resolutions.md` **418 lines, 0 anchors, 70 line-citation occurrences** — **57** spelled with a path and **13** bare `:NNN` continuations, of which the pin's extractor matched 57: **56 undeclared plus the one declared** `verdict-gate.ts:27-43`. Markers in the tree: **47**, all resolving, `{"above":5,"inside":42}` — and coordinator.ts carries **4**, not 5, because main deleted `refuseBeforeCommit`. `docs/openapi/ingest.openapi.json` was main's verbatim file. `docs/ingest-api-contract.md` = **344** line citations against the cap of 343.
+
+(b) **STEP 1, the pin widened and the dead id retired.** `LEGAL_PLACEMENTS` is now `["inside", "above", "module"]` with the placement's justification in its own doc comment, and `ALLOWED_LINE_CITATIONS` is **`[]`**: the one entry this list ever held was the `verdict-gate.ts:27-43` refusal, and L16's `module` placement retired it, so the record is empty rather than tolerated — an empty record with an empty page is what makes both directions of the equality rule strict. `refuse-before-commit` is **RETIRED, not re-pointed**: main deleted `refuseBeforeCommit` outright — the refusal now happens inside the transaction (`IngestReviewRefusal`, `blockOnVerdict`, `commitOrReport`, with `BLOCKING_DIMENSIONS = ["kg"]`) — and no document cites the id, so inventing a marker for a construct that no longer exists, or hanging the id on a neighbour the page's sentences never name, would both be a green over nothing. Nothing was removed from a file: the marker died with its construct, in main.
+
+(c) **STEP 2, the page migrated to ZERO line citations — 70 occurrences onto 55 distinct anchors.** Every sentence was read, then the construct it names was read in the source, and the construct decided the anchor; no offset was computed anywhere. Where the sentence names a construct that already carried a marker the marker was reused; where it named one that did not, one was added —(g).
+
+| Anchor | Page citations it replaced |
+| --- | --- |
+| `packages/foundation/src/lint-threat.ts#threat-for-severity` | 10 `lint-threat.ts:89-96`, 12 `:79-80` (bare, the function's own doc comment) |
+| `…/coordinator.ts#classify-threats-option` | 14 `coordinator.ts:261` |
+| `…/coordinator.ts#classify-threats-hook` | 14 `:938` (bare) |
+| `…/coordinator.ts#classifier-dimension` | 18 `coordinator.ts:167` |
+| `…/coordinator.ts#blocking-dimensions` | 19 `coordinator.ts:156`, 253 `:156` |
+| `…/coordinator.ts#may-form-blocking-verdict` | 37 `coordinator.ts:180-182`, 253 `:180-182` |
+| `…/coordinator.ts#judge-compiled-state` | 26 `coordinator.ts:908-912`, 252 `:910-911`, 257 `:909` (bare) |
+| `…/coordinator.ts#commit-or-report` | 41 `coordinator.ts:729-730` |
+| `…/coordinator.ts#block-on-verdict` | 44 `coordinator.ts:971-999`, 55 `:998`, 97 `:978-980`, 261 `:982-998` |
+| `…/coordinator.ts#reviewed-findings-stamping` | 257 `coordinator.ts:804-829` |
+| `…/coordinator.ts#blocked-by-threat-message` | 88 `coordinator.ts:394-395` |
+| `…/review-hold.ts#build-review-hold` | 51 `review-hold.ts:325` |
+| `…/review-hold.ts#build-review-hold-from-stamped` | 51 `:347` (bare) |
+| `…/review-hold.ts#finding-evidence-fingerprint` | 279 `review-hold.ts:243` |
+| `…/api-resolutions.ts#write-blocked-by-threat` | 67 `api-resolutions.ts:125-133` |
+| `…/api-resolutions.ts#handle-list` | 120 `api-resolutions.ts:206-218` |
+| `…/api-resolutions.ts#token-pattern` | 122 `:69` (bare) |
+| `…/api-resolutions.ts#handle-decision` | 122 `:285-288` (bare) |
+| `…/api-resolutions.ts#write-refusal` | 196 `api-resolutions.ts:226-232` |
+| `…/api-resolutions.ts#refusal-http` | 211 `api-resolutions.ts:78-85` |
+| `…/api.ts#resolution-dispatch` | 110 `api.ts:894-900` |
+| `…/jobs/run.ts#failed-report-of` | 103 `jobs/run.ts:280-291` |
+| `…/service.ts#coordinator-options` | 16 `service.ts:610`, 98 `service.ts:599` |
+| `…/service.ts#commit-held-wiki-artifact` | 163 `resolution-actions.ts:410-415` |
+| `…/service.ts#sweep-expired-resolutions` | 288 `service.ts:389` |
+| `…/service.ts#write-to-dimensions` | 288 `:496` (bare), 350 `service.ts:521` |
+| `…/service.ts#ingest-as-files` | 352 `service.ts:417` |
+| `…/resolution-actions.ts#list-pending-resolutions-for-stack` | 144 `resolution-actions.ts:484-494` |
+| `…/resolution-actions.ts#reject-pending-resolution` | 190 `resolution-actions.ts:442-458` |
+| `…/resolution-actions.ts#resolution-refusal-reason` | 212 `resolution-actions.ts:117-123` |
+| `…/pending-store.ts#mint-token` | 266 `pending-store.ts:253` |
+| `…/pending-store.ts#resolve-pending-resolution-ttl` | 287 `pending-store.ts:191-195` |
+| `…/acceptance-store.ts#record-acceptance` | 271 `acceptance-store.ts:124` |
+| `…/acceptance-store.ts#acceptance-state` | 278 `acceptance-store.ts:209` |
+| `…/suppression.ts#unresolved-only` | 278 `suppression.ts:69-88`, 281 `suppression.ts:74` |
+| `…/constants.ts#pending-resolutions-dir` | 264 `constants.ts:469` |
+| `…/constants.ts#acceptances-file` | 273 `constants.ts:506` |
+| `…/constants.ts#default-pending-resolution-ttl` | 285 `constants.ts:491` |
+| `…/constants.ts#pending-resolution-ttl-env-var` | 286 `:479` (bare) |
+| `…/respond.ts#write-json-error` | 215 `respond.ts:28-35` |
+| `…/resolution-tools.ts#register-list-tool` | 226 `resolution-tools.ts:157` |
+| `…/resolution-tools.ts#register-decision-tool` | 227 `:182` (bare) |
+| `…/resolution-tools.ts#resolution-refused` | 240 `resolution-tools.ts:92-99` |
+| `…/resolution-tools.ts#ingest-blocked-refusal` | 247 `resolution-tools.ts:72-94` |
+| `…/mcp/tools.ts#ingest-source-handler` | 243 `mcp/tools.ts:101-105` |
+| `…/foundation/contradiction-key.ts#contradiction-key-of-identities` | 302 `contradiction-key.ts:95` |
+| `…/linter/contradiction-key.ts#wiki-contradiction-key` | 305 `contradiction-key.ts:96-98` |
+| `…/linter/contradiction-key.ts#wiki-evidence-fingerprint` | 325 `contradiction-key.ts:135-141` |
+| `…/linter/contradiction-key.ts#wiki-resolution-key` | 329 `contradiction-key.ts:115-118` |
+| `…/lint-stack.ts#kg-lint-result-verdict` | 365 `lint-stack.ts:86-114`, 366 `:94-107` (bare), 386 `lint-stack.ts:100-101`, 387 `:103-107` |
+| `…/compile-chunks.ts#prepare-ingest` | 370 `compile-chunks.ts:306` |
+| `…/compile-chunks.ts#compile-chunks` | 377 `compile-chunks.ts:305-310` |
+| `…/verdict-gate.ts#evaluate-verdict-on-transaction` | 376 `:184` (bare), 382 `verdict-gate.ts:190-192` |
+| `…/verdict-gate.ts#refuse-unless-clear` | 377 `:344` (bare) |
+| `…/verdict-gate.ts#unreadable-declaration-exemption` | 392 `verdict-gate.ts:27-43` |
+
+**Measured after:** `docs/high-threat-resolutions.md` carries **70 anchor citations over 55 distinct `file#id` pairs and 0 line citations**; `grep -noE '`[^`]*:[0-9]+(-[0-9]+)?[^`]*`' docs/high-threat-resolutions.md` returns **nothing** (exit 1), where it returned 70 occurrences on 62 lines. The `module` placement is what makes 392 possible at all: L16(i) recorded the migration as blocked on `LEGAL_PLACEMENTS`, and that list is (b).
+
+(d) **Two sentences had to change WORDS, and both are the citation form's fault, not a rewrite of main's claims.** (1) Page 350 read "`…service.ts:521` is `if (authority.kind === "file") return await ingestAsFiles(root, input);`"; an anchor names the function that HOLDS the statement, so it now reads "`…service.ts#write-to-dimensions` holds `if (authority.kind === "file") …`". (2) Page 292's parenthetical asserted "The four `constants.ts` citations in this section **are line numbers here**" — migrating them made that false, so it now says they "are anchors now" and keeps main's fact intact (that `4871bf3b` removed `QUERIES_DIR` above all four, so the 470 that pointed at `PENDING_RESOLUTIONS_DIR` was a blank line). No other prose changed; the fenced code block at page 26 still matches `judgeCompiledState` character for character.
+
+(e) **Semantic conflicts, checked sentence by sentence against main's code and reported rather than papered over.** Three claims needed a decision and none was false:
+1. Page 370 says the ingest "committed entities and relationships through `prepareIngest` (…:306) BEFORE it classified them". Still TRUE of main's code — `prepareIngest` persists the candidates inside the transaction and `classifyDocument` runs after it — and the paragraph itself declares itself superseded in the next breath, so it is a live ordering claim, not history: it became `…compile-chunks.ts#prepare-ingest`, the construct it names, with the order kept in the prose.
+2. Page 163 names `commitHeldWikiArtifact` but cited the CALL SITE inside `justifyUnderLock`. The construct named is a declaration with a body in a file the page already cites, so it took its own marker and its own anchor instead of borrowing the enclosing function's.
+3. Page 350's `service.ts:521` names a BRANCH — an `if` statement — which can hold no marker, so it took its enclosing declaration's anchor (`#write-to-dimensions`) and the prose keeps the branch words. This is T5a's/L10(c)'s stated compromise, unchanged.
+
+(f) **What was NOT migrated, and why it is not a miss.** The page's own file-header sentence still describes its citations as "`path:line` or `path#anchor`" — true of how they were READ from the source and satisfied by the anchors that replaced them, so main's sentence stands. The quoted-history paragraphs (page 307's "used to cite the wiki linter's own `contradiction-key.ts`", page 361's "lines 302 and 228–232") carry no parseable citation and were left exactly as L10(e) settled them.
+
+(g) **The nine markers this unit added, each justified by a sentence in (c), each resolving (`git diff -U0` over the four files: 9 added lines, 0 removed, every added line a marker).**
+
+| Marker | File | Placement | Resolves to |
+| --- | --- | --- | --- |
+| `blocking-dimensions` | `coordinator.ts` | `above` | 157 `const BLOCKING_DIMENSIONS…` |
+| `classifier-dimension` | `coordinator.ts` | `above` | 169 `const CLASSIFIER_DIMENSION…` |
+| `may-form-blocking-verdict` | `coordinator.ts` | `inside` | 182 `function mayFormBlockingVerdict(…)` |
+| `classify-threats-option` | `coordinator.ts` | `inside` | 232 `export interface IngestDimensionsOptions {` |
+| `commit-or-report` | `coordinator.ts` | `inside` | 724 `async function commitOrReport(` |
+| `judge-compiled-state` | `coordinator.ts` | `inside` | 910 `async function judgeCompiledState(` |
+| `commit-held-wiki-artifact` | `service.ts` | `inside` | 384 `export async function commitHeldWikiArtifact(` |
+| `prepare-ingest` | `compile-chunks.ts` | `inside` | 667 `async function prepareIngest(` |
+| `unreadable-declaration-exemption` | `verdict-gate.ts` | `module` | 1 `/**` (the leading block) |
+
+The one weak anchor, named rather than hidden: `classify-threats-option` resolves to the INTERFACE, because an interface field has no body a marker can sit in and `above` refuses a line that begins with `readonly`. Deleting the field while the interface survives would leave the marker resolving — the same weakness L8(c) recorded for `kg-lint-result-verdict`, and the reason page 14 cites the option's USE (`#classify-threats-hook`) beside it.
+
+(h) **STEP 3, the OpenAPI document re-derived from the pins' own failures, never by offset.** The only thing that changed in that file is the DIGITS of a citation — **51 `x-source` values and 6 prose occurrences, 57 changed lines**, with no path, schema, description word or formatting touched (the edit was a raw-text replacement on the file's exact strings, so the JSON was never re-serialized). The failing assertions named 51 `x-source` nodes, each carrying the anchor substring its line must hold, so every new number was found by locating that substring in the file — and where a substring occurs more than once the occurrence INSIDE the interface its JSON pointer names was chosen (`PendingResolutionView` 193 vs `JustifyOutcome` 155 vs `RejectOutcome` 171 for the same `readonly token: string;`; `IngestBlockedByThreat` 131 vs `writeRefusal` 235 for the same `message: error.message`). The six prose occurrences: `coordinator.ts:719 → 724` (`commitOrReport`), `api-resolutions.ts:261 → 266` twice (the `writeJson(res, 200, …)` decision envelope), `coordinator.ts:532 → 537` (`return judge()`) and `coordinator.ts:511 → 516` (`commitInOneTransaction`), and `verdict-gate.ts:258, :331 → 260, :346` (`IngestBlockedByVerdict`, `refuseUnlessClear`). **No constant offset could have produced this table, and two files prove it on their own:** in `api-resolutions.ts` the citation at 69 shifts by **1** while the one at 320 shifts by **6**, and in `verdict-gate.ts` 258 shifts by **2** while 331 moves **15** lines — that last one is not drift at all but L14(c)'s deliberate re-point from a doc-comment line to the declaration it documents.
+
+(i) **The remainder this repair does NOT close, kept as the measured population rather than claimed.** The prose citations inside that document are pinned only to "a line with text", so a displaced one stays green: L15(e) measured **78 of 237** displaced in the OpenAPI document, and this unit adds **9 marker lines** across four cited files, so the floor moves again and is not re-measured here — re-deriving the population is a reading pass of its own, and the task's contract is the failing assertions. `docs/ingest-api-contract.md` is untouched (S6).
+
+(j) **STEP 4, the cap.** `INGEST_API_CONTRACT_LINE_CITATIONS` 343 → **344**, with the reason in the constant's own doc comment: main's rewrite of that page added the citation while this branch was rebasing onto it, so 344 is main's population — not drift this branch caused and not a repair of S6's 56 — and the cap stays SHRINK-ONLY. The document itself was not opened for edit.
+
+(k) **RED, GREEN, and the neighbouring pins.** RED, observed with the page rewritten and the record still holding its one entry: `Test Files 1 failed (1)` / `Tests 3 failed | 3 passed (6)`, and all three failures are exactly the changes this task makes — `docs/high-threat-resolutions.md:392 cites the anchor unreadable-declaration-exemption in …verdict-gate.ts, which resolves only by the placement "module"` (the `LEGAL_PLACEMENTS` widening), `the record still declares verdict-gate.ts:27-43, which docs/high-threat-resolutions.md no longer carries` (the record shrunk to empty), and `docs/ingest-api-contract.md: 344 line citations, cap 343` (the cap raise). **Not one other anchor fault appeared**, which is the evidence that the 70-citation migration is sound rather than merely green. GREEN after (b): `Test Files 2 passed (2)` / `Tests 18 passed (18)` with `anchor.test.ts`'s 12 unchanged.
+
+(l) **The eight-file run, verbatim and complete.** `corepack pnpm exec vitest run` over `anchor.test.ts`, `prose-citations.test.ts`, `citations.test.ts`, `preview-pins.test.ts`, `request-pins.test.ts`, `x-source.test.ts`, `x-source-scope.test.ts` and `packages/llmwiki-kg/ts/src/mcp/kg-mcp-citations.test.ts`: **BEFORE** this unit `Test Files 6 failed | 2 passed (8)` / `Tests 11 failed | 91 passed (102)`; **AFTER** `Test Files 8 passed (8)` / `Tests 102 passed (102)` — `request-pins` 10, `x-source` 6, `x-source-scope` 2, `citations` 7, `preview-pins` 10, `kg-mcp-citations` 49, `anchor` 12, `prose-citations` 6.
+
+(m) **The resolver sweep, run over the whole tree from a `tsx` scratch script that imports the real `anchor.ts`** (so `REPO_ROOT` is this worktree, not a copy): **56 markers in 20 files, 56 resolved, 0 failed, `{"above":7,"inside":48,"module":1}`** — the 47 from before plus the nine in (g). Every one is printed with its file, id, resolved line, placement and construct text.
+
+(n) **Checks.** `corepack pnpm exec tsc --noEmit` → exit **0**, zero output lines. `corepack pnpm run lint` → exit **1** on the SAME six pre-existing violations recorded since L5(h) (`packages/api/src/host/api-resolutions.test.ts` ×2, `test/services/preview-readonly.test.ts` ×4), with **zero** mentions of any file this unit touched; not baselined and not fixed. House limits: `prose-citations.test.ts` is **348** lines, under the 400-line cap; `anchor.ts` untouched. The OpenAPI diff is 57 lines changed, digits only. No `--no-verify`, no `HUSKY=0`, nothing pushed, nothing merged, no full suite run. Five scratch scripts under `/tmp/t10/` are named for removal; `git status --short` lists only this unit's seven files and no tool cache or scratch path.
+
+(o) **What S8 asks to keep apart.** The PIN verdicts are (k) and (l) — eight files, 102 tests. What was verified BY READING is (c)–(e): all 70 page citations were read as sentences and their constructs read in the source before any anchor was chosen, and all 57 OpenAPI numbers were located by their anchor substring rather than by adding a delta. The two are different evidence: a pin proves tomorrow's merge, a reading proves today's citation, and (i) is the measured proof that the former does not imply the latter.
+
+(p) **The gate runs NEXT, on this commit, and nothing is committed after it.** S7's gate of record (`turbo run test --filter=//`, `TURBO_CONCURRENCY` untouched, numeric `$?` from an unpiped invocation, `TESTCONTAINERS_REUSE_ENABLE` unset) is the Lead's, single-run, on the hash this entry's commit produces; no result is predicted here.

@@ -669,6 +669,7 @@ async function prepareIngest(
   request: PrepareRequest,
   processed: ProcessedIngest,
 ): Promise<PreparedIngest> {
+  // @cite-anchor: prepare-ingest
   const { params, input } = request;
   const identityKeys = resolveIdentityKeys(
     processed.extraction,

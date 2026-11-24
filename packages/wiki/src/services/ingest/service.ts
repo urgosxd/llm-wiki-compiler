@@ -385,6 +385,7 @@ export async function commitHeldWikiArtifact(
   root: string,
   request: CommitHeldArtifactRequest,
 ): Promise<HeldArtifactCommit> {
+  // @cite-anchor: commit-held-wiki-artifact
   const env = request.env ?? process.env;
   const dimensionsDb = createDimensionsDatabase(env);
   try {

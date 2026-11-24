@@ -91,21 +91,29 @@ const MARKER_HINT = "// @cite-anchor:";
 /** The character that tells a repository path from a bare basename. */
 const DIRECTORY_SEPARATOR = "/";
 
-/** The placements a prose citation accepts: `inside` a body, or `above` a bodyless one-liner. */
-const LEGAL_PLACEMENTS: readonly AnchorPlacement[] = ["inside", "above"];
+/**
+ * The placements a prose citation accepts: `inside` a body, `above` a bodyless one-liner, and
+ * `module` for the file's leading comment block.
+ *
+ * `module` is the third placement because a module header is a comment owned by no declaration:
+ * the page cites the gate's header paragraph that states the unreadable-declaration exemption, and
+ * neither `inside` nor `above` can name that construct. A marker in the leading block dies with the
+ * header it sits in, so it passes the deletion test the other two pass — it is a weaker-looking
+ * placement by shape and the same one by evidence.
+ */
+const LEGAL_PLACEMENTS: readonly AnchorPlacement[] = ["inside", "above", "module"];
 
 /**
  * The page's line citations, as the reviewable record of what the mechanism cannot replace.
  *
- * EXACTLY ONE ENTRY, and the reason is the MECHANISM, not convenience: `verdict-gate.ts:27-43`
- * cites the module-header paragraph that states the unreadable-declaration exemption. A comment
- * range is owned by no declaration, so no marker can sit inside it, and an `above` marker over the
- * module's first following declaration would resolve to a construct the sentence never names. This
- * list MAY NOT GROW SILENTLY: a new entry needs a stated reason and Lead approval recorded in
- * `odd/tasks/symbolic-citation-anchors.md`'s Log, because every entry here is a citation nothing
- * resolves.
+ * EMPTY, and the emptiness is the point: the page used to carry exactly one — `verdict-gate.ts:27-43`,
+ * a module-header paragraph no marker could name — and the third placement (`module`, pinned in
+ * `anchor.test.ts`) retired it. Not one citation in the migrated page is a line number any more, so
+ * the record is empty rather than tolerated. This list MAY STILL NOT GROW SILENTLY: a new entry
+ * needs a stated reason and Lead approval recorded in `odd/tasks/symbolic-citation-anchors.md`'s
+ * Log, because every entry here is a citation nothing resolves.
  */
-const ALLOWED_LINE_CITATIONS: readonly string[] = ["verdict-gate.ts:27-43"];
+const ALLOWED_LINE_CITATIONS: readonly string[] = [];
 
 /**
  * The line citations `docs/ingest-api-contract.md` carries today: the coverage this unit gives it.
@@ -115,8 +123,12 @@ const ALLOWED_LINE_CITATIONS: readonly string[] = ["verdict-gate.ts:27-43"];
  * the mechanism exists, so the pin cannot resolve them or count them down to zero. What it can do,
  * and does, is refuse an increase: this constant is the page's known citation debt, and one more
  * line citation than it is a regression rather than a plan.
+ *
+ * RAISED TO **344** at T10, and NOT as a repair: main's own rewrite of the page added one citation
+ * while this branch was rebasing onto it, so 344 is main's population, not drift this branch caused
+ * and not a repair of S6's 56. The cap stays SHRINK-ONLY from here.
  */
-const INGEST_API_CONTRACT_LINE_CITATIONS = 343;
+const INGEST_API_CONTRACT_LINE_CITATIONS = 344;
 
 /** One symbolic citation as a page spells it, with the page line that carries it. */
 interface AnchorCitation {
