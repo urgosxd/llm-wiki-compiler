@@ -108,7 +108,9 @@ export interface SemanticClaim {
  *
  * - `assessPairWithCache` (`core/registry/assessment-cache.ts:496`), the one path
  *   that reaches this type, has exactly two callers and both are tests
- *   (`assessment-cache.test.ts`, `pair-sourcing.test.ts`).
+ *   (`assessment-cache.test.ts`, `pair-sourcing.test.ts`). It reaches this
+ *   TYPE only, never a producer of the value: the assessor it invokes is one
+ *   its caller injects, and both callers inject their own double.
  * - `semantic_assessment_cache` (`db/schema.sql:827`) has no production writer and
  *   no production reader: the SQL that touches it lives in that same registry
  *   module, and only those tests reach the functions holding it.

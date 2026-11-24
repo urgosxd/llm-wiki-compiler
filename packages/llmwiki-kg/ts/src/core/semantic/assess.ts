@@ -15,9 +15,11 @@
  *
  * Three facts make the absence checkable from here, and none of them is a complaint about it:
  *
- * - `assessPairWithCache` (`../registry/assessment-cache.ts`), the one path that reaches this code
- *   and the cache table, has exactly two callers and both are tests (`assessment-cache.test.ts`,
- *   `pair-sourcing.test.ts`).
+ * - `assessPairWithCache` (`../registry/assessment-cache.ts`), the one path that reaches the cache
+ *   table, has exactly two callers and both are tests (`assessment-cache.test.ts`,
+ *   `pair-sourcing.test.ts`). It reaches the TABLE and not this code: it invokes whichever assessor
+ *   its caller injects, and both of those callers inject their own double. `assessSemanticConflict`
+ *   is exercised only by `assess.test.ts`, so the wiring between the two does not exist.
  * - `semantic_assessment_cache` (`db/schema.sql`) has no production writer and no production
  *   reader: the SQL that touches it lives in that same registry module, and only those tests reach
  *   the functions holding it.

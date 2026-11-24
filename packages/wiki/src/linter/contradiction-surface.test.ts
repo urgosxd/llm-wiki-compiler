@@ -134,3 +134,38 @@ describe("a contradiction finding cannot be minted from a wiki origin (S4)", () 
     }
   });
 });
+
+/**
+ * The other half of the same declaration: the branch S2 KEPT still works.
+ *
+ * The cases above prove the wiki cannot MINT a contradiction. None of them proves the `cck:` branch
+ * in `resolutionKeyOf` still RESOLVES one, so deleting that branch later would leave all of them
+ * green while removing the only path a KG-origin finding will ever travel. Without this block,
+ * "kept, not deleted" would be a claim no test could contradict.
+ */
+describe("the kept contradiction branch still resolves a finding (S2)", () => {
+  it("resolves a finding that DOES carry a contradiction on its cck: key, not its wf: id", async () => {
+    const stamped = await lintFixture();
+    const first = stamped[0] as IdentifiedLintResult | undefined;
+    expect(first, "the fixture must yield at least one finding").toBeDefined();
+
+    // The SAME finding the cases above proved carried no contradiction, now carrying the one a
+    // KG origin would attach: everything else about it is unchanged, so only this field can move
+    // the key. That is what makes the case discriminating rather than merely green.
+    const carried: IdentifiedLintResult = {
+      ...(first as IdentifiedLintResult),
+      contradiction: {
+        sides: [
+          { identity: "alpha", evidence: ["src:1"] },
+          { identity: "beta", evidence: ["src:2"] },
+        ],
+      },
+    };
+
+    const resolved = resolutionKeyOf(STACK_ID, carried);
+    expect(resolved.startsWith(CONTRADICTION_KEY_PREFIX), "the kept branch must survive").toBe(true);
+    expect(resolved, "a carried contradiction must not resolve on the plain wf: id").not.toBe(
+      carried.id,
+    );
+  });
+});
