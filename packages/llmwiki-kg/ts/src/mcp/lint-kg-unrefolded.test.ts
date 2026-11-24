@@ -20,6 +20,14 @@
  * So the six come from the axis modules that own the strings, and the declaration comes from the
  * tool. The only pair left that can disagree is the one that matters.
  *
+ * ## Why the second case pins the key set against the modules that MINT the ids
+ *
+ * The complement above is necessary and not sufficient: it derives the expected keys from a local
+ * list, so a fourth unrefolded axis — one that a future refold reached and this declaration never
+ * heard of — would leave the assertion agreeing with itself. The case below imports the three ids
+ * from their owning modules and requires the declaration's keys to be exactly that set, so an axis
+ * module gaining a fourth unrefolded record fails here rather than passing quietly.
+ *
  * ## Why the second case runs the tool twice over ONE Stack
  *
  * "This record cannot move" is a claim about a run that accepted a finding, so it needs the same
@@ -38,9 +46,17 @@
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { describe, expect, it } from "vitest";
 
-import { MISSING_RELATION_AXIS, ORPHAN_ENTITY_AXIS } from "../core/lint/axis-identity.js";
+import {
+  DUPLICATE_ENTITY_AXIS,
+  MISSING_RELATION_AXIS,
+  ORPHAN_ENTITY_AXIS,
+} from "../core/lint/axis-identity.js";
 import { GRAPH_CYCLES_AXIS } from "../core/lint/cycle-axis.js";
 import { RELATIONSHIP_CONSISTENCY_AXIS } from "../core/lint/relationship-consistency-axis.js";
+import {
+  ENTITY_COMPOSITION_AXIS,
+  RELATIONSHIP_COMPOSITION_AXIS,
+} from "../core/lint/type-composition-axis.js";
 import { TYPE_UNDECLARED_AXIS, TYPE_UNUSED_AXIS } from "../core/lint/type-consistency-axis.js";
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { withKgAxisFixture, type EntityRow } from "../testing/kg-axis-suite.js";
@@ -181,6 +197,20 @@ function expectUnmovedRecord(before: LintPayload, after: LintPayload, axis: stri
   const movingIds = before.findings.map((finding) => finding.id);
   expect(items.filter((id) => movingIds.includes(id))).toEqual([]);
 }
+
+describe("lint_kg — the unrefolded declaration is pinned by the ids' own modules (S3)", () => {
+  it("keys UNREFOLDED_AXES by exactly the three axis constants their modules export", () => {
+    // Data only, no fixture: this case is about which records are declared, not about a run.
+    const minted = [
+      DUPLICATE_ENTITY_AXIS,
+      ENTITY_COMPOSITION_AXIS,
+      RELATIONSHIP_COMPOSITION_AXIS,
+    ].sort();
+
+    expect(minted).toHaveLength(3);
+    expect(Object.keys(UNREFOLDED_AXES).sort()).toEqual(minted);
+  });
+});
 
 describe("lint_kg — the records acceptance cannot move are declared, and they stay put (S3)", () => {
   it("declares exactly the served ids it does not refold, and none of the six it does", async () => {

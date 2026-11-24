@@ -105,7 +105,7 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * The two absences carry the reasons S2 requires, and each is grounded in the emitting code:
  *
  * `kg.relationship-unattributed-result` is emitted by the shapes adapter over a result it could
- * not resolve — the builder is `core/rdf/rules.ts:126-131` and the results are folded into
+ * not resolve — the builder is `core/rdf/rules.ts:132` and the results are folded into
  * findings at `core/rdf/validate.ts:247` — and its subject is the focus node of that result, a node
  * this projection does not hold. The prose justification is `core/rdf/rules.ts:16-29`, which says
  * the same thing in the module that owns the id: it is "a diagnostic about coverage, never a

@@ -14,6 +14,16 @@
  * type refuses the alternative: `Readonly<Record<RuleId, RuleAxisBinding>>` is a compile error
  * until every member is bound, to an axis or to an absence.
  *
+ * ## Why a second case pins the key set against the modules that MINT the ids
+ *
+ * `RuleId` above is hand-written on purpose — it is what makes the registries total — so the
+ * comparison with `RULE_ANCHORS` has a blind spot: a rule added to its owning module but never
+ * added to that union would compile, would stay out of `RULE_ANCHORS`, and would agree with a
+ * binding that also never heard of it. The two registries drifting together is precisely the
+ * undeclared absence S2 exists to kill. So the case below takes the eight rule constants from the
+ * modules that export them and requires the binding's keys to be that set: a ninth rule constant
+ * fails the pin before anyone remembers to widen the union.
+ *
  * ## Why the absence arm is asserted as a SHAPE and not as a string
  *
  * S2's complaint was that "an undeclared absence and a declared exclusion look identical to a
@@ -107,6 +117,33 @@ describe("the rule → axis declaration — exhaustive over the rules the regist
     // Both directions in one assertion: a rule bound but unclassified and a rule classified but
     // unbound are one failure of the same kind, and the sorted key lists name both.
     expect(Object.keys(RULE_AXIS_BINDING).sort()).toEqual(Object.keys(RULE_ANCHORS).sort());
+  });
+});
+
+describe("the rule → axis declaration — exhaustive over the rule constants themselves", () => {
+  it("keys the binding by exactly the eight rule constants their own modules export", () => {
+    // The registry comparison above cannot see a rule nobody added to the hand-written `RuleId`
+    // union; the modules that mint the ids can. Spelled from the imports and never as a literal,
+    // because a literal here would have to be edited in the same commit as the module it guards.
+    const minted = [
+      KG_ORPHAN_ENTITY_RULE,
+      KG_MISSING_RELATION_RULE,
+      KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
+      KG_RELATIONSHIP_UNATTRIBUTED_RULE,
+      KG_RELATIONSHIP_CYCLE_RULE,
+      KG_TYPE_UNDECLARED_RULE,
+      KG_TYPE_UNUSED_RULE,
+      KG_ONTOLOGY_ACYCLICITY_RULE,
+    ].sort();
+
+    expect(minted).toHaveLength(8);
+    expect(Object.keys(RULE_AXIS_BINDING).sort()).toEqual(minted);
+
+    // And the split is still six measured against two declared, so an eighth id cannot be absorbed
+    // into the wrong arm of the union while the key set stays right.
+    const arms = Object.values(RULE_AXIS_BINDING);
+    expect(arms.filter((binding) => binding.kind === "axis")).toHaveLength(6);
+    expect(arms.filter((binding) => binding.kind === "absence")).toHaveLength(2);
   });
 });
 
