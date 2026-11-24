@@ -24,13 +24,14 @@ S8. Gate of record and hygiene. The gate is `PATH="$HOME/.nvm/versions/node/v24.
 
 ## Tasks
 
-T1. Author this feature document before the first source write. Specs S1-S8. Route: gentle-ai-worker. Surfaces: `odd/tasks/kg-medium-tier-completeness.md`. Commit: pending
-T2. Declare the rule->axis binding exhaustively over `RuleId`, covering `kg.relationship-unattributed-result` and `kg.ontology-acyclicity-undeclared`, with the pin. Specs S2, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.ts`, `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.test.ts`, `packages/llmwiki-kg/ts/src/core/rdf/rules.ts`. Commit: pending
-T3. Declare in `lint_kg` which axes are not refolded and why, as data, with the pin. Specs S3, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/lint-kg.ts`, `packages/llmwiki-kg/ts/src/mcp/lint-kg.test.ts`. Commit: pending
-T4. Declare the five total axis records (A1a, A1b, A1c, A3, A4) that cannot refuse, comment the two `?? {0,0}` type guards, and pin `measured-empty` as the reachable separator. Specs S1, S4, S6. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/core/health/attribution.ts`, `packages/llmwiki-kg/ts/src/core/health/endpoint-integrity.ts`, `packages/llmwiki-kg/ts/src/core/health/class-composition.ts`, `packages/llmwiki-kg/ts/src/core/health/total-axes.ts`, `packages/llmwiki-kg/ts/src/core/health/total-axes.test.ts`. Commit: pending
-T5. Commit the regression pin for the `?? []` tolerance, RED proven by temporary local removal. Specs S5. Route: gentle-ai-worker. Surfaces: `packages/wiki/src/services/ingest/authority-lint-tolerance.test.ts`. Commit: pending
-T6. Static gates and focused suites for the whole feature. Spec S8. Route: gentle-ai-worker. Surfaces: none (read-only run). Commit: none
-T7. Independent verification and the gate of record. Specs S1-S8. Route: gentle-ai-verify. Surfaces: none. Commit: none
+T1. Author this feature document before the first source write. Specs S1-S8. Route: gentle-ai-worker. Surfaces: `odd/tasks/kg-medium-tier-completeness.md`. Commit: ff710a34
+T2. Declare the rule->axis binding exhaustively over `RuleId`, covering `kg.relationship-unattributed-result` and `kg.ontology-acyclicity-undeclared`, with the pin. Specs S2, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.ts`, `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.test.ts`, `packages/llmwiki-kg/ts/src/core/rdf/rules.ts`. Commit: 239f58df
+T3. Declare in `lint_kg` which axes are not refolded and why, as data, with the pin. Specs S3, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/lint-kg.ts`, `packages/llmwiki-kg/ts/src/mcp/lint-kg.test.ts`, `packages/llmwiki-kg/ts/src/mcp/lint-kg-unrefolded.test.ts`. Commit: 3c48cb5f + e8bc93b4 — two slices, and they are not squashed because folding them would rewrite the sibling commit (`4ffc6aba`, T5) that sits between them. The first slice ships the declaration and the pins; the second adds the 5-line requirement that every declared axis states a reason.
+T4. Declare the five total axis id constants — six records (A1a, A1b, A1c, A3, A4), because A4 serves one record per table (`/entities`, `/relationships`) — that cannot refuse, comment the two `?? {0,0}` type guards, and pin `measured-empty` as the reachable separator. The six-record count is pinned by a case asserting length 6 and a unique-id set. Specs S1, S4, S6. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/core/health/attribution.ts`, `packages/llmwiki-kg/ts/src/core/health/endpoint-integrity.ts`, `packages/llmwiki-kg/ts/src/core/health/class-composition.ts`, `packages/llmwiki-kg/ts/src/core/health/total-axes.ts`, `packages/llmwiki-kg/ts/src/core/health/total-axes.test.ts`. Commit: 105f26e1
+T5. Commit the regression pin for the `?? []` tolerance, RED proven by temporary local removal. Specs S5. Route: gentle-ai-worker. Surfaces: `packages/wiki/src/services/ingest/authority-lint-tolerance.test.ts`. Commit: 4ffc6aba
+T5b. Reverse-RED for the second tolerance site (`service.ts:488`, the file authority), run locally to prove the pin separates the two sites; no commit, the removal is temporary only and both files are restored byte-identically. Specs S5. Route: gentle-ai-worker. Surfaces: none committed — temporary local edits at `packages/wiki/src/dimensions/coordinator.ts:1001` and `packages/wiki/src/services/ingest/service.ts:488` only, never staged. Commit: none
+T6. Reconcile this document with what shipped: fill every `Commit:`, correct T4's record count, append the audit findings to `## Log`. Aggregate measured at `e8bc93b4` over `8a7ebe89..HEAD`: 13 files, 1205 insertions, 9 deletions, and no commit touches `eslint-baseline.json`, `package.json`, `pnpm-lock.yaml`, `docs/**`, `packages/foundation/**`, `coordinator.ts` or `ingest/service.ts`. Specs S1-S8. Route: gentle-ai-worker. Surfaces: `odd/tasks/kg-medium-tier-completeness.md`. Commit: pending — this slice's own commit cannot name itself, so it is filled by the next commit that touches this file, as T1's was.
+T7. Independent verification and the gate of record, carrying the static gates and focused suites S8 requires (the task originally drafted under the T6 id). Specs S1-S8. Route: gentle-ai-verify. Surfaces: none. Commit: none
 
 ## Log
 
@@ -51,3 +52,50 @@ L3 — Second axis-less rule found while verifying gap 2: `kg.ontology-acyclicit
   (`type-consistency.ts:92`, emitted `:241`, in `RuleId`/`RULE_ANCHORS`) is filtered by no axis
   either. Added to T2's scope rather than filed as a separate unit, because the pin for S2 cannot be
   written honestly while one of the two absences stays undeclared.
+L4 — T4 scope deviation, measured: `A5` and `A6` also cannot refuse —
+  `core/lint/orphan-entity-axis.ts:33` and `core/lint/missing-relation-axis.ts:53` import only
+  `measuredAxis` — so the declaration was scoped to S1's five ids and the test asserts over the
+  report's non-lint prefix. Declaring A5/A6 is a named follow-up, not silently dropped: it needs
+  `core/lint/`, which is outside S1.
+L5 — T2 sharpened S2's second rule: `kg.ontology-acyclicity-undeclared`
+  (`core/lint/type-consistency.ts:92`, emitted `:241`) fires only while the declaration names no
+  acyclic relationship type — exactly the condition `A10` already refuses under
+  (`core/lint/cycle-axis.ts:122-124`, `NO_ACYCLIC_TYPE_REASON`). Its absence is a proven
+  non-duplication, not a taste call.
+L6 — T3 refuted a claim in its own task text: the pins CANNOT detect "someone refolds `A7` and
+  leaves the declaration lying", because `A7` is an unconditional `refusedAxis`
+  (`core/lint/duplicate-entity-axis.ts:54-56`) and refolding an unconditional refusal yields a
+  byte-identical record (`mcp/lint-kg.ts:231`), invisible to any behavioural test. What they do
+  catch: a served record left undeclared, a declaration naming an unserved record, a refold that
+  changes a declared record, and a declared record whose items name findings. The rest of the guard
+  is the total `Record` type, exercised by `typecheck:kg`.
+L7 — S5's pin is non-vacuous on both sites, proven in reverse. Row authority: deleting ` ?? []` at
+  `coordinator.ts:1001` does not compile (`TS2345`), so the pre-fix behaviour had to be reproduced
+  with a cast, which failed with `TypeError: Cannot read properties of undefined (reading 'map')` at
+  `coordinator.ts:1019`. File authority: removing only the token at `service.ts:488` failed the same
+  way while the row case stayed green in the same run — `1 failed | 1 passed`, which is the proof
+  the two cases separate two sites. Both files restored byte-identically (`coordinator.ts` blob
+  `c9b442d1`, `service.ts` blob `38cd0005`). Note for a future reader: at `service.ts:488` the
+  tolerance is invisible to the type system, because `threatClassifierOf` (`:671-672`) already
+  declares a non-optional return, which is why the pin had to be behavioural.
+L8 — Commit-topology incident, audited: T3's `--amend` swept T5's staged file into a rewrite of
+  `4ffc6aba` (`53f2b32e`). T3 restored the original object and committed its own 5 lines
+  separately. A read-only audit confirmed: `53f2b32e` is reachable from no ref
+  (`git merge-base --is-ancestor 53f2b32e HEAD` exit 1; `git rev-list HEAD` count 0); `4ffc6aba`
+  holds exactly the one 129-line file whose blob at HEAD is byte-identical (`509ccadd`); `53f2b32e`
+  and `e8bc93b4` carry identical trees (`f69f7f9f`); the 5-line block occurs once at HEAD; history
+  is linear with no duplicate subject. Nothing lost, nothing duplicated. Topology deliberately left
+  unsquashed.
+L9 — Process defect, ours: two writers ran in ONE worktree, and T5's temporary RED state broke T3's
+  `@repo/wiki` dts build mid-run (the suite's `globalSetup` builds `dist` and cannot tolerate
+  another writer's mid-RED tree). No corruption; both recovered. Temporary-RED probes must serialize
+  across units sharing a worktree.
+L10 — Environment fact for the gate: an accidental `corepack pnpm exec eslint` invocation during T1
+  resolved pnpm 11.5.0 and ran a full install, rewriting this worktree's `node_modules`. Lockfile
+  and tracked files unchanged (`git status` clean throughout). If the gate's population differs from
+  base, re-install with `corepack pnpm install --frozen-lockfile` before concluding anything about
+  the change.
+L11 — Bookkeeping in this slice: the T6 handoff asked for `T5b`/`T6`/`T7` task lines while a T6
+  (static gates, S8) and a T7 (verification, S1-S8) were already drafted here. The T6 id was
+  reassigned to this reconciliation and the static-gates task folded into T7, so no drafted task
+  line was dropped and no task id names two tasks.
