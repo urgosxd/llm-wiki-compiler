@@ -409,7 +409,7 @@ observations an agent can act on without a defect to name.
 | `kg.type-undeclared` | `warning` | `deterministic` | the class of the value | a stored `type` is not declared in the index ontology | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:75`, `:191-200` |
 | `kg.type-unused` | `info` | `deterministic` | the class of the declaration | a declared type has no row using it | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:78`, `:210-219` |
 | `kg.relationship-domain-range` | `warning` | `deterministic` | `relationship` | a relationship joins a `(from, to)` pair outside the domains and ranges declared for its type | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:35`, `:67-88` |
-| `kg.ontology-acyclicity-undeclared` | `info` | `deterministic` | `relationship` | once per Stack, while the ontology declares no acyclic relationship type: the record `A10` measures is a refusal, which is what makes the silence the only thing to report | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:92`, `:238-248` |
+| `kg.ontology-acyclicity-undeclared` | `info` | `deterministic` | `relationship` | once per Stack, while the ontology declares no acyclic relationship type: the record `A10` measures is a refusal, which is what makes the silence the only thing to report | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:92`, `:239-249` |
 | `kg.relationship-cycle` | `warning` | `deterministic` | `relationship` | the stored edges of a relationship type the ontology declares acyclic form a cycle: one finding per strongly connected component, naming the type and the full ordered path | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:98`, `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:111-129` |
 
 **A record is not the same thing as a rule.** `A11` type composition is measured into two
@@ -437,7 +437,7 @@ endpoints (`:167`), stating the invariant the projection already holds rather th
 constraint the Stack chose. Declared subtypes travel as `rdfs:subClassOf` edges between type
 classes (`:215`), so a `STARTUP` satisfies a domain declared on `COMPANY`; those same quads are
 validated with the DATA graph too, because `sh:class` closure is evaluated there and not in
-the shapes graph (`packages/llmwiki-kg/ts/src/core/rdf/validate.ts:261`) — one function, two
+the shapes graph (`packages/llmwiki-kg/ts/src/core/rdf/validate.ts:260`) — one function, two
 graphs, no second statement of the hierarchy, and no second validator to disagree with it (S2).
 `detectRelationshipConsistency` calls that one function and returns its findings, and the
 pairwise TypeScript comparison it replaced was deleted in the commit that wired it

@@ -72,3 +72,10 @@ needing a line there is reported, not made.
   skipped tests 0, `fallow:ci` 0. `pnpm run lint` fails on `packages/api/src/host/api-resolutions.test.ts`
   and `test/services/preview-readonly.test.ts`, both byte-identical to base in this worktree, so the
   failure is pre-existing and outside this diff; eslint over the 25 changed files is clean.
+- L8 (evidence, follow-up): two citations re-pointed because this unit's own comment lines moved
+  them — `type-consistency.ts:238-248` → `:239-249` and `validate.ts:258` → `:260`. Four citations in
+  the same table were already wrong at `60b34453` and are reported, not corrected: `:75` → `:80` and
+  `:78` → `:83` (rule constants), `:191-200` → `:203-213` and `:210-219` → `:222-232` (the finding
+  constructors they name). `assumption` verified unmoved: 12 `closed-world` value tokens removed and
+  13 added, the extra one a new literal in `finding-id.test.ts`; no `assumption:` line changed value
+  or disappeared, `open-world` is untouched, and the field is still required.
