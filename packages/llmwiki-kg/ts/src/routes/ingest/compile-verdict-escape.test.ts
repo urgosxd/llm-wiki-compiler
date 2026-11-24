@@ -18,9 +18,8 @@
  *
  * It proves the GATE↔STORE loop: the gate reads the Stack's acceptances, filters the findings it
  * was handed, refolds the verdict over what survives, and admits the run. It does NOT exercise
- * `accept_finding`'s own acceptance policy (`subject_ambiguous`, recorded as precondition P1 in
- * `odd/tasks/kg-ingest-enforcement.md`), because the acceptance here is written through the store
- * contract (`recordAcceptance`) rather than through that tool.
+ * `accept_finding`'s own acceptance policy, because the acceptance here is written through the
+ * store contract (`recordAcceptance`) rather than through that tool.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

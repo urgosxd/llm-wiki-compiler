@@ -51,40 +51,18 @@ import { describe, expect, it } from "vitest";
 import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
 import { connectMcpClient, payloadOf } from "../mcp-harness.js";
 import { withKgAxisFixture, type KgAxisFixture } from "../testing/kg-axis-suite.js";
+import {
+  reportOf,
+  type Answer,
+  type Report,
+  type ServedFinding,
+} from "./accept-finding-harness.js";
 
 /** The name this suite's client announces, so a server log names the suite that connected. */
 const CLIENT_NAME = "accept-finding-ambiguous-test-client";
 
 /** The name both rows carry: a homonym pair, disambiguated by identity key and not by spelling. */
 const SHARED_NAME = "Jordan";
-
-/** One served finding, narrowed to the fields these cases read. */
-interface ServedFinding {
-  readonly rule: string;
-  readonly subject: string;
-  readonly id: string;
-}
-
-/** The `lint_kg` payload as this file reads it. */
-interface Report {
-  readonly findings: readonly ServedFinding[];
-}
-
-/** The answer the tool gives, as this file reads it — a refusal or an acceptance, one shape. */
-interface Answer {
-  readonly outcome: string;
-  readonly findingId: string;
-  readonly rule: string | null;
-  readonly reason: string;
-  readonly findingCount: number;
-  readonly acceptedCount: number;
-  readonly message: string;
-}
-
-/** The `lint_kg` report for one Stack, read through the surface an agent would use. */
-async function reportOf(client: Client, stackId: string): Promise<Report> {
-  return payloadOf(await client.callTool({ name: "lint_kg", arguments: { stackId } })) as Report;
-}
 
 /** Ask `accept_finding` for one id's acceptance, as an agent asks for it. */
 async function answerFor(

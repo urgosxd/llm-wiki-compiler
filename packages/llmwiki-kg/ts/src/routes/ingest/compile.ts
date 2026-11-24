@@ -245,8 +245,8 @@ export interface CompileRouterDependencies {
    *
    * Defaults to {@link readStackFindings}, which IS the KG lint's own output
    * (`core/lint/lint-stack.ts`). It exists so a test can supply findings whose threat forces
-   * the `review` decision no shipped KG rule emits; nothing in production sets it, and it
-   * cannot switch off the accepted-filter or the refold that run below it.
+   * the `review` decision, whether or not a shipped rule emits them; nothing in production sets
+   * it, and it cannot switch off the accepted-filter or the refold that run below it.
    */
   readonly findings?: FindingReader;}
 

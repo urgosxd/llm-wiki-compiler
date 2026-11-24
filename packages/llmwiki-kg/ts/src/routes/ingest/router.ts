@@ -96,10 +96,10 @@ export interface IngestRouterDependencies {
    * How the COMPILE route reads the Stack's lint findings over the rows its compile wrote.
    *
    * Defaults to the production read: the KG lint's own findings, from the one place they are
-   * produced. It mirrors the `decisions` seam for the same reason: the blocking tier has no
-   * shipped KG rule, so the refusal is provable only against a fixture, and the seam is the
-   * only way in. It supplies EVIDENCE and never a decision — the accepted-filter and the
-   * verdict refold run below it, in production code, for every run.
+   * produced. It mirrors the `decisions` seam for the same reason: it is how a test supplies the
+   * findings a case needs — a fixed list, or a real rule's finding with its threat escalated —
+   * and the seam is the only way in. It supplies EVIDENCE and never a decision — the
+   * accepted-filter and the verdict refold run below it, in production code, for every run.
    */
   readonly findings?: FindingReader;
 }

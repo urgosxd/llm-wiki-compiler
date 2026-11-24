@@ -242,6 +242,40 @@ const KG_MAINTENANCE_DESCRIPTION =
   " Omit mode and the call is refused, naming the accepted values.";
 
 /**
+ * Where an operation's MCP inputSchema deliberately differs from its HTTP query schema.
+ *
+ * The two transports describe the same operation, so a difference between them is either
+ * a bug or a decision. This table is how a decision stops being indistinguishable from an
+ * omission: `mcp-tools.test.ts` derives the HTTP key list from `EntitiesQuery` and requires
+ * every difference it finds to be named here, with the reason. `omitted` means HTTP reads
+ * the key and MCP does not accept it; `stricter` means MCP requires something HTTP does
+ * not. A field that agrees on both sides is named by neither, and a stale entry fails the
+ * same test — so the table cannot drift away from the schemas it describes.
+ */
+export const MCP_INPUT_SCHEMA_DIVERGENCES: Record<
+  string,
+  readonly { readonly field: string; readonly kind: "omitted" | "stricter"; readonly reason: string }[]
+> = {
+  get_entities: [
+    {
+      field: "classification_state",
+      kind: "omitted",
+      reason:
+        "the MCP get_entities handler (mcp/handlers.ts getEntities) does not read" +
+        " classification_state, so declaring it here would advertise input that is silently" +
+        " dropped",
+    },
+    {
+      field: "stackId",
+      kind: "stricter",
+      reason:
+        "checkedStackArgs (mcp/handlers.ts) refuses a call without stackId, while the HTTP" +
+        " query surface declares stackId nullable with a null default",
+    },
+  ],
+};
+
+/**
  * The tool definitions advertised by `list_tools()`.
  *
  * Descriptions and JSON-Schema fragments are part of the client-facing contract:
@@ -336,6 +370,10 @@ export const MCP_TOOLS: readonly Tool[] = [
       "List the compiled entities in a Knowledge Stack, with optional filtering by type and confidence threshold. Use this for inventory questions like 'what does this Stack know about?' or to find entities by type. " +
       ONTOLOGY_CLASS_DISCLOSURE,
     inputSchema: {
+      // Declared differences from the HTTP `EntitiesQuery` are in
+      // `MCP_INPUT_SCHEMA_DIVERGENCES` above, with their reasons: `classification_state` is
+      // HTTP-only because this tool's handler never reads it, and `stackId` is required here
+      // while the HTTP query surface declares it nullable. Everything else agrees.
       type: "object",
       properties: {
         domain: {
@@ -354,11 +392,15 @@ export const MCP_TOOLS: readonly Tool[] = [
           type: "number",
           description: "Minimum confidence (0.0-1.0)",
           default: 0.0,
+          minimum: 0,
+          maximum: 1,
         },
         limit: {
           type: "integer",
           description: "Maximum entities to return (default 100, max 1000)",
           default: 100,
+          minimum: 1,
+          maximum: 1000,
         },
         accepted_only: {
           type: "boolean",

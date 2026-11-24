@@ -216,7 +216,8 @@ this section is only the operating instructions.
 
 Before committing any work, and before considering any task complete, you must:
 
-1. `pnpm exec tsc --noEmit` — type-check passes
+1. `pnpm exec tsc --noEmit` and `pnpm run typecheck:kg` — type-check passes, including
+   `packages/llmwiki-kg`, which root `tsc` does not reach; step 2 covers the test trees
 2. `pnpm run typecheck:tests` — the test type-check ratchet passes (no new test type errors)
 3. `pnpm run build` — build succeeds
 4. `pnpm run test:affected` — tests for what you changed pass. It is local-only, and
