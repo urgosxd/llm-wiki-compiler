@@ -31,6 +31,17 @@ Anything that could not be established from code is marked `UNVERIFIED` in
 worktree). It may change this surface. **This document must be re-verified after that branch
 lands**; treat every statement below as true only at the commit above.
 
+**Every citation below was re-derived at `5fdf398d`, and what moved them was later commits rather
+than a correction.** The lines as the record cited them were exact about the code they then
+described; the code is what moved. `16630f78` added the read-only preview to
+`api-resolutions.ts` (an import block above the module's constants and body reader, and the preview
+itself below the decision routes), `859fc333` edited comments inside that block, and main's
+`76cd94a2` added `POST /api/lint` to `api.ts`. So a line number here that disagrees with a copy of
+this document is a construct that moved, not a claim that was wrong when it was written. Where a
+later commit REPLACED a construct instead of moving it, the passage says so rather than quietly
+re-pointing: §3.1 records that the preview route exists because `16630f78` added it, and §5.2 names
+`queryStackOf` where the compile route used to call `resolveRequestStack` itself.
+
 ---
 
 ## 2. The surface decision — read this before writing a client
@@ -126,9 +137,9 @@ Because matching is on **segment boundaries** (`prefix/`), `/api/ingest` does **
 `/ingest` graph prefix — the leading segment is `api`, not `ingest`. It therefore falls through
 to the mutation mount:
 
-- `packages/api/src/host/api.ts:818-821` — `POST /api/ingest`
-- `packages/api/src/host/api.ts:823-826` — `POST /api/compile`
-- `packages/api/src/host/api-resolutions.ts:52` — `/api/ingest/resolutions`
+- `packages/api/src/host/api.ts:880-883` — `POST /api/ingest`
+- `packages/api/src/host/api.ts:885-888` — `POST /api/compile`
+- `packages/api/src/host/api-resolutions.ts:60` — `/api/ingest/resolutions`
 - `packages/wiki/src/viewer/api-ingest-jobs.ts:53,56` — `GET /api/ingest/jobs` and `GET /api/ingest/jobs/:id`
 
 ### 2.2 Both surfaces are the SAME process and the SAME port
@@ -289,7 +300,7 @@ $ grep -rn "Access-Control" --include=*.ts packages/wiki/src packages/api/src | 
 ```
 
 Instead of CORS, this surface applies the viewer's hardening headers and a **fail-closed origin
-policy** (`packages/api/src/host/api.ts:463-470`):
+policy** (`packages/api/src/host/api.ts:465-472`):
 
 ```ts
 function passesOriginPolicy(req: IncomingMessage, res: ServerResponse, deps: ApiDeps): boolean {
@@ -311,7 +322,7 @@ function passesOriginPolicy(req: IncomingMessage, res: ServerResponse, deps: Api
 
 Also relevant: a body from a `text/plain` content type is still parsed by the bounded reader, but
 the origin policy is what gates it — this is stated as a fixed defect in the module header
-(`packages/api/src/host/api.ts:23-31`).
+(`packages/api/src/host/api.ts:29-35`).
 
 ---
 
@@ -320,34 +331,51 @@ the origin policy is what gates it — this is stated as a fixed defect in the m
 Two independent enumerations, one per surface, both from route registrations and dispatch tables
 — never from a remembered list.
 
-### 3.1 Host/viewer surface — 9 ingest-related routes
+### 3.1 Host/viewer surface — 10 ingest-related routes
 
 ```
 $ grep -rn '"/api/ingest\|"/api/compile' --include=*.ts packages/api/src/host packages/wiki/src/viewer --exclude='*.test.ts'
-packages/api/src/host/api-resolutions.ts:52:const RESOLUTIONS_PATH = "/api/ingest/resolutions";
-packages/api/src/host/api.ts:542:const JOB_PATH_PREFIX = "/api/ingest/jobs/";
-packages/api/src/host/api.ts:818:  if (req.method === "POST" && pathname === "/api/ingest") {
-packages/api/src/host/api.ts:823:  if (req.method === "POST" && pathname === "/api/compile") {
+packages/api/src/host/api-resolutions.ts:60:const RESOLUTIONS_PATH = "/api/ingest/resolutions";
+packages/api/src/host/api.ts:604:const JOB_PATH_PREFIX = "/api/ingest/jobs/";
+packages/api/src/host/api.ts:880:  if (req.method === "POST" && pathname === "/api/ingest") {
+packages/api/src/host/api.ts:885:  if (req.method === "POST" && pathname === "/api/compile") {
 packages/wiki/src/viewer/api-ingest-jobs.ts:53:export const INGEST_JOBS_PATH = "/api/ingest/jobs";
 packages/wiki/src/viewer/api-ingest-jobs.ts:56:export const INGEST_JOBS_PREFIX = "/api/ingest/jobs/";
 ```
 
-Six path literals, expanded through the dispatch tables into **9 (method, path) pairs**:
+Six path literals from that grep, re-run at `5fdf398d` (only their line numbers moved — the same
+six literals), plus the one literal such a grep cannot see (`PREVIEW_PATH_SUFFIX`), expanded
+through the dispatch tables into **10 (method, path) pairs**:
 
-- `api.ts:818` → `POST /api/ingest`; `api.ts:823` → `POST /api/compile`
-- `JOB_PATH_PREFIX` (`api.ts:542`) + `RETRY_PATH_SUFFIX = "/retry"` (`api.ts:545`) + the method
-  switch at `api.ts:792-797` → `DELETE /api/ingest/jobs/:jobId`, `POST /api/ingest/jobs/:jobId/retry`
+- `api.ts:880` → `POST /api/ingest`; `api.ts:885` → `POST /api/compile`
+- `JOB_PATH_PREFIX` (`api.ts:604`) + `RETRY_PATH_SUFFIX = "/retry"` (`api.ts:607`) + the method
+  switch at `api.ts:854-859` → `DELETE /api/ingest/jobs/:jobId`, `POST /api/ingest/jobs/:jobId/retry`
 - `INGEST_JOBS_PATH` / `INGEST_JOBS_PREFIX` (`api-ingest-jobs.ts:53,56`) + the viewer's dispatch
   (`packages/wiki/src/viewer/server.ts:269-271`, registration at `:331`, `:343`) →
   `GET /api/ingest/jobs`, `GET /api/ingest/jobs/:jobId`
-- `RESOLUTIONS_PATH` (`api-resolutions.ts:52`) + `DECISIONS = ["justify", "reject"]`
-  (`api-resolutions.ts:55`) + `isResolutionRequest` (`:299-302`) → `GET /api/ingest/resolutions`,
+- `RESOLUTIONS_PATH` (`api-resolutions.ts:60`) + `DECISIONS = ["justify", "reject"]`
+  (`api-resolutions.ts:63`) + `isResolutionRequest` (`:485-488`) → `GET /api/ingest/resolutions`,
   `POST /api/ingest/resolutions/:token/justify`, `POST /api/ingest/resolutions/:token/reject`
+- `RESOLUTIONS_PATH` (`api-resolutions.ts:60`) + `PREVIEW_PATH_SUFFIX = "/preview"`
+  (`api-resolutions.ts:320`) + `isResolutionRequest` (`:485-488`) →
+  `POST /api/ingest/resolutions/:token/preview`
 
 Cross-check that no ingest-related path was missed on this side
-(`grep -rn '"/api/.*\(job\|resolution\|threat\)' …`): the only matches are the four literals
-already listed above, i.e. `/api/ingest/jobs`, `/api/ingest/jobs/`, `/api/ingest/resolutions`.
+(`grep -rn '"/api/.*\(job\|resolution\|threat\)' --include=*.ts packages/api/src/host packages/wiki/src/viewer --exclude='*.test.ts'`,
+re-run at `5fdf398d`): the matches are still exactly the four literals listed above, i.e.
+`/api/ingest/jobs`, `/api/ingest/jobs/`, `/api/ingest/resolutions`.
 **There is no `/api/threat…` route.**
+
+**What that cross-check then measured was accurate, and it was never sufficient.** The grep reads
+one line at a time and matches a literal that spells `/api/…` and then `job`, `resolution` or
+`threat`; a route this module composes as `RESOLUTIONS_PATH` plus a suffix carries neither, so the
+grep returns those same four lines whether that route exists or not — and it returns them today,
+with `/preview` in the code. The omission is therefore **drift, not a claim that was false when it
+was written**: at the head measured in §1 the preview route did not exist at all
+(`git show ad8013c0:packages/api/src/host/api-resolutions.ts` contains no `preview`, and
+`docs/openapi/ingest.openapi.json` is not in that tree), and `16630f78` added the route, the handler
+and the OpenAPI path. A re-run of the documented grep could not have caught it; the tenth pair above
+had to be read out of the module's own `previewTokenOf`.
 
 ### 3.2 KG service surface — 30 routes in `createApp()`, 2 ingest-related
 
@@ -408,15 +436,15 @@ only path-keyword ingest routes are the two pipeline phases registered by `creat
 
 | Surface | Ingest-related endpoints |
 | --- | --- |
-| Host/viewer `/api` (REST) | **9** |
+| Host/viewer `/api` (REST) | **10** |
 | KG service `/stacks/.../documents/...` | **2** |
-| **Total in this contract** | **11** |
+| **Total in this contract** | **12** |
 | Host `/mcp` — MCP/JSON-RPC transport (§3.4): reachable and ingest-capable, **not** this contract | **1** |
-| **Ingest-capable request paths on the host's one port** | **12** |
+| **Ingest-capable request paths on the host's one port** | **13** |
 
 Four more routes are *adjacent* (document upload, reclassify, classification-log prune, synthesize)
 and are listed in [§7](#7-adjacent-routes-documented-but-not-part-of-the-contract) so nothing is
-hidden, but they are not part of the 11.
+hidden, but they are not part of the 12.
 
 ### 3.4 The ingest entry point that is **not** REST: `/mcp`
 
@@ -459,18 +487,19 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 
 | # | Surface | Method | Path as written in code | Effective served path | Handler | Purpose |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | host | POST | `"/api/ingest"` | `POST /api/ingest` | `handleIngest`, `packages/api/src/host/api.ts:261` | Ingest one source **and** compile the wiki in one call (or queue it with `async:true`) |
-| 2 | host | POST | `"/api/compile"` | `POST /api/compile` | `handleCompile`, `packages/api/src/host/api.ts:492` | Compile the wiki from `sources/` without ingesting |
+| 1 | host | POST | `"/api/ingest"` | `POST /api/ingest` | `handleIngest`, `packages/api/src/host/api.ts:263` | Ingest one source **and** compile the wiki in one call (or queue it with `async:true`) |
+| 2 | host | POST | `"/api/compile"` | `POST /api/compile` | `handleCompile`, `packages/api/src/host/api.ts:494` | Compile the wiki from `sources/` without ingesting |
 | 3 | host | GET | `INGEST_JOBS_PATH` | `GET /api/ingest/jobs` | `handleApiIngestJobs`, `packages/wiki/src/viewer/api-ingest-jobs.ts:220` | List ingest jobs this host knows |
 | 4 | host | GET | `INGEST_JOBS_PREFIX` | `GET /api/ingest/jobs/:jobId` | `writeOneJob`, `packages/wiki/src/viewer/api-ingest-jobs.ts:331` | One job's state, with a derived `statusReason` |
-| 5 | host | DELETE | `JOB_PATH_PREFIX` | `DELETE /api/ingest/jobs/:jobId` | `handleJobDelete`, `packages/api/src/host/api.ts:690` | Clear a settled job row |
-| 6 | host | POST | `JOB_PATH_PREFIX + "/retry"` | `POST /api/ingest/jobs/:jobId/retry` | `handleJobRetry`, `packages/api/src/host/api.ts:742` | Re-run a settled job's source as a **new** job |
-| 7 | host | GET | `RESOLUTIONS_PATH` | `GET /api/ingest/resolutions?stackId=` | `handleList`, `packages/api/src/host/api-resolutions.ts:198` | List the blocked ingests waiting on a human |
-| 8 | host | POST | `${RESOLUTIONS_PATH}/:token/justify` | `POST /api/ingest/resolutions/:token/justify` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:271` | Accept the block: publish the held artifact |
-| 9 | host | POST | `${RESOLUTIONS_PATH}/:token/reject` | `POST /api/ingest/resolutions/:token/reject` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:271` | Refuse the block, name the change |
-| 10 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185` | Phase one: chunk + embed a stored document |
-| 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189` | Phase two: extract the graph from stored chunks |
-| 12 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `createMcpHttpHandler`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
+| 5 | host | DELETE | `JOB_PATH_PREFIX` | `DELETE /api/ingest/jobs/:jobId` | `handleJobDelete`, `packages/api/src/host/api.ts:752` | Clear a settled job row |
+| 6 | host | POST | `JOB_PATH_PREFIX + "/retry"` | `POST /api/ingest/jobs/:jobId/retry` | `handleJobRetry`, `packages/api/src/host/api.ts:804` | Re-run a settled job's source as a **new** job |
+| 7 | host | GET | `RESOLUTIONS_PATH` | `GET /api/ingest/resolutions?stackId=` | `handleList`, `packages/api/src/host/api-resolutions.ts:206` | List the blocked ingests waiting on a human |
+| 8 | host | POST | `${RESOLUTIONS_PATH}/:token` + `PREVIEW_PATH_SUFFIX` | `POST /api/ingest/resolutions/:token/preview` | `handlePreview`, `packages/api/src/host/api-resolutions.ts:462` | Read what a held artifact **would** commit, without committing it: the pending question, the evidence each key stands on, the per-finding `remediation`, and the held write as `{slug, writeStatus}`. **No request body is read and nothing is written** — a refusal reuses §5.8's `resolution_refused` envelope |
+| 9 | host | POST | `${RESOLUTIONS_PATH}/:token/justify` | `POST /api/ingest/resolutions/:token/justify` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Accept the block: publish the held artifact |
+| 10 | host | POST | `${RESOLUTIONS_PATH}/:token/reject` | `POST /api/ingest/resolutions/:token/reject` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Refuse the block, name the change |
+| 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185` | Phase one: chunk + embed a stored document |
+| 12 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189` | Phase two: extract the graph from stored chunks |
+| 13 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `handleMcpHttp`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
 
 ---
 
@@ -520,9 +549,9 @@ can describe its body.
 `Provenance: read from code`
 
 **Request.** Validated by **hand-rolled parsing, not a Zod schema**: `readJsonBody`
-(`packages/api/src/host/api-resolutions.ts:85-107`) then `readIngestRequest`
-(`packages/api/src/host/api.ts:286-312`). The accepted shape is the `IngestRequest` interface
-(`packages/api/src/host/api.ts:115-137`), quoted:
+(`packages/api/src/host/api-resolutions.ts:93-115`) then `readIngestRequest`
+(`packages/api/src/host/api.ts:288-314`). The accepted shape is the `IngestRequest` interface
+(`packages/api/src/host/api.ts:117-139`), quoted:
 
 ```ts
 interface IngestRequest {
@@ -536,32 +565,32 @@ interface IngestRequest {
 
 | Field | Type | Required | Default | Bounds / validation | Source |
 | --- | --- | --- | --- | --- | --- |
-| `source` | string | **yes** | — | must be a string; `trim() !== ""`; otherwise `400` | `api.ts:295-300` |
-| `compile` | boolean | no | `true` (compiles) | only `false` is meaningful (`request.compile === false`) | `api.ts:211`, `:430-434` |
-| `async` | boolean | no | `false` (synchronous) | only `true` is meaningful (`request.async === true`) | `api.ts:269-272` |
-| `stackId` | string | conditional | none | shape-checked by `stackIdProblem` → `400`; with a database configured, a request that names **no** Stack is refused `409` | `api.ts:329-341`, `:359-373` |
+| `source` | string | **yes** | — | must be a string; `trim() !== ""`; otherwise `400` | `api.ts:297-302` |
+| `compile` | boolean | no | `true` (compiles) | only `false` is meaningful (`request.compile === false`) | `api.ts:213`, `:432-436` |
+| `async` | boolean | no | `false` (synchronous) | only `true` is meaningful (`request.async === true`) | `api.ts:271-274` |
+| `stackId` | string | conditional | none | shape-checked by `stackIdProblem` → `400`; with a database configured, a request that names **no** Stack is refused `409` | `api.ts:331-343`, `:361-375` |
 
 **Unknown fields are silently ignored, not rejected.** The handler *casts* the parsed body instead
 of validating it — `const request = body.value as IngestRequest | undefined`
-(`packages/api/src/host/api.ts:295`) — and spreads the object into the request as it stands at
-`:315`. Only `source` is actually inspected, and it is re-checked with `typeof` at `:296-300`. So
+(`packages/api/src/host/api.ts:297`) — and spreads the object into the request as it stands at
+`:317`. Only `source` is actually inspected, and it is re-checked with `typeof` at `:298-302`. So
 `{"Source": "https://…"}` is a `400` for a missing `source`, while
 `{"source": "https://…", "extra": 1}` is a normal `200` with `extra` never read. **The contract is
 the four fields above, and only those four are read.**
 
 Bounds a frontend must know before it hits them:
 
-- **Body size cap: 65 536 bytes.** `MAX_BODY_BYTES = 1024 * 64` (`api-resolutions.ts:49`), enforced
-  at `:95-99` → `413` `{"error":{"code":"invalid_request","message":"body exceeds 65536 bytes"}}`.
+- **Body size cap: 65 536 bytes.** `MAX_BODY_BYTES = 1024 * 64` (`api-resolutions.ts:57`), enforced
+  at `:103-107` → `413` `{"error":{"code":"invalid_request","message":"body exceeds 65536 bytes"}}`.
 - **Content type is irrelevant to parsing** — `readJsonBody` parses the raw stream
-  (`api-resolutions.ts:95-106`); the origin policy is the gate (see §2.5).
+  (`api-resolutions.ts:103-114`); the origin policy is the gate (see §2.5).
 - `stackId` may also be supplied as a **query parameter**, and the query wins:
-  `resolveRequestStack` returns `fromQuery ?? request?.stackId` (`api.ts:386-392`). This exists so
-  write and read use one shape (`api.ts:378-385`).
+  `resolveRequestStack` returns `fromQuery ?? request?.stackId` (`api.ts:388-394`). This exists so
+  write and read use one shape (`api.ts:380-387`).
 
 **Success — synchronous (default): `200`**
 
-Body is `IngestResult` spread plus `compiled` (`packages/api/src/host/api.ts:435`, `:440`).
+Body is `IngestResult` spread plus `compiled` (`packages/api/src/host/api.ts:437`, `:442`).
 `IngestResult` is `packages/wiki/src/utils/types.ts:522-532`:
 
 | Field | Type | Note |
@@ -572,8 +601,8 @@ Body is `IngestResult` spread plus `compiled` (`packages/api/src/host/api.ts:435
 | `source` | string | the source you sent |
 | `sourceType` | string? | `"web" \| "file" \| "image" \| "pdf" \| "docx" \| "transcript"` (`utils/types.ts:517`); absent on legacy results |
 | `writeStatus` | `"created" \| "updated" \| "unchanged"` | `utils/types.ts:520` |
-| `compiled` | `CompileResult \| null` | `null` only when you sent `"compile": false` (`api.ts:433-436`) |
-| `compileBusy` | boolean | present on the non-null-compile path; `true` when the compile never started because another mutation held the lock (`api.ts:437-441`) |
+| `compiled` | `CompileResult \| null` | `null` only when you sent `"compile": false` (`api.ts:435-438`) |
+| `compileBusy` | boolean | present on the non-null-compile path; `true` when the compile never started because another mutation held the lock (`api.ts:439-443`) |
 
 `CompileResult` (`packages/wiki/src/utils/types.ts:193-210`): `compiled` (number), `skipped`
 (number), `deleted` (number), `concepts` (string[]), `pages` (string[]), `errors` (string[]),
@@ -603,7 +632,7 @@ Body is `IngestResult` spread plus `compiled` (`packages/api/src/host/api.ts:435
 
 **Success — asynchronous (`"async": true`): `202`**
 
-`IngestJobAccepted` (`packages/api/src/host/api.ts:231-237`, written at `:238`, type at
+`IngestJobAccepted` (`packages/api/src/host/api.ts:233-239`, written at `:240`, type at
 `packages/wiki/src/services/ingest/jobs/types.ts:326-332`):
 
 ```ts
@@ -630,20 +659,20 @@ export interface IngestJobAccepted {
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side before the status? |
 | --- | --- | --- | --- | --- |
-| `413` | `{"error":{"code":"invalid_request","message":"body exceeds 65536 bytes"}}` | `api-resolutions.ts:95-99` via `api.ts:291-294` | **Fatal** for this request; the request was never parsed | Nothing |
-| `400` | `{"error":{"code":"invalid_request","message":"body is not valid JSON"}}` | `api-resolutions.ts:100-105` via `api.ts:291-294` | **Fatal** | Nothing |
-| `400` | `{"error":{"code":"invalid_request","message":"body must be {\"source\": \"<url-or-path>\"}"}}` | `api.ts:296-300` | **Fatal** | Nothing |
-| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem text>"}}` | `api.ts:334-340` | **Fatal** (fix the id) | Nothing |
-| `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `api.ts:463-470` | **Fatal** — the client is misdeployed (see §2.5) | Nothing |
-| `409` | `{"error":{"code":"stack_unnamed","message":"This request named no Stack, and a database is configured: name one with ?stackId=."}}` | `packages/wiki/src/viewer/respond.ts:61-67`, written by `writeStackRefusal` (`respond.ts:113-115`) from `api.ts:305-308` | **Must branch** — add `?stackId=` (or `stackId` in the body) and retry | Nothing |
+| `413` | `{"error":{"code":"invalid_request","message":"body exceeds 65536 bytes"}}` | `api-resolutions.ts:103-107` via `api.ts:293-296` | **Fatal** for this request; the request was never parsed | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"body is not valid JSON"}}` | `api-resolutions.ts:112-115` via `api.ts:293-296` | **Fatal** | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"body must be {\"source\": \"<url-or-path>\"}"}}` | `api.ts:298-302` | **Fatal** | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem text>"}}` | `api.ts:336-342` | **Fatal** (fix the id) | Nothing |
+| `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `api.ts:465-472` | **Fatal** — the client is misdeployed (see §2.5) | Nothing |
+| `409` | `{"error":{"code":"stack_unnamed","message":"This request named no Stack, and a database is configured: name one with ?stackId=."}}` | `packages/wiki/src/viewer/respond.ts:61-67`, written by `writeStackRefusal` (`respond.ts:113-115`) from `api.ts:312-315` | **Must branch** — add `?stackId=` (or `stackId` in the body) and retry | Nothing |
 | `404` | `{"error":{"code":"unknown_stack","message":"No Stack '<id>' exists."}}` | `respond.ts:81-91` | **Must branch** — a wrong Stack id, not a retry | Nothing |
 | `404` | `{"error":{"code":"stack_inactive","message":"Stack '<id>' exists but is inactive, so it cannot serve this request."}}` | `respond.ts:83-89` | **Must branch** — pick another Stack | Nothing |
 | `503` | `{"error":{"code":"stack_lookup_failed","message":"Could not verify Stack '<id>': <detail>"}}` | `respond.ts:103-110` | **Must branch** — retryable infrastructure failure | Nothing |
-| `500` | `{"error":{"code":"internal_error","message":"<error.message>"}}` | `respondThrow`, `api-resolutions.ts:137-149` | Fatal (surface the message) | **Possibly yes** — this is the generic catch; a failure after `ingestSource` began may have written the source file. Ingest is `writeStatus`-idempotent (`created`/`updated`/`unchanged`), so a retry is safe |
-| `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:138-141` | **Must branch** — retryable lock contention | Nothing |
-| `409` | `{"code":"ingest_blocked_by_threat","message":"ingest blocked: a high threat requires human review","pending":{…}\|null}` | `api-resolutions.ts:117-125` | **Must branch** — the block is answerable (§8) | **Nothing** — the coordinator discards prepared writes before throwing (`packages/wiki/src/dimensions/coordinator.ts:626-647`) |
-| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track ingest jobs"}}` | `api.ts:210-216` | **Must branch** — only on `async:true`, when no job registry is mounted | Nothing |
-| `500` | `{"error":{"code":"internal_error","message":"<MissingDimensionsPortError message>"}}` | `api.ts:225-231` via `respondToThrow` | Fatal — a wiring defect | Nothing |
+| `500` | `{"error":{"code":"internal_error","message":"<error.message>"}}` | `respondToThrow`, `api-resolutions.ts:145-156` | Fatal (surface the message) | **Possibly yes** — this is the generic catch; a failure after `ingestSource` began may have written the source file. Ingest is `writeStatus`-idempotent (`created`/`updated`/`unchanged`), so a retry is safe |
+| `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:146-149` | **Must branch** — retryable lock contention | Nothing |
+| `409` | `{"code":"ingest_blocked_by_threat","message":"ingest blocked: a high threat requires human review","pending":{…}\|null}` | `api-resolutions.ts:125-133` | **Must branch** — the block is answerable (§8) | **Nothing** — the coordinator discards prepared writes before throwing (`packages/wiki/src/dimensions/coordinator.ts:626-647`) |
+| `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track ingest jobs"}}` | `api.ts:212-218` | **Must branch** — only on `async:true`, when no job registry is mounted | Nothing |
+| `500` | `{"error":{"code":"internal_error","message":"<MissingDimensionsPortError message>"}}` | `api.ts:227-233` via `respondToThrow` | Fatal — a wiring defect | Nothing |
 
 The `413`/`400`-on-body cases share one reader, which is why the messages come from
 `api-resolutions.ts` and are re-wrapped by `api.ts`.
@@ -652,18 +681,21 @@ The `413`/`400`-on-body cases share one reader, which is why the messages come f
 
 `Provenance: read from code`
 
-**Request: query string only, no body.** `?stackId=` is read by `resolveRequestStack(req, undefined)`
-(`packages/api/src/host/api.ts:500`). The module comment states why: "a compile carries no body
-to put a Stack in" (`api.ts:497-499`).
+**Request: query string only, no body.** What this paragraph said until main's `76cd94a2` moved that
+call was accurate for the code it then described: this route read `?stackId=` by calling
+`resolveRequestStack(req, undefined)` itself. It now calls `queryStackOf`
+(`packages/api/src/host/api.ts:541-548`), which asks the same question one level down through
+`namedStackOf` (`:336`) — query first, and the body it does not carry second. The module comment
+states why: "a compile carries no body to put a Stack in" (`api.ts:499-501`).
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
-| `stackId` (query) | string | conditional | none | `stackIdProblem` → `400`; `409 stack_unnamed` when a database is configured and none is named | `api.ts:500-512` |
+| `stackId` (query) | string | conditional | none | `stackIdProblem` → `400`; `409 stack_unnamed` when a database is configured and none is named | `api.ts:541-548`, `:336-341` |
 
 **Success `200`:** `CompileResult` spread plus a `dimensions` report
-(`packages/api/src/host/api.ts:530`): `{...result, dimensions: compileReportOf(result)}`.
+(`packages/api/src/host/api.ts:522`): `{...result, dimensions: compileReportOf(result)}`.
 Keys: `compiled`, `skipped`, `deleted`, `concepts[]`, `pages[]`, `errors[]`, plus the additive
-`dimensions` key (`api.ts:526-530`).
+`dimensions` key (`api.ts:518-522`).
 
 `dimensions` is an **array, never an object**: `compileReportOf` returns
 `readonly DimensionOutcome[]` (`packages/api/src/host/compile-report.ts:79-85`). It always carries
@@ -697,11 +729,11 @@ one entry per known dimension, in canonical order — `wiki` then `kg` (`KNOWN_D
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api.ts:501-507` | Fatal | Nothing |
-| `403` | origin policy | `api.ts:463-470` | Fatal | Nothing |
-| `409` | `stack_unnamed` / `404` `unknown_stack` / `404` `stack_inactive` / `503` `stack_lookup_failed` | `respond.ts:61-110` via `api.ts:508-512` | **Must branch** | Nothing ("a refused compile takes no lock, passes no journal gate, reads no page and writes no artifact" — `api.ts:484-486`) |
-| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `api.ts:522-525` | **Must branch** — retryable, the compile never started | Nothing |
-| `500` | `internal_error` | `api.ts:531-533` | Fatal | Possibly (a compile that began may have written pages; compile is repeatable) |
+| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api.ts:542`, `:336-341` | Fatal | Nothing |
+| `403` | origin policy | `api.ts:465-472` | Fatal | Nothing |
+| `409` | `stack_unnamed` / `404` `unknown_stack` / `404` `stack_inactive` / `503` `stack_lookup_failed` | `respond.ts:61-110` via `api.ts:544-547` | **Must branch** | Nothing ("a refused compile takes no lock, passes no journal gate, reads no page and writes no artifact" — `api.ts:486-488`) |
+| `409` | `{"error":{"code":"busy","message":"another compile is in progress"}}` | `api.ts:514-517` | **Must branch** — retryable, the compile never started | Nothing |
+| `500` | `internal_error` | `api.ts:523-525` | Fatal | Possibly (a compile that began may have written pages; compile is repeatable) |
 | `500` | **empty body — 0 bytes, no `Content-Type`** | `writeFallbackError`, `packages/api/src/host/server.ts:698-702`, reached through the dispatcher's catch (`:646`, `:651`) | Fatal, opaque — nothing to parse, no `error.code` | Possibly |
 
 ### 5.3 `GET /api/ingest/jobs`
@@ -782,41 +814,41 @@ stored (`status.ts:257-270`).
 `Provenance: read from code`
 
 **Request:** path `:jobId`; `?stackId=` **required when a database is configured**
-(`api.ts:594-617`). No body.
+(`api.ts:656-679`). No body.
 
-**Success `200`:** `{"deleted": true, "jobId": "<id>"}` (`api.ts:713-716`).
+**Success `200`:** `{"deleted": true, "jobId": "<id>"}` (`api.ts:775-778`).
 
 **Errors**
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `503` | `{"error":{"code":"jobs_unavailable","message":"this host tracks ingest jobs in memory only, so there is no stored job to recover"}}` | `api.ts:597-600` (`NO_STORE_MESSAGE`, `:578-580`) | **Must branch** — no database, nothing durable to delete | Nothing |
-| `400`/`403`/stack refusals | as §5.1 | `api.ts:594-617` | **Must branch** | Nothing |
-| `409` | `{"error":{"code":"mirror_pending","message":"a write for ingest job '<id>' is still landing, so it was not deleted. Retry the delete."}}` | `api.ts:704-710` | **Must branch** — retry | Nothing yet |
-| `404` | `{"error":{"code":"job_not_found","message":"<outcome.message>"}}` | `api.ts:548-553`, `:718-721` | **Must branch** — already gone | Nothing |
-| `409` | `{"error":{"code":"job_still_working","message":"<outcome.message>"}}` | `api.ts:548-553` | **Must branch** — the job is live | Nothing |
-| `409` | `{"error":{"code":"job_changed","message":"<outcome.message>"}}` | `api.ts:548-553` | **Must branch** — the row moved between your read and your delete | Nothing |
-| `500` | `internal_error` | `api.ts:722-724` | Fatal | Nothing for the "cannot drop a live job" case (`api.ts:697-702` throws before any write) |
+| `503` | `{"error":{"code":"jobs_unavailable","message":"this host tracks ingest jobs in memory only, so there is no stored job to recover"}}` | `api.ts:659-662` (`NO_STORE_MESSAGE`, `:640-642`) | **Must branch** — no database, nothing durable to delete | Nothing |
+| `400`/`403`/stack refusals | as §5.1 | `api.ts:656-679` | **Must branch** | Nothing |
+| `409` | `{"error":{"code":"mirror_pending","message":"a write for ingest job '<id>' is still landing, so it was not deleted. Retry the delete."}}` | `api.ts:766-772` | **Must branch** — retry | Nothing yet |
+| `404` | `{"error":{"code":"job_not_found","message":"<outcome.message>"}}` | `api.ts:610-615`, `:780-783` | **Must branch** — already gone | Nothing |
+| `409` | `{"error":{"code":"job_still_working","message":"<outcome.message>"}}` | `api.ts:610-615` | **Must branch** — the job is live | Nothing |
+| `409` | `{"error":{"code":"job_changed","message":"<outcome.message>"}}` | `api.ts:610-615` | **Must branch** — the row moved between your read and your delete | Nothing |
+| `500` | `internal_error` | `api.ts:784-786` | Fatal | Nothing for the "cannot drop a live job" case (`api.ts:765-766` throws before any write) |
 
 ### 5.6 `POST /api/ingest/jobs/:jobId/retry`
 
 `Provenance: read from code`
 
 **Request:** path `:jobId`; `?stackId=` required with a database. No body — the source is read
-from the existing row (`api.ts:750-756`).
+from the existing row (`api.ts:812-818`).
 
-**Success `202`:** exactly `IngestJobAccepted` for a **new** job id (`api.ts:766`, via
-`acceptAsyncIngest`). The old row is never written (`api.ts:736-741`, `:762-765`).
+**Success `202`:** exactly `IngestJobAccepted` for a **new** job id (`api.ts:826`, via
+`acceptAsyncIngest`). The old row is never written (`api.ts:798-803`, `:824-827`).
 
 **Errors**
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `404` | `{"error":{"code":"job_not_found","message":"No ingest job '<id>' for this Stack."}}` | `api.ts:750-756` | **Must branch** — nothing to re-run | Nothing |
-| `409` | `{"error":{"code":"job_still_working","message":"Ingest job '<id>' is still working (ingest '<s>', compile '<s>'), so it was not retried. A job that has made no progress for longer than the stuck bound can be retried."}}` | `api.ts:757-764`, message at `:669-681` | **Must branch** — wait, or poll until it settles | Nothing (the row is only read) |
-| `503` | `jobs_unavailable` (`NO_STORE_MESSAGE`) | `api.ts:597-600` | **Must branch** | Nothing |
-| `400`/`403`/stack refusals/`503 jobs_unavailable` | as §5.1 | `api.ts:594-617`, `acceptAsyncIngest` at `:210-216` | **Must branch** | Nothing |
-| `500` | `internal_error` | `api.ts:768-770` | Fatal | Nothing |
+| `404` | `{"error":{"code":"job_not_found","message":"No ingest job '<id>' for this Stack."}}` | `api.ts:812-818` | **Must branch** — nothing to re-run | Nothing |
+| `409` | `{"error":{"code":"job_still_working","message":"Ingest job '<id>' is still working (ingest '<s>', compile '<s>'), so it was not retried. A job that has made no progress for longer than the stuck bound can be retried."}}` | `api.ts:819-826`, message at `:730-736` (`retryRefusalMessage`) | **Must branch** — wait, or poll until it settles | Nothing (the row is only read) |
+| `503` | `jobs_unavailable` (`NO_STORE_MESSAGE`) | `api.ts:659-662` | **Must branch** | Nothing |
+| `400`/`403`/stack refusals/`503 jobs_unavailable` | as §5.1 | `api.ts:656-679`, `acceptAsyncIngest` at `:212-218` | **Must branch** | Nothing |
+| `500` | `internal_error` | `api.ts:828` | Fatal | Nothing |
 
 ### 5.7 `GET /api/ingest/resolutions?stackId=<stack>`
 
@@ -829,9 +861,9 @@ from the existing row (`api.ts:750-756`).
   if (stackId === null || stackId.trim() === "") {
     writeJsonError(res, 400, "invalid_request", "a resolution listing requires ?stackId=<stack>");
 ```
-(`packages/api/src/host/api-resolutions.ts:198-205`)
+(`packages/api/src/host/api-resolutions.ts:206-213`)
 
-**Success `200`:** `{"pending": [<PendingResolutionView>…]}` (`api-resolutions.ts:209`).
+**Success `200`:** `{"pending": [<PendingResolutionView>…]}` (`api-resolutions.ts:217`).
 Each entry is `PendingResolutionView` (`packages/wiki/src/services/resolution/resolution-actions.ts:192-207`):
 
 | Field | Type | Meaning |
@@ -874,22 +906,22 @@ Only `status === "pending"` and non-expired records are listed
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `400` | `{"error":{"code":"invalid_request","message":"a resolution listing requires ?stackId=<stack>"}}` | `api-resolutions.ts:199-202` | Fatal (client bug) | Nothing |
-| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api-resolutions.ts:203-207` | Fatal | Nothing |
-| `403` | origin policy | `api.ts:463-470` (runs before the route, `api.ts:828-833`) | Fatal | Nothing |
-| `500` | `internal_error` | `api-resolutions.ts:145-148` | Fatal | Nothing |
-| `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:138-141` | **Must branch** — retryable | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"a resolution listing requires ?stackId=<stack>"}}` | `api-resolutions.ts:207-210` | Fatal (client bug) | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api-resolutions.ts:211-215` | Fatal | Nothing |
+| `403` | origin policy | `api.ts:465-472` (runs before the route, `api.ts:894-899`) | Fatal | Nothing |
+| `500` | `internal_error` | `api-resolutions.ts:153-156` | Fatal | Nothing |
+| `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:146-149` | **Must branch** — retryable | Nothing |
 
 ### 5.8 `POST /api/ingest/resolutions/:token/justify`
 
 `Provenance: read from code`
 
-**Request body** — hand-rolled, not Zod (`motiveOf`, `api-resolutions.ts:160-168`):
+**Request body** — hand-rolled, not Zod (`motiveOf`, `api-resolutions.ts:168-176`):
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
-| `motive` | string | **yes** | — | non-empty after `trim()`; a non-object body or a non-string motive is `400` | `api-resolutions.ts:160-168`, `:244-248` |
-| `:token` (path) | string | **yes** | — | must match `/^[A-Za-z0-9_-]+$/` **before** the body is read | `api-resolutions.ts:61`, `:277-280` |
+| `motive` | string | **yes** | — | non-empty after `trim()`; a non-object body or a non-string motive is `400` | `api-resolutions.ts:168-176`, `:252-256` |
+| `:token` (path) | string | **yes** | — | must match `/^[A-Za-z0-9_-]+$/` **before** the body is read | `api-resolutions.ts:69`, `:285-288` |
 
 The client obtains the token from the refusal body (§5.9.1) or from the listing (§5.7).
 
@@ -898,7 +930,7 @@ The client obtains the token from the refusal body (§5.9.1) or from the listing
 ```
 
 **Success `200`:** `{"outcome": "justified", …JustifyOutcome}`
-(`api-resolutions.ts:251-257`). `JustifyOutcome` (`resolution-actions.ts:153-167`): `token`,
+(`api-resolutions.ts:261`). `JustifyOutcome` (`resolution-actions.ts:153-167`): `token`,
 `stackId`, `artifactPath`, `writeStatus`, `accepted[]` (`{resolutionKey, evidenceFingerprint}`,
 `:145-151`), `findingIds[]`.
 
@@ -918,23 +950,23 @@ The client obtains the token from the refusal body (§5.9.1) or from the listing
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `400` | `{"code":"resolution_refused","reason":"malformed-token","message":"that token is not a pending resolution token"}` | check at `api-resolutions.ts:277` (`TOKEN_PATTERN.test`), refusal at `:278`, envelope `:218-224`, status from `REFUSAL_HTTP` at `:70-77` | Fatal | **Nothing** — checked before the body is read |
-| `413`/`400` | `{"error":{"code":"invalid_request","message":…}}` | `api-resolutions.ts:281-285` (the bounded body reader, *after* the token check) | Fatal | Nothing |
-| `400` | `{"error":{"code":"invalid_request","message":"body must be {\"motive\": \"<why this decision>\"}"}}` | `api-resolutions.ts:244-248` | Fatal | Nothing |
-| `400` | `{"code":"resolution_refused","reason":"missing-motive",…}` | `REFUSAL_HTTP`, `api-resolutions.ts:70-77` | Fatal | Nothing |
-| `404` | `{"code":"resolution_refused","reason":"unresolvable-record",…}` | `api-resolutions.ts:70-77` | **Must branch** — the token names nothing | Nothing |
-| `409` | `{"code":"resolution_refused","reason":"expired" \| "not-pending" \| "missing-fingerprint",…}` | `api-resolutions.ts:70-77` | **Must branch** — too late / already decided | Nothing (decision checked before the commit) |
-| `409` | `{"error":{"code":"busy",…}}` | `api-resolutions.ts:138-141` | **Must branch** — retry | Nothing |
-| `500` | `{"error":{"code":"internal_error",…}}` | `api-resolutions.ts:145-148` | Fatal | Possibly — the justify commits the held artifact; a fault mid-commit is the one case where a retry may see `not-pending` |
+| `400` | `{"code":"resolution_refused","reason":"malformed-token","message":"that token is not a pending resolution token"}` | check at `api-resolutions.ts:285` (`TOKEN_PATTERN.test`), refusal at `:286`, envelope `:226-232`, status from `REFUSAL_HTTP` at `:78-85` | Fatal | **Nothing** — checked before the body is read |
+| `413`/`400` | `{"error":{"code":"invalid_request","message":…}}` | `api-resolutions.ts:289-293` (the bounded body reader, *after* the token check) | Fatal | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"body must be {\"motive\": \"<why this decision>\"}"}}` | `api-resolutions.ts:252-256` | Fatal | Nothing |
+| `400` | `{"code":"resolution_refused","reason":"missing-motive",…}` | `REFUSAL_HTTP`, `api-resolutions.ts:78-85` | Fatal | Nothing |
+| `404` | `{"code":"resolution_refused","reason":"unresolvable-record",…}` | `api-resolutions.ts:78-85` | **Must branch** — the token names nothing | Nothing |
+| `409` | `{"code":"resolution_refused","reason":"expired" \| "not-pending" \| "missing-fingerprint",…}` | `api-resolutions.ts:78-85` | **Must branch** — too late / already decided | Nothing (decision checked before the commit) |
+| `409` | `{"error":{"code":"busy",…}}` | `api-resolutions.ts:146-149` | **Must branch** — retry | Nothing |
+| `500` | `{"error":{"code":"internal_error",…}}` | `api-resolutions.ts:153-156` | Fatal | Possibly — the justify commits the held artifact; a fault mid-commit is the one case where a retry may see `not-pending` |
 
 ### 5.9 `POST /api/ingest/resolutions/:token/reject`
 
 `Provenance: read from code`
 
-**Request:** identical body and token rules to §5.8 (`api-resolutions.ts:160-168`, `:277-280`).
+**Request:** identical body and token rules to §5.8 (`api-resolutions.ts:168-176`, `:285-288`).
 
 **Success `200`:** `{"outcome": "rejected", …RejectOutcome}`
-(`api-resolutions.ts:251-257`; `RejectOutcome` at `resolution-actions.ts:169-183`): `token`,
+(`api-resolutions.ts:261`; `RejectOutcome` at `resolution-actions.ts:169-183`): `token`,
 `stackId`, `resolutionKeys[]`, `findingIds[]`, `remediation[]`, `nextStep` — where `nextStep` is
 the constant sentence at `resolution-actions.ts:105-107`.
 
@@ -951,7 +983,7 @@ the constant sentence at `resolution-actions.ts:105-107`.
 ```
 
 **Errors:** identical table to §5.8 — both decisions share `handleDecision`, `writeDecision` and
-`writeRefusal` (`api-resolutions.ts:238-258`).
+`writeRefusal` (`api-resolutions.ts:279-295`, `:246-266`, `:226-232`).
 
 ### 5.9.2 `OntologyError` is not special-cased on this surface
 
@@ -959,7 +991,7 @@ the constant sentence at `resolution-actions.ts:105-107`.
 "the stored declaration cannot be parsed" failure. On the `/api` surface it has **no dedicated
 branch**: `respondToThrow` only recognises `LockBusyError` (→ `409 busy`) and
 `IngestBlockedByThreat` (→ the `409` of §5.9.1), and everything else becomes a `500` carrying the
-error's own message (`packages/api/src/host/api-resolutions.ts:137-148`):
+error's own message (`packages/api/src/host/api-resolutions.ts:145-156`):
 
 ```ts
   const message = error instanceof Error ? error.message : String(error);
@@ -986,7 +1018,7 @@ can parse says nothing about the document (`packages/llmwiki-kg/ts/src/routes/in
 ### 5.9.1 The refusal body a client actually receives, and where the token lives
 
 When ingest is blocked, `POST /api/ingest` answers `409` with this exact structure
-(`packages/api/src/host/api-resolutions.ts:117-125`, quoted verbatim):
+(`packages/api/src/host/api-resolutions.ts:125-133`, quoted verbatim):
 
 ```ts
 function writeBlockedByThreat(res: ServerResponse, error: IngestBlockedByThreat): void {
@@ -1053,7 +1085,7 @@ Reading it out, key by key:
 - `pending.resolutionKeys` lists every key the decision will be recorded under, primary first
   (`review-hold.ts:95-101`).
 - `pending` may be `null` — the block is real even when nothing was held
-  (`api-resolutions.ts:121-123`). A client must handle `null` and show "blocked, not answerable by
+  (`api-resolutions.ts:129-131`). A client must handle `null` and show "blocked, not answerable by
   API" rather than guessing a token.
 
 > Note the two error envelopes on the **same** endpoint: `ingest_blocked_by_threat` is a
@@ -1300,7 +1332,7 @@ deliberately does **not** map to `HIGH`.
 | --- | --- | --- |
 | `LOW` | `proceed` | Ingest completes; the finding is reported by the lint surface, not by this response |
 | `MEDIUM` | `proceed` | **Proceeds**, and the finding is reported (`lint-verdict.ts:104-109`: "a medium threat is a report") |
-| `HIGH` | `review` | The coordinator **discards prepared writes and throws** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat` with the `pending` payload; **nothing is written**, and the caller may justify and retry (`packages/wiki/src/dimensions/coordinator.ts:626-647`, `api-resolutions.ts:117-125`) |
+| `HIGH` | `review` | The coordinator **discards prepared writes and throws** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat` with the `pending` payload; **nothing is written**, and the caller may justify and retry (`packages/wiki/src/dimensions/coordinator.ts:626-647`, `api-resolutions.ts:125-133`) |
 | (no findings) | `proceed` | Today's production shape: `classifyThreats` absent → `[]` → `proceed` (`coordinator.ts:777-779`) |
 
 ### 8.4 ⚠ CAVEAT — the `409` refusal path is unreachable in production today
@@ -1364,13 +1396,13 @@ Write the client for both blocks; do not ship a UX that depends on seeing one.
 ### 9.1 `POST /api/ingest` is **synchronous by default**
 
 A request without `async` runs ingest **and** compile to completion and answers `200`
-(`packages/api/src/host/api.ts:269-272`, `:406-443`). The design reason is stated as a contract
-(`api.ts:29-40`): the synchronous shape is what "the MCP server, the SDK and every existing test
+(`packages/api/src/host/api.ts:271-274`, `:408-445`). The design reason is stated as a contract
+(`api.ts:122-128`): the synchronous shape is what "the MCP server, the SDK and every existing test
 already rely on", and `{"async": true}` is an **opt-in** escape that answers `202` and runs the
 work detached.
 
-`{"async": true}` answers `202` (`api.ts:204-241`) and the work is started with `void
-runIngestJob(...)` **after** the response (`api.ts:238-241`).
+`{"async": true}` answers `202` (`api.ts:206-243`) and the work is started with `void
+runIngestJob(...)` **after** the response (`api.ts:240-244`).
 
 ### 9.2 The KG ingest route differs: always synchronous, never queued
 
@@ -1388,8 +1420,8 @@ POST /api/ingest?stackId=<uuid>
 ```
 
 → `202` `IngestJobAccepted` with `jobId` of the form `ing_<ULID>` (`types.ts:237`). The registry
-entry is created at `api.ts:234` (`registry.create(source, new Date(), stackId)`) and the run is
-detached at `:241`.
+entry is created at `api.ts:232` (`registry.create(source, new Date(), stackId)`) and the run is
+detached at `:244`.
 
 **Polling.** Two read routes, both on the viewer (so they inherit its origin policy and headers):
 
@@ -1531,8 +1563,8 @@ retryable and never transitions onward (`types.ts:210-219`, `status.ts:261`).
 **Recovery verbs** (both mutate, both stay on the `/api` surface): `DELETE
 /api/ingest/jobs/:jobId` clears a settled row that may be cleared, and `POST
 /api/ingest/jobs/:jobId/retry` starts a **new** job for the same source. Both ask the *same*
-policy question — a row may be re-run exactly when it may be cleared (`api.ts:42-56`,
-`:757-764`) — so a `409 job_still_working` on retry and a `409 job_still_working` on delete mean
+policy question — a row may be re-run exactly when it may be cleared (`api.ts:56-58`,
+`:819-826`) — so a `409 job_still_working` on retry and a `409 job_still_working` on delete mean
 the same thing.
 
 ---
@@ -1547,5 +1579,5 @@ the same thing.
 | The exact body of `POST /api/compile`'s `dimensions` key (`compileReportOf`) | **Closed — verified.** `compileReportOf(result: CompileResult): readonly DimensionOutcome[]` (`packages/api/src/host/compile-report.ts:79-85`); one entry per known dimension, `wiki` `succeeded` with a counts summary (`:61-67`), `kg` `skipped`/`not-in-route` | `grep -n "export function compileReportOf" -A 40 packages/api/src/host/compile-report.ts` → `79:export function compileReportOf(result: CompileResult): readonly DimensionOutcome[] {` |
 | Whether a browser client can call `/api/ingest` from another origin at all | **Verified as NO** from code (no CORS headers, fail-closed origin policy, §2.5) | a live 403 reproduction once `node_modules` exists |
 | `ExtractionRequestCapError` message text (the `413` body) | **Closed — verified.** The class only forwards a caller-supplied string (`packages/foundation/src/extraction-request-cap.ts:91-99`) and its sole throw site builds it at `:142-148`, so the `413` body is `"<LLMWIKI_KG_MAX_EXTRACTION_REQUESTS> is set to <cap>: this document yields <chunks> chunks, and extraction sends one chat request per chunk. Nothing was sent and no chunk was skipped — raise the cap or ingest a smaller document."`. The `500` (unparseable cap) case is a **different** string, `:118-127` | `grep -n "class ExtractionRequestCapError" -A 20 packages/foundation/src/extraction-request-cap.ts` → `91:export class ExtractionRequestCapError extends Error {`, then `:142-148` for the throw |
-| Whether the host's population is complete | **Closed — verified, and it was not.** `/mcp` (`mcp-http.ts:92`, mounted `server.ts:852`, dispatched `:626-631`) is a 12th ingest-capable request path and is now §3.4. Re-derive it with `grep -rn "MCP_HTTP_PATH\|isMcpHttpPath" packages/api/src/host` |
+| Whether the host's population is complete | **Closed — verified, and it was not.** `/mcp` (`mcp-http.ts:92`, mounted `server.ts:852`, dispatched `:626-631`) is a further ingest-capable request path beside the 12 in §3.3 and is now §3.4. Re-derive it with `grep -rn "MCP_HTTP_PATH\|isMcpHttpPath" packages/api/src/host` |
 | Whether `feat/flow-surface-parity` changes any of the above | **UNVERIFIED by construction** (branch in flight) | re-run §3.1 and §3.2 on the merged head |
