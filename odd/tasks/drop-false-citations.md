@@ -35,7 +35,7 @@ S12. Report the populations, not the vibes. For each of the four in-scope popula
 T1 — Measure all four populations read-only and record the commands with their counts. Route: read-only (no edit surfaces). Commit: none.
 T2 — Delete proven-false citations in `docs/ingest-api-contract.md`. Specs: S1-S4, S12. **done.** Commit: `2b8e32fa` (20 deletions, 316 read at both ends, 296 true and left, 38 ambiguous and left; pins 74/74 before and after; no pin edited), repaired at `505f3f41` (1 true citation restored, 12 further false ones deleted, criterion R adopted, counts superseded), closed by the L5 commit — whose sha is reported in the handoff rather than here, because a commit cannot name its own. Final counts: 354 → 322 citations (312 by the pin's `.ts` extractor), 32 false-and-deleted cumulatively, 1 restored, 318 true-and-kept, 4 genuinely unresolvable and left.
 T3 — Delete proven-false `line`/`line-range` members in `docs/openapi/ingest.openapi.json`, keeping `x-source.path`. Specs: S1, S2, S3, S5, S12. **blocked** — `docs/openapi/ingest.openapi.json` is untouched pending a Manager decision, because S5's "keep `x-source.path`, remove the `line`" is **unimplementable**: all **156** `x-source` values are strings of the form `"path:NNN"` (measured by walking the JSON: 156 values, 156 strings, 0 objects, 0 `line` members), and `X_SOURCE_PATTERN` (`packages/api/src/parity/openapi-ingest/x-source.ts:23`, `/^(packages|src|scripts)\/.+:\d+$/`) **requires** the number, pinned at `x-source.test.ts:64-67`. Removing the number would either red that pin or require changing the `x-source` schema, which S6 forbids. The candidate routes and their costs are in L5. Commit: none.
-T4 — Adjust count pins in the four cited test files downward to measured reality, or report why not. Specs: S7. **no-change needed — closed as no-change, not done-by-editing.** The only pin that constrains this file is `prose-citations.test.ts:131 INGEST_API_CONTRACT_LINE_CITATIONS = 344`, asserted `toBeLessThanOrEqual` (`:345`) plus `toBeGreaterThan(0)` (`:346`); the file now measures **312** backtick-span `.ts` citations (354 → 322 all-extension), so the cap holds unmodified and no cap was lowered. `citations.test.ts:82 MINIMUM_CITATIONS = 190` binds the openapi document only and was not touched; `anchor.test.ts` and `kg-mcp-citations.test.ts` hold no census cap for this file. **No pin file was edited.** Commit: none.
+T4 — Adjust count pins in the four cited test files downward to measured reality, or report why not. Specs: S7. **done — and the distinction matters: no pin change was REQUIRED to keep the gate green, yet the ceiling was lowered anyway so that T2's deletion is actually enforced.** `prose-citations.test.ts:131 INGEST_API_CONTRACT_LINE_CITATIONS` was **344 → 312** (assertion shape unchanged: `toBeLessThanOrEqual` at `:345`, `toBeGreaterThan(0)` at `:346`, never `toBe(312)`), because 344 still admitted all 32 deleted citations back (312 + 32 = 344, which `312 <= 344` passes) while 312 admits none. The page measures **312** backtick-span `.ts` citations (354 → 322 all-extension), and that is also what the closed unit `symbolic-citation-anchors.md` recorded as a *cap*, not an enforced outcome. `citations.test.ts:82 MINIMUM_CITATIONS = 190` binds the openapi document only and was not touched; `anchor.test.ts` and `kg-mcp-citations.test.ts` hold no census cap for this file. No other pin file was edited, nothing was raised, no assertion was deleted. Commit: the L6 commit (its sha is in the handoff — a commit cannot name its own).
 T5 — Gate of record alone on the host, delta against 1108 files / 8101 tests. Specs: S8, S9, S10, S11. Commit: pending.
 
 ## Log
@@ -270,3 +270,57 @@ Five bare continuations were removed across the passes (`:285-288` twice, `:200-
 Checks: the four citation pins ran before the first edit and after the last, **4 files / 74 tests passed both times**, no pin file edited (before = committed `505f3f41`; after = this commit). No turbo gate — that is T5 and runs alone afterwards.
 
 Risk for L5: **item 6** (no test catches a regression in a statement; the pin caps the count, it cannot say a citation is true) and **item 3 read as documentation-only** — no code, type, schema, served string, OpenAPI path or schema changed.
+
+L6 (S7 — the ratchet, and the gate's numbers). The gate of record ran alone on the host at `ba33df67` and passed: `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec turbo run test --filter=//` → **EXIT=0**, **1108 files / 8101 tests**, **delta 0** against the base at `578e3729`, and the census the gate's own pin reported is **344 → 312**, independently re-measured at both ends. Nothing was committed after that gate; this entry is the follow-up that gate evidence showed was missing.
+
+### The gap the gate could not close
+
+The gate went green *because* the ceiling still read 344. That is the ceiling doing nothing: the page carries **312** backtick-span `.ts` citations and the ceiling allowed **344**, so all **32** deleted citations could return — 312 + 32 = 344, and `312 <= 344` passes just as `344 <= 344` does. A green gate therefore recorded the deletion without enforcing one line of it. `odd/tasks/symbolic-citation-anchors.md` says the same thing in its own words when it capped this page at 343 and then 344: it is a CAP, i.e. coverage of a known population, not an outcome any unit has to keep.
+
+### The change — one number, one comment, same assertion shape
+
+`packages/api/src/parity/openapi-ingest/prose-citations.test.ts`:
+
+| | before | after |
+| --- | --- | --- |
+| `:131` | `const INGEST_API_CONTRACT_LINE_CITATIONS = 344;` | `const INGEST_API_CONTRACT_LINE_CITATIONS = 312;` |
+| `:345` | `expect(citations.lines.length, report).toBeLessThanOrEqual(INGEST_API_CONTRACT_LINE_CITATIONS)` | **unchanged** |
+| `:346` | `expect(citations.lines.length, report).toBeGreaterThan(0)` | **unchanged** |
+
+Both measurements, with the command (the pin's own extractor, applied to every backtick span of `docs/ingest-api-contract.md`):
+
+```bash
+span -> `([^`]+)` ; citation -> (?<![\w./-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.ts):(\d+)(?:-(\d+))?
+git show 578e3729:docs/ingest-api-contract.md  -> 344   (the base, T1/L2's number)
+working tree at ba33df67                      -> 312   (this unit's outcome, L5's number)
+```
+
+**Why a ceiling and not `toBe(312)`:** equality would red on any legitimate future citation — a new endpoint, a new field, a new quoted block — and a guard that fails on correct work gets deleted by the next person, which is how a pin stops existing. `toBeLessThanOrEqual` fails exactly on the thing this unit removed: a citation **added** to a page whose population is now known. The comment above the constant says this, and says the number may only ever be **lowered**.
+
+**What the ratchet does NOT catch, stated so nobody overclaims it:** a *renumber* — changing `NNN` to another `NNN` — leaves the count at 312 and passes. Only *adding* a citation (or re-adding a deleted one) is caught. Catching a false renumber is what the `@cite-anchor` mechanism is for, not what a census ceiling can do.
+
+### The ratchet bites — the arithmetic, with nothing edited to demonstrate it
+
+- today: `citationsIn(SECOND_DOCUMENT).lines.length === 312`; `expect(312, report).toBeLessThanOrEqual(312)` → passes; `expect(312, report).toBeGreaterThan(0)` → passes.
+- one false citation re-added (the fifth `Emitted at` cell refilled, a `:285-288` back in §5.9, any of the 32): count becomes `313`; `expect(313, report).toBeLessThanOrEqual(312)` → **fails**, with the report string `docs/ingest-api-contract.md: 313 line citations, cap 312`.
+- under the old ceiling that same `313` satisfied `313 <= 344` → passed silently. That is the difference this commit buys: **32 permitted re-additions → 0**.
+
+### Every other appearance of the constant (grepped before editing)
+
+`grep -rn "INGEST_API_CONTRACT_LINE_CITATIONS" . --exclude-dir=node_modules --exclude-dir=.git` returned exactly **five** locations, and **none is a use of the constant by another module**:
+
+1. `packages/api/src/parity/openapi-ingest/prose-citations.test.ts:131` — the definition.
+2. the same file `:344` — the report string inside the failing assertion (in-file).
+3. the same file `:345` — the assertion that reads it (in-file).
+4. `odd/tasks/drop-false-citations.md:38`, `:98`, `:266` — this feature document's own prose (T4's line, L2's comparison, L5's paragraph); the first is updated by this pass, the other two are the historical measurements this entry is meant to preserve.
+5. `odd/tasks/symbolic-citation-anchors.md:297`, `:529` — a **closed** unit's Log recording `343` and `343 → 344` as they were measured then. Not edited: it is history, it is outside this pass's edit surfaces, and rewriting a past measurement to match today's number is exactly the renumbering S4 forbids.
+
+It is a module-local `const`: not exported, not imported anywhere, with no consumer outside its own two lines. The guard against editing was therefore satisfied on its substance — no code depends on the value — and the only mentions beyond this file are prose, in documents that record history or that this pass is authorised to edit.
+
+### Checks, and the T4 distinction
+
+Four citation pins before and after the edit: **4 files / 74 tests passed both times** (`citations.test.ts` 7, `kg-mcp-citations.test.ts` 49, `anchor.test.ts` 12, `prose-citations.test.ts` 6). The test counts did not change — only the cap's value. No assertion was deleted, nothing was raised, no other pin file was touched, and `eslint-baseline.json` was not opened. Turbo gate not run: it runs alone afterwards, forced by this commit.
+
+**T4, stated exactly:** T4 had **no change required** to keep the gate green — the gate passed at `ba33df67` with the ceiling at 344 — and the ceiling was **lowered anyway**, to 312, because a green gate that permits all 32 deletions to return enforces nothing. Closing T4 as "no-change" would have been true about the gate and false about the unit.
+
+Risk for L6: **item 6**, and only item 6 — no test would catch a renumber that keeps 312, and the ratchet cannot say a citation is *true*; it says how many there are. Not item 3: the change tightens a test ceiling over a documentation census; it publishes nothing, serves nothing, and changes no public API, CLI flag, config format, export or served string.

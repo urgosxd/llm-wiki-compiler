@@ -127,8 +127,16 @@ const ALLOWED_LINE_CITATIONS: readonly string[] = [];
  * RAISED TO **344** at T10, and NOT as a repair: main's own rewrite of the page added one citation
  * while this branch was rebasing onto it, so 344 is main's population, not drift this branch caused
  * and not a repair of S6's 56. The cap stays SHRINK-ONLY from here.
+ *
+ * LOWERED TO **312** when the false-citation unit finished deleting the measurably false ones
+ * (`odd/tasks/drop-false-citations.md`): 344 at base, 312 after, measured by this same extractor at
+ * both ends. This number is a RATCHET, not a comfort margin — it tracks measured reality and may
+ * only ever be LOWERED, so a false citation re-added to the page, or a silent renumber that adds
+ * one, turns this red instead of slipping under a stale ceiling. It stays a CEILING
+ * (`toBeLessThanOrEqual`) and never becomes `toBe(312)`: exact equality would red on any legitimate
+ * future citation and turn a guard into a brittleness trap.
  */
-const INGEST_API_CONTRACT_LINE_CITATIONS = 344;
+const INGEST_API_CONTRACT_LINE_CITATIONS = 312;
 
 /** One symbolic citation as a page spells it, with the page line that carries it. */
 interface AnchorCitation {
