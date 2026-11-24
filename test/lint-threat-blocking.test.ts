@@ -16,12 +16,12 @@
  *
  * ## Why the blocking producer is a fixture, and why it is reported by the KG
  *
- * No production rule produces a `HIGH` threat (S3, S11): the shipped `error` rules report real
- * defects and are not refusals, and the first production producer is the contradiction engine,
- * which does not exist. A blocking tier with no rule that can produce it is untestable, so the
- * mechanism is proven here by `fixture-high-threat`, a rule name that exists ONLY in this file. The
- * last case scans the wiki sources for that name, which is what keeps the fixture honest: the day a
- * production rule declares `HIGH`, the evidence a human reviews is a rule, not this fixture.
+ * A production rule DOES declare a `HIGH` threat today - `kg.relationship-cycle` over the stored
+ * graph - but it is not what this file drives, and the contradiction engine once expected to be the
+ * first producer still has no pair source. What the blocking mechanism needs is ONE input both
+ * dimensions can be handed, so it is proven here by `fixture-high-threat`, a rule name that exists
+ * ONLY in this file. The last case scans the wiki sources for that name, which keeps the fixture
+ * honest: the day it appears there, this file is no longer proving a fixture.
  *
  * ## Why the same fixture is PROVEN not to block when the wiki reports it
  *
