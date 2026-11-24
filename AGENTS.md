@@ -304,13 +304,13 @@ protection is enabled today or turned on later.
 
 ## Documentation is consult-only
 
-It informs a reader and gates nothing: no test, gate, lint rule or CI check may fail
-over a drifted, uncited, miscited or short-of-count document. Certifying form while
-truth rots is worse than no check: it turns "unverified" into "apparently verified" —
-five pins green, 87 of 248 `x-source` citations in `docs/openapi/ingest.openapi.json`
-wrong. Never re-add a documentation-content pin. Behavioural tests of documentation
-tooling (anchors over fixture copies) and structural validation of the OpenAPI artifact
-(parses as 3.1, declares paths and schemas) are contracts, not content pins.
+It informs a reader and gates nothing: do not add a test, gate or CI check that fails because a
+document drifted, is uncited, miscited or short of a count. Certifying form while truth rots is
+worse than no check: it turns "unverified" into "apparently verified" (five pins green while a
+real citation named coordinator.ts:938 for a construct at :947). Never re-add a content pin; ones
+that survive are legacy, not precedent. Behaviour is different and stays: tests of documentation
+tooling (anchors over fixture copies) and structural validation of the published OpenAPI artifact
+(parses as 3.1, keeps its paths and schemas) are contracts, not content pins.
 
 ## General Rules
 

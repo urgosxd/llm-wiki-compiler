@@ -72,3 +72,31 @@ L6 (T1+T2 at HEAD `b3013ec8`, measured with the four pins still present and GREE
 - Remaining references: the assignment's `grep -rn 'prose-citations|citations.test|kg-mcp-citations|x-source.test' ...` prints nothing (BRE: `|` is literal); the `-E` form finds only comments in `x-source-scope.test.ts:5,7` naming the deleted `x-source.test.ts`, plus false positives from `test/query-answer-citations.test.ts`.
 - Focused checks after deletion: `vitest run packages/api/src/parity/openapi-ingest packages/llmwiki-kg/ts/src/mcp` rc=0, 24 files / 222 tests passed with the test database available (no `LLMWIKI_TEST_ALLOW_NO_DATABASE`); `pnpm run typecheck:tests` rc=0, "2012 files checked; 234 baseline diagnostics in 85 files; no regression".
 - Consequence recorded, not acted on (S7): the false `x-source` numbers, the migrated page's 0 line citations and the 312 in `docs/ingest-api-contract.md` stop being correctness debt and become documentation quality, because no gate reads them any more. What can now change silently: `x-source` shape and line numbers, citation counts, and every prose line citation in the two pages — the construct-identity checks (`anchor.ts`, `anchor.test.ts`) and the OpenAPI structural pins stay.
+
+L7 (independent verification, corrections to the record). Verified MET: S3, S7, S8. Three record
+errors found, corrected here rather than edited into L1-L6, which stay as written:
+
+1. L6's consequence list for `x-source.test.ts` overstates what is now unpoliced. Line-number
+   drift is STILL red: `x-source-scope.test.ts` survives and keeps resolving anchors for the nodes
+   it walks (proven: `types.ts:169` -> `types.ts:1` in `docs/openapi/ingest.openapi.json` turns it
+   red). What is genuinely unpoliced now: a node with NO `x-source` at all (proven: deleting the
+   key from `#/components/schemas/IngestDimensionState/properties/status` leaves all 10 surviving
+   parity files 84/84 green), malformed `x-source` on a node that lost its anchor, every citation
+   count, every prose citation in both pages, and the `docs/kg-mcp.md` claims.
+2. "87 of 248 `x-source` citations" conflates two populations. The artifact carries 156
+   `x-source` values (`grep -o '"x-source"' | wc -l` = 156); 248 is the deleted pin's extractor
+   count over ALL strings (240 tokens), not the x-source population. Likewise 312 is the extractor's
+   count of directory-bearing backticked line citations in `docs/ingest-api-contract.md`; a raw
+   `\.ts:[0-9]+` grep finds 326. The figures are quoted from the assignment in S2 and from the pin's
+   own measurements; they are not inter-comparable.
+3. The AGENTS.md carve-out is permission, not an inventory: nothing in this repository asserts the
+   artifact's `openapi` version string, and `routes.test.ts` / `components.test.ts` never existed,
+   so "parses as 3.1, declares paths and schemas" names what MAY stay, not what does.
+
+Also established and worth keeping: the published artifact today ships 7 pointers citing
+`coordinator.ts:938` for a construct that lives at `:947` -- the green-while-wrong defect this unit
+removes policing for, still live in the product and now a documentation-quality problem only.
+
+Open for the Manager, NOT acted on here: `x-source-scope.test.ts` (and `caveats.test.ts`) still call
+`assertXSourceHolds`, so they still fail over a miscited document -- the same class of check this
+unit deleted. S7 named only five pins and `anchor.test.ts`, so deleting them was out of scope.
