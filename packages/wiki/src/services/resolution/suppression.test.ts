@@ -8,10 +8,15 @@
  *
  * S5 is a statement about a FUTURE compilation, so the only honest way to observe it is to run one:
  * every case drives the shipping ingest service (`ingestSourceWithDimensions`) through its own
- * seams — a `DimensionsPort` over the REAL wiki dimension, and the service's `classifyThreats`
- * pass-through for the findings a contradiction engine will produce — and then reads either the
- * refusal or the page that landed. A unit test of the filter would prove the list arithmetic and
- * nothing about the decision it exists to serve.
+ * seams — a `DimensionsPort` over the REAL wiki dimension plus a `kg` double that reports the
+ * contradiction a later rule will detect — and then reads either the refusal or the page that
+ * landed. A unit test of the filter would prove the list arithmetic and nothing about the decision
+ * it exists to serve.
+ *
+ * The `kg` double is not decoration: the human's rule is that the wiki dimension has no `HIGH` tier,
+ * so its findings are `MEDIUM` or `LOW` and are REPORTED, never deciding. Only a `kg`-origin `HIGH`
+ * can refuse an ingest (`BLOCKING_DIMENSIONS` in `dimensions/coordinator.ts`), which means every
+ * case here that expects a block has to reach it through the dimension that owns the blocking tier.
  *
  * The two halves of the property are asserted together on purpose. "Suppressed" alone is satisfied
  * by an ingest that did nothing, so a case that expects a commit states the page file AND the commit
@@ -170,7 +175,7 @@ interface IngestRun {
   readonly log: RunLog;
 }
 
-/** Where one ingest writes, what it reports, and whose Stack it writes to. */
+/** Where one ingest writes, what the KG run reports, and whose Stack it writes to. */
 interface IngestRequest {
   readonly root: string;
   readonly source: string;
@@ -178,12 +183,36 @@ interface IngestRequest {
   readonly stackId?: string;
 }
 
-/** Run one row-backed ingest through the service with the findings a classifier reports. */
+/**
+ * A `kg` dimension that reports the findings a case is about, and writes nothing itself.
+ *
+ * The blocking tier lives here and nowhere else: a `kg`-origin `HIGH` is the only finding that may
+ * form a verdict, so this double is what puts one in front of the fold. It prepares a handle all
+ * the same, because a released handle is one of the facts a refused run must show.
+ *
+ * @param findings - What this run's own lint reports over the state its commit wrote.
+ * @returns A dimension satisfying the port, with no storage behind it.
+ */
+function reportingDimension(findings: readonly LintResult[]): Dimension {
+  return {
+    name: "kg",
+    prepare: async (): Promise<PreparedWrite> => ({ unchanged: true, handle: { dimension: "kg" } }),
+    commit: async (): Promise<CommittedWrite> => ({
+      idempotencyKey: "kg-fixture",
+      summary: "kg committed",
+      findings,
+    }),
+    discard: async (): Promise<void> => undefined,
+    forget: async (): Promise<void> => undefined,
+  };
+}
+
+/** Run one row-backed ingest through the service with the findings its KG dimension reports. */
 async function runIngest(request: IngestRequest): Promise<IngestRun> {
   const stackId = request.stackId ?? STACK_ID;
   const log: RunLog = { commits: 0, discards: 0 };
   const port: DimensionsPort<Dimension> = {
-    resolve: () => [recordingDimension(request.root, stackId, log)],
+    resolve: () => [recordingDimension(request.root, stackId, log), reportingDimension(request.findings)],
   };
   const error = await ingestSourceWithDimensions(
     request.root,
@@ -192,7 +221,6 @@ async function runIngest(request: IngestRequest): Promise<IngestRun> {
     process.env,
     { stackId },
     port,
-    { classifyThreats: () => request.findings },
   ).then(() => null, (thrown: unknown) => thrown);
   return { error, log };
 }
@@ -286,9 +314,17 @@ async function expectCommitted(run: IngestRun, root: string, body: string): Prom
   expect(await readFile(path.join(root, "sources", files[0] ?? ""), "utf-8")).toContain(body);
 }
 
-/** Assert a run wrote nothing at all: no commit, no page, and its handle released instead. */
-async function expectWroteNothing(run: IngestRun, root: string): Promise<void> {
-  expect(run.log.commits).toBe(0);
+/**
+ * Assert a refused run left no page behind, and released the compile's handle.
+ *
+ * The shape of "wrote nothing" follows the provenance gate: a `kg` finding is only about state the
+ * compile already wrote, so BOTH dimensions commit before the verdict is folded and the refusal IS
+ * that transaction's rollback. A refused run therefore still records its commit (`commits` is 1),
+ * and what it must not leave is a PROJECTION — `sources/<slug>.md` is written after the transaction
+ * commits, so its absence is the evidence that this run never got that far.
+ */
+async function expectRolledBack(run: IngestRun, root: string): Promise<void> {
+  expect(run.log.commits).toBe(1);
   expect(run.log.discards).toBe(1);
   expect(await sourceFiles(root)).toEqual([]);
 }
@@ -307,7 +343,7 @@ async function blockedToken(options: { readonly root: string; readonly source: s
     findings: [contradictionFinding(CONTRADICTION)],
   });
   const token = String(blockedOf(run).pending?.token);
-  await expectWroteNothing(run, options.root);
+  await expectRolledBack(run, options.root);
   return token;
 }
 
@@ -343,7 +379,7 @@ describe("an accepted contradiction stays resolved for another source (S5)", () 
     const run = await ingestAfterDecision({ root, source: beta, findings: [contradictionFinding(grown)] });
 
     const error = blockedOf(run);
-    await expectWroteNothing(run, root);
+    await expectRolledBack(run, root);
     // Asked again, about the grown disagreement: the human is not silently overridden.
     expect(error.pending?.resolutionKeys).toEqual([contradictionKey(CONTRADICTION)]);
     expect(await pendingFiles(root)).toHaveLength(1);
@@ -356,7 +392,7 @@ describe("a decision is taken for one Stack and no other (S7)", () => {
 
     const run = await ingestAfterDecision({ root, source: beta, ingestStackId: OTHER_STACK_ID });
 
-    await expectWroteNothing(run, root);
+    await expectRolledBack(run, root);
     expect(await findAcceptance(root, OTHER_STACK_ID, contradictionKey(CONTRADICTION))).toBeNull();
   }, 30_000);
 });
@@ -373,7 +409,7 @@ describe("a rejection records nothing, so the finding re-reports (S3, S5)", () =
     const second = await runIngest({ root, source: beta, findings: [contradictionFinding(CONTRADICTION)] });
 
     blockedOf(second);
-    await expectWroteNothing(second, root);
+    await expectRolledBack(second, root);
   }, 30_000);
 });
 
@@ -386,7 +422,7 @@ describe("a damaged acceptance document never silences a finding (S5)", () => {
     const run = await runIngest({ root, source: beta, findings: [contradictionFinding(CONTRADICTION)] });
 
     blockedOf(run);
-    await expectWroteNothing(run, root);
+    await expectRolledBack(run, root);
   }, 30_000);
 });
 
@@ -425,7 +461,7 @@ describe("suppressing one contradiction does not silence another (S5)", () => {
     const run = await ingestAfterDecision({ root, source: beta, findings });
 
     const error = blockedOf(run);
-    await expectWroteNothing(run, root);
+    await expectRolledBack(run, root);
     // Exactly the remaining decision, and one remediation entry: the suppressed finding is gone
     // from the question rather than answered by proxy.
     expect(error.pending?.resolutionKeys).toEqual([contradictionKey(OTHER_CONTRADICTION)]);

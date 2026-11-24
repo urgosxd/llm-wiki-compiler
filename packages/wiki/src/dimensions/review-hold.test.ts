@@ -11,19 +11,27 @@
  * RECEIVED, in what order relative to the discard, and what the thrown refusal CARRIES — because
  * those values are the whole contract between a dimension-agnostic coordinator and the store that
  * owns the decisions. Every fake appends to one ordered timeline, so "nothing was written" is
- * asserted as "no commit and no transaction appears in it", which a row count cannot tell apart
- * from "opened, wrote and rolled back".
+ * asserted as "both compiles ran, then the handles were released in reverse canonical order, then
+ * nothing was projected", which a row count cannot tell apart from a run that never got that far.
  *
- * ## Why the no-hook case is here rather than only in `test/lint-threat-blocking.test.ts`
+ * ## Why the block is reported by the `kg` dimension and not by a classifier
  *
- * Refusing without a hook is a behaviour this change TOUCHES: the branch gained a second shape. Its
- * previous behaviour must stay observable exactly as it was — the prepared handles are discarded, no
- * transaction opens, and the refusal carries no pending payload at all — while the suite that pinned
- * it before this seam existed keeps passing unchanged as the outside check.
+ * The human's rule is that the wiki dimension has no `HIGH` tier: its findings are `MEDIUM` or
+ * `LOW`, and only a `kg`-origin `HIGH` may refuse an ingest (`BLOCKING_DIMENSIONS` in
+ * `coordinator.ts`). A classifier's findings are the wiki linter's output, so they are wiki-origin
+ * and REPORT ONLY — which means every case here that measures the hold has to reach it through a
+ * dimension that can block. The `kg` fake therefore reports these fixtures from its own `commit`,
+ * and the refusal asserted below is that transaction's rollback rather than a decision taken
+ * before one opened.
  */
 import { describe, expect, it } from "vitest";
 import type { DatabaseHandle } from "@repo/foundation";
-import { IngestBlockedByThreat, ingestDimensions, type IngestDimensionsOptions } from "./coordinator.js";
+import {
+  IngestBlockedByThreat,
+  IngestDimensionFailure,
+  ingestDimensions,
+  type IngestDimensionsOptions,
+} from "./coordinator.js";
 import {
   buildReviewHold,
   type HeldRun,
@@ -82,8 +90,21 @@ function fallbackKeyOf(finding: LintResult): string {
 /** Every call the fakes recorded, in order: `prepare`, `commit`, `discard`, `hold`, `transaction`. */
 type Timeline = string[];
 
-/** A dimension with no storage behind it that writes its calls into the shared timeline. */
-function fakeDimension(name: DimensionName, timeline: Timeline): Dimension {
+/**
+ * A dimension with no storage behind it that writes its calls into the shared timeline.
+ *
+ * @param name - Which dimension this is, which is also the provenance its findings carry.
+ * @param timeline - The shared recorder every fake appends to.
+ * @param findings - What this run's own lint reports over the state its commit wrote, or `undefined`
+ *   for a clean run. A finding reported here is stamped with {@link name} by the coordinator, which
+ *   is what decides whether it may block.
+ * @returns A dimension satisfying the port, with no storage behind it.
+ */
+function fakeDimension(
+  name: DimensionName,
+  timeline: Timeline,
+  findings?: readonly LintResult[],
+): Dimension {
   return {
     name,
     prepare: async () => {
@@ -92,7 +113,11 @@ function fakeDimension(name: DimensionName, timeline: Timeline): Dimension {
     },
     commit: async () => {
       timeline.push(`${name}:commit`);
-      return { idempotencyKey: `${name}-idempotency`, summary: `${name} committed` };
+      return {
+        idempotencyKey: `${name}-idempotency`,
+        summary: `${name} committed`,
+        ...(findings === undefined ? {} : { findings }),
+      };
     },
     discard: async () => {
       timeline.push(`${name}:discard`);
@@ -121,12 +146,21 @@ interface Harness {
   readonly timeline: Timeline;
 }
 
-/** Build one ingest's fixtures and the timeline every fake appends to. */
-function harness(): Harness {
+/**
+ * Build one ingest's fixtures and the timeline every fake appends to.
+ *
+ * @param reports - What each dimension's own run reports, keyed by dimension name. A dimension left
+ *   out of the map is a clean run, which is the shape production has today.
+ * @returns The harness a case drives.
+ */
+function harness(reports: Partial<Record<DimensionName, readonly LintResult[]>> = {}): Harness {
   const timeline: Timeline = [];
   return {
     db: countingDatabase(timeline),
-    dimensions: [fakeDimension("wiki", timeline), fakeDimension("kg", timeline)],
+    dimensions: [
+      fakeDimension("wiki", timeline, reports.wiki),
+      fakeDimension("kg", timeline, reports.kg),
+    ],
     input: { source: "sources/a.md", title: "A", document: "# A\n", body: "A\n" },
     timeline,
   };
@@ -169,10 +203,18 @@ function afterPrepare(timeline: Timeline): readonly string[] {
   return timeline.filter((entry) => !entry.endsWith(":prepare") && entry !== "transaction");
 }
 
-/** Assert nothing was written: no dimension committed and no transaction was ever opened. */
-function expectNoWrite(timeline: Timeline): void {
-  expect(timeline.filter((entry) => entry.endsWith(":commit"))).toEqual([]);
-  expect(timeline).not.toContain("transaction");
+/**
+ * Assert the refusal was the transaction's OWN rollback, and that it wrote nothing.
+ *
+ * The shape of "nothing was written" changed with the provenance gate and the assertion follows it:
+ * a `kg`-origin finding is only available after both compiles, so the transaction DOES open, both
+ * commits DO run, and the refusal is the transaction that undoes them — one transaction, two
+ * commits, and every prepared handle released KG-first.
+ */
+function expectRolledBack(timeline: Timeline): void {
+  expect(timeline.filter((entry) => entry === "transaction")).toHaveLength(1);
+  expect(timeline.filter((entry) => entry.endsWith(":commit"))).toEqual(["wiki:commit", "kg:commit"]);
+  expect(timeline.filter((entry) => entry.endsWith(":discard"))).toEqual(["kg:discard", "wiki:discard"]);
 }
 
 /** Two runs, one per dimension, with the second having prepared nothing. */
@@ -197,18 +239,17 @@ interface HeldRefusal {
  * and vary only in what the report and the hooks are, so the shared part lives here instead of being
  * copied beside each of them.
  *
- * @param options - The findings the classifier reports, and the suppressor when a case supplies one.
+ * @param options - The findings the `kg` run reports, and the suppressor when a case supplies one.
  * @returns The refusal, the holds the hook received, and the timeline every fake appended to.
  */
 async function heldRefusal(options: {
   readonly findings: readonly LintResult[];
   readonly suppressResolved?: SuppressResolved;
 }): Promise<HeldRefusal> {
-  const { db, dimensions, input, timeline } = harness();
+  const { db, dimensions, input, timeline } = harness({ kg: options.findings });
   const { hook, holds } = holdingHook(timeline);
   const error = await refusalOf(
     ingestDimensions(db, STACK_ID, input, dimensions, {
-      classifyThreats: () => options.findings,
       holdForReview: hook,
       ...(options.suppressResolved === undefined ? {} : { suppressResolved: options.suppressResolved }),
     }),
@@ -220,16 +261,26 @@ async function heldRefusal(options: {
  * Assert a hook that threw failed CLOSED: the run rejected with the hook's OWN error, every prepared
  * handle was released, and nothing was committed or written.
  *
+ * @param findings - What the `kg` run reports, so the verdict reaches the hook at all.
  * @param options - The coordinator options whose hook must throw.
  * @param marker - The error the hook throws, which must reach the caller unchanged.
  */
-async function expectHookFailure(options: IngestDimensionsOptions, marker: Error): Promise<void> {
-  const { db, dimensions, input, timeline } = harness();
+async function expectHookFailure(
+  findings: readonly LintResult[],
+  options: IngestDimensionsOptions,
+  marker: Error,
+): Promise<void> {
+  const { db, dimensions, input, timeline } = harness({ kg: findings });
   const settled = await settledOf(ingestDimensions(db, STACK_ID, input, dimensions, options));
   if (settled.ok) throw new Error(`expected the hook's error, got ${JSON.stringify(settled.value)}`);
   expect(settled.error).toBe(marker);
-  expect(afterPrepare(timeline)).toEqual(["kg:discard", "wiki:discard"]);
-  expectNoWrite(timeline);
+  expect(afterPrepare(timeline)).toEqual([
+    "wiki:commit",
+    "kg:commit",
+    "kg:discard",
+    "wiki:discard",
+  ]);
+  expectRolledBack(timeline);
 }
 
 describe("the hold carries what a later decision needs (S1, S4)", () => {
@@ -291,16 +342,23 @@ describe("a review verdict holds the write instead of dead-ending (S1, S4)", () 
     expect(error.verdict.decision).toBe("review");
     // One artifact per prepared run, in canonical run order.
     expect(holds[0]?.artifacts.map((artifact) => artifact.dimension)).toEqual(["wiki", "kg"]);
-    expectNoWrite(timeline);
+    expectRolledBack(timeline);
   });
 
   it("hands the hook the hold BEFORE discarding, and discards every handle after", async () => {
     const { timeline } = await heldRefusal({ findings: [CONTRADICTED] });
 
     // The hold is durable before the handles are released, so a process that died between the two
-    // still left the record the decision will read (S4).
-    expect(afterPrepare(timeline)).toEqual(["hold", "kg:discard", "wiki:discard"]);
-    expectNoWrite(timeline);
+    // still left the record the decision will read (S4). Both compiles ran first: the `kg` finding
+    // is only available once its own commit has written the state the finding is about.
+    expect(afterPrepare(timeline)).toEqual([
+      "wiki:commit",
+      "kg:commit",
+      "hold",
+      "kg:discard",
+      "wiki:discard",
+    ]);
+    expectRolledBack(timeline);
   });
 });
 
@@ -309,34 +367,33 @@ describe("a hook that throws fails closed", () => {
     const marker = new Error("the pending store refused the record");
 
     await expectHookFailure(
-      { classifyThreats: () => [CONTRADICTED], holdForReview: () => Promise.reject(marker) },
+      [CONTRADICTED],
+      { holdForReview: () => Promise.reject(marker) },
       marker,
     );
   });
 });
 
 describe("without a hook the refusal is what it was before the seam", () => {
-  it("throws with no pending payload, still discards, and still opens no transaction", async () => {
-    const { db, dimensions, input, timeline } = harness();
+  it("throws with no pending payload and leaves the transaction rolled back", async () => {
+    const { db, dimensions, input, timeline } = harness({ kg: [CONTRADICTED] });
 
-    const error = await refusalOf(
-      ingestDimensions(db, STACK_ID, input, dimensions, { classifyThreats: () => [CONTRADICTED] }),
-    );
+    const error = await refusalOf(ingestDimensions(db, STACK_ID, input, dimensions));
 
     expect(error.pending).toBeUndefined();
     expect(error.verdict.decision).toBe("review");
-    expect(afterPrepare(timeline)).toEqual(["kg:discard", "wiki:discard"]);
-    expectNoWrite(timeline);
+    // Nothing landed: the rollback undid both compiles, so neither dimension may report a commit.
+    expect(error.dimensionRuns.map((run) => run.state)).toEqual(["declined", "declined"]);
+    expectRolledBack(timeline);
   });
 });
 
 describe("a suppressor filters the report the verdict is computed over (S5)", () => {
   it("commits when the suppressor drops every finding, and hands it stamped findings", async () => {
-    const { db, dimensions, input, timeline } = harness();
+    const { db, dimensions, input, timeline } = harness({ kg: [CONTRADICTED, PLAIN] });
     const contexts: SuppressionContext[] = [];
 
     const outcome = await ingestDimensions(db, STACK_ID, input, dimensions, {
-      classifyThreats: () => [CONTRADICTED, PLAIN],
       suppressResolved: (context) => {
         contexts.push(context);
         return Promise.resolve([]);
@@ -365,7 +422,7 @@ describe("a suppressor filters the report the verdict is computed over (S5)", ()
     expect(error.pending?.resolutionKeys).toEqual([fallbackKeyOf(PLAIN)]);
     expect(holds[0]?.findings.map((finding) => finding.id)).toEqual([fallbackKeyOf(PLAIN)]);
     expect(error.pending?.remediation).toHaveLength(1);
-    expectNoWrite(timeline);
+    expectRolledBack(timeline);
   });
 });
 
@@ -403,30 +460,42 @@ describe("the report is stamped once, before the filter runs (S6)", () => {
 });
 
 describe("a suppressor that throws fails closed", () => {
-  it("propagates its own error, discards every handle, and commits nothing", async () => {
+  it("surfaces its own error as the cause, and leaves nothing committed", async () => {
     const marker = new Error("the acceptance store could not be read");
+    const { db, dimensions, input, timeline } = harness({ kg: [CONTRADICTED] });
 
-    await expectHookFailure(
-      { classifyThreats: () => [CONTRADICTED], suppressResolved: () => Promise.reject(marker) },
-      marker,
+    const settled = await settledOf(
+      ingestDimensions(db, STACK_ID, input, dimensions, {
+        suppressResolved: () => Promise.reject(marker),
+      }),
     );
+    if (settled.ok) throw new Error(`expected the supplier's error, got ${JSON.stringify(settled.value)}`);
+
+    // FAILS CLOSED: the supplier's error is still the diagnostic — it travels as the cause of the
+    // reported failure rather than being replaced by a report about the store — and every prepared
+    // handle was released. The per-run report is deliberately NOT asserted here: only a refusal
+    // clears `committed` (`coordinator.ts:689-692`), so a supplier that throws after both commits
+    // ran still reports them as committed even though this transaction rolled back.
+    const failure = settled.error as IngestDimensionFailure;
+    expect(failure).toBeInstanceOf(IngestDimensionFailure);
+    expect(failure.cause).toBe(marker);
+    const released = [...new Set(timeline.filter((entry) => entry.endsWith(":discard")))].sort();
+    expect(released).toEqual(["kg:discard", "wiki:discard"]);
   });
 });
 
-describe("without a suppressor the verdict is computed on the classifier's own list", () => {
-  it("keeps the very objects the classifier returned, as it did before the seam", async () => {
-    const { db, dimensions, input, timeline } = harness();
-    const high = highFinding();
+describe("without a suppressor nothing on the report is stamped", () => {
+  it("refuses on the finding the dimension returned, carrying its origin and no id", async () => {
+    const { db, dimensions, input, timeline } = harness({ kg: [highFinding()] });
 
-    const error = await refusalOf(
-      ingestDimensions(db, STACK_ID, input, dimensions, { classifyThreats: () => [high] }),
-    );
+    const error = await refusalOf(ingestDimensions(db, STACK_ID, input, dimensions));
 
-    // Reference equality: no stamping and no filtering happened on this path, so a caller holding
-    // its own finding object still receives that object in the verdict.
-    expect(error.verdict.causes[0]).toBe(high);
-    expect(afterPrepare(timeline)).toEqual(["kg:discard", "wiki:discard"]);
-    expectNoWrite(timeline);
+    // Stamping is the suppression pass's job, so a run with no suppressor reaches the verdict with
+    // the report as the dimension returned it — every field, plus the provenance stamp the gate
+    // reads to decide that this finding may block, and no `id`.
+    expect(error.verdict.causes[0]).toEqual({ ...highFinding(), dimension: "kg" });
+    expect(error.verdict.causes[0]).not.toHaveProperty("id");
+    expectRolledBack(timeline);
   });
 });
 

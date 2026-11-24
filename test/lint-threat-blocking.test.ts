@@ -14,7 +14,7 @@
  * rows. `DatabaseHandle` is a structural interface - `execute` and `transaction` - so a recorder
  * satisfies it with no cast and no database.
  *
- * ## Why the blocking producer is a fixture
+ * ## Why the blocking producer is a fixture, and why it is reported by the KG
  *
  * No production rule produces a `HIGH` threat (S3, S11): the shipped `error` rules report real
  * defects and are not refusals, and the first production producer is the contradiction engine,
@@ -22,6 +22,14 @@
  * mechanism is proven here by `fixture-high-threat`, a rule name that exists ONLY in this file. The
  * last case scans the wiki sources for that name, which is what keeps the fixture honest: the day a
  * production rule declares `HIGH`, the evidence a human reviews is a rule, not this fixture.
+ *
+ * ## Why the same fixture is PROVEN not to block when the wiki reports it
+ *
+ * The human's rule is that the wiki dimension has no blocking tier: its findings are `MEDIUM` or
+ * `LOW`, and only the KG can report a `HIGH`. So the fixture is driven through BOTH dimensions -
+ * a `wiki` run that reports it must still commit, and a `kg` run that reports it must still refuse -
+ * because a blocking branch that fires on the wiki side is the defect, and a test that only ever
+ * asks one dimension cannot tell the two apart.
  *
  * ## Why the MEDIUM cases are here rather than in a rule's own suite
  *
@@ -110,19 +118,29 @@ interface DimensionRecord {
 }
 
 /**
- * A dimension that prepares a handle and records what the coordinator asked it to do.
+ * A dimension that prepares a handle, records what the coordinator asked it to do, and reports the
+ * findings its own lint produced over the state its commit wrote.
  *
  * @param name - Which dimension this is.
  * @param record - The recorder to append to.
+ * @param findings - What this dimension's run reports, or `undefined` for a clean run.
  * @returns A dimension satisfying the port, with no storage behind it.
  */
-function recordingDimension(name: DimensionName, record: DimensionRecord): Dimension {
+function recordingDimension(
+  name: DimensionName,
+  record: DimensionRecord,
+  findings?: readonly LintResult[],
+): Dimension {
   return {
     name,
     prepare: () => Promise.resolve({ unchanged: false, handle: { dimension: name } }),
     commit: () => {
       record.commits.push(name);
-      return Promise.resolve({ idempotencyKey: `${name}-key`, summary: `${name} committed` });
+      return Promise.resolve({
+        idempotencyKey: `${name}-key`,
+        summary: `${name} committed`,
+        ...(findings === undefined ? {} : { findings }),
+      });
     },
     discard: () => {
       record.discards.push(name);
@@ -144,15 +162,20 @@ interface Harness {
 /**
  * Build one ingest's fixtures, fresh per case.
  *
+ * @param reports - What each dimension's own lint reports over the state its commit wrote, keyed by
+ * dimension name. A dimension left out of the map is a clean run.
  * @returns The harness a case drives.
  */
-function harness(): Harness {
+function harness(reports: Partial<Record<DimensionName, readonly LintResult[]>> = {}): Harness {
   const record: DatabaseRecord = { transactions: 0, statements: 0 };
   const wanted: DimensionRecord = { commits: [], discards: [] };
   return {
     record,
     db: recordingDatabase(record),
-    dimensions: [recordingDimension("wiki", wanted), recordingDimension("kg", wanted)],
+    dimensions: [
+      recordingDimension("wiki", wanted, reports.wiki),
+      recordingDimension("kg", wanted, reports.kg),
+    ],
     wanted,
     input: {
       source: "sources/fixture.md",
@@ -184,17 +207,12 @@ async function refusalOf(run: Promise<unknown>): Promise<IngestBlockedByThreat> 
   return settled.error;
 }
 
-describe("a HIGH threat refuses the ingest (S6, S11)", () => {
+describe("a KG-origin HIGH refuses the ingest (S6, S11)", () => {
   it("rejects with the named refusal, and the verdict names the fixture finding alone", async () => {
-    const { db, dimensions, input } = harness();
     const high = fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH");
-    const medium = fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM");
+    const { db, dimensions, input } = harness({ kg: [high] });
 
-    const error = await refusalOf(
-      ingestDimensions(db, STACK_ID, input, dimensions, {
-        classifyThreats: () => [medium, high],
-      }),
-    );
+    const error = await refusalOf(ingestDimensions(db, STACK_ID, input, dimensions));
 
     // The declared string, character for character, and the same string on the error itself.
     expect(INGEST_BLOCKED_BY_THREAT_MESSAGE).toBe(
@@ -204,25 +222,52 @@ describe("a HIGH threat refuses the ingest (S6, S11)", () => {
     // The refusal reuses the existing failure record rather than adding a second one (S6).
     expect(error).toBeInstanceOf(IngestDimensionFailure);
     expect(error.verdict.decision).toBe("review");
-    // The cause is NAMED: the high finding, and not the medium one beside it.
-    expect(error.verdict.causes).toHaveLength(1);
-    expect(error.verdict.causes[0]).toBe(high);
-    expect(error.verdict.causes).not.toContain(medium);
+    // The cause is NAMED: the one finding the graph dimension reported.
+    expect(error.verdict.causes.map((cause) => cause.rule)).toEqual([FIXTURE_HIGH_THREAT]);
   });
 
-  it("writes nothing: no dimension commits, and no transaction is ever opened", async () => {
-    const { db, record, wanted, dimensions, input } = harness();
+  it("leaves nothing committed: both dimensions report declined and release their handles", async () => {
+    const { db, record, wanted, dimensions, input } = harness({
+      kg: [fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH")],
+    });
 
-    await refusalOf(
-      ingestDimensions(db, STACK_ID, input, dimensions, {
-        classifyThreats: () => [fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH")],
-      }),
-    );
+    const error = await refusalOf(ingestDimensions(db, STACK_ID, input, dimensions));
 
-    expect(wanted.commits).toEqual([]);
-    expect(record.transactions).toBe(0);
-    // The prepared handles are discarded through the rollback that already existed (S6).
+    // The refusal is the transaction's own rollback, so nothing may be reported as committed.
+    expect(error.dimensionRuns.map((run) => run.state)).toEqual(["declined", "declined"]);
     expect(wanted.discards).toEqual(["kg", "wiki"]);
+    expect(record.transactions).toBe(1);
+  });
+});
+
+describe("a wiki-origin HIGH does not block: the wiki has no blocking tier", () => {
+  it("reports the finding and still commits both dimensions", async () => {
+    const { db, record, wanted, dimensions, input } = harness({
+      wiki: [fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH")],
+    });
+
+    const outcome = await ingestDimensions(db, STACK_ID, input, dimensions);
+
+    // The finding was REPORTED by the wiki run (S4): the linter still runs, and its finding reached
+    // the fold. What it may not do is decide the run, whatever tier it declares.
+    expect(outcome.dimensionRuns.map((run) => run.state)).toEqual(["committed", "committed"]);
+    expect(wanted.commits).toEqual(["wiki", "kg"]);
+    expect(wanted.discards).toEqual([]);
+    expect(record.transactions).toBe(1);
+    expect([...outcome.summaries.keys()]).toEqual(["wiki", "kg"]);
+  });
+});
+
+describe("a classifier's finding is wiki-origin: reported, never blocking", () => {
+  it("completes and commits when the classifier reports a HIGH", async () => {
+    const run = await completedIngest(() => [fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH")]);
+
+    // The classifier IS the wiki linter's output, so its findings are wiki-origin too: they flow
+    // into the report and cannot form a verdict.
+    expect(run.commits).toEqual(["wiki", "kg"]);
+    expect(run.discards).toEqual([]);
+    expect(run.transactions).toBe(1);
+    expect(run.dimensionStates).toEqual(["committed", "committed"]);
   });
 });
 
@@ -301,9 +346,13 @@ describe("a MEDIUM threat does not block (the yellow tier)", () => {
   it("completes and commits for a finding that declares MEDIUM", async () => {
     const run = await completedIngest(() => [fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM")]);
 
+    // The observable effect, not just "no throw": the transaction ran once and BOTH dimensions
+    // reported a commit, which is what a reintroduced blocking branch would take away.
     expect(run.commits).toEqual(["wiki", "kg"]);
     expect(run.discards).toEqual([]);
     expect(run.dimensionStates).toEqual(["committed", "committed"]);
+    expect(run.summaries).toEqual(["wiki", "kg"]);
+    expect(run.transactions).toBe(1);
   });
 
   it("completes and commits for an error-severity finding left at its default", async () => {

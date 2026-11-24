@@ -9,18 +9,25 @@
  * S4's requirement is about what survives the response: "the justification may arrive via api or
  * mcp", so the record has to be durable BEFORE the throw, and every handle has to be released
  * after it. Both halves are observable without a database: the refusal carries `pending.token`,
- * `.llmwiki/pending-resolutions/<token>.json` exists with the held artifact, and the fake
- * dimension reports that `commit` never ran while `discard` did.
+ * `.llmwiki/pending-resolutions/<token>.json` exists with the held artifact, and the fakes report
+ * that every handle was released while no projection ever reached disk.
  *
  * ## Why a fake dimension and an injected port
  *
- * The wiki dimension that ships is Postgres-backed, and the half of this task that matters is
- * BEFORE any row: `prepare` runs, the verdict refuses, nothing commits. An port injected through
- * the service's own seam therefore proves the wiring exactly — the handle the coordinator holds
- * is the value that lands in the record — while the assertions stay about behaviour rather than
- * about a row count. The `HIGH` finding is supplied through the service's `classifyThreats`
- * pass-through for the same reason: no production rule emits `HIGH` yet, and this file must not
- * invent one.
+ * The wiki dimension that ships is Postgres-backed, and the half of this task that matters is the
+ * one around the verdict: `prepare` runs, both compiles commit inside ONE transaction, the verdict
+ * refuses, and that transaction is what rolls back. An port injected through the service's own seam
+ * therefore proves the wiring exactly — the handle the coordinator holds is the value that lands in
+ * the record — while the assertions stay about behaviour rather than about a row count.
+ *
+ * ## Why the `HIGH` is reported by a `kg` double
+ *
+ * The human's rule is that the wiki dimension has no `HIGH` tier: its findings are `MEDIUM` or
+ * `LOW`, and only a `kg`-origin `HIGH` may refuse an ingest (`BLOCKING_DIMENSIONS` in
+ * `dimensions/coordinator.ts`). A classifier's findings are wiki-origin and REPORT ONLY, so the
+ * run this file pins a hold for has to reach the verdict through the dimension that owns the
+ * blocking tier. No production rule emits `HIGH` yet, and this file must not invent one: the
+ * fixture below is what supplies it, exactly as `test/lint-threat-blocking.test.ts` does.
  *
  * ## Why the ungated file-authority path is pinned HERE
  *
@@ -39,7 +46,7 @@ import type { DimensionsPort } from "../../sdk/core-types.js";
 import type { CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "../../dimensions/types.js";
 import type { StoredWikiWrite } from "../../dimensions/wiki/store-dimension.js";
 import type { LintResult } from "../../linter/types.js";
-import { ingestSourceWithDimensions, type IngestRunOptions } from "./service.js";
+import { ingestSourceWithDimensions } from "./service.js";
 import {
   InvalidPendingResolutionInputError,
   createPendingResolution,
@@ -93,9 +100,9 @@ async function entriesOrNone(dir: string): Promise<readonly string[]> {
   return [...(await readdir(dir).catch(() => [] as string[]))].sort();
 }
 
-/** What the fake dimension recorded about its own write lifecycle. */
+/** What the fake wiki dimension recorded about its own write lifecycle. */
 interface WriteRecord {
-  /** How many times `commit` ran. A refusal must leave this at zero. */
+  /** How many times `commit` ran. A refused run still committed, so this stays at one. */
   commits: number;
   /** How many times `discard` ran. A held refusal releases the handle once. */
   discards: number;
@@ -135,9 +142,33 @@ function fakeWikiDimension(record: WriteRecord, root: string): Dimension {
   };
 }
 
+/**
+ * A `kg` dimension that reports the findings a case is about, and writes nothing itself.
+ *
+ * The blocking tier lives here and nowhere else: a `kg`-origin `HIGH` is the only finding that may
+ * form a verdict. It prepares a handle anyway, because a released handle is one of the facts a
+ * refused run has to show.
+ *
+ * @param findings - What this run's own lint reports over the state its commit wrote.
+ * @returns A dimension satisfying the port, with no storage behind it.
+ */
+function fakeKgDimension(findings: readonly LintResult[]): Dimension {
+  return {
+    name: "kg",
+    prepare: async (): Promise<PreparedWrite> => ({ unchanged: true, handle: { dimension: "kg" } }),
+    commit: async (): Promise<CommittedWrite> => ({
+      idempotencyKey: "fixture-kg",
+      summary: "kg:committed",
+      findings,
+    }),
+    discard: async (): Promise<void> => undefined,
+    forget: async (): Promise<void> => undefined,
+  };
+}
+
 /** The dimensions this run may write, as the caller's own port would answer. */
-function portOf(dimension: Dimension): DimensionsPort<Dimension> {
-  return { resolve: () => [dimension] };
+function portOf(...dimensions: readonly Dimension[]): DimensionsPort<Dimension> {
+  return { resolve: () => [...dimensions] };
 }
 
 /** A blocking finding: a contradiction, so the record resolves on its `cck:` key (S7). */
@@ -168,36 +199,31 @@ function mediumFinding(): LintResult {
   };
 }
 
-/** The classifier a case supplies; zero arguments is the declared signature, narrowed. */
-type Classifier = IngestRunOptions["classifyThreats"];
-
 /**
  * Run one row-backed ingest through the service, returning the failure rather than throwing.
  *
  * @param root - Project root.
  * @param source - The source file to ingest.
- * @param record - The recorder the fake dimension writes into.
- * @param classifyThreats - The findings the run must act on.
+ * @param record - The recorder the fake wiki dimension writes into.
+ * @param findings - What the run's `kg` dimension reports, so the verdict has something to act on.
  * @returns The rejection reason, or `null` when the ingest resolved.
  */
 async function runIngest(
   root: string,
   source: string,
   record: WriteRecord,
-  classifyThreats: Classifier,
+  findings: readonly LintResult[],
 ): Promise<unknown> {
-  const runOptions: IngestRunOptions = { classifyThreats };
   // `process.env` on purpose: the coordinator opens its transaction on the handle this service
-  // built, so a run that COMMITS needs the worker's database. A blocked run never opens one, so
-  // the block cases are asserted without a single query reaching it.
+  // built, so a run that COMMITS needs the worker's database. A refused run rolls that transaction
+  // back, so both compiles run and the projection never does.
   return ingestSourceWithDimensions(
     root,
     source,
     undefined,
     process.env,
     { stackId: STACK_ID },
-    portOf(fakeWikiDimension(record, root)),
-    runOptions,
+    portOf(fakeWikiDimension(record, root), fakeKgDimension(findings)),
   ).then(() => null, (error: unknown) => error);
 }
 
@@ -253,12 +279,12 @@ beforeEach(() => {
   ulidOverride.suffix = null;
 });
 
-describe("a HIGH threat blocking an ingest", () => {
+describe("a KG-origin HIGH threat blocking an ingest", () => {
   it("returns a token and leaves the blocked write durable on disk", async () => {
     const { root, source } = await makeProject();
     const record = newRecord();
 
-    const error = await runIngest(root, source, record, () => [contradictionFinding()]);
+    const error = await runIngest(root, source, record, [contradictionFinding()]);
     const pending = pendingOf(error);
 
     expect(pending.token).toMatch(/^res_[A-Za-z0-9]+$/);
@@ -281,16 +307,17 @@ describe("a HIGH threat blocking an ingest", () => {
     expect(stored?.artifact.input.source).toBe(source);
     expect(stored?.artifact.writeStatus).toBe("created");
 
-    // Nothing was written and the handle was released: no commit, one discard, no projection.
-    expect(record.commits).toBe(0);
+    // The compile ran and the refusal is that transaction's rollback, so no projection reached
+    // disk and the handle was released.
+    expect(record.commits).toBe(1);
     expect(record.discards).toBe(1);
     expect(await entriesOrNone(path.join(root, "sources"))).toEqual([]);
   }, 30_000);
 
   it("blocks again on a second attempt and leaves the first record untouched", async () => {
     const { root, source } = await makeProject();
-    const first = pendingOf(await runIngest(root, source, newRecord(), () => [contradictionFinding()]));
-    const second = pendingOf(await runIngest(root, source, newRecord(), () => [contradictionFinding()]));
+    const first = pendingOf(await runIngest(root, source, newRecord(), [contradictionFinding()]));
+    const second = pendingOf(await runIngest(root, source, newRecord(), [contradictionFinding()]));
 
     // Nothing is consulted or consumed by a second attempt: the human has still not answered.
     expect(second.token).not.toBe(first.token);
@@ -304,7 +331,7 @@ describe("an ingest nothing refuses", () => {
     const { root, source } = await makeProject();
     const record = newRecord();
 
-    const error = await runIngest(root, source, record, () => []);
+    const error = await runIngest(root, source, record, []);
 
     expect(error).toBeNull();
     expect(record.commits).toBe(1);
@@ -317,7 +344,7 @@ describe("an ingest nothing refuses", () => {
     const { root, source } = await makeProject();
     const record = newRecord();
 
-    const error = await runIngest(root, source, record, () => [mediumFinding()]);
+    const error = await runIngest(root, source, record, [mediumFinding()]);
 
     expect(error).toBeNull();
     expect(record.commits).toBe(1);
@@ -333,7 +360,7 @@ describe("an ingest nothing refuses", () => {
     });
     expect(await pendingRecords(root)).toEqual([`${expired.token}.json`]);
 
-    const error = await runIngest(root, source, newRecord(), () => []);
+    const error = await runIngest(root, source, newRecord(), []);
 
     expect(error).toBeNull();
     expect(await pendingRecords(root)).toEqual([]);

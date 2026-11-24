@@ -52,6 +52,11 @@ import {
   IngestBlockedByThreat,
   ingestDimensions,
 } from "./coordinator.js";
+// The recording handle is the one the two provenance pins also build their ingests from: it was
+// spelled out here and in both of them, and `fallow:ci` counted the copies as a clone group (L14 of
+// `odd/tasks/wiki-medium-only.md`). That module declares no findings, so this file's `HIGH`
+// fixture stays here, which is what keeps `S4: a wiki-only change can never block` below honest.
+import { recordingDatabase } from "./finding-provenance.fixtures.js";
 import type { AttemptReporter } from "../services/ingest/jobs/types.js";
 import type { LintResult } from "../linter/types.js";
 import type { Dimension, DimensionInput } from "./types.js";
@@ -243,23 +248,6 @@ function dimensionsFor(
 }
 
 /**
- * A database handle that records instead of writing.
- *
- * @param record - Counter the case reads afterwards.
- * @returns A handle `ingestDimensions` cannot tell from a real one.
- */
-function recordingDatabase(record: { transactions: number }): DatabaseHandle {
-  const handle: DatabaseHandle = {
-    execute: () => Promise.resolve([] as never),
-    transaction: <T>(run: (tx: DatabaseHandle) => Promise<T>): Promise<T> => {
-      record.transactions += 1;
-      return run(handle);
-    },
-  };
-  return handle;
-}
-
-/**
  * Leave a Stack holding one COMMITTED ingest of every table either dimension writes.
  *
  * @param stack - The provisioned Stack.
@@ -433,26 +421,25 @@ describe("the retry predicate", () => {
   });
 });
 
-describe("the pre-existing classifier refusal", () => {
-  it("still refuses before any transaction is opened, with the same payload", async () => {
+describe("a classifier's HIGH is wiki-origin: reported, never blocking", () => {
+  it("commits both dimensions instead of refusing before the transaction", async () => {
     const record = { transactions: 0 };
     const calls: string[] = [];
-    const failure = ingestDimensions(
+    const outcome = await ingestDimensions(
       recordingDatabase(record),
       FAKE_STACK_ID,
       inputFor("classifier"),
       [healthyDimension("wiki", calls), healthyDimension("kg", calls)],
       { classifyThreats: () => [highThreatOver("classified-before-the-compile")] },
     );
-    // PRESERVE: a classifier that refuses needs no transaction, no commit and no rollback, and
-    // `test/lint-threat-blocking.test.ts` pins that count at zero. The payload is unchanged.
-    const refusal = await refusalOf(failure);
-    expect(refusal.verdict.causes.map((cause) => cause.message)).toEqual([
-      `${FIXTURE_HIGH_THREAT} saw the row the compile wrote`,
-    ]);
-    expect(refusal.pending).toBeUndefined();
-    expect(record.transactions).toBe(0);
-    expect(calls).toEqual([]);
+    // The rule changed under this case and the assertion follows it: `classifyThreats` is the WIKI
+    // linter's output, so what it returns is wiki-origin and can never form a blocking verdict
+    // (`CLASSIFIER_DIMENSION` in `coordinator.ts`) - the wiki has no `HIGH` tier. What must NOT
+    // happen is the old pre-transaction refusal, so the run completes and both dimensions commit.
+    expect(outcome.dimensionRuns.map((run) => run.state)).toEqual(["committed", "committed"]);
+    expect(calls).toEqual(["wiki", "kg"]);
+    expect([...outcome.summaries.keys()]).toEqual(["wiki", "kg"]);
+    expect(record.transactions).toBe(1);
   });
 });
 

@@ -71,23 +71,35 @@
  *                                                 error rethrown.
  *   - the process dies at any point            -> the transaction never committed,
  *                                                 so Postgres leaves nothing behind.
- *   - the verdict is `review`                  -> nothing committed and nothing written, in two
- *                                                 shapes that differ only in WHERE the decision
- *                                                 is taken: a classifier's refusal is decided
- *                                                 before the transaction opens (no commit ever
- *                                                 runs), while a finding a DIMENSION reported is
- *                                                 decided inside the transaction, so the refusal
- *                                                 is that transaction's rollback. Either way the
- *                                                 prepared handles are discarded and the run
- *                                                 throws {@link IngestBlockedByThreat}, which
- *                                                 names the findings that refused it.
+ *   - the verdict is `review`                  -> nothing committed and nothing written. The
+ *                                                 decision is taken inside the transaction, so the
+ *                                                 refusal IS that transaction's rollback, the
+ *                                                 prepared handles are discarded, and the run
+ *                                                 throws {@link IngestBlockedByThreat}, which names
+ *                                                 the findings that refused it. Only a `kg`-origin
+ *                                                 `HIGH` reaches it: the wiki dimension has no
+ *                                                 blocking tier, so its findings are reported and
+ *                                                 never decide a run (see {@link BLOCKING_DIMENSIONS}).
  */
 
 import { sql } from "drizzle-orm";
 import { lintVerdict, type DatabaseHandle, type LintDecision, type LintVerdict } from "@repo/foundation";
 import type { LintResult } from "../linter/types.js";
-import { stampLintFindingIds, type IdentifiedLintResult } from "../linter/finding-id.js";
-import type { AfterCommitEffect, CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "./types.js";
+import type { IdentifiedLintResult } from "../linter/finding-id.js";
+import {
+  reconcileWithReport,
+  stampedDimensionOf,
+  stampedFindingsOf,
+  type DimensionFinding,
+} from "./provenance.js";
+import type {
+  AfterCommitEffect,
+  CommittedWrite,
+  Dimension,
+  DimensionInput,
+  DimensionName,
+  PreparedWrite,
+} from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
 import type { DimensionRunReport } from "./report.js";
 import {
@@ -117,6 +129,14 @@ interface DimensionRun {
   prepared: PreparedWrite | null;
   committed: CommittedWrite | null;
   /**
+   * The findings this run's own commit reported, each stamped with THIS dimension's name.
+   *
+   * Recorded beside `committed` rather than read back out of it, because the stamp is what the
+   * verdict gate needs and {@link CommittedWrite.findings} carries no dimension: provenance is a
+   * fact about the run, so it is recorded where the run produced it (see {@link recordCommit}).
+   */
+  reported: readonly DimensionFinding[];
+  /**
    * Message of the error this dimension threw, once it threw one.
    *
    * Recorded so the report can name the dimension that ACTUALLY failed instead of
@@ -124,6 +144,71 @@ interface DimensionRun {
    * transaction attempt so a retry that succeeds leaves no stale failure behind.
    */
   failure: string | undefined;
+}
+
+/**
+ * The dimensions whose findings may form a blocking verdict.
+ *
+ * ONE member, and it is the requirement: the wiki dimension has no `HIGH` tier, so only the KG can
+ * report a finding that refuses an ingest. A dimension listed here can block; a dimension absent
+ * from it is reported and never blocks, which is the safe side of the default to forget.
+ */
+const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
+
+/**
+ * The dimension a classifier's findings belong to.
+ *
+ * `classifyThreats` is the WIKI linter's output - `services/ingest/service.ts` forwards it, and the
+ * first production supplier is a wiki-side contradiction engine - so its findings are wiki-origin:
+ * folded into the same report as a dimension's own, and ineligible to form a verdict for the same
+ * reason. That is why the classifier's list can no longer refuse anything, and why the
+ * pre-transaction refusal is gone rather than left unreachable.
+ */
+const CLASSIFIER_DIMENSION: DimensionName = "wiki";
+
+/**
+ * Whether a finding carrying this provenance may form a blocking verdict.
+ *
+ * A finding that carries NO provenance - a hook that answered with an object it rebuilt from
+ * nothing - is NOT eligible: a refusal whose origin cannot be stated is exactly what this gate
+ * exists to prevent. That is the safe direction, because an unstated origin may be the wiki, and
+ * the wiki dimension never blocks (S1).
+ *
+ * @param dimension - The dimension that produced the finding, or `undefined` when unknown.
+ * @returns `true` only for a dimension in {@link BLOCKING_DIMENSIONS}.
+ */
+function mayFormBlockingVerdict(dimension: DimensionName | undefined): boolean {
+  return dimension !== undefined && BLOCKING_DIMENSIONS.includes(dimension);
+}
+
+/**
+ * Record what one dimension's commit reported, stamping its findings with its own name HERE.
+ *
+ * The stamp happens at the moment the run produces its findings and not at the fold, so the value
+ * that decides the verdict is the one the run itself supplied and no later reader has to infer it.
+ *
+ * @param run - The run whose commit just returned.
+ * @param committed - What that commit reported.
+ */
+function recordCommit(run: DimensionRun, committed: CommittedWrite): void {
+  run.committed = committed;
+  run.reported = (committed.findings ?? []).map((finding) => ({
+    ...finding,
+    dimension: run.dimension.name,
+  }));
+}
+
+/**
+ * Forget what a rolled-back attempt committed, findings included.
+ *
+ * Both fields move together on purpose: a `committed` left behind without its findings would let a
+ * stale report reach the next attempt's fold, and findings with no commit are a report about nothing.
+ *
+ * @param run - The run an attempt left behind.
+ */
+function clearCommit(run: DimensionRun): void {
+  run.committed = null;
+  run.reported = [];
 }
 
 /**
@@ -138,8 +223,8 @@ interface DimensionRun {
  * observer that throws is the observer's bug, not the ingest's failure, and
  * `service.ts` is what guarantees that by wrapping every call. The one member that is
  * not an observer is {@link IngestDimensionsOptions.classifyThreats}: it is the
- * classifier whose verdict can refuse the run, which is the whole point of a blocking
- * tier (see below for why nothing supplies it yet).
+ * classifier whose findings join the fold, and it is REPORT-ONLY since the wiki has no
+ * blocking tier (see {@link CLASSIFIER_DIMENSION}).
  */
 export interface IngestDimensionsOptions {
   /** Observe the transaction's retry attempts. */
@@ -147,7 +232,7 @@ export interface IngestDimensionsOptions {
   /** ISO-8601 clock, injected so a test can pin attempt timestamps. */
   readonly now?: () => string;
   /**
-   * Classify this ingest's findings into the verdict the ingest acts on.
+   * Classify this ingest's own findings, which join the report the fold judges.
    *
    * THE WIKI INGEST SERVICE SUPPLIES ONE ON EVERY RUN, and that is what makes the field do
    * anything: `services/ingest/service.ts` defaults it to the wiki dimension's own
@@ -156,13 +241,22 @@ export interface IngestDimensionsOptions {
    * wins over that default, because a caller (and the fixtures that pin a threat) decide the report
    * themselves.
    *
-   * The default one is still a report rather than a refusal: no production wiki rule declares
-   * `HIGH` (the threat axis defaults `error` to the yellow `MEDIUM`), so what it returns proceeds.
+   * REPORT-ONLY, and that is the human's rule rather than a present gap: a classifier is the wiki
+   * linter's output, so what it returns is wiki-origin ({@link CLASSIFIER_DIMENSION}), and a
+   * wiki-origin finding is reported and can never form a blocking verdict. A `HIGH` it declares
+   * therefore reaches the fold, is counted in the observation the run carries out
+   * ({@link IngestLintObservation}), and the run still commits.
+   *
+   * No production wiki rule declares `HIGH` today (the threat axis defaults `error` to the yellow
+   * `MEDIUM`), so what the default classifier returns proceeds; the fixtures in
+   * `test/lint-threat-blocking.test.ts` are the suppliers that declare one, which is how the
+   * report-only rule is observable at all. An absent field means `[]`, and an empty report adds
+   * nothing to the fold.
    *
    * The classifier CLASSIFIES and never writes: it receives the input and returns findings.
-   * {@link ingestDimensions} is what turns a `review` verdict into a refusal, which is the
-   * one-detector-one-decision split - a lint surface that could refuse on its own would be a
-   * second gate with its own idea of what blocks.
+   * {@link ingestDimensions} is what folds them, which is the one-detector-one-decision split - a
+   * lint surface that could decide on its own would be a second gate with its own idea of what
+   * blocks.
    */
   readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
   /**
@@ -186,17 +280,19 @@ export interface IngestDimensionsOptions {
    * The symmetric seam to {@link IngestDimensionsOptions.holdForReview}, and inverted for the same
    * reason: the coordinator is storage-agnostic — it cannot read an acceptance store and names
    * none — so the caller that owns the decisions answers which of these findings are already
-   * resolved. The coordinator STAMPS the findings once before calling it and computes the verdict
-   * on exactly what comes BACK, which is why a hook that returns an empty list lets the ingest
+   * resolved. The coordinator STAMPS the findings once before calling it and judges exactly the
+   * findings that come BACK, which is why a hook that returns an empty list lets the ingest
    * commit: that is the whole point of S5, and the reason this runs BEFORE `lintVerdict` instead
-   * of after it.
+   * of after it. What comes BACK is reconciled with the stamped report by the finding's own `id`
+   * ({@link reviewedFindings}), so a hook that answers with COPIES decides the run exactly as one
+   * that hands back the objects it was given.
    *
    * The hook READS decisions that already exist and filters a list. It never writes, commits or
    * classifies: a suppressor that could persist something would be a second writer on the path a
    * human's decision already owns.
    *
-   * ABSENT means today's behaviour, unchanged: the verdict is computed over the classifier's own
-   * list, which is neither stamped nor filtered on this path.
+   * ABSENT means today's behaviour, unchanged: there is no filter, so the report is judged as it
+   * arrived and was never stamped on this path.
    */
   readonly suppressResolved?: SuppressResolved;
 }
@@ -242,9 +338,16 @@ export interface IngestOutcome {
  * The lint observation one settled ingest carries out to its caller.
  *
  * It holds the two facts the coordinator already computed and used to throw away: the decision the
- * gate acted on, and the findings that decision was computed from. Both are the POST-REVIEW values
- * and not a re-derivation over the classifier's raw output: {@link refuseBeforeCommit} computes the
- * verdict over exactly the list the caller's suppression filter returned, and this is that verdict.
+ * gate acted on, and the findings that decision was formed over. Both are the POST-REVIEW values
+ * and not a re-derivation over the classifier's raw output: {@link judgeCompiledState} reviews the
+ * folded report through the caller's suppression filter, and this is what that pass produced.
+ *
+ * `findings` is the WHOLE surviving report, and not only the part that could refuse the run. The two
+ * are different facts on purpose: the wiki dimension has no blocking tier, so a wiki-origin finding
+ * is REPORTED here while being ineligible to form the decision, and a caller that counted only the
+ * blocking-eligible findings would report a wiki-only run as having observed nothing. `decision` is
+ * therefore formed from the eligible subset alone ({@link ReviewedFindings.eligible}), and the
+ * observation reports everything the gate saw.
  *
  * Deliberately narrow. No count by threat level, because a count is a derivation over
  * {@link IngestLintObservation.findings} that belongs to whichever contract publishes it; and no
@@ -410,16 +513,16 @@ async function commitInOneTransaction(
   db: DatabaseHandle,
   stackId: string,
   runs: readonly DimensionRun[],
-  judge: () => Promise<void>,
-): Promise<void> {
-  await db.transaction(async (tx) => {
+  judge: () => Promise<IngestLintObservation | undefined>,
+): Promise<IngestLintObservation | undefined> {
+  return db.transaction(async (tx) => {
     const scope = { tx: tx as unknown };
     await tx.execute(sql`select set_config('app.stack_id', ${stackId}, true)`);
     for (const run of runs) {
       // `prepare` assigns before this loop, so the guard is defensive.
       if (run.prepared === null) continue;
       try {
-        run.committed = await run.dimension.commit(run.prepared, scope);
+        recordCommit(run, await run.dimension.commit(run.prepared, scope));
       } catch (error) {
         // Recorded and rethrown immediately: control flow, retry count and which
         // dimensions run are unchanged, only the post-mortem gains a fact.
@@ -427,7 +530,7 @@ async function commitInOneTransaction(
         throw error;
       }
     }
-    await judge();
+    return judge();
   });
 }
 
@@ -451,6 +554,7 @@ async function commitInOneTransaction(
  * @param attempts - Optional observer of the attempts.
  * @param now - Clock for the observer.
  * @param judge - Fold of every dimension's reported findings; see {@link commitInOneTransaction}.
+ * @returns Whatever the judge produced on the attempt that committed.
  * @throws The LAST attempt's error, after every attempt rolled back, or the first
  *   {@link IngestReviewRefusal} unwrapped and without a second attempt.
  */
@@ -460,8 +564,8 @@ async function attemptWithRetry(
   runs: readonly DimensionRun[],
   attempts: AttemptReporter | undefined,
   now: () => string,
-  judge: () => Promise<void>,
-): Promise<void> {
+  judge: () => Promise<IngestLintObservation | undefined>,
+): Promise<IngestLintObservation | undefined> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_TX_ATTEMPTS; attempt += 1) {
     // A failed attempt leaves partial `committed` values behind; clearing them
@@ -469,14 +573,14 @@ async function attemptWithRetry(
     // failure message is cleared with them: an attempt that threw followed by a
     // retry that succeeds must report the SECOND outcome, not the first.
     for (const run of runs) {
-      run.committed = null;
+      clearCommit(run);
       run.failure = undefined;
     }
     attempts?.attemptStarted(attempt, now());
     try {
-      await commitInOneTransaction(db, stackId, runs, judge);
+      const observed = await commitInOneTransaction(db, stackId, runs, judge);
       attempts?.attemptSettled(attempt, now());
-      return;
+      return observed;
     } catch (error) {
       attempts?.attemptSettled(attempt, now(), errorMessageOf(error));
       if (error instanceof IngestReviewRefusal) throw error;
@@ -606,8 +710,10 @@ async function prepareEveryDimension(
  * @param input - Source identity, for the failure line.
  * @param attempts - Optional observer of the attempts.
  * @param now - Clock for the observer.
- * @param fold - What the in-transaction fold needs: the classifier's findings, the caller's
- *   suppression hook, and the caller's hold hook.
+ * @param fold - What the in-transaction fold needs: the classifier's findings, whether one ran, the
+ *   caller's suppression hook, and the caller's hold hook.
+ * @returns The lint observation the settled run carries, or `undefined` when no classifier was
+ *   supplied.
  * @throws The last attempt's error, wrapped with the attempt count.
  * @throws {IngestBlockedByThreat} when the fold refused the run from inside the transaction.
  */
@@ -619,16 +725,16 @@ async function commitOrReport(
   attempts: AttemptReporter | undefined,
   now: () => string,
   fold: VerdictFold,
-): Promise<void> {
+): Promise<IngestLintObservation | undefined> {
   try {
-    await attemptWithRetry(db, stackId, runs, attempts, now, () =>
+    return await attemptWithRetry(db, stackId, runs, attempts, now, () =>
       judgeCompiledState(stackId, runs, fold),
     );
   } catch (error) {
     if (error instanceof IngestReviewRefusal) {
       // The rollback already undid both dimensions, so nothing landed and no dimension may be
       // reported as committed. The hold is persisted from HERE, after the transaction closed.
-      for (const run of runs) run.committed = null;
+      for (const run of runs) clearCommit(run);
       await blockOnVerdict(stackId, error.reviewed, error.verdict, runs, fold.holdForReview);
     }
     const unresolved = await discardPreparedWrites(runs);
@@ -649,11 +755,17 @@ async function commitOrReport(
  * `stamped` is present only when a suppression pass ran, and that distinction is the whole reason
  * this shape exists: the hold must be built from the findings the report was STAMPED with, and
  * stamping again would renumber occurrences within a filtered subset (S6). `undefined` therefore
- * means "the classifier's own list, not stamped" — the path with no suppressor, which must stay
+ * means "the folded report, not stamped" — the path with no suppressor, which must stay
  * byte-identical to what it was before the seam existed.
  */
 interface ReviewedFindings {
+  /** The whole surviving report, in report order: what a refusal reports and a hold carries. */
   readonly findings: readonly LintResult[];
+  /**
+   * The survivors a blocking verdict may be formed from: the `kg`-origin ones (see
+   * {@link BLOCKING_DIMENSIONS}). Every finding is reported; only these can decide the run.
+   */
+  readonly eligible: readonly LintResult[];
   readonly stamped: readonly IdentifiedLintResult[] | undefined;
 }
 
@@ -665,29 +777,55 @@ interface ReviewedFindings {
  * called for an empty report: there is nothing to look up, and reading a decision store to filter
  * nothing would put a filesystem read on every ordinary ingest.
  *
- * A supplier that throws FAILS CLOSED, exactly as a throwing classifier does: no verdict was
- * reached about findings nobody could check, so the prepared handles are released and the supplier's
- * own error reaches the caller unwrapped — it is the diagnostic.
+ * A supplier that throws FAILS CLOSED, but NOT the way a throwing classifier does. This function is
+ * called from inside the transaction body, so the supplier's error leaves it as the transaction's
+ * own failure: the transaction rolls back, the prepared handles are released, and
+ * {@link commitOrReport} rethrows it as an {@link IngestDimensionFailure} whose `cause` is the
+ * supplier's error. The supplier's message therefore still reaches the caller and is still the
+ * diagnostic — it travels as the cause of the reported failure rather than being replaced by a
+ * report about the store — but it is WRAPPED, unlike `classifyThreats`, whose throw happens before
+ * the transaction opens and is the caller's own error unchanged.
+ *
+ * PROVENANCE SURVIVES THIS PASS, and it survives as DATA. {@link stampedFindingsOf} stamps the
+ * report once, and each stamped copy still carries the `dimension` recorded by the run that produced
+ * the finding ({@link DimensionFinding}), so the gate reads a survivor's origin off the value in
+ * hand ({@link stampedDimensionOf}). NOTHING HERE DEPENDS ON OBJECT IDENTITY: the answer is
+ * reconciled with the report by the stable `id` every candidate carries
+ * ({@link reconcileWithReport}), so a hook that answers with copies is answered for by the findings
+ * they name, and a hook that answers with objects naming nothing is reported and can never block —
+ * the safe direction, because an unstated origin may be the wiki, and the wiki has no blocking tier.
  *
  * @param stackId - The Stack this ingest was writing to.
- * @param findings - The classifier's own report, in its own order.
+ * @param findings - The folded report, in report order, each finding stamped with its dimension.
  * @param suppressResolved - The caller's filter hook, or `undefined` for no filtering at all.
  * @param runs - Dimensions this ingest touched, in canonical order.
- * @returns The list the verdict is computed over, plus the stamped list when one was produced.
+ * @returns The surviving report, the part of it a verdict may be formed from, plus the stamped list
+ *   when one was produced.
  */
 async function reviewedFindings(
   stackId: string,
-  findings: readonly LintResult[],
+  findings: readonly DimensionFinding[],
   suppressResolved: SuppressResolved | undefined,
   runs: readonly DimensionRun[],
 ): Promise<ReviewedFindings> {
   if (suppressResolved === undefined || findings.length === 0) {
-    return { findings, stamped: undefined };
+    return {
+      findings,
+      eligible: findings.filter((finding) => mayFormBlockingVerdict(finding.dimension)),
+      stamped: undefined,
+    };
   }
-  const stamped = stampLintFindingIds(stackId, findings);
+  const stamped = stampedFindingsOf(stackId, findings);
   try {
-    const kept = await suppressResolved({ stackId, findings: stamped });
-    return { findings: kept, stamped: kept };
+    const answered = await suppressResolved({ stackId, findings: stamped });
+    const survivors = reconcileWithReport(answered, stamped);
+    return {
+      findings: survivors,
+      eligible: survivors.filter((finding) =>
+        mayFormBlockingVerdict(stampedDimensionOf(finding)),
+      ),
+      stamped: survivors,
+    };
   } catch (error) {
     await discardPreparedWrites(runs);
     throw error;
@@ -702,8 +840,20 @@ async function reviewedFindings(
  * of them to the transaction and forget the other two.
  */
 interface VerdictFold {
-  /** The findings `options.classifyThreats` produced before the transaction opened. */
-  readonly classifierFindings: readonly LintResult[];
+  /**
+   * The findings `options.classifyThreats` produced before the transaction opened, each stamped with
+   * {@link CLASSIFIER_DIMENSION} as its origin.
+   */
+  readonly classifierFindings: readonly DimensionFinding[];
+  /**
+   * Whether a classifier was supplied at all, which is NOT the same fact as what it returned.
+   *
+   * A classifier that ran and found nothing is an observation ("lint ran over this document and
+   * nothing was reported"); a run with no classifier is no observation at all, and the caller must
+   * be able to tell them apart. The classifier's findings cannot answer this - `[]` is both shapes -
+   * so the fact travels here, from the one place that knows whether the option was supplied.
+   */
+  readonly lintRan: boolean;
   /** The caller's suppression filter, or `undefined` for none. */
   readonly suppressResolved: SuppressResolved | undefined;
   /** The caller's hold hook, or `undefined` for the unheld refusal. */
@@ -717,24 +867,44 @@ interface VerdictFold {
  * reported what it found, and here those reports are folded with the classifier's through ONE
  * stamping and suppression path, into the ONE verdict that decides the run.
  *
- * ## S4: only the KG dimension can report `HIGH`, and that is why a wiki-only change cannot block
+ * ## The verdict is formed from `kg`-origin findings only, and that IS the gate
  *
- * No production rule in either package declares `threat: "HIGH"` (`lint-stack.ts:100-107`;
- * `threatForSeverity` maps `error` to the yellow `MEDIUM`), and no production caller supplies
- * `classifyThreats`. So the findings this fold receives are, in production, all `MEDIUM` or lower:
- * the wiki dimension contributes no blocking producer and none is modelled here, and the blocking
- * class stays reachable only from a fixture until a rule declares it deliberately.
+ * Every finding reaches the report - the fold is what makes the report complete - but
+ * {@link lintVerdict} is asked about the `kg`-origin ones alone. The wiki dimension has no blocking
+ * tier, so a wiki finding that declared `HIGH` tomorrow would be REPORTED and could not decide the
+ * run; only the KG's `HIGH` refuses. Provenance travels with each finding from the run that
+ * produced it ({@link DimensionFinding}) and is read off each surviving value
+ * ({@link stampedDimensionOf}), so this gate never inspects a rule name, a prefix, an object's
+ * identity or its position.
  *
- * ## Why an empty report returns WITHOUT folding again
+ * ## Why the fold is skipped only when the WHOLE report is empty
  *
- * A dimension that reported nothing adds nothing, so the fold would recompute the verdict the
- * caller already computed over the classifier's own findings — and would call the suppression hook
- * a second time for an answer that cannot differ. Returning here is what keeps every pre-existing
- * run byte-identical, down to the number of times a caller's hook is asked.
+ * The report this function folds is the classifier's findings plus every dimension's, and it is
+ * skipped only when BOTH are empty. The classifier's half is the wiki linter's output: it can never
+ * form a blocking verdict ({@link CLASSIFIER_DIMENSION}), but it must still be REPORTED, so an
+ * empty DIMENSION report is not a reason to skip the fold — returning there would drop the
+ * classifier's findings out of the report entirely, and callers would read that as a clean run.
+ *
+ * With no classifier and no dimension finding the report is genuinely empty, nothing can be
+ * reported and no verdict can differ, so returning here is what keeps every pre-existing run
+ * byte-identical, down to the number of times a caller's hook is asked.
+ *
+ * ## What it hands back
+ *
+ * The observation the settled run carries out to its caller, or `undefined` when no classifier was
+ * supplied and lint therefore never ran. It is produced HERE rather than beside the commit because
+ * this is the one place the post-review report and the verdict over it exist: a caller that
+ * recomputed either one would be a second gate with its own idea of what was reviewed.
+ *
+ * A run whose folded report is EMPTY still answers when a classifier ran: `{ decision: "proceed",
+ * findings: [] }` is the observation "lint ran and found nothing", and it is a different fact from
+ * the `undefined` a run with no classifier answers. No suppression hook is consulted for that empty
+ * report, for the reason {@link reviewedFindings} states.
  *
  * @param stackId - The Stack this ingest is writing to.
  * @param runs - Dimensions this ingest committed on this transaction, in canonical order.
- * @param fold - The classifier's findings and the two caller hooks.
+ * @param fold - The classifier's findings, whether one ran, and the two caller hooks.
+ * @returns The lint observation this run carries, or `undefined` when no classifier was supplied.
  * @throws {IngestReviewRefusal} When the folded verdict refuses the run; the caller rethrows it out
  *   of the transaction body, which is what rolls both dimensions back.
  */
@@ -742,21 +912,22 @@ async function judgeCompiledState(
   stackId: string,
   runs: readonly DimensionRun[],
   fold: VerdictFold,
-): Promise<void> {
-  const reported = runs.flatMap((run) => run.committed?.findings ?? []);
-  if (reported.length === 0) return;
-  const reviewed = await reviewedFindings(
-    stackId,
-    [...fold.classifierFindings, ...reported],
-    fold.suppressResolved,
-    runs,
-  );
-  const verdict = lintVerdict(reviewed.findings);
+): Promise<IngestLintObservation | undefined> {
+  const folded = [...fold.classifierFindings, ...runs.flatMap((run) => run.reported)];
+  if (folded.length === 0) {
+    return fold.lintRan ? { decision: "proceed", findings: [] } : undefined;
+  }
+  const reviewed = await reviewedFindings(stackId, folded, fold.suppressResolved, runs);
+  const verdict = lintVerdict(reviewed.eligible);
   if (verdict.decision === "review") throw new IngestReviewRefusal(reviewed, verdict);
+  return fold.lintRan ? { decision: verdict.decision, findings: reviewed.findings } : undefined;
 }
 
 /**
  * Ask the caller's classifier for this ingest's findings, releasing what was prepared if it throws.
+ *
+ * The findings leave here stamped with {@link CLASSIFIER_DIMENSION}: a classifier is the wiki
+ * linter's output, so what it reports is wiki-origin and travels into the fold as report only.
  *
  * A classifier that threw is a FAILURE, not a refusal, and it must leave the run in the state a
  * throwing `prepare` leaves it in: the handles the other dimensions prepared are discarded, and the
@@ -773,46 +944,16 @@ async function classifyFindingsOf(
   input: DimensionInput,
   options: IngestDimensionsOptions,
   runs: readonly DimensionRun[],
-): Promise<readonly LintResult[]> {
+): Promise<readonly DimensionFinding[]> {
   try {
-    return options.classifyThreats?.(input) ?? [];
+    return (options.classifyThreats?.(input) ?? []).map((finding) => ({
+      ...finding,
+      dimension: CLASSIFIER_DIMENSION,
+    }));
   } catch (error) {
     await discardPreparedWrites(runs);
     throw error;
   }
-}
-
-/**
- * Refuse the run BEFORE the transaction opens, when the classifier's own findings already decide it.
- *
- * Kept ahead of the transaction on purpose, and it is not a second gate: a classifier's findings say
- * nothing about the state a compile is about to write, so the answer cannot change inside the
- * transaction, and deciding it here is what keeps a classifier-only refusal from opening one - no
- * commit runs, nothing is written, and nothing has to be rolled back.
- *
- * @param stackId - The Stack this ingest is writing to.
- * @param findings - What the classifier reported.
- * @param options - The caller's hooks.
- * @param runs - Dimensions this ingest touched.
- * @returns The observation this run carries out, or `undefined` when no classifier was supplied
- *   and lint therefore did not run.
- * @throws {IngestBlockedByThreat} When the classifier's findings refuse the run.
- */
-async function refuseBeforeCommit(
-  stackId: string,
-  findings: readonly LintResult[],
-  options: IngestDimensionsOptions,
-  runs: readonly DimensionRun[],
-): Promise<IngestLintObservation | undefined> {
-  const reviewed = await reviewedFindings(stackId, findings, options.suppressResolved, runs);
-  const verdict = lintVerdict(reviewed.findings);
-  if (verdict.decision === "review") {
-    await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
-  }
-  // A run that supplied no classifier ran no lint, so it reports NOTHING rather than an empty
-  // observation: "lint did not run" and "lint ran and found nothing" must not collapse into one.
-  if (options.classifyThreats === undefined) return undefined;
-  return { decision: verdict.decision, findings: reviewed.findings };
 }
 
 /**
@@ -961,15 +1102,18 @@ function runReportsOf(runs: readonly DimensionRun[]): DimensionRunReport[] {
  *   supplied, the lint observation of this run.
  * @throws {IngestDimensionFailure} when any dimension fails; carries the per-run
  *   state it recorded, and the transaction rolls back as a unit.
- * @throws {IngestBlockedByThreat} when the verdict refuses the run: either the classifier returned a
- *   `HIGH`-threat finding before any transaction opened, or a dimension's own lint reported one over
- *   the state its compile wrote, in which case that transaction is rolled back so neither dimension
- *   keeps anything. Either way the prepared writes are discarded and the verdict names its causes.
+ * @throws {IngestBlockedByThreat} when the verdict refuses the run: a `kg`-origin finding reported a
+ *   `HIGH` over the state its compile wrote, in which case that transaction is rolled back so
+ *   neither dimension keeps anything. The prepared writes are discarded and the verdict names its
+ *   causes. A wiki-origin finding - a dimension's own, or one the classifier supplied - is reported
+ *   and never refuses.
  * @throws The classifier's OWN error, unwrapped, when `options.classifyThreats` throws. A
  *   classifier that failed reached no verdict, so the run is not refused: it failed exactly as a
  *   throwing `prepare` fails, and the prepared writes are discarded on the way out.
- * @throws The suppressor's OWN error, unwrapped, when `options.suppressResolved` throws: no verdict
- *   could be reached about findings nobody could check, so the run fails rather than publishing.
+ * @throws An {@link IngestDimensionFailure} whose `cause` is the suppressor's OWN error, when
+ *   `options.suppressResolved` throws: no verdict could be reached about findings nobody could
+ *   check, so the run fails rather than publishing. The error is wrapped because the suppressor runs
+ *   inside the transaction, whose rollback is what releases the prepared writes.
  *
  * The coordinator takes a Stack rather than a project root because an ingest
  * belongs to a Stack: both dimensions are bound to it, and the tenant binding is
@@ -987,24 +1131,23 @@ export async function ingestDimensions(
     dimension,
     prepared: null,
     committed: null,
+    reported: [],
     failure: undefined,
   }));
   const now = options.now ?? (() => new Date().toISOString());
 
   await prepareEveryDimension(runs, input);
 
-  // No classifier means `[]`, `[]` means a `proceed` verdict, and `proceed` falls straight through
-  // to the commit below, so a caller that supplies nothing keeps the pre-seam behaviour exactly. The
-  // wiki ingest service supplies the wiki dimension's own classifier by default, so the absent
-  // field is now reached only by a caller that comes to the coordinator directly.
+  // No classifier means `[]`, and an empty report adds nothing to the fold; the wiki ingest service
+  // supplies the wiki dimension's own classifier by default, so the absent branch is now reached
+  // only by a caller that comes to the coordinator directly. A classifier's findings travel INTO the
+  // transaction with each dimension's own, because they are wiki-origin: reported, never deciding.
+  // What comes back is the observation the caller receives, present only when a classifier ran.
   const findings = await classifyFindingsOf(input, options, runs);
-  // A classifier's refusal is decided before the transaction opens; a finding a DIMENSION reports is
-  // decided inside it, which is what `commitOrReport` does after both commits. What comes back is
-  // the observation the caller receives, and it is present only when a classifier was supplied.
-  const lint = await refuseBeforeCommit(stackId, findings, options, runs);
 
-  await commitOrReport(db, stackId, runs, input, options.attempts, now, {
+  const lint = await commitOrReport(db, stackId, runs, input, options.attempts, now, {
     classifierFindings: findings,
+    lintRan: options.classifyThreats !== undefined,
     suppressResolved: options.suppressResolved,
     holdForReview: options.holdForReview,
   });

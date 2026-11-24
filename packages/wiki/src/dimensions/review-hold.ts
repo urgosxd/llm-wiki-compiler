@@ -158,9 +158,12 @@ export interface SuppressionContext {
  *
  * Supplied by the caller that owns the acceptance store: the coordinator is storage-agnostic and
  * names no decision, so the party that can read one is the party that answers. It must not WRITE,
- * commit or classify anything — it reads decisions that already exist and filters a list — and it
- * must answer with findings from the context it was given, because those are the ones carrying the
- * occurrence the report was stamped with.
+ * commit or classify anything — it reads decisions that already exist and filters a list. It answers
+ * with findings, and the coordinator reconciles that answer with its own stamped report by the
+ * stable `id` each finding carries (never by object identity), so a hook may hand back copies.
+ *
+ * What it may NOT do is invent an origin: a survivor that names no finding of the report carries no
+ * `dimension`, and a finding whose origin cannot be stated can never form a blocking verdict.
  */
 export type SuppressResolved = (
   context: SuppressionContext,
