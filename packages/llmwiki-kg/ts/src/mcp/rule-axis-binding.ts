@@ -128,7 +128,7 @@ export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
     kind: "absence",
     reason:
       "the shapes adapter emits it for a result it could not resolve to a forbidden pair " +
-      "(core/rdf/rules.ts:126-131, collected at core/rdf/validate.ts:247), and the subject is " +
+      "(core/rdf/rules.ts:132, unattributedResultFinding, collected at core/rdf/validate.ts:247), and the subject is " +
       "that result's focus node — a node this projection does not hold — so there is no " +
       "population of stored rows an axis could be counted beside",
   },

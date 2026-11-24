@@ -30,8 +30,10 @@ T3. Declare in `lint_kg` which axes are not refolded and why, as data, with the 
 T4. Declare the five total axis id constants — six records (A1a, A1b, A1c, A3, A4), because A4 serves one record per table (`/entities`, `/relationships`) — that cannot refuse, comment the two `?? {0,0}` type guards, and pin `measured-empty` as the reachable separator. The six-record count is pinned by a case asserting length 6 and a unique-id set. Specs S1, S4, S6. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/core/health/attribution.ts`, `packages/llmwiki-kg/ts/src/core/health/endpoint-integrity.ts`, `packages/llmwiki-kg/ts/src/core/health/class-composition.ts`, `packages/llmwiki-kg/ts/src/core/health/total-axes.ts`, `packages/llmwiki-kg/ts/src/core/health/total-axes.test.ts`. Commit: 105f26e1
 T5. Commit the regression pin for the `?? []` tolerance, RED proven by temporary local removal. Specs S5. Route: gentle-ai-worker. Surfaces: `packages/wiki/src/services/ingest/authority-lint-tolerance.test.ts`. Commit: 4ffc6aba
 T5b. Reverse-RED for the second tolerance site (`service.ts:488`, the file authority), run locally to prove the pin separates the two sites; no commit, the removal is temporary only and both files are restored byte-identically. Specs S5. Route: gentle-ai-worker. Surfaces: none committed — temporary local edits at `packages/wiki/src/dimensions/coordinator.ts:1001` and `packages/wiki/src/services/ingest/service.ts:488` only, never staged. Commit: none
-T6. Reconcile this document with what shipped: fill every `Commit:`, correct T4's record count, append the audit findings to `## Log`. Aggregate measured at `e8bc93b4` over `8a7ebe89..HEAD`: 13 files, 1205 insertions, 9 deletions, and no commit touches `eslint-baseline.json`, `package.json`, `pnpm-lock.yaml`, `docs/**`, `packages/foundation/**`, `coordinator.ts` or `ingest/service.ts`. Specs S1-S8. Route: gentle-ai-worker. Surfaces: `odd/tasks/kg-medium-tier-completeness.md`. Commit: pending — this slice's own commit cannot name itself, so it is filled by the next commit that touches this file, as T1's was.
-T7. Independent verification and the gate of record, carrying the static gates and focused suites S8 requires (the task originally drafted under the T6 id). Specs S1-S8. Route: gentle-ai-verify. Surfaces: none. Commit: none
+T6. Reconcile this document with what shipped: fill every `Commit:`, correct T4's record count, append the audit findings to `## Log`. Aggregate measured at `e8bc93b4` over `8a7ebe89..HEAD`: 13 files, 1205 insertions, 9 deletions, and no commit touches `eslint-baseline.json`, `package.json`, `pnpm-lock.yaml`, `docs/**`, `packages/foundation/**`, `coordinator.ts` or `ingest/service.ts`. Specs S1-S8. Route: gentle-ai-worker. Surfaces: `odd/tasks/kg-medium-tier-completeness.md`. Commit: a8c568b4
+T7. Independent verification and the gate of record, carrying the static gates and focused suites S8 requires (the task originally drafted under the T6 id). Two parts, and only one of them is closed: part A, independent spec verification, is DONE and returned PASS on S1-S8 with mutation probes; part B, the gate of record and the static gates, is PENDING and runs after this commit — it is not recorded here as done. Specs S1-S8. Route: gentle-ai-verify. Surfaces: none. Commit: none
+T8. Close the two residual holes the independent verifier named: pin the binding against the rule constants' own modules, and pin `UNREFOLDED_AXES` against its three imported ids; also correct the builder citation in the module's own prose. Specs S2, S3, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.test.ts`, `packages/llmwiki-kg/ts/src/mcp/lint-kg-unrefolded.test.ts`, `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.ts`. Commit: 07caa970
+T9. Name the builder's FUNCTION inside the `kg.relationship-unattributed-result` reason string, whose citation named `core/rdf/rules.ts:126-131` — the builder's JSDoc block — while `unattributedResultFinding` begins at `:132`; audit T8's disclosed attempt to edit that file as a no-op; and reconcile this document with T8 and T9. Specs S2, S4. Route: gentle-ai-worker. Surfaces: `packages/llmwiki-kg/ts/src/mcp/rule-axis-binding.ts`, `odd/tasks/kg-medium-tier-completeness.md`. Commit: pending
 
 ## Log
 
@@ -99,3 +101,20 @@ L11 — Bookkeeping in this slice: the T6 handoff asked for `T5b`/`T6`/`T7` task
   (static gates, S8) and a T7 (verification, S1-S8) were already drafted here. The T6 id was
   reassigned to this reconciliation and the static-gates task folded into T7, so no drafted task
   line was dropped and no task id names two tasks.
+L12 — T8 closed two residual holes an independent verifier named, and that verifier's probes were
+  reproduced by the implementer: commenting out `[KG_TYPE_UNUSED_RULE]` in `RULE_AXIS_BINDING` failed
+  only the new case (the pre-existing `RULE_ANCHORS` case stayed skipped — that is the blind spot,
+  since `RuleId` is a hand-written union and a new rule constant could stay out of both registries in
+  agreement); commenting out `[DUPLICATE_ENTITY_AXIS]` in `UNREFOLDED_AXES` failed only the new case.
+  Both restored byte-identically (`cmp`), verified before commit. A rule constant minted in a rule
+  module can no longer reach neither registry in silence.
+L13 — Citation accuracy, twice over: the verifier found the unattributed builder cited as
+  `core/rdf/rules.ts:126-131` (its JSDoc) while the function is `:132`; T8 corrected the comment, and
+  this slice corrects the same range inside the reason STRING of `RULE_AXIS_BINDING`, because a
+  declaration whose purpose is honest declaration must not carry a line number that names prose
+  instead of code. Verified after T8's disclosure that its first edit attempt against
+  `core/rdf/rules.ts` — outside that task's surface — wrote nothing: `git diff --stat
+  239f58df..HEAD -- packages/llmwiki-kg/ts/src/core/rdf/rules.ts` is empty and that commit range
+  lists nothing for the path. Positive control that the path filter itself works: `git log --oneline
+  -3 -- packages/llmwiki-kg/ts/src/core/rdf/rules.ts` names `239f58df` as the last commit to touch
+  that file, so an empty range means "untouched after 239f58df", not "wrong path".
