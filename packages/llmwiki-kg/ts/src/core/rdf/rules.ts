@@ -27,6 +27,12 @@
  * would count it in A9's axis as if a pair had been named. A separate id keeps each rule's report
  * shaped like the claim it makes — and `kg.relationship-unattributed-result` is a diagnostic about
  * coverage, never a verdict about a declaration, so it names no axis of its own.
+ *
+ * "Names no axis of its own" is a DECLARED exclusion, not only this paragraph:
+ * `mcp/rule-axis-binding.ts` holds the exhaustive rule → axis declaration, in which this id carries
+ * the absence arm and the grounded reason beside every rule an axis does measure. The claim and the
+ * code that makes it testable sit one import apart, so a reader who doubts the sentence can run the
+ * suite that pins it instead of trusting the prose.
  */
 import type { KgFinding } from "../lint/findings.js";
 import type { RelationshipConstraint } from "../ontology.js";
