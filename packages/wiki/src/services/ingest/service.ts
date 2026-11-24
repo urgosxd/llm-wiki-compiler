@@ -67,6 +67,7 @@ import ingestDocx from "../../ingest/docx.js";
 import ingestImage from "../../ingest/image.js";
 import ingestTranscript from "../../ingest/transcript.js";
 import { buildDocument, enforceCharLimit, enforceMinContent } from "./document.js";
+import { classifyDocumentThreats } from "./classify-document.js";
 import { detectSourceType } from "./source-detection.js";
 import type { IngestJobObserver } from "./jobs/types.js";
 import type { IngestResult, SourceType, WriteStatus } from "../../utils/types.js";
@@ -81,12 +82,16 @@ export interface IngestTextInput { title: string; text: string; source?: string 
  * the coordinator's own `classifyThreats` option, forwarded here through one pass-through seam so a
  * caller can supply findings without this service knowing how they are produced.
  *
- * NO PRODUCTION CALLER SUPPLIES IT TODAY, and the seam is deliberately not a producer: the wiki
- * linter is an asynchronous whole-wiki pass and `classifyThreats` is synchronous over one
- * `DimensionInput`, so the two do not fit together and forcing them would run a whole-corpus lint
- * inside one document's write. The first production supplier is the contradiction engine; its only
- * supplier today is a test. ABSENT means `[]`, `[]` means `proceed`, and `proceed` means this run is
- * byte-identical to the one before the field existed.
+ * NO PRODUCTION CALLER HAS TO SUPPLY IT, because this service defaults it: {@link coordinatorOptions}
+ * passes the wiki dimension's OWN classifier, `classifyDocumentThreats`, whenever this option is
+ * absent, so the linter runs on every ingest instead of the coordinator falling through to `[]`.
+ * This option is therefore the OVERRIDE, and it wins over that default because a caller (and the
+ * fixtures that pin a threat) decide the report themselves.
+ *
+ * Both values are synchronous and document-scoped on purpose: `classifyThreats` is
+ * `(input: DimensionInput) => readonly LintResult[]`, so it can answer about the ONE document being
+ * written and nothing else. The whole-corpus lint stays where it is -- it is asynchronous, reads
+ * the project root, and would report corpus-wide findings as if this document had earned them.
  */
 export interface IngestRunOptions {
   /** Classify this ingest's findings into the verdict the ingest acts on. */
@@ -202,6 +207,13 @@ interface WrittenSource {
    * dimension. "No report was recorded" is the honest answer there.
    */
   readonly dimensions?: readonly DimensionOutcome[];
+  /**
+   * The lint observation this run carried, when a classifier produced one.
+   *
+   * ABSENT in the file-authority mode, and absent whenever no classifier ran, for the reason it is
+   * absent from `IngestOutcome`: "lint did not run" must not look like "lint found nothing".
+   */
+  readonly lint?: NonNullable<IngestOutcome["lint"]>;
 }
 
 /** What the ingest writes: where the source landed, how, and the per-dimension report. */
@@ -212,6 +224,25 @@ interface IngestWriteOutcome {
   readonly writeStatus: NonNullable<IngestResult["writeStatus"]>;
   /** The per-dimension report, absent in the file-authority mode. */
   readonly dimensions?: readonly DimensionOutcome[];
+  /** The lint observation this run carried, when a classifier produced one. */
+  readonly lint?: NonNullable<IngestOutcome["lint"]>;
+}
+
+/**
+ * What {@link ingestSourceWithDimensions} answers: the ingest half plus the two side records.
+ *
+ * A NAMED shape rather than an inline object type because its three fields have three different
+ * absences -- one always present, one absent in the file-authority mode, one absent whenever no
+ * classifier ran -- and that does not read inline. It is exported so a caller that stores the value
+ * has something to name.
+ */
+export interface IngestSourceOutcome {
+  /** The half of a run that every caller already reads. */
+  readonly result: IngestResult;
+  /** The per-dimension report, absent in the file-authority mode. */
+  readonly dimensions?: readonly DimensionOutcome[];
+  /** The lint observation, absent whenever no classifier ran. */
+  readonly lint?: NonNullable<IngestOutcome["lint"]>;
 }
 
 /**
@@ -538,15 +569,20 @@ async function writeToDimensions(
     savedPath: outcome.artifactPath,
     writeStatus: outcome.writeStatus ?? "created",
     ...(outcome.dimensions === undefined ? {} : { dimensions: outcome.dimensions }),
+    ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
   };
 }
 
 /**
  * What this service says to the coordinator about one run, in one place.
  *
- * Both hooks are supplied ALWAYS and neither is a producer: the hold owns the durability of a
+ * The two hooks are supplied ALWAYS and neither is a producer: the hold owns the durability of a
  * refusal (S1, S4) and the suppressor owns the memory of a decision (S5), and both belong to this
  * layer because it is the one that owns the stores. The coordinator only awaits them.
+ *
+ * The CLASSIFIER is the third value, and it is the one with a default: see
+ * {@link IngestRunOptions} and the call below for why a caller-only seam would leave the wiki
+ * linter unrun on every production ingest.
  *
  * @param root - Project root the pending records and acceptances live under.
  * @param observer - The job observer, when a job is driving this run.
@@ -566,9 +602,12 @@ function coordinatorOptions(
     // report and runs the verdict on what comes back, so an accepted finding stops refusing an
     // ingest of a different source while a stale one still does.
     suppressResolved: suppressAccepted(root),
-    ...(runOptions.classifyThreats === undefined
-      ? {}
-      : { classifyThreats: runOptions.classifyThreats }),
+    // THE DEFAULT IS WHY LINT RUNS AT ALL. Every production caller of this service passes no run
+    // options -- the host's job runner and its `ingestSource` both call it with the arguments they
+    // already had -- so a caller-only seam would leave the coordinator's `?? []` in place and the
+    // wiki linter would never run. A classifier the caller supplies still WINS over this, which is
+    // what the fixtures that pin a threat depend on.
+    classifyThreats: runOptions.classifyThreats ?? classifyDocumentThreats,
   };
 }
 
@@ -627,6 +666,7 @@ async function ingestIntoStack(
   return {
     ...(outcome.artifactPath === undefined ? {} : { artifactPath: outcome.artifactPath }),
     ...(outcome.writeStatus === undefined ? {} : { writeStatus: outcome.writeStatus }),
+    ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
     dimensions: describeDimensionOutcomes({
       // The CEILING this service composes, never widened: calling a dimension the route
       // cannot run anything but `not-in-route` would be a different, false claim.
@@ -688,10 +728,12 @@ function ingestResultOf(
  * @param port - The dimensions, injected by the caller that owns them. Omitted means
  *   "resolve internally", exactly as before; see {@link writeToDimensions}.
  * @param runOptions - What this run's caller says about its findings; forwarded unchanged and
- *   absent for every caller that has nothing to say.
+ *   absent for every caller that has nothing to say, in which case the wiki dimension's own
+ *   classifier is used.
  * @returns The saved filename, character count and write status, plus the report when
  *   dimensions ran. `dimensions` is absent in the file-authority mode, which performs no
- *   dimension commit and therefore reports nothing rather than inventing a reason.
+ *   dimension commit and therefore reports nothing rather than inventing a reason. `lint` is the
+ *   run's lint observation, absent whenever no classifier ran.
  * @throws {LockBusyError} When another mutation holds the project lock.
  */
 export async function ingestSourceWithDimensions(
@@ -702,7 +744,7 @@ export async function ingestSourceWithDimensions(
   stack: IngestStackArgument = {},
   port?: DimensionsPort<Dimension>,
   runOptions: IngestRunOptions = {},
-): Promise<{ result: IngestResult; dimensions?: readonly DimensionOutcome[] }> {
+): Promise<IngestSourceOutcome> {
   observer?.ingest.stage("detecting");
   const sourceType = await detectSourceType(source);
   output.status("*", output.info(`Ingesting [${sourceType}]: ${source}`));
@@ -716,7 +758,7 @@ export async function ingestSourceWithDimensions(
   const result = enforceCharLimit(content);
   enforceMinContent(result.content);
   const document = buildDocument(title, source, result, sourceType);
-  const { savedPath, writeStatus, dimensions } = await writeToDimensions(root, {
+  const { savedPath, writeStatus, dimensions, lint } = await writeToDimensions(root, {
     title,
     source,
     document,
@@ -735,6 +777,7 @@ export async function ingestSourceWithDimensions(
   return {
     result: ingestResultOf(savedPath, result, { source, sourceType }, writeStatus),
     ...(dimensions === undefined ? {} : { dimensions }),
+    ...(lint === undefined ? {} : { lint }),
   };
 }
 

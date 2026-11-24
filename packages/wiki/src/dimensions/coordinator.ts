@@ -84,7 +84,7 @@
  */
 
 import { sql } from "drizzle-orm";
-import { lintVerdict, type DatabaseHandle, type LintVerdict } from "@repo/foundation";
+import { lintVerdict, type DatabaseHandle, type LintDecision, type LintVerdict } from "@repo/foundation";
 import type { LintResult } from "../linter/types.js";
 import { stampLintFindingIds, type IdentifiedLintResult } from "../linter/finding-id.js";
 import type { AfterCommitEffect, CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "./types.js";
@@ -149,14 +149,15 @@ export interface IngestDimensionsOptions {
   /**
    * Classify this ingest's findings into the verdict the ingest acts on.
    *
-   * NO PRODUCTION CALLER SUPPLIES THIS IN THIS UNIT, and the reason is measured, not
-   * pending work: no production rule produces a `HIGH` threat (the threat axis defaults
-   * `error` to the yellow `MEDIUM`), and no document-level linter runs on the ingest path
-   * at all, so no production finding is available at this chokepoint to classify. Its only
-   * supplier today is the fixture rule in `test/lint-threat-blocking.test.ts`, and the first
-   * production supplier is the contradiction engine. Until one of those two arrives, the
-   * absent field means `[]`, `[]` means a `proceed` verdict, and `proceed` means this run is
-   * byte-identical to the one before the field existed.
+   * THE WIKI INGEST SERVICE SUPPLIES ONE ON EVERY RUN, and that is what makes the field do
+   * anything: `services/ingest/service.ts` defaults it to the wiki dimension's own
+   * `classifyDocumentThreats` (`services/ingest/classify-document.ts`), so the linter runs on the
+   * production path instead of the seam below falling through to `[]`. A SUPPLIED classifier still
+   * wins over that default, because a caller (and the fixtures that pin a threat) decide the report
+   * themselves.
+   *
+   * The default one is still a report rather than a refusal: no production wiki rule declares
+   * `HIGH` (the threat axis defaults `error` to the yellow `MEDIUM`), so what it returns proceeds.
    *
    * The classifier CLASSIFIES and never writes: it receives the input and returns findings.
    * {@link ingestDimensions} is what turns a `review` verdict into a refusal, which is the
@@ -223,6 +224,38 @@ export interface IngestOutcome {
    * the callers that already read it.
    */
   readonly dimensionRuns: readonly DimensionRunReport[];
+  /**
+   * What the lint gate decided about this run, and the findings it decided on.
+   *
+   * PRESENT only when a classifier was supplied, and ABSENT otherwise - the omission is the
+   * information. A run where lint did not execute must stay distinguishable from a run where lint
+   * executed and found nothing, and an empty observation would conflate the two.
+   *
+   * When it is present it is present on EVERY settled run, `proceed` included. The verdict used to
+   * be computed here and then discarded, which left a passing run looking exactly like one where
+   * the linter never ran; carrying it out is what closes that.
+   */
+  readonly lint?: IngestLintObservation;
+}
+
+/**
+ * The lint observation one settled ingest carries out to its caller.
+ *
+ * It holds the two facts the coordinator already computed and used to throw away: the decision the
+ * gate acted on, and the findings that decision was computed from. Both are the POST-REVIEW values
+ * and not a re-derivation over the classifier's raw output: {@link refuseBeforeCommit} computes the
+ * verdict over exactly the list the caller's suppression filter returned, and this is that verdict.
+ *
+ * Deliberately narrow. No count by threat level, because a count is a derivation over
+ * {@link IngestLintObservation.findings} that belongs to whichever contract publishes it; and no
+ * `blocked` flag, because that is not a fact about a SETTLED run at all - a refused run throws, and
+ * carries its verdict on {@link IngestBlockedByThreat} instead.
+ */
+export interface IngestLintObservation {
+  /** The decision the gate acted on; `proceed` for every run that returns from {@link ingestDimensions}. */
+  readonly decision: LintDecision;
+  /** The findings that decision was computed from, in the run's own order. */
+  readonly findings: readonly LintResult[];
 }
 
 /**
@@ -761,6 +794,8 @@ async function classifyFindingsOf(
  * @param findings - What the classifier reported.
  * @param options - The caller's hooks.
  * @param runs - Dimensions this ingest touched.
+ * @returns The observation this run carries out, or `undefined` when no classifier was supplied
+ *   and lint therefore did not run.
  * @throws {IngestBlockedByThreat} When the classifier's findings refuse the run.
  */
 async function refuseBeforeCommit(
@@ -768,11 +803,16 @@ async function refuseBeforeCommit(
   findings: readonly LintResult[],
   options: IngestDimensionsOptions,
   runs: readonly DimensionRun[],
-): Promise<void> {
+): Promise<IngestLintObservation | undefined> {
   const reviewed = await reviewedFindings(stackId, findings, options.suppressResolved, runs);
   const verdict = lintVerdict(reviewed.findings);
-  if (verdict.decision !== "review") return;
-  await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
+  if (verdict.decision === "review") {
+    await blockOnVerdict(stackId, reviewed, verdict, runs, options.holdForReview);
+  }
+  // A run that supplied no classifier ran no lint, so it reports NOTHING rather than an empty
+  // observation: "lint did not run" and "lint ran and found nothing" must not collapse into one.
+  if (options.classifyThreats === undefined) return undefined;
+  return { decision: verdict.decision, findings: reviewed.findings };
 }
 
 /**
@@ -917,7 +957,8 @@ function runReportsOf(runs: readonly DimensionRun[]): DimensionRunReport[] {
  * @param stackId - Stack this ingest belongs to, bound on the transaction.
  * @param input - Source identity, title, and document.
  * @param dimensions - Dimensions to write; the coordinator orders them itself.
- * @returns What each dimension reported, plus any projection outcome.
+ * @returns What each dimension reported, plus any projection outcome and, when a classifier was
+ *   supplied, the lint observation of this run.
  * @throws {IngestDimensionFailure} when any dimension fails; carries the per-run
  *   state it recorded, and the transaction rolls back as a unit.
  * @throws {IngestBlockedByThreat} when the verdict refuses the run: either the classifier returned a
@@ -952,13 +993,15 @@ export async function ingestDimensions(
 
   await prepareEveryDimension(runs, input);
 
-  // Default behaviour is byte-identical to the run before this check existed: no classifier
-  // means `[]`, `[]` means a `proceed` verdict, and `proceed` falls straight through to the
-  // commit below. Nothing new blocks while no production caller supplies a classifier.
+  // No classifier means `[]`, `[]` means a `proceed` verdict, and `proceed` falls straight through
+  // to the commit below, so a caller that supplies nothing keeps the pre-seam behaviour exactly. The
+  // wiki ingest service supplies the wiki dimension's own classifier by default, so the absent
+  // field is now reached only by a caller that comes to the coordinator directly.
   const findings = await classifyFindingsOf(input, options, runs);
   // A classifier's refusal is decided before the transaction opens; a finding a DIMENSION reports is
-  // decided inside it, which is what `commitOrReport` does after both commits.
-  await refuseBeforeCommit(stackId, findings, options, runs);
+  // decided inside it, which is what `commitOrReport` does after both commits. What comes back is
+  // the observation the caller receives, and it is present only when a classifier was supplied.
+  const lint = await refuseBeforeCommit(stackId, findings, options, runs);
 
   await commitOrReport(db, stackId, runs, input, options.attempts, now, {
     classifierFindings: findings,
@@ -970,6 +1013,7 @@ export async function ingestDimensions(
   return {
     summaries: summariesOf(runs),
     dimensionRuns: runReportsOf(runs),
+    ...(lint === undefined ? {} : { lint }),
     ...(projected.writeStatus === undefined ? {} : { writeStatus: projected.writeStatus }),
     ...(projected.artifactPath === undefined ? {} : { artifactPath: projected.artifactPath }),
   };
