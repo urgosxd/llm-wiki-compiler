@@ -27,8 +27,9 @@
  *
  * The lint cases are read against ONE distinction that must not decay: a carried `proceed` says
  * lint RAN over this document and found nothing this gate blocks on, while an ABSENT `lint` says
- * lint did not run at all. The last case in the first describe is the only job-side shape that
- * still takes the absent branch, and it exists so the two cannot be collapsed by a later patch.
+ * lint did not run at all. EVERY job-side route now classifies, the file-authority route included,
+ * so the absent branch is unreachable from here and the last case in the first describe pins the
+ * observation that route makes instead of the silence it used to leave.
  *
  * ## Why the lint cases live here instead of in a suite of their own
  *
@@ -205,7 +206,7 @@ async function runJob(
   // Reset before every run so a case reads only ITS OWN transactions.
   stub.counted.transactions = 0;
   // The `file` authority is what a project with NO database configured gets: the source lands on
-  // disk and no coordinator -- and therefore no classifier -- is reached. A case asks for it by
+  // disk and nothing row-backed runs, while the document is still classified. A case asks for it by
   // naming no Stack, because the Stack is the authority's first precedence and naming one settles
   // the question before the environment is read.
   if (authority === "file") vi.stubEnv("AKS_DATABASE_URL", "");
@@ -250,6 +251,15 @@ function refusedReport(): readonly DimensionOutcome[] {
  * tell a client no medium finding exists, which the classifier just contradicted.
  */
 const REFUSED_LINT = { verdict: "review", findingsByThreat: { HIGH: 1 }, findingCount: 1, blocked: true } as const;
+
+/**
+ * The lint record a run carries when it classified its document and nothing blocked.
+ *
+ * Empty rather than omitted, and with no invented level: an absent `MEDIUM` says nothing medium was
+ * observed, while a `MEDIUM: 0` would claim one was looked for and not found. Both authorities report
+ * this shape for a document that earns nothing, which is what makes them comparable.
+ */
+const OBSERVED_NOTHING = { verdict: "proceed", findingsByThreat: {}, findingCount: 0, blocked: false } as const;
 
 beforeEach(() => {
   // A CONFIGURED database is what makes the Stack authority answer `stack` rather than the
@@ -469,26 +479,21 @@ describe("the lint phase a settled job carries (S2)", () => {
     expect(settled?.ingest.status).toBe("succeeded");
     // PRESENT, and empty rather than omitted: lint ran over this document and found nothing the
     // gate blocks on, which is a different fact from a run where nobody looked.
-    expect(settled?.lint).toEqual({
-      verdict: "proceed",
-      findingsByThreat: {},
-      findingCount: 0,
-      blocked: false,
-    });
+    expect(settled?.lint).toEqual(OBSERVED_NOTHING);
     // Stated again through KEY PRESENCE: an invented `MEDIUM: 0` reads to a client as "no medium
     // finding exists", and an empty map is the only honest spelling of "none observed" here.
     expect(Object.keys(settled?.lint?.findingsByThreat ?? {})).toEqual([]);
   }, 30_000);
 
-  it("carries no lint key on a run where no classifier observed one", async () => {
-    // No database configured, so the source lands on disk through `ingestAsFiles`, which reaches
-    // no coordinator and runs no classifier. That is the ONE job-side shape in which `lint` is
-    // ABSENT, and it must stay absent rather than be written as an empty pass.
+  it("carries the observation the file-authority route made", async () => {
+    // No database configured, so the source lands on disk through `ingestAsFiles` and no dimension
+    // runs -- and that route classifies too, so the record carries what it saw over the document
+    // instead of leaving a write path nobody looked at.
     const { registry, jobId } = await runJob([dimensionNamed("wiki")], undefined, "file");
     const settled = registry.get(jobId);
 
     expect(settled?.ingest.status).toBe("succeeded");
-    expect(settled).not.toHaveProperty("lint");
+    expect(settled?.lint).toEqual(OBSERVED_NOTHING);
   }, 30_000);
 });
 

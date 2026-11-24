@@ -22,17 +22,14 @@
  * ABSENT there, not an empty object: a run where lint did not execute has to stay distinguishable
  * from a run where lint executed and found nothing.
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lintVerdict } from "@repo/foundation";
 import { createDimensionsDatabase, ingestDimensions } from "../../dimensions/index.js";
-import type { CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "../../dimensions/types.js";
-import type { DimensionsPort } from "../../sdk/core-types.js";
+import type { DimensionInput } from "../../dimensions/types.js";
 import type { LintResult } from "../../linter/types.js";
 import { classifyDocumentThreats } from "./classify-document.js";
 import { ingestSourceWithDimensions, type IngestRunOptions } from "./service.js";
+import { makeProject, okWikiDimension, portOf, removeScratch } from "./service.fixtures.js";
 
 /** A real Stack id, so the authority is settled by the caller and never by a database. */
 const STACK_ID = "11111111-1111-4111-8111-111111111111";
@@ -44,46 +41,7 @@ const BODY = "A document long enough to clear the ingest floor. Prose. ^[source.
 const MALFORMED_RULE = "malformed-claim-citation";
 
 /** One scratch directory per case, removed in teardown so no state survives. */
-const scratch: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(scratch.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
-
-/** A project root and the markdown file to ingest, both inside one fresh scratch directory. */
-async function makeProject(): Promise<{ root: string; source: string }> {
-  const parent = await mkdtemp(path.join(os.tmpdir(), "classify-wiring-"));
-  scratch.push(parent);
-  const [root, inbox] = [path.join(parent, "project"), path.join(parent, "inbox")];
-  await Promise.all([mkdir(root), mkdir(inbox)]);
-  const source = path.join(inbox, "wired-doc.md");
-  await writeFile(source, BODY, "utf-8");
-  return { root, source };
-}
-
-/** A `wiki` dimension that prepares a real handle and commits without touching a row. */
-function wikiDimension(root: string): Dimension {
-  return {
-    name: "wiki",
-    prepare: async (input: DimensionInput): Promise<PreparedWrite> => ({
-      unchanged: false,
-      handle: { input, slug: "wired-doc", writeStatus: "created" },
-    }),
-    commit: async (): Promise<CommittedWrite> => ({
-      idempotencyKey: "wired-wiki",
-      summary: "wiki:created",
-      writeStatus: "created",
-      afterCommit: async () => ({ artifactPath: path.join(root, "sources", "wired-doc.md") }),
-    }),
-    discard: async (): Promise<void> => undefined,
-    forget: async (): Promise<void> => undefined,
-  };
-}
-
-/** The dimensions this run may write, as the caller's own port would answer. */
-function portOf(dimension: Dimension): DimensionsPort<Dimension> {
-  return { resolve: () => [dimension] };
-}
+afterEach(removeScratch);
 
 /** The outcome one service ingest produces; the shape both S1 and S2 are asserted on. */
 type ServiceOutcome = Awaited<ReturnType<typeof ingestSourceWithDimensions>>;
@@ -100,7 +58,7 @@ async function runService(
     undefined,
     process.env,
     { stackId: STACK_ID },
-    portOf(wikiDimension(root)),
+    portOf(okWikiDimension(root, "wired-doc")),
     runOptions,
   );
 }
@@ -117,7 +75,7 @@ function mediumFinding(): LintResult {
 
 describe("the observation a proceeding run carries (S2)", () => {
   it("reports the decision and the findings a supplied classifier produced", async () => {
-    const { root, source } = await makeProject();
+    const { root, source } = await makeProject(BODY);
 
     const outcome = await runService(root, source, { classifyThreats: () => [mediumFinding()] });
 
@@ -126,7 +84,7 @@ describe("the observation a proceeding run carries (S2)", () => {
   }, 30_000);
 
   it("omits the observation when no classifier was supplied", async () => {
-    const { root } = await makeProject();
+    const { root } = await makeProject(BODY);
     const input: DimensionInput = {
       source: "https://example.test/wired.md",
       title: "Wired",
@@ -136,7 +94,7 @@ describe("the observation a proceeding run carries (S2)", () => {
     const dimensionsDb = createDimensionsDatabase(process.env);
 
     try {
-      const outcome = await ingestDimensions(dimensionsDb.db, STACK_ID, input, [wikiDimension(root)]);
+      const outcome = await ingestDimensions(dimensionsDb.db, STACK_ID, input, [okWikiDimension(root, "wired-doc")]);
 
       expect(outcome).not.toHaveProperty("lint");
     } finally {
@@ -147,7 +105,7 @@ describe("the observation a proceeding run carries (S2)", () => {
 
 describe("the default classifier on the production path (S1)", () => {
   it("runs the wiki classifier on an ingest that supplies no run options", async () => {
-    const { root, source } = await makeProject();
+    const { root, source } = await makeProject(BODY);
 
     const outcome = await runService(root, source);
 

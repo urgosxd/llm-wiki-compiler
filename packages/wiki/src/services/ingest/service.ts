@@ -29,6 +29,7 @@ import { createHash } from "node:crypto";
 import type { DimensionsPort } from "../../sdk/core-types.js";
 import type { DatabaseHandle } from "@repo/foundation";
 import {
+  classifierLintObservation,
   createDimensionsDatabase,
   describeDimensionOutcomes,
   ingestDimensions,
@@ -210,8 +211,10 @@ interface WrittenSource {
   /**
    * The lint observation this run carried, when a classifier produced one.
    *
-   * ABSENT in the file-authority mode, and absent whenever no classifier ran, for the reason it is
-   * absent from `IngestOutcome`: "lint did not run" must not look like "lint found nothing".
+   * ABSENT whenever no classifier ran, for the reason it is absent from `IngestOutcome`: "lint did
+   * not run" must not look like "lint found nothing". PRESENT on BOTH authorities, because the
+   * file-authority branch classifies its document through the same derivation the row-backed fold
+   * uses; this is no longer a field only one of them can fill.
    */
   readonly lint?: NonNullable<IngestOutcome["lint"]>;
 }
@@ -457,6 +460,37 @@ async function ingestAsFiles(
 }
 
 /**
+ * Write one source into `sources/` on the no-Stack authority, and REPORT what its document earned.
+ *
+ * This is {@link ingestAsFiles} plus the classification the file-authority branch performs, kept
+ * together so the order is not a matter of reading two call sites: the document is classified
+ * FIRST, then written. A classifier that throws therefore fails the ingest with its own error and
+ * no source has been written when it does, which is what the row-backed path's pre-transaction
+ * classifier does as well.
+ *
+ * The observation reaches the caller through {@link writeToDimensions}'s final assembly, exactly as
+ * the row-backed path's does, so one document is reported the same way whichever authority wrote it.
+ *
+ * @param root - Project root; `sources/` is resolved against it.
+ * @param input - Title, full markdown, and source identity.
+ * @param runOptions - What the caller says about this run's findings; the classifier is selected
+ *   through the SAME {@link threatClassifierOf} the row-backed path uses.
+ * @returns Where the source landed, whether it changed, and the lint observation it earned.
+ */
+async function writeAsFiles(
+  root: string,
+  input: IngestDocumentInput,
+  runOptions: IngestRunOptions,
+): Promise<WrittenSource> {
+  // The `?? []` is the row path's OWN tolerance, mirrored rather than invented: `classifyFindingsOf`
+  // answers `[]` for a classifier that answered nothing, and a caller whose `classifyThreats` returns
+  // `undefined` must not get a TypeError on one authority and a clean pass on the other.
+  const findings = threatClassifierOf(runOptions)(input) ?? [];
+  const lint = classifierLintObservation(findings);
+  return { ...(await ingestAsFiles(root, input)), lint };
+}
+
+/**
  * Write one document to every enabled dimension, atomically.
  *
  * The coordinator owns ordering and compensation; this helper only adapts the
@@ -549,11 +583,14 @@ async function writeToDimensions(
       const authority = await resolveStackAuthority({ stackId: explicitStackId, env, db: dimensionsDb.db });
       // NO DATABASE CONFIGURED AT ALL: the source lands on disk and no row-shaped
       // dimension runs. `ingestDimensions` is keyed by a Stack, so it is not reached.
-      // S13: THIS PATH HAS NO GATE AT ALL, and that stays true here. Covering it means
-      // building a classification stage where none exists, which is the future contradiction
-      // engine's work rather than this store's; the gap is named in the feature document and
-      // pinned by a test rather than quietly half-closed.
-      if (authority.kind === "file") return await ingestAsFiles(root, input);
+      //
+      // THIS ROUTE CLASSIFIES ITS DOCUMENT. The no-Stack authority used to return before any
+      // classification existed, so an ingest that wrote a file bypassed the linter entirely; it now
+      // uses the SAME classifier selection the row-backed path uses ({@link threatClassifierOf}) and
+      // judges the report through the coordinator's OWN derivation, so one document produces one
+      // observation whichever authority wrote it. Reported and never blocking: a classifier's
+      // findings are wiki-origin, so this route still cannot refuse a run.
+      if (authority.kind === "file") return await writeAsFiles(root, input, runOptions);
       observer?.ingest.stage("committing");
       return await ingestIntoStack(dimensionsDb, authority.stackId, { root, input, env, observer, port, runOptions });
     } finally {
@@ -612,8 +649,27 @@ function coordinatorOptions(
     // already had -- so a caller-only seam would leave the coordinator's `?? []` in place and the
     // wiki linter would never run. A classifier the caller supplies still WINS over this, which is
     // what the fixtures that pin a threat depend on.
-    classifyThreats: runOptions.classifyThreats ?? classifyDocumentThreats,
+    //
+    // ONE SELECTION FOR TWO AUTHORITIES: this is the expression the file-authority branch
+    // classifies with too (see {@link threatClassifierOf}), so the two cannot drift about who has
+    // to look at the document.
+    classifyThreats: threatClassifierOf(runOptions),
   };
+}
+
+/**
+ * THE classifier one run classifies with — the single selection BOTH authorities share.
+ *
+ * A caller's `classifyThreats` wins, and otherwise the wiki dimension's own linter runs. Spelled
+ * once because the two authorities must classify the same document the same way: a second copy of
+ * `?? classifyDocumentThreats` is a second answer to "did anyone look at this document", which is
+ * the drift this feature exists to end.
+ *
+ * @param runOptions - What the caller says about this run's findings.
+ * @returns The classifier this run uses, over one `DimensionInput`.
+ */
+function threatClassifierOf(runOptions: IngestRunOptions): (input: DimensionInput) => readonly LintResult[] {
+  return runOptions.classifyThreats ?? classifyDocumentThreats;
 }
 
 /**

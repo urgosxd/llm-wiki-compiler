@@ -256,10 +256,10 @@ export interface CompileDetail {
  * a reader tells them apart by KEY PRESENCE on {@link IngestJob.lint} — never by `blocked` and
  * never by a zero count, because a zero is indistinguishable from an observed nothing:
  *
- *   - ABSENT: no classifier ran, so nobody looked. The file-authority ingest path reaches no
- *     coordinator at all, and a caller that comes to the coordinator without a classifier is the
- *     other shape that omits the observation. Nothing here can be claimed about a phase that did
- *     not execute.
+ *   - ABSENT: no classifier ran, so nobody looked. The shape that still omits the observation is a
+ *     caller that comes to the coordinator without a classifier; no ingest ROUTE in this package
+ *     takes it, because the service supplies the wiki classifier on both of its authorities.
+ *     Nothing here can be claimed about a phase that did not execute.
  *   - PRESENT and empty — `{ verdict: "proceed", findingsByThreat: {}, findingCount: 0,
  *     blocked: false }` — lint ran over this document and found nothing at this gate's level. The
  *     empty object IS the fact, and it is why the block is carried rather than omitted.
@@ -329,9 +329,9 @@ export interface IngestJob {
    * The lint phase, carried whenever a classifier OBSERVED this run: a pass and a refusal alike.
    *
    * ABSENT — not empty — on a run where lint did not run, and that absence is itself the
-   * information: the file-authority ingest path reaches no coordinator, so no classifier can have
-   * reported anything. A reader tells the two shapes apart by KEY PRESENCE, never by `blocked` and
-   * never by a zero count; see {@link JobLintState}.
+   * information: nothing classified the document, so nothing can be claimed about it. A reader tells
+   * the two shapes apart by KEY PRESENCE, never by `blocked` and never by a zero count; see
+   * {@link JobLintState}.
    *
    * OPTIONAL because the store persists the record whole as `payload jsonb` (`job-store.ts`), so
    * every row written before the field existed lacks the key and must read back as it always did —

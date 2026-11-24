@@ -185,6 +185,18 @@ function mayFormBlockingVerdict(dimension: DimensionName | undefined): boolean {
 }
 
 /**
+ * The BLOCKABLE part of a report: the findings a verdict may be formed from.
+ *
+ * ONE rule, read by the two branches of {@link reviewedFindings} and by
+ * {@link classifierLintObservation}: a second spelling of "what may block" is a second gate.
+ *
+ * @param findings - The report, in its own order, each finding either stamped or not.
+ * @returns The findings whose provenance is in {@link BLOCKING_DIMENSIONS}, in report order.
+ */
+const eligibleOf = (findings: readonly LintResult[]): readonly LintResult[] =>
+  findings.filter((finding) => mayFormBlockingVerdict(stampedDimensionOf(finding)));
+
+/**
  * Record what one dimension's commit reported, stamping its findings with its own name HERE.
  *
  * The stamp happens at the moment the run produces its findings and not at the fold, so the value
@@ -769,6 +781,10 @@ interface ReviewedFindings {
   /**
    * The survivors a blocking verdict may be formed from: the `kg`-origin ones (see
    * {@link BLOCKING_DIMENSIONS}). Every finding is reported; only these can decide the run.
+   *
+   * COMPUTED BY {@link eligibleOf} IN EVERY PRODUCER, never recomputed by a reader, so the verdict
+   * and the object it is formed from travel together — which is what `docs/high-threat-resolutions.md`
+   * documents when it writes `lintVerdict(reviewed.eligible)`.
    */
   readonly eligible: readonly LintResult[];
   readonly stamped: readonly IdentifiedLintResult[] | undefined;
@@ -815,20 +831,13 @@ async function reviewedFindings(
 ): Promise<ReviewedFindings> {
   // @cite-anchor: reviewed-findings-stamping
   if (suppressResolved === undefined || findings.length === 0) {
-    const eligible = findings.filter((finding) => mayFormBlockingVerdict(finding.dimension));
-    return { findings, eligible, stamped: undefined };
+    return { findings, eligible: eligibleOf(findings), stamped: undefined };
   }
   const stamped = stampedFindingsOf(stackId, findings);
   try {
     const answered = await suppressResolved({ stackId, findings: stamped });
     const survivors = reconcileWithReport(answered, stamped);
-    return {
-      findings: survivors,
-      eligible: survivors.filter((finding) =>
-        mayFormBlockingVerdict(stampedDimensionOf(finding)),
-      ),
-      stamped: survivors,
-    };
+    return { findings: survivors, eligible: eligibleOf(survivors), stamped: survivors };
   } catch (error) {
     await discardPreparedWrites(runs);
     throw error;
@@ -915,9 +924,54 @@ async function judgeCompiledState(
   // @cite-anchor: judge-compiled-state
   const folded = [...fold.classifierFindings, ...runs.flatMap((run) => run.reported)];
   const reviewed = await reviewedFindings(stackId, folded, fold.suppressResolved, runs);
+  const observation = observationOf(reviewed);
+  return fold.lintRan ? observation : undefined;
+}
+
+/**
+ * The observation a reviewed report earns, and the ONE place a run's verdict is formed.
+ *
+ * Two callers now ask it, and that is why it is a function: {@link judgeCompiledState} judges a
+ * report folded from a run's own dimensions, and {@link classifierLintObservation} judges a report
+ * that is the classifier's alone, on an authority that runs no dimension. The verdict, the refusal
+ * it may raise and the observation shape are stated HERE once, so the two authorities cannot
+ * disagree about what a document earned.
+ *
+ * @param reviewed - The surviving report, the blockable part of it, and the stamping the
+ *   suppression pass produced.
+ * @returns The observation the run carries out; never `undefined`, which is the caller's question.
+ * @throws {IngestReviewRefusal} When the blockable part refuses the run. Unreachable for a
+ *   classifier-only report: a classifier's findings are wiki-origin, and the wiki never blocks.
+ */
+function observationOf(reviewed: ReviewedFindings): IngestLintObservation {
   const verdict = lintVerdict(reviewed.eligible);
   if (verdict.decision === "review") throw new IngestReviewRefusal(reviewed, verdict);
-  return fold.lintRan ? { decision: verdict.decision, findings: reviewed.findings } : undefined;
+  return { decision: verdict.decision, findings: reviewed.findings };
+}
+/**
+ * Classify one document and answer with the observation it earns, on a route that runs no dimension.
+ *
+ * THE FILE-AUTHORITY INGEST BRANCH is that route: no Stack is configured, so nothing row-backed
+ * runs and no dimension reports anything. What it does have is the document, so it classifies it and
+ * judges the report through the SAME derivation {@link judgeCompiledState} uses — the classifier
+ * origin, the {@link eligibleOf} filter, {@link lintVerdict} and the observation shape — which is
+ * what makes one document produce one observation whichever authority wrote it.
+ *
+ * IT CANNOT REFUSE A RUN, and not because this function omitted a step: a classifier's findings are
+ * wiki-origin ({@link CLASSIFIER_DIMENSION}), so the blockable part is empty by rule and the verdict
+ * is `proceed`. The wiki has no blocking tier and this route gains none.
+ *
+ * The report is NOT stamped with finding ids and no suppression hook is consulted, and neither is a
+ * gap: an id is scoped to a Stack (`linter/finding-id.ts`) and an acceptance is recorded against
+ * one, while this route has no Stack at all. Minting an id here would be exactly the implicit Stack
+ * `stack-authority.ts` refuses to create.
+ *
+ * @param findings - The classifier's report over this run's own document, in its own order.
+ * @returns The observation the run carries, `proceed` or not, always present.
+ */
+export function classifierLintObservation(findings: readonly LintResult[]): IngestLintObservation {
+  const report = stampClassifierFindings(findings);
+  return observationOf({ findings: report, eligible: eligibleOf(report), stamped: undefined });
 }
 
 /**
@@ -944,15 +998,25 @@ async function classifyFindingsOf(
 ): Promise<readonly DimensionFinding[]> {
   // @cite-anchor: classify-threats-hook
   try {
-    return (options.classifyThreats?.(input) ?? []).map((finding) => ({
-      ...finding,
-      dimension: CLASSIFIER_DIMENSION,
-    }));
+    return stampClassifierFindings(options.classifyThreats?.(input) ?? []);
   } catch (error) {
     await discardPreparedWrites(runs);
     throw error;
   }
 }
+
+/**
+ * Stamp a raw classifier report with the origin a classifier's findings always carry.
+ *
+ * One spelling, because both authorities classify: the row-backed fold stamps here, and
+ * {@link classifierLintObservation} stamps the file-authority report with the same value. The
+ * origin is not decoration — it is what makes the finding reportable and ineligible to block.
+ *
+ * @param findings - What the classifier returned, untouched.
+ * @returns The same findings in the same order, each carrying {@link CLASSIFIER_DIMENSION}.
+ */
+const stampClassifierFindings = (findings: readonly LintResult[]): readonly DimensionFinding[] =>
+  findings.map((finding) => ({ ...finding, dimension: CLASSIFIER_DIMENSION }));
 
 /**
  * Turn a `review` verdict into the refusal, holding the write when a hook is supplied.

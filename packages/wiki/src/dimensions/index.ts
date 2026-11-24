@@ -50,8 +50,8 @@ export type { KgDimensionOptions } from "./kg/index.js";
 export { createKgReader } from "./kg/reader.js";
 export type { KgReaderOptions } from "./kg/reader.js";
 
-export { ingestDimensions, IngestDimensionFailure } from "./coordinator.js";
-export type { IngestDimensionsOptions, IngestOutcome } from "./coordinator.js";
+export { classifierLintObservation, ingestDimensions, IngestDimensionFailure } from "./coordinator.js";
+export type { IngestDimensionsOptions, IngestLintObservation, IngestOutcome } from "./coordinator.js";
 
 export { describeDimensionMessage, describeDimensionOutcomes } from "./report.js";
 export type {

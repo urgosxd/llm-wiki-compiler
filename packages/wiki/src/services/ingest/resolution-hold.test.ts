@@ -29,12 +29,11 @@
  * blocking tier. No production rule emits `HIGH` yet, and this file must not invent one: the
  * fixture below is what supplies it, exactly as `test/lint-threat-blocking.test.ts` does.
  *
- * ## Why the ungated file-authority path is pinned HERE
+ * ## Why the file-authority path is pinned HERE
  *
- * S13 names it: `service.ts`'s `authority.kind === "file"` branch writes straight through
- * `projectSourceMarkdown` with no classification at all. The pin is not decoration — it is the
- * evidence that this task did NOT silently close the gap, and a `HIGH` classifier supplied to that
- * path must still leave it writing and resolving.
+ * `service.ts`'s `authority.kind === "file"` branch classifies its document exactly as the
+ * row-backed path does, and still refuses nothing: a `HIGH` a classifier supplies there is REPORTED
+ * and the source is written anyway, because the wiki has no blocking tier.
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -367,18 +366,19 @@ describe("an ingest nothing refuses", () => {
   }, 30_000);
 });
 
-describe("the file-authority ingest path (S13 gap, deliberately unchanged)", () => {
-  it("writes straight through even when the classifier reports a HIGH", async () => {
+describe("the file-authority ingest path classifies without blocking (S1)", () => {
+  it("reports the HIGH its classifier named and still writes straight through", async () => {
     const { root, source } = await makeProject();
 
-    // No Stack named and no database configured: the authority is the file mode, which has no
-    // classification stage at all — `service.ts:302` in the feature document's naming.
-    const error = await ingestSourceWithDimensions(root, source, undefined, {}, {}, undefined, {
+    // No Stack named and no database configured, so this is the file mode. A wiki-origin `HIGH`
+    // is REPORTED there and cannot refuse the run, which is the posture the row path already has.
+    const outcome = await ingestSourceWithDimensions(root, source, undefined, {}, {}, undefined, {
       classifyThreats: () => [contradictionFinding()],
-    }).then(() => null, (thrown: unknown) => thrown);
+    });
 
-    expect(error).toBeNull();
-    expect((await entriesOrNone(path.join(root, "sources"))).length).toBe(1);
+    expect(outcome.lint?.decision).toBe("proceed");
+    expect(outcome.lint?.findings.map((finding) => finding.threat)).toEqual(["HIGH"]);
+    expect(await entriesOrNone(path.join(root, "sources"))).toHaveLength(1);
     expect(await pendingRecords(root)).toEqual([]);
   }, 30_000);
 });

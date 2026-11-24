@@ -84,7 +84,9 @@ export function stampedFindingsOf(
  * @param finding - One finding of the report, stamped or not.
  * @returns The dimension whose run produced it, or `undefined` when the value does not say.
  */
-export function stampedDimensionOf(finding: IdentifiedLintResult): DimensionName | undefined {
+export function stampedDimensionOf(
+  finding: LintResult & { readonly dimension?: DimensionName },
+): DimensionName | undefined {
   const { dimension } = finding as StampedFinding;
   return typeof dimension === "string" ? dimension : undefined;
 }
