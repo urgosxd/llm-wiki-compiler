@@ -357,7 +357,7 @@ through the dispatch tables into **10 (method, path) pairs**:
   (`api-resolutions.ts:63`) + `isResolutionRequest` (`:485-488`) → `GET /api/ingest/resolutions`,
   `POST /api/ingest/resolutions/:token/justify`, `POST /api/ingest/resolutions/:token/reject`
 - `RESOLUTIONS_PATH` (`api-resolutions.ts:60`) + `PREVIEW_PATH_SUFFIX = "/preview"`
-  (`api-resolutions.ts:320`) + `isResolutionRequest` (`:485-488`) →
+  + `isResolutionRequest` (`:485-488`) →
   `POST /api/ingest/resolutions/:token/preview`
 
 Cross-check that no ingest-related path was missed on this side
@@ -388,7 +388,7 @@ Output, with the mount prefix from `packages/llmwiki-kg/ts/src/server.ts:222-243
 
 | Mount | Prefix | Registrations |
 | --- | --- | --- |
-| `createStacksRouter` | `/stacks` | `POST /`, `GET /`, `GET /:stackId`, `PATCH /:stackId`, `DELETE /:stackId` (`routes/stacks.ts:706-710`) |
+| `createStacksRouter` | `/stacks` | `POST /`, `GET /`, `GET /:stackId`, `PATCH /:stackId`, `DELETE /:stackId` |
 | `createStackGraphRouter` | root | `GET /domain/kg/stacks/{stackId}/graph`, `…/graph/health` (`routes/stack_graph.ts:274-275`) |
 | `createAksRouter` | `/aks/v1` | `GET /entities`, `GET /entities/:name`, `GET /traverse`, `POST /context`, `GET /export` (`routes/aks.ts:65-69`) |
 | `createPagesRouter` | `/aks/v1/pages` | `GET /:entity_name`, `GET /` (`routes/pages/router.ts:53-54`) |
@@ -469,7 +469,7 @@ is simply absent; `/mcp` then falls through to the viewer's `404`
 `ingest_source`, `compile_wiki`, `ingest_jobs_list`, `ingest_job_status`, `ingest_job_delete`
 (`WIKI_MCP_TOOL_NAMES`, `packages/wiki/src/mcp/tool-names.ts:39-46`), registered at
 `packages/wiki/src/mcp/tools.ts:70-71` (`ingest_source`) and `:113-114` (`compile_wiki`), and
-composed into the union server at `packages/api/src/host/mcp-union.ts:121-127`. An `ingest_source`
+composed into the union server. An `ingest_source`
 call reaches the same service `POST /api/ingest` reaches; it is a different **transport**, not a
 different capability.
 
@@ -494,7 +494,7 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 5 | host | DELETE | `JOB_PATH_PREFIX` | `DELETE /api/ingest/jobs/:jobId` | `handleJobDelete`, `packages/api/src/host/api.ts:752` | Clear a settled job row |
 | 6 | host | POST | `JOB_PATH_PREFIX + "/retry"` | `POST /api/ingest/jobs/:jobId/retry` | `handleJobRetry`, `packages/api/src/host/api.ts:804` | Re-run a settled job's source as a **new** job |
 | 7 | host | GET | `RESOLUTIONS_PATH` | `GET /api/ingest/resolutions?stackId=` | `handleList`, `packages/api/src/host/api-resolutions.ts:206` | List the blocked ingests waiting on a human |
-| 8 | host | POST | `${RESOLUTIONS_PATH}/:token` + `PREVIEW_PATH_SUFFIX` | `POST /api/ingest/resolutions/:token/preview` | `handlePreview`, `packages/api/src/host/api-resolutions.ts:462` | Read what a held artifact **would** commit, without committing it: the pending question, the evidence each key stands on, the per-finding `remediation`, and the held write as `{slug, writeStatus}`. **No request body is read and nothing is written** — a refusal reuses §5.8's `resolution_refused` envelope |
+| 8 | host | POST | `${RESOLUTIONS_PATH}/:token` + `PREVIEW_PATH_SUFFIX` | `POST /api/ingest/resolutions/:token/preview` | `handlePreview` | Read what a held artifact **would** commit, without committing it: the pending question, the evidence each key stands on, the per-finding `remediation`, and the held write as `{slug, writeStatus}`. **No request body is read and nothing is written** — a refusal reuses §5.8's `resolution_refused` envelope |
 | 9 | host | POST | `${RESOLUTIONS_PATH}/:token/justify` | `POST /api/ingest/resolutions/:token/justify` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Accept the block: publish the held artifact |
 | 10 | host | POST | `${RESOLUTIONS_PATH}/:token/reject` | `POST /api/ingest/resolutions/:token/reject` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Refuse the block, name the change |
 | 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185` | Phase one: chunk + embed a stored document |
@@ -632,8 +632,7 @@ Body is `IngestResult` spread plus `compiled` (`packages/api/src/host/api.ts:437
 
 **Success — asynchronous (`"async": true`): `202`**
 
-`IngestJobAccepted` (`packages/api/src/host/api.ts:233-239`, written at `:240`, type at
-`packages/wiki/src/services/ingest/jobs/types.ts:326-332`):
+`IngestJobAccepted` (`packages/api/src/host/api.ts:233-239`, written at `:240`):
 
 ```ts
 export interface IngestJobAccepted {
@@ -751,7 +750,7 @@ one entry per known dimension, in canonical order — `wiki` then `kg` (`KNOWN_D
 capped at **50** rows: `DURABLE_LIST_LIMIT = 50` (`api-ingest-jobs.ts:50`), newest transition
 first (`:357-370`). Live entries win over durable ones with the same id (`:346-370`).
 
-`IngestJob` (`packages/wiki/src/services/ingest/jobs/types.ts:236-302`): `id`, `source`,
+`IngestJob`: `id`, `source`,
 `createdAt`, `updatedAt`, `ingest`, `compile`, optional `dimensions`
 (`readonly DimensionOutcome[]`, `types.ts:265` — element shape in [§9.3](#93-the-job-model)), optional
 `statusReason`, optional `stalledSince`, optional `abandonedAt`. `statusReason` is `{reason, kind}`
@@ -863,7 +862,7 @@ from the existing row (`api.ts:812-818`).
 ```
 (`packages/api/src/host/api-resolutions.ts:206-213`)
 
-**Success `200`:** `{"pending": [<PendingResolutionView>…]}` (`api-resolutions.ts:217`).
+**Success `200`:** `{"pending": [<PendingResolutionView>…]}`.
 Each entry is `PendingResolutionView` (`packages/wiki/src/services/resolution/resolution-actions.ts:192-207`):
 
 | Field | Type | Meaning |
@@ -907,9 +906,9 @@ Only `status === "pending"` and non-expired records are listed
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
 | `400` | `{"error":{"code":"invalid_request","message":"a resolution listing requires ?stackId=<stack>"}}` | `api-resolutions.ts:207-210` | Fatal (client bug) | Nothing |
-| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` | `api-resolutions.ts:211-215` | Fatal | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` |  | Fatal | Nothing |
 | `403` | origin policy | `api.ts:465-472` (runs before the route, `api.ts:894-899`) | Fatal | Nothing |
-| `500` | `internal_error` | `api-resolutions.ts:153-156` | Fatal | Nothing |
+| `500` | `internal_error` |  | Fatal | Nothing |
 | `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:146-149` | **Must branch** — retryable | Nothing |
 
 ### 5.8 `POST /api/ingest/resolutions/:token/justify`
@@ -930,7 +929,7 @@ The client obtains the token from the refusal body (§5.9.1) or from the listing
 ```
 
 **Success `200`:** `{"outcome": "justified", …JustifyOutcome}`
-(`api-resolutions.ts:261`). `JustifyOutcome` (`resolution-actions.ts:153-167`): `token`,
+`JustifyOutcome` (`resolution-actions.ts:153-167`): `token`,
 `stackId`, `artifactPath`, `writeStatus`, `accepted[]` (`{resolutionKey, evidenceFingerprint}`,
 `:145-151`), `findingIds[]`.
 
@@ -950,14 +949,14 @@ The client obtains the token from the refusal body (§5.9.1) or from the listing
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `400` | `{"code":"resolution_refused","reason":"malformed-token","message":"that token is not a pending resolution token"}` | check at `api-resolutions.ts:285` (`TOKEN_PATTERN.test`), refusal at `:286`, envelope `:226-232`, status from `REFUSAL_HTTP` at `:78-85` | Fatal | **Nothing** — checked before the body is read |
-| `413`/`400` | `{"error":{"code":"invalid_request","message":…}}` | `api-resolutions.ts:289-293` (the bounded body reader, *after* the token check) | Fatal | Nothing |
+| `400` | `{"code":"resolution_refused","reason":"malformed-token","message":"that token is not a pending resolution token"}` | check `TOKEN_PATTERN.test`, refusal at `:286`, envelope `:226-232`, status from `REFUSAL_HTTP` at `:78-85` | Fatal | **Nothing** — checked before the body is read |
+| `413`/`400` | `{"error":{"code":"invalid_request","message":…}}` | (the bounded body reader, *after* the token check) | Fatal | Nothing |
 | `400` | `{"error":{"code":"invalid_request","message":"body must be {\"motive\": \"<why this decision>\"}"}}` | `api-resolutions.ts:252-256` | Fatal | Nothing |
 | `400` | `{"code":"resolution_refused","reason":"missing-motive",…}` | `REFUSAL_HTTP`, `api-resolutions.ts:78-85` | Fatal | Nothing |
 | `404` | `{"code":"resolution_refused","reason":"unresolvable-record",…}` | `api-resolutions.ts:78-85` | **Must branch** — the token names nothing | Nothing |
 | `409` | `{"code":"resolution_refused","reason":"expired" \| "not-pending" \| "missing-fingerprint",…}` | `api-resolutions.ts:78-85` | **Must branch** — too late / already decided | Nothing (decision checked before the commit) |
 | `409` | `{"error":{"code":"busy",…}}` | `api-resolutions.ts:146-149` | **Must branch** — retry | Nothing |
-| `500` | `{"error":{"code":"internal_error",…}}` | `api-resolutions.ts:153-156` | Fatal | Possibly — the justify commits the held artifact; a fault mid-commit is the one case where a retry may see `not-pending` |
+| `500` | `{"error":{"code":"internal_error",…}}` |  | Fatal | Possibly — the justify commits the held artifact; a fault mid-commit is the one case where a retry may see `not-pending` |
 
 ### 5.9 `POST /api/ingest/resolutions/:token/reject`
 
@@ -966,7 +965,7 @@ The client obtains the token from the refusal body (§5.9.1) or from the listing
 **Request:** identical body and token rules to §5.8 (`api-resolutions.ts:168-176`, `:285-288`).
 
 **Success `200`:** `{"outcome": "rejected", …RejectOutcome}`
-(`api-resolutions.ts:261`; `RejectOutcome` at `resolution-actions.ts:169-183`): `token`,
+(`RejectOutcome` at `resolution-actions.ts:169-183`): `token`,
 `stackId`, `resolutionKeys[]`, `findingIds[]`, `remediation[]`, `nextStep` — where `nextStep` is
 the constant sentence at `resolution-actions.ts:105-107`.
 
@@ -1039,7 +1038,7 @@ export type ReviewHoldPending = Pick<ReviewHold, "resolutionKeys" | "remediation
   Pick<ReviewHoldResult, "token">;
 ```
 
-built at `packages/wiki/src/dimensions/coordinator.ts:993-998`:
+built:
 
 ```ts
   const pending: ReviewHoldPending = {
@@ -1250,7 +1249,7 @@ is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extrac
 | --- | --- | --- | --- | --- |
 | `422` | `{"detail":[…]}` | `response.ts:15-19` | Fatal | Nothing |
 | `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:199-204` | **Must branch** | Nothing |
-| `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | `compile.ts:162`, message built by `noStoredChunksDetail` at `:209-216`, sent at `:310-314` | **Must branch** — run phase one first | Nothing |
+| `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | message built by `noStoredChunksDetail` at `:209-216`, sent at `:310-314` | **Must branch** — run phase one first | Nothing |
 | `500` | `{"detail":"<cap problem>"}` | `compile.ts:178` (`INVALID_CAP_STATUS`), sent at `:480-482` | Fatal (deployment defect) | Nothing |
 | `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:170` (`OVER_CAP_STATUS`), sent at `:503` inside the try/catch at `:496-505` | **Must branch** — raise the cap or ingest less | Nothing |
 | `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:191`, `:560-564`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — but see §8: unreachable in production today | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
@@ -1392,7 +1391,7 @@ runner; both omit the `runOptions` argument, so what runs is the wiki dimension'
 **Two consequences a client author must not conflate:**
 
 1. The **hold seam is wired** in production — `holdForReview: holdPendingResolution(root)`
-   (`packages/wiki/src/services/ingest/service.ts:599`) — so *when* a `HIGH` arrives from the KG,
+   — so *when* a `HIGH` arrives from the KG,
    the `409` **will** carry `pending` with a token. What is missing is a producer, not the
    classifier and not the hold.
 2. The **KG compile's** own block (`IngestBlockedByVerdict` → `409 {"detail": …}`) has the same
@@ -1517,16 +1516,14 @@ retryable and never transitions onward (`types.ts:210-219`, `status.ts:261`).
 **How a failed job reports its failure** — field names, quoted:
 
 - `ingest.status === "failed"` with `ingest.error` = the thrown message, or
-  `"Another mutation holds the project lock; retry."` for lock contention
-  (`packages/wiki/src/services/ingest/jobs/run.ts:424-441`).
+  `"Another mutation holds the project lock; retry."` for lock contention.
 - `ingest.message` — human-facing detail (`types.ts:172-173`).
 - `compile.status === "failed"` with `compile.error` = the thrown message and
   `compile.message === "Compile failed."` (`run.ts:378-381`).
 - When the ingest failed before any compile could run, `compile.status` becomes `"skipped"` (or
   `"busy"` under lock contention) with an explanatory `compile.message` — never a frozen `queued`
   (`run.ts:473-487`).
-- `dimensions[]` — a `readonly DimensionOutcome[]`
-  (`packages/wiki/src/services/ingest/jobs/types.ts:265`), one entry per known dimension. Each entry
+- `dimensions[]` — a `readonly DimensionOutcome[]`, one entry per known dimension. Each entry
   is `{name, status, …}`: **`status` is the discriminator, and there is no `state` key and no
   `dimension` key.** The union has exactly three members — `{name, status: "succeeded", summary}`,
   `{name, status: "failed", error}`, `{name, status: "skipped", reason}`
@@ -1588,7 +1585,7 @@ the same thing.
 | --- | --- | --- |
 | Any endpoint behaviour against a **live server** (status codes, header casing, JSON key order on the wire, actual `Content-Type`) | **UNVERIFIED — read-derived only.** `node_modules` is absent (`ls -d node_modules` → nothing) and nothing was installed or run | `npm ci`, then start `host --port N --root <tmp>` and curl each endpoint; the pinned expectations already exist in `packages/api/src/host/api-endpoints.test.ts`, `api-ingest-jobs.test.ts` and `packages/llmwiki-kg/ts/src/routes/ingest-contract.test.ts` |
 | The **default port a deployment actually uses** | **Closed — verified.** Library default `4173` (`server.ts:105`); CLI default `0`/ephemeral (`serve-bind.ts:101-108`); **a container passes `4173` unless `LLMWIKI_PORT` overrides it** (`docker/entry.sh:81` `port="${LLMWIKI_PORT:-4173}"`), forwarded by `docker-compose.hub.yml:71` | `grep -rn "LLMWIKI_PORT" docker/ docker-compose.yml docker-compose.hub.yml` |
-| The exact `dimensions` report shape on `GET /api/ingest/jobs` (`DimensionOutcome`) | **Closed — verified.** `dimensions?: readonly DimensionOutcome[]` (`packages/wiki/src/services/ingest/jobs/types.ts:265`); members `{name, status:"succeeded", summary}` / `{name, status:"failed", error}` / `{name, status:"skipped", reason}` with `DimensionSkipReason` at `:55` (`packages/wiki/src/dimensions/outcome.ts:67-74`). The command recorded here previously was **malformed** — `grep "interface DimensionOutcome"` cannot match a type alias, so it could never have found anything | `grep -n "type DimensionOutcome" -A 10 packages/wiki/src/dimensions/outcome.ts` → `67:export type DimensionOutcome =` … `74:    };` |
+| The exact `dimensions` report shape on `GET /api/ingest/jobs` (`DimensionOutcome`) | **Closed — verified.** `dimensions?: readonly DimensionOutcome[]`; members `{name, status:"succeeded", summary}` / `{name, status:"failed", error}` / `{name, status:"skipped", reason}` with `DimensionSkipReason` at `:55` (`packages/wiki/src/dimensions/outcome.ts:67-74`). The command recorded here previously was **malformed** — `grep "interface DimensionOutcome"` cannot match a type alias, so it could never have found anything | `grep -n "type DimensionOutcome" -A 10 packages/wiki/src/dimensions/outcome.ts` → `67:export type DimensionOutcome =` … `74:    };` |
 | The exact body of `POST /api/compile`'s `dimensions` key (`compileReportOf`) | **Closed — verified.** `compileReportOf(result: CompileResult): readonly DimensionOutcome[]` (`packages/api/src/host/compile-report.ts:79-85`); one entry per known dimension, `wiki` `succeeded` with a counts summary (`:61-67`), `kg` `skipped`/`not-in-route` | `grep -n "export function compileReportOf" -A 40 packages/api/src/host/compile-report.ts` → `79:export function compileReportOf(result: CompileResult): readonly DimensionOutcome[] {` |
 | Whether a browser client can call `/api/ingest` from another origin at all | **Verified as NO** from code (no CORS headers, fail-closed origin policy, §2.5) | a live 403 reproduction once `node_modules` exists |
 | `ExtractionRequestCapError` message text (the `413` body) | **Closed — verified.** The class only forwards a caller-supplied string (`packages/foundation/src/extraction-request-cap.ts:91-99`) and its sole throw site builds it at `:142-148`, so the `413` body is `"<LLMWIKI_KG_MAX_EXTRACTION_REQUESTS> is set to <cap>: this document yields <chunks> chunks, and extraction sends one chat request per chunk. Nothing was sent and no chunk was skipped — raise the cap or ingest a smaller document."`. The `500` (unparseable cap) case is a **different** string, `:118-127` | `grep -n "class ExtractionRequestCapError" -A 20 packages/foundation/src/extraction-request-cap.ts` → `91:export class ExtractionRequestCapError extends Error {`, then `:142-148` for the throw |
