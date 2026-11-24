@@ -41,10 +41,9 @@
  *
  * ## Why the read itself is a port
  *
- * No shipped KG rule declares a `HIGH` threat (`./lint-stack.ts`), so the blocking tier is
- * reachable only from a fixture, and this port is how a test supplies one. It replaces the READ of
- * the Stack's stored rows and never the acceptance filter above it, so no injected reader can skip
- * that step.
+ * A test supplies the findings it chooses — a fixed list, or a real rule's output with its threat
+ * escalated — and the port supplies EVIDENCE, not a decision. It replaces the READ of the stored
+ * rows, never the acceptance filter above it, so no injected reader can skip that step.
  */
 import type { Database } from "../../db.js";
 import { loadAcceptedFindingIds } from "./finding-acceptances.js";
@@ -54,8 +53,8 @@ import { lintKgStack } from "./lint-stack.js";
 /**
  * How a run obtains the findings a Stack's lint produced.
  *
- * A port rather than a direct call so a test can force the blocking tier: no shipped KG rule
- * emits a `HIGH` threat (`./lint-stack.ts`), so it is reachable only from a fixture. The port
+ * A port rather than a direct call so a test can force the blocking tier on the findings it
+ * chooses: a fixed list, or a real rule's output with its threat escalated. The port
  * supplies EVIDENCE, not a decision — the acceptance filter runs above it, unconditionally, and
  * the caller folds whatever survives — so no injected reader can skip either step.
  *

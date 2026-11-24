@@ -18,8 +18,8 @@
  *
  * ## How a blocking verdict is reachable without inventing a rule
  *
- * No production KG rule declares `threat: "HIGH"` (`core/lint/lint-stack.ts`), and inventing one
- * to make the blocking tier reachable is forbidden. So the reader runs the REAL detectors
+ * The reader does not lean on a shipped rule declaring `threat: "HIGH"`, and inventing one to
+ * make the blocking tier reachable is forbidden. So the reader runs the REAL detectors
  * (`readStackFindings` is `lintKgStack`'s own findings) and upgrades the threat of what they
  * report, keeping every field the detectors computed — including the stamped `kgf:` id the
  * refusal names. Nothing is added to production code and no rule is re-implemented: the finding

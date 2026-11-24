@@ -57,6 +57,7 @@ import {
   type KgAxisFixture,
 } from "../testing/kg-axis-suite.js";
 import { unsupportedRuleRefusal } from "./accept-finding.js";
+import { reportOf, type Answer, type Report } from "./accept-finding-harness.js";
 
 /** The name this suite's client announces, so a server log names the suite that connected. */
 const CLIENT_NAME = "accept-finding-test-client";
@@ -108,34 +109,6 @@ const PAYLOAD_KEYS = [
   "acceptedCount",
   "message",
 ] as const;
-
-/** One served finding, narrowed to the fields this surface is allowed to know. */
-interface ServedFinding {
-  readonly rule: string;
-  readonly subject: string;
-  readonly id: string;
-}
-
-/** The `lint_kg` payload as this file reads it. */
-interface Report {
-  readonly findings: readonly ServedFinding[];
-}
-
-/** The answer the tool gives, as this file reads it — a refusal or an acceptance, one shape. */
-interface Answer {
-  readonly outcome: string;
-  readonly findingId: string;
-  readonly rule: string | null;
-  readonly reason: string;
-  readonly findingCount: number;
-  readonly acceptedCount: number;
-  readonly message: string;
-}
-
-/** The `lint_kg` report for one Stack, read through the surface an agent would use. */
-async function reportOf(client: Client, stackId: string): Promise<Report> {
-  return payloadOf(await client.callTool({ name: "lint_kg", arguments: { stackId } })) as Report;
-}
 
 /** Every live id a report holds for `rule`, in the report's own order. */
 function idsFor(report: Report, rule: string): readonly string[] {

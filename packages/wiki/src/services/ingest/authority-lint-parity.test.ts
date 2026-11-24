@@ -31,6 +31,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lintVerdict } from "@repo/foundation";
 import type { DimensionName } from "../../dimensions/types.js";
+import type { LintResult } from "../../linter/types.js";
 import { ingestSourceWithDimensions, type IngestSourceOutcome } from "./service.js";
 import { makeProject, okWikiDimension, portOf, removeScratch } from "./service.fixtures.js";
 
@@ -173,5 +174,40 @@ describe("the file authority classifies BEFORE it writes (S1)", () => {
     // Classification runs BEFORE the projection, so a throwing classifier writes nothing at all.
     expect(await sourcesOf(fileRoot)).toEqual([]);
     expect(await rootLog()).toBe(logBefore);
+  }, 60_000);
+});
+
+/**
+ * WHY THE `?? []` TOLERANCE EXISTS, and why it is pinned rather than trusted: `classifyThreats` is
+ * TYPED `(input) => readonly LintResult[]`, and a type is a promise the runtime does not keep. A
+ * classifier written in plain JavaScript, or one whose branch forgot its `return`, answers
+ * `undefined`. The row-backed path has tolerated that since its own `?? []`; this pin holds the file
+ * authority to the SAME tolerance, because one classifier must not raise a TypeError on one
+ * authority and take a clean pass on the other. Remove the `?? []` and this case throws instead.
+ */
+describe("a classifier that answers undefined (S5 regression pin)", () => {
+  it("does not throw on the file authority, and completes as an empty report does", async () => {
+    const [toleratedRun, emptyRun] = await Promise.all([
+      makeProject(CLEAN, "clean.md"),
+      makeProject(CLEAN, "clean.md"),
+    ]);
+    /** The shape a classifier that forgot to answer has, cast because the type promises otherwise. */
+    const answersNothing = (): readonly LintResult[] =>
+      undefined as unknown as readonly LintResult[];
+
+    const tolerated = await ingestSourceWithDimensions(
+      toleratedRun.root, toleratedRun.source, undefined, {}, {}, undefined,
+      { classifyThreats: answersNothing },
+    );
+    const empty = await ingestSourceWithDimensions(
+      emptyRun.root, emptyRun.source, undefined, {}, {}, undefined,
+      { classifyThreats: () => [] },
+    );
+
+    // The whole observable payload, so "did not throw" is not the only claim: the run COMPLETED.
+    expect(JSON.stringify(tolerated.lint)).toBe(JSON.stringify(empty.lint));
+    expect(JSON.stringify(tolerated.lint)).toBe('{"decision":"proceed","findings":[]}');
+    expect(tolerated.result.writeStatus).toBe(empty.result.writeStatus);
+    expect(await sourcesOf(toleratedRun.root)).toHaveLength(1);
   }, 60_000);
 });
