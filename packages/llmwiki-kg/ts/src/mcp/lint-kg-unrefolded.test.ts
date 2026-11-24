@@ -199,6 +199,11 @@ describe("lint_kg — the records acceptance cannot move are declared, and they 
         expect([...declared].sort()).toEqual(
           served.filter((axis) => !REFOLDED_AXES.includes(axis)).sort(),
         );
+        // And every entry says WHY in words: a declared record with a blank reason is the undeclared
+        // absence this declaration exists to end, wearing a key.
+        for (const declaration of Object.values(UNREFOLDED_AXES)) {
+          expect(declaration.reason.trim().length).toBeGreaterThan(0);
+        }
       } finally {
         await mcp.close();
       }
