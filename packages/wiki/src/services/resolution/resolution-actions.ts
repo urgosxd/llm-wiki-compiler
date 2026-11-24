@@ -115,6 +115,7 @@ const REJECT_NEXT_STEP =
  * states nothing, and `missing-fingerprint` is a contradiction whose evidence the record cannot name.
  */
 export type ResolutionRefusalReason =
+  // @cite-anchor: resolution-refusal-reason
   | "malformed-token"
   | "unresolvable-record"
   | "expired"
@@ -405,6 +406,7 @@ async function justifyUnderLock(
   request: JustifyRequest,
   motive: string,
 ): Promise<JustifyOutcome> {
+  // @cite-anchor: justify-under-lock
   const record = await requirePendingRecord(root, request.token, request.now);
   const fingerprints = fingerprintsOf(record);
   const committed = await commitHeldWikiArtifact(root, {
@@ -443,6 +445,7 @@ export async function rejectPendingResolution(
   root: string,
   request: RejectRequest,
 ): Promise<RejectOutcome> {
+  // @cite-anchor: reject-pending-resolution
   requireMotive(request.motive);
   const record = await requirePendingRecord(root, request.token, request.now);
   await markPendingResolutionStatus(root, record.token, "rejected");
@@ -486,6 +489,7 @@ export async function listPendingResolutionsForStack(
   stackId: string,
   now: Date = new Date(),
 ): Promise<readonly PendingResolutionView[]> {
+  // @cite-anchor: list-pending-resolutions-for-stack
   const records = await listPendingResolutions(root);
   return records
     .filter((record) => record.stackId === stackId && record.status === "pending" && !isExpired(record, now))

@@ -189,6 +189,7 @@ export class InvalidPendingResolutionInputError extends Error {
  * @returns A positive TTL in milliseconds.
  */
 export function resolvePendingResolutionTtlMs(env: NodeJS.ProcessEnv = process.env): number {
+  // @cite-anchor: resolve-pending-resolution-ttl
   const raw = env[PENDING_RESOLUTION_TTL_ENV_VAR]?.trim();
   const parsed = raw === undefined || raw === "" ? Number.NaN : Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_PENDING_RESOLUTION_TTL_MS;
@@ -250,6 +251,7 @@ function requireArtifact(value: StoredWikiWrite | undefined): StoredWikiWrite {
  * overwrite — two decisions sharing one file, silently.
  */
 function mintToken(): string {
+  // @cite-anchor: mint-token
   const token = `${TOKEN_PREFIX}${ulid()}`;
   if (token.slice(TOKEN_PREFIX.length).trim() === "") {
     throw new InvalidPendingResolutionInputError("token");

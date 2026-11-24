@@ -306,7 +306,7 @@ all, so every finding takes the default its severity implies and the graph canno
 blocking tier; the mechanism is proven by a fixture, never by inventing a rule (S11).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
-`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:130`), which is
+`lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:131`), which is
 the same function the health route calls
 (`packages/llmwiki-kg/ts/src/core/health/report.ts:76`). A tool that ran the detectors itself
 would be a second composer, free to decide a Stack was judged by fewer rules than the route

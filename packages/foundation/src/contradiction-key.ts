@@ -93,6 +93,7 @@ function shortDigest(input: string, hexLength: number): string {
  * @returns `cck:` and the first sixteen hex characters of the sha256 over the sorted pair.
  */
 export function contradictionKeyOfIdentities(left: string, right: string): string {
+  // @cite-anchor: contradiction-key-of-identities
   const sorted = [left, right].sort(compareCodeUnits);
   return `${CONTRADICTION_KEY_PREFIX}${shortDigest(JSON.stringify(sorted), CONTRADICTION_KEY_HEX_LENGTH)}`;
 }

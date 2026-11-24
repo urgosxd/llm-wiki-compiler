@@ -418,6 +418,7 @@ export async function commitHeldWikiArtifact(
  * @param root - Project root the pending records live under.
  */
 async function sweepExpiredResolutions(root: string): Promise<void> {
+  // @cite-anchor: sweep-expired-resolutions
   try {
     await expirePendingResolutions(root);
   } catch {
@@ -449,6 +450,7 @@ async function ingestAsFiles(
   root: string,
   input: IngestDocumentInput,
 ): Promise<WrittenSource> {
+  // @cite-anchor: ingest-as-files
   const projected = await projectSourceMarkdown(root, input);
   return { artifactPath: projected.artifactPath, writeStatus: projected.writeStatus };
 }
@@ -521,6 +523,7 @@ async function writeToDimensions(
   port?: DimensionsPort<Dimension>,
   runOptions: IngestRunOptions = {},
 ): Promise<IngestWriteOutcome> {
+  // @cite-anchor: write-to-dimensions
   // S12: housekeeping FIRST, and once per attempt. It runs before the lock, so a sweep that is
   // slow cannot extend the lock's hold, and before any dimension exists, so a sweep that fails
   // cannot reach a transaction that is already open; its own failure is swallowed there.
@@ -594,6 +597,7 @@ function coordinatorOptions(
   observer: IngestJobObserver | undefined,
   runOptions: IngestRunOptions,
 ): IngestDimensionsOptions {
+  // @cite-anchor: coordinator-options
   return {
     attempts: observer?.attempts,
     holdForReview: holdPendingResolution(root),

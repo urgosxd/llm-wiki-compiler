@@ -39,7 +39,7 @@ const KG = "packages/llmwiki-kg/ts/src";
 
 /** The claims: the lint's entry point and shapes, the dispatch arms, then the handlers. */
 const CLAIMS: readonly Claim[] = [
-  { file: `${KG}/core/lint/lint-stack.ts`, lines: "130", tokens: ["export async function lintKgStack"] },
+  { file: `${KG}/core/lint/lint-stack.ts`, lines: "131", tokens: ["export async function lintKgStack"] },
   { file: `${KG}/core/lint/lint-stack.ts`, lines: "157-167", tokens: ["axes: [", "relationshipComposition,"] },
   { file: `${KG}/core/lint/findings.ts`, lines: "193-240", tokens: ["export interface KgFinding", "readonly tier: KgTier"] },
   { file: `${KG}/core/lint/findings.ts`, lines: "254-257", tokens: ["export interface KgIdentifiedFinding", "readonly id: string"] },

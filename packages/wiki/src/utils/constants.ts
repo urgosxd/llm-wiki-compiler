@@ -466,6 +466,7 @@ export const MAX_PENDING_EMBEDDING_ATTEMPTS = 5;
  * decision about a different document. Lives under `.llmwiki/`, so it is never emitted into
  * `wiki/` output. Mirrors {@link PENDING_EMBEDDINGS_FILE}.
  */
+// @cite-anchor: pending-resolutions-dir
 export const PENDING_RESOLUTIONS_DIR = ".llmwiki/pending-resolutions";
 
 /**
@@ -476,6 +477,7 @@ export const PENDING_RESOLUTIONS_DIR = ".llmwiki/pending-resolutions";
  * enough that committing it would publish a document nobody reviewed, and the document must be
  * re-ingested instead.
  */
+// @cite-anchor: pending-resolution-ttl-env-var
 export const PENDING_RESOLUTION_TTL_ENV_VAR = "LLMWIKI_PENDING_RESOLUTION_TTL_MS";
 
 /**
@@ -488,6 +490,7 @@ export const PENDING_RESOLUTION_TTL_ENV_VAR = "LLMWIKI_PENDING_RESOLUTION_TTL_MS
  * non-positive override falls back to THIS number rather than to zero, because a zero TTL would
  * expire every record before the response that carries its token.
  */
+// @cite-anchor: default-pending-resolution-ttl
 export const DEFAULT_PENDING_RESOLUTION_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -503,6 +506,7 @@ export const DEFAULT_PENDING_RESOLUTION_TTL_MS = 24 * 60 * 60 * 1000;
  * `wiki/`, it is resolved through the trust-boundary helpers rather than a raw path join, and it is
  * written with the shared hardened atomic write. Mirrors {@link CURATED_LINKS_FILE}.
  */
+// @cite-anchor: acceptances-file
 export const ACCEPTANCES_FILE = ".llmwiki/acceptances.json";
 
 /**

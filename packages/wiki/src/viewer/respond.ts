@@ -31,6 +31,7 @@ export function writeJsonError(
   code: string,
   message: string,
 ): void {
+  // @cite-anchor: write-json-error
   writeJson(res, status, { error: { code, message } });
 }
 

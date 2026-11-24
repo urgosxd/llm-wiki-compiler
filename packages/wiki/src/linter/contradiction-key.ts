@@ -94,6 +94,7 @@ export { EVIDENCE_FINGERPRINT_HEX_LENGTH, EVIDENCE_FINGERPRINT_PREFIX };
  * @returns `cck:` and the first sixteen hex characters of the sha256 over the sorted identities.
  */
 export function contradictionKey(contradiction: Contradiction): string {
+  // @cite-anchor: wiki-contradiction-key
   return contradictionKeyOfIdentities(contradiction.sides[0].identity, contradiction.sides[1].identity);
 }
 
@@ -113,6 +114,7 @@ export function contradictionKey(contradiction: Contradiction): string {
  * @returns The `cck:` key when the finding names a contradiction, else its `wf:` finding id.
  */
 export function resolutionKey(stackId: string, finding: LintResult, occurrence: number): string {
+  // @cite-anchor: wiki-resolution-key
   if (finding.contradiction !== undefined) return contradictionKey(finding.contradiction);
   return deriveLintFindingId(stackId, finding, occurrence);
 }
@@ -133,6 +135,7 @@ export function resolutionKey(stackId: string, finding: LintResult, occurrence: 
  * @returns `ev1:` and the first sixteen hex characters of the sha256 over the sorted union.
  */
 export function evidenceFingerprint(contradiction: Contradiction): string {
+  // @cite-anchor: wiki-evidence-fingerprint
   const identities: string[] = [];
   for (const side of contradiction.sides as readonly ContradictionSide[]) {
     identities.push(...side.evidence);

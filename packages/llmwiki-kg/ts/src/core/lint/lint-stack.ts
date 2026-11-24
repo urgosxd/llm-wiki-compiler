@@ -81,6 +81,7 @@ import { measureTypeComposition } from "./type-composition-axis.js";
 
 /** One Stack's lint: the findings every rule produced, and one record per axis, in fixed order. */
 export interface KgLintResult {
+  // @cite-anchor: kg-lint-result-verdict
   /** Every finding, concatenated in the axis order below, each carrying its own id (S24). */
   readonly findings: readonly KgIdentifiedFinding[];
   /**

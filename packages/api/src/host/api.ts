@@ -891,6 +891,7 @@ export async function handleApiRequest(
   // and the mutation mount is where a request's Stack is settled. It writes nothing, and it is
   // claimed before the resolution surface so the dispatcher stays one ordered list of paths.
   if (await claimLintRoute(root, req, res, pathname, deps)) return true;
+  // @cite-anchor: resolution-dispatch
   // The pending-resolution surface is its own module: it is claimed here so this file stays the
   // single dispatch point for the mount, and the origin policy runs before any of its routes.
   if (isResolutionRequest(req, pathname)) {

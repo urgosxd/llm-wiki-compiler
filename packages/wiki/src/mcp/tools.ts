@@ -85,6 +85,7 @@ function registerIngestTool(
       },
     },
     async ({ source, stackId }) => {
+      // @cite-anchor: ingest-source-handler
       // The tool's argument is the ONLY source of the Stack here: `withRequestEnv`
       // refuses an id this deployment cannot serve, and the service is handed the id
       // directly so it never resolves a default Stack of its own.

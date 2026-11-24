@@ -284,6 +284,7 @@ function compiledMessageOf(dimensions: readonly DimensionOutcome[] | undefined):
  * @returns One `failed` outcome per dimension that was touched.
  */
 function failedReportOf(error: IngestDimensionFailure): readonly DimensionOutcome[] {
+  // @cite-anchor: failed-report-of
   const runs: DimensionRunReport[] = error.dimensionRuns.map((run) => ({
     name: run.name,
     state: "failed",

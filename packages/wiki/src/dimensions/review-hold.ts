@@ -241,6 +241,7 @@ export const EMPTY_EVIDENCE_FINGERPRINT = evidenceFingerprint({
  * @returns Its `ev1:` fingerprint, or the empty-set fingerprint for a `wf:` fallback.
  */
 export function findingEvidenceFingerprint(stamped: IdentifiedLintResult): string {
+  // @cite-anchor: finding-evidence-fingerprint
   if (stamped.contradiction === undefined) return EMPTY_EVIDENCE_FINGERPRINT;
   return evidenceFingerprint(stamped.contradiction);
 }
@@ -327,6 +328,7 @@ export function buildReviewHold(
   findings: readonly LintResult[],
   runs: readonly HeldRun[],
 ): ReviewHold {
+  // @cite-anchor: build-review-hold
   return buildReviewHoldFromStamped(stackId, stampLintFindingIds(stackId, findings), runs);
 }
 
@@ -349,6 +351,7 @@ export function buildReviewHoldFromStamped(
   stamped: readonly IdentifiedLintResult[],
   runs: readonly HeldRun[],
 ): ReviewHold {
+  // @cite-anchor: build-review-hold-from-stamped
   const resolutions = resolutionsOf(stackId, stamped);
   return {
     stackId,

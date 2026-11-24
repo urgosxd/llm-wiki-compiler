@@ -74,6 +74,7 @@ export function ingestBlockedRefusal(error: IngestBlockedByThreat): {
   structuredContent: { result: unknown };
   isError: true;
 } {
+  // @cite-anchor: ingest-blocked-refusal
   const pending: ReviewHoldPending | null = error.pending ?? null;
   const payload = { code: "ingest_blocked_by_threat", message: error.message, pending };
   const text = pending === null
@@ -94,6 +95,7 @@ function resolutionRefused(error: ResolutionRefusedError): {
   structuredContent: { result: unknown };
   isError: true;
 } {
+  // @cite-anchor: resolution-refused
   const payload = { code: "resolution_refused", reason: error.reason, message: error.message };
   return structuredRefusal(payload, `resolution refused (${error.reason}): ${error.message}`);
 }
@@ -155,6 +157,7 @@ async function decide(root: string, stackId: string, request: DecisionRequest) {
 
 /** Register the pending-resolution listing tool. */
 function registerListTool(server: McpServer, root: string): void {
+  // @cite-anchor: register-list-tool
   server.registerTool(
     "list_pending_resolutions",
     {
@@ -180,6 +183,7 @@ function registerListTool(server: McpServer, root: string): void {
 
 /** Register the tool that takes one decision. */
 function registerDecisionTool(server: McpServer, root: string): void {
+  // @cite-anchor: register-decision-tool
   server.registerTool(
     "resolve_pending_resolution",
     {

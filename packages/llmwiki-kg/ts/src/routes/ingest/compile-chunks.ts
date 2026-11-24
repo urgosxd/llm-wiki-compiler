@@ -294,6 +294,7 @@ export interface CompiledChunks<TCommitted> {
 export async function compileChunks<TCommitted>(
   request: CompileChunksRequest<TCommitted>,
 ): Promise<CompiledChunks<TCommitted>> {
+  // @cite-anchor: compile-chunks
   const { chunks, input, params, run, classification, commitWith, readFindings } = request;
   // Provider stage: extraction, and the synthesis when it is asked for. No transaction is open
   // here, and none may be: the gate now needs what this produced, so it runs first.

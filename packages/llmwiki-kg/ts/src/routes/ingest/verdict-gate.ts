@@ -186,6 +186,7 @@ export async function evaluateVerdictOnTransaction(
   readFindings: FindingReader,
   stackId: string,
 ): Promise<VerdictOutcome> {
+  // @cite-anchor: evaluate-verdict-on-transaction
   await bindCallerStack(tx, stackId, null);
   const read = await findingsOrReason(tx, readFindings, stackId);
   if (read.kind === "unreadable") return { kind: "not-evaluated", reason: read.reason };
@@ -346,6 +347,7 @@ export function refuseUnlessClear(
   stackId: string,
   documentId: string,
 ): void {
+  // @cite-anchor: refuse-unless-clear
   if (outcome.kind !== "evaluated" || outcome.verdict.decision !== "review") return;
   throw new IngestBlockedByVerdict(outcome.verdict.causes.map(causeOf), stackId, documentId);
 }

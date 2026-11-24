@@ -125,6 +125,7 @@ export async function recordAcceptance(
   root: string,
   input: RecordAcceptanceInput,
 ): Promise<AcceptanceRecord> {
+  // @cite-anchor: record-acceptance
   const record = buildRecord(input, input.now ?? new Date());
   const existing = await readAcceptances(root);
   await writeAcceptances(root, upsertRecord(existing, record));
@@ -210,6 +211,7 @@ export function acceptanceState(
   record: AcceptanceRecord | null,
   currentEvidenceFingerprint: string,
 ): AcceptanceState {
+  // @cite-anchor: acceptance-state
   if (record === null) return "absent";
   return record.evidenceFingerprint === currentEvidenceFingerprint ? "live" : "stale";
 }

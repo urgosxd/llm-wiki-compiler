@@ -392,6 +392,7 @@ export class IngestDimensionFailure extends Error {
  * holds, so a count in the prose would be a second copy of a value that is already there.
  */
 export const INGEST_BLOCKED_BY_THREAT_MESSAGE =
+  // @cite-anchor: blocked-by-threat-message
   "ingest blocked: a high threat requires human review";
 
 /**
@@ -807,6 +808,7 @@ async function reviewedFindings(
   suppressResolved: SuppressResolved | undefined,
   runs: readonly DimensionRun[],
 ): Promise<ReviewedFindings> {
+  // @cite-anchor: reviewed-findings-stamping
   if (suppressResolved === undefined || findings.length === 0) {
     const eligible = findings.filter((finding) => mayFormBlockingVerdict(finding.dimension));
     return { findings, eligible, stamped: undefined };
@@ -934,6 +936,7 @@ async function classifyFindingsOf(
   options: IngestDimensionsOptions,
   runs: readonly DimensionRun[],
 ): Promise<readonly DimensionFinding[]> {
+  // @cite-anchor: classify-threats-hook
   try {
     return (options.classifyThreats?.(input) ?? []).map((finding) => ({
       ...finding,
@@ -975,6 +978,7 @@ async function blockOnVerdict(
   runs: readonly DimensionRun[],
   holdForReview: HoldForReview | undefined,
 ): Promise<never> {
+  // @cite-anchor: block-on-verdict
   if (holdForReview === undefined) {
     await discardPreparedWrites(runs);
     throw new IngestBlockedByThreat(verdict, runReportsOf(runs));

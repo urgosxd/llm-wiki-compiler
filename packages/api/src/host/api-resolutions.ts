@@ -66,6 +66,7 @@ const DECISIONS = ["justify", "reject"] as const;
 type Decision = (typeof DECISIONS)[number];
 
 /** Shape a token must have before it may name a record: the store's own filename grammar. */
+// @cite-anchor: token-pattern
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 /**
@@ -76,6 +77,7 @@ const TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;
  * `missing-fingerprint` are conflicts with a state the record already reached.
  */
 const REFUSAL_HTTP: Record<ResolutionRefusalReason, number> = {
+  // @cite-anchor: refusal-http
   "malformed-token": 400,
   "missing-motive": 400,
   "unresolvable-record": 404,
@@ -123,6 +125,7 @@ export async function readJsonBody(
  * @param error - The refusal the coordinator raised.
  */
 function writeBlockedByThreat(res: ServerResponse, error: IngestBlockedByThreat): void {
+  // @cite-anchor: write-blocked-by-threat
   writeJson(res, 409, {
     code: "ingest_blocked_by_threat",
     message: error.message,
@@ -204,6 +207,7 @@ function decisionOf(pathname: string): { token: string; action: Decision } | und
  * @param res - Response to write.
  */
 async function handleList(root: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  // @cite-anchor: handle-list
   const stackId = new URL(req.url ?? "/", "http://localhost").searchParams.get("stackId");
   if (stackId === null || stackId.trim() === "") {
     writeJsonError(res, 400, "invalid_request", "a resolution listing requires ?stackId=<stack>");
@@ -224,6 +228,7 @@ async function handleList(root: string, req: IncomingMessage, res: ServerRespons
  * @param error - The typed refusal the action raised.
  */
 function writeRefusal(res: ServerResponse, error: ResolutionRefusedError): void {
+  // @cite-anchor: write-refusal
   writeJson(res, REFUSAL_HTTP[error.reason], {
     code: "resolution_refused",
     reason: error.reason,
@@ -282,6 +287,7 @@ async function handleDecision(
   res: ServerResponse,
   target: { token: string; action: Decision },
 ): Promise<void> {
+  // @cite-anchor: handle-decision
   if (!TOKEN_PATTERN.test(target.token)) {
     writeRefusal(res, new ResolutionRefusedError("malformed-token", "that token is not a pending resolution token"));
     return;

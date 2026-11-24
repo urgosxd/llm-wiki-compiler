@@ -87,6 +87,7 @@ export type Severity = "info" | "warning" | "error";
  * @returns The threat class that severity implies when nothing more specific was declared.
  */
 function threatForSeverity(severity: Severity): Threat {
+  // @cite-anchor: threat-for-severity
   switch (severity) {
     case "info":
       return "LOW";

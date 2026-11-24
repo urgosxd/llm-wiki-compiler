@@ -71,6 +71,7 @@ async function unresolvedOnly(
   stackId: string,
   findings: readonly IdentifiedLintResult[],
 ): Promise<readonly IdentifiedLintResult[]> {
+  // @cite-anchor: unresolved-only
   const decisions = await listAcceptances(root, stackId);
   const kept: IdentifiedLintResult[] = [];
   for (const finding of findings) {

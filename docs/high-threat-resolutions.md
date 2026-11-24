@@ -2,8 +2,8 @@
 
 Maintainer reference. Repo-facing (plain `.md`, not on the Mintlify site), like
 `ingest-dimension-observability.md` beside it. Every route, status code, field and
-`path:line` below was read from the source in this tree; nothing here is inferred from a
-plan.
+`path:line` or `path#anchor` below was read from the source in this tree; nothing here is
+inferred from a plan.
 
 **Status, stated first because it changes how you read the rest.** The mechanism is live
 and nothing in the shipped rules exercises it. No production lint rule emits `HIGH`
@@ -289,21 +289,22 @@ again (`resolution-tools.ts:72-94`).
    decision past `expiresAt` is refused with `expired`, and the document must be ingested
    again — the held artifact is no longer something a human is looking at.
 
-(The four `constants.ts` citations in this section were accurate as written, and every one of the
-four numbers now sits one line PAST its construct rather than one line short: `4871bf3b` REMOVED
-`QUERIES_DIR` above all four, so the 470 that pointed at `PENDING_RESOLUTIONS_DIR` is a blank line
-today and the constant is at 469. The line numbers above are the current ones.)
+(The four `constants.ts` citations in this section are line numbers here, and they are why the
+anchor mechanism exists: as line numbers all four had drifted PAST their construct rather than one
+line short, because `4871bf3b` REMOVED `QUERIES_DIR` above all four, so the 470 that pointed at
+`PENDING_RESOLUTIONS_DIR` is a blank line today and the constant is at 469. A marker would travel
+with the constant, so that drift would have nowhere to happen.)
 
 ## Why the contradiction key is order-free
 
 The key a contradiction resolves by is `cck:` plus the first 16 hex characters of the
 sha256 over the two sides' identities **sorted** (`contradictionKeyOfIdentities`,
 `packages/foundation/src/contradiction-key.ts:95`). This sentence used to cite the wiki
-linter's own `contradiction-key.ts:110-113`, and that was accurate for the code it then
-described: the derivation moved to `@repo/foundation` so the KG registry could mint the same
-key, and the wiki file is now the face of it (`contradiction-key.ts:96-98` delegates). A
-contradiction is reported by whichever source arrived second, and "second" is not a
-property of the disagreement: ingesting A-then-B and B-then-A yield the same key.
+linter's own `contradiction-key.ts` at the lines it then held, and that was accurate for the
+code it then described: the derivation moved to `@repo/foundation` so the KG registry could
+mint the same key, and the wiki file is now the face of it (`contradiction-key.ts:96-98`
+delegates). A contradiction is reported by whichever source arrived second, and "second" is
+not a property of the disagreement: ingesting A-then-B and B-then-A yield the same key.
 
 An order-dependent key fails in two directions, and both are silent:
 
@@ -353,8 +354,9 @@ no classification. On that path there is no `lintVerdict`, no hold and no suppre
 filter: the source lands on disk. Covering it means building a classification stage where
 none exists — that is the future contradiction engine's work, not this store's.
 
-(The feature document cites `:302` and `:228-232` for this branch; the code moved, and the
-line numbers above are the current ones.)
+(The feature document cites this branch at `service.ts` lines 302 and 228–232, in the bare
+shorthand form. The code moved, so those numbers name neither the branch nor the construct above
+today, and they are left as they stand.)
 
 ### 2. The KG enforces its verdict now, and the gate stays inert without a `HIGH` producer
 
