@@ -80,6 +80,82 @@ function expectBoundEnforced(field: string, declared: PropertySchema | undefined
   }
 }
 
+/** The HTTP `get_entities` key surface, derived from its own registration. */
+function httpEntitiesKeys(): string[] {
+  const httpKeys = Object.keys(EntitiesQuery.shape);
+  expect(httpKeys).toEqual([...ENTITIES_QUERY_KEYS]);
+  return httpKeys;
+}
+
+/** The fields one operation DECLARES divergent, filtered to one kind. */
+function declaredFields(operation: string, kind: "omitted" | "stricter"): string[] {
+  const declared = MCP_INPUT_SCHEMA_DIVERGENCES[operation] ?? [];
+  return declared.filter((entry) => entry.kind === kind).map((entry) => entry.field);
+}
+
+/**
+ * Forward direction: every key the HTTP schema reads is advertised by MCP, or
+ * declared omitted with a reason.
+ */
+function expectMcpAdvertisesEveryHttpKey(
+  operation: string,
+  httpKeys: readonly string[],
+  properties: Record<string, PropertySchema>,
+): void {
+  const omitted = declaredFields(operation, "omitted");
+  for (const key of httpKeys) {
+    expect(Object.hasOwn(properties, key) || omitted.includes(key), key).toBe(true);
+  }
+}
+
+/** Reverse direction: MCP advertises no key the HTTP schema does not read. */
+function expectMcpAdvertisesNoExtraKey(
+  httpKeys: readonly string[],
+  properties: Record<string, PropertySchema>,
+): void {
+  for (const key of Object.keys(properties)) {
+    expect(httpKeys.includes(key), key).toBe(true);
+  }
+}
+
+/** The keys the HTTP schema refuses to parse an EMPTY query without. */
+function httpRequiredKeys(): string[] {
+  const empty = EntitiesQuery.safeParse({});
+  return empty.success ? [] : empty.error.issues.map((issue) => String(issue.path[0]));
+}
+
+/** A requirement HTTP does not impose is declared stricter, never silent. */
+function expectEveryRequirementDeclared(
+  operation: string,
+  required: readonly string[],
+  httpRequired: readonly string[],
+): void {
+  const stricter = declaredFields(operation, "stricter");
+  for (const key of required) {
+    expect(httpRequired.includes(key) || stricter.includes(key), key).toBe(true);
+  }
+}
+
+/**
+ * No declaration is stale or hollow: every entry names a key HTTP reads, carries a
+ * reason, and an `omitted` field is genuinely absent from the MCP schema — declaring
+ * a field omitted while still advertising it is exactly the silent drop the table
+ * stops.
+ */
+function expectNoDeclarationIsHollow(
+  operation: string,
+  httpKeys: readonly string[],
+  properties: Record<string, PropertySchema>,
+): void {
+  for (const entry of MCP_INPUT_SCHEMA_DIVERGENCES[operation] ?? []) {
+    expect(httpKeys.includes(entry.field), entry.field).toBe(true);
+    expect(entry.reason.length, entry.field).toBeGreaterThan(0);
+    if (entry.kind === "omitted") {
+      expect(Object.hasOwn(properties, entry.field), entry.field).toBe(false);
+    }
+  }
+}
+
 describe("listTools", () => {
   it("advertises the four Python tools, then lint_kg, accept_finding and the three graph operations, in registry order", () => {
     // The Python module docstring claims "Three tools exposed" and omits
@@ -207,37 +283,15 @@ describe("listTools", () => {
     // side is derived from its own registration and the differences are DECLARED in
     // `MCP_INPUT_SCHEMA_DIVERGENCES`: an undeclared absence and a declared exclusion would
     // otherwise be indistinguishable.
-    const httpKeys = Object.keys(EntitiesQuery.shape);
-    expect(httpKeys).toEqual([...ENTITIES_QUERY_KEYS]);
+    //
+    // The four assertion groups live in named helpers beside `expectBoundEnforced`, so this
+    // callback stays a readable sequence of calls instead of a wall of loops.
+    const httpKeys = httpEntitiesKeys();
     const { properties, required } = getEntitiesSchema();
-    const declared = MCP_INPUT_SCHEMA_DIVERGENCES[GET_ENTITIES] ?? [];
-    const declaredOf = (kind: string): string[] =>
-      declared.filter((entry) => entry.kind === kind).map((entry) => entry.field);
-    // Forward: every key HTTP reads is advertised by MCP, or declared omitted with a reason.
-    for (const key of httpKeys) {
-      expect(Object.hasOwn(properties, key) || declaredOf("omitted").includes(key), key).toBe(true);
-    }
-    // Reverse: MCP advertises no key HTTP does not read.
-    for (const key of Object.keys(properties)) {
-      expect(httpKeys.includes(key), key).toBe(true);
-    }
-    // A requirement HTTP does not impose is declared stricter, never silent. Derived from
-    // the HTTP schema itself: the keys it refuses to parse an EMPTY query without.
-    const empty = EntitiesQuery.safeParse({});
-    const httpRequired = empty.success ? [] : empty.error.issues.map((issue) => String(issue.path[0]));
-    for (const key of required) {
-      expect(httpRequired.includes(key) || declaredOf("stricter").includes(key), key).toBe(true);
-    }
-    // And no declaration is stale or hollow: every entry names a key HTTP reads, carries a
-    // reason, and an `omitted` field is genuinely absent from the MCP schema — declaring a
-    // field omitted while still advertising it is exactly the silent drop the table stops.
-    for (const entry of declared) {
-      expect(httpKeys.includes(entry.field), entry.field).toBe(true);
-      expect(entry.reason.length, entry.field).toBeGreaterThan(0);
-      if (entry.kind === "omitted") {
-        expect(Object.hasOwn(properties, entry.field), entry.field).toBe(false);
-      }
-    }
+    expectMcpAdvertisesEveryHttpKey(GET_ENTITIES, httpKeys, properties);
+    expectMcpAdvertisesNoExtraKey(httpKeys, properties);
+    expectEveryRequirementDeclared(GET_ENTITIES, required, httpRequiredKeys());
+    expectNoDeclarationIsHollow(GET_ENTITIES, httpKeys, properties);
   });
 
   it("declares divergences only against advertised operations, once per field, and never hollow", () => {
