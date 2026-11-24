@@ -114,6 +114,8 @@ async function countEndpoints(tx: Database, stackId: string): Promise<EndpointTo
     left join ontology_entities to_entity on to_entity.id = relationship.to_entity_id
     where relationship.stack_id = ${stackId}
   `);
+  // count(*) returns exactly one row, so this fallback is a type guard and not a reachable
+  // measurement path.
   return rows[0] ?? { population: 0, dangling: 0 };
 }
 
@@ -160,6 +162,10 @@ function missingEndpointDetail(row: DanglingRow): string {
 
 /**
  * Measure A3 over one Stack: how many relationship rows point at an entity that is not there.
+ *
+ * It cannot refuse: `./total-axes.ts` declares this record among the total axes (S1), because
+ * the population and the count come from one `count(*)` statement, so the record always reports
+ * a measurement of the rows that were read.
  *
  * @param tx - Transaction or handle carrying the read. Nothing is written through it.
  * @param stackId - The Stack to measure; the population is that Stack's relationship rows.

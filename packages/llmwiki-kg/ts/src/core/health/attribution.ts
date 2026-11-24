@@ -374,6 +374,10 @@ function unattributableDetail(row: RelationshipRow): string {
  * the folded key it matches is computed here, not by the database — and it cannot move the
  * denominator, because the denominator is the row count already read.
  *
+ * None of the three records can refuse: they are declared among the total axes in
+ * `./total-axes.ts` (S1), because the population of all three is `rows.length` of the one read
+ * above, so a served record is always a measurement of the rows that were read.
+ *
  * @param tx - Transaction or handle carrying the read. Nothing is written through it.
  * @param stackId - The Stack to measure. An unknown id measures three empty populations,
  *   which is `measured-empty` — a measurement of nothing, not a refusal.

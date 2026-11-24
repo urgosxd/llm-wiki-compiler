@@ -132,6 +132,8 @@ async function countTable(
     from ${sql.raw(stack.table)}
     where stack_id = ${stackId}
   `);
+  // count(*) returns exactly one row, so this fallback is a type guard and not a reachable
+  // measurement path.
   return rows[0] ?? { accepted: 0, rejected: 0 };
 }
 
@@ -191,6 +193,10 @@ function splitLabel(stack: CompositionTable, split: CompositionSplit): string {
 
 /**
  * Measure A4 over one Stack: the accepted and rejected composition of both tables.
+ *
+ * Neither record can refuse: `./total-axes.ts` declares both among the total axes (S1), because
+ * each is a `count(*)` with a `count(*) filter` beside it over a domain closed to two values, so
+ * the split is exact and a served record is always a measurement.
  *
  * @param tx - Transaction or handle carrying the read. Nothing is written through it.
  * @param stackId - The Stack to measure. An unknown id measures two empty populations,
