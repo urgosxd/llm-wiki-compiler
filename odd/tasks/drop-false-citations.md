@@ -33,7 +33,7 @@ S12. Report the populations, not the vibes. For each of the four in-scope popula
 ## Tasks
 
 T1 — Measure all four populations read-only and record the commands with their counts. Route: read-only (no edit surfaces). Commit: none.
-T2 — Delete proven-false citations in `docs/ingest-api-contract.md`. Specs: S1-S4, S12. Commit: `2b8e32fa` (20 deletions, 316 read at both ends, 296 true and left, 38 ambiguous and left; pins 74/74 before and after; no pin edited).
+T2 — Delete proven-false citations in `docs/ingest-api-contract.md`. Specs: S1-S4, S12. Commit: `2b8e32fa` (20 deletions, 316 read at both ends, 296 true and left, 38 ambiguous and left; pins 74/74 before and after; no pin edited). **Repaired at L4** after the adversarial audit: 1 true citation restored, 12 further false ones deleted, criterion R adopted, counts superseded — the repair is the commit that carries L4, on top of `b2253e8f`.
 T3 — Delete proven-false `line`/`line-range` members in `docs/openapi/ingest.openapi.json`, keeping `x-source.path`. Specs: S1, S2, S3, S5, S12. Commit: pending.
 T4 — Adjust count pins in the four cited test files downward to measured reality, or report why not. Specs: S7. Commit: pending.
 T5 — Gate of record alone on the host, delta against 1108 files / 8101 tests. Specs: S8, S9, S10, S11. Commit: pending.
@@ -117,14 +117,14 @@ Prior claims, and where my measurement differs (S12: ours wins):
 
 L3 (T2 result — S1-S4, S12): `docs/ingest-api-contract.md` only.
 
-Populations for T2: 316 citations read at both ends, **20 proven false and deleted, 296 verified true and left, 38 unresolvable/ambiguous and left, 0 never-there (all 20 had drifted)**. The pin's extractor now counts **324** (was 344), under the 344 cap, so no pin needed editing. Step E: `packages/api/src/host/api.ts` contains **0** `file.ext:NNN` citations in its own comments, so nothing was deleted there and the file was not modified.
+Populations for T2 (**superseded by L4 — see the corrected counts there**): 316 citations read at both ends, **20 proven false and deleted, 296 verified true and left, 38 unresolvable/ambiguous and left, 0 never-there (all 20 had drifted)**; of those 20 deletions one was a TRUE citation destroyed on a false rationale and a further 12 false citations hid in the "unresolvable" bucket, both repaired at L4. The pin's extractor now counts **324** (was 344), under the 344 cap, so no pin needed editing. Step E: `packages/api/src/host/api.ts` contains **0** `file.ext:NNN` citations in its own comments, so nothing was deleted there and the file was not modified.
 
 Deletion record (S3): sentence · cited target · construct actually at that target · where it really is.
 
 | # | Sentence (short) | Cited | Actually at the cited lines | Really at |
 | --- | --- | --- | --- | --- |
 | 1 | "`RESOLUTIONS_PATH` + `PREVIEW_PATH_SUFFIX = "/preview"` … → `POST …/preview`" | `api-resolutions.ts:320` | module-header prose about POST-only routing | `api-resolutions.ts:326` (const) |
-| 2 | "`handlePreview`, …" (endpoint index #8) | `packages/api/src/host/api-resolutions.ts:462` | inside `previewOf`'s body | `:468` (`handlePreview`) |
+| 2 | ~~"`handlePreview`, …" (endpoint index #8)~~ | ~~`packages/api/src/host/api-resolutions.ts:462`~~ | ~~inside `previewOf`'s body~~ — **this rationale is FALSE (L4, JD-A-001): `previewOf` is `:442-454`; `:462` is inside `handlePreview`'s own JSDoc `:456-467`. The citation was TRUE and was restored at L4.** | ~~`:468` (`handlePreview`)~~ — the handler does start at `:468`, but its span begins at `:456` |
 | 3 | "**Success `200`:** `{"pending": …}`" | `api-resolutions.ts:217` | the `stackIdProblem` guard | `:221` (`writeJson(… pending …)`) |
 | 4 | "`400` … `<stackIdProblem>`" (§5.7 errors) | `api-resolutions.ts:211-215` | the *other* 400, "requires ?stackId" | `:216-220` |
 | 5 | "`500` `internal_error`" (§5.7) | `api-resolutions.ts:153-156` | the `IngestBlockedByThreat` branch | `:157-158` |
@@ -151,3 +151,67 @@ Pins: `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec vit
 No `vitest related docs/ingest-api-contract.md`: it is meaningless for markdown (no module graph edge), and this change is passive prose with no behaviour to test — stated, not skipped silently.
 
 Risk for T2: **item 6** (no test would catch a regression in a *statement* of this page — the pin caps the citation count, it cannot say a citation is true) and **item 3** for the published artifact: this page is a shipped contract document but not a consumed machine contract (no code, type, schema, served string or OpenAPI path changed), so the item-3 reading is documentation-only.
+
+L4 (repair pass — S2, S3, S4, S12). An independent adversarial audit of `2b8e32fa` found that T2's two buckets were **not separated by one criterion**, and that one deletion destroyed a TRUE citation on the strength of a FALSE record. Both findings stand. I re-read every site the audit named at both ends and adopted the criterion below, which is now the only one this document's citations are judged by.
+
+**R — the uniform criterion.** A citation is TRUE iff its line or range **intersects** the span of the construct the prose names, where that span is the construct's declaration plus its own leading JSDoc/comment block plus its body through its closing brace — or, when the prose names a statement rather than a declaration (an "Emitted at" cell names an emission; a cell names a check), the statement or branch that produces it. It is FALSE iff the cited line/range does not intersect that span: another function, an unrelated region, a past-EOF line, a construct hundreds of lines away, or a different file. Granularity follows the prose's own subject: a cell naming a handler is judged against the handler's whole span; a cell naming one `writeJsonError` is judged against that statement.
+
+**A — resolving a bare basename** (written down because T2's "unresolvable" bucket hid under-deletion). A bare basename resolves iff the module is named in evidence, in this order: (1) the same table row or sentence spells a path in that module; else (2) the same numbered section (§N or §N.M) spells exactly one module containing that basename, counting a directory spelled in a command; else (3) the section explicitly forwards to another section ("the same … as §6.1") and that section supplies exactly one. If the named scope supplies **two or more** live candidates, or spells none, the citation is genuinely unresolvable and is **left** — no closest-subject-matter guess. `git ls-files` is the candidate source. Two of the 38 resolved by A; ten more also resolved and turned out false; four stayed unresolvable.
+
+### L3 corrections
+
+- The L3 row for `packages/api/src/host/api-resolutions.ts:462` is **struck**: its rationale ("inside `previewOf`'s body") is false. `previewOf` is `:442-454`; `:462` is inside `handlePreview`'s own JSDoc (`:456-467`, declaration `:468`). The citation was TRUE and is restored. A proven-false record standing next to a corrected one is the failure this pass exists to remove.
+- **The L3 counts are superseded.** L3 reported 20 deleted / 296 true-and-kept / 38 unresolvable (pin extractor 324). L4's counts, measured after this pass, are stated at the end of this entry; both sets are given so the delta is auditable.
+
+### Audit sites (line numbers as the audit reported them, i.e. post-`2b8e32fa`)
+
+| Audit | docs:line | Citation | Construct actually at the cited lines | The construct's real span | Verdict | Why R |
+| --- | --- | --- | --- | --- | --- | --- |
+| JD-A-001 | 497 | `packages/api/src/host/api-resolutions.ts:462` | inside `handlePreview`'s own leading JSDoc | `handlePreview` `:456-483` (JSDoc `:456-467`, decl `:468`, body to `:483`) | **RESTORED** (exact original text from `2b8e32fa^`) | `:462` lies inside the named handler's span |
+| JD-A-002 | 923 | `api-resolutions.ts:69`, `:285-288` | `handleDecision`'s parameter list (`root: string,` … `target: {…}`) | the `TOKEN_PATTERN.test` check, `:291-293` | `:285-288` **DELETED** (bare continuation; `api-resolutions.ts:69` kept — it is the pattern const's own marker) | the cell names the check; `:285-288` does not intersect `:291-293` |
+| JD-A-002 (twin) | §5.8 errors | `api-resolutions.ts:285` (deleted at T2) | `root: string,` | `:291-293` | stays **DELETED** | same fact, same verdict — that is the whole point of R |
+| JD-A-003 | 662 | `api-resolutions.ts:112-115` | `raw`/empty-check/`try {`/`JSON.parse` inside `readJsonBody` | the 400 statement `:116-117` | **DELETED** | names the 400 emission; `:112-115` ∩ `:116-117` = ∅ |
+| JD-A-003 (twin) | §5.8 errors | `api-resolutions.ts:289-293` (deleted at T2) | the malformed-token branch `:291-293` | the reader `readJsonBody(req)` + its handling `:295-299` | stays **DELETED** | same fault, same verdict |
+| JD-A-004 | §5.7 errors | `api-resolutions.ts:207-210` (kept at T2) | `handleList` JSDoc tail + decl + anchor marker | the "requires ?stackId" 400, `:212-214` | **DELETED** | the cell names that emission; no intersection (the quoted block 15 lines above already carries the correct `:206-213`) |
+| JD-A-004 | §5.7 errors | `api-resolutions.ts:146-149` (kept at T2) | JSDoc tail + `respondToThrow` decl + `if (error instanceof LockBusyError) {` | the busy 409 branch `:149-151` | stays **KEPT** | `:149` is the branch's opening line — intersection is non-empty |
+| JD-A-004 | 908 | `api-resolutions.ts:211-215` (deleted at T2) | the *other* 400 ("requires ?stackId", `:213`) | the `<stackIdProblem>` 400, `:217-220` | stays **DELETED** (cell empty) | no intersection; the cited lines show a different error |
+| JD-A-005 | §5.8 §5.9 | `api-resolutions.ts:261` ×2 (deleted at T2) | `}` closing the motive guard | the 200 `writeJson(res, 200, { outcome: … })`, `:266` | stays **DELETED** | the cells name the 200 write; no intersection |
+| JD-A-005 | 498-499 | `packages/api/src/host/api-resolutions.ts:279` ×2 | `@param root - …` in `handleDecision`'s JSDoc | `handleDecision` `:274-300` | stays **KEPT** | the cell names the handler; `:279` is inside its span — a different construct from the `:261` pair, so a different verdict is correct |
+| JD-A-006 | §5.7 success | `api-resolutions.ts:217` (deleted at T2) | the `stackIdProblem` guard | the `{"pending": …}` 200, `:221` | stays **DELETED** | no intersection |
+| JD-A-007 | §5.9.1 | `packages/wiki/src/dimensions/coordinator.ts:993-998` (deleted at T2) | `buildReviewHold`/`holdForReview` + try/catch | `const pending: ReviewHoldPending = {…}` `:1003-1007` | stays **DELETED**; the sentence now reads `built:` before the fenced block | no intersection (`:993-998` ⊂ `blockOnVerdict` `:980-1009`, but not the quoted literal) |
+| JD-A-008 | §8.4 | `packages/wiki/src/services/ingest/service.ts:599` (deleted at T2) | `runOptions: IngestRunOptions,` (a parameter) | `holdForReview: holdPendingResolution(root)` `:604` in `coordinatorOptions` `:596-617` | stays **DELETED** | the sentence names the wiring, not the function |
+| JD-A-009 | §3.1 | `api-resolutions.ts:320` (deleted at T2) | module-section prose about POST-only routing | the const `:326`, whose own leading comment is `:325` | stays **DELETED** | `:315-323` is the closing block of the MODULE header (it ends with a `-----` rule at `:323` and a blank line), not the const's own leading comment, so it is not in the construct's span |
+| JD-A-010 | §5.7 / §5.8 | the three emptied `Emitted at` cells (`<stackIdProblem>` 400; `internal_error` 500 ×2) | see JD-A-004 / JD-A-005 rows | `:217-220` and `:157-158` ×2 | **deletions stand, cells stay empty** | R calls each cited range false; an empty cell is the table analogue of a sentence without its citation, and it is legal markdown (`|  |`). No placeholder glyph, no em dash, no "n/a", no new convention. A fourth cell (the "requires ?stackId" 400) joined them this pass. |
+
+### The 38 (bare basenames) under A — one verdict each
+
+Resolved by A **and true (24), left in place**: `docs:703` `compile-report.ts:61-67` → `packages/api/src/host/compile-report.ts` `:61-67` (`wikiRunOf`, the counts summary) · `docs:787` `server.ts:646` → `packages/api/src/host/server.ts` via the row's own `:698-702` anchor; `:646` is `.catch(() => writeFallbackError(res))` in `createDispatcher` · `docs:1116` `models.ts:123-126` · `docs:1124` `models.ts:178-181` · `docs:1128` `models.ts:123` · `docs:1129` `models.ts:126` · `docs:1130` `models.ts:129-140` (the `synthesize_descriptions` JSDoc `:128-138`) · `docs:1131` `models.ts:140-176` · `docs:1136` `models.ts:32-42` · `docs:1137` `models.ts:16-20` (the field-order sentence in `IngestionResult`'s JSDoc) — all seven → `packages/llmwiki-kg/ts/src/routes/ingest/models.ts`, the file §6.1 spells · `docs:1199` `response.ts:15-19` → `…/routes/ingest/response.ts` (`sendValidationFailure`) · `docs:1211` `models.ts:199-201` · `docs:1219` `models.ts:67-76` · `docs:1235` `models.ts:111-117` · `docs:1250` `response.ts:15-19` — §6.2 forwards to §6.1 by name · `docs:1388` `run.ts:522` → `…/services/ingest/jobs/run.ts`; `:522` is inside `runIngestJobUnder` `:518-560`, the runner the sentence names · `docs:1443` `server.ts:343` → `…/viewer/server.ts` `:343` (`INGEST_JOBS_PREFIX` in `REGISTERED_PATH_PREFIXES`) · `docs:1473` `types.ts:90-97` (`IngestStage` JSDoc `:89-96` + decl `:97`) · `docs:1484` `types.ts:99-106` (intersects `CompileStatus`'s JSDoc `:106`) · `docs:1494` `types.ts:116-121` (`CompileStage` JSDoc `:115-122`) · `docs:1513` `types.ts:32-37` (the "`ingest.unchanged` is NOT `ingest.succeeded`" paragraph) · `docs:1514` `types.ts:210-219` (intersects the `retryable` JSDoc `:217-225`) · `docs:1587` `server.ts:105` (`DEFAULT_HOST_PORT`) and `docs:1592` `server.ts:852` (`createMcpHttpHandler` mount) → `packages/api/src/host/server.ts`, the module §10 names — **24 sites, all kept**.
+
+Resolved by A **and FALSE (10), deleted this pass**:
+
+| docs:line | Citation | Resolved to | Construct actually there | Real span |
+| --- | --- | --- | --- | --- |
+| 1434 | `types.ts:237` | `…/services/ingest/jobs/types.ts` | `readonly chunks?: number;` (`CompileDetail` `:235-240`) | the `ing_<ULID>` doc, `:318` (`IngestJob.id`) |
+| 1461 | `types.ts:74-80` | same | the JSDoc of the `@repo/foundation` import (`:79`) | `IngestStatus` `:81-87` |
+| 1520 | `types.ts:172-173` | same | `startedAt` / `endedAt` | `readonly message?: string;` `:179-180` |
+| 1537 | `types.ts:259-265` | same | `JobLintState`'s JSDoc | `readonly dimensions?:` `:359` |
+| 1540 | `types.ts:286-301` | same | the `findingsByThreat` / `findingCount` JSDoc | `readonly abandonedAt?:` `:395` |
+| 1522 | `run.ts:378-381` | `…/jobs/run.ts` | `runCompileHalf`'s parameter list | `"Compile failed."` `:407` |
+| 1525 | `run.ts:473-487` | same | `lintStateOf` `:474-478` + its JSDoc | `settleCompileWithoutIngest` `:593-607` (status `:604`) |
+| 1534 | `run.ts:260-264` | same | `compiledMessageOf` `:264` | the rolled-back report `failedReportOf` `:286-298` |
+| 1535 | `run.ts:291-297` | same | inside `failedReportOf` | the pre-dispatch skip `notAttemptedReportOf` `:318-330` (its bare `:200-211` continuation went with it) |
+| 1542 | `run.ts:489-496` | same | `observedLintStateOf`'s JSDoc | the call `await recordJobFailure(root, settled)` `:615` |
+
+Genuinely unresolvable (**4, left**): `docs:755` `types.ts:265` and `docs:757` `types.ts:313-318` — §5.3 spells no module that contains a `types.ts` (its only spelled paths are `packages/wiki/src/viewer/server.ts` and `packages/api/src/host/server.ts`), and resolving through §9.3, a different section, would be the subject-matter guess A forbids · `docs:1199` `errors.ts:51` — the only module the sentence names is `packages/llmwiki-kg/ts/src/`, which holds **two** `errors.ts` (`ts/src/errors.ts`, `ts/src/core/llm/errors.ts`) · `docs:1257` `server.ts:277-292` (§6.2) — `packages/llmwiki-kg/ts/src/` holds **two** `server.ts` (`ts/src/server.ts`, `ts/src/mcp/server.ts`).
+
+### Corrected counts (superseding L3)
+
+| | citations | true & kept | false & deleted | restored | genuinely unresolvable |
+| --- | --- | --- | --- | --- | --- |
+| at `578e3729` | 354 (344 `.ts`) | — | — | — | — |
+| L3 (after `2b8e32fa`) | 334 (324 `.ts`) | 296 | 20 | 0 | 38 |
+| **L4 (after this commit)** | **323 (313 `.ts`)** | **319** | **31** (19 from T2 + 12 now) | **1** (`api-resolutions.ts:462`) | **4** |
+
+Two bare continuations (`:285-288`, `:200-211`) were removed with their path citations; they are not counted, because the pin's extractor counts `path.ext:NNN` only. The pin reads **313**, under the unchanged 344 cap; no pin file was edited. Pins run before and after: 4 files / 74 tests passed both times (the "before" state is committed `b2253e8f`, whose 74/74 run is L3's).
+
+Risk for L4: **item 6** (no test catches a regression in a statement; the pin caps the count, it cannot say a citation is true) and **item 3 read as documentation-only** — no code, type, schema, served string or OpenAPI path changed.

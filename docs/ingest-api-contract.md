@@ -494,7 +494,7 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 5 | host | DELETE | `JOB_PATH_PREFIX` | `DELETE /api/ingest/jobs/:jobId` | `handleJobDelete`, `packages/api/src/host/api.ts:752` | Clear a settled job row |
 | 6 | host | POST | `JOB_PATH_PREFIX + "/retry"` | `POST /api/ingest/jobs/:jobId/retry` | `handleJobRetry`, `packages/api/src/host/api.ts:804` | Re-run a settled job's source as a **new** job |
 | 7 | host | GET | `RESOLUTIONS_PATH` | `GET /api/ingest/resolutions?stackId=` | `handleList`, `packages/api/src/host/api-resolutions.ts:206` | List the blocked ingests waiting on a human |
-| 8 | host | POST | `${RESOLUTIONS_PATH}/:token` + `PREVIEW_PATH_SUFFIX` | `POST /api/ingest/resolutions/:token/preview` | `handlePreview` | Read what a held artifact **would** commit, without committing it: the pending question, the evidence each key stands on, the per-finding `remediation`, and the held write as `{slug, writeStatus}`. **No request body is read and nothing is written** — a refusal reuses §5.8's `resolution_refused` envelope |
+| 8 | host | POST | `${RESOLUTIONS_PATH}/:token` + `PREVIEW_PATH_SUFFIX` | `POST /api/ingest/resolutions/:token/preview` | `handlePreview`, `packages/api/src/host/api-resolutions.ts:462` | Read what a held artifact **would** commit, without committing it: the pending question, the evidence each key stands on, the per-finding `remediation`, and the held write as `{slug, writeStatus}`. **No request body is read and nothing is written** — a refusal reuses §5.8's `resolution_refused` envelope |
 | 9 | host | POST | `${RESOLUTIONS_PATH}/:token/justify` | `POST /api/ingest/resolutions/:token/justify` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Accept the block: publish the held artifact |
 | 10 | host | POST | `${RESOLUTIONS_PATH}/:token/reject` | `POST /api/ingest/resolutions/:token/reject` | `handleDecision`, `packages/api/src/host/api-resolutions.ts:279` | Refuse the block, name the change |
 | 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185` | Phase one: chunk + embed a stored document |
@@ -659,7 +659,7 @@ export interface IngestJobAccepted {
 | Status | Body | Emitted at | Branch or fatal? | Written server-side before the status? |
 | --- | --- | --- | --- | --- |
 | `413` | `{"error":{"code":"invalid_request","message":"body exceeds 65536 bytes"}}` | `api-resolutions.ts:103-107` via `api.ts:293-296` | **Fatal** for this request; the request was never parsed | Nothing |
-| `400` | `{"error":{"code":"invalid_request","message":"body is not valid JSON"}}` | `api-resolutions.ts:112-115` via `api.ts:293-296` | **Fatal** | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"body is not valid JSON"}}` | via `api.ts:293-296` | **Fatal** | Nothing |
 | `400` | `{"error":{"code":"invalid_request","message":"body must be {\"source\": \"<url-or-path>\"}"}}` | `api.ts:298-302` | **Fatal** | Nothing |
 | `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem text>"}}` | `api.ts:336-342` | **Fatal** (fix the id) | Nothing |
 | `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | `api.ts:465-472` | **Fatal** — the client is misdeployed (see §2.5) | Nothing |
@@ -905,7 +905,7 @@ Only `status === "pending"` and non-expired records are listed
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `400` | `{"error":{"code":"invalid_request","message":"a resolution listing requires ?stackId=<stack>"}}` | `api-resolutions.ts:207-210` | Fatal (client bug) | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"a resolution listing requires ?stackId=<stack>"}}` |  | Fatal (client bug) | Nothing |
 | `400` | `{"error":{"code":"invalid_request","message":"<stackIdProblem>"}}` |  | Fatal | Nothing |
 | `403` | origin policy | `api.ts:465-472` (runs before the route, `api.ts:894-899`) | Fatal | Nothing |
 | `500` | `internal_error` |  | Fatal | Nothing |
@@ -920,7 +920,7 @@ Only `status === "pending"` and non-expired records are listed
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
 | `motive` | string | **yes** | — | non-empty after `trim()`; a non-object body or a non-string motive is `400` | `api-resolutions.ts:168-176`, `:252-256` |
-| `:token` (path) | string | **yes** | — | must match `/^[A-Za-z0-9_-]+$/` **before** the body is read | `api-resolutions.ts:69`, `:285-288` |
+| `:token` (path) | string | **yes** | — | must match `/^[A-Za-z0-9_-]+$/` **before** the body is read | `api-resolutions.ts:69` |
 
 The client obtains the token from the refusal body (§5.9.1) or from the listing (§5.7).
 
@@ -1431,7 +1431,7 @@ POST /api/ingest?stackId=<uuid>
 {"source": "https://example.com/article", "async": true, "compile": true}
 ```
 
-→ `202` `IngestJobAccepted` with `jobId` of the form `ing_<ULID>` (`types.ts:237`). The registry
+→ `202` `IngestJobAccepted` with `jobId` of the form `ing_<ULID>`. The registry
 entry is created at `api.ts:232` (`registry.create(source, new Date(), stackId)`) and the run is
 detached at `:244`.
 
@@ -1458,7 +1458,6 @@ export type IngestStatus =
   | "unchanged"
   | "failed";
 ```
-(`types.ts:74-80`)
 
 ```ts
 export type IngestStage =
@@ -1517,12 +1516,11 @@ retryable and never transitions onward (`types.ts:210-219`, `status.ts:261`).
 
 - `ingest.status === "failed"` with `ingest.error` = the thrown message, or
   `"Another mutation holds the project lock; retry."` for lock contention.
-- `ingest.message` — human-facing detail (`types.ts:172-173`).
+- `ingest.message` — human-facing detail.
 - `compile.status === "failed"` with `compile.error` = the thrown message and
-  `compile.message === "Compile failed."` (`run.ts:378-381`).
+  `compile.message === "Compile failed."`.
 - When the ingest failed before any compile could run, `compile.status` becomes `"skipped"` (or
-  `"busy"` under lock contention) with an explanatory `compile.message` — never a frozen `queued`
-  (`run.ts:473-487`).
+  `"busy"` under lock contention) with an explanatory `compile.message` — never a frozen `queued`.
 - `dimensions[]` — a `readonly DimensionOutcome[]`, one entry per known dimension. Each entry
   is `{name, status, …}`: **`status` is the discriminator, and there is no `state` key and no
   `dimension` key.** The union has exactly three members — `{name, status: "succeeded", summary}`,
@@ -1531,15 +1529,14 @@ retryable and never transitions onward (`types.ts:210-219`, `status.ts:261`).
   status: `DimensionSkipReason = "not-in-route" | "disabled" | "declined" | "not-attempted"`
   (`outcome.ts:55`), and it always travels with `status: "skipped"`
   (`packages/wiki/src/dimensions/report.ts:108-119`). So a rolled-back run records `failed` per
-  touched dimension (`run.ts:260-264`), and a run that died before reaching them records
-  `skipped` / `not-attempted` for every composed one (`run.ts:291-297`, described at `:200-211`).
+  touched dimension, and a run that died before reaching them records
+  `skipped` / `not-attempted` for every composed one.
   The field is **absent** — not empty — for a file-authority run that performed no dimension work at
-  all (`types.ts:259-265`).
+  all.
 - `statusReason: {reason, kind}` and `stalledSince` are **added by the read**
-  (`status.ts:257-270`); `abandonedAt` marks a row a boot-time reap concluded was abandoned
-  (`types.ts:286-301`), and in that case the failure text is the reap's, so `statusReason.kind`
+  (`status.ts:257-270`); `abandonedAt` marks a row a boot-time reap concluded was abandoned, and in that case the failure text is the reap's, so `statusReason.kind`
   is `"derived"`, not `"observed"` (`status.ts:34-38`).
-- A failed job is also appended to the durable failure log (`run.ts:489-496`, `recordJobFailure`),
+- A failed job is also appended to the durable failure log (`recordJobFailure`),
   which is not exposed on these routes.
 
 *Shape derived from code, values illustrative:*
