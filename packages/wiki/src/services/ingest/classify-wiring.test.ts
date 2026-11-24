@@ -26,10 +26,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { lintVerdict } from "@repo/foundation";
 import { createDimensionsDatabase, ingestDimensions } from "../../dimensions/index.js";
 import type { CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "../../dimensions/types.js";
 import type { DimensionsPort } from "../../sdk/core-types.js";
 import type { LintResult } from "../../linter/types.js";
+import { classifyDocumentThreats } from "./classify-document.js";
 import { ingestSourceWithDimensions, type IngestRunOptions } from "./service.js";
 
 /** A real Stack id, so the authority is settled by the caller and never by a database. */
@@ -153,4 +155,28 @@ describe("the default classifier on the production path (S1)", () => {
     expect(outcome.lint?.findings.map((finding) => finding.rule)).toEqual([MALFORMED_RULE]);
     expect(outcome.lint?.findings[0]?.file).toBe(source);
   }, 30_000);
+});
+
+/**
+ * The classifier scans `document`, the FULL markdown, and not `body`, the derived extraction: a
+ * marker that lives in the frontmatter is still a marker, and a body extraction that dropped it
+ * would lose the finding silently, because a lost finding and a clean document are the same empty
+ * array. `body` here carries only the prose occurrence, so two findings prove both halves of the
+ * page were read.
+ */
+describe("the whole document, frontmatter included (S1)", () => {
+  it("finds a malformed marker in the frontmatter and one in the prose, and proceeds", () => {
+    const page = "---\ntitle: t\nnote: ^[source.md:abc]\n---\nProse ^[source.md:abc]\n";
+
+    const findings = classifyDocumentThreats({
+      source: "https://example.test/wired.md",
+      title: "Wired",
+      document: page,
+      body: "Prose ^[source.md:abc]\n",
+    });
+
+    expect(findings).toHaveLength(2);
+    expect(findings.map((finding) => finding.rule)).toEqual([MALFORMED_RULE, MALFORMED_RULE]);
+    expect(lintVerdict(findings).decision).toBe("proceed");
+  });
 });

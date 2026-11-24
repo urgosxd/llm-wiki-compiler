@@ -6,8 +6,8 @@
  *
  * ## Why this exists at all
  *
- * `IngestDimensionsOptions.classifyThreats` (`dimensions/coordinator.ts:166`) is a SYNCHRONOUS,
- * document-scoped function over `DimensionInput`, called once per ingest at `:745`. Until now no
+ * `IngestDimensionsOptions.classifyThreats` (`dimensions/coordinator.ts:167`) is a SYNCHRONOUS,
+ * document-scoped function over `DimensionInput`, called once per ingest at `:778`. Until now no
  * production caller supplied it, so the linter never ran and a `proceed` verdict was
  * indistinguishable from "no lint ran". This module is the supplied half; the wiring lives in the
  * ingest service, which is the layer that owns run options.
