@@ -14,7 +14,7 @@
  * WORSE than a line number, because a line number at least moves when the code does. A marker
  * that merely sits ABOVE a declaration is adopted by whatever declaration follows once its own
  * construct is deleted — the stray marker then reads green over a construct it never named.
- * Resolution therefore reports which of two placements it used, and only the first is safe:
+ * Resolution therefore reports which of three placements it used:
  *
  * - `inside`: the marker is indented deeper than the declaration whose body holds it, and the
  *   construct is the nearest preceding line that begins a declaration AND has strictly smaller
@@ -22,6 +22,32 @@
  *   resolvable anchor behind. EVERY CITATION PIN USES THIS PLACEMENT.
  * - `above`: the marker sits directly above a declaration with no blank line between them, and
  *   that declaration is the next non-blank, non-comment line.
+ * - `module`: the marker sits in the file's LEADING COMMENT BLOCK — the run of comment and blank
+ *   lines that precedes the first line of code — and the construct is that block's FIRST line,
+ *   i.e. the module header. It is legal ONLY there, and it dies with the header: delete the
+ *   header and the marker goes with it, which is the deletion clause every placement must pass.
+ *
+ * WHY A MODULE HEADER NEEDS ITS OWN PLACEMENT. A header paragraph is a comment that belongs to no
+ * declaration, so neither `inside` nor `above` can name it: an `above` marker under the header
+ * would resolve to the module's first DECLARATION, a construct the prose never named. Headers are
+ * heavily cited (`verdict-gate.ts:27-43` cited the unreadable-declaration exemption) and the
+ * alternative was one permanent hand-numbered exception, which is a permanent hole. A `module`
+ * marker is the third shape, and it is safe by the same test as the first: the target and the
+ * marker share a fate.
+ *
+ * A `module` MARKER MUST FOLLOW AT LEAST ONE LINE OF HEADER TEXT. That condition is not
+ * decoration: a marker alone in the leading block, with code beneath it, is textually identical
+ * to an orphaned `above` marker whose construct was deleted — the exact shape the
+ * sibling-adoption pin exists to fail — so accepting it would reopen the hole the `above`
+ * refusal closed. The marker therefore goes AFTER the header's last line, and a marker placed
+ * above the header's first line, or alone at the top of a file, fails loudly as `uncontained`
+ * rather than silently naming whatever sits below it. No `@file` or licence tag is required of
+ * the block; the only checks are position and the presence of header text above the marker.
+ *
+ * ONE AMBIGUITY, STATED RATHER THAN HIDDEN. A marker between the header's last line and the
+ * module's first declaration is a `module` marker, not an `above` one, because it lies in the
+ * leading block and it has header text above it. An author who means the first DECLARATION must
+ * put the marker inside that declaration's body.
  *
  * THE ONE-LINE `above` LIMITATION, AS A NAMED CLASS: the BRACED ONE-LINER. `function a() { }`
  * carries `{`, so it has a body — an empty one that holds no line today and would hold one the
@@ -85,9 +111,10 @@ export type SourceReader = (path: string) => string | undefined;
 /**
  * Where a marker sat relative to the construct it named.
  *
- * `inside` is the placement every pin requires; `above` is legal only over a bodyless one-liner.
+ * `inside` is the placement every pin requires; `above` is legal only over a bodyless one-liner;
+ * `module` names the file's leading comment block, i.e. its header.
  */
-export type AnchorPlacement = "inside" | "above";
+export type AnchorPlacement = "inside" | "above" | "module";
 
 /**
  * The marker line a writer places for an anchor id.
@@ -260,6 +287,40 @@ function attachedDeclaration(lines: readonly string[], marker: number): number |
 }
 
 /**
+ * The 0-based index of the first line of CODE, i.e. one past the file's leading comment block.
+ *
+ * Blank lines belong to the leading block: this repository separates a `@file` header from the
+ * imports it introduces with one, and a header is still the header.
+ *
+ * @param lines - The file's lines.
+ * @returns The first code line's index, or the line count when the file is all comment.
+ */
+function leadingBlockEnd(lines: readonly string[]): number {
+  const code = lines.findIndex((line) => {
+    const trimmed = line.trim();
+    return trimmed !== "" && !isComment(trimmed);
+  });
+  return code < 0 ? lines.length : code;
+}
+
+/**
+ * The module header a `module` marker names: the leading comment block's FIRST line.
+ *
+ * Two conditions, both positional: the marker sits before the first line of CODE, and at least
+ * one comment line of the block precedes it. The second is what keeps a lone marker at the top of
+ * a file from reading as a header — see the module header's "must follow header text" paragraph.
+ *
+ * @param lines - The file's lines.
+ * @param marker - The 0-based index of the marker line.
+ * @returns The header line's 0-based index, or `undefined` when the marker names no header.
+ */
+function moduleHeaderLine(lines: readonly string[], marker: number): number | undefined {
+  if (marker >= leadingBlockEnd(lines)) return undefined;
+  const header = lines.slice(0, marker).findIndex((line) => isComment(line.trim()));
+  return header < 0 ? undefined : header;
+}
+
+/**
  * The resolution a found construct produces.
  *
  * @param file - The cited file, repository-relative.
@@ -274,8 +335,11 @@ function located(file: string, id: string, lines: readonly string[], position: n
 }
 
 /**
- * Resolve one marker line: the construct it is inside, the construct it is attached to, or the
- * failure when it is neither.
+ * Resolve one marker line: the header it sits under, the construct it is inside, the construct it
+ * is attached to, or the failure when it is neither.
+ *
+ * The header comes first and is not a preference: a marker before the first line of code cannot
+ * be `inside` anything, and treating it as `above` would name the module's first declaration.
  *
  * @param file - The cited file, repository-relative.
  * @param id - The cited anchor id.
@@ -284,6 +348,8 @@ function located(file: string, id: string, lines: readonly string[], position: n
  * @returns The resolution for this one marker.
  */
 function resolveMarker(file: string, id: string, lines: readonly string[], marker: number): AnchorResolution {
+  const header = moduleHeaderLine(lines, marker);
+  if (header !== undefined) return located(file, id, lines, header, "module");
   const inside = enclosingDeclaration(lines, marker);
   if (inside !== undefined) return located(file, id, lines, inside, "inside");
   const above = attachedDeclaration(lines, marker);

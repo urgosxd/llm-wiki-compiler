@@ -46,6 +46,15 @@ const INSERTED_LINES = Array.from({ length: 10 }, (_, index) => `// inserted lin
 /** The message for a marker that is neither inside a construct nor attached to one. */
 const UNCONTAINED = "is neither inside a construct nor attached to one — the construct it named is gone";
 
+/** The anchor id a module header is cited by: the shape `verdict-gate.ts:27-43` could not carry. */
+const MODULE_ANCHOR = "module-header";
+
+/** A `@file` JSDoc header, which is how this repository opens a module. */
+const MODULE_HEADER = ["/**", " * @file packages/wiki/src/dimensions/verdict-gate.ts", " * @description The unreadable-declaration exemption.", " */"];
+
+/** The first declaration below the header, so a header pin has a code line to precede. */
+const BODY = 'export const EXEMPT = "unreadable";';
+
 /** Temp directories this file created, removed once the file's tests are done. */
 const scratchDirectories: string[] = [];
 
@@ -204,5 +213,33 @@ describe("a real file's anchor survives a move and dies with its construct", () 
     expect(problem).toContain(CHOKEPOINT);
     expect(problem).toContain(COORDINATOR);
     expect(problem).toBe(`${COORDINATOR} no longer carries the anchor ${CHOKEPOINT} — the construct it named is gone`);
+  });
+});
+
+describe("a marker in the leading comment block names the module header", () => {
+  it("resolves to the header's first line when the marker follows the header's text", () => {
+    const text = [...MODULE_HEADER, citeAnchor(MODULE_ANCHOR), "", BODY].join("\n");
+    expect(resolveAnchor(COORDINATOR, MODULE_ANCHOR, readerFor(text))).toEqual({ kind: "resolved", placement: "module", file: COORDINATOR, id: MODULE_ANCHOR, line: 1, text: MODULE_HEADER[0] });
+    expect(anchorProblem(COORDINATOR, MODULE_ANCHOR, readerFor(text))).toBeUndefined();
+  });
+
+  it("fails, naming the anchor and the file, when the module header is deleted with the marker in it", () => {
+    const marked = [...MODULE_HEADER, citeAnchor(MODULE_ANCHOR), "", BODY].join("\n");
+    expect(resolveAnchor(COORDINATOR, MODULE_ANCHOR, readerFor(marked))).toMatchObject({ placement: "module" });
+    expect(resolveAnchor(COORDINATOR, MODULE_ANCHOR, readerFor(["", BODY].join("\n")))).toEqual({ kind: "no-anchor", file: COORDINATOR, id: MODULE_ANCHOR });
+    const problem = anchorProblem(COORDINATOR, MODULE_ANCHOR, readerFor(["", BODY].join("\n")));
+    expect(problem).toContain(MODULE_ANCHOR);
+    expect(problem).toContain(COORDINATOR);
+    expect(problem).toBe(`${COORDINATOR} no longer carries the anchor ${MODULE_ANCHOR} — the construct it named is gone`);
+  });
+
+  it("tells a deleted header from a deleted file: the first is no-anchor, the second is no-file", () => {
+    expect(resolveAnchor(COORDINATOR, MODULE_ANCHOR, readerFor(["", BODY].join("\n"))).kind).toBe("no-anchor");
+    expect(resolveAnchor(COORDINATOR, MODULE_ANCHOR, readerFor(undefined))).toEqual({ kind: "no-file", file: COORDINATOR, id: MODULE_ANCHOR });
+  });
+
+  it("does not treat a marker below the first code line as a module anchor", () => {
+    const text = [...MODULE_HEADER, "", "export function writeVerdict(): void {", `  ${citeAnchor("write-verdict")}`, "  return;", "}"].join("\n");
+    expect(resolveAnchor(COORDINATOR, "write-verdict", readerFor(text))).toEqual({ kind: "resolved", placement: "inside", file: COORDINATOR, id: "write-verdict", line: 6, text: "export function writeVerdict(): void {" });
   });
 });
