@@ -919,7 +919,7 @@ Only `status === "pending"` and non-expired records are listed
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
-| `motive` | string | **yes** | — | non-empty after `trim()`; a non-object body or a non-string motive is `400` | `api-resolutions.ts:168-176`, `:252-256` |
+| `motive` | string | **yes** | — | non-empty after `trim()`; a non-object body or a non-string motive is `400` | `api-resolutions.ts:168-176` |
 | `:token` (path) | string | **yes** | — | must match `/^[A-Za-z0-9_-]+$/` **before** the body is read | `api-resolutions.ts:69` |
 
 The client obtains the token from the refusal body (§5.9.1) or from the listing (§5.7).
@@ -949,9 +949,9 @@ The client obtains the token from the refusal body (§5.9.1) or from the listing
 
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
-| `400` | `{"code":"resolution_refused","reason":"malformed-token","message":"that token is not a pending resolution token"}` | check `TOKEN_PATTERN.test`, refusal at `:286`, envelope `:226-232`, status from `REFUSAL_HTTP` at `:78-85` | Fatal | **Nothing** — checked before the body is read |
+| `400` | `{"code":"resolution_refused","reason":"malformed-token","message":"that token is not a pending resolution token"}` | check `TOKEN_PATTERN.test`, envelope `:226-232`, status from `REFUSAL_HTTP` at `:78-85` | Fatal | **Nothing** — checked before the body is read |
 | `413`/`400` | `{"error":{"code":"invalid_request","message":…}}` | (the bounded body reader, *after* the token check) | Fatal | Nothing |
-| `400` | `{"error":{"code":"invalid_request","message":"body must be {\"motive\": \"<why this decision>\"}"}}` | `api-resolutions.ts:252-256` | Fatal | Nothing |
+| `400` | `{"error":{"code":"invalid_request","message":"body must be {\"motive\": \"<why this decision>\"}"}}` |  | Fatal | Nothing |
 | `400` | `{"code":"resolution_refused","reason":"missing-motive",…}` | `REFUSAL_HTTP`, `api-resolutions.ts:78-85` | Fatal | Nothing |
 | `404` | `{"code":"resolution_refused","reason":"unresolvable-record",…}` | `api-resolutions.ts:78-85` | **Must branch** — the token names nothing | Nothing |
 | `409` | `{"code":"resolution_refused","reason":"expired" \| "not-pending" \| "missing-fingerprint",…}` | `api-resolutions.ts:78-85` | **Must branch** — too late / already decided | Nothing (decision checked before the commit) |
@@ -962,7 +962,7 @@ The client obtains the token from the refusal body (§5.9.1) or from the listing
 
 `Provenance: read from code`
 
-**Request:** identical body and token rules to §5.8 (`api-resolutions.ts:168-176`, `:285-288`).
+**Request:** identical body and token rules to §5.8 (`api-resolutions.ts:168-176`).
 
 **Success `200`:** `{"outcome": "rejected", …RejectOutcome}`
 (`RejectOutcome` at `resolution-actions.ts:169-183`): `token`,

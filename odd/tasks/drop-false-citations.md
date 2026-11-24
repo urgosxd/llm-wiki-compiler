@@ -33,9 +33,9 @@ S12. Report the populations, not the vibes. For each of the four in-scope popula
 ## Tasks
 
 T1 — Measure all four populations read-only and record the commands with their counts. Route: read-only (no edit surfaces). Commit: none.
-T2 — Delete proven-false citations in `docs/ingest-api-contract.md`. Specs: S1-S4, S12. Commit: `2b8e32fa` (20 deletions, 316 read at both ends, 296 true and left, 38 ambiguous and left; pins 74/74 before and after; no pin edited). **Repaired at L4** after the adversarial audit: 1 true citation restored, 12 further false ones deleted, criterion R adopted, counts superseded — the repair is the commit that carries L4, on top of `b2253e8f`.
-T3 — Delete proven-false `line`/`line-range` members in `docs/openapi/ingest.openapi.json`, keeping `x-source.path`. Specs: S1, S2, S3, S5, S12. Commit: pending.
-T4 — Adjust count pins in the four cited test files downward to measured reality, or report why not. Specs: S7. Commit: pending.
+T2 — Delete proven-false citations in `docs/ingest-api-contract.md`. Specs: S1-S4, S12. **done.** Commit: `2b8e32fa` (20 deletions, 316 read at both ends, 296 true and left, 38 ambiguous and left; pins 74/74 before and after; no pin edited), repaired at `505f3f41` (1 true citation restored, 12 further false ones deleted, criterion R adopted, counts superseded), closed by the L5 commit — whose sha is reported in the handoff rather than here, because a commit cannot name its own. Final counts: 354 → 322 citations (312 by the pin's `.ts` extractor), 32 false-and-deleted cumulatively, 1 restored, 318 true-and-kept, 4 genuinely unresolvable and left.
+T3 — Delete proven-false `line`/`line-range` members in `docs/openapi/ingest.openapi.json`, keeping `x-source.path`. Specs: S1, S2, S3, S5, S12. **blocked** — `docs/openapi/ingest.openapi.json` is untouched pending a Manager decision, because S5's "keep `x-source.path`, remove the `line`" is **unimplementable**: all **156** `x-source` values are strings of the form `"path:NNN"` (measured by walking the JSON: 156 values, 156 strings, 0 objects, 0 `line` members), and `X_SOURCE_PATTERN` (`packages/api/src/parity/openapi-ingest/x-source.ts:23`, `/^(packages|src|scripts)\/.+:\d+$/`) **requires** the number, pinned at `x-source.test.ts:64-67`. Removing the number would either red that pin or require changing the `x-source` schema, which S6 forbids. The candidate routes and their costs are in L5. Commit: none.
+T4 — Adjust count pins in the four cited test files downward to measured reality, or report why not. Specs: S7. **no-change needed — closed as no-change, not done-by-editing.** The only pin that constrains this file is `prose-citations.test.ts:131 INGEST_API_CONTRACT_LINE_CITATIONS = 344`, asserted `toBeLessThanOrEqual` (`:345`) plus `toBeGreaterThan(0)` (`:346`); the file now measures **312** backtick-span `.ts` citations (354 → 322 all-extension), so the cap holds unmodified and no cap was lowered. `citations.test.ts:82 MINIMUM_CITATIONS = 190` binds the openapi document only and was not touched; `anchor.test.ts` and `kg-mcp-citations.test.ts` hold no census cap for this file. **No pin file was edited.** Commit: none.
 T5 — Gate of record alone on the host, delta against 1108 files / 8101 tests. Specs: S8, S9, S10, S11. Commit: pending.
 
 ## Log
@@ -215,3 +215,58 @@ Genuinely unresolvable (**4, left**): `docs:755` `types.ts:265` and `docs:757` `
 Two bare continuations (`:285-288`, `:200-211`) were removed with their path citations; they are not counted, because the pin's extractor counts `path.ext:NNN` only. The pin reads **313**, under the unchanged 344 cap; no pin file was edited. Pins run before and after: 4 files / 74 tests passed both times (the "before" state is committed `b2253e8f`, whose 74/74 run is L3's).
 
 Risk for L4: **item 6** (no test catches a regression in a statement; the pin caps the count, it cannot say a citation is true) and **item 3 read as documentation-only** — no code, type, schema, served string or OpenAPI path changed.
+
+L5 (final contract pass, S1-S4, S7, S12). The disposition audit of `505f3f41` found the repair's criterion sound and its remaining defect narrow: one fact still carried two verdicts, and the fix was not to be duplicated by a full sweep — the audit measured the kept-citation false rate under R at **0 of 41 samples** (95% upper bound 7%), so a sweep of the file was not warranted and was not attempted. It recommended re-reading only the prose family this repair touched, the §5.7 / §5.8 / §5.9 token-and-error tables. That is exactly what was done.
+
+### 1. The leftover double verdict — `docs:965`, fixed
+
+Sentence: "**Request:** identical body and token rules to §5.8 (`api-resolutions.ts:168-176`, `:285-288`)."
+
+| | what I read |
+| --- | --- |
+| cited target | `api-resolutions.ts:168-176` and the bare continuation `:285-288` |
+| construct at the cited lines | `sed -n '284,296p' packages/api/src/host/api-resolutions.ts` → `:284` `async function handleDecision(`, `:285` `root: string,`, `:286` `req: IncomingMessage,`, `:287` `res: ServerResponse,`, `:288` `target: { token: string; action: Decision },` — the **parameter list** |
+| the construct's real span | the token rule is the check `:291-294`: `if (!TOKEN_PATTERN.test(target.token)) {` `:291`, `writeRefusal(res, new RefusalRefusedError("malformed-token", …))` `:292`, `return;` `:293`, `}` `:294` |
+| R's verdict | `:285-288` ∩ `:291-294` = ∅ → **FALSE**, deleted. Same fact as `docs:923` and §5.8's `:285`, both already deleted at L4 — one verdict at last. |
+| `:168-176` re-read | `sed -n '161,180p'`: `motiveOf`'s JSDoc `:161-170`, declaration `:171`, body `:172-178`. `:168-176` lies inside that span → **TRUE**, kept. The parenthetical does not collapse: it survives as the one true citation, `(`api-resolutions.ts:168-176`)`. |
+
+### 2. The bounded sweep — `docs:900-970`, one family, every citation re-read
+
+**Two further double verdicts found and settled**, both the same class the disposition audit had already ruled on (`:285-288` = a parameter list cited for a check):
+
+| docs:line | Citation | Construct at the cited lines | Real span | Verdict |
+| --- | --- | --- | --- | --- |
+| 954 | `api-resolutions.ts:252-256` (§5.8 error table, `400` `body must be {"motive": …}`) | `writeDecision`'s parameter list (`:252` `root`, `:253` `res`, `:254` `target`, `:255` `body`, `:256` `): Promise<void> {`) | the emission `:257-259` (`const motive = motiveOf(body);` `:257`, `if (motive === undefined) {` `:258`, `writeJsonError(res, 400, "invalid_request", 'body must be {"motive": …}')` `:259`) | **DELETED** — no intersection; the cell names the emission, not the function |
+| 922 | the same `:252-256`, bare (field-table Source cell) | same | same | bare continuation **removed**; the cell keeps the true `api-resolutions.ts:168-176` |
+
+**One dangling reference removed as glue.** `docs:952`'s cell read "check `TOKEN_PATTERN.test`, refusal at `:286`, envelope `:226-232`, …". The `:286` is a bare continuation that lost its file when L4 deleted the path citation beside it, and `:286` is `req: IncomingMessage,` while the refusal is `:292`. Removing ", refusal at `:286`" is the grammatical glue of a deletion, no number was written, and the cell now reads "check `TOKEN_PATTERN.test`, envelope `:226-232`, status from `REFUSAL_HTTP` at `:78-85`".
+
+**Everything else in the family is consistent — checked, not assumed:** `:912` and `:958` both cite `api-resolutions.ts:146-149` for the busy 409 and both stay KEPT (identical to §5.1's row; `:149` is the branch's opening line) · `:908`, `:909`, `:911`, `:959` remain empty by R (the emissions are `:212-214`, `:217-220`, `:157-158`, `:157-158`) · `:910`'s `api.ts:465-472` and `api.ts:894-899`, `:918`/`:922`'s `api-resolutions.ts:168-176`, `:923`'s `api-resolutions.ts:69`, `:955-957`'s `api-resolutions.ts:78-85`, `:985`'s `api-resolutions.ts:279-295` / `:246-266` / `:226-232`, `:932-934`'s `resolution-actions.ts` ranges and `:970`'s `resolution-actions.ts:105-107` were each re-read against the construct they name and each intersects it.
+
+**One pair examined and deliberately left with two verdicts, because R names two different subjects:** §5.1's `500 internal_error` row cites `respondToThrow`, `api-resolutions.ts:145-156` (KEPT — the cell names the handler, and `:145-156` lies inside `respondToThrow` `:137-159`), while §5.7 and §5.8 cite only `api-resolutions.ts:153-156` (DELETED — those cells name the emission, `:157-158`, and `:153-156` is the `IngestBlockedByThreat` branch). Deleting `:145-156` would destroy a TRUE citation that names the function correctly; restoring `:153-156` would restore a range that shows a different error. This is the same distinction L4 recorded for `:146-149` versus `:211-215`.
+
+### 3. Final census, and what T4 must say
+
+```bash
+python3 - <<'EOF'   # the pin's own extractor, applied to every backtick span
+span -> `([^`]+)` ; citation -> (?<![\w./-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(ts|tsx|js|mjs|cjs|json|py|sh|sql|md|yml|yaml)):(\d+)(?:-(\d+))?
+EOF
+# docs/ingest-api-contract.md: 322 citations all-extension, 312 of them .ts   (base 578e3729: 354 / 344)
+```
+
+| | citations | true & kept | false & deleted | restored | genuinely unresolvable |
+| --- | --- | --- | --- | --- | --- |
+| at `578e3729` | 354 (344 `.ts`) | — | — | — | — |
+| L3 (after `2b8e32fa`) | 334 (324 `.ts`) | 296 | 20 | 0 | 38 |
+| L4 (after `505f3f41`) | 323 (313 `.ts`) | 319 | 31 | 1 | 4 |
+| **L5 (after this commit)** | **322 (312 `.ts`)** | **318** | **32** | **1** | **4** |
+
+Five bare continuations were removed across the passes (`:285-288` twice, `:200-211`, `:252-256`, `:286`) and are not counted, because the pin's extractor counts `path.ext:NNN` only. Five `Emitted at` cells now stand empty (three in §5.7, two in §5.8) — the table analogue of a sentence without its citation, and legal markdown.
+
+**T4, plainly: no pin change was needed and no pin file was edited.** `prose-citations.test.ts:131 INGEST_API_CONTRACT_LINE_CITATIONS = 344` is asserted `toBeLessThanOrEqual` (`:345`) and `toBeGreaterThan(0)` (`:346`); the page measures **312**, so the cap holds unmodified and nothing was lowered. `citations.test.ts:82 MINIMUM_CITATIONS = 190` binds the OpenAPI document only; `anchor.test.ts` and `kg-mcp-citations.test.ts` carry no census cap for this page. T4 is closed as **no-change**, not done-by-editing.
+
+**T3's candidate routes, for the Manager decision** (recorded here because T3 is blocked, not abandoned). S5 asks for "keep `x-source.path`, remove the `line`", but there is no `line` member to remove: all 156 values are `"path:NNN"` strings and `X_SOURCE_PATTERN` requires the `:\d+`. The routes are therefore (a) leave the document and the schema alone and retire S5 as written against a shape the document does not have — cost: the 51–87 wrong-but-green citations the brief attributes to this document stay; (b) change `x-source` to an object `{path, line}` and keep the pin meaningful by resolving each line to its construct — cost: a schema change plus a pin change, both forbidden by S6; (c) shorten each string to a bare path and relax `X_SOURCE_PATTERN` from `:.+:\\d+$` to `:.+$` — cost: a pin change that removes the only machine check that a citation points at a line, which S5's "must still mean something" rules out. None of the three is mine to pick.
+
+Checks: the four citation pins ran before the first edit and after the last, **4 files / 74 tests passed both times**, no pin file edited (before = committed `505f3f41`; after = this commit). No turbo gate — that is T5 and runs alone afterwards.
+
+Risk for L5: **item 6** (no test catches a regression in a statement; the pin caps the count, it cannot say a citation is true) and **item 3 read as documentation-only** — no code, type, schema, served string, OpenAPI path or schema changed.
