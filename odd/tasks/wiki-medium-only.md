@@ -62,3 +62,30 @@ Read this document up to and including `## Log` before writing code. Report whic
 **Consequence — the brief's premise is inverted for S2:** `review-hold.ts`, `pending-store.ts`, the `pending` payload on `IngestBlockedByThreat`, `GET /api/ingest/resolutions`, justify, reject and `/preview` all **stay**. They are the KG's flow, hosted by the shared coordinator, and the provenance gate makes every minted token KG-origin by construction. The feature removes only a wiki-origin finding's ability to form a blocking verdict. No deletion, no re-home, no foundation seam.
 
 **L14 (blocker + decision, during commit):** the pre-commit hook refused COMMIT 1. `pnpm run fallow:ci` reported **4 duplication clone groups introduced since main**, all attributed to the two new pin files: 58 lines x2 (`classifier-only-report.test.ts:53-110` / `provenance-survives-suppression.test.ts:77-123`), 9 lines x3 (`classifier-only-report.test.ts:78-86` / `cross-dimension-lint-order.test.ts:251-259` / `provenance-survives-suppression.test.ts:93-101`), 8 lines x2 (`classifier-only-report.test.ts:152-159` / `:182-189`), 7 lines x2 (`classifier-only-report.test.ts:180-186` / `provenance-survives-suppression.test.ts:209-212`). The hook audits the whole working tree against local `main`, not the staged index, so a docs-only commit is blocked by uncommitted test code that a later commit would carry. **Decision: dedupe by extraction, never `--no-verify`.** One shared fixture module plus in-file dedupe; `cross-dimension-lint-order.test.ts` is touched only if a clone group survives. The gate is the reason the commit is durable.
+
+**L15 (S8 citation audit - supersedes the line numbers in L3, L10, L11 and L13):** every citation this feature rested on was re-established with `grep -n`, never by applying an offset. **The earlier judgment-based audit was discarded**: it claimed `api-resolutions.ts:129` was a comment and fabricated a citation to `packages/docs/tasks/wikipedia-markdown-compile.md`, a path that never existed in this tree (`ls` exit 2, `find` empty). A citation invented and then reported 'unverifiable' is the wrong-from-birth failure S8 describes.
+
+Corrected citations, each the raw `grep -n` hit:
+
+| Claim | Cited as | Actual |
+| --- | --- | --- |
+| `KNOWN_DIMENSIONS = ["wiki","kg"]` | `activation.ts:90` | **`packages/wiki/src/dimensions/activation.ts:128`** |
+| findings fold over both dimension runs | `coordinator.ts:714` | **`packages/wiki/src/dimensions/coordinator.ts:845`** |
+| single verdict producer's `HIGH` filter | `lint-verdict.ts:116` | **`packages/foundation/src/lint-verdict.ts:117`** |
+| `LintResult` has no `dimension` field | `types.ts:34` | `packages/wiki/src/linter/types.ts:34` (holds) |
+| `portFindings` maps KG findings | `kg/index.ts:870-886` | `packages/wiki/src/dimensions/kg/index.ts:870` (holds) |
+| `threat` spread only when defined | `kg/index.ts:877` | **`packages/wiki/src/dimensions/kg/index.ts:876`** |
+| contradiction fallback returning `stamped.id` | `review-hold.ts:147-148` | **`packages/wiki/src/dimensions/review-hold.ts:200`** |
+| token minting | `pending-store.ts:415` | **`packages/wiki/src/services/resolution/pending-store.ts:252`** (`mintToken`); `TOKEN_PREFIX` at `:69`; called at `:326` |
+| 409 for a blocked ingest | `api-resolutions.ts:129` | **`packages/api/src/host/api-resolutions.ts:125`** (`writeBlockedByThreat`); `code` at `:127`; call site `:151` |
+| api serves `/api/ingest` from the wiki package | `api.ts:79` | `packages/api/src/host/api.ts:79` (holds) |
+| KG refusal throw | `verdict-gate.ts:347-359` | **`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:350`** |
+| `refuseUnlessClear` call site | `compile-chunks.ts:336` | **`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:309`** |
+| KG `threat?: Threat` declaration | `findings.ts:117` | **`packages/llmwiki-kg/ts/src/core/lint/findings.ts:225`** |
+| pending-resolution store directory | `constants.ts:469` | `packages/wiki/src/utils/constants.ts:469` (holds) |
+| `holdPendingResolution` and its wiring | `service.ts:247` / `:563` | **`packages/wiki/src/services/ingest/service.ts:245`**; wiring at `:563` (holds) |
+| the gate's allow-list and classifier attribution | not previously cited | `packages/wiki/src/dimensions/coordinator.ts:156` (`BLOCKING_DIMENSIONS`), `:167` (`CLASSIFIER_DIMENSION`) |
+
+**Two verdict classes, kept separate as S8 requires.** *Verified mechanically by `grep -n`:* every row above. *Verified by reading a construct, not a line:* that the fold at `coordinator.ts:845` includes both dimension runs and the classifier's findings and feeds the single producer at `lint-verdict.ts:117`; that `refuseBeforeCommit` was the base's unconditional door for classifier findings (base `coordinator.ts:766-775`, called at base `:961-963`); that the blocking gate read provenance through an object-identity map and failed open, since that defect was **reproduced by a test** rather than inferred.
+
+**The drift pattern is the finding:** `coordinator.ts` moved because this change edited it (714 to 845), but `activation.ts` (90 to 128) and `findings.ts` (117 to 225) were never touched by this branch and were **wrong from birth**. Arithmetic would have reproduced the first and hidden the second.
