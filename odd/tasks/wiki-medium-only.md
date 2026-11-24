@@ -24,6 +24,8 @@ Read this document up to and including `## Log` before writing code. Report whic
 
 ## Tasks
 
+_Deliberately unmarked: the commit SHAs are derivable from `git log`, and a commit after the gate of record would invalidate the record it is meant to record. The next unit that touches this document records them._
+
 - **T1** — Provenance gate at the findings fold: a wiki-origin finding is ineligible to form a blocking verdict; a KG-origin `HIGH` still blocks. Link: S1, S4. Route: `gentle-ai-worker (in flight)`. Commit: _pending_.
 - **T2** — Pins by observable effect: a `MEDIUM`-only ingest succeeds and writes its rows; a wiki-origin `HIGH` reaching the fold does not block. Link: S5. Route: `gentle-ai-worker (in flight)`. Commit: _pending_.
 - **T3** — Pending-resolution surface: re-home `/preview` + justify/reject to a KG refusal, or remove it and name the lost UI step. Link: S2, S6. Route: `gentle-ai-worker`. Commit: _pending_. **Keep the surface unchanged; pin reachability by execution (kg-origin HIGH yields pending.token and a 200 preview).**
@@ -81,7 +83,7 @@ Corrected citations, each the raw `grep -n` hit:
 | api serves `/api/ingest` from the wiki package | `api.ts:79` | `packages/api/src/host/api.ts:79` (holds) |
 | KG refusal throw | `verdict-gate.ts:347-359` | **`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:350`** |
 | `refuseUnlessClear` call site | `compile-chunks.ts:336` | **`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:309`** |
-| KG `threat?: Threat` declaration | `findings.ts:117` | **`packages/llmwiki-kg/ts/src/core/lint/findings.ts:225`** |
+| KG `threat?: Threat` declaration | `findings.ts:117` | **`packages/llmwiki-kg/ts/src/core/lint/findings.ts:239`** |
 | pending-resolution store directory | `constants.ts:469` | `packages/wiki/src/utils/constants.ts:469` (holds) |
 | `holdPendingResolution` and its wiring | `service.ts:247` / `:563` | **`packages/wiki/src/services/ingest/service.ts:245`**; wiring at `:563` (holds) |
 | the gate's allow-list and classifier attribution | not previously cited | `packages/wiki/src/dimensions/coordinator.ts:156` (`BLOCKING_DIMENSIONS`), `:167` (`CLASSIFIER_DIMENSION`) |
@@ -89,3 +91,5 @@ Corrected citations, each the raw `grep -n` hit:
 **Two verdict classes, kept separate as S8 requires.** *Verified mechanically by `grep -n`:* every row above. *Verified by reading a construct, not a line:* that the fold at `coordinator.ts:845` includes both dimension runs and the classifier's findings and feeds the single producer at `lint-verdict.ts:117`; that `refuseBeforeCommit` was the base's unconditional door for classifier findings (base `coordinator.ts:766-775`, called at base `:961-963`); that the blocking gate read provenance through an object-identity map and failed open, since that defect was **reproduced by a test** rather than inferred.
 
 **The drift pattern is the finding:** `coordinator.ts` moved because this change edited it (714 to 845), but `activation.ts` (90 to 128) and `findings.ts` (117 to 225) were never touched by this branch and were **wrong from birth**. Arithmetic would have reproduced the first and hidden the second.
+
+**Re-pointed again at the two-engines rebase (`515d25f0`), by `grep -n` and not by an offset:** `515d25f0` rewrote `packages/llmwiki-kg/ts/src/core/lint/findings.ts` (+34/−20), moving `readonly threat?: Threat;` from **225 to 239**. The file was untouched by this branch, so a path-level diff named it and said nothing about the line. Verified at `2b2be12a` (225) and in the rebased tree (239) with the same `grep -n "readonly threat"`.
