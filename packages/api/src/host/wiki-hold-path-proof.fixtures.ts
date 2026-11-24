@@ -36,6 +36,7 @@ import path from "node:path";
 import { buildViewerSnapshot } from "@repo/wiki/viewer-snapshot";
 import { expect } from "vitest";
 
+import { AKS_VAR } from "../graph-dsn-harness.js";
 import { startHost } from "./server.js";
 import type { HostHandle } from "./server.js";
 import {
@@ -189,9 +190,24 @@ async function sourceFile(root: string, name: string, body: string): Promise<str
  * `test/fixtures/per-run-database.ts` publishes exactly these two variables for the same reason;
  * this file reaches the harness directly, so it publishes them itself, and `cleanupProofState`
  * puts them back.
+ *
+ * THE GRAPH NAME IS NOT WRITTEN HERE. `AKS_VAR` (`packages/api/src/graph-dsn-harness.ts`) is the one
+ * declaration of it outside the reviewed allow-list of `test/database-url-resolver-scope.test.ts`,
+ * and writing it a second time here is exactly what that pin hunts: the gate of record reported
+ * this file at the moment a literal named the name. `LLMWIKI_TEST_DATABASE_URL` is a test-run
+ * variable, not a member of the precedence pair the pin guards, so it stays a literal.
+ *
+ * Why not `useGraphDsnEnvGuard` itself: it CLEARS both names before every case and resets the
+ * module graph, which is right for a probe that must not inherit a DSN and wrong here — this
+ * fixture has to SET the DSN for its case and the dimension singletons already hold the
+ * connections it is proving against. What is reusable from that module is the NAME, and that is
+ * what is reused.
  */
+const DSN_NAMES: readonly string[] = [AKS_VAR, "LLMWIKI_TEST_DATABASE_URL"];
+
+/** Point the run's two DSN names at this process's suite database, remembering what they were. */
 function installSuiteDsn(): void {
-  for (const name of ["AKS_DATABASE_URL", "LLMWIKI_TEST_DATABASE_URL"]) {
+  for (const name of DSN_NAMES) {
     previousDsn.push([name, process.env[name]]);
     process.env[name] = TEST_DATABASE_URL;
   }
