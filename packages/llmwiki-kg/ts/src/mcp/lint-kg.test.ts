@@ -50,6 +50,10 @@
  * report's decision MOVE; the two threat shapes are therefore pinned through the exported
  * {@link withoutAcceptedFindings}, which is the function the tool itself calls — and the fixture
  * level assertion beside them pins that the wire carries the decision that function computed.
+
+ * The axes pin lives beside this suite in `lint-kg-unrefolded.test.ts`: the declaration, the
+ * complement it has to equal and the byte-identical record it promises are one story, and this
+ * file is already at its line budget.
  */
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { lintVerdict } from "@repo/foundation";

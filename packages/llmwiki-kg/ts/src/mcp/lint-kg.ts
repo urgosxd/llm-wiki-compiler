@@ -63,11 +63,16 @@
  * includes a finding the list beside it no longer holds. Those six are therefore re-measured from
  * the filtered list, through the same `measure…` functions `lintKgStack` calls, and spliced back
  * into the served order by axis id: the aggregate still decides WHICH records exist and in what
- * order, and this surface only refreshes the ones whose content derives from findings. The other
- * three are left exactly as composed, because they do not derive from findings at all — `A7` is a
- * REFUSAL explaining why duplicate identity is unrepresentable, while `A11`'s two records compose
- * declared types over stored rows — and re-measuring a record that counts rows would be a second
- * composition of a figure the findings cannot change.
+ * order, and this surface only refreshes the ones whose content derives from findings.
+ *
+ * The other three are left exactly as the aggregate composed them. That is a CLAIM about three
+ * specific records, and a claim a reader can only check by opening two core modules is a claim that
+ * rots: it shipped as this paragraph once, and no test could read it. It is therefore also data —
+ * {@link UNREFOLDED_AXES} names each of the three by the id constant its own module exports, with
+ * the grounded reason acceptance cannot move it — and `lint-kg-unrefolded.test.ts` pins that the
+ * declaration is exactly the complement of the six re-measured ids and that every record it names
+ * comes back byte-identical across a run that accepted a finding. What remains here is the
+ * MECHANISM (splice six, leave three); the reasons live beside the ids they are about.
  *
  * ## Why a Stack that accepted nothing is answered with the lint's own serialisation
  *
@@ -84,6 +89,7 @@ import type { HealthAxisRecord } from "@repo/foundation/health-report";
 
 import { db } from "../db.js";
 import type { Database } from "../db.js";
+import { DUPLICATE_ENTITY_AXIS } from "../core/lint/axis-identity.js";
 import { measureGraphCycles } from "../core/lint/cycle-axis.js";
 import { loadAcceptedFindingIds } from "../core/lint/finding-acceptances.js";
 import type { KgIdentifiedFinding } from "../core/lint/findings.js";
@@ -92,9 +98,72 @@ import { measureMissingRelations } from "../core/lint/missing-relation-axis.js";
 import { measureOrphanEntities } from "../core/lint/orphan-entity-axis.js";
 import { measureRelationshipConsistency } from "../core/lint/relationship-consistency-axis.js";
 import { measureTypeConsistency } from "../core/lint/type-consistency-axis.js";
+import {
+  ENTITY_COMPOSITION_AXIS,
+  RELATIONSHIP_COMPOSITION_AXIS,
+} from "../core/lint/type-composition-axis.js";
 import { resolveStack } from "../core/stack_resolver.js";
 import type { McpDependencies } from "./handlers.js";
 import { checkedStackId, errorResult, textResult } from "./handlers.js";
+
+/**
+ * The axis ids this surface does NOT re-measure, taken from the constants their own modules export.
+ *
+ * A union of `typeof` and never three literals, because {@link UNREFOLDED_AXES} is typed as a total
+ * `Record` over it: an id a module renames is a compile error HERE rather than a declaration that
+ * goes on naming a record nothing serves, and a `Record<string, …>` would accept a key naming no
+ * record while staying silent about a record that lost its key.
+ */
+type UnrefoldedAxis =
+  | typeof DUPLICATE_ENTITY_AXIS
+  | typeof ENTITY_COMPOSITION_AXIS
+  | typeof RELATIONSHIP_COMPOSITION_AXIS;
+
+/** One served record acceptance cannot move, with the grounded reason it cannot. */
+export interface UnrefoldedAxisDeclaration {
+  /**
+   * Why this record is the aggregate's, acceptance or no acceptance.
+   *
+   * The emitting code is cited rather than described, so a reader who doubts the sentence can open
+   * the file and a future change that makes it false breaks a named claim instead of a stale one.
+   */
+  readonly reason: string;
+}
+
+/**
+ * The three of the nine served records this surface leaves exactly as `lintKgStack` composed them.
+ *
+ * The six beside them are re-measured from the filtered findings (see the file header), and WHICH
+ * three are not is the fact this declaration carries: at head it was a paragraph in a comment, and
+ * a paragraph answers no test. Every key is the id constant its own module exports, so the names
+ * here cannot drift from the names served, and the `Record` over {@link UnrefoldedAxis} is total, so
+ * a fourth unrefolded record is a compile error until it is declared with its reason.
+ *
+ * `lint-kg-unrefolded.test.ts` is the only reader, and it reads it through the MCP surface: the
+ * declared ids must be exactly the served ones the six do not name, and each declared record must
+ * survive a run that accepted a finding byte for byte, carrying no finding among its items.
+ */
+export const UNREFOLDED_AXES: Readonly<Record<UnrefoldedAxis, UnrefoldedAxisDeclaration>> = {
+  [DUPLICATE_ENTITY_AXIS]: {
+    reason:
+      "`measureDuplicateEntities` answers `refusedAxis` on every call " +
+      "(core/lint/duplicate-entity-axis.ts:53-55), because the unique identity constraint makes " +
+      "the pair it would count unrepresentable: it counts nothing, it measures no finding, and " +
+      "it states that reason rather than a clean zero — so no acceptance can move it",
+  },
+  [ENTITY_COMPOSITION_AXIS]: {
+    reason:
+      "A11's entity record (core/lint/type-composition-axis.ts:78, composed at :249) counts " +
+      "DECLARED entity types over the stored entity rows, and an accepted finding is neither a " +
+      "type nor a row: the figure it publishes is unchanged by one",
+  },
+  [RELATIONSHIP_COMPOSITION_AXIS]: {
+    reason:
+      "A11's relationship record (core/lint/type-composition-axis.ts:81, composed at :251) counts " +
+      "DECLARED relationship types over the stored relationship rows, and an accepted finding is " +
+      "neither a type nor a row: the figure it publishes is unchanged by one",
+  },
+};
 
 /** What a report says once the Stack's recorded acceptances are taken out of it. */
 export interface AcceptedFilteredReport {
@@ -132,11 +201,12 @@ export function withoutAcceptedFindings(
 }
 
 /**
- * The six axis records that are measured OVER their own rule's findings, re-measured from a
- * filtered list, spliced back into the order the aggregate served.
+ * Refresh the six axis records that are measured OVER their own rule's findings, and splice them
+ * back into the order the aggregate served.
  *
- * `A7` and `A11` are deliberately absent: neither derives from findings (see the file header), so
- * the records the aggregate composed for them are the served ones.
+ * The three records left out here are exactly the ones {@link UNREFOLDED_AXES} declares, with the
+ * reason each cannot derive from findings; this function and that constant are the two halves of
+ * one statement and a test holds them together.
  *
  * @param database - The handle the population denominators are read through; read-only.
  * @param stackId - The Stack whose rows the records describe.
