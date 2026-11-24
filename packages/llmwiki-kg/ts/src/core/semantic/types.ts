@@ -99,6 +99,26 @@ export interface SemanticClaim {
  * only select from evidence the caller already retrieved and validated — it does
  * not invent ids. `confidence` is carried for the reader and is not correctness:
  * no policy may treat it as a guarantee that the classification is right.
+ *
+ * ## The `semantic` engine's assessment type, and no production producer
+ *
+ * This is the type the `semantic` engine produces: one opinion about one PAIR of
+ * claims. No production code path ever holds one, and the cause is specific rather
+ * than vague — **there is no pair source.**
+ *
+ * - `assessPairWithCache` (`core/registry/assessment-cache.ts:496`), the one path
+ *   that reaches this type, has exactly two callers and both are tests
+ *   (`assessment-cache.test.ts`, `pair-sourcing.test.ts`).
+ * - `semantic_assessment_cache` (`db/schema.sql:827`) has no production writer and
+ *   no production reader: the SQL that touches it lives in that same registry
+ *   module, and only those tests reach the functions holding it.
+ * - The boundary is deliberate, and `core-index.ts:269-273` states it in words:
+ *   *"pairs come from the caller"*, an absence that "is the boundary, not an
+ *   oversight".
+ *
+ * Building the pair source is a separate feature, not an omission here. When one
+ * arrives it arrives AT THE CALLER, and this declaration needs no change to accept
+ * it. `core/semantic/assess.ts` carries the same statement at the engine itself.
  */
 export interface SemanticConflictAssessment {
   /** One claim of the pair. */

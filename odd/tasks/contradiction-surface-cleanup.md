@@ -21,9 +21,13 @@ same way. No test is added for a comment: a comment needs no pin.
 `packages/wiki/src/linter/contradiction-key.ts` (`contradictionKey:96`, `resolutionKey:112`,
 `evidenceFingerprint:137`), and the `resolutionKeyOf` guard (`packages/wiki/src/dimensions/review-hold.ts:199-202`)
 stay, and are marked in code for what they are: **the channel by which a KG-origin contradiction
-finding would reach the wiki-side resolution machinery — enabled for KG by the directive below, with
-no production producer today because there is no pair source (S3) — and which the wiki dimension must
-never fill (S4).** The declaration must also state why deletion was rejected: it would foreclose the
+finding would reach the wiki-side resolution machinery — enabled for KG by the directive below, and
+which the wiki dimension must never fill (S4).** **The channel is unbuilt in BOTH halves: there is no
+producer AND no transport.** No producer, because there is no pair source (S3). No transport either:
+`portFindings` (`packages/wiki/src/dimensions/kg/index.ts:870-877`) copies only `rule`, `severity`,
+`file`, `message` and `threat`, and never `contradiction` —
+`grep -rn contradiction packages/wiki/src/dimensions/kg/` returns nothing. Both halves belong to the
+separate pair-source feature, not to this cleanup (L7). The declaration must also state why deletion was rejected: it would foreclose the
 enabled-for-KG path and remove the only proof that a KG-origin finding resolves on a `cck:` key.
 `evidenceFingerprint` is LIVE (`acceptance-store.ts:216` compares fingerprints for staleness) and must
 not be touched or deleted. The fixtures stay untouched: `resolution-hold.test.ts` (437 lines) and
@@ -47,10 +51,10 @@ over a fixture and asserts, for every result: `contradiction === undefined`, and
 
 ## Tasks
 
-- T1 — S1: correct both stale comments (`lint-stack.ts:104-108`, `test/lint-threat-blocking.test.ts:19-20`). Route: worker. Commit: pending.
-- T2 — S2: declare the KG channel at `types.ts`, `contradiction-key.ts`, `review-hold.ts`. Route: worker. Commit: pending.
-- T3 — S3: declare the `semantic` engine's no-pair-source status in its in-code documentation. Route: worker. Commit: pending.
-- T4 — S4: add the wiki-origin exclusion pin and prove it RED under a reverted mutation. Route: worker. Commit: pending.
+- T1 — S1: correct both stale comments (`lint-stack.ts:104-108`, `test/lint-threat-blocking.test.ts:19-20`). Route: worker. Commit: `da800434`.
+- T2 — S2: declare the KG channel at `types.ts`, `contradiction-key.ts`, `review-hold.ts`. Route: worker. Commit: `da800434`.
+- T3 — S3: declare the `semantic` engine's no-pair-source status in its in-code documentation. Route: worker. Commit: `da800434`.
+- T4 — S4: add the wiki-origin exclusion pin and prove it RED under a reverted mutation. Route: worker. Commit: `da800434`.
 - T5 — typechecks, focused tests, work-unit commit, then the independent gate. Route: verify. Commit: pending.
 
 ## Log
@@ -60,3 +64,5 @@ over a fixture and asserts, for every result: `contradiction === undefined`, and
 - **L3** (evidence, audit `result:contradiction-evidence-audit#1`): no production code sets `LintResult.contradiction` — the only two sites that do are tests (`resolution-hold.test.ts:181`, `review-hold.test.ts:80`). The engine is already KG-side; `cck:`/`ev1:` already live in `packages/foundation/src/contradiction-key.ts:50,56`. Nothing moves.
 - **L4** (decision, delete-vs-declare): **declare**. `LintResult.contradiction` is the KG→wiki port channel (`dimensions/kg/index.ts:870-877`); no rule fills it yet only because there is no pair source. Deleting the field, the adapter and the fixtures would foreclose the enabled-for-KG path and remove the only proof the KG-origin channel resolves on `cck:` — for zero behaviour change, since nothing produces the field. Consequence: **this unit deletes no test.**
 - **L5** (evidence): `resolution-hold.test.ts` is already 437 lines, over the 400 limit; no lines are added to it.
+- **L6** (correction, evidence `result:contradiction-cleanup-writer#1`): the Lead's S2 wording claimed `portFindings` carries `contradiction`. It does not — the port copies rule/severity/file/message/threat only, and no `contradiction` reference exists anywhere under `packages/wiki/src/dimensions/kg/`. The channel has no transport as well as no producer. The implementer refused to write the false claim into code; this document is corrected to match.
+- **L7** (decision): the delete-vs-declare decision of L4 is unchanged by L6. A missing transport strengthens the case for declaring rather than deleting: the surface is the intended destination of a KG-origin finding, and building the transport belongs to the separate pair-source feature, not to a cleanup.
