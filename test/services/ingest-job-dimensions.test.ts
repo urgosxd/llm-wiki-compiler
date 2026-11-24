@@ -124,8 +124,19 @@ const ARTIFACT_PATH = "/tmp/ingest-job-dimensions/note.md";
  * `commits` is the recorder a case reads to say WHICH dimensions actually wrote. It is
  * optional because most cases read the report instead; the lint cases need the write itself,
  * since the question there is whether a run that must not be refused still committed.
+ *
+ * `findings` is what this dimension's own run reports over the state its commit wrote, and it is
+ * how a case states PROVENANCE: a finding a dimension reports is stamped with that dimension's
+ * name by the coordinator, so the `kg` double is the only way a case drives a `kg`-origin finding
+ * through this harness. Nothing here can be inferred from a rule name - `fixture-high-threat`
+ * carried by the `wiki` double and by the `kg` double are two different origins (S1).
  */
-function dimensionNamed(name: DimensionName, commitError?: Error, commits?: DimensionName[]): Dimension {
+function dimensionNamed(
+  name: DimensionName,
+  commitError?: Error,
+  commits?: DimensionName[],
+  findings?: readonly LintResult[],
+): Dimension {
   return {
     name,
     prepare: async () => ({ unchanged: false, handle: {} }),
@@ -135,6 +146,7 @@ function dimensionNamed(name: DimensionName, commitError?: Error, commits?: Dime
       return {
         idempotencyKey: `${name}:key`,
         summary: `${name} committed`,
+        ...(findings === undefined ? {} : { findings }),
         ...(name === "wiki"
           ? { afterCommit: async () => ({ artifactPath: ARTIFACT_PATH, writeStatus: "created" as const }) }
           : {}),
@@ -210,6 +222,30 @@ function reportOf(job: IngestJob | undefined): readonly DimensionOutcome[] {
   expect(job?.dimensions, JSON.stringify(job)).toBeDefined();
   return job?.dimensions ?? [];
 }
+
+/** The one sentence a refusal settles with, quoted from the coordinator's own constant. */
+const REFUSAL_MESSAGE = "ingest blocked: a high threat requires human review";
+
+/**
+ * The per-dimension report of a run a `kg`-origin HIGH refused.
+ *
+ * `failed` for both and never `succeeded`: the refusal is the transaction's ROLLBACK, so the writes
+ * ran and no row survived, which is a different fact from a dimension that never wrote.
+ */
+function refusedReport(): readonly DimensionOutcome[] {
+  return [
+    { name: "wiki", status: "failed", error: REFUSAL_MESSAGE },
+    { name: "kg", status: "failed", error: REFUSAL_MESSAGE },
+  ];
+}
+
+/**
+ * The lint record a refused run carries: the decision, the `HIGH` cause it names and that it blocked.
+ *
+ * The classifier's `MEDIUM` is ABSENT from the map rather than `0`, because a count of zero would
+ * tell a client no medium finding exists, which the classifier just contradicted.
+ */
+const REFUSED_LINT = { verdict: "review", findingsByThreat: { HIGH: 1 }, findingCount: 1, blocked: true } as const;
 
 beforeEach(() => {
   // A CONFIGURED database is what makes the Stack authority answer `stack` rather than the
@@ -336,29 +372,25 @@ function fixtureFinding(rule: string, threat?: Threat): LintResult {
 describe("the lint phase a settled job carries (S2)", () => {
   it("records the refusing verdict, its threat counts and that it blocked", async () => {
     const commits: DimensionName[] = [];
+    // The refusal is driven from a KG-origin finding, because a wiki-origin one cannot refuse
+    // (S1, L1); the classifier's MEDIUM is still SEEN and still not a cause of the verdict.
     const { registry, jobId } = await runJob(
-      [dimensionNamed("wiki", undefined, commits), dimensionNamed("kg", undefined, commits)],
-      () => [fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM"), fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH")],
+      [
+        dimensionNamed("wiki", undefined, commits),
+        dimensionNamed("kg", undefined, commits, [fixtureFinding(FIXTURE_HIGH_THREAT, "HIGH")]),
+      ],
+      () => [fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM")],
     );
     const settled = registry.get(jobId);
 
     // The refusal is a real failed settle, with the refusal's own sentence.
     expect(settled?.ingest.status).toBe("failed");
-    expect(settled?.ingest.error).toBe("ingest blocked: a high threat requires human review");
-    // A refused run writes nothing.
-    expect(commits).toEqual([]);
-    // And the job can now SAY all of that without a second request. The counts are the CAUSES
-    // the verdict names: the medium finding was seen and did not block, so it is not a cause —
-    // and its level is ABSENT rather than `0`, because "MEDIUM: 0" would tell a client that no
-    // medium finding exists, which is exactly what the classifier just contradicted.
-    expect(settled?.lint).toEqual({
-      verdict: "review",
-      findingsByThreat: { HIGH: 1 },
-      findingCount: 1,
-      blocked: true,
-    });
-    // Stated again through KEY PRESENCE: a zero is the shape that must not come back, and an
-    // absent level is only observable as an absent key.
+    expect(settled?.ingest.error).toBe(REFUSAL_MESSAGE);
+    // A refused run leaves nothing written: the refusal IS the rollback, so both report `failed`.
+    expect(commits).toEqual(["wiki", "kg"]);
+    expect(reportOf(settled)).toEqual(refusedReport());
+    expect(settled?.lint).toEqual(REFUSED_LINT);
+    // Key presence again: a zero is the shape that must not come back.
     expect(Object.keys(settled?.lint?.findingsByThreat ?? {})).toEqual(["HIGH"]);
   }, 30_000);
 

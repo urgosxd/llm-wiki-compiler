@@ -342,12 +342,11 @@ export interface IngestOutcome {
  * and not a re-derivation over the classifier's raw output: {@link judgeCompiledState} reviews the
  * folded report through the caller's suppression filter, and this is what that pass produced.
  *
- * `findings` is the WHOLE surviving report, and not only the part that could refuse the run. The two
- * are different facts on purpose: the wiki dimension has no blocking tier, so a wiki-origin finding
- * is REPORTED here while being ineligible to form the decision, and a caller that counted only the
- * blocking-eligible findings would report a wiki-only run as having observed nothing. `decision` is
- * therefore formed from the eligible subset alone ({@link ReviewedFindings.eligible}), and the
- * observation reports everything the gate saw.
+ * `findings` is the WHOLE surviving report, and not only the part that could refuse the run: the
+ * wiki dimension has no blocking tier, so a wiki-origin finding is REPORTED here while being
+ * ineligible to form the decision, and counting only the eligible ones would report a wiki-only run
+ * as having observed nothing. `decision` is formed from the eligible subset alone
+ * ({@link ReviewedFindings.eligible}).
  *
  * Deliberately narrow. No count by threat level, because a count is a derivation over
  * {@link IngestLintObservation.findings} that belongs to whichever contract publishes it; and no
@@ -809,11 +808,8 @@ async function reviewedFindings(
   runs: readonly DimensionRun[],
 ): Promise<ReviewedFindings> {
   if (suppressResolved === undefined || findings.length === 0) {
-    return {
-      findings,
-      eligible: findings.filter((finding) => mayFormBlockingVerdict(finding.dimension)),
-      stamped: undefined,
-    };
+    const eligible = findings.filter((finding) => mayFormBlockingVerdict(finding.dimension));
+    return { findings, eligible, stamped: undefined };
   }
   const stamped = stampedFindingsOf(stackId, findings);
   try {
@@ -877,29 +873,25 @@ interface VerdictFold {
  * ({@link stampedDimensionOf}), so this gate never inspects a rule name, a prefix, an object's
  * identity or its position.
  *
- * ## Why the fold is skipped only when the WHOLE report is empty
+ * ## Why the fold is not skipped for an empty report
  *
- * The report this function folds is the classifier's findings plus every dimension's, and it is
- * skipped only when BOTH are empty. The classifier's half is the wiki linter's output: it can never
- * form a blocking verdict ({@link CLASSIFIER_DIMENSION}), but it must still be REPORTED, so an
- * empty DIMENSION report is not a reason to skip the fold — returning there would drop the
- * classifier's findings out of the report entirely, and callers would read that as a clean run.
- *
- * With no classifier and no dimension finding the report is genuinely empty, nothing can be
- * reported and no verdict can differ, so returning here is what keeps every pre-existing run
- * byte-identical, down to the number of times a caller's hook is asked.
+ * The report this function folds is the classifier's findings plus every dimension's. An empty one
+ * cannot produce a different verdict, and {@link reviewedFindings} returns before asking the
+ * caller's suppression hook, so every pre-existing run stays byte-identical down to the number of
+ * times that hook is asked. It is NOT skipped here, because a classifier that ran and found nothing
+ * still owes the caller an observation, and the empty report is exactly that observation.
  *
  * ## What it hands back
  *
- * The observation the settled run carries out to its caller, or `undefined` when no classifier was
- * supplied and lint therefore never ran. It is produced HERE rather than beside the commit because
- * this is the one place the post-review report and the verdict over it exist: a caller that
- * recomputed either one would be a second gate with its own idea of what was reviewed.
+ * The observation the settled run carries to its caller, or `undefined` when no classifier was
+ * supplied and lint therefore never ran. It is produced HERE because this is the one place the
+ * post-review report and the verdict over it exist: a caller that recomputed either would be a
+ * second gate with its own idea of what was reviewed.
  *
- * A run whose folded report is EMPTY still answers when a classifier ran: `{ decision: "proceed",
- * findings: [] }` is the observation "lint ran and found nothing", and it is a different fact from
- * the `undefined` a run with no classifier answers. No suppression hook is consulted for that empty
- * report, for the reason {@link reviewedFindings} states.
+ * An EMPTY folded report still answers when a classifier ran - `{ decision: "proceed", findings: []
+ * }` is "lint ran and found nothing", which is not the `undefined` a classifierless run answers -
+ * and no suppression hook is consulted for it, because {@link reviewedFindings} returns before it
+ * for an empty report.
  *
  * @param stackId - The Stack this ingest is writing to.
  * @param runs - Dimensions this ingest committed on this transaction, in canonical order.
@@ -914,9 +906,6 @@ async function judgeCompiledState(
   fold: VerdictFold,
 ): Promise<IngestLintObservation | undefined> {
   const folded = [...fold.classifierFindings, ...runs.flatMap((run) => run.reported)];
-  if (folded.length === 0) {
-    return fold.lintRan ? { decision: "proceed", findings: [] } : undefined;
-  }
   const reviewed = await reviewedFindings(stackId, folded, fold.suppressResolved, runs);
   const verdict = lintVerdict(reviewed.eligible);
   if (verdict.decision === "review") throw new IngestReviewRefusal(reviewed, verdict);

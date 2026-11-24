@@ -89,7 +89,7 @@ describe("the 409 blocked body is the body the writer produces", () => {
   it("documents the pending payload the hold record carries", () => {
     const doc = loadDocument();
     const pending = pendingOf(doc, schemaByAnchor(doc, BLOCKED_WRITER_ANCHOR).node);
-    const code = membersAt("packages/wiki/src/dimensions/review-hold.ts:176");
+    const code = membersAt("packages/wiki/src/dimensions/review-hold.ts:179");
     expect(compare("#/probe/pending", pending, code), (compare("#/probe/pending", pending, code)).join("\n")).toEqual([]);
   });
 
