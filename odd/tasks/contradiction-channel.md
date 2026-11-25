@@ -1,0 +1,160 @@
+# Contradiction channel — the seam, and nothing that emits a finding
+
+Feature: the contradiction channel. The channel terminates inside KG; the wiki dimension is out of
+scope by human decision. State of this slice: **seam only — nothing emits a finding**, and the pair
+source is blocked on a domain decision, not on code.
+
+## Specs
+
+### S1 — The definition
+
+> A contradiction pair is **two claims about the same entity and the same attribute, in the same
+> stack, carrying different values.** That is the whole definition. Do not invent semantic
+> similarity, do not call `assessSemanticConflict`'s model path, do not add a threshold that needs
+> tuning.
+
+### S2 — Tier and cost
+
+> **Tier: `MEDIUM`. Non-blocking.** `BLOCKING_DIMENSIONS` stays `["kg"]` and
+> `kg.relationship-cycle` stays the only `HIGH` producer.
+
+> **Production cost: zero.** If any step of your design needs a billed call, stop and report instead
+> of building it.
+
+This slice asserts no tier: nothing here emits a finding (S5), and `KgTier` carries
+`"deterministic" | "provider-judgement" | "derived-view"` with no `MEDIUM` member (L6). The tier
+question belongs to T4, not here.
+
+### S3 — The wiki dimension is out of scope, permanently
+
+> CANCELLED BY HUMAN DECISION — the wiki dimension will not handle contradiction and will not produce
+> `HIGH`, ever. The channel terminates inside KG.
+
+The earlier transport slice is cancelled, not deferred (L3). No part of it survives in this document.
+
+### S4 — The predicate needs a real cardinality source
+
+> The relationships predicate is acceptable ONLY with a real cardinality source. Do not guess it.
+
+> If nothing declares cardinality, do not invent a functional-type list.
+
+### S5 — The seam, and nothing that can emit a finding
+
+> build the seam, and **nothing that can emit a finding**.
+
+### S6 — Zero DDL
+
+> Zero DDL. No claims table, no migration.
+
+## Tasks
+
+- **T1** feature document — S1-S6 — done.
+- **T2** seam: declared allowlist + parameterised predicate + guard test — S1, S4, S5 — this slice.
+- **T3** deterministic stack-scoped pair-source query — S1 — **blocked on the cardinality domain
+  decision** (see `## Survey evidence`).
+- **T4** KG lint rule + `list_findings` visibility proof — S2, S5 — blocked on T3.
+- **T5** wiki transport — **cancelled (S3)**.
+
+## Survey evidence
+
+Every row asks one question: does anything in this repository declare that the relationship type is
+single-valued, and has any fixture ever exercised multiplicity for it?
+
+| Relationship type(s) | Cardinality declared? | Observed multiplicity | Verdict |
+| --- | --- | --- | --- |
+| `executes` / `reviews` / `requires` / `governs` / `supports` | no — the catalog declares domain and range only (`core/catalog/default_catalog.ts:80-120`), and `CONSTRAINTS` pins one `(from, relation, to)` type pairing per relation (`:129-135`) | 0 rows | unknown |
+| `requires` | no (`testing/kg-axis-suite.ts:120`, one row per relationship type between the first two entities) | 1 per (subject, type) | unknown |
+| `uses`, `caps` | no (`routes/pages-harness.ts:294-297`) | 1 each | unknown |
+| `includes`, `produces` | no (`core/health/evidence-presence.test.ts:144-152`) | 1 each | unknown |
+| `foreign-edge` | no (`core/lint/orphan-entity.test.ts:131`) | 1 | unknown |
+
+**The contradiction detector is blocked on a domain decision, not on code: which relationship types
+are single-valued in this ontology.**
+
+The schema and the engine agree with the survey, and neither supplies a cardinality source:
+
+- `ontology_relationships.type` is free text with no CHECK and no enum
+  (`packages/llmwiki-kg/db/schema.sql:188`; the table is `:181-204`). Any verb phrase a classifier
+  emits is a legal type.
+- The unique constraint is `(stack_id, from_entity_id, to_entity_id, type)`
+  (`packages/llmwiki-kg/db/schema.sql:203`), so **many objects per `(subject, type)` are permitted**:
+  the constraint forbids the same edge twice, never a second object.
+- A9's sentence is stated in `core/rdf/rules.ts` (`relationshipDomainRangeFinding`, `:66-95`) and it
+  is a domain/range judgement. The shapes engine carries no at-most-one axiom at all: `maxCount`,
+  `minCount` and any other cardinality term appear nowhere in `core/rdf/shapes.ts`,
+  `core/rdf/validate.ts` or `core/rdf/projection.ts`.
+- `Ontology.acyclicRelationshipTypes` (`core/ontology.ts:90-104`) is the in-repo precedent for
+  exactly this situation and states the rule the allowlist follows: *"Empty means nothing is declared
+  acyclic, which is the DEFAULT and not a permission"* — and *"Every consumer must treat an absent
+  type as unknown, never as acyclic."*
+
+No fixture in this repository has ever inserted two relationship rows of the same type from the same
+subject, so multiplicity is unobserved for every type in the table. Unobserved is not the same as
+forbidden, and it is not evidence that the relation is single-valued.
+
+## Log
+
+**L1** — the assignment's decision block, verbatim:
+
+> **Option A: deterministic pair source. Zero vendor calls, zero embeddings, zero model inference.**
+> A contradiction pair is **two claims about the same entity and the same attribute, in the same
+> stack, carrying different values.** That is the whole definition. Do not invent semantic
+> similarity, do not call `assessSemanticConflict`'s model path, do not add a threshold that needs
+> tuning. **Tier: `MEDIUM`. Non-blocking.** `BLOCKING_DIMENSIONS` stays `["kg"]` and
+> `kg.relationship-cycle` stays the only `HIGH` producer. Prove with a test that a contradiction
+> finding cannot block. **Production cost: zero.** If any step of your design needs a billed call,
+> stop and report instead of building it.
+
+**L2** — slices, verbatim:
+
+> Slices: 1 pair source in KG; 2 detection (one KG lint rule, `KgFinding`, tier MEDIUM); 3 transport
+> via `portFindings` into `LintResult.contradiction`, additive only, with a differential proof.
+
+**L3** — scope changed by the human, verbatim:
+
+> SCOPE CHANGED BY THE HUMAN. The wiki dimension will not handle contradiction and will not produce
+> `HIGH`, ever. The channel terminates inside KG. Drop slice 3 entirely — cancelled by human
+> decision, not deferred. Do not touch `packages/wiki` at all.
+
+**L4** — first ruling, verbatim:
+
+> Ruling: zero DDL confirmed; no claims table, no migration. The relationships predicate is
+> acceptable only with a real cardinality source; do not guess it. The finding must be reachable
+> through KG's own findings surface (`mcp/list-findings.ts` / the `list_findings` tool) — prove
+> visibility there, not in wiki.
+
+**L5** — second ruling, verbatim:
+
+> Ruling: build the seam, and nothing that can emit a finding. Allowlist starts empty with a
+> docstring citing the survey as evidence. Empty because nothing declares cardinality, NOT because
+> the answer is 'none'.
+
+**L6** — verified corrections to the assignment, verbatim:
+
+> Verified corrections to the assignment: `KgTier` is `"deterministic"|"provider-judgement"|"derived-view"`
+> (no MEDIUM); blocking is `lintVerdict` returning `"review"` iff `threatOf(x) === "HIGH"`
+> (`packages/foundation/src/lint-verdict.ts:121`), not `BLOCKING_DIMENSIONS` alone;
+> `threatForSeverity` never returns HIGH (`packages/foundation/src/lint-threat.ts:50-56`). No claims
+> table exists; `contradiction_cases`/`semantic_assessment_cache` hold opaque `claim_a_id`/`claim_b_id`
+> text only.
+
+**L7** — citation corrections observed while writing this document. The survey's rows, claims and
+verdicts are unchanged; only the line references moved to where the evidence actually is, because a
+document whose job is to justify an empty allowlist cannot cite lines that say something else:
+
+- `db/schema.sql:538-543` → `:181-204`, with the free-text `type` at `:188` and the unique constraint
+  at `:203`. Lines 538-543 are the `unique_edge_identity_per_stack` migration block, not the table.
+- `core/catalog/default_catalog.ts:92-97` → `:80-120` (the five relation declarations, `executes`
+  at `:84`).
+- `core/catalog/default_catalog.ts:103` (`CONSTRAINTS`) → `:129-135`.
+- `core/rdf/rules.ts:33-44` → the file states A9's sentence at `:66-95` and enforces nothing; the
+  shapes engine is `core/rdf/shapes.ts` + `core/rdf/validate.ts`, and it declares no cardinality
+  term (`maxCount`/`minCount` absent).
+- `core/health/evidence-presence.ts:60` → `core/health/evidence-presence.test.ts:144-152`. There is
+  no `evidence-presence.ts` source module; only the two test files exist, and their fixtures are the
+  observation.
+- `kg-axis-suite.ts ~:315` → `testing/kg-axis-suite.ts:120`, the line that actually builds one
+  relationship row per type between the first two entities.
+- `pages-harness.ts:296-298` → `routes/pages-harness.ts:294-297`.
+- `orphan-entity.test.ts:33` → `core/lint/orphan-entity.test.ts:131`, the line naming
+  `'foreign-edge'`.
