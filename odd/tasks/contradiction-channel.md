@@ -48,8 +48,9 @@ The earlier transport slice is cancelled, not deferred (L3). No part of it survi
 
 ## Tasks
 
-- **T1** feature document — S1-S6 — done.
-- **T2** seam: declared allowlist + parameterised predicate + guard test — S1, S4, S5 — this slice.
+- **T1** feature document — S1-S6 — done — `f8f99cf5`.
+- **T2** seam: declared allowlist + parameterised predicate + guard test — S1, S4, S5 — this slice —
+  `f8f99cf5`.
 - **T3** deterministic stack-scoped pair-source query — S1 — **blocked on the cardinality domain
   decision** (see `## Survey evidence`).
 - **T4** KG lint rule + `list_findings` visibility proof — S2, S5 — blocked on T3.
@@ -158,3 +159,24 @@ document whose job is to justify an empty allowlist cannot cite lines that say s
 - `pages-harness.ts:296-298` → `routes/pages-harness.ts:294-297`.
 - `orphan-entity.test.ts:33` → `core/lint/orphan-entity.test.ts:131`, the line naming
   `'foreign-edge'`.
+
+**L8 — the seam landed as a pure addition (`f8f99cf5`, T1/T2), and what that does and does not
+exercise.** Commit `f8f99cf5` is **4 files, 471 insertions, 0 deletions**, and no file outside
+`odd/tasks/contradiction-channel.md`,
+`packages/llmwiki-kg/ts/src/core/lint/functional-relation-types.ts`,
+`packages/llmwiki-kg/ts/src/core/lint/contradiction-pairs.ts` and
+`packages/llmwiki-kg/ts/src/core/lint/contradiction-pairs.test.ts`.
+
+Because it adds code and changes no existing line, **S2 and S6 are recorded but UNEXERCISED**:
+nothing emits a finding — no lint rule is registered, and neither module has an importer outside this
+commit — and no DDL was written, so the `MEDIUM`/non-blocking and zero-production-cost claims of S2
+and the zero-DDL claim of S6 have nothing yet to be observed against. This is the seam (S5), stated
+as such rather than as a working channel. **T3 and T4 remain blocked on the cardinality domain
+decision** (`## Survey evidence`), not pending, and **T5 is cancelled** (S3, L3).
+
+`functional-relation-types.ts` has **no colocated test file**, and that is acceptable **only because
+branch (b) of the guard test exercises the empty-production path**: the second assertion in
+`contradiction-pairs.test.ts` is `expect(declaredContradictionPairs(ASSERTIONS)).toEqual([])`, which
+calls the production allowlist — empty by S4/L5 — so it goes red the moment that list gains a type
+without a test justifying it. The declaration module is therefore tested through its only caller,
+not left untested; a future reader must not read "no test file" here as an oversight.
