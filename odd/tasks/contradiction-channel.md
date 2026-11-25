@@ -49,11 +49,13 @@ The earlier transport slice is cancelled, not deferred (L3). No part of it survi
 ## Tasks
 
 - **T1** feature document — S1-S6 — done — `f8f99cf5`.
-- **T2** seam: declared allowlist + parameterised predicate + guard test — S1, S4, S5 — this slice —
-  `f8f99cf5`.
-- **T3** deterministic stack-scoped pair-source query — S1 — **blocked on the cardinality domain
-  decision** (see `## Survey evidence`).
-- **T4** KG lint rule + `list_findings` visibility proof — S2, S5 — blocked on T3.
+- **T2** seam: declared allowlist + parameterised predicate + guard test — S1, S4, S5 — done inside
+  `packages/llmwiki-kg` as the declared-cardinality allowlist plus a pure parameterised predicate and
+  its guard test — `f8f99cf5`.
+- **T3** deterministic stack-scoped pair-source query — S1 — CANCELLED — blocked on domain metadata
+  that does not exist and will not be invented here
+- **T4** KG lint rule + `list_findings` visibility proof — S2, S5 — CANCELLED — blocked on domain
+  metadata that does not exist and will not be invented here
 - **T5** wiki transport — **cancelled (S3)**.
 
 ## Survey evidence
@@ -180,3 +182,43 @@ branch (b) of the guard test exercises the empty-production path**: the second a
 calls the production allowlist — empty by S4/L5 — so it goes red the moment that list gains a type
 without a test justifying it. The declaration module is therefore tested through its only caller,
 not left untested; a future reader must not read "no test file" here as an oversight.
+
+**L9 — the human answered the cardinality question: the answer is "none". T3 and T4 are CANCELLED,
+and the second premise, checked, is REFUTED.** This entry closes the open question L5 and L8 left
+standing; nothing below is still waiting on it.
+
+1. **HUMAN ANSWER: no relationship type is functionally single-valued today.** This is a DECISION,
+   not an open question, so the allowlist's emptiness is **"decided none"**, never "unknown". L5's
+   framing — empty *because* nothing declares cardinality, not because the answer is "none" — is
+   superseded here by the human who was being waited on, and `functional-relation-types.ts` now states
+   the decision in its header. The `## Survey evidence` table's `unknown` verdicts stay as written:
+   they record the pre-decision survey accurately, and this entry is the decision that resolves them.
+2. Therefore **T3 (pair-source query) and T4 (lint rule + `list_findings` visibility) are CANCELLED**,
+   and **the detector is not built**. Cancelled, not deferred: there is no missing metadata to
+   discover, only a statement that the ontology does not make.
+3. **The seam and the guard STAY.** They are the only reason a future declaration becomes a one-line
+   change, and branch (b) of the guard — `expect(declaredContradictionPairs(ASSERTIONS)).toEqual([])`
+   — is what prevents multiplicity-only crying wolf: two different objects under one subject and type
+   produce nothing until someone declares that type functional.
+4. **S2 and S6 stay recorded but UNEXERCISED, and that is the INTENDED END STATE.** Nothing consumes
+   the pair predicate, and shipping a rule that cannot be exercised is the defect this programme
+   exists to remove — so this feature ends at the seam rather than at a rule with no witness.
+5. **VERIFICATION of the human's second claim — "relation types are consumed only by the wiki concepts
+   side" — verdict: REFUTED.** The evidence, verbatim: `readonly acyclicRelationshipTypes: readonly
+   string[]` is declared per stack at `packages/llmwiki-kg/ts/src/core/ontology.ts:104` (parsed
+   `:365`, populated `:510`), and relationship `type` is compared against it in
+   `packages/llmwiki-kg/ts/src/core/rdf/cycle-detection.ts:182`
+   (`!node.acyclicTypes.includes(declared)`) and `:226` (`!node.acyclicTypes.includes(type)`), and
+   read in `packages/llmwiki-kg/ts/src/core/lint/cycle-axis.ts:122`, `graph-cycles.ts:153`,
+   `type-consistency.ts:265`. **Consequence:** relation-type semantics already matter to KG's `HIGH`
+   cycle producer, so relation semantics are NOT confined to concepts; but this does NOT change the
+   cardinality ruling, because acyclicity is not cardinality.
+
+   Citation correction, on L7's rule that this document may not cite lines that say something else:
+   the handoff placed the declaration at `:97-98`, which is the middle of the docstring paragraph
+   explaining why the field is an axiom rather than a `RelationshipConstraint`. The declaration
+   itself is `:104`, inside the docstring block `:90-104` that the module header already cites.
+6. **DESIGN NOTE for whoever revisits:** functionality, if ever declared, belongs beside
+   `acyclicRelationshipTypes` in the per-stack ontology declaration (`ontology.ts:104`), not in a
+   module constant — cardinality is a property of one stack's ontology, and a module constant can
+   only describe every stack at once.
