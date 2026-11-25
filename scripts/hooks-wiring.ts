@@ -37,6 +37,16 @@
  * stats the file system. There is no watcher, no scheduler and no observation side —
  * the property is "a commit cannot silently skip the gate", and a background process
  * would be a second thing that can break silently.
+ *
+ * ## One deliberate opt-out, and it is not "git is missing"
+ *
+ * An IMAGE build has nothing to wire: the build context carries no `.git`
+ * (`.dockerignore:22`), so `prepare` would refuse and fail `docker build`. The fix is an
+ * explicit flag the caller sets (`SKIP_GIT_HOOKS_WIRING=1`, set by `Dockerfile`), never the
+ * ambient absence of a work tree — a developer machine whose git could not be found must
+ * keep REFUSING, because silence there is a gate quietly lost, which is the defect above.
+ * The flag is honoured by `--install` only. `--verify` is what `.husky/commit-msg` calls,
+ * so a flag that could silence it would be the fail-open gate this file exists to refuse.
  */
 import { spawnSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
@@ -59,6 +69,18 @@ const EXECUTABLE_BITS = 0o111;
 
 /** The one line a caller sees for an argument this script does not take. */
 const USAGE = "usage: node scripts/hooks-wiring.ts [--install | --verify]";
+
+/**
+ * The explicit, build-only opt-out variable, and the only value that means "skip".
+ *
+ * Set by the `Dockerfile` build stage, whose context carries no `.git` and therefore no
+ * gate to wire. Any other value — including `0` — leaves the install behaving normally.
+ */
+const SKIP_ENV = "SKIP_GIT_HOOKS_WIRING";
+const SKIP_ENV_VALUE = "1";
+
+/** The one line printed when that opt-out suppresses an install, so the skip is visible. */
+const SKIP_MESSAGE = `hooks: ${SKIP_ENV}=${SKIP_ENV_VALUE}, so this install wires NO commit gate; an image build has no git work tree to wire.`;
 
 /** How long any single git invocation may take before it is killed, in milliseconds. */
 const GIT_TIMEOUT_MS = 15_000;
@@ -224,6 +246,19 @@ function parseMode(argv: readonly string[]): Mode | null {
 }
 
 /**
+ * Read the caller's install opt-out.
+ *
+ * Keyed on the flag and not on the absence of git on purpose: "no work tree here" is the
+ * state a normal checkout also reaches when git cannot be found, and refusing there is
+ * what keeps a lost gate loud.
+ * @param env - The process environment.
+ * @returns True when the caller explicitly asked for an install that wires nothing.
+ */
+function skipRequested(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env[SKIP_ENV] === SKIP_ENV_VALUE;
+}
+
+/**
  * Command entry: install-then-verify, or verify only.
  * @param argv - Arguments after the script path.
  * @returns The process exit status.
@@ -233,6 +268,12 @@ function main(argv: readonly string[]): number {
   if (mode === null) {
     process.stderr.write(`${USAGE}\n`);
     return EXIT_USAGE;
+  }
+  // `--verify` never honours the opt-out: it is the check `.husky/commit-msg` runs, and a
+  // flag that could silence it would be the fail-open gate this whole file refuses.
+  if (mode === "install" && skipRequested(process.env)) {
+    process.stderr.write(`${SKIP_MESSAGE}\n`);
+    return 0;
   }
   const problem = mode === "verify" ? verify(process.cwd()) : install(process.cwd());
   if (problem === null) return 0;

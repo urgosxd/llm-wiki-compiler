@@ -57,6 +57,23 @@ WORKDIR /app
 # caches independently of every manifest and source edit below it.
 RUN corepack enable
 
+# WHY THE INSTALL BELOW RUNS WITH AN EXPLICIT OPT-OUT
+#
+# `prepare` runs `node scripts/hooks-wiring.ts`, which WIRES git hooks and deliberately
+# REFUSES when there is no work tree. That refusal is correct for a checkout and wrong for
+# this stage: the context carries no `.git` (`.dockerignore:22`), so there is no gate to
+# wire and the install dies on it. The flag is the script's own opt-out, honoured by its
+# install mode only — `--verify`, the check `.husky/commit-msg` runs, still refuses
+# unconditionally, so no gate in any checkout is weakened.
+#
+# The other two candidates were measured and rejected. Copying `scripts` above the install
+# does not fix it on its own (the same install then dies on `is not a git work tree`, which
+# is the script working as designed), and a whole `COPY scripts` would bust this
+# dependency-layer cache on every `scripts/` edit. `--ignore-scripts` on this install would
+# skip `esbuild`'s build script, which places the platform binary `tsup` executes
+# (`pnpm-workspace.yaml:61-64`), so it would produce a `dist/` that only looks correct.
+ENV SKIP_GIT_HOOKS_WIRING=1
+
 # Manifests first, so the dependency layer caches independently of source edits.
 # The root manifest depends on workspace packages, so their manifests and the
 # single workspace lockfile are copied before `pnpm install` or the install
@@ -81,6 +98,13 @@ COPY packages/wiki/package.json packages/wiki/
 # entry the image execs, so the frozen install validates its manifest before it can
 # resolve the workspace — the same reason the four manifests above are copied.
 COPY packages/api/package.json packages/api/
+# `prepare` is `node scripts/hooks-wiring.ts`, so that ONE file has to exist before the
+# install runs it, and the flag above is only read from inside it. ONE file, not
+# `COPY scripts ./scripts`: every other script is a build or test tool the install never
+# loads, and copying them here would invalidate this dependency layer on edits that cannot
+# change it. The full `COPY scripts ./scripts` below still supplies the rest, and the
+# runtime stage copies that directory, so `/app/scripts` ships the same files as before.
+COPY scripts/hooks-wiring.ts ./scripts/
 RUN pnpm install --frozen-lockfile
 
 COPY tsconfig.json tsup.config.ts ./
