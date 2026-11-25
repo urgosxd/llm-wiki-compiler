@@ -11,7 +11,7 @@ import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
 import { pickEntityIdByName } from "../../core/graph_read.js";
-import { resolveStack } from "../../core/stack_resolver.js";
+import { resolveStackAuthority } from "../../core/stack-authority.js";
 import type { Database } from "../../db.js";
 import { apiError, toFastApiValidationError } from "../../errors.js";
 import { EntityNameParams, SynthesizeOneResult } from "./models.js";
@@ -90,7 +90,10 @@ export async function synthesizeOneEntity(
     return;
   }
 
-  const stack = await resolveStack(tx, query.data.stackId, query.data.domain);
+  const stack = await resolveStackAuthority(tx, {
+    stackId: query.data.stackId,
+    domain: query.data.domain,
+  });
   if (!stack.ok) {
     sendApiError(res, stack.error);
     return;

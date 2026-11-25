@@ -10,7 +10,7 @@
 import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
-import { resolveStack } from "../../core/stack_resolver.js";
+import { resolveStackAuthority } from "../../core/stack-authority.js";
 import type { Database } from "../../db.js";
 import { toFastApiValidationError } from "../../errors.js";
 import type { ValidationFailure } from "../../errors.js";
@@ -174,7 +174,7 @@ export async function backfillStack(req: Request, res: Response, tx: Database): 
 
   // `resolve_stack(conn, stack_id=stack_id)` — a domain slug has no meaning on
   // this endpoint, so `domain` is always null here.
-  const stack = await resolveStack(tx, stackId, null);
+  const stack = await resolveStackAuthority(tx, { stackId, domain: null });
   if (!stack.ok) {
     sendApiError(res, stack.error);
     return;
