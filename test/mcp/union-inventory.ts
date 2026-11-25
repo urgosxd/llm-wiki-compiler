@@ -6,7 +6,7 @@
  *
  * Two suites assert the same inventory for different reasons: `one-image-both-mcp-surfaces`
  * because the union's CONTENT is the feature (S3), and `mcp-auth-policy` because an authenticated
- * request must reach that same surface rather than a reduced one (S5). Two copies of a 24-name
+ * request must reach that same surface rather than a reduced one (S5). Two copies of a 25-name
  * array drift the moment a tool is added, and the copy that drifts silently weakens whoever kept
  * it — so the literal lives here and both suites import it.
  *
@@ -16,8 +16,8 @@
 
 /**
  * The union the one image must advertise, sorted: the 16 wiki tools this server registers plus the
- * nine KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 24 names and not 25. The three KG
+ * ten KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
+ * implementation is the one that answers, so the union is 25 names and not 26. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`.
  *
  * SORTED IS LOAD-BEARING, not cosmetic. The union advertises in registration order (wiki tools
@@ -46,6 +46,7 @@ export const EXPECTED_UNION_TOOLS: readonly string[] = [
   // The findings listing: one Stack's current lint findings as a list, which is MEDIUM's transport
   // for a finding (no acceptance filter, no verdict, no axes — see `list-findings.ts`).
   "list_findings",
+  "list_link_candidates",
   "list_pending_resolutions",
   "list_stacks",
   "query_stack",

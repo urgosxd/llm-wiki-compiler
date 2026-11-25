@@ -51,7 +51,7 @@ import { testDotenvEnv } from "../fixtures/test-dotenv.js";
 import { EXPECTED_UNION_TOOLS } from "./union-inventory.js";
 import { postMcpRpc } from "./mcp-http-probe.js";
 
-/** The eight tools whose only implementation is the graph MCP surface. */
+/** The nine tools whose only implementation is the graph MCP surface. */
 const GRAPH_ONLY_TOOLS: readonly string[] = [
   "accept_finding",
   "get_entities",
@@ -59,6 +59,7 @@ const GRAPH_ONLY_TOOLS: readonly string[] = [
   "kg_maintenance",
   "lint_kg",
   "list_findings",
+  "list_link_candidates",
   "query_stack",
   "traverse_stack",
 ];
@@ -111,7 +112,7 @@ async function readNoGraphInventory(projectRoot: string): Promise<{ names: strin
 describe("host --no-graph advertises no graph tool", () => {
   const root = useMcpRoot("no-graph-");
 
-  it("lists exactly the wiki tools, with the eight graph tools absent", async () => {
+  it("lists exactly the wiki tools, with the nine graph tools absent", async () => {
     const { names, stderr } = await readNoGraphInventory(root.value);
     expect(names, `--no-graph inventory; stderr: ${stderr}`).toEqual(EXPECTED_NO_GRAPH_TOOLS);
     expect(names).toHaveLength(EXPECTED_NO_GRAPH_TOOLS.length);
