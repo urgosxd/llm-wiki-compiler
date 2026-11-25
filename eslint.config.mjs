@@ -294,6 +294,46 @@ export default tseslint.config(
     },
   },
   {
+    /**
+     * The one declared exception, and the reason it is a path and not a pattern.
+     *
+     * `test/services/preview-readonly.test.ts` proves that a preview answered on a held
+     * token moves nothing — not one file in the wiki tree, not one row in any `wiki`
+     * table — while the same token's commit moves both. That assertion cannot be stated
+     * without reaching BOTH sides from one file: `@repo/kg/db` (`createClient`,
+     * `createDatabase`) is what makes the row count over every `wiki` table at :84-86, fed
+     * to `expectInstrumentsLive(...)` at :248, and `startHost`/`buildViewerSnapshot` from
+     * `packages/api/src/host/server.js` is what yields the `host.origin` consumed at :250
+     * and the real commit path-diffed at :252. Without the kg reach the test cannot count
+     * rows, and without the api reach it cannot start the thing under test, so neither
+     * long reach is incidental and no narrower specifier or fixture stands in for it.
+     *
+     * The alternatives were measured and rejected. Relocating the file is not available:
+     * the only vitest-collected tree a wiki-side consumer may reach both zones from is
+     * `packages/api/` — `API_ZONE` below — where this rule is already `off`, so a
+     * relocation would replace a declared exception to two specifiers with a blanket one
+     * that is invisible in the config, and would re-home a cross-package integration test
+     * out of `test/services/`. Freezing it in `eslint-baseline.json` is not available
+     * either: the baseline is a ratchet on drift, not a place to declare a permitted edge.
+     *
+     * So the exception names ONE file path, no glob, no directory, and no rule changed for
+     * anything else. It is only honest while the rule can be shown to still work:
+     * `scripts/dimension-boundary.test.ts` lints these exact two specifiers through the
+     * real config and asserts ZERO reports here and TWO in every other probe path, so a
+     * widened exception (to `test/**`, to the directory, to a second file) fails that
+     * suite. Both rules are named because both enforce this one boundary from the same two
+     * pattern arrays: `no-restricted-imports` fires on the static declarations today, and
+     * the local rule covers the dynamic and `vi.mock` shapes of the same edge. Leaving one
+     * of the pair armed would mean the file's reach into both zones is permitted or
+     * forbidden depending on how it is written, which is a rule nobody can reason about.
+     */
+    files: ["test/services/preview-readonly.test.ts"],
+    rules: {
+      "no-restricted-imports": "off",
+      "local/dimension-boundary": "off",
+    },
+  },
+  {
     files: KG_ZONE,
     plugins: LOCAL_PLUGIN,
     rules: {
