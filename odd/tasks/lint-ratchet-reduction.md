@@ -71,7 +71,7 @@ gate or test pins that prose.
 - T2 — mutation-based update mode: drop zero-count keys, refuse additions and increases, never serialise an absorbing count; test-first — S1,S2 — route: worker — commit: 69a0dfa8
 - T3 — normal-mode invariance (same diagnostics and exit codes as the base commit) — S3 — route: worker — commit: 69a0dfa8
 - T4 — correct the `lint:update` description in AGENTS.md — S4 — route: worker — commit: 7a300132
-- T5 — run `pnpm run lint:update` once on the real baseline, capture diff and sha256 evidence — S1,S2,S3 — route: worker — commit: pending
+- T5 — run `pnpm run lint:update` once on the real baseline, capture diff and sha256 evidence — S1,S2,S3 — route: worker — commit: this commit (a commit cannot embed its own SHA; the SHA is reported in the handoff — see E4)
 - T6 — independent verification of the whole change (lint both modes, ratchet tests, `pnpm run typecheck:tests`, `pnpm exec tsc --noEmit`, `pnpm run fallow:ci`, `fallow audit --changed-since 377432a6`) — S1,S2,S3,S4 — route: gentle-ai-verify — commit: pending
 
 ## Log
@@ -191,3 +191,53 @@ checkout (the real file was never written): the update run exits 1, the copy los
 `"packages/wiki/src/dimensions/wiki/candidate-store.ts max-lines-per-function": 2,` and nothing else
 (sha256 24c7c06d… -> 25b9ed66…), a second update run changes no further byte, and check mode then
 reports only the two `test/services/preview-readonly.test.ts no-restricted-imports` violations.
+
+L4 — Task T5 instruction from the Lead (summary, not a decision of L1): execute the single, real,
+once-only `pnpm run lint:update` against the actual `eslint-baseline.json`; capture pre-state,
+post-state and check-mode evidence; never re-run it against the real file; commit exactly
+`eslint-baseline.json` plus this document; stop without committing if the diff is anything other than
+the single expected removal.
+
+E4 — Evidence for T5 on the REAL baseline. Pre-state: `sha256sum eslint-baseline.json` =
+`24c7c06da08e151828ed5d10ccb1118af39b7e0dd03d2d058439ee2097ace35a`, `git status --porcelain` empty,
+`git log --oneline -3` at `3ea19d91 docs(odd): record the lint-ratchet-reduction decision and its
+provenance`, 1-min load 1.65. One run of `pnpm run lint:update`, exit **1**, as designed: it persists
+the legal drop and then refuses the excess. Post-state: sha256 =
+`25b9ed66fea138b51123808ee1f8e40ec8e32059410dc6c8276b7ae56917c2cb` — byte-identical to the E3
+prediction from the seeded copy. `git diff --stat` = `eslint-baseline.json | 1 -` / `1 file changed,
+1 deletion(-)`; verbatim diff:
+
+```text
+diff --git a/eslint-baseline.json b/eslint-baseline.json
+index 44acc1c9..4d9bd3ef 100644
+--- a/eslint-baseline.json
++++ b/eslint-baseline.json
+@@ -138,7 +138,6 @@
+     "packages/wiki/src/dimensions/kg/reader.ts no-restricted-imports": 1,
+     "packages/wiki/src/dimensions/kg/shared-provider-conformance.test.ts max-lines-per-function": 1,
+     "packages/wiki/src/dimensions/kg/shared-provider-conformance.test.ts no-restricted-imports": 5,
+-    "packages/wiki/src/dimensions/wiki/candidate-store.ts max-lines-per-function": 2,
+     "packages/wiki/src/dimensions/wiki/concept-resolution.ts max-lines-per-function": 1,
+     "packages/wiki/src/dimensions/wiki/event-log-store.ts max-lines-per-function": 1,
+     "packages/wiki/src/dimensions/wiki/project-config-seam.ts no-restricted-imports": 1,
+```
+
+Removals-only confirmed mechanically: `git diff -U0` yields 1 line matching `^-[^-]` and 0 matching
+`^+[^+]`. No key was added, moved or reformatted. `grep preview-readonly eslint-baseline.json` after
+the run: absent. `grep dimensions/wiki/candidate-store.ts eslint-baseline.json`: absent.
+`git status --porcelain` after the run: ` M eslint-baseline.json` only. The command was invoked
+exactly once against the real file; it was never hand-edited and never restored.
+
+E4 (continued) — Check mode after the update, `pnpm run lint`, exit **1**, stderr verbatim:
+
+```text
+$ node scripts/lint-ratchet.ts
+test/services/preview-readonly.test.ts:36 no-restricted-imports '@repo/kg/db' import is restricted from being used by a pattern. wiki must not import kg: the target topology has api joining them (api → wiki, api → kg), with no wiki ↔ kg import. (test/services/preview-readonly.test.ts no-restricted-imports: 2 exceeds baseline 0; no frozen allowance for no-restricted-imports in this file); if this is deliberate, refresh with pnpm run lint:update
+test/services/preview-readonly.test.ts:38 no-restricted-imports '../../packages/api/src/host/server.js' import is restricted from being used by a pattern. wiki must not import api: the target topology has api joining wiki and kg (api → wiki, api → kg), so no dimension may import it. (test/services/preview-readonly.test.ts no-restricted-imports: 2 exceeds baseline 0; no frozen allowance for no-restricted-imports in this file); if this is deliberate, refresh with pnpm run lint:update
+```
+
+Exactly the two `no-restricted-imports` violations survive, still RED, still reported as `2 exceeds
+baseline 0` — no absorbing count was written. The `candidate-store.ts max-lines-per-function`
+decrease diagnostic is GONE from check mode and cannot return: its allowance no longer exists in the
+baseline. The update run's own stderr reported only those same two excesses and no decrease, which is
+the same fact from the writing side.

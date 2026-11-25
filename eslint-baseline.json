@@ -138,7 +138,6 @@
     "packages/wiki/src/dimensions/kg/reader.ts no-restricted-imports": 1,
     "packages/wiki/src/dimensions/kg/shared-provider-conformance.test.ts max-lines-per-function": 1,
     "packages/wiki/src/dimensions/kg/shared-provider-conformance.test.ts no-restricted-imports": 5,
-    "packages/wiki/src/dimensions/wiki/candidate-store.ts max-lines-per-function": 2,
     "packages/wiki/src/dimensions/wiki/concept-resolution.ts max-lines-per-function": 1,
     "packages/wiki/src/dimensions/wiki/event-log-store.ts max-lines-per-function": 1,
     "packages/wiki/src/dimensions/wiki/project-config-seam.ts no-restricted-imports": 1,
