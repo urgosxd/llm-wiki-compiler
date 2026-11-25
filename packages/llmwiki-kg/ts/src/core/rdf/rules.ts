@@ -34,7 +34,9 @@
  * code that makes it testable sit one import apart, so a reader who doubts the sentence can run the
  * suite that pins it instead of trusting the prose.
  */
-import type { KgFinding } from "../lint/findings.js";
+import type { Threat } from "@repo/foundation";
+
+import type { KgFinding, KgSeverity, KgTier } from "../lint/findings.js";
 import type { RelationshipConstraint } from "../ontology.js";
 
 /** S4's rule id: a pair the ontology does not permit for that relationship type. */
@@ -60,6 +62,26 @@ export interface RelationshipPair {
 }
 
 /**
+ * The severity A9's finding speaks at: the wiki's vocabulary for "bad if true".
+ *
+ * Exported because the rule's row in `core/lint/rule-tier-census.test.ts` is read from HERE: a
+ * census that retyped `warning` would describe the day it was written, not the code.
+ */
+export const KG_RELATIONSHIP_DOMAIN_RANGE_SEVERITY: KgSeverity = "warning";
+
+/** A9's provenance tier: a declared constraint settles it, so re-running the lint reproduces it. */
+export const KG_RELATIONSHIP_DOMAIN_RANGE_TIER: KgTier = "deterministic";
+
+/**
+ * The threat A9 writes, which is NONE: `warning` derives `MEDIUM` through `threatForSeverity`.
+ *
+ * Typed `Threat | undefined` rather than omitted so the census can read the decision instead of
+ * guessing it, and consumed by the builder below through a spread of the empty object — writing
+ * `threat: undefined` would put an own key on the finding that the rule does not emit today.
+ */
+export const KG_RELATIONSHIP_DOMAIN_RANGE_THREAT: Threat | undefined = undefined;
+
+/**
  * The finding for one pair the declaration forbids, in A9's exact words.
  *
  * The wording is A9's, unchanged by the migration: a consumer that filtered on this sentence
@@ -76,8 +98,8 @@ export function relationshipDomainRangeFinding(
 ): KgFinding {
   return {
     rule: KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
-    severity: "warning",
-    tier: "deterministic",
+    severity: KG_RELATIONSHIP_DOMAIN_RANGE_SEVERITY,
+    tier: KG_RELATIONSHIP_DOMAIN_RANGE_TIER,
     class: "relationship",
     subject: pair.type,
     message:
@@ -90,6 +112,9 @@ export function relationshipDomainRangeFinding(
     // shape expressed it rather than this package's code is not a different reasoning system.
     engine: "deterministic",
     assumption: "closed-world",
+    ...(KG_RELATIONSHIP_DOMAIN_RANGE_THREAT === undefined
+      ? {}
+      : { threat: KG_RELATIONSHIP_DOMAIN_RANGE_THREAT }),
   };
 }
 
@@ -117,6 +142,23 @@ function focusLabel(focusNode: string | undefined): string {
 }
 
 /**
+ * The severity the unattributed-result finding speaks at, read by the rule's census row.
+ *
+ * `warning` because it states a defect in what this projection could resolve, not a violation.
+ */
+export const KG_RELATIONSHIP_UNATTRIBUTED_SEVERITY: KgSeverity = "warning";
+
+/** The unattributed result's provenance tier: the projection is pure, so it reproduces. */
+export const KG_RELATIONSHIP_UNATTRIBUTED_TIER: KgTier = "deterministic";
+
+/**
+ * The threat this rule writes, which is NONE: `warning` derives `MEDIUM` via `threatForSeverity`.
+ *
+ * Same shape and same reason as A9's: the census reads the decision, and the builder spreads it.
+ */
+export const KG_RELATIONSHIP_UNATTRIBUTED_THREAT: Threat | undefined = undefined;
+
+/**
  * The finding for a shapes result the projection cannot resolve to a forbidden pair.
  *
  * S1's failure mode is a projection that silently drops rows, and the adapter's version of it is a
@@ -132,8 +174,8 @@ function focusLabel(focusNode: string | undefined): string {
 export function unattributedResultFinding(focusNode: string | undefined): KgFinding {
   return {
     rule: KG_RELATIONSHIP_UNATTRIBUTED_RULE,
-    severity: "warning",
-    tier: "deterministic",
+    severity: KG_RELATIONSHIP_UNATTRIBUTED_SEVERITY,
+    tier: KG_RELATIONSHIP_UNATTRIBUTED_TIER,
     class: "relationship",
     subject: focusNode ?? UNNAMED_FOCUS_SUBJECT,
     message:
@@ -142,5 +184,8 @@ export function unattributedResultFinding(focusNode: string | undefined): KgFind
       "entity type in this Stack's projection",
     engine: "deterministic",
     assumption: "closed-world",
+    ...(KG_RELATIONSHIP_UNATTRIBUTED_THREAT === undefined
+      ? {}
+      : { threat: KG_RELATIONSHIP_UNATTRIBUTED_THREAT }),
   };
 }

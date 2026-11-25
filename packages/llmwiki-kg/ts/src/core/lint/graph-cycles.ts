@@ -45,13 +45,14 @@
  * Read-only and deterministic (S1): every statement here is a `select`, and the result depends only
  * on the rows present.
  */
+import type { Threat } from "@repo/foundation";
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
 import { canonicalizeCycle, cycleKey, findCycles } from "../rdf/cycle-detection.js";
 import { projectStack } from "../rdf/projection.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../rdf/rules.js";
-import { sortFindingsByMessage, type KgFinding } from "./findings.js";
+import { sortFindingsByMessage, type KgFinding, type KgSeverity, type KgTier } from "./findings.js";
 import { readStackDeclaration } from "./type-consistency.js";
 
 /**
@@ -102,6 +103,26 @@ function statedPath(path: readonly string[]): readonly string[] {
 }
 
 /**
+ * The severity A10's finding speaks at: the wiki's vocabulary for "bad if true".
+ *
+ * The blocking class is `HIGH` and it arrives as the THREAT below, never as this field — `error`
+ * derives `MEDIUM` from the shared table, which is exactly what this rule is not.
+ */
+export const KG_RELATIONSHIP_CYCLE_SEVERITY: KgSeverity = "warning";
+
+/** A10's provenance tier: the stored edges decide it, so re-running the lint reproduces it. */
+export const KG_RELATIONSHIP_CYCLE_TIER: KgTier = "deterministic";
+
+/**
+ * The threat A10 WRITES, and the second-oldest place `HIGH` enters the report.
+ *
+ * `threatForSeverity` has no `HIGH` arm on purpose (S3), so this constant is the whole reason a
+ * cycle can block an ingest: it is stated by the rule, read by the builder below, and read again by
+ * the census — three readers of one value, so none of them can disagree about it.
+ */
+export const KG_RELATIONSHIP_CYCLE_THREAT: Threat = "HIGH";
+
+/**
  * The finding for one cycle of one declared acyclic type, in A10's exact words.
  *
  * @param type - The relationship type whose acyclicity is declared and violated.
@@ -111,8 +132,8 @@ function statedPath(path: readonly string[]): readonly string[] {
 export function cycleFinding(type: string, path: readonly string[]): KgFinding {
   return {
     rule: KG_RELATIONSHIP_CYCLE_RULE,
-    severity: "warning",
-    tier: "deterministic",
+    severity: KG_RELATIONSHIP_CYCLE_SEVERITY,
+    tier: KG_RELATIONSHIP_CYCLE_TIER,
     class: "relationship",
     // S3: the cycle KEY, never a row id and never one rotation of the path. All three rotations of
     // one cycle derive the same subject, and therefore the same finding id.
@@ -126,7 +147,7 @@ export function cycleFinding(type: string, path: readonly string[]): KgFinding {
     // The axiom is declared and the edges are stored, so the cycle is a violation rather than an
     // open-world possibility: absence of a breaking edge is not what this finding rests on.
     assumption: "closed-world",
-    threat: "HIGH",
+    threat: KG_RELATIONSHIP_CYCLE_THREAT,
   };
 }
 

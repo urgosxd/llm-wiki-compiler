@@ -70,11 +70,19 @@
  */
 import { sql } from "drizzle-orm";
 
+import type { Threat } from "@repo/foundation";
+
 import type { Database } from "../../db.js";
 import type { Ontology } from "../ontology.js";
 import { readStackOntology } from "../stack_ontology.js";
 import { CLASS_TABLES } from "./classes.js";
-import { sortFindings, type KgFinding, type KgFindingClass } from "./findings.js";
+import {
+  sortFindings,
+  type KgFinding,
+  type KgFindingClass,
+  type KgSeverity,
+  type KgTier,
+} from "./findings.js";
 
 /** The undeclared direction's rule id: a value the rows hold that the declaration does not name. */
 export const KG_TYPE_UNDECLARED_RULE = "kg.type-undeclared";
@@ -93,6 +101,54 @@ export const KG_ONTOLOGY_ACYCLICITY_RULE = "kg.ontology-acyclicity-undeclared";
 
 /** The subject of S5a's finding: the DECLARATION, never a type, so it cannot repeat per type. */
 export const ACYCLICITY_SUBJECT = "ontology:acyclicity";
+
+/**
+ * The severity the undeclared direction speaks at: a used type the ontology cannot describe is a
+ * real defect, so it is louder than the unused direction below.
+ */
+export const KG_TYPE_UNDECLARED_SEVERITY: KgSeverity = "warning";
+
+/** The undeclared direction's provenance tier: the stored values decide it, so it reproduces. */
+export const KG_TYPE_UNDECLARED_TIER: KgTier = "deterministic";
+
+/**
+ * The threat the undeclared direction writes, which is NONE: `warning` derives `MEDIUM`.
+ *
+ * Typed `Threat | undefined` rather than omitted so the census reads the decision, and consumed by
+ * the builder through a spread of the empty object — see A9's constant for why not `undefined`.
+ */
+export const KG_TYPE_UNDECLARED_THREAT: Threat | undefined = undefined;
+
+/**
+ * The severity the unused direction speaks at: nothing is wrong with the graph, the declaration is
+ * simply ahead of it, so this direction is information rather than a defect.
+ */
+export const KG_TYPE_UNUSED_SEVERITY: KgSeverity = "info";
+
+/** The unused direction's provenance tier: a comparison of two stored sets, so it reproduces. */
+export const KG_TYPE_UNUSED_TIER: KgTier = "deterministic";
+
+/**
+ * The threat the unused direction writes, which is NONE: `info` derives `LOW`.
+ *
+ * Same shape and same reason as the undeclared direction's: the census reads the decision, and the
+ * builder spreads it.
+ */
+export const KG_TYPE_UNUSED_THREAT: Threat | undefined = undefined;
+
+/** The severity S5a's silence speaks at: a fact about the DECLARATION, so it is information. */
+export const KG_ONTOLOGY_ACYCLICITY_SEVERITY: KgSeverity = "info";
+
+/** S5a's provenance tier: the stored declaration decides it, so re-running reproduces it. */
+export const KG_ONTOLOGY_ACYCLICITY_TIER: KgTier = "deterministic";
+
+/**
+ * The threat S5a's silence writes, which is NONE: `info` derives `LOW`.
+ *
+ * Same shape and same reason as the two directions above: the census reads the decision, and the
+ * builder spreads it.
+ */
+export const KG_ONTOLOGY_ACYCLICITY_THREAT: Threat | undefined = undefined;
 
 /**
  * The engine and the assumption all three of A8's findings carry, stated once.
@@ -203,12 +259,13 @@ function difference(values: readonly string[], others: readonly string[]): reado
 function undeclaredFinding(entityClass: KgFindingClass, type: string): KgFinding {
   return {
     rule: KG_TYPE_UNDECLARED_RULE,
-    severity: "warning",
-    tier: "deterministic",
+    severity: KG_TYPE_UNDECLARED_SEVERITY,
+    tier: KG_TYPE_UNDECLARED_TIER,
     class: entityClass,
     subject: type,
     message: `${entityClass} type "${type}" is not declared in the index ontology`,
     ...DECLARATION_ENGINE,
+    ...(KG_TYPE_UNDECLARED_THREAT === undefined ? {} : { threat: KG_TYPE_UNDECLARED_THREAT }),
   };
 }
 
@@ -222,12 +279,13 @@ function undeclaredFinding(entityClass: KgFindingClass, type: string): KgFinding
 function unusedFinding(entityClass: KgFindingClass, type: string): KgFinding {
   return {
     rule: KG_TYPE_UNUSED_RULE,
-    severity: "info",
-    tier: "deterministic",
+    severity: KG_TYPE_UNUSED_SEVERITY,
+    tier: KG_TYPE_UNUSED_TIER,
     class: entityClass,
     subject: type,
     message: `ontology declares ${entityClass} type "${type}" but no ${entityClass} in this index uses it`,
     ...DECLARATION_ENGINE,
+    ...(KG_TYPE_UNUSED_THREAT === undefined ? {} : { threat: KG_TYPE_UNUSED_THREAT }),
   };
 }
 
@@ -239,12 +297,15 @@ function unusedFinding(entityClass: KgFindingClass, type: string): KgFinding {
 function acyclicityFinding(): KgFinding {
   return {
     rule: KG_ONTOLOGY_ACYCLICITY_RULE,
-    severity: "info",
-    tier: "deterministic",
+    severity: KG_ONTOLOGY_ACYCLICITY_SEVERITY,
+    tier: KG_ONTOLOGY_ACYCLICITY_TIER,
     class: "relationship",
     subject: ACYCLICITY_SUBJECT,
     message: "no relationship type is declared acyclic, so cycle validation is unavailable",
     ...DECLARATION_ENGINE,
+    ...(KG_ONTOLOGY_ACYCLICITY_THREAT === undefined
+      ? {}
+      : { threat: KG_ONTOLOGY_ACYCLICITY_THREAT }),
   };
 }
 

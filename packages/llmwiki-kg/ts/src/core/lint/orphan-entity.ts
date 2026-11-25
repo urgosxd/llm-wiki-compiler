@@ -52,11 +52,32 @@
  */
 import { sql } from "drizzle-orm";
 
+import type { Threat } from "@repo/foundation";
+
 import type { Database } from "../../db.js";
-import { sortFindings, type KgFinding } from "./findings.js";
+import { sortFindings, type KgFinding, type KgSeverity, type KgTier } from "./findings.js";
 
 /** The rule's stable id: an entity row of this Stack that no relationship row names. */
 export const KG_ORPHAN_ENTITY_RULE = "kg.orphan-entity";
+
+/**
+ * The severity A5's finding speaks at, and the ruling behind it: an OBSERVATION, not a violation.
+ *
+ * The graph is incomplete rather than wrong when nothing links an entity, and the health report's
+ * ruling on the same fact is not re-litigated by giving it a louder voice here.
+ */
+export const KG_ORPHAN_ENTITY_SEVERITY: KgSeverity = "info";
+
+/** A5's provenance tier: the stored rows decide it, so re-running the lint reproduces it. */
+export const KG_ORPHAN_ENTITY_TIER: KgTier = "deterministic";
+
+/**
+ * The threat A5 writes, which is NONE: `info` derives `LOW` through `threatForSeverity`.
+ *
+ * Typed `Threat | undefined` rather than omitted so the census reads the decision, and consumed by
+ * the builder through a spread of the empty object — see A9's constant for why not `undefined`.
+ */
+export const KG_ORPHAN_ENTITY_THREAT: Threat | undefined = undefined;
 
 /**
  * Name every entity of the Stack that no relationship row touches, on either side.
@@ -117,8 +138,8 @@ export async function readEntityRowCount(tx: Database, stackId: string): Promise
 function orphanFinding(name: string): KgFinding {
   return {
     rule: KG_ORPHAN_ENTITY_RULE,
-    severity: "info",
-    tier: "deterministic",
+    severity: KG_ORPHAN_ENTITY_SEVERITY,
+    tier: KG_ORPHAN_ENTITY_TIER,
     class: "entity",
     subject: name,
     message: `entity "${name}" has no relationship in this index`,
@@ -129,6 +150,7 @@ function orphanFinding(name: string): KgFinding {
     // difference: one deterministic engine, two expressions of it.
     engine: "deterministic",
     assumption: "closed-world",
+    ...(KG_ORPHAN_ENTITY_THREAT === undefined ? {} : { threat: KG_ORPHAN_ENTITY_THREAT }),
   };
 }
 

@@ -48,13 +48,39 @@
  * Read-only and deterministic (S1): every statement is a `select`, and the result depends only on
  * the rows present.
  */
+import type { Threat } from "@repo/foundation";
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
-import { compareText, sortFindingsByMessage, type KgFinding } from "./findings.js";
+import {
+  compareText,
+  sortFindingsByMessage,
+  type KgFinding,
+  type KgSeverity,
+  type KgTier,
+} from "./findings.js";
 
 /** S7's rule id: a pair that shares a chunk with no relationship joining it. */
 export const KG_MISSING_RELATION_RULE = "kg.missing-relation";
+
+/**
+ * The severity A6's finding speaks at: an OBSERVATION, not a violation.
+ *
+ * Two entities sharing a chunk and no edge is the graph being incomplete, not wrong, which is why
+ * this rule reads quietly and why its threat is `LOW` rather than anything louder.
+ */
+export const KG_MISSING_RELATION_SEVERITY: KgSeverity = "info";
+
+/** A6's provenance tier: the stored evidence rows decide it, so re-running reproduces it. */
+export const KG_MISSING_RELATION_TIER: KgTier = "deterministic";
+
+/**
+ * The threat A6 writes, which is NONE: `info` derives `LOW` through `threatForSeverity`.
+ *
+ * Typed `Threat | undefined` rather than omitted so the census reads the decision, and consumed by
+ * the builder through a spread of the empty object — see A9's constant for why not `undefined`.
+ */
+export const KG_MISSING_RELATION_THREAT: Threat | undefined = undefined;
 
 /**
  * One resolved entity of one chunk: which chunk, and which entity its evidence named.
@@ -71,13 +97,18 @@ type CoOccurrenceRow = {
 };
 
 /** One entity, as the finding names it. */
-interface CoEntity {
+export interface CoEntity {
   readonly id: string;
   readonly name: string;
 }
 
-/** One chunk's co-observed entities: the unit a pair is formed inside. */
-interface ChunkUnit {
+/**
+ * One chunk's co-observed entities: the unit a pair is formed inside.
+ *
+ * Exported because {@link missingRelationFinding} takes it: a caller that holds the pair can state
+ * the rule's finding without a store, which is how the census observes this rule at all.
+ */
+export interface ChunkUnit {
   readonly documentId: string;
   readonly chunkIndex: number;
   readonly entities: readonly CoEntity[];
@@ -91,7 +122,7 @@ interface UnfiledUnit {
 }
 
 /** One unordered pair of co-occurring entities, canonically ordered by id. */
-interface Pair {
+export interface Pair {
   readonly first: CoEntity;
   readonly second: CoEntity;
 }
@@ -246,16 +277,20 @@ function orderedNames(pair: Pair): readonly [string, string] {
 /**
  * The finding for one unlinked pair in one chunk, in S7's exact words.
  *
+ * Exported as well as used: the census reads this rule's row from its own module and then compares
+ * it with the finding this function emits, which needs a `ChunkUnit` and a `Pair` and nothing else.
+ * Constructing one here starts no detector and touches no store.
+ *
  * @param unit - The chunk both entities were observed in.
  * @param pair - The pair no relationship joins.
  * @returns An `info` in the relationship class, subject the sorted pair, message naming the chunk.
  */
-function missingRelationFinding(unit: ChunkUnit, pair: Pair): KgFinding {
+export function missingRelationFinding(unit: ChunkUnit, pair: Pair): KgFinding {
   const [left, right] = orderedNames(pair);
   return {
     rule: KG_MISSING_RELATION_RULE,
-    severity: "info",
-    tier: "deterministic",
+    severity: KG_MISSING_RELATION_SEVERITY,
+    tier: KG_MISSING_RELATION_TIER,
     class: "relationship",
     subject: `'${left}' and '${right}'`,
     message:
@@ -267,6 +302,7 @@ function missingRelationFinding(unit: ChunkUnit, pair: Pair): KgFinding {
     // what A6 is for.
     engine: "deterministic",
     assumption: "closed-world",
+    ...(KG_MISSING_RELATION_THREAT === undefined ? {} : { threat: KG_MISSING_RELATION_THREAT }),
   };
 }
 
