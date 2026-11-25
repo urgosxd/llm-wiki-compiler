@@ -29,8 +29,8 @@ Slices that touch shared read paths are additionally proven by a differential ch
 |----|------|-------|-------|--------|
 | T0 | Create this feature document | S1-S5 | inline (Lead) | landed — `363139a54c2820314befea68596284a2203c9900` (see L2) |
 | T1 | `core/stack-authority.ts` + additive barrel export: the KG authority value and one entry point wrapping `resolveStack`; test-first RED then GREEN | S1, S2, S3, S4 | `gentle-ai-worker`, verified by `gentle-ai-verify` | landed — `363139a54c2820314befea68596284a2203c9900` (see L2) |
-| T2 | MCP adoption: the args→authority translation site becomes the sole one; tool schemas and descriptions untouched | S1, S2, S3 | `gentle-ai-worker` + differential, verified by `gentle-ai-verify` | landed — `HEAD` of this commit (see L2 and L5) |
-| T3 | Read/route adoption: graph read and route sites adopt the entry point through overloads, not rewrites; outputs must not change | S2, S3 | `gentle-ai-worker` + differential, verified by `gentle-ai-verify` | pending |
+| T2 | MCP adoption: the args→authority translation site becomes the sole one; tool schemas and descriptions untouched | S1, S2, S3 | `gentle-ai-worker` + differential, verified by `gentle-ai-verify` | landed — `a89940d5d737229df7d5ce32b9d24cb22388242a` (see L2 and L5) |
+| T3 | Read/route adoption: graph read and route sites adopt the entry point through the entry point's request shape, not a rewrite; outputs must not change | S2, S3 | `gentle-ai-worker` + differential, verified by `gentle-ai-verify` | landed — `HEAD` of this commit (see L6) |
 | T4 | Ingest adoption — **dropped (Manager decision)**, see L3. Nothing in ingest is adopted; the unit closes at T1-T3 | — | not routed | — |
 
 ## Log
@@ -106,3 +106,30 @@ What T2 did with that: the single translation point is `stackAuthorityRequest(ar
 Differential (S2), base `e89d423c35e60c2d39ee380db8373839b03d3cb9` against the T2 tree, one probe file driven through the in-memory transport the package's transport suites use, four stack paths (`valid`, `absent`, `unknown UUID`, `malformed id`) × three tools = 12 observations: observations byte-identical, exit code equal, and stdout/stderr identical after three mechanical normalizations only — the tree root path, the testcontainer name/port, and a duration. The only three differing raw lines were exactly those.
 
 No test was added. Both required cases already exist in colocated suites through a tool call: absent `stackId` → `Error: 'stackId' must be provided.` (`mcp/graph-health.test.ts:105`, `mcp/lint-kg.test.ts:324`, `mcp/list-findings.test.ts:163`) and unknown id → `Error: Stack '<id>' not found` (`mcp/graph-health.test.ts:96`, `mcp/lint-kg.test.ts:381`, `mcp/list-findings.test.ts:150`); the malformed-id path is pinned in those files too and in `mcp-calls.test.ts`/`mcp-transport.test.ts` for the forwarding tools.
+
+**L6 — T3: six read/route sites adopted; five stay direct and await a Manager decision.**
+
+What changed, mechanically and only this: each site's direct `resolveStack(tx, <id>, <domain>)` became `resolveStackAuthority(tx, { stackId: <id>, domain: <domain> })`. No `try`/`catch`, no rewritten enclosing function, no reordered validation, no changed status code, no touched SQL or row mapping, and `domain` is forwarded exactly as each site forwarded it before (real domain at the four route sites and at `readEntities`/`traverseGraph`; the caller's `stackId`/`domain` pair verbatim at `readEntityByName`).
+
+- `core/graph_read.ts:635` (`readEntities`), `:698` (`readEntityByName`), `:738` (`traverseGraph`)
+- `routes/aks/context.ts:542` (`contextQuery`)
+- `routes/pages/all-pages.ts:117` (`getAllPages`)
+- `routes/pages/one-page.ts:113` (`getEntityPage`)
+
+`grep -n "resolveStack(" <each of the six>` returns zero hits in all six files; the resolver is now reached through `core/stack-authority.ts` from every adopted site. `core/stack_resolver.ts` and `core/stack-authority.ts` are untouched by this slice.
+
+Differential (S2), base `e89d423c35e60c2d39ee380db8373839b03d3cb9` vs the T3 tree: one probe file (`/tmp/probe-kg-t3/probe.mts`, never committed) driven in-process through the tree's own `createApp` + supertest against a per-run Postgres database provisioned by the tree's own `testing/per-run-database.ts`, three fixture Stacks and 45 observations covering valid-by-domain, valid-by-stackId, absent, unknown UUID, unknown domain and cross-Stack isolation on all six sites. **Verdict: identical** — exit code 0 on both sides, stderr empty on both sides, and stdout byte-identical after ONE mechanical normalization: ISO-8601 timestamps (`extracted_at`, `last_seen_at`) masked, which differ only because those columns default to the row's insert time and each run seeds its own fixture. The raw diff contained nothing but those timestamp lines.
+
+Tests added, two, both already-green regression pins rather than RED (the behaviour is unchanged by construction, so there is no failing state to observe): `routes/pages-pages.test.ts` gained "answers 404 for an unknown Stack on both endpoints" (the pages suites pinned the either/or 422 and `Entity ... not found` but never an unknown Stack, on either endpoint) and `routes/stack-field-rename.test.ts` gained "answers the resolver's refusals on the context body" (no suite asserted either the resolver's 422 for a Stack-less context body or the 404 for an unknown id on `POST /aks/v1/context`; the embedding seam is never reached, so no provider is needed). Everything else was already covered: valid/domain-only on every surface, absent on `/entities`, `/traverse`, both page endpoints and the retired-spelling body key, unknown on the entity list, export and backfeed surfaces.
+
+Residual: five core sites still call `resolveStack` directly and are **outside this authorization** — not adopted, not decided:
+
+| Site | Current line | Mechanically adoptable? |
+|------|--------------|-------------------------|
+| `routes/synthesize/backfill.ts:177` | `resolveStack(tx, stackId, null)` | yes — `{ stackId, domain: null }`, same shape as the adopted sites |
+| `routes/synthesize/one-entity.ts:93` | `resolveStack(tx, query.data.stackId, query.data.domain)` | yes — identical to `routes/pages/one-page.ts` before adoption |
+| `routes/stack_graph.ts:249` | `resolveStack(tx, stackId.value, null)` | yes — one unwrapped literal becomes `stackId: stackId.value` |
+| `routes/aks/export.ts:243` | `resolveStack(tx, stackId, domain)` | yes — identical to `routes/aks/context.ts` before adoption |
+| `core/stack_graph.ts:340` | `resolveStack(tx, request.stackId, null)` | yes — `request.stackId` is already the authority request's field name |
+
+All five look like one-line mechanical adoptions, but **this is a Manager decision, not this slice's**: they are marked here as pending, not as done, and T3 does not claim them.

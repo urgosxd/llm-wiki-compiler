@@ -81,7 +81,8 @@ import {
 } from "./aks_serializers.js";
 import type { OntologyClassColumns } from "./aks_serializers.js";
 import type { AKSEntityDto } from "../dto.js";
-import { resolveStack, type StackResolution } from "./stack_resolver.js";
+import { resolveStackAuthority } from "./stack-authority.js";
+import type { StackResolution } from "./stack_resolver.js";
 
 /** One row of the recursive relationship walk. */
 type TraverseRow = OntologyClassColumns & {
@@ -632,7 +633,7 @@ export async function readEntities(
   tx: Database,
   query: ListEntitiesQuery,
 ): Promise<GraphReadResult<readonly AKSEntityDto[]>> {
-  const stack = await resolveStack(tx, query.stackId, query.domain);
+  const stack = await resolveStackAuthority(tx, { stackId: query.stackId, domain: query.domain });
   if (!stack.ok) return { ok: false, error: readFailure(codeOf(stack.error), stack.error.body.detail) };
 
   const type = query.type ?? "";
@@ -695,7 +696,7 @@ export async function readEntityByName(
   name: string,
   acceptedOnly = false,
 ): Promise<GraphReadResult<AKSEntityDto>> {
-  const stack = await resolveStack(tx, stackId, domain);
+  const stack = await resolveStackAuthority(tx, { stackId, domain });
   if (!stack.ok) return { ok: false, error: readFailure(codeOf(stack.error), stack.error.body.detail) };
 
   const pick = await pickEntityIdByName(tx, stack.stack.id, name, acceptedOnly);
@@ -735,7 +736,7 @@ export async function traverseGraph(
   tx: Database,
   query: TraverseQuery,
 ): Promise<GraphReadResult<TraverseAnswer>> {
-  const stack = await resolveStack(tx, query.stackId, query.domain);
+  const stack = await resolveStackAuthority(tx, { stackId: query.stackId, domain: query.domain });
   if (!stack.ok) return { ok: false, error: readFailure(codeOf(stack.error), stack.error.body.detail) };
 
   const startRow = await findStartEntity(tx, stack.stack.id, query.start);
