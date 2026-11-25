@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { violationKey, type HouseViolation } from "./lint-ratchet.js";
 
 /** Repository root, resolved from this file so the run is cwd-independent. */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -205,6 +206,31 @@ describe("lint-ratchet --update: a tree that carries both drifts at once", () =>
     expect(written, "the dead allowance is dropped").not.toContain(DEAD_KEY);
     expect((await storedDocument()).counts, "the excess is not recorded").toEqual({ [LIVE_KEY]: 1 });
     expect(written, "every remaining byte is the seeded byte").toBe(seeded.replace(`    "${DEAD_KEY}": 1,\n`, ""));
+  });
+});
+
+/**
+ * The key-identity contract, asserted directly instead of through a spawned run.
+ *
+ * The spawn cases above prove the CLI's drop and refuse semantics, but a key that
+ * absorbed location would look identical there whenever the fixture reports one
+ * violation per key. Key identity is what lets one stored entry count N violations
+ * of a rule in a file; isolate it where it is decided.
+ */
+describe("violationKey: the identity one baseline entry counts on", () => {
+  it("keys on the file and the rule, never on the line or the message", () => {
+    const first: HouseViolation = { file: "packages/demo/big.js", line: 1, ruleId: "max-lines-per-function", message: "first" };
+    const sameKey: HouseViolation = { ...first, line: 9, message: "second" };
+    expect(violationKey(sameKey), "a second location of one rule is not a second entry").toBe(violationKey(first));
+    expect(violationKey(first), "the stored key is the file plus the rule id").toBe(
+      "packages/demo/big.js max-lines-per-function",
+    );
+    expect(violationKey({ ...first, file: "packages/demo/small.js" }), "a different file is a different entry").not.toBe(
+      violationKey(first),
+    );
+    expect(violationKey({ ...first, ruleId: "no-restricted-imports" }), "a different rule is a different entry").not.toBe(
+      violationKey(first),
+    );
   });
 });
 
