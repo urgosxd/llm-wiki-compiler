@@ -371,3 +371,140 @@ Re-run after the fix: the file plus `packages/api/src/parity/` green (see L5's i
 below), `fallow audit --changed-since fd0f7ae5` exit 0 with the clone group GONE (dead code 0,
 complexity 0, duplication 0, still non-vacuous over 22+ changed files), and `pnpm run lint` exit 0 with
 `554 baseline violations in 393 files across 420 rule/file entries; no regression`.
+
+**L8** — THE `HIGH_DENIAL` GAP, recorded verbatim so the next unit inherits the defect instead of
+re-deriving it. L5 replaced a guard and L7 named the loss as a follow-up; what follows is the exact
+shape of what was removed, why the demotion inverted it, what replaced it, and why the replacement
+cannot see prose at all.
+
+**The constant, exactly as it was** (`packages/api/src/parity/flow-surface-parity.test.ts:501` at
+`3df291b8^`, retrievable with `git show 3df291b8^:packages/api/src/parity/flow-surface-parity.test.ts`):
+
+```ts
+const HIGH_DENIAL = /no production (rule|producer)|no shipped (KG |wiki )?rule|no rule (produces|declares|emits)/i;
+```
+
+Its doc comment, `:495-500`, stated the premise the regex encodes:
+
+```
+ * A served sentence that denies the blocking tier a production producer.
+ *
+ * `kg.relationship-cycle` emits `HIGH` (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`),
+ * so a sentence claiming no rule does is false wherever a client reads it — and a register that is
+ * only read by a test is still the place the next reader learns what the tree does.
+```
+
+**Its single assertion**, `:524` inside `it("keeps every served sentence in step with the rule that
+now declares HIGH")` (`:523`):
+
+```ts
+    expect(servedSentences().filter((entry) => HIGH_DENIAL.test(entry.text)).map((entry) => entry.where)).toEqual([]);
+```
+
+**The population that assertion swept.** `servedSentences()` (`:504-513`) mapped `rows()` (`:190-194`,
+`REGISTERS.flatMap(...)`) into, for EVERY row, its `FlowDeclaration.evidence` plus the
+`transport.reason` of EVERY `absent` side — `SIDES` is `["http", "mcp"]` (`:139`). `rows()` is the
+whole population: each register declares **twelve** operations (`grep -c '^ *id: "'` returns 12 for
+both `packages/wiki/src/mcp/flow-surface.ts` and `packages/llmwiki-kg/ts/src/mcp/flow-surface.ts`), so
+the sweep covered 24 `evidence` strings plus the reason of every absent side of those 24. Nothing was
+sampled and nothing was excluded: the assertion was a census over register PROSE.
+
+**The premise, stated as the guard relied on it.** "A denial is false because the cycle rule declares
+`HIGH`." Every prose site in this tree that the old guard would have failed was therefore true-by-then
+and is false-by-now only because S3 moved one literal.
+
+**The demotion POLARITY-INVERTS that premise.** After `graph-cycles.ts:129` became `MEDIUM`, the
+sentence "no shipped rule declares HIGH" is TRUE, so the guard as written would have failed on TRUE
+sentences: `HIGH_DENIAL` matches a denial, and a denial is now the accurate report. Re-adding it
+verbatim today turns `packages/api/src/parity/flow-surface-parity.test.ts` red on the shipped
+`THE_HIGH_BLOCK_AND_ITS_HOLD` sentence (both registers) for saying the right thing. It could not be
+kept, and it could not be flipped by editing the regex alone: what changed is which claim is true, so
+the guard needed re-writing, not re-wording.
+
+**What replaced it**, `packages/api/src/parity/flow-surface-parity.test.ts:566-579` in
+`it("agrees with the census: no shipped rule declares the blocking value")`:
+
+```ts
+    const high = await scanRuleTrees(DECLARED_HIGH);
+    // The file list, not a match count: a rule that promotes itself fails naming its path, and the
+    // sentence above is proved to be about the tree rather than about itself.
+    expect(high.matching).toEqual([]);
+```
+
+`scanRuleTrees` (`:525-537`) reads `RULE_TREES = ["packages/wiki/src/linter",
+"packages/llmwiki-kg/ts/src/core/lint"]` (`:503`), skipping `*.test.ts`, and matches
+`DECLARED_HIGH = /threat\s*:\s*["']HIGH["']/` (`:506`). That is a census over RULE FILES: it catches a
+shipped rule that promotes itself, and it catches NOTHING about prose — no register sentence, no
+comment, no `FlowDeclaration.evidence` string is read by it. The non-vacuity control is
+`DECLARED_MEDIUM` matching `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` alone.
+
+**The gap is LIVE, and it is exactly the prose the tree still carries.** Re-adding the mirrored guard
+is not hygiene: it would have caught the two sentence families no test fails on today — the register
+MODULE-DOC pair (wiki `packages/wiki/src/mcp/flow-surface.ts:287-290` ≡ kg
+`packages/llmwiki-kg/ts/src/mcp/flow-surface.ts:270-273`) and the `contradiction_cases.evidence` pair
+(wiki `:463-465` ≡ kg `:460-462`), both of which still assert the OLD tier census while
+`flow-surface-parity.test.ts` sits green at 14/14.
+
+**Two things this gap is NOT.** It is not the old guard's population extended: the old regex could not
+have caught #6/#10 either way, because a `/** */` module doc comment is not a `servedSentences()`
+entry at all, and #7/#11's sentence is an AFFIRMATION ("the KG's one HIGH producer is
+kg.relationship-cycle") that a DENIAL regex does not match. So the next guard cannot be a wider sweep
+of the old predicate: it needs the inverted predicate, over the same population plus the file scan.
+That is why L5's replacement is a rule-file census and not a register pin.
+
+**What the next unit OWES: the MIRRORED guard.** Deny-the-producer is now TRUE, so the false claim is
+now its opposite — "a shipped rule DOES declare `HIGH`". The guard has to match the AFFIRMATION
+(`declares \`HIGH\`` / `one production rule declares` / `one HIGH producer is`) over the same
+`servedSentences()` population, and its live control has to be the rule file that declares the
+tolerable value, not a second copy of the same prose. Until it lands, a register or a doc comment can
+re-introduce the demoted claim and nothing fails.
+
+**L9** — THE ELEVEN-SITE PROSE CENSUS, so the next unit inherits the list instead of re-grepping.
+Every site below was read whole and is quoted verbatim with its current line numbers. Columns: `#`,
+`file:line`, the verbatim sentence, its class, and whether it lives inside `packages/wiki/`.
+
+| # | `file:line` | Verbatim sentence | Class | In `packages/wiki/` |
+| --- | --- | --- | --- | --- |
+| 1 | `packages/wiki/src/dimensions/kg/commit-findings.test.ts:17-18` | "`kg.relationship-cycle` in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` DOES declare `HIGH` today via `lintKgStack`; a finding reaches `HIGH` only when a rule writes `threat`, never by `severity` inference." | INTERNAL | yes |
+| 2 | `packages/wiki/src/dimensions/kg/commit-findings.test.ts:112` | "An orphan finding writes no threat: only `kg.relationship-cycle` declares `HIGH` today (S4)." | INTERNAL | yes |
+| 3 | `packages/wiki/src/mcp/resolutions.test.ts:24-26` | "A production rule DOES declare `HIGH` today — `kg.relationship-cycle` in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` via `lintKgStack`, and a finding reaches `HIGH` only when a rule writes `threat`, never by inference from `severity`." | INTERNAL | yes |
+| 4 | `packages/wiki/src/services/ingest/resolution-hold.test.ts:27-29` | "`kg.relationship-cycle` in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` DOES declare `HIGH` today via `lintKgStack`; a finding reaches `HIGH` only when a rule wrote `threat`, never by `severity` inference." | INTERNAL | yes |
+| 5 | `packages/wiki/src/dimensions/cross-dimension-lint-order.test.ts:10-12` | "`kg.relationship-cycle` in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` DOES declare `HIGH` today, reached through `lintKgStack`; a finding reaches `HIGH` only when a rule writes `threat` explicitly, never by inference from `severity`." | INTERNAL | yes |
+| 6 | `packages/wiki/src/mcp/flow-surface.ts:287-290` | "Warning and error are `MEDIUM` (packages/foundation/src/lint-threat.ts:94-96), and exactly one production rule declares `HIGH` — `kg.relationship-cycle`, when a type the Stack's ontology declares acyclic carries stored edges closing a cycle (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129). A `HIGH` block requires human review," | INTERNAL | yes |
+| 7 | `packages/wiki/src/mcp/flow-surface.ts:463-465` | "The KG's one HIGH producer is kg.relationship-cycle (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), which emits a finding rather than a case: the case surface itself is unbuilt." | INTERNAL | yes |
+| 8 | `packages/llmwiki-kg/ts/src/core/lint/lint-verdict.test.ts:16-17` | "A fixture HIGH keeps those cases independent of any shipped rule's message and class: a production KG rule DOES declare one today (`kg.relationship-cycle`), and inventing a rule is what S11 forbids." | INTERNAL | no |
+| 9 | `test/lint-threat-blocking.test.ts:19-20` | "A production rule DOES declare a `HIGH` threat today - `kg.relationship-cycle` over the stored graph - but it is not what this file drives, and the contradiction engine once expected to be the first producer still has no pair source." | INTERNAL | no |
+| 10 | `packages/llmwiki-kg/ts/src/mcp/flow-surface.ts:270-273` | the kg MIRROR of #6, byte-identical | INTERNAL | no |
+| 11 | `packages/llmwiki-kg/ts/src/mcp/flow-surface.ts:460-462` | the kg MIRROR of #7, byte-identical | INTERNAL | no |
+
+The two byte-identical pairs were proved by extraction, not by eye: `diff <(sed -n '287,290p' wiki/flow-surface.ts)
+<(sed -n '270,273p' kg/flow-surface.ts)` and `diff <(sed -n '463,465p' …) <(sed -n '460,462p' …)` both
+print nothing ("PAIR_A_IDENTICAL", "PAIR_B_IDENTICAL"). #6 ≡ #10 is the module doc comment above
+`THE_HIGH_BLOCK_AND_ITS_HOLD`; #7 ≡ #11 is the `contradiction_cases` declaration's `evidence`
+string. Those two pairs differ only OUTSIDE the quoted span: `#7`'s register names
+`packages/foundation/src/contradiction-key.ts` ("the wiki keeps only the prefix re-export") at wiki
+`:460-461`, where `#11`'s names `packages/wiki/src/linter/contradiction-key.ts` at kg `:458` — which is
+why the quoted `:463-465` / `:460-462` lines are byte-identical and the two `evidence` strings as a
+whole are not.
+
+**NONE of the eleven is SERVED.** No transport renders any of them: #1-#5 and #8-#9 are test-file
+doc comments and inline comments, #6/#10 are a `/** */` module doc comment, and #7/#11 are a
+`FlowDeclaration.evidence` string that no HTTP route and no MCP tool emits — register prose is read by
+`packages/api/src/parity/flow-surface-parity.test.ts` and
+`packages/api/src/parity/flow-surface-evidence-citation.test.ts`, and by nothing else. That is why the
+`HIGH_DENIAL` gap in L8 is invisible from the outside: the false sentences are not on the wire, they
+are in the tree the next reader trusts.
+
+**Which one a re-introduced guard catches.** #6/#7 and their kg mirrors #10/#11 are the four sites
+the mirrored guard in L8 must catch first: they are register prose inside `packages/wiki/` and inside
+the kg package, so they are the sentences a parity-side guard can reach without leaving its zone.
+#1-#5 are all inside `packages/wiki/` and reachable by a wiki-zone scan; #8-#9 sit outside both
+`packages/wiki/` and the two registers, so they need their own scan or a follow-up owner.
+
+Sites already corrected in L5/L7 and therefore NOT in the table (kept here so nobody re-adds them as
+findings): `packages/llmwiki-kg/ts/src/mcp/tools.ts:117-122` and `:134-137`, both
+`THE_HIGH_BLOCK_AND_ITS_HOLD` copies, `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:104-111`,
+`packages/api/src/host/api-resolutions.test.ts:15-17`,
+`packages/api/src/host/kg-block-preview-reachability.test.ts:27-29`,
+`packages/llmwiki-kg/ts/src/mcp/lint-kg.test.ts:48-53` and `:239-244` (both now state the census),
+`packages/foundation/src/lint-threat.ts:28-30` and the four test headers L7 lists.
