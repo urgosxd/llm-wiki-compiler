@@ -121,6 +121,31 @@ function saturatedRows(): readonly Record<string, unknown>[] {
   ];
 }
 
+/**
+ * The same pair in `chunksPerDocument` consecutive chunks of each of `documents` documents.
+ *
+ * The two counts a score is built from are separate on purpose: an occurrence is a CHUNK, a breadth
+ * is a DOCUMENT, so one document of four chunks is four occurrences at breadth one, and four
+ * documents of one chunk each is four occurrences at breadth four.
+ */
+function pairRows(documents: number, chunksPerDocument: number): readonly Record<string, unknown>[] {
+  const rows: Record<string, unknown>[] = [];
+  for (let document = 0; document < documents; document += 1) {
+    for (let chunk = 0; chunk < chunksPerDocument; chunk += 1) {
+      rows.push(...chunkMentions(`document-${String(document)}`, chunk, ["a1", "b2"]));
+    }
+  }
+  return rows;
+}
+
+/** The score the one shared pair of {@link pairRows} produces, or a failure naming the fixture. */
+async function pairScore(documents: number, chunksPerDocument: number): Promise<number> {
+  const candidates = await detect(pairRows(documents, chunksPerDocument), [], LINK_CANDIDATE_DEFAULT_LIMIT);
+  const score = candidates[0]?.score;
+  if (score === undefined) throw new Error("fixture produced no candidate");
+  return score;
+}
+
 describe("detectLinkCandidates emission", () => {
   it("emits one candidate per target mention, scored from stored structure alone", async () => {
     expect(await detect(pageAndPageLess())).toEqual([
@@ -188,5 +213,36 @@ describe("detectLinkCandidates score", () => {
     expect(second).toEqual(first);
     expect(first.every((candidate) => candidate.score >= 0 && candidate.score <= 1)).toBe(true);
     expect(Math.max(...first.map((candidate) => candidate.score))).toBe(LINK_CANDIDATE_MAX_SCORE);
+  });
+});
+
+describe("detectLinkCandidates score saturation boundaries", () => {
+  it("scores four chunks in one document at exactly 0.8", async () => {
+    // occurrence: min(4 / LINK_CANDIDATE_OCCURRENCE_SATURATION, 1) = min(4 / 4, 1) = 1
+    // breadth:    min(1 / LINK_CANDIDATE_BREADTH_SATURATION, 1)   = min(1 / 2, 1) = 0.5
+    // blend:      (3 * 1 + 2 * 0.5) / (3 + 2) = 4 / 5 = 0.8
+    const candidates = await detect(pairRows(1, 4), [], LINK_CANDIDATE_DEFAULT_LIMIT);
+
+    expect(candidates).toHaveLength(8);
+    expect(new Set(candidates.map((candidate) => candidate.score))).toEqual(new Set([0.8]));
+  });
+
+  it("caps the occurrence half at four chunks, so eight chunks in one document is still 0.8", async () => {
+    // Without the clamp the occurrence half would be 8 / 4 = 2 and the blend (3 * 2 + 2 * 0.5) / 5
+    // = 1.4 — off the scale, so this case fails if the clamp alone is removed.
+    expect(await pairScore(1, 8)).toBe(0.8);
+  });
+
+  it("raises only the breadth half when the occurrence count is held at two", async () => {
+    // occurrence is 2 in both cases: 3 * (2 / 4) = 1.5; then breadth 1 doc -> 2 * 0.5 = 1 -> 2.5 / 5
+    // = 0.5, and breadth 2 docs -> 2 * 1 = 2 -> 3.5 / 5 = 0.7. Only breadth moved.
+    expect(await pairScore(1, 2)).toBe(0.5);
+    expect(await pairScore(2, 1)).toBe(0.7);
+  });
+
+  it("caps the breadth half at two documents, so four documents still scores 1.0", async () => {
+    // occurrence is 4, so the occurrence half is already 1; without the breadth clamp four documents
+    // would be 4 / 2 = 2 and the blend (3 * 1 + 2 * 2) / 5 = 1.4.
+    expect(await pairScore(4, 1)).toBe(LINK_CANDIDATE_MAX_SCORE);
   });
 });
