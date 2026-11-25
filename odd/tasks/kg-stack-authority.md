@@ -1,0 +1,98 @@
+# KG stack authority
+
+One resolution point in `packages/llmwiki-kg` that turns a requested stack id into a bound, tenant-scoped stack handle, replacing the sites that re-decide the same question from three different parameter shapes. A no-behaviour-change refactor.
+
+Branch `refactor/kg-stack-authority`, base commit `e89d423c35e60c2d39ee380db8373839b03d3cb9`.
+
+## Specs
+
+**S1 — No default StackId exists, for wiki OR for KG.** A caller that names no stack is refused; nothing falls back to an environment default. `mcp/tools.ts:22-23` and `mcp/handlers.ts:209` stay law. Do not add `AKS_STACK_ID`, do not add an env fallback, do not add an implicit default, and do not make the refusal message nicer: it is a byte-identical property of the API.
+Proven by a test that sets `AKS_STACK_ID` and shows it is ignored while the unnamed-stack refusal still fires, with the existing message.
+
+**S2 — No observable behaviour change.** Every existing refusal string, error message, MCP tool schema, MCP tool description and HTTP response stays byte-identical. If a site cannot be adopted without changing observable behaviour, that site stops and is reported instead of changed.
+Slices that touch shared read paths are additionally proven by a differential check: the same command run against the base commit and against the change, comparing stdout, stderr and exit code. Committed tests never read git history or a fixed commit.
+
+**S3 — KG-local value that delegates.** `kg→wiki` imports are forbidden, so the KG authority value is KG-local and wraps and delegates to `resolveStack` in `core/stack_resolver.ts`. Re-querying the `stacks` table from a second path is the failure mode to avoid.
+
+**S4 — Non-goal: KG gets no `file` mode.** KG requires a database to do anything; a file-backed authority variant is out of scope and would be invention. Wiki's `{kind:"file",reason:"no-database-configured"}` variant is not mirrored into KG.
+
+**S5 — Must not touch** (verbatim quote of the instruction):
+
+> `packages/api/src/host/server.ts` and `host/mcp-union.ts:140` (byte-identical is a stated property, `app.ts:37-38`); `db/schema.sql` and every migration (schema change buys nothing here and is high risk); `packages/wiki/src/dimensions/stack-authority.ts`; `eslint-baseline.json`; `vitest.config.ts`.
+
+**Correction — the citation above is wrong, and was wrong when written.** `app.ts:37-38` does not exist: `packages/api/src/host/app.ts` is absent from the repository, and no "byte-identical" statement about these files is written anywhere in it. `host/server.ts:53-57` is prose about which package may hold both dimensions, not a byte-identity property; the real join is the `:63-67` imports. The citation was the Manager's error.
+**The requirement survives the bad justification:** nothing in this unit touches either file, and `mcp-union.ts:140` (`registerKgToolsOn(...)`) is real.
+
+## Tasks
+
+| ID | Task | Specs | Route | Commit |
+|----|------|-------|-------|--------|
+| T0 | Create this feature document | S1-S5 | inline (Lead) | landed — `HEAD` of this commit (see L2) |
+| T1 | `core/stack-authority.ts` + additive barrel export: the KG authority value and one entry point wrapping `resolveStack`; test-first RED then GREEN | S1, S2, S3, S4 | `gentle-ai-worker`, verified by `gentle-ai-verify` | landed — `HEAD` of this commit (see L2) |
+| T2 | MCP adoption: the args→authority translation site becomes the sole one; tool schemas and descriptions untouched | S1, S2, S3 | `gentle-ai-worker` + differential, verified by `gentle-ai-verify` | pending |
+| T3 | Read/route adoption: graph read and route sites adopt the entry point through overloads, not rewrites; outputs must not change | S2, S3 | `gentle-ai-worker` + differential, verified by `gentle-ai-verify` | pending |
+| T4 | Ingest adoption — **dropped (Manager decision)**, see L3. Nothing in ingest is adopted; the unit closes at T1-T3 | — | not routed | — |
+
+## Log
+
+**L1 — original request, verbatim:**
+
+> Project assignment for branch refactor/kg-stack-authority:
+>
+> AUTHORIZED IMPLEMENTATION, scoped. You are closing the **KG stack-authority** gap: one resolution point where today there are 18 sites re-deciding from three parameter shapes. `main` = `e89d423c35e60c2d39ee380db8373839b03d3cb9`. A read-only recon established the facts below; **verify each yourself** and correct me if any is wrong.
+>
+> ## The decision, already made by the human — this is S1 and it is settled
+> **No default StackId exists, for wiki OR for KG.** A caller that names no stack is refused; nothing falls back to an environment default. `mcp/tools.ts:22-23` and `mcp/handlers.ts:209` stay law. Do not add `AKS_STACK_ID`, do not add an env fallback, do not add an implicit default, and do not make the refusal message nicer — it is byte-identical property of the API.
+>
+> **Consequence that defines this unit: it is a no-behaviour-change refactor.** Every existing refusal string, error message, MCP tool schema, MCP tool description and HTTP response stays byte-identical. If a slice cannot be done without changing observable behaviour, STOP that slice and report it instead of changing it.
+>
+> ## Facts to verify
+> - KG already has per-request multi-stack row scoping: `stacks` table (`packages/llmwiki-kg/db/schema.sql:13`), RLS binder `bindTenant` (`core/stack_resolver.ts:113`), `resolveStack` (`:221`), 18 non-test call sites.
+> - Wiki's authority is a value with two kinds — `{kind:"stack",stackId}` | `{kind:"file",reason:"no-database-configured"}` — decided in `settledAuthority` (`packages/wiki/src/dimensions/stack-authority.ts:132-135`) and entered at `resolveStackAuthority` (`:153`).
+> - `kg→wiki` imports are forbidden (`eslint.config.mjs`, `packages/api/src/host/server.ts:53-57`), so this must be KG-local: a new value that **wraps and delegates to** `resolveStack`. Re-querying the stacks table from a second path is the failure mode to avoid.
+>
+> ## Slices — each a reviewable commit around 400 authored lines
+> 1. **`core/stack-authority.ts` + barrel.** The KG authority value and one entry point wrapping `resolveStack`; additive export in `core-index.ts` (keep it outside `:64-65,73`). Test-first: observe RED for each rule before implementing — a named stack resolves; a blank/absent stack is REFUSED; an unknown stack id is refused with the existing message; no env variable can ever supply a default. Especially: one test that proves the absence of the default, by setting `AKS_STACK_ID` and showing it is ignored.
+> 2. **MCP adoption.** `mcp/handlers.ts:206` becomes the sole args→authority translation. `mcp/tools.ts:295-528` schemas and descriptions untouched.
+> 3. **Read/route adoption.** `core/graph_read.ts:635,698,738`, `routes/aks/context.ts:542`, `routes/pages/*.ts:117,113`. Overloads, not rewrites; outputs must not change.
+> 4. **Ingest adoption (`routes/ingest/request.ts:168`) — only if 1-3 are clean**, with the docs line describing it.
+>
+> ## MUST NOT touch
+> `packages/api/src/host/server.ts` and `host/mcp-union.ts:140` (byte-identical is a stated property, `app.ts:37-38`); `db/schema.sql` and every migration (schema change buys nothing here and is high risk); `packages/wiki/src/dimensions/stack-authority.ts`; `eslint-baseline.json`; `vitest.config.ts`.
+>
+> **Non-goal, record it in the doc:** KG gets **no `file` mode**. KG requires a database to do anything; a file-backed authority variant is out of scope and would be invention.
+>
+> ## Differential check — mandatory for slices 2, 3 and 4
+> Each of those touches shared read paths. For each, before finishing: copy the base commit into `mktemp -d`, run the same command against base and against your change, and compare stdout, stderr and exit code. Any difference nobody asked for is a regression: fix it and pin it with a test. Committed tests never read git history or a fixed commit.
+>
+> ## Tracking
+> Create `odd/tasks/kg-stack-authority.md` **before the first source write**: header; `## Specs` with numbered `S#` quoting S1 (no default stack, either dimension), the no-behaviour-change constraint, and the no-file-mode non-goal; `## Tasks` (ID, linked `S#`, route, commit); `## Log` with L1 = this instruction verbatim. Record each commit against its task.
+>
+> ## Verification
+> Per slice: `pnpm run build`, `pnpm run typecheck:kg`, `pnpm run typecheck:tests`, `pnpm exec tsc --noEmit`, `pnpm run fallow:kg`, `pnpm run lint` (stays red at exactly the two baseline files, gains nothing), plus colocated tests for the files you touch. **Do NOT run the full suite** — 8.5 minutes, it belongs to CI, and this host serializes it; contention here already produced false reds in this repo.
+>
+> **Host guard:** read `/proc/loadavg` before any build or test batch. If 1-min load is above 12, wait in bounded 60s sleeps up to 15 minutes before proceeding, printing the load each time. Never poll more often than 60s, and never skip the check.
+>
+> ## Report
+> Under 500 tokens: per slice — commit SHA, files, lines, `S#` covered, each check's exit code, and the differential result for 2/3/4; the one test that proves `AKS_STACK_ID` is ignored, quoted; what you verified vs corrected in my facts; any slice you stopped and why; your `Risk:` line per slice.
+
+**L2 — read-only recon evidence (before the first source write).**
+
+- **Source root is `packages/llmwiki-kg/ts/src`.** The brief's `packages/llmwiki-kg/src` does not exist; every path below is relative to the `ts/src` root.
+- **14 core non-test call sites of `resolveStack`, not 18.** `grep -rn "resolveStack\b"` over `packages/*/src` returns 18 hits, and 3 of them (`routes/backfeed/flag.ts:109`, `get.ts:64`, `queue.ts:42`) import from `./stack.js`, i.e. the *different local* `resolveStack` defined at `routes/backfeed/stack.ts:36` — a different function with its own body. The remaining hit is that definition itself. So the resolver in `core/stack_resolver.ts` has 14 callers: `core/graph_read.ts:635,698,738`, `core/stack_graph.ts:340`, `mcp/graph-health.ts:65`, `mcp/lint-kg.ts:264`, `mcp/list-findings.ts:78`, `routes/aks/context.ts:542`, `routes/aks/export.ts:243`, `routes/pages/all-pages.ts:117`, `routes/pages/one-page.ts:113`, `routes/stack_graph.ts:249`, `routes/synthesize/backfill.ts:177`, `routes/synthesize/one-entity.ts:93`.
+- **Signatures, as written.** `bindTenant(tx: Database, stackId: string, stackDomain: string | null): Promise<void>` (`:113`); `bindCallerStack(tx: DatabaseHandle, stackId: string | null, domain: string | null): Promise<void>` (`:200`); `resolveStack(tx: Database, stackId: string | null, domain: string | null): Promise<StackResolution>` (`:221`).
+- **`StackResolution`** (`:166`) is `{ readonly ok: true; readonly stack: StackRow } | { readonly ok: false; readonly error: ApiError }`. It is a RESULT value, not a throw (see L4).
+- **The two refusal strings, preserved byte for byte.** `apiError(422, "Either stackId (UUID) or domain (slug) must be provided")` (`:228`) and ``apiError(404, `Stack '${String(ident)}' not found`)`` (`:255`), where `ident` is the id when one was supplied and the domain otherwise.
+- **`AKS_STACK_ID` is 0 hits in KG module code** (`grep -rn AKS_STACK_ID packages/llmwiki-kg/ts/src --include=*.ts` excluding tests), and stays 0 after this slice: the authority module contains no `process` access and no env parameter. The only occurrences the grep finds now are the six inside `core/stack-authority.test.ts`, which is the file that has to name the variable in order to prove it is ignored.
+- **Host load at recon time:** `/proc/loadavg` 1-min **2.42**, well under the 12 threshold.
+
+**L3 — T4 dropped by the Manager (option a). The settled scope is `resolveStack`.**
+
+`ingest/request.ts:168` is `parseStackId` inside a validator, not a resolver call. Ingest resolution is `bindCallerStack` (`:223,254`, `compile.ts:269,350`, `pipeline.ts:127`, `persist-classification.ts:286`, `verdict-gate.ts:199`), which is **RLS binding, not identity resolution** — a different semantic. Consolidating those 7 sites is a separate unit that needs its own decision, and folding it here would put two semantics into one authority value.
+The correct count is **14 core non-test call sites** of `resolveStack`. The 3 grep hits on `routes/backfeed/stack.ts:36` target a *different local* `resolveStack`; folding that one in would be a defect.
+
+**L4 — the resolver's refusal is RETURNED, not thrown, so the entry point re-throws nothing.**
+
+The instruction for T1 said "refusal is whatever `resolveStack` already throws". `resolveStack` throws nothing: it returns `{ok: false, error: ApiError}` and only a genuine database failure (an unparsable uuid, a lost connection) leaves it as an exception. The authority value is therefore `StackResolution` aliased, and the tests assert the returned `{status, body:{detail}}` envelope rather than a rejection. Had the entry point manufactured a throw to match the brief, every one of the 14 call sites would have needed a new `try`/`catch`, which is a behaviour change S2 forbids. (The S5 citation correction is not repeated here; it lives in `## Specs`.)
+
+**L2 note — why the commit column says `HEAD`.** A commit's content cannot contain its own hash: writing the SHA into this file changes the tree and therefore the hash, so any concrete SHA recorded here would name an object that no longer exists after the amend. `landed — HEAD` is the only non-dangling form; `git log -1 --format=%H` resolves it. The work unit is the commit whose subject is `refactor(kg): add stack-authority entry point over resolveStack`, and it holds T0 and T1 together because this document had no commit of its own before T1's first source write.

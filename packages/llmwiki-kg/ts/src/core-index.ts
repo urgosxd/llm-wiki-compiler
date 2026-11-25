@@ -348,3 +348,19 @@ export type { KgIdentifiedFinding } from "./core/lint/findings.js";
 // dimension refusing an id the other accepts. The compiler reaches it by importing
 // the package name, which it already depends on, so nothing new is wired here.
 export { isStackId, stackIdProblem, STACK_ID_PATTERN } from "./stack-id.js";
+
+// The Stack AUTHORITY: which Stack a caller named, resolved through the one path (S1, S2, S3).
+//
+// Exported through this barrel because the adoption sites that must stop re-deciding the question
+// live in this package and in the compiler's `kg` dimension, and neither can reach
+// `core/stack_resolver.js` by path without putting a storage-shaped subpath on the package's public
+// face for a symbol this block already names. The value travels with the entry point because a
+// consumer holding the authority needs its type to branch on it; the request type travels with it
+// for the same reason. Neither re-export is a side effect at import time: the module behind this
+// block takes a transaction and calls nothing until it is called.
+//
+// What it deliberately does NOT publish is a second way to resolve a Stack. `bindTenant`,
+// `bindCallerStack` and `resolveStack` stay off this face: an adoption site that could call the
+// resolver directly would keep the duplication the entry point exists to remove.
+export { resolveStackAuthority } from "./core/stack-authority.js";
+export type { KgStackAuthority, StackAuthorityRequest } from "./core/stack-authority.js";
