@@ -1,0 +1,144 @@
+# Contradiction engine — MVP 1: change-set entry point, candidate retrieval, claim normalizer, JEV evaluation
+
+Branch `feat/contradiction-engine-mvp1`, base main `80bd132a3179bab25e73cad8a951aa20b6389d2b`.
+MVP 1 ONLY. Additive and OFF BY DEFAULT: no existing behaviour changes, nothing is wired into the lint stack, and nothing bills unless `TYPESAFE_API_KEY` is present.
+
+NAMING CONVENTION FOR THIS FILE: every ` below stands for one literal backtick. Convert each ` to a single backtick when writing this section into the file. Nothing else changes.
+
+### S1 — The input contract: the linter evaluates the GRAPH DIFF after compilation
+
+The human answered this explicitly. Quoted verbatim:
+
+"The linter evaluates the GRAPH DIFF after compilation: what compilation touched and what it added. Not the whole KG. So a GraphChange is the compile's change set, and candidate retrieval runs over the affected neighbourhood, not over all combinations."
+
+Consequences that bind this unit: a GraphChange IS the compile's change set; candidate retrieval runs over the affected neighbourhood only, never over all pairs of the KG.
+
+### S2 — The design is the human's, and it is the spec
+
+Quoted verbatim:
+
+"Hybrid Neuro-Symbolic Contradiction Engine for AKS: LLM + JEV + RDF + SHACL, with OWL optional. Core idea: the LLM understands knowledge, JEV evaluates possible contradictions, SHACL checks formal constraints, RDF represents the knowledge subset for validators, OWL deduces logical inconsistencies. PostgreSQL + pgvector stays the primary source of truth; RDF is a projection for formal validation only."
+
+### S3 — The six phases, as the human wrote them
+
+Quoted verbatim:
+
+"(1) Change Detector + Candidate Retrieval; (2) Semantic Claim Normalizer (LLM + entity resolution + context + evidence); (3A) Formal Engine (RDF adapter -> SHACL -> optional OWL); (3B) Semantic Engine (JEV -> LLM when needed); (4) Evidence Verifier + Result Fusion; (5) Conflict Resolver + Policy Engine; (6) Conflict Registry + Trusted Graph View. Branches 3A and 3B may run in parallel; JEV must not wait for OWL."
+
+### S4 — The staged plan, as the human wrote it
+
+Quoted verbatim:
+
+"MVP 1 = Candidate Retrieval + Claim Normalizer + JEV, producing detected semantic contradictions. MVP 2 = Evidence Verifier + Conflict Registry + LLM escalation. MVP 3 = RDF Adapter + SHACL. MVP 4 = Policy Engine + Trusted Graph View. Optional = OWL reasoner."
+
+### S5 — Where the graph diff actually is, established from code
+
+A GraphChange is NOT available as an existing type, and no compile-level change-set concept exists in the repository: greps for changeSet, change_set, delta, touched, affected, staged, pending, batch_id, compile_id and run_id return only unrelated mechanisms (classification states, audit rows, MCP resolution lists).
+
+It IS obtainable at one real seam. `compileChunks` (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:294`) returns `CompiledChunks<TCommitted>` (same file, :253) whose `prepared: PreparedIngest` (same file, :195) carries:
+
+- `entityIds: ReadonlyMap<string, string>` (:202) — entity name to entity row id, for every entity the compile touched or created;
+- `writtenRelationships: number` (:204) — a count only;
+- plus `spans`, `catalogVersion`, `catalog`, `truncated`.
+
+The distribution's own `compile` entry (`packages/wiki/src/compiler/index.ts:298`) returns `Promise<void>`, and `CompileResult` (`packages/wiki/src/utils/types.ts:193`) carries only `compiled`, `skipped`, `deleted`, `concepts`, `pages`, `errors` — counts and names, no ids. So the change set must be taken at the kg seam, not from the CLI-facing compile result.
+
+HONEST LIMIT, recorded because the contract says "touched and added": `entityIds` covers touched and added entities. Deletions are absent from both `PreparedIngest` and `CompileResult.deleted` (a count, not ids), and `ontology_relationships` is written with an upsert on conflict (`packages/llmwiki-kg/ts/src/core/document-consolidation.ts:758`) that merges rather than distinguishing inserted from updated. MVP 1 therefore retrieves over TOUCHED-and-ADDED entities only; contradiction caused purely by a deletion is outside its reach. If that is unacceptable it needs a schema addition to record the diff, which this unit does not write.
+
+### S6 — What already exists and is reused, not duplicated
+
+- `packages/llmwiki-kg/ts/src/core/semantic/` is a complete, DB-free, embedding-free, tested unit (2892 lines, 15 files). It is CONSUMED as-is. Its barrel (`core/semantic/index.ts`) exports types, pair, questions, guards, evidence, policy and assess.
+- `assessSemanticConflict` (`core/semantic/assess.ts:323`) takes `SemanticAssessmentDeps` (`assess.ts:53-61`): `client`, `model`, optional `selectEvidence`. It makes exactly ONE vendor call, at `assess.ts:334`: `const response: JevDecisionResponse = await deps.client.decide(request);`
+- `buildSemanticConflictRequest` (`core/semantic/questions.ts:249`/276), `evaluateSemanticGuards` (`core/semantic/guards.ts:365`), `selectAssessmentEvidence` (`core/semantic/evidence.ts:62`), `recommendSemanticAction` (`core/semantic/policy.ts:156`) — all reused through `assessSemanticConflict`, never re-implemented here.
+- `assessPairWithCache` (`core/registry/assessment-cache.ts:496`) exists but is DB-backed; MVP 1 does not depend on it.
+- `contradictionPairs` / `declaredContradictionPairs` (`core/lint/contradiction-pairs.ts:98`) are FREE and deterministic, but the allowlist `FUNCTIONAL_RELATION_TYPES` (`core/lint/functional-relation-types.ts:28`) is EMPTY by human decision, and `declaredContradictionPairs` returns an empty list by construction with an empty allowlist. It CANNOT emit a pair today. MVP 1 must retrieve candidates another way; this unit does not seed the allowlist.
+
+### S7 — What is missing, and what that forces
+
+- There is no persistence of `SemanticClaim`: no table and no column in `db/schema.sql` holds claim statement text. Claims exist in memory only. MVP 1 therefore normalizes claims from graph rows on demand and persists nothing.
+- `SemanticClaim` (`core/semantic/types.ts:4-43`) requires `polarity: "positive" | "negative"` and `modality: "asserted" | "possible" | "required" | "prohibited"`, and a `context` object. `ontology_relationships` (`db/schema.sql:93-110`) has ONLY `from_entity_id`, `to_entity_id`, `type`, `description`, `confidence`, `verified` and provenance columns: there is NO polarity, NO modality, NO qualifier and NO context column. A compiled edge is a POSITIVE ASSERTION by construction, so the normalizer projects `polarity: "positive"` and `modality: "asserted"` as STRUCTURAL CONSTANTS and must document them as such. It must not invent negation or modal force the graph cannot express.
+- The LLM half of phase 2 ("LLM + entity resolution + context + evidence") is NOT built in MVP 1. Entity resolution already happened upstream in `PreparedIngest.entityIds`; OCR-style LLM normalization would add a second vendor surface, and the human's staging puts LLM escalation in MVP 2. Evidence attachment is deferred with it (phase 4).
+
+### S8 — The billing gate, and a correction to the brief
+
+The brief asked to cite `config.ts:49-54` as the guarantee that nothing bills without `TYPESAFE_API_KEY`. That is where the guarantee is DOCUMENTED, not where it is ENFORCED. Verified reality:
+
+- `packages/llmwiki-kg/ts/src/core/jev/config.ts:30-53` carries the doc comment on `DEFAULT_JEV_MODEL` ("with no `TYPESAFE_API_KEY` (or a blank one) NO call is ever made, nothing is charged"). It is a comment.
+- The ENFORCEMENT is `createJevHttpClientFromEnv` (`core/jev/client.ts:228`): it reads `env["TYPESAFE_API_KEY"]?.trim()` and throws `JevConfigError` (`core/jev/config.ts:78`) BEFORE any transport is built, at `client.ts:239-244`. `JevConfigError` and the message come from there.
+- `createJevHttpClient(options)` (`client.ts:189-197`) does NOT check the key; it only wraps `decide`. A caller that builds a client by hand with an explicit key bypasses the env gate by design.
+
+Therefore: nothing bills without the key ONLY on the env-construction path. MVP 1 therefore NEVER constructs a client itself; it accepts an injected `JevDecisionClient` and is inert unless the caller supplies one.
+
+### S9 — Cost: retrieval is free, and no migration is required
+
+- Retrieval uses graph adjacency over `ontology_relationships` by `stack_id`, `from_entity_id` and `to_entity_id`, already indexed by `idx_rels_stack` (`db/schema.sql:111`), `idx_rels_from` (:113) and `idx_rels_to` (:115). No new column and no new index is needed by this unit.
+- No embeddings billing and no pgvector for retrieval. `retrieval.ts` (`packages/llmwiki-kg/ts/src/core/retrieval.ts`, exports `RetrievedChunk` :72, `toVectorLiteral` :80, `retrieveRelevantChunks` :86) would be DB-CPU-only and free, but it ranks `document_chunks` by cosine similarity over stored embeddings, which is not the claim space this unit works in; it is NOT used.
+- The only billable call in MVP 1 is the single JEV request inside `assessSemanticConflict` (`assess.ts:334`), one per candidate pair, and only when a client is injected.
+
+### S10 — Off by default, and additive
+
+The engine is not reachable from any existing path in this unit. No change to `core/lint/lint-stack.ts`, none to `BLOCKING_DIMENSIONS` (`packages/wiki/src/dimensions/coordinator.ts:157`), none to `db/schema.sql` or any migration, none to `eslint-baseline.json`, `vitest.config.ts`, `mcp/tools.ts` schemas, `test/mcp/union-inventory.ts` or `packages/wiki/`. MVP 1 is exercised only by its own colocated tests.
+
+### S11 — The HIGH tier is a decision the human must confirm, NOT implemented here
+
+The human states contradictions are tier HIGH. Verified consequences of actually doing that:
+
+- `SemanticConflictAssessment` has NO threat field at all (`core/semantic/types.ts:100-137`).
+- `threatForSeverity` (`packages/foundation/src/lint-threat.ts:91-99`) has no HIGH arm.
+- HIGH exists today only as a literal, at `core/lint/graph-cycles.ts:129`.
+- `BLOCKING_DIMENSIONS = ["kg"]` (`packages/wiki/src/dimensions/coordinator.ts:157`) means a HIGH finding on the kg dimension yields verdict `review` and HTTP 409 on the ingest path.
+
+So mapping contradictions to HIGH is not a label: it makes them BLOCK ingest. This unit does NOT implement that mapping. Confirmation is required BEFORE any lint wiring in a later unit.
+
+### S12 — House limits and the no-network rule
+
+Files under 400 lines excluding comments; functions under 40; tests under 400 and 40. `pnpm run lint` must stay exit 0. Tests must never touch the network: they use the scripted double `ScriptedJevClient` (`core/jev/doubles.ts:39`) via `scriptedJevClient` (:174), the pattern already used by `core/semantic/assess.test.ts:138`, which builds `deps = { client, model: "jev-test" }` and awaits `assessSemanticConflict`.
+
+### S13 — Deliberately NOT built in this unit
+
+Evidence verifier, conflict registry, result fusion, RDF adapter, SHACL, OWL reasoner, policy engine, trusted graph view: MVP 2, MVP 3, MVP 4 and the optional OWL reasoner respectively. Also not built: any wiring into `core/lint/lint-stack.ts`, any HIGH threat mapping, any LLM normalizer, any persistence of claims or conflicts, any change to the functional-relation allowlist.
+
+## Tasks
+
+T1 — write this document — S1-S13 — route: worker — commit: docs
+T2 — GraphChange type and the change-set entry point from the compile seam — S1, S5, S10 — route: worker — commit: feat
+T3 — pure candidate grouping over retrieved edges — S1, S6, S9 — route: worker — commit: feat
+T4 — read-only neighbourhood loader (SQL over indexed columns) — S1, S6, S9 — route: worker — commit: feat
+T5 — claim normalizer, graph edges to SemanticClaim — S2, S7 — route: worker — commit: feat
+T6 — JEV-backed evaluation over retrieved pairs, off by default, injected client only — S6, S8, S10, S12 — route: worker — commit: feat
+T7 — colocated tests for every file, gates, no full suite — S12 — route: worker — commit: test
+
+## Log
+
+### L1 — the Manager's assignment, verbatim
+
+AUTHORIZED NEW SUBSYSTEM. Branch feat/contradiction-engine-mvp1, base main = 80bd132a3179bab25e73cad8a951aa20b6389d2b. main is CERTIFIED GREEN - your work must keep it green and must not modify anything to make a gate pass.
+
+The design is the human's, and it is the spec - record it verbatim, do not rewrite it. The human proposed a Hybrid Neuro-Symbolic Contradiction Engine for AKS: LLM + JEV + RDF + SHACL, with OWL optional. Core idea: the LLM understands knowledge, JEV evaluates possible contradictions, SHACL checks formal constraints, RDF represents the knowledge subset for validators, OWL deduces logical inconsistencies. PostgreSQL + pgvector stays the primary source of truth; RDF is a projection for formal validation only.
+
+The six phases, as the human wrote them: (1) Change Detector + Candidate Retrieval; (2) Semantic Claim Normalizer (LLM + entity resolution + context + evidence); (3A) Formal Engine (RDF adapter -> SHACL -> optional OWL); (3B) Semantic Engine (JEV -> LLM when needed); (4) Evidence Verifier + Result Fusion; (5) Conflict Resolver + Policy Engine; (6) Conflict Registry + Trusted Graph View. Branches 3A and 3B may run in parallel; JEV must not wait for OWL.
+
+The human's staged plan: MVP 1 = Candidate Retrieval + Claim Normalizer + JEV, producing detected semantic contradictions. MVP 2 = Evidence Verifier + Conflict Registry + LLM escalation. MVP 3 = RDF Adapter + SHACL. MVP 4 = Policy Engine + Trusted Graph View. Optional = OWL reasoner.
+
+INPUT CONTRACT - the human answered this explicitly: The linter evaluates the GRAPH DIFF after compilation: what compilation touched and what it added. Not the whole KG. So a GraphChange is the compile's change set, and candidate retrieval runs over the affected neighbourhood, not over all combinations. Record that contract as S1 and establish from code WHERE that diff can actually be obtained after compile - name the call site and the shape, or report that it must be derived and how.
+
+SCOPE OF THIS UNIT: MVP 1 ONLY. Build: the change-set entry point, candidate retrieval, the claim normalizer, and the JEV-backed semantic evaluation over retrieved pairs. Do NOT build: evidence verifier, conflict registry, RDF/SHACL/OWL, policy engine, trusted graph view, and - critically - do NOT wire this into core/lint/lint-stack.ts in this unit. Name all of those in the doc as MVP 2-4, not built.
+
+What already exists - reuse it, do not duplicate it: packages/llmwiki-kg/ts/src/core/semantic/ is a complete, tested, DB-free, embedding-free unit: SemanticClaim (types.ts:14-43), SemanticConflictAssessment (types.ts:105-137), assessSemanticConflict (assess.ts:323), buildSemanticConflictRequest (questions.ts:249), evaluateSemanticGuards (guards.ts:365), selectAssessmentEvidence (evidence.ts:62), recommendSemanticAction (policy.ts:156), assessPairWithCache (core/registry/assessment-cache.ts:496). Verified: it makes exactly ONE vendor HTTP call at assess.ts:334, uses TypeSafe System One (core/jev/config.ts:40) model jev-latest (config.ts:62), is billed per token per pair, and no production caller supplies its deps.client. Also existing: core/lint/contradiction-pairs.ts:91,111 - a FREE deterministic pair builder over RelationAssertion whose allowlist (core/lint/functional-relation-types.ts) is EMPTY by human decision because no relation type is functionally single-valued today. Do not seed it. You may use it as a free pre-filter only if it can produce pairs under an empty allowlist, which it cannot - so say plainly that MVP 1 must retrieve candidates another way.
+
+Hard constraints: ADDITIVE and OFF BY DEFAULT. No existing behaviour changes. Nothing bills unless TYPESAFE_API_KEY is present; verify config.ts:49-54 already guarantees that and cite it. COST: MVP 1 must NOT introduce embeddings billing. Prefer lexical search plus graph neighbourhood over pgvector for retrieval; if pgvector is needed, prove it costs nothing per call, or report it as a decision instead of building it. Do not touch: core/lint/lint-stack.ts, BLOCKING_DIMENSIONS (packages/wiki/src/dimensions/coordinator.ts:157), db/schema.sql or any migration, eslint-baseline.json, vitest.config.ts, mcp/tools.ts schemas, test/mcp/union-inventory.ts, packages/wiki/**. If you need a column or an index, report it as a required migration with DDL, do not write DDL. Respect the house limits: files under 400 lines excluding comments, functions under 40. pnpm run lint must stay exit 0. Tests must not touch the network: use the existing scripted double pattern from the JEV suites.
+
+The tier question - record it, do not implement it. The human states contradictions are tier HIGH. Verified reality: SemanticConflictAssessment has NO threat field, threatForSeverity (foundation/src/lint-threat.ts:91-99) has no HIGH arm, HIGH exists only as a literal at core/lint/graph-cycles.ts:129, and BLOCKING_DIMENSIONS = ['kg'] means a HIGH finding produces verdict review and HTTP 409 on the ingest path. So making contradictions HIGH is not a label - it makes them BLOCK ingest. Record that consequence explicitly in the doc as a decision the human must confirm BEFORE any lint wiring, and do not implement the HIGH mapping in this unit.
+
+Tracking: Create odd/tasks/contradiction-engine.md BEFORE the first source write: header; ## Specs with numbered S# quoting the human's design VERBATIM - the technology table, the six phases, the staged MVP plan, and the input contract - plus S-numbers for your own reading of what exists vs what is missing; ## Tasks one line each (ID, linked S#, route, commit); ## Log last, L1 = this instruction verbatim. Record each commit against its task.
+
+Verification per slice: Test-first, RED observed per rule. Then pnpm run build, pnpm run typecheck:kg, pnpm run typecheck:tests, pnpm exec tsc --noEmit, pnpm run fallow:kg, pnpm run lint (must be exit 0 with the 2145/554/393/420 triple unchanged), and the non-vacuous fallow audit --changed-since 80bd132a. Colocated tests for every file you touch; name any touched module with no test. NO full suite - it is 9m37 and belongs to a certification run. Host guard: 1-min loadavg above 8 -> bounded 60s sleeps up to 10 minutes.
+
+Report: Under 500 tokens: per slice the commit SHA, files, authored lines, S# covered, and each exit code; where the graph diff is obtained; which of the engine's existing pieces you reused versus wrapped; the proof that nothing bills without the key and that tests use the double; what you deliberately did not build; your Risk line per slice - new vendor-calling code is item 6 at minimum and item 5 if it can spend money, say which.
+
+### L2 — Lead decisions taken while grounding this document
+
+1. The billing gate is enforced at core/jev/client.ts:228-244 (createJevHttpClientFromEnv throws JevConfigError), not at config.ts:49-54, which documents it. S8 records the correction. MVP 1 will not construct a client.
+2. The graph diff is taken at routes/ingest/compile-chunks.ts:294 from CompiledChunks.prepared.entityIds. packages/wiki compile() is Promise<void> and its CompileResult has counts only, so the seam is the only place it exists. Deletions are not representable; S5 records that limit.
+3. Claims are not persisted and the relation table has no polarity/modality/context, so normalization projects structural constants and MVP 1 persists nothing. No migration is required, because idx_rels_stack/from/to already cover the neighbourhood query.
+4. The LLM normalizer and evidence attachment move to MVP 2 per the human's own staging; MVP 1 normalizes structurally and the only billable call stays the single JEV request.
