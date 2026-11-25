@@ -1,0 +1,260 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-contradiction-verdict.test.ts
+ * @description S1, S2 and S4: the contradiction engine runs as part of the compile, over the diff
+ * the compile itself produced, and what it reports reaches the SAME verdict the ingest gate already
+ * enforces — a `HIGH` contradiction refuses the document, and an unconfigured engine adds nothing.
+ *
+ * ## Why the compile is driven through the SEAM and not through the route
+ *
+ * The route answers its DTO and never exposes `CompiledChunks`, so the verdict is not visible from
+ * it; the seam is where the composed findings read lives, which is exactly what this file is about.
+ * Everything else is production: the router stores the chunks, the transaction runner and the read
+ * stage are the route's, and the graph rows the engine retrieves are the ones `prepareIngest` wrote
+ * inside the transaction the verdict is folded in.
+ *
+ * ## Why the fixture stores two edges that leave ONE subject
+ *
+ * The engine's input is the graph DIFF, and its candidates are pairs of edges asserting the same
+ * thing about different objects. Two `cita` edges from `runbook` to two different policies are
+ * therefore the smallest real ingestion that can contain a contradiction — nothing is inserted by
+ * hand, and the neighbourhood the engine reads is the compile's own output. A fixture that inserted
+ * the rows itself would prove the reader works and nothing about the wiring.
+ *
+ * ## Why the second case asserts a `proceed` verdict rather than "no error"
+ *
+ * With no `TYPESAFE_API_KEY` in the environment the defaulted runtime resolves `undefined`, and the
+ * rule answers `[]` before it opens the neighbourhood. The measurable consequence is that the
+ * compile's verdict is EVALUATED and clean: a `not-evaluated` outcome would also have let the
+ * document through, so pinning `proceed` is what distinguishes "the engine reported nothing" from
+ * "the gate never spoke".
+ *
+ * ## Why the unconfigured case also counts SYSTEM ONE requests
+ *
+ * A clean verdict is compatible with a compile that asked the vendor and discarded the answer, and
+ * S4 is about SPEND, not about findings. The extraction harness records every `fetch` the process
+ * makes, so the case reads that record: the compile's own extraction work is in it — the positive
+ * control that the recorder is alive — and no entry is the System One endpoint. That is the no-spend
+ * claim measured where it is claimed, on the compile path, instead of only at the rule's boundary.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  process.env["EXTRACTION_PROVIDER"] = "gateway";
+  process.env["EMBEDDING_PROVIDER"] = "gateway";
+  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
+  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
+  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
+  process.env["EMBEDDING_DIM"] = "768";
+  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
+  delete process.env["TYPESAFE_API_KEY"];
+});
+
+import request from "supertest";
+import express from "express";
+import type { Express, NextFunction, Request, Response } from "express";
+import { sql } from "drizzle-orm";
+
+import { contradictionAnswer } from "../../core/contradiction/contradiction-test-fixtures.js";
+import { parseContradictionEngineConfig } from "../../core/contradiction/engine-config.js";
+import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
+import {
+  installFetchStub,
+  recorded,
+  setToolResponse,
+  uninstallFetchStub,
+} from "../../core/extraction-harness.js";
+import { JEV_SYSTEM_ONE_PATH } from "../../core/jev/types.js";
+import { bindCallerStack } from "../../core/stack_resolver.js";
+import { scriptedJevClient } from "../../core/jev/doubles.js";
+import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
+import { readStackFindings } from "../../core/lint/findings-on-transaction.js";
+import { createRequireApiKey } from "../../auth.js";
+import { parseConfig } from "../../config.js";
+import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
+import type { Database } from "../../db.js";
+import { createIngestRouter } from "../ingest.js";
+import type { IngestRouterDependencies } from "../ingest.js";
+import { compileChunks } from "./compile-chunks.js";
+import type { CompileChunk, CompiledChunks } from "./compile-chunks.js";
+import { findDocument } from "./request.js";
+import type { IngestParams } from "./request.js";
+import {
+  createDocument,
+  createStack,
+  database,
+  deleteFixtureRows,
+  ingestUrl,
+  skipReason,
+  useDomainPrefix,
+} from "../ingest-harness.js";
+import { IngestBlockedByVerdict } from "./verdict-gate.js";
+
+useDomainPrefix("contradiction-verdict");
+
+/** The prose of the document every case compiles. */
+const BODY = "El runbook cita la política de retención y también la política de borrado.";
+
+/** What the extraction model answers: two `cita` edges leaving the same subject. */
+const ANSWER = {
+  triplets: [
+    {
+      subject: { type: "document", name: "runbook" },
+      relation: { type: "cita" },
+      object: { type: "policy", name: "política de retención" },
+    },
+    {
+      subject: { type: "document", name: "runbook" },
+      relation: { type: "cita" },
+      object: { type: "policy", name: "política de borrado" },
+    },
+  ],
+  entities: [],
+};
+
+/** What one compile of the fixture document produced, or the refusal it raised. */
+type CompileOutcome = CompiledChunks<{ readonly done: true }> | Error;
+
+/**
+ * Builds an app with the production transaction shape and no classifier.
+ *
+ * @returns The app whose ingest route stores the chunks a compile reads back.
+ */
+function buildApp(): Express {
+  const deps: IngestRouterDependencies = {
+    wrap: createRequestTransactionWrapper(database()),
+    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
+    run: createTransactionRunner(database()),
+    decisions: () => undefined,
+  };
+  const app = express();
+  app.use(express.json({ strict: false }));
+  app.use(createIngestRouter(deps));
+  app.use((_req, res) => {
+    res.status(404).json({ detail: "Not Found" });
+  });
+  app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
+    res.status(500).json({ name: error.name, message: error.message });
+  });
+  return app;
+}
+
+/**
+ * The document's stored chunks, in order, exactly as the compile route reads them back.
+ *
+ * @param tx - The transaction the read runs in; the tenant is bound here.
+ * @param stackId - The Stack that owns the document.
+ * @param documentId - The document whose chunks are read.
+ * @returns One chunk per stored row, ordered by `chunk_index`.
+ */
+async function storedChunks(
+  tx: Database,
+  stackId: string,
+  documentId: string,
+): Promise<readonly CompileChunk[]> {
+  await bindCallerStack(tx, stackId, null);
+  const rows = await tx.execute<{
+    document_id: string;
+    stack_id: string;
+    chunk_index: number;
+    content: string;
+  }>(sql`
+    select document_id, stack_id, chunk_index, content
+    from document_chunks
+    where document_id = ${documentId} and stack_id = ${stackId}
+    order by chunk_index
+  `);
+  return rows.map((row) => ({
+    documentId: row.document_id,
+    stackId: row.stack_id,
+    chunkIndex: row.chunk_index,
+    content: row.content,
+  }));
+}
+
+/**
+ * Ingests one document and compiles it through the seam, with the given engine runtime.
+ *
+ * @param runtime - The contradiction runtime to inject, or absent for the environment's own answer.
+ * @returns What the seam reported, or the refusal it raised.
+ */
+async function compileFixture(runtime?: ContradictionRuntime): Promise<CompileOutcome> {
+  const stackId = await createStack();
+  const documentId = await createDocument(stackId, BODY);
+  setToolResponse([ANSWER]);
+  await request(buildApp()).post(ingestUrl(stackId, documentId)).expect(200);
+  uninstallFetchStub();
+  installFetchStub();
+  const run = createTransactionRunner(database());
+  const params: IngestParams = {
+    ok: true,
+    stackId,
+    docId: documentId,
+    synthesizeDescriptions: false,
+    ontologyContract: "open",
+  };
+  const read = await run(async (tx) => {
+    const document = await findDocument(tx, stackId, documentId);
+    if (document === undefined) throw new Error(`fixture document ${documentId} vanished`);
+    return {
+      document,
+      chunks: await storedChunks(tx, stackId, documentId),
+      catalog: await loadStackCatalog(tx, stackId),
+    };
+  });
+  setToolResponse([ANSWER]);
+  return await compileChunks({
+    chunks: read.chunks,
+    input: { document: read.document, catalog: read.catalog, truncated: false },
+    params,
+    run,
+    readFindings: readStackFindings,
+    ...(runtime === undefined ? {} : { contradictions: runtime }),
+    commitWith: () => Promise.resolve({ done: true } as const),
+  }).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))));
+}
+
+/** The contradiction runtime a configured deployment would hand the rule. */
+function configuredContradictions(): ContradictionRuntime {
+  return {
+    client: scriptedJevClient([contradictionAnswer()]),
+    model: "jev-test",
+    config: parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1" }),
+  };
+}
+
+beforeEach(async () => {
+  await deleteFixtureRows();
+  installFetchStub();
+});
+
+afterEach(async () => {
+  uninstallFetchStub();
+  await deleteFixtureRows();
+});
+
+describe.skipIf(skipReason !== false)("the compile's own diff reaches the contradiction rule", () => {
+  it("refuses the document, naming the contradiction as the HIGH cause of the review", async () => {
+    const outcome = await compileFixture(configuredContradictions());
+
+    expect(outcome).toBeInstanceOf(IngestBlockedByVerdict);
+    const refusal = outcome as IngestBlockedByVerdict;
+    expect(refusal.causes.map((cause) => [cause.rule, cause.threat])).toEqual([
+      ["kg.semantic-contradiction", "HIGH"],
+    ]);
+    expect(refusal.causes[0]?.findingId).toMatch(/^kgf:[0-9a-f]{16}$/);
+  });
+
+  it("composes no contradiction finding when JEV is unconfigured, and proceeds unspent", async () => {
+    const outcome = await compileFixture();
+
+    expect(outcome).not.toBeInstanceOf(Error);
+    const compiled = outcome as CompiledChunks<{ readonly done: true }>;
+    if (compiled.verdict.kind !== "evaluated") throw new Error("the gate offered no verdict");
+    expect(compiled.verdict.verdict.decision).toBe("proceed");
+    expect(compiled.verdict.verdict.causes).toEqual([]);
+    // S4: the recorder saw this compile's own extraction, so an empty System One list below is
+    // evidence about the compile rather than about a recorder nothing ever called.
+    expect(recorded.length).toBeGreaterThan(0);
+    expect(recorded.filter((entry) => entry.url.endsWith(JEV_SYSTEM_ONE_PATH))).toEqual([]);
+  });
+});

@@ -7,12 +7,10 @@
  *
  * Two things are built: the interface a caller satisfies to hand the engine the
  * compile's neighbourhood, and {@link toRelationshipEdges}, the pure projection from
- * database rows. Nothing else. The DB-backed `RelationshipEdgeSource`
- * implementation is deliberately NOT part of MVP 1, because S10 forbids wiring the
- * engine into any existing path: a loader with no caller is dead production code,
- * and the tests would then be the only thing exercising it while the wiring that
- * matters still did not exist. The loader arrives with the wiring, in the unit that
- * decides when the engine runs.
+ * database rows. Nothing else. The DB-backed `RelationshipEdgeSource` implementation
+ * is deliberately NOT here: this module stays the port and the projection, and the
+ * loader lives beside it in `neighbourhood-on-transaction.ts`, published by the unit
+ * that decides when the engine runs rather than by the phase that declared the port.
  *
  * ## The query that implementation will run, and why it needs no migration (S9)
  *

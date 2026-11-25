@@ -46,8 +46,7 @@
  *    verdict throws out of the callback, which rolls the whole write back, and the callers above
  *    translate that one refusal into their status. Because the decision sits INSIDE this
  *    transaction and the decision stage below is outside it, a refusal cannot reach a classifier
- *    either.
- * 3. decision stage — the support questions and then the classification questions, with nothing
+ *    either. 3. decision stage — the support questions and then the classification questions, with nothing
  *    open.
  * 4. WRITE — the classification persistence, and whatever the caller's `commitWith` step adds. It
  *    runs in the SAME transaction on purpose: a caller that writes its own audit blob there keeps
@@ -56,6 +55,21 @@
  * What the gate decided — and, when it could not decide at all, why — travels back on
  * {@link CompiledChunks.verdict}, because a proceed that was never evaluated must not look like
  * one that was.
+ *
+ * ## The semantic contradiction engine judges the SAME diff, in the SAME read
+ *
+ * Stage 2's findings read is COMPOSED here rather than injected as one function: the Stack's own
+ * lint (`readFindings`, unchanged) plus the contradiction engine over the change set this compile
+ * produced (`graphChangeFromCompile(written, ...)`). The composed reader is what
+ * `evaluateVerdictOnTransaction` folds, so a contradiction reaches the verdict through the channel
+ * every other KG rule uses — same timing, same transaction, same `review` decision — and never
+ * through a side channel of its own. Because the reader runs INSIDE the transaction that wrote the
+ * rows, the engine's neighbourhood query sees this compile's uncommitted edges; a read on a second
+ * connection would see the graph as it stood before them.
+ *
+ * An unconfigured deployment composes the same reader and gets the same findings it always got: the
+ * rule answers `[]` before it opens the neighbourhood (`core/lint/semantic-contradiction.ts`), so
+ * nothing is queried and nothing is billed.
  */
 
 import { sql } from "drizzle-orm";
@@ -66,6 +80,12 @@ import {
 } from "../../core/extraction.js";
 import { defaultOntology } from "../../core/default_ontology.js";
 import { normalizeCatalogName } from "../../core/catalog/names.js";
+import { graphChangeFromCompile } from "../../core/contradiction/changeset.js";
+import type { GraphChange } from "../../core/contradiction/types.js";
+import { relationshipEdgesOnTransaction } from "../../core/contradiction/neighbourhood-on-transaction.js";
+import { contradictionRuntime } from "../../core/lint/contradiction-runtime.js";
+import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
+import { detectSemanticContradictions } from "../../core/lint/semantic-contradiction.js";
 import type { StackCatalogResolution } from "../../core/catalog/stack-catalog.js";
 import type { TypeCatalog } from "../../core/catalog/types.js";
 import {
@@ -232,6 +252,14 @@ export interface CompileChunksRequest<TCommitted> {
    * fixture; the accepted-filter and the verdict refold run below the port either way.
    */
   readonly readFindings: FindingReader;
+  /**
+   * The contradiction engine's runtime, or absent when the deployment configured none.
+   *
+   * Injected so a suite can hand it a scripted double, and defaulted to the environment's own
+   * answer ({@link contradictionRuntime}) so the production path needs no second wiring: an
+   * unconfigured deployment resolves `undefined` and the rule answers no findings at zero cost.
+   */
+  readonly contradictions?: ContradictionRuntime | undefined;
   /** The decision runtime, or absent when classification is unconfigured. */
   readonly classification?: ClassificationRuntime;
   /**
@@ -296,6 +324,7 @@ export async function compileChunks<TCommitted>(
 ): Promise<CompiledChunks<TCommitted>> {
   // @cite-anchor: compile-chunks
   const { chunks, input, params, run, classification, commitWith, readFindings } = request;
+  const contradictions = request.contradictions ?? contradictionRuntime();
   // Provider stage: extraction, and the synthesis when it is asked for. No transaction is open
   // here, and none may be: the gate now needs what this produced, so it runs first.
   const processed = await extractAndSynthesize(params, chunks, input.document);
@@ -305,7 +334,9 @@ export async function compileChunks<TCommitted>(
   // therefore unreachable on that path, so a refusal cannot reach a classifier either.
   const { prepared, verdict } = await run(async (tx) => {
     const written = await prepareIngest(tx, { params, input }, processed);
-    const verdict = await evaluateVerdictOnTransaction(tx, readFindings, params.stackId);
+    const change = graphChangeFromCompile(written, params.stackId);
+    const findings = compileFindings(readFindings, change, contradictions);
+    const verdict = await evaluateVerdictOnTransaction(tx, findings, params.stackId);
     // Throwing HERE is the rollback: the runner discards every row this callback wrote.
     refuseUnlessClear(verdict, params.stackId, params.docId);
     return { prepared: written, verdict };
@@ -330,6 +361,37 @@ export async function compileChunks<TCommitted>(
     return commitWith(tx, prepared, report);
   });
   return { prepared, classification: report, committed, verdict };
+}
+
+/**
+ * The findings read this compile hands the gate: the Stack's own lint, plus the contradiction
+ * engine over the diff this compile produced.
+ *
+ * The composition happens HERE, inside the transaction that wrote the graph, for the reason the
+ * module header gives: the engine's neighbourhood query and the Stack's lint have to see the same
+ * rows, and only the caller's transaction can see the ones this compile has not committed yet.
+ *
+ * The contradicting rule's own answer is `[]` when no runtime is configured, and it returns before
+ * it opens the port, so an unconfigured deployment pays neither a query nor a request for it.
+ *
+ * @param readFindings - The injected read of the Stack's own lint findings.
+ * @param change - What this compile wrote, as the change set the engine evaluates.
+ * @param runtime - The engine's runtime, or `undefined` when the deployment configured none.
+ * @returns A reader answering the Stack's findings and the contradictions, in that order.
+ */
+function compileFindings(
+  readFindings: FindingReader,
+  change: GraphChange,
+  runtime: ContradictionRuntime | undefined,
+): FindingReader {
+  return async (tx, stackId) => {
+    const findings = await readFindings(tx, stackId);
+    const contradictions = await detectSemanticContradictions(change, {
+      source: relationshipEdgesOnTransaction(tx),
+      ...(runtime === undefined ? {} : { runtime }),
+    });
+    return [...findings, ...contradictions];
+  };
 }
 
 /**
