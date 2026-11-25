@@ -34,6 +34,19 @@
  * exactly as it does today (S10). Only the literal `"1"`, after trimming, turns the
  * engine on: `"true"`, `"yes"`, `"0"` and a blank value do not, because a truthiness
  * test would enable an engine nobody asked for.
+ *
+ * ## The exclusivity declaration is the setting that decides whether anything is ever
+ * ## detectable (S14)
+ *
+ * `exclusivePredicates` is a caller-supplied DOMAIN judgement, read here only so one
+ * deployment can state it once. It is not a heuristic and this module derives nothing
+ * from it: the semantic guards take it verbatim, and with it empty they decide every
+ * retrieved pair `compatible` (`core/semantic/guards.ts:388-393`). Its default is
+ * therefore the empty list — the shipped engine detects nothing, honestly.
+ *
+ * Duplicates are collapsed and the result is frozen, because the list is handed to a
+ * pure guard evaluator: a mutable list shared with a caller is a decision that can
+ * change between two evaluations of the same pair.
  */
 
 import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
@@ -53,6 +66,17 @@ export interface ContradictionEngineConfig {
   readonly enabled: boolean;
   /** The ceiling on candidates handed to the classifier per change set. */
   readonly maxPairs: number;
+  /**
+   * The predicates the caller declares single-valued, passed verbatim to the semantic
+   * guards (S14).
+   *
+   * The guards OUTRANK the model, so an empty declaration makes every retrieved pair
+   * `compatible` however the model voted; declaring a predicate is what makes a
+   * contradiction detectable at all. Empty is the shipped default and the reason the
+   * engine can honestly report zero contradictions: calling a non-single-valued
+   * relation a contradiction is a domain judgement, not a code decision.
+   */
+  readonly exclusivePredicates: readonly string[];
 }
 
 /** The value of `LLMWIKI_CONTRADICTION_ENGINE` that enables the engine. */
@@ -87,10 +111,27 @@ function readPositiveInt(env: EngineEnv): number {
 }
 
 /**
- * Parses the contradiction engine's configuration (S10).
+ * Reads a comma-separated list, trimmed, without blanks and without duplicates.
+ *
+ * @param env - The environment to read.
+ * @returns The declared entries, frozen; empty when absent or blank.
+ */
+function readStringList(env: EngineEnv, name: string): readonly string[] {
+  const raw = readString(env, name);
+  if (raw === undefined) return Object.freeze([]);
+  const entries = raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  return Object.freeze([...new Set(entries)]);
+}
+
+/**
+ * Parses the contradiction engine's configuration (S10, S14).
  *
  * @param env - The environment to read; defaults to `process.env`.
- * @returns A frozen configuration, disabled unless explicitly enabled.
+ * @returns A frozen configuration, disabled unless explicitly enabled, declaring no
+ * exclusive predicate unless the caller declares one.
  */
 export function parseContradictionEngineConfig(
   env: EngineEnv = process.env,
@@ -98,5 +139,6 @@ export function parseContradictionEngineConfig(
   return Object.freeze({
     enabled: readString(env, "LLMWIKI_CONTRADICTION_ENGINE") === ENABLED_VALUE,
     maxPairs: readPositiveInt(env),
+    exclusivePredicates: readStringList(env, "LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES"),
   });
 }

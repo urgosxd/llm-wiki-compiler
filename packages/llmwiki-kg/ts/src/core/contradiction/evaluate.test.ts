@@ -16,6 +16,19 @@
  * retrieval rather than the classifier the thing that decides the spend.
  *
  * Every test drives `ScriptedJevClient` (S12). Nothing here can reach a vendor.
+ *
+ * X4-X7 pin the exclusivity finding (S14), which is the difference between an engine
+ * that CAN detect a contradiction and one that structurally cannot. Every candidate
+ * this engine retrieves is same-subject/same-predicate/different-object, and for that
+ * shape `evaluateSemanticGuards` decides `compatible` unless the predicate was
+ * declared exclusive (`guards.ts:388-393`); a decided verdict then overrides the
+ * model outright (`assess.ts:252-253`). So X4 pins the honest DEFAULT — the model says
+ * `direct_contradiction` and the assessment still reads `compatible` — and X5 pins the
+ * same pair and the same scripted answer flipping to `direct_contradiction` once the
+ * caller declares `uses` exclusive. X6 proves the declaration survives the whole
+ * engine run rather than only `evaluateCandidates`, and X7 proves it changes the
+ * verdict WITHOUT changing the spend: the declaration is a parameter, not an extra
+ * question, so the request count is identical either way.
  */
 
 import { describe, expect, it } from "vitest";
@@ -181,5 +194,79 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
 
     expect(results).toEqual([]);
     expect(client.requests).toEqual([]);
+  });
+});
+
+/** A vendor-shaped response whose classification answer is deliberately `direct_contradiction`. */
+function contradicting(): JevDecisionResponse {
+  return vendorResponse({
+    classification: choiceAnswer("direct_contradiction", { direct_contradiction: 0.8, compatible: 0.2 }, 0.9),
+    severity: choiceAnswer("severe", { severe: 0.8, moderate: 0.2 }, 0.9),
+    sufficiency: noulAnswer(0.9),
+  });
+}
+
+/** Two edges under one ASSERTION-shaped predicate, i.e. exactly what retrieval emits. */
+function usagePair(): readonly RelationshipEdge[] {
+  return [edge("e1", "uses", "obj-redis"), edge("e2", "uses", "obj-postgres")];
+}
+
+/** One engine run over the usage pair under the switch on plus the given declaration. */
+async function engineVerdict(env: Record<string, string>): Promise<string | undefined> {
+  const client = scriptedJevClient([contradicting()]);
+  const config = parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1", ...env });
+  const [result] = await runContradictionEngine(
+    { change: CHANGE, source: new StubEdgeSource(usagePair()) },
+    { config, client, model: MODEL },
+  );
+  return result?.assessment.classification;
+}
+
+describe("the declaration decides the verdict (S14)", () => {
+  it("overrides the model with compatible when the caller declared no exclusivity", async () => {
+    const client = scriptedJevClient([contradicting()]);
+
+    const [result] = await evaluateCandidates(candidatesOf(usagePair()), {
+      client,
+      model: MODEL,
+      exclusivePredicates: [],
+    });
+
+    expect(result?.assessment.classification).toBe("compatible");
+    expect(client.requests).toHaveLength(1);
+  });
+
+  it("keeps the model's contradiction when the caller declared the predicate exclusive", async () => {
+    const client = scriptedJevClient([contradicting()]);
+
+    const [result] = await evaluateCandidates(candidatesOf(usagePair()), {
+      client,
+      model: MODEL,
+      exclusivePredicates: ["uses"],
+    });
+
+    expect(result?.assessment.classification).toBe("direct_contradiction");
+  });
+
+  it("threads the declaration through a full engine run, both halves", async () => {
+    const declared = await engineVerdict({ LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES: "uses" });
+    const silent = await engineVerdict({});
+
+    expect(declared).toBe("direct_contradiction");
+    expect(silent).toBe("compatible");
+  });
+});
+
+describe("the declaration does not change the spend (S14)", () => {
+  it("asks the classifier once per candidate either way", async () => {
+    const declaredClient = scriptedJevClient([contradicting()]);
+    const plainClient = scriptedJevClient([contradicting()]);
+    const candidates = candidatesOf(usagePair());
+
+    await evaluateCandidates(candidates, { client: declaredClient, model: MODEL, exclusivePredicates: ["uses"] });
+    await evaluateCandidates(candidates, { client: plainClient, model: MODEL, exclusivePredicates: [] });
+
+    expect(declaredClient.requests).toHaveLength(1);
+    expect(declaredClient.requests).toHaveLength(plainClient.requests.length);
   });
 });

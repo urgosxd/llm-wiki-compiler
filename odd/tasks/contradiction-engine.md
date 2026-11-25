@@ -98,6 +98,14 @@ Files under 400 lines excluding comments; functions under 40; tests under 400 an
 
 Evidence verifier, conflict registry, result fusion, RDF adapter, SHACL, OWL reasoner, policy engine, trusted graph view: MVP 2, MVP 3, MVP 4 and the optional OWL reasoner respectively. Also not built: any wiring into `core/lint/lint-stack.ts`, any HIGH threat mapping, any LLM normalizer, any persistence of claims or conflicts, any change to the functional-relation allowlist.
 
+### S14 — Exclusivity is the declaration that makes a contradiction detectable
+
+Established empirically, not assumed: for two claims sharing subject and predicate with DIFFERENT objects, evaluateSemanticGuards (guards.ts:388-393) decides compatible with basis distinct_object unless the predicate appears in the caller's exclusivePredicates (guards.ts:329-331), and a decided verdict overrides the model outright (assess.ts:252-253). Pinned by guards.test.ts:367 and assess.test.ts:260.
+
+Consequence for this engine: every candidate it generates is same-subject/same-predicate/different-object, so with no exclusivity declared it can never emit a contradiction. MVP 1 therefore exposes exclusivePredicates as a CALLER-SUPPLIED input, defaulting to empty, threaded to assessSemanticConflict. The empty default means the shipped engine detects nothing, and that is correct behaviour rather than a bug: the guards refuse to call a non-single-valued relation a contradiction, which is the same judgement that leaves FUNCTIONAL_RELATION_TYPES empty.
+
+Exclusivity is a pure parameter of assessSemanticConflict (assess.ts:89): no schema column, no file and no new index are required. The relation-type allowlist stays empty and unseeded.
+
 ## Tasks
 
 T1 — write this document — S1-S13 — route: worker — commit: docs
@@ -106,6 +114,7 @@ T3 — pure candidate grouping over retrieved edges — S1, S6, S9 — route: wo
 T4 — read-only neighbourhood loader (SQL over indexed columns) — S1, S6, S9 — route: worker — commit: feat
 T5 — claim normalizer, graph edges to SemanticClaim — S2, S7 — route: worker — commit: feat
 T6 — JEV-backed evaluation over retrieved pairs, off by default, injected client only — S6, S8, S10, S12 — route: worker — commit: feat
+T5b — thread caller-supplied exclusivity so a contradiction is detectable — S14, S6 — route: worker — commit: feat
 T7 — colocated tests for every file, gates, no full suite — S12 — route: worker — commit: test
 
 ## Log
@@ -142,3 +151,11 @@ Report: Under 500 tokens: per slice the commit SHA, files, authored lines, S# co
 2. The graph diff is taken at routes/ingest/compile-chunks.ts:294 from CompiledChunks.prepared.entityIds. packages/wiki compile() is Promise<void> and its CompileResult has counts only, so the seam is the only place it exists. Deletions are not representable; S5 records that limit.
 3. Claims are not persisted and the relation table has no polarity/modality/context, so normalization projects structural constants and MVP 1 persists nothing. No migration is required, because idx_rels_stack/from/to already cover the neighbourhood query.
 4. The LLM normalizer and evidence attachment move to MVP 2 per the human's own staging; MVP 1 normalizes structurally and the only billable call stays the single JEV request.
+
+### L3 - the exclusivity finding, and what it costs
+
+A worker implementing T5 reported that the candidate rule was being overridden by the semantic unit's own guards. Verified independently against guards.ts:365-425 and assess.ts:231-253, and by running the semantic suite (exit 0, 86 tests) in a scratch copy: CONFIRMED. Rule 3 (guards.ts:388-393) decides compatible/distinct_object for same-subject/same-predicate/different-object, so the engine emitted compatible for every pair and could not reach direct_contradiction.
+
+Decision: thread exclusivePredicates as a caller-supplied parameter, defaulting to empty, and pin both halves (X4 honest default, X5 detection when declared). The allowlist FUNCTIONAL_RELATION_TYPES stays empty and unseeded, per S6. No schema change, because the lever is a pure parameter of assessSemanticConflict.
+
+Consequence a human must weigh before any lint wiring: with the shipped default the engine reports zero contradictions. Detecting real ones requires somebody to declare which relation types are single-valued, which is a domain judgement no amount of code can make. That belongs with the S11 HIGH-tier decision rather than with this unit.

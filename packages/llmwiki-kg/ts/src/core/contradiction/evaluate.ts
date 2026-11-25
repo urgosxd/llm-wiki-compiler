@@ -46,6 +46,18 @@
  * at once turns a bound on REQUESTS into a bound on CONCURRENCY against a shared
  * vendor quota. Sequential keeps the order, keeps the request count equal to the
  * candidate count, and keeps a failure attributable to one pair.
+ *
+ * ## The exclusivity declaration, and why the engine can honestly report zero (S14)
+ *
+ * Every candidate this module evaluates is same-subject/same-predicate/different-object,
+ * and for that shape the semantic guards decide `compatible` unless the caller
+ * declared the predicate exclusive (`core/semantic/guards.ts:388-393`); a decided
+ * verdict then overrides the model outright (`core/semantic/assess.ts:252-253`). So
+ * the declaration is not a refinement of the verdict — it is the difference between an
+ * engine that CAN report a contradiction and one that structurally cannot. This module
+ * threads it through unchanged and never re-derives it from the graph: which relations
+ * are single-valued is the caller's declaration, and with none declared the engine
+ * reports zero contradictions, which is correct behaviour rather than a defect.
  */
 
 import { assessSemanticConflict } from "../semantic/assess.js";
@@ -70,6 +82,15 @@ export interface EvaluateCandidatesDeps {
   readonly evidenceIds?: readonly string[];
   /** Ceiling on candidates handed to the classifier; defaults to the house bound. */
   readonly maxPairs?: number;
+  /**
+   * The predicates the caller declares single-valued, passed verbatim to the guards (S14).
+   *
+   * The guards outrank the model: with this empty or absent, every retrieved pair is
+   * assessed `compatible` however the model voted, so the declaration is what makes a
+   * contradiction detectable and the empty default is why a shipped engine reports
+   * zero. Absent and empty are the same input to the guards.
+   */
+  readonly exclusivePredicates?: readonly string[];
 }
 
 /** One candidate together with the classifier's opinion about it. */
@@ -100,6 +121,8 @@ export interface RunContradictionEngineDeps {
   readonly selectEvidence?: (ids: readonly string[]) => readonly string[];
   /** Evidence the caller already validated; empty in MVP 1 (S7). */
   readonly evidenceIds?: readonly string[];
+  /** The caller's exclusivity declaration, passed through unchanged (S14). */
+  readonly exclusivePredicates?: readonly string[];
 }
 
 /**
@@ -122,6 +145,10 @@ function classifierDeps(deps: EvaluateCandidatesDeps): SemanticAssessmentDeps {
  * The two claims are the pair's own edges, normalized with the stack those edges
  * belong to, so the context of both sides is the stack the compile wrote into.
  *
+ * `exclusivePredicates` is forwarded only when the caller actually declared one: the
+ * semantic input declares the field optional, and an empty array and an absent field
+ * are the same input to the guards, so the absent form is the honest one.
+ *
  * @param candidate - The pair to assess.
  * @param deps - The evaluation dependencies.
  * @param evidenceIds - The caller's already-validated evidence ids.
@@ -133,11 +160,13 @@ function assessCandidate(
   evidenceIds: readonly string[],
 ): Promise<SemanticConflictAssessment> {
   const { touchedEdge, peerEdge } = candidate;
+  const exclusivePredicates = deps.exclusivePredicates ?? [];
   return assessSemanticConflict(
     {
       claimA: normalizeEdge(touchedEdge, touchedEdge.stackId),
       claimB: normalizeEdge(peerEdge, peerEdge.stackId),
       evidenceIds,
+      ...(exclusivePredicates.length === 0 ? {} : { exclusivePredicates }),
     },
     classifierDeps(deps),
   );
@@ -184,5 +213,6 @@ export async function runContradictionEngine(
     maxPairs: deps.config.maxPairs,
     ...(deps.selectEvidence === undefined ? {} : { selectEvidence: deps.selectEvidence }),
     ...(deps.evidenceIds === undefined ? {} : { evidenceIds: deps.evidenceIds }),
+    exclusivePredicates: deps.config.exclusivePredicates,
   });
 }

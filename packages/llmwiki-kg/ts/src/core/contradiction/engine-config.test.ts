@@ -12,6 +12,15 @@
  * nobody chose. F3 pins the fallback of the numeric hint, which is a bound rather
  * than a correctness setting: "0", "-5" and "abc" cannot spend more or less than the
  * house default.
+ *
+ * X1-X3 pin the THIRD setting this unit gained (S14): `exclusivePredicates`, the
+ * caller's declaration of which predicates are single-valued. The default is the
+ * EMPTY list, and that is the honest shipped behaviour rather than a placeholder:
+ * with nothing declared the semantic guards decide every retrieved pair `compatible`,
+ * so the engine reports zero contradictions. X2 pins the CSV reading (trim, drop
+ * blanks, blank means empty) and X3 pins that the result is frozen and de-duplicated,
+ * because it is handed to a pure guard evaluator that must not see a list mutate
+ * underneath it.
  */
 
 import { describe, expect, it } from "vitest";
@@ -26,7 +35,7 @@ interface EnvCase {
 
 describe("parseContradictionEngineConfig: off by default (S10)", () => {
   it("leaves the engine disabled with the house pair ceiling when nothing is set", () => {
-    expect(parseContradictionEngineConfig({})).toEqual({ enabled: false, maxPairs: 200 });
+    expect(parseContradictionEngineConfig({})).toEqual({ enabled: false, maxPairs: 200, exclusivePredicates: [] });
   });
 
   it("enables the engine only for exactly \"1\", after trimming", () => {
@@ -64,5 +73,27 @@ describe("parseContradictionEngineConfig: the pair ceiling (S10, S12)", () => {
 
     expect(maxPairs).toEqual(values.map(() => DEFAULT_MAX_CANDIDATE_PAIRS));
     expect(DEFAULT_MAX_CANDIDATE_PAIRS).toBe(200);
+  });
+});
+
+describe("parseContradictionEngineConfig: the exclusivity declaration (S14)", () => {
+  it("declares no exclusive predicate by default, so the engine detects nothing", () => {
+    expect(parseContradictionEngineConfig({}).exclusivePredicates).toEqual([]);
+  });
+
+  it("reads a comma-separated list, trimming entries and dropping the empty ones", () => {
+    const parsed = ["uses,requires", "uses, ,requires", ""].map(
+      (value) => parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES: value }).exclusivePredicates,
+    );
+
+    expect(parsed).toEqual([["uses", "requires"], ["uses", "requires"], []]);
+  });
+
+  it("returns a frozen list with duplicates collapsed to one entry", () => {
+    const declared = parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES: "uses,uses" })
+      .exclusivePredicates;
+
+    expect(declared).toEqual(["uses"]);
+    expect(Object.isFrozen(declared)).toBe(true);
   });
 });
