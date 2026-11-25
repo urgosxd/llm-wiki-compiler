@@ -20,6 +20,11 @@
  * Deliberately absent, because they are MVP 2-4: the evidence verifier, the conflict
  * registry, result fusion, the RDF adapter, SHACL, the OWL reasoner, the policy
  * engine and the trusted graph view (S13).
+ *
+ * `severity.ts` is the reporting gate that decides which assessments are reported as
+ * findings (S17). It is published here because it is part of the engine's answer, not
+ * because a caller is expected to apply it a second time: the run result already
+ * carries its record.
  */
 
 export * from "./types.js";
@@ -27,5 +32,6 @@ export * from "./changeset.js";
 export * from "./candidates.js";
 export * from "./normalize.js";
 export * from "./neighbourhood.js";
+export * from "./severity.js";
 export * from "./evaluate.js";
 export * from "./engine-config.js";

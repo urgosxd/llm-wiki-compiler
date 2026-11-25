@@ -46,9 +46,9 @@ import type {
   PreparedWrite,
 } from "../../dimensions/types.js";
 import { createWikiStoreDimension } from "../../dimensions/wiki/database.js";
-import { contradictionKey, evidenceFingerprint } from "../../linter/contradiction-key.js";
+import { EMPTY_EVIDENCE_FINGERPRINT } from "../../dimensions/review-hold.js";
 import { stampLintFindingIds } from "../../linter/finding-id.js";
-import type { Contradiction, LintResult } from "../../linter/types.js";
+import type { LintResult } from "../../linter/types.js";
 import type { DimensionsPort } from "../../sdk/core-types.js";
 import { ACCEPTANCES_FILE, PENDING_RESOLUTIONS_DIR } from "../../utils/constants.js";
 import { ingestSourceWithDimensions } from "../ingest/service.js";
@@ -64,30 +64,6 @@ const MOTIVE = "the two claims describe different releases of the same product";
 /** Bodies long enough to clear the ingest's minimum source length. */
 const BODY_A = "Alpha states that the release gate is open, and it says so at length in this document.";
 const BODY_B = "Beta states that the release gate is closed, and it says so at length in this document.";
-/** The disagreement both sources re-detect. Its KEY is the sides sorted, its evidence is separate. */
-const CONTRADICTION: Contradiction = {
-  sides: [
-    { identity: "assert:gate-is-open", evidence: ["sources/alpha.md:1"] },
-    { identity: "assert:gate-is-closed", evidence: ["sources/beta.md:1"] },
-  ],
-};
-/** A second, unrelated disagreement, so one document can carry two of them. */
-const OTHER_CONTRADICTION: Contradiction = {
-  sides: [
-    { identity: "assert:owner-is-ana", evidence: ["sources/alpha.md:7"] },
-    { identity: "assert:owner-is-bruno", evidence: ["sources/beta.md:7"] },
-  ],
-};
-/**
- * The `ev1:` fingerprint of an EMPTY evidence set: what a decision about a finding with no
- * contradiction covers (S10 fingerprints a contradiction's evidence, and a `wf:` fallback has none).
- */
-const NO_EVIDENCE_FINGERPRINT = evidenceFingerprint({
-  sides: [
-    { identity: "", evidence: [] },
-    { identity: "", evidence: [] },
-  ],
-});
 /** Every scratch parent this suite created, removed in teardown. */
 const parents: string[] = [];
 
@@ -225,17 +201,21 @@ async function runIngest(request: IngestRequest): Promise<IngestRun> {
   return { error, log };
 }
 
-/** One `HIGH`-threat contradiction finding, shaped like the report a rule will produce. */
-function contradictionFinding(contradiction: Contradiction, overrides: Partial<LintResult> = {}): LintResult {
+/** One `HIGH`-threat blocking finding, shaped like the report a rule will produce. */
+function blockingFinding(overrides: Partial<LintResult> = {}): LintResult {
   return {
     rule: "contradicted-page",
     severity: "error",
     threat: "HIGH",
     file: "sources/beta.md",
     message: "two pages assert incompatible things about the release gate",
-    contradiction,
     ...overrides,
   };
+}
+
+/** The key one finding resolves by: its own stamped id (S1). */
+function keyOf(finding: LintResult, stackId: string = STACK_ID): string {
+  return stampLintFindingIds(stackId, [finding])[0]!.id;
 }
 
 /** One `HIGH`-threat finding that names NO contradiction, so it resolves on its `wf:` id (S1). */
@@ -255,11 +235,11 @@ interface Decision {
   readonly evidenceFingerprint: string;
 }
 
-/** The decision a justify records for one contradiction: its key and the evidence it covered. */
-function decisionOf(contradiction: Contradiction): Decision {
+/** The decision a justify records for one finding: its key and the evidence it covered. */
+function decisionOf(finding: LintResult): Decision {
   return {
-    resolutionKey: contradictionKey(contradiction),
-    evidenceFingerprint: evidenceFingerprint(contradiction),
+    resolutionKey: keyOf(finding),
+    evidenceFingerprint: EMPTY_EVIDENCE_FINGERPRINT,
   };
 }
 
@@ -282,11 +262,11 @@ async function ingestAfterDecision(options: {
   readonly root: string;
   readonly source: string;
   readonly findings?: readonly LintResult[];
-  readonly accepted?: Contradiction;
+  readonly accepted?: LintResult;
   readonly ingestStackId?: string;
 }): Promise<IngestRun> {
-  await recordDecision({ root: options.root, decision: decisionOf(options.accepted ?? CONTRADICTION) });
-  const findings = options.findings ?? [contradictionFinding(options.accepted ?? CONTRADICTION)];
+  await recordDecision({ root: options.root, decision: decisionOf(options.accepted ?? blockingFinding()) });
+  const findings = options.findings ?? [blockingFinding(options.accepted ?? blockingFinding())];
   return runIngest({
     root: options.root,
     source: options.source,
@@ -340,22 +320,23 @@ async function blockedToken(options: { readonly root: string; readonly source: s
   const run = await runIngest({
     root: options.root,
     source: options.source,
-    findings: [contradictionFinding(CONTRADICTION)],
+    findings: [blockingFinding()],
   });
   const token = String(blockedOf(run).pending?.token);
   await expectRolledBack(run, options.root);
   return token;
 }
 
-describe("an accepted contradiction stays resolved for another source (S5)", () => {
+describe("an accepted finding stays resolved for another source (S5)", () => {
   it("commits the second source instead of blocking, and rewrites no decision", async () => {
     const { root, alpha, beta } = await makeProject();
     const token = await blockedToken({ root, source: alpha });
-    await recordDecision({ root, decision: decisionOf(CONTRADICTION) });
+    await recordDecision({ root, decision: decisionOf(blockingFinding()) });
     const decisions = await acceptanceBytes(root);
 
-    // A DIFFERENT source re-detects the same disagreement: this ingest must COMMIT, not block.
-    const second = await runIngest({ root, source: beta, findings: [contradictionFinding(CONTRADICTION)] });
+    // A DIFFERENT source re-reports the same finding — same content tuple, so the same key — and
+    // this ingest must COMMIT, not block.
+    const second = await runIngest({ root, source: beta, findings: [blockingFinding()] });
 
     await expectCommitted(second, root, BODY_B);
     // Suppression read the decisions and wrote none: no second hold, and the document is untouched.
@@ -363,25 +344,22 @@ describe("an accepted contradiction stays resolved for another source (S5)", () 
     expect(await acceptanceBytes(root)).toBe(decisions);
   }, 30_000);
 
-  it("blocks again once the evidence has grown, because the acceptance is stale (S10)", async () => {
+  it("blocks again when the recorded decision covered different evidence (S10)", async () => {
     const { root, beta } = await makeProject();
-    // Same two sides — so the SAME contradiction key — with one more identity behind them.
-    const grown: Contradiction = {
-      sides: [
-        CONTRADICTION.sides[0],
-        {
-          identity: CONTRADICTION.sides[1].identity,
-          evidence: [...CONTRADICTION.sides[1].evidence, "sources/late.md:9"],
-        },
-      ],
-    };
+    const finding = blockingFinding();
+    // The same key, recorded against an evidence population this report no longer matches: a
+    // decision that covered something else must not silence the finding it does not describe.
+    await recordDecision({
+      root,
+      decision: { resolutionKey: keyOf(finding), evidenceFingerprint: "ev1:0123456789abcdef" },
+    });
 
-    const run = await ingestAfterDecision({ root, source: beta, findings: [contradictionFinding(grown)] });
+    const run = await runIngest({ root, source: beta, findings: [finding] });
 
     const error = blockedOf(run);
     await expectRolledBack(run, root);
-    // Asked again, about the grown disagreement: the human is not silently overridden.
-    expect(error.pending?.resolutionKeys).toEqual([contradictionKey(CONTRADICTION)]);
+    // Asked again, about the changed evidence: the human is not silently overridden.
+    expect(error.pending?.resolutionKeys).toEqual([keyOf(finding)]);
     expect(await pendingFiles(root)).toHaveLength(1);
   }, 30_000);
 });
@@ -393,7 +371,7 @@ describe("a decision is taken for one Stack and no other (S7)", () => {
     const run = await ingestAfterDecision({ root, source: beta, ingestStackId: OTHER_STACK_ID });
 
     await expectRolledBack(run, root);
-    expect(await findAcceptance(root, OTHER_STACK_ID, contradictionKey(CONTRADICTION))).toBeNull();
+    expect(await findAcceptance(root, OTHER_STACK_ID, keyOf(blockingFinding(), OTHER_STACK_ID))).toBeNull();
   }, 30_000);
 });
 
@@ -403,10 +381,10 @@ describe("a rejection records nothing, so the finding re-reports (S3, S5)", () =
     const token = await blockedToken({ root, source: alpha });
 
     const outcome = await rejectPendingResolution(root, { token, motive: MOTIVE });
-    expect(outcome.resolutionKeys).toEqual([contradictionKey(CONTRADICTION)]);
-    expect(await findAcceptance(root, STACK_ID, contradictionKey(CONTRADICTION))).toBeNull();
+    expect(outcome.resolutionKeys).toEqual([keyOf(blockingFinding())]);
+    expect(await findAcceptance(root, STACK_ID, keyOf(blockingFinding()))).toBeNull();
 
-    const second = await runIngest({ root, source: beta, findings: [contradictionFinding(CONTRADICTION)] });
+    const second = await runIngest({ root, source: beta, findings: [blockingFinding()] });
 
     blockedOf(second);
     await expectRolledBack(second, root);
@@ -419,7 +397,7 @@ describe("a damaged acceptance document never silences a finding (S5)", () => {
     await mkdir(path.dirname(path.join(root, ACCEPTANCES_FILE)), { recursive: true });
     await writeFile(path.join(root, ACCEPTANCES_FILE), "{ not json", "utf-8");
 
-    const run = await runIngest({ root, source: beta, findings: [contradictionFinding(CONTRADICTION)] });
+    const run = await runIngest({ root, source: beta, findings: [blockingFinding()] });
 
     blockedOf(run);
     await expectRolledBack(run, root);
@@ -433,7 +411,7 @@ describe("a finding with no contradiction is suppressible by its own key, and on
     expect(fallbackKey).toMatch(/^wf:[0-9a-f]{16}$/);
     await recordDecision({
       root,
-      decision: { resolutionKey: fallbackKey, evidenceFingerprint: NO_EVIDENCE_FINGERPRINT },
+      decision: { resolutionKey: fallbackKey, evidenceFingerprint: EMPTY_EVIDENCE_FINGERPRINT },
     });
 
     const acceptedHere = await runIngest({ root, source: beta, findings: [plainFinding()] });
@@ -450,21 +428,25 @@ describe("a finding with no contradiction is suppressible by its own key, and on
   }, 30_000);
 });
 
-describe("suppressing one contradiction does not silence another (S5)", () => {
-  it("blocks on the unaccepted disagreement and holds only that one", async () => {
+describe("suppressing one finding does not silence another (S5)", () => {
+  it("blocks on the unaccepted finding and holds only that one", async () => {
     const { root, beta } = await makeProject();
-    const findings = [
-      contradictionFinding(CONTRADICTION, { file: "sources/alpha.md" }),
-      contradictionFinding(OTHER_CONTRADICTION),
-    ];
+    const accepted = blockingFinding({ file: "sources/alpha.md" });
+    const open = blockingFinding({ file: "sources/gamma.md" });
 
-    const run = await ingestAfterDecision({ root, source: beta, findings });
+    const run = await ingestAfterDecision({
+      root,
+      source: beta,
+      findings: [accepted, open],
+      accepted,
+    });
 
     const error = blockedOf(run);
     await expectRolledBack(run, root);
     // Exactly the remaining decision, and one remediation entry: the suppressed finding is gone
-    // from the question rather than answered by proxy.
-    expect(error.pending?.resolutionKeys).toEqual([contradictionKey(OTHER_CONTRADICTION)]);
+    // from the question rather than answered by proxy. Suppression is per KEY and not per rule —
+    // both findings name the same rule, and only one of them was decided.
+    expect(error.pending?.resolutionKeys).toEqual([keyOf(open)]);
     expect(error.pending?.remediation).toHaveLength(1);
     expect(await pendingFiles(root)).toHaveLength(1);
   }, 30_000);

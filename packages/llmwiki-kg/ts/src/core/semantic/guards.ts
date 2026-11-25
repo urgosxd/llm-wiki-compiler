@@ -29,14 +29,29 @@
  *    `validFrom`/`validTo` is `temporal_change`. Second for the same reason: S6
  *    names a temporal window as a non-contradiction, and one claim replacing another
  *    over time is the expected shape of knowledge, not a conflict.
- * 3. `distinct_object` — same subject and predicate, both objects present and
- *    different, and nothing asserts the predicate exclusive: `compatible`. S7's
- *    example, `uses PostgreSQL` / `uses Redis`.
- * 4. `exclusive_predicate` — the same pair, but a retrieved source asserts the
- *    predicate exclusive: the pair is OPEN with `compatible` and `equivalent`
- *    excluded. The guards never invent exclusivity; when a source asserts it, the
+ * 3. `exclusive_predicate` — same subject and predicate, both objects present and
+ *    different, and a retrieved source asserts the predicate SINGLE-VALUED: the pair
+ *    is OPEN with `compatible` and `equivalent` excluded, because the objects cannot
+ *    both hold. The guards never invent exclusivity; when a source asserts it the
  *    structural answer is not available and the relation needs a judgement.
- * 5. `opposed_polarity` — same subject, predicate, object and context whose
+ * 4. `multi_valued_predicate` — the same pair, and the caller declared the predicate
+ *    MULTI-VALUED: `compatible`. This is the one cardinality a declaration settles,
+ *    because two objects under one predicate is exactly what the declaration says to
+ *    expect.
+ * 5. `unsettled` — the same pair, and the caller declared NOTHING about the
+ *    predicate: OPEN with `compatible` and `equivalent` excluded. An undeclared
+ *    predicate is not evidence that a collision is benign, so the fields do not
+ *    settle it and the judgement is asked — with the two readings that would answer
+ *    the question by fiat ruled out (S15).
+ *
+ *    Rules 3, 4 and 5 are ONE branch with three states, not three independent rules,
+ *    and the order inside it is the precedence: an asserted single-valuedness is a
+ *    positive statement, a declared multi-valuedness is another, and the absence of
+ *    any declaration outranks neither. Before S15 the branch had states 3 and 5 only,
+ *    with 5 deciding `compatible` — which made the functional-collision shape
+ *    unjudgeable, because a decided verdict outranks the model
+ *    (`assess.ts:252-253`) and both declarations are empty in the shipped state.
+ * 6. `opposed_polarity` — same subject, predicate, object and context whose
  *    `modality:polarity` pair the opposition table lists: `direct_contradiction`.
  *    Table membership ALONE decides it. The table is keyed on `modality:polarity`, so
  *    its keys already carry polarity and there is no second polarity test: a separate
@@ -63,10 +78,10 @@
  *    decided from one table entry rather than from the absence of opposition.
  *    Not-opposed means "no contradiction asserted"; it does NOT mean "compatible", and
  *    reading it that way would bless a permission against a prohibition.
- * 7. Anything else is OPEN with nothing excluded: the fields do not settle the
+ * 8. Anything else is OPEN with nothing excluded: the fields do not settle the
  *    relation, and an unsettled relation is left to the judgement, not guessed.
  *
- * Rule 6 sits after rule 5 because opposition is the stronger statement: a pair is
+ * Rule 7 sits after rule 6 because opposition is the stronger statement: a pair is
  * accused before it is blessed, and an asserted contradiction may never be outranked
  * by a granted compatibility. The two tables are also disjoint, so no pair can reach
  * both and the order records the precedence rather than breaking a tie.
@@ -98,10 +113,10 @@
  *
  * Both verdict kinds carry a basis. A decided verdict names the structural fact that
  * settled it, and an open verdict names why it stayed open: `exclusive_predicate`
- * when a source asserted the predicate exclusive, `unsettled` when the fields simply
- * do not settle the relation. `unsettled` lives on the open variant only — it is not
- * a reason for deciding anything — so a later policy can tell a structural fact, a
- * ruled-out reading and a genuinely open question apart from one field.
+ * when a source asserted the predicate single-valued, `unsettled` when the fields
+ * simply do not settle the relation. `unsettled` lives on the open variant only — it
+ * is not a reason for deciding anything — so a later policy can tell a structural
+ * fact, a ruled-out reading and a genuinely open question apart from one field.
  */
 
 import { orderClaimPair } from "./pair.js";
@@ -112,8 +127,14 @@ import type { SemanticClaim, SemanticClassification } from "./types.js";
  *
  * - `context_divergence` — differing `domainId`, `environment` or `version`.
  * - `temporal_divergence` — differing `validFrom`/`validTo` with context otherwise shared.
- * - `distinct_object` — same subject and predicate over two different objects (S7).
- * - `exclusive_predicate` — the reason the distinct-object pair stayed open instead.
+ * - `distinct_object` — RETIRED, retained only so a consumer that names it still
+ *   compiles. It was the decided basis for two different objects under one predicate,
+ *   which is now the three-state branch (rules 3-5): the guard no longer decides a
+ *   functional collision nobody declared anything about (S15).
+ * - `exclusive_predicate` — the predicate was declared single-valued, so the pair
+ *   stayed open.
+ * - `multi_valued_predicate` — the predicate was declared multi-valued, which settles
+ *   two objects under it as `compatible` (S15).
  * - `opposed_polarity` — opposite polarity with opposed modality (S4).
  * - `compatible_modality` — opposite polarity with a modality pair the design
  *   declares compatible (S5).
@@ -127,6 +148,7 @@ export type SemanticClassificationBasis =
   | "temporal_divergence"
   | "distinct_object"
   | "exclusive_predicate"
+  | "multi_valued_predicate"
   | "opposed_polarity"
   | "compatible_modality";
 
@@ -162,6 +184,15 @@ export interface GuardInput {
    * registry, so the caller supplies this and the guards never invent exclusivity.
    */
   readonly exclusivePredicates?: readonly string[];
+  /**
+   * Predicates the caller declares MULTI-VALUED: two objects under one of them is
+   * expected, not a collision (S15).
+   *
+   * The third state of the branch below. Absent or empty means NO declaration, which
+   * is UNKNOWN cardinality — not multi-valued, and not single-valued — so the pair is
+   * left to the judgement. Neither list is ever seeded by this module.
+   */
+  readonly multiValuedPredicates?: readonly string[];
 }
 
 /** A `modality:polarity` key, the unit the opposition table is written in. */
@@ -331,6 +362,26 @@ function isExclusivePredicate(predicate: string, exclusivePredicates: readonly s
 }
 
 /**
+ * Whether the caller declared the predicate multi-valued (S15).
+ *
+ * Exported because the engine asks this question one step EARLIER than the guards
+ * do: a predicate declared multi-valued is a structural non-contradiction, so the
+ * engine skips such a pair BEFORE the billable request instead of paying for an
+ * answer the guards would then override. One lookup with one answer, so the two
+ * callers cannot disagree about what the declaration means.
+ *
+ * @param predicate - The predicate to look up.
+ * @param multiValuedPredicates - The predicates the caller declared multi-valued.
+ * @returns `true` only when the caller named this predicate.
+ */
+export function isDeclaredMultiValued(
+  predicate: string,
+  multiValuedPredicates: readonly string[] | undefined,
+): boolean {
+  return multiValuedPredicates?.includes(predicate) ?? false;
+}
+
+/**
  * A decided verdict.
  *
  * @param classification - The classification the guard decided.
@@ -342,10 +393,15 @@ function decided(classification: SemanticClassification, basis: SemanticClassifi
 }
 
 /**
- * The classifications an asserted exclusivity rules out for a distinct-object pair.
+ * The classifications a functional collision rules out, whoever settles it (S15).
  *
- * Both readings claim the pair can sit together, which an exclusive predicate
- * contradicts by definition — the objects cannot both hold.
+ * Both readings claim the two objects can both hold, which is precisely the question
+ * the collision was retrieved to ask — so neither is available while the pair is
+ * open, whether it opened on an asserted single-valuedness or on nobody having
+ * declared anything. The name still says exclusivity because that is the assertion
+ * that established the list; the UNKNOWN state reuses it so a model answering
+ * `compatible` there becomes `insufficient_information` instead of quietly
+ * reinstating the guess this branch removed.
  */
 const EXCLUSIVE_PREDICATE_EXCLUSIONS: readonly SemanticClassification[] = Object.freeze([
   "compatible",
@@ -382,18 +438,27 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
   const bothObjectsNamed = claimA.objectId !== undefined && claimB.objectId !== undefined;
   const distinctObjects = bothObjectsNamed && claimA.objectId !== claimB.objectId;
 
-  // 3 and 4. Two different objects under one subject and predicate are compatible
-  //    (S7) — unless a retrieved source asserts the predicate exclusive, in which
-  //    case the structure cannot answer and the pair opens (S7).
+  // 3, 4 and 5. One branch, three states of predicate CARDINALITY, and the verdict
+  //    follows the caller's declaration rather than a guess (S15). Declared
+  //    single-valued opens the pair: the objects cannot both hold. Declared
+  //    multi-valued settles it: two objects are what the declaration expects. Nothing
+  //    declared is UNKNOWN, and unknown opens the pair for the model to judge with
+  //    both compatible readings excluded — an undeclared predicate is not evidence
+  //    that a collision is benign, and letting the model answer `compatible` would be
+  //    the same guess under a new name.
   if (sameSubjectAndPredicate && distinctObjects) {
-    return isExclusivePredicate(claimA.predicate, input.exclusivePredicates)
-      ? { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "exclusive_predicate" }
-      : decided("compatible", "distinct_object");
+    if (isExclusivePredicate(claimA.predicate, input.exclusivePredicates)) {
+      return { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "exclusive_predicate" };
+    }
+    if (isDeclaredMultiValued(claimA.predicate, input.multiValuedPredicates)) {
+      return decided("compatible", "multi_valued_predicate");
+    }
+    return { kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "unsettled" };
   }
 
   const sameObject = claimA.objectId === claimB.objectId;
 
-  // 5. Same subject, predicate, object and context whose `modality:polarity` pair the
+  // 6. Same subject, predicate, object and context whose `modality:polarity` pair the
   //    opposition table lists is a direct contradiction (S4). Membership alone
   //    decides it: the table's keys already carry polarity, so a separate polarity
   //    test would make its same-polarity entries unreachable (S4's "must use" against
@@ -402,7 +467,7 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
     return decided("direct_contradiction", "opposed_polarity");
   }
 
-  // 6. S5's "optional use is compatible with not requiring" — decided from one entry
+  // 7. S5's "optional use is compatible with not requiring" — decided from one entry
   //    of the compatibility table, never from the mere absence of opposition (S5).
   //    Table membership alone decides it, symmetric with rule 5: the table's keys
   //    carry polarity, so a separate polarity test would make any future
@@ -419,7 +484,7 @@ export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {
     return decided("compatible", "compatible_modality");
   }
 
-  // 7. The fields do not settle the relation, and an unsettled relation is left to
+  // 8. The fields do not settle the relation, and an unsettled relation is left to
   //    the judgement rather than guessed. Nothing is excluded.
   return { kind: "open", excluded: [], basis: "unsettled" };
 }

@@ -11,7 +11,7 @@
  * client reads was unchanged. They were removed with the rest of the citation-class pins.
  *
  * WHAT STILL FAILS LOUDLY HERE. The comparisons that remain read a FIXED line written in this
- * file, or read only the artifact: the `pending` payload against `review-hold.ts:179`, the null
+ * file, or read only the artifact: the `pending` payload against `review-hold.ts:180`, the null
  * branch, and the self-tests that prove those comparisons can fail at all.
  *
  * WHY `pending` MAY BE NULL IS PART OF THE CONTRACT. The block is real when nothing was held, so
@@ -19,7 +19,7 @@
  * case. The null branch is asserted rather than assumed.
  *
  * THE LIMIT, STATED: what a client is promised about the FIELD LIST is proved by the `pending`
- * comparison above, against `review-hold.ts:179` — the line this file names, not a citation the
+ * comparison above, against `review-hold.ts:180` — the line this file names, not a citation the
  * artifact carries. Nothing here proves the 409 can fire in production; it cannot, and that is a
  * caveat no test may assert now that documentation is consult-only.
  *
@@ -71,7 +71,7 @@ describe("the pending payload a client reads is the hold record's", () => {
   it("documents the pending payload the hold record carries", () => {
     const doc = loadDocument();
     const pending = pendingOf(doc, schemaByAnchor(doc, BLOCKED_WRITER_ANCHOR).node);
-    const code = membersAt("packages/wiki/src/dimensions/review-hold.ts:179");
+    const code = membersAt("packages/wiki/src/dimensions/review-hold.ts:180");
     expect(compare("#/probe/pending", pending, code), (compare("#/probe/pending", pending, code)).join("\n")).toEqual([]);
   });
 

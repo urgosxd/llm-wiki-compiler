@@ -124,10 +124,10 @@ export interface AcceptanceRecord {
   /**
    * The Stack the decision was taken in.
    *
-   * Part of the identity, not decoration: `contradictionKey` hashes only the two side identities
-   * and excludes the Stack (S7), so the same key legitimately exists in more than one Stack and
-   * the two are different decisions. A lookup that ignored this field would suppress a finding
-   * nobody in the other Stack ever accepted, silently.
+   * Part of the identity, not decoration: `contradictionKeyOfIdentities` hashes only the two side
+   * identities and excludes the Stack (S7), so the same key legitimately exists in more than one
+   * Stack and the two are different decisions. A lookup that ignored this field would suppress a
+   * finding nobody in the other Stack ever accepted, silently.
    */
   readonly stackId: string;
   /** The human's justification, non-empty: what makes the decision theirs (S2). */

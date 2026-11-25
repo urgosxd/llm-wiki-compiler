@@ -61,6 +61,14 @@
  * positions. {@link ContradictionCandidate.key} sorts the two objects, so the key of
  * a pair does not depend on which side was named first, and the output is sorted by
  * that key. Order is a property of the graph, never of the retrieval.
+ *
+ * The STATED total order (S16), component by component: lexicographic on
+ * `(subjectId, predicate, lower object id, higher object id, id of the edge named
+ * first, id of the edge named second)`. Every component is a stable string compared by
+ * code unit, so the order cannot follow a `Map`'s insertion order, a `Set`'s iteration
+ * order, or the order the source returned its rows in — which is what lets the cap
+ * keep the SAME pairs on two runs, instead of an arbitrary prefix that would make a
+ * contradiction re-report and a resolved one come back.
  */
 
 import type { ContradictionCandidate, GraphChange, RelationshipEdge } from "./types.js";
@@ -209,18 +217,69 @@ function groupsOfStack(
 }
 
 /**
- * Order two candidates, so the output is a property of the graph (K8).
+ * Order two candidates by the stated total order (S16).
+ *
+ * The pair's key already carries the stack, the subject, the predicate and both sorted
+ * object ids; the two edge ids are the tiebreak that makes the order TOTAL for two
+ * pairs of edges sharing both objects (a duplicate assertion with a distinct row id),
+ * so no comparator returns 0 for two different candidates and `sort` is never left to
+ * break a tie with insertion order. {@link compareEdges} is reused for it, so the edge
+ * id stays the primary component of that tiebreak.
  *
  * @param left - One candidate.
  * @param right - The other.
  * @returns A negative number, zero, or a positive number, as `sort` expects.
  */
 function compareCandidates(left: ContradictionCandidate, right: ContradictionCandidate): number {
-  return compareCodeUnits(left.key, right.key) || compareEdges(left.touchedEdge, right.touchedEdge);
+  return (
+    compareCodeUnits(left.key, right.key) ||
+    compareEdges(left.touchedEdge, right.touchedEdge) ||
+    compareEdges(left.peerEdge, right.peerEdge)
+  );
 }
 
 /**
- * The candidates one compile's change set retrieves (S1, S6, S9).
+ * What one retrieval selected: the candidates the cap admitted, and how many existed (S16).
+ *
+ * The total is reported alongside the kept list because a cap that says nothing about
+ * what it removed is indistinguishable from a neighbourhood that held nothing else.
+ */
+export interface CandidateSelection {
+  /** The candidates handed to the classifier, sorted by the stated total order. */
+  readonly candidates: readonly ContradictionCandidate[];
+  /** How many candidates the ordering produced BEFORE the cap. */
+  readonly totalCandidates: number;
+  /** The cap that was applied; never negative. */
+  readonly maxPairs: number;
+}
+
+/**
+ * The candidates one compile's change set retrieves, with what the cap removed (S1, S9, S16).
+ *
+ * @param edges - The retrieved relationship edges, in any order.
+ * @param change - The compile's change set, which scopes retrieval to its stack and neighbourhood.
+ * @param options - `maxPairs` bounds the output after sorting; defaults to
+ * {@link DEFAULT_MAX_CANDIDATE_PAIRS}, and a non-positive value retrieves nothing.
+ * @returns The kept candidates in the stated total order, the pre-cap total, and the cap.
+ */
+export function selectCandidatePairs(
+  edges: readonly RelationshipEdge[],
+  change: GraphChange,
+  options: { readonly maxPairs?: number } = {},
+): CandidateSelection {
+  const touched = new Set(change.touchedEntityIds);
+  const ordered = groupsOfStack(edges, change.stackId)
+    .flatMap((group) => candidatesWithin(group, touched))
+    .sort(compareCandidates);
+  const maxPairs = Math.max(0, options.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
+  return { candidates: ordered.slice(0, maxPairs), totalCandidates: ordered.length, maxPairs };
+}
+
+/**
+ * The candidates one compile's change set retrieves, capped (S1, S6, S9).
+ *
+ * The candidate list alone, for callers that do not report truncation. The count they
+ * are not asking for still exists: see {@link selectCandidatePairs}.
  *
  * @param edges - The retrieved relationship edges, in any order.
  * @param change - The compile's change set, which scopes retrieval to its stack and neighbourhood.
@@ -234,10 +293,5 @@ export function candidatePairs(
   change: GraphChange,
   options: { readonly maxPairs?: number } = {},
 ): readonly ContradictionCandidate[] {
-  const touched = new Set(change.touchedEntityIds);
-  const candidates = groupsOfStack(edges, change.stackId).flatMap((group) =>
-    candidatesWithin(group, touched),
-  );
-  const limit = Math.max(0, options.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
-  return candidates.sort(compareCandidates).slice(0, limit);
+  return selectCandidatePairs(edges, change, options).candidates;
 }
