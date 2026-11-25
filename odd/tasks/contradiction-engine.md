@@ -35,7 +35,7 @@ Quoted verbatim:
 
 A GraphChange is NOT available as an existing type, and no compile-level change-set concept exists in the repository: greps for changeSet, change_set, delta, touched, affected, staged, pending, batch_id, compile_id and run_id return only unrelated mechanisms (classification states, audit rows, MCP resolution lists).
 
-It IS obtainable at one real seam. `compileChunks` (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:294`) returns `CompiledChunks<TCommitted>` (same file, :253) whose `prepared: PreparedIngest` (same file, :195) carries:
+It IS obtainable at one real seam. `compileChunks` (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:294`) returns `CompiledChunks<TCommitted>` (same file, :253) whose `prepared: PreparedIngest` (same file, :192) carries:
 
 - `entityIds: ReadonlyMap<string, string>` (:202) — entity name to entity row id, for every entity the compile touched or created;
 - `writtenRelationships: number` (:204) — a count only;
@@ -48,42 +48,42 @@ HONEST LIMIT, recorded because the contract says "touched and added": `entityIds
 ### S6 — What already exists and is reused, not duplicated
 
 - `packages/llmwiki-kg/ts/src/core/semantic/` is a complete, DB-free, embedding-free, tested unit (2892 lines, 15 files). It is CONSUMED as-is. Its barrel (`core/semantic/index.ts`) exports types, pair, questions, guards, evidence, policy and assess.
-- `assessSemanticConflict` (`core/semantic/assess.ts:323`) takes `SemanticAssessmentDeps` (`assess.ts:53-61`): `client`, `model`, optional `selectEvidence`. It makes exactly ONE vendor call, at `assess.ts:334`: `const response: JevDecisionResponse = await deps.client.decide(request);`
-- `buildSemanticConflictRequest` (`core/semantic/questions.ts:249`/276), `evaluateSemanticGuards` (`core/semantic/guards.ts:365`), `selectAssessmentEvidence` (`core/semantic/evidence.ts:62`), `recommendSemanticAction` (`core/semantic/policy.ts:156`) — all reused through `assessSemanticConflict`, never re-implemented here.
+- `assessSemanticConflict` (`core/semantic/assess.ts:323`) takes `SemanticAssessmentDeps` (`assess.ts:93-100`): `client`, `model`, optional `selectEvidence`. It makes exactly ONE vendor call, at `assess.ts:334`: `const response: JevDecisionResponse = await deps.client.decide(request);`
+- `buildSemanticConflictRequest` (`core/semantic/questions.ts:249-274`), `evaluateSemanticGuards` (`core/semantic/guards.ts:365`), `selectAssessmentEvidence` (`core/semantic/evidence.ts:62`), `recommendSemanticAction` (`core/semantic/policy.ts:156`) — all reused through `assessSemanticConflict`, never re-implemented here.
 - `assessPairWithCache` (`core/registry/assessment-cache.ts:496`) exists but is DB-backed; MVP 1 does not depend on it.
-- `contradictionPairs` / `declaredContradictionPairs` (`core/lint/contradiction-pairs.ts:98`) are FREE and deterministic, but the allowlist `FUNCTIONAL_RELATION_TYPES` (`core/lint/functional-relation-types.ts:28`) is EMPTY by human decision, and `declaredContradictionPairs` returns an empty list by construction with an empty allowlist. It CANNOT emit a pair today. MVP 1 must retrieve candidates another way; this unit does not seed the allowlist.
+- `contradictionPairs` / `declaredContradictionPairs` (`core/lint/contradiction-pairs.ts:91-115`) are FREE and deterministic, but the allowlist `FUNCTIONAL_RELATION_TYPES` (`core/lint/functional-relation-types.ts:73`) is EMPTY by human decision, and `declaredContradictionPairs` returns an empty list by construction with an empty allowlist. It CANNOT emit a pair today. MVP 1 must retrieve candidates another way; this unit does not seed the allowlist.
 
 ### S7 — What is missing, and what that forces
 
-- There is no persistence of `SemanticClaim`: no table and no column in `db/schema.sql` holds claim statement text. Claims exist in memory only. MVP 1 therefore normalizes claims from graph rows on demand and persists nothing.
-- `SemanticClaim` (`core/semantic/types.ts:4-43`) requires `polarity: "positive" | "negative"` and `modality: "asserted" | "possible" | "required" | "prohibited"`, and a `context` object. `ontology_relationships` (`db/schema.sql:93-110`) has ONLY `from_entity_id`, `to_entity_id`, `type`, `description`, `confidence`, `verified` and provenance columns: there is NO polarity, NO modality, NO qualifier and NO context column. A compiled edge is a POSITIVE ASSERTION by construction, so the normalizer projects `polarity: "positive"` and `modality: "asserted"` as STRUCTURAL CONSTANTS and must document them as such. It must not invent negation or modal force the graph cannot express.
+- There is no persistence of `SemanticClaim`: no table and no column in `packages/llmwiki-kg/db/schema.sql` holds claim statement text. Claims exist in memory only. MVP 1 therefore normalizes claims from graph rows on demand and persists nothing.
+- `SemanticClaim` (`core/semantic/types.ts:68-93`) requires `polarity: "positive" | "negative"` and `modality: "asserted" | "possible" | "required" | "prohibited"`, and a `context` object. `ontology_relationships` (`packages/llmwiki-kg/db/schema.sql:181-204`) has ONLY `from_entity_id`, `to_entity_id`, `type`, `description`, `confidence`, `verified` and provenance columns: there is NO polarity, NO modality, NO qualifier and NO context column. A compiled edge is a POSITIVE ASSERTION by construction, so the normalizer projects `polarity: "positive"` and `modality: "asserted"` as STRUCTURAL CONSTANTS and must document them as such. It must not invent negation or modal force the graph cannot express.
 - The LLM half of phase 2 ("LLM + entity resolution + context + evidence") is NOT built in MVP 1. Entity resolution already happened upstream in `PreparedIngest.entityIds`; OCR-style LLM normalization would add a second vendor surface, and the human's staging puts LLM escalation in MVP 2. Evidence attachment is deferred with it (phase 4).
 
 ### S8 — The billing gate, and a correction to the brief
 
 The brief asked to cite `config.ts:49-54` as the guarantee that nothing bills without `TYPESAFE_API_KEY`. That is where the guarantee is DOCUMENTED, not where it is ENFORCED. Verified reality:
 
-- `packages/llmwiki-kg/ts/src/core/jev/config.ts:30-53` carries the doc comment on `DEFAULT_JEV_MODEL` ("with no `TYPESAFE_API_KEY` (or a blank one) NO call is ever made, nothing is charged"). It is a comment.
-- The ENFORCEMENT is `createJevHttpClientFromEnv` (`core/jev/client.ts:228`): it reads `env["TYPESAFE_API_KEY"]?.trim()` and throws `JevConfigError` (`core/jev/config.ts:78`) BEFORE any transport is built, at `client.ts:239-244`. `JevConfigError` and the message come from there.
-- `createJevHttpClient(options)` (`client.ts:189-197`) does NOT check the key; it only wraps `decide`. A caller that builds a client by hand with an explicit key bypasses the env gate by design.
+- `packages/llmwiki-kg/ts/src/core/jev/config.ts:42-61` carries the doc comment on `DEFAULT_JEV_MODEL` ("with no `TYPESAFE_API_KEY` (or a blank one) NO call is ever made, nothing is charged"). It is a comment.
+- The ENFORCEMENT is `createJevHttpClientFromEnv` (`core/jev/client.ts:237`): it reads `env["TYPESAFE_API_KEY"]?.trim()` and throws `JevConfigError` (`core/jev/config.ts:116`) BEFORE any transport is built, at `client.ts:239-248`. `JevConfigError` and the message come from there.
+- `createJevHttpClient(options)` (`client.ts:204-224`) does NOT check the key; it only wraps `decide`. A caller that builds a client by hand with an explicit key bypasses the env gate by design.
 
 Therefore: nothing bills without the key ONLY on the env-construction path. MVP 1 therefore NEVER constructs a client itself; it accepts an injected `JevDecisionClient` and is inert unless the caller supplies one.
 
 ### S9 — Cost: retrieval is free, and no migration is required
 
-- Retrieval uses graph adjacency over `ontology_relationships` by `stack_id`, `from_entity_id` and `to_entity_id`, already indexed by `idx_rels_stack` (`db/schema.sql:111`), `idx_rels_from` (:113) and `idx_rels_to` (:115). No new column and no new index is needed by this unit.
-- No embeddings billing and no pgvector for retrieval. `retrieval.ts` (`packages/llmwiki-kg/ts/src/core/retrieval.ts`, exports `RetrievedChunk` :72, `toVectorLiteral` :80, `retrieveRelevantChunks` :86) would be DB-CPU-only and free, but it ranks `document_chunks` by cosine similarity over stored embeddings, which is not the claim space this unit works in; it is NOT used.
+- Retrieval uses graph adjacency over `ontology_relationships` by `stack_id`, `from_entity_id` and `to_entity_id`, already indexed by `idx_rels_stack` (`packages/llmwiki-kg/db/schema.sql:206`), `idx_rels_from` (:207) and `idx_rels_to` (:208). No new column and no new index is needed by this unit.
+- No embeddings billing and no pgvector for retrieval. `retrieval.ts` (`packages/llmwiki-kg/ts/src/core/retrieval.ts`, exports `RetrievedChunk` :62, `toVectorLiteral` :83, `retrieveRelevantChunks` :96) would be DB-CPU-only and free, but it ranks `document_chunks` by cosine similarity over stored embeddings, which is not the claim space this unit works in; it is NOT used.
 - The only billable call in MVP 1 is the single JEV request inside `assessSemanticConflict` (`assess.ts:334`), one per candidate pair, and only when a client is injected.
 
 ### S10 — Off by default, and additive
 
-The engine is not reachable from any existing path in this unit. No change to `core/lint/lint-stack.ts`, none to `BLOCKING_DIMENSIONS` (`packages/wiki/src/dimensions/coordinator.ts:157`), none to `db/schema.sql` or any migration, none to `eslint-baseline.json`, `vitest.config.ts`, `mcp/tools.ts` schemas, `test/mcp/union-inventory.ts` or `packages/wiki/`. MVP 1 is exercised only by its own colocated tests.
+The engine is not reachable from any existing path in this unit. No change to `core/lint/lint-stack.ts`, none to `BLOCKING_DIMENSIONS` (`packages/wiki/src/dimensions/coordinator.ts:157`), none to `packages/llmwiki-kg/db/schema.sql` or any migration, none to `eslint-baseline.json`, `vitest.config.ts`, `mcp/tools.ts` schemas, `test/mcp/union-inventory.ts` or `packages/wiki/`. MVP 1 is exercised only by its own colocated tests.
 
 ### S11 — The HIGH tier is a decision the human must confirm, NOT implemented here
 
 The human states contradictions are tier HIGH. Verified consequences of actually doing that:
 
-- `SemanticConflictAssessment` has NO threat field at all (`core/semantic/types.ts:100-137`).
+- `SemanticConflictAssessment` has NO threat field at all (`core/semantic/types.ts:125-140`).
 - `threatForSeverity` (`packages/foundation/src/lint-threat.ts:91-99`) has no HIGH arm.
 - HIGH exists today only as a literal, at `core/lint/graph-cycles.ts:129`.
 - `BLOCKING_DIMENSIONS = ["kg"]` (`packages/wiki/src/dimensions/coordinator.ts:157`) means a HIGH finding on the kg dimension yields verdict `review` and HTTP 409 on the ingest path.
@@ -92,7 +92,7 @@ So mapping contradictions to HIGH is not a label: it makes them BLOCK ingest. Th
 
 ### S12 — House limits and the no-network rule
 
-Files under 400 lines excluding comments; functions under 40; tests under 400 and 40. `pnpm run lint` must stay exit 0. Tests must never touch the network: they use the scripted double `ScriptedJevClient` (`core/jev/doubles.ts:39`) via `scriptedJevClient` (:174), the pattern already used by `core/semantic/assess.test.ts:138`, which builds `deps = { client, model: "jev-test" }` and awaits `assessSemanticConflict`.
+Files under 400 lines excluding comments; functions under 40; tests under 400 and 40. `pnpm run lint` must stay exit 0. Tests must never touch the network: they use the scripted double `ScriptedJevClient` (`core/jev/doubles.ts:42`) via `scriptedJevClient` (:124), the pattern already used by `core/semantic/assess.test.ts:138`, which builds `deps = { client, model: "jev-test" }` and awaits `assessSemanticConflict`.
 
 ### S13 — Deliberately NOT built in this unit
 
@@ -133,7 +133,7 @@ INPUT CONTRACT - the human answered this explicitly: The linter evaluates the GR
 
 SCOPE OF THIS UNIT: MVP 1 ONLY. Build: the change-set entry point, candidate retrieval, the claim normalizer, and the JEV-backed semantic evaluation over retrieved pairs. Do NOT build: evidence verifier, conflict registry, RDF/SHACL/OWL, policy engine, trusted graph view, and - critically - do NOT wire this into core/lint/lint-stack.ts in this unit. Name all of those in the doc as MVP 2-4, not built.
 
-What already exists - reuse it, do not duplicate it: packages/llmwiki-kg/ts/src/core/semantic/ is a complete, tested, DB-free, embedding-free unit: SemanticClaim (types.ts:14-43), SemanticConflictAssessment (types.ts:105-137), assessSemanticConflict (assess.ts:323), buildSemanticConflictRequest (questions.ts:249), evaluateSemanticGuards (guards.ts:365), selectAssessmentEvidence (evidence.ts:62), recommendSemanticAction (policy.ts:156), assessPairWithCache (core/registry/assessment-cache.ts:496). Verified: it makes exactly ONE vendor HTTP call at assess.ts:334, uses TypeSafe System One (core/jev/config.ts:40) model jev-latest (config.ts:62), is billed per token per pair, and no production caller supplies its deps.client. Also existing: core/lint/contradiction-pairs.ts:91,111 - a FREE deterministic pair builder over RelationAssertion whose allowlist (core/lint/functional-relation-types.ts) is EMPTY by human decision because no relation type is functionally single-valued today. Do not seed it. You may use it as a free pre-filter only if it can produce pairs under an empty allowlist, which it cannot - so say plainly that MVP 1 must retrieve candidates another way.
+What already exists - reuse it, do not duplicate it: packages/llmwiki-kg/ts/src/core/semantic/ is a complete, tested, DB-free, embedding-free unit: SemanticClaim (types.ts:68-93), SemanticConflictAssessment (types.ts:125-140), assessSemanticConflict (assess.ts:323), buildSemanticConflictRequest (questions.ts:249), evaluateSemanticGuards (guards.ts:365), selectAssessmentEvidence (evidence.ts:62), recommendSemanticAction (policy.ts:156), assessPairWithCache (core/registry/assessment-cache.ts:496). Verified: it makes exactly ONE vendor HTTP call at assess.ts:334, uses TypeSafe System One (core/jev/config.ts:40) model jev-latest (config.ts:62), is billed per token per pair, and no production caller supplies its deps.client. Also existing: core/lint/contradiction-pairs.ts:91,111 - a FREE deterministic pair builder over RelationAssertion whose allowlist (core/lint/functional-relation-types.ts) is EMPTY by human decision because no relation type is functionally single-valued today. Do not seed it. You may use it as a free pre-filter only if it can produce pairs under an empty allowlist, which it cannot - so say plainly that MVP 1 must retrieve candidates another way.
 
 Hard constraints: ADDITIVE and OFF BY DEFAULT. No existing behaviour changes. Nothing bills unless TYPESAFE_API_KEY is present; verify config.ts:49-54 already guarantees that and cite it. COST: MVP 1 must NOT introduce embeddings billing. Prefer lexical search plus graph neighbourhood over pgvector for retrieval; if pgvector is needed, prove it costs nothing per call, or report it as a decision instead of building it. Do not touch: core/lint/lint-stack.ts, BLOCKING_DIMENSIONS (packages/wiki/src/dimensions/coordinator.ts:157), db/schema.sql or any migration, eslint-baseline.json, vitest.config.ts, mcp/tools.ts schemas, test/mcp/union-inventory.ts, packages/wiki/**. If you need a column or an index, report it as a required migration with DDL, do not write DDL. Respect the house limits: files under 400 lines excluding comments, functions under 40. pnpm run lint must stay exit 0. Tests must not touch the network: use the existing scripted double pattern from the JEV suites.
 
@@ -147,7 +147,7 @@ Report: Under 500 tokens: per slice the commit SHA, files, authored lines, S# co
 
 ### L2 — Lead decisions taken while grounding this document
 
-1. The billing gate is enforced at core/jev/client.ts:228-244 (createJevHttpClientFromEnv throws JevConfigError), not at config.ts:49-54, which documents it. S8 records the correction. MVP 1 will not construct a client.
+1. The billing gate is enforced at core/jev/client.ts:237-248 (createJevHttpClientFromEnv throws JevConfigError), not at config.ts:49-54, which documents it. S8 records the correction. MVP 1 will not construct a client.
 2. The graph diff is taken at routes/ingest/compile-chunks.ts:294 from CompiledChunks.prepared.entityIds. packages/wiki compile() is Promise<void> and its CompileResult has counts only, so the seam is the only place it exists. Deletions are not representable; S5 records that limit.
 3. Claims are not persisted and the relation table has no polarity/modality/context, so normalization projects structural constants and MVP 1 persists nothing. No migration is required, because idx_rels_stack/from/to already cover the neighbourhood query.
 4. The LLM normalizer and evidence attachment move to MVP 2 per the human's own staging; MVP 1 normalizes structurally and the only billable call stays the single JEV request.
@@ -159,3 +159,7 @@ A worker implementing T5 reported that the candidate rule was being overridden b
 Decision: thread exclusivePredicates as a caller-supplied parameter, defaulting to empty, and pin both halves (X4 honest default, X5 detection when declared). The allowlist FUNCTIONAL_RELATION_TYPES stays empty and unseeded, per S6. No schema change, because the lever is a pure parameter of assessSemanticConflict.
 
 Consequence a human must weigh before any lint wiring: with the shipped default the engine reports zero contradictions. Detecting real ones requires somebody to declare which relation types are single-valued, which is a domain judgement no amount of code can make. That belongs with the S11 HIGH-tier decision rather than with this unit.
+
+### L4 - citation audit
+
+Independent verification passed the slice but reported that several path:line citations in this document were wrong: they came from the first reconnaissance read and pointed at the right file and the wrong lines. Every path:line claim in the document was re-checked against the real file and corrected. The claims themselves were unchanged, which is the point of the check: the substance held while the evidence pointers did not. Two consequences recorded: a citation is evidence and must be verified, not inherited from a subagent summary; and this repository's rule that documentation gates nothing does not excuse a wrong citation inside a spec that workers are expected to follow.
