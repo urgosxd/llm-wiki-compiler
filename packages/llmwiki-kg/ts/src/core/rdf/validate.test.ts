@@ -24,6 +24,8 @@ import { describe, expect, it } from "vitest";
 import { DataFactory } from "n3";
 import type { Quad } from "n3";
 
+import { threatOf } from "@repo/foundation";
+
 import type { KgFinding } from "../lint/findings.js";
 import { detectRelationshipConsistency } from "../lint/relationship-consistency.js";
 import { validateOntology } from "../ontology.js";
@@ -42,6 +44,9 @@ import { validateRelationshipsWithShapes, validateWithShapes, type ShaclOutcome 
 
 /** S4's rule id, which the migrated engine must keep: a consumer filters on it. */
 const RULE = "kg.relationship-domain-range";
+
+/** The rule the adapter reports an unresolvable shapes result under, pinned as a literal too. */
+const UNATTRIBUTED_RULE = "kg.relationship-unattributed-result";
 
 /** The exact sentence A9 emits for one forbidden pair — the adapter must not paraphrase it. */
 const REQUIRES_DOMAIN_VIOLATION =
@@ -424,5 +429,48 @@ describe("S1 — the adapter reads and does not write", () => {
     expect(outcome.findings.length).toBe(1);
     expect(outcome.findings[0]?.message).toBe(REQUIRES_DOMAIN_VIOLATION);
     expect(outcome.shapes.length).toBeGreaterThan(0);
+  });
+});
+
+describe("S1 — the tier `kg.relationship-domain-range` derives, by value", () => {
+  it("answers MEDIUM through `threatOf`, named by the rule id it reports under", async () => {
+    const { findings } = await validateWithShapes({
+      quads: stackQuads([["REQUIRES", "PERSON", "SYSTEM"]]),
+      ontology: validateOntology(CORPUS_ONTOLOGY),
+    });
+
+    // The rule declares `warning` and NO `threat`, so its class is DERIVED. The value is read
+    // through `threatOf` — the one place that derivation is filled, and the call the ingest gate
+    // itself makes (`routes/ingest/verdict-gate.ts:361`) — so a table where `warning` stopped saying
+    // MEDIUM fails HERE, on the rule id it names, instead of in somebody's 409. No second copy of
+    // the table lives in this assertion, which would let it disagree with the one that ships.
+    expect(findings.map((finding) => [finding.rule, threatOf(finding)])).toEqual([
+      [RULE, "MEDIUM"],
+    ]);
+  });
+});
+
+describe("S1 — the tier `kg.relationship-unattributed-result` derives, by value", () => {
+  it("answers MEDIUM through `threatOf`, named by the rule id it reports under", async () => {
+    const { namedNode, quad } = DataFactory;
+    const edge = relationshipIri("r-unattributed");
+    const typed = entityIri("e-typed");
+    const untyped = entityIri("e-untyped");
+    const { findings } = await validateWithShapes({
+      // `ex:from` names an entity this projection states no type for, so the adapter cannot state
+      // the pair A9 states and reports the node under its own rule. Same derivation, same door: a
+      // second rule reaching MEDIUM through `severity` alone is what this case holds.
+      quads: [
+        quad(typed, namedNode(RDF_TYPE_IRI), entityTypeIri("SYSTEM")),
+        quad(edge, namedNode(RDF_TYPE_IRI), relationshipTypeIri("REQUIRES")),
+        quad(edge, namedNode(EX_FROM), untyped),
+        quad(edge, namedNode(EX_TO), typed),
+      ],
+      ontology: validateOntology(CORPUS_ONTOLOGY),
+    });
+
+    expect(findings.map((finding) => [finding.rule, threatOf(finding)])).toEqual([
+      [UNATTRIBUTED_RULE, "MEDIUM"],
+    ]);
   });
 });

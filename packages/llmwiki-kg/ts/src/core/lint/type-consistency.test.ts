@@ -29,6 +29,8 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { threatOf } from "@repo/foundation";
+
 import { typeRows, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import type { KgFinding } from "./findings.js";
 import { ACYCLICITY_SUBJECT, KG_ONTOLOGY_ACYCLICITY_RULE, detectTypeConsistency } from "./type-consistency.js";
@@ -109,6 +111,14 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
         engine: "deterministic",
         assumption: "closed-world",
       },
+    ]);
+
+    // The tier, by value: this rule declares `warning` and NO `threat`, so its class is DERIVED.
+    // `threatOf` is the one place that derivation is filled — the call the ingest gate makes — so a
+    // table where `warning` stopped saying MEDIUM fails here, beside the severity assertion above
+    // rather than in place of it.
+    expect(fixture.findings.filter((f) => f.rule === "kg.type-undeclared").map(threatOf)).toEqual([
+      "MEDIUM",
     ]);
   });
 });
