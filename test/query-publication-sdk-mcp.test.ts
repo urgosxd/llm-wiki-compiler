@@ -24,7 +24,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createWiki, ProviderUnavailableError } from "../packages/wiki/src/index.js";
 import type { QueryResult } from "../packages/wiki/src/utils/types.js";
 import queryCommand, { generateAnswer } from "../packages/wiki/src/commands/query.js";
-import { saveStoredCandidate } from "../packages/wiki/src/dimensions/wiki/candidate-store.js";
+import { insertCandidateRow } from "./fixtures/candidate-rows.js";
 import { journalEntries, seedConceptPage } from "./fixtures/mcp-stack-rows.js";
 import { callClaude } from "../packages/wiki/src/utils/llm.js";
 import { useTempRoot } from "./fixtures/temp-root.js";
@@ -69,8 +69,10 @@ afterEach(async () => {
  *
  * A Stack-scoped query reads its corpus and its pending candidates from Postgres, so
  * the staged `wiki/concepts/alpha.md` file and `.llmwiki/candidates/pending-beta.json`
- * are invisible to it. Both are seeded through the same stores production uses, which
- * is what keeps the citation report below (resolved / pending / broken) meaningful.
+ * are invisible to it. The page is seeded through the sink production uses; the review
+ * queue has no production writer left (the store's write half is retired), so its row
+ * comes from test-only SQL and the citation report below (resolved / pending / broken)
+ * stays meaningful.
  *
  * @param probe - The provisioned Stack to seed.
  */
@@ -80,7 +82,7 @@ async function seedStackCorpus(probe: ProbeStack): Promise<void> {
     "alpha",
     "---\ntitle: Alpha\nsummary: Retained grounding\nsources: []\n---\nAlpha body.\n",
   );
-  await saveStoredCandidate(probe.harness.db, probe.harness.stackId, {
+  await insertCandidateRow(probe.harness.db, probe.harness.stackId, {
     id: "pending-beta",
     slug: "beta",
     title: "Beta",

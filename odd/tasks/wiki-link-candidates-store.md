@@ -22,6 +22,15 @@ embedding and writes no page." Its single production consumer is
 `packages/wiki/src/compiler/link-review.ts:257`, which then judges and applies edits
 through `applyCompilePageWritesLocked` (`link-review.ts:66`).
 
+#### Correction (S1) — the axis is a VIEW, never a stub
+
+The Manager's brief asked to "establish which is the real generator and which is a stub". The
+answer is asymmetric and neither is a stub of the other: `links-axis.ts` is a **view** over
+findings `checkBrokenWikilinks` already produced (`packages/wiki/src/linter/rules.ts:89`), and
+it measures nothing of its own — which its own header states (`:7`). That is a scope boundary,
+not an unfinished pipeline, and `collectCandidates` is the one real generator of link
+candidates with no stub standing in for it.
+
 ### S2 — Target 2: the candidate store's write half has no production producer
 
 `packages/wiki/src/dimensions/wiki/candidate-store.ts:372` `saveStoredCandidate` delegates
@@ -52,6 +61,16 @@ corrected path included:
 - `packages/wiki/src/compiler/resolver.ts:631` (the same pending-slug lookup, from
   `./candidate-read.js` — NOT `dimensions/*/resolver.ts`).
 
+#### Correction (S3) — the resolver path in the Manager's brief does not exist
+
+The brief named `dimensions/*/resolver.ts:631` as the third read consumer. There is no such
+file: `packages/wiki/src/dimensions/` holds activation, stack authority and the per-dimension
+stores, and no dimension ships a `resolver.ts`. The consumer is
+`packages/wiki/src/compiler/resolver.ts:631` — `repairLookupFor` inside `resolveLinks`, which
+imports `listLinkResolvablePendingSlugs` from `./candidate-read.js`. Confirmed by
+`grep -rn "listLinkResolvablePendingSlugs" packages/wiki/src`, whose only three consumers are
+`linter/rules.ts:83`, `compiler/link-repair.ts:359` and `compiler/resolver.ts:631`.
+
 ### S4 — The no-contradiction / no-HIGH rule
 
 Verbatim from the Manager instruction:
@@ -79,12 +98,15 @@ Zero executable change in production code.
 
 ## Tasks
 
-- T1 — Create this feature document (header, S1-S5, tasks, L1 verbatim) — S1-S5 — inline — commit pending
-- T2 — Direct test of `measureBrokenWikilinks` (the A4 view), no production change — S1 — inline — commit pending
-- T3 — Direct test of `collectCandidates` (the real generator), no production change — S1 — inline — commit pending
-- T4 — Retirement JSDoc on `saveStoredCandidate`; comment only — S2 — inline — commit pending
-- T5 — Verification batch (focused vitest, tsc, typecheck:tests, build, lint, fallow:ci, fallow audit) — S5 — inline — commit pending
-- T6 — Commit the work unit on `feat/wiki-link-candidates-store` — S1-S5 — inline — commit pending
+- T1 — Create this feature document (header, S1-S5, tasks, L1 verbatim) — S1-S5 — inline — done in `4f4b1eb2`
+- T2 — Direct test of `measureBrokenWikilinks` (the A4 view), no production change — S1 — inline — done in `4f4b1eb2`
+- T3 — Direct test of `collectCandidates` (the real generator), no production change — S1 — inline — done in `4f4b1eb2`
+- T4 — Retirement JSDoc on `saveStoredCandidate`; comment only — S2 — inline — done in `4f4b1eb2`
+- T5 — Verification batch (focused vitest, tsc, typecheck:tests, build, lint, fallow:ci, fallow audit) — S5 — inline — done in `4f4b1eb2`
+- T6 — Commit the work unit on `feat/wiki-link-candidates-store` — S1-S5 — inline — done in `4f4b1eb2`
+- T7 — Delete the retired write half (`saveStoredCandidate`, `insertCandidate`, `toInsertValues`, the seam's `save:` member), reseed the nine fixture/test sites with test-only SQL, and prove the read path unchanged by differential — S2, S3 — inline — done in the deletion commit below
+- T8 — Gate batch for the deletion (tsc, typecheck:tests, build, lint, fallow:ci, fallow audit, focused vitest) — S5 — inline — done (exit codes in the Log entry below)
+- T9 — Commit the deletion on `feat/wiki-link-candidates-store` — S2, S3, S5 — inline — done in this commit (the commit that carries this line)
 
 ## Log
 
@@ -120,3 +142,114 @@ Per touched file: colocated tests, and **name any touched module that has no tes
 ## Report
 Phase 0 map under 400 tokens first. Then, after Phase 1, per commit: SHA, files, lines, `S#`, exit codes, tests by name, anything you stopped on and why, `Risk:` line per commit.
 ```
+
+### L2 — the Manager ruling, verbatim
+
+```text
+From Manager: Phase 0 accepted, and two of my premises were wrong in ways that change the plan: `links-axis.ts` is not a stub of anything (its own header says it measures nothing new, and it is a view over `rules.ts:89` findings), and the reader is `packages/wiki/src/compiler/resolver.ts:631`, not `dimensions/*/resolver.ts`. Record both corrections in the doc as corrections to the Manager's brief.
+
+## Phase 1 — proceed as you proposed, exactly
+Item (2) direct test of `measureBrokenWikilinks`, item (3) JSDoc on `saveStoredCandidate` recording the retirement and the no-producer fact. Nothing else.
+
+## Ruling on item (4), the deletion: AUTHORIZED, as its own follow-up commit in this same unit
+The evidence settles it — `compiler/candidates.ts:3-10` records that `writeCandidate` "has no producer any more", `compiler/index.ts:352-353` throws on any review key with "no surface promotes a held candidate … will not come back", the module is not in the barrel, and `candidate-source.ts` is its only importer. A retired capability that still ships a write API is worse than no API: it is why two separate reports described a "candidate store" that does not store.
+
+Constraints for that commit:
+- Delete `saveStoredCandidate`, `insertCandidate`, and the seam's `save:` member; update the 8+ fixtures and test files you identified.
+- **The read path must be proven unchanged, not assumed**: differential on `listLinkResolvablePendingSlugs` → `listCandidates` → `listStoredCandidates` and its three consumers (`linter/rules.ts:83`, `link-repair.ts:359`, `compiler/resolver.ts:631`) against the base commit in a `mktemp -d`, comparing stdout, stderr and exit code. Any difference is a regression: fix it and pin it.
+- Keep the docstring you added in item (3) — move its content into the Log entry for this commit so the reason survives the code.
+- No table DDL. `wiki.review_candidates` stays; the read half stays.
+- If deleting the seam member turns out to break a consumer you did not find, **STOP and report** rather than inventing a compatibility shim.
+
+## Item (5) — REJECTED for now, and recorded
+Consuming KG's `GET /aks/v1/link-candidates/:stackId` as wiki proposals is a new cross-service surface with its own failure modes. Named follow-up, not built here. Log it as declined with that reason.
+
+## Coverage debt, named and left
+`candidate-source.ts` (no test imports it), `link-review-candidates.ts` (only indirect, via `link-review.test.ts:24`), `links-axis.ts` (only indirect, via `lint()`). After your item (2) the last one improves; list the other two in the report as pre-existing debt with the paths you checked, and do not expand scope to fix them.
+
+Report per commit: SHA, files, lines, exit codes, the differential result for the deletion, every touched module with its test path or "none", and `Risk:` per commit. `Risk: item 3` is the right call for the deletion; do not label it none.
+```
+
+### L3 — T7-T9, the deletion commit (S2, S3)
+
+**What the code says now.** `packages/wiki/src/dimensions/wiki/candidate-store.ts` lists, reads
+and deletes; `insertCandidate`, `toInsertValues` and `saveStoredCandidate` are deleted, and the
+three readers are byte-identical. `packages/wiki/src/dimensions/wiki/candidate-source.ts` no
+longer declares or wires `save`. `StoreHandle` is re-derived from a SURVIVING consumer of the
+same handle in this dimension (`createPageWriteSink`, whose first parameter is the same
+`DatabaseHandle`), so no reader signature changes type. The module is not in
+`packages/wiki/src/index.ts`, so no shipped export disappears and no `!` marker applies.
+
+**Census, before the edit.** `grep -rn --include=*.ts -E
+"saveStoredCandidate|insertCandidate|CandidateRowsSource|withCandidateSource" packages test
+scripts` returned zero production callers of `saveStoredCandidate` and exactly nine test/fixture
+sites that seeded rows through it: `test/dimensions/candidate-store.test.ts`,
+`test/fixtures/request-stack.ts`, `test/fixtures/stack-status-fixtures.ts`,
+`test/compile-candidate-seam-resolved.test.ts`, `packages/api/src/boot-review-surfaces.test.ts`,
+`test/query-publication-sdk-mcp.test.ts`, `test/mcp/ambient-state-isolation.test.ts`,
+`test/mcp/retired-parity-payloads.test.ts`. No file type-annotates or implements
+`CandidateRowsSource` besides `candidate-source.ts` itself, so deleting the member broke no test
+double. `pnpm exec tsc --noEmit` was 0 both before and after, which is the proof that no
+production consumer existed outside the seam.
+
+**Why, in the words of the JSDoc this commit retires.** The item-(3) docstring recorded that the
+write half had no producer, and the retirement it cited is unchanged by its own deletion: the
+file-backed half already records that a new candidate record "has no producer any more"
+(`packages/wiki/src/compiler/candidates.ts:3-10`), and the promotion surface throws rather than
+invent one — a compile carrying the old `review` option fails because "no surface promotes a
+held candidate" (`packages/wiki/src/compiler/index.ts:352-353`). A retired capability that still
+ships a write API is worse than no API: it is why two separate reports described a "candidate
+store" that does not store. The read half stays because the queue is genuinely consumed (see
+S3), and restoring a producer is a DESIGN decision — what may create a candidate and what
+promotes it — never a caller added back near the store.
+
+**The read path, proven unchanged by differential (patch-swap, never a tree copy).** The seven
+suites that exercise `listLinkResolvablePendingSlugs` → `listCandidates` → `source.list()` →
+`listStoredCandidates` ran twice on this machine, before and after re-applying the deletion
+patch (sha256 `e3395850…0970c`, re-applied and re-hashed to the same value):
+`test/dimensions/candidate-store.test.ts` (the store's readers),
+`test/pending-target-lint.test.ts` (`linter/rules.ts:83`),
+`test/compile-request-stack-candidate-env.test.ts` (the same rule across two tenants),
+`test/link-repair-morphology.test.ts` (`link-repair.ts:359`), `test/resolver.test.ts`
+(`resolver.ts:631` through `resolveLinks`), `test/compile-candidate-seam-resolved.test.ts` (the
+seam's row read) and `test/dimensions/resolver-from-rows.test.ts` (the resolver reading rows).
+Result: **exit 0 → 0, 7 files → 7 files, 40 → 39 tests, zero failures both sides, and the exact
+set of test names identical except one** — `replaces a candidate with the same id instead of
+duplicating`, deleted under rule (a) because the behaviour it proved (the upsert) no longer
+exists. No read-path test changed verdict.
+
+**Row parity of the reseeding fixture.** `test/fixtures/candidate-rows.ts` inserts the same 25
+columns in the same order as the retired `insertCandidate`, with the same casts (7 `::jsonb`, 1
+`::text[]`, 1 `::timestamptz`), the same absent→NULL mapping (`value === undefined ? null :
+JSON.stringify(value)`), the same defaults (`targetDirectory ?? "concepts"`,
+`expectTargetAbsent === true`, `contradicted ?? null`), and the same tenant binding
+(`select set_config('app.stack_id', …, true)` inside the same transaction the table's
+`tenant_isolation` policy requires). The one intentional difference is the `on conflict (stack_id,
+candidate_id) do update set …` arm: seeding is insert-only, because the store has no write to
+reconcile with and no fixture seeds a duplicate id for one Stack.
+
+**Item (5) — DECLINED.** Consuming KG's `GET /aks/v1/link-candidates/:stackId` as wiki proposals
+is a new cross-service surface with its own failure modes. Named follow-up, not built here.
+
+**Coverage debt, named and left (pre-existing, NOT fixed).**
+`packages/wiki/src/dimensions/wiki/candidate-source.ts` — no test imports it, so the seam's
+`list`/`get`/`remove` wiring is only exercised through its callers
+(`packages/wiki/src/compiler/candidates.ts:104,148`,
+`packages/wiki/src/compiler/candidate-read.ts:212,473,537`).
+`packages/wiki/src/compiler/link-review-candidates.ts` — before this unit it was covered only
+indirectly by `test/compiler/link-review.test.ts:24`; `test/compiler/link-review-candidates.test.ts`
+(commit `4f4b1eb2`) now calls `collectCandidates` directly. `links-axis.ts` left the same debt in
+`4f4b1eb2`.
+
+**Gate state for this commit.** `pnpm exec tsc --noEmit` 0, `pnpm run typecheck:tests` 0,
+`pnpm run build` 0, `pnpm run fallow:ci` 0, `pnpm exec fallow audit --changed-since d9dc692a` 0
+("No issues in 14 changed files"), focused vitest 13 files / 84 tests 0. `pnpm run lint` stays red
+at exactly the two pre-existing files (`packages/api/src/host/api-resolutions.test.ts`,
+`test/services/preview-readonly.test.ts`) and gains no new violation; it also reports that the
+`max-lines-per-function` allowance for `candidate-store.ts` went from 2 to 0, which is a
+REDUCTION only `pnpm run lint:update` can record — `eslint-baseline.json` is out of this unit's
+scope, so it is reported rather than edited.
+
+`Risk: item 3` — deleting `saveStoredCandidate` and the seam's `save:` member removes a
+contract that any unexamined caller could have consumed; the census, the 0-error `tsc` before
+and after, and the seven-suite differential are what hold that removal safe.

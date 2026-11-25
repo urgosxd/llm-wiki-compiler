@@ -29,7 +29,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { saveStoredCandidate } from "../../packages/wiki/src/dimensions/wiki/candidate-store.js";
+import { insertCandidateRow } from "../fixtures/candidate-rows.js";
 import {
   hashSourceContent,
   saveSourceDocument,
@@ -107,7 +107,7 @@ async function seedStack(stack: ProvisionedStack): Promise<void> {
     });
   }
   await writeWikiStateToRows(db, stackId, seededState());
-  await saveStoredCandidate(db, stackId, {
+  await insertCandidateRow(db, stackId, {
     id: "candidate-0",
     title: "Candidate 0",
     slug: "candidate-0",

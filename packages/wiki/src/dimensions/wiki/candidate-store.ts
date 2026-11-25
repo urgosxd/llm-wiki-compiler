@@ -26,12 +26,20 @@
  */
 
 import { sql } from "drizzle-orm";
-import type { DatabaseHandle } from "@repo/foundation";
 import type { ReviewCandidate } from "../../utils/types.js";
-import { toArrayLiteral } from "./sql-array.js";
+import type { createPageWriteSink } from "./page-write-sink.js";
 
-/** The handle shape these queries need. */
-type StoreHandle = Parameters<typeof insertCandidate>[0];
+/**
+ * The handle shape these queries need.
+ *
+ * Derived from a SURVIVING consumer of the same handle in this dimension rather than
+ * restated, so the three readers keep annotating with one name. It used to be derived
+ * from `insertCandidate`; that write half is retired, and this document's `## Log`
+ * records why. The resolved type is unchanged: `createPageWriteSink` takes the same
+ * `DatabaseHandle` the deleted insert took, first parameter, so no reader signature
+ * changes.
+ */
+type StoreHandle = Parameters<typeof createPageWriteSink>[0];
 
 /** One `review_candidates` row as Postgres returns it. */
 interface CandidateRow extends Record<string, unknown> {
@@ -252,154 +260,6 @@ export async function getStoredCandidate(
     const row = rows[0];
     return row === undefined ? undefined : toCandidate(row);
   });
-}
-
-/**
- * Store one candidate, replacing any candidate with the same id.
- *
- * Upsert rather than insert: a candidate is re-persisted when its review metadata
- * changes, and that must update the existing entry rather than fail on the key.
- *
- * @param db - The database handle.
- * @param stackId - The Stack that owns the candidate.
- * @param candidate - The candidate to store.
- */
-async function insertCandidate(
-  db: DatabaseHandle,
-  stackId: string,
-  candidate: ReviewCandidate,
-): Promise<void> {
-  const v = toInsertValues(stackId, candidate);
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`select set_config('app.stack_id', ${stackId}, true)`);
-    await tx.execute(sql`
-      insert into wiki.review_candidates (
-        stack_id, candidate_id, target_directory, target_entity_type, title, slug,
-        summary, body, sources, generated_at, review_mode, held_reasons,
-        trust_decision, expected_target_hash, expect_target_absent, source_states,
-        prompt_modifiers, schema_violations, provenance_violations, okf_path,
-        candidate_kind, citation_manifest, connector_provenance, confidence, contradicted
-      ) values (
-        ${v.stackId}, ${v.candidateId}, ${v.targetDirectory}, ${v.targetEntityType},
-        ${v.title}, ${v.slug}, ${v.summary}, ${v.body}, ${v.sources}::text[],
-        ${v.generatedAt}::timestamptz, ${v.reviewMode}, ${v.heldReasons}::jsonb,
-        ${v.trustDecision}, ${v.expectedTargetHash}, ${v.expectTargetAbsent},
-        ${v.sourceStates}::jsonb, ${v.promptModifiers}, ${v.schemaViolations}::jsonb,
-        ${v.provenanceViolations}::jsonb, ${v.okfPath},
-        ${v.candidateKind}::jsonb, ${v.citationManifest}::jsonb,
-        ${v.connectorProvenance}::jsonb, ${v.confidence}, ${v.contradicted}
-      )
-      on conflict (stack_id, candidate_id) do update set
-        target_directory = excluded.target_directory,
-        target_entity_type = excluded.target_entity_type,
-        title = excluded.title,
-        slug = excluded.slug,
-        summary = excluded.summary,
-        body = excluded.body,
-        sources = excluded.sources,
-        generated_at = excluded.generated_at,
-        review_mode = excluded.review_mode,
-        held_reasons = excluded.held_reasons,
-        trust_decision = excluded.trust_decision,
-        expected_target_hash = excluded.expected_target_hash,
-        expect_target_absent = excluded.expect_target_absent,
-        source_states = excluded.source_states,
-        prompt_modifiers = excluded.prompt_modifiers,
-        schema_violations = excluded.schema_violations,
-        provenance_violations = excluded.provenance_violations,
-        okf_path = excluded.okf_path,
-        candidate_kind = excluded.candidate_kind,
-        citation_manifest = excluded.citation_manifest,
-        connector_provenance = excluded.connector_provenance,
-        confidence = excluded.confidence,
-        contradicted = excluded.contradicted
-    `);
-  });
-}
-
-/**
- * Flatten a candidate into the exact parameter values the insert binds.
- *
- * The JSON columns are stringified here rather than inside the statement, so the
- * query stays a static shape and the one place that decides "absent becomes NULL"
- * is readable on its own.
- *
- * @param stackId - The Stack that owns the candidate.
- * @param c - The candidate to store.
- * @returns Every bound value, ready to interpolate.
- */
-function toInsertValues(stackId: string, c: ReviewCandidate) {
-  const json = (value: unknown): string | null =>
-    value === undefined ? null : JSON.stringify(value);
-  return {
-    stackId,
-    candidateId: c.id,
-    targetDirectory: c.targetDirectory ?? "concepts",
-    targetEntityType: c.targetEntityType ?? null,
-    title: c.title,
-    slug: c.slug,
-    summary: c.summary,
-    body: c.body,
-    sources: toArrayLiteral(c.sources),
-    generatedAt: c.generatedAt,
-    reviewMode: c.reviewMode,
-    heldReasons: JSON.stringify(c.heldReasons),
-    trustDecision: c.trustDecision ?? null,
-    expectedTargetHash: c.expectedTargetHash ?? null,
-    expectTargetAbsent: c.expectTargetAbsent === true,
-    sourceStates: json(c.sourceStates),
-    promptModifiers: c.promptModifiers ?? null,
-    schemaViolations: json(c.schemaViolations),
-    provenanceViolations: json(c.provenanceViolations),
-    okfPath: c.okfPath ?? null,
-    candidateKind: json(c.candidateKind),
-    citationManifest: json(c.citationManifest),
-    connectorProvenance: json(c.connectorProvenance),
-    confidence: c.confidence ?? null,
-    // Preserve the three-way distinction the reader reconstructs: `undefined`
-    // stores as NULL (absent), an explicit `false` stays `false`.
-    contradicted: c.contradicted ?? null,
-  };
-}
-
-/**
- * Store one candidate for a Stack.
- *
- * ## THE WRITE HALF IS RETIRED, AND THIS FUNCTION SAYS SO
- *
- * There is NO PRODUCTION CALLER. The only thing that wires this function up is the seam
- * `candidateRowsSource` (`packages/wiki/src/dimensions/wiki/candidate-source.ts:96`),
- * which binds it to `CandidateRowsSource.save` — and no production site invokes `save`:
- * the five production `withCandidateSource` call sites
- * (`packages/wiki/src/compiler/candidates.ts:104,148`;
- * `packages/wiki/src/compiler/candidate-read.ts:212,473,537`) use only `list`, `get` and
- * `remove`. That is the same retirement recorded on the file-backed half, where a new
- * candidate record "has no producer any more"
- * (`packages/wiki/src/compiler/candidates.ts:3-10`), and it is the gap
- * `compileAndReport` refuses to paper over: a compile carrying the old `review` option
- * THROWS, because "no surface promotes a held candidate"
- * (`packages/wiki/src/compiler/index.ts:352-353`).
- *
- * WHY IT IS KEPT RATHER THAN DELETED. Rows are still READ, and read for a real decision:
- * `listLinkResolvablePendingSlugs` (`packages/wiki/src/compiler/candidate-read.ts:122`)
- * → `listCandidates` → `source.list()` → `listStoredCandidates` (`:211`) feeds the
- * broken-link rule (`packages/wiki/src/linter/rules.ts:83`), the repair resolver
- * (`packages/wiki/src/compiler/link-repair.ts:359`) and the resolve lookup
- * (`packages/wiki/src/compiler/resolver.ts:631`). A queue that is only ever consumed has
- * to keep its consumption side whole, and this store's job today is custody of rows that
- * already exist — not admission of new ones. Restoring a producer is a DESIGN decision
- * (what may create a candidate, and what promotes it), never a caller added here.
- *
- * @param db - The database handle.
- * @param stackId - The Stack that owns the candidate.
- * @param candidate - The candidate to store.
- */
-export async function saveStoredCandidate(
-  db: DatabaseHandle,
-  stackId: string,
-  candidate: ReviewCandidate,
-): Promise<void> {
-  await insertCandidate(db, stackId, candidate);
 }
 
 /**

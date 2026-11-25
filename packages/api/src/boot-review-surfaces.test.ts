@@ -34,7 +34,7 @@ import {
   AKS_STACK_ID_ENV_VAR,
   createDimensionsDatabase,
 } from "../../../packages/wiki/src/dimensions/activation.js";
-import { saveStoredCandidate } from "../../../packages/wiki/src/dimensions/wiki/candidate-store.js";
+import { insertCandidateRow } from "../../../test/fixtures/candidate-rows.js";
 import { createSuiteDatabase } from "../../../test/fixtures/per-run-database.js";
 // A MIXED file: one case asserts a Stack's rows, the other a project's files. It imports this
 // module for `withFileMode` and declares, once, that its mode is decided per case — the file-wide
@@ -114,10 +114,13 @@ async function createStackRow(
 }
 
 /**
- * Leave ONE pending candidate row in ONE Stack's queue, the way a Stack-backed compile does.
+ * Leave ONE pending candidate row in ONE Stack's queue, the state a Stack-backed review
+ * surface lists.
  *
  * A real stored record rather than a hand-built object: the row source lists what the store
  * really holds, so the assertions downstream are about this Stack's queue and nothing else.
+ * The insert is the fixture's own (`test/fixtures/candidate-rows.ts`), because no product
+ * code stages a candidate any more — the store's write half is retired.
  *
  * @param dimensions - Handle on the throwaway database.
  * @param stackId - The Stack the row belongs to.
@@ -128,7 +131,7 @@ async function plantStackCandidate(
   stackId: string,
   id: string,
 ): Promise<void> {
-  await saveStoredCandidate(dimensions.db, stackId, {
+  await insertCandidateRow(dimensions.db, stackId, {
     id, title: id, slug: id, summary: "", sources: [],
     body: `---\ntitle: ${id}\n---\n\nBody.\n`, generatedAt: "2026-01-02T00:00:00.000Z",
     reviewMode: "forced", heldReasons: [{ code: "manual-review-requested" }],
@@ -192,7 +195,7 @@ describe("a Stack-backed host whose queue really holds a row", () => {
     const dimensions = createDimensionsDatabase({ [AKS_DATABASE_URL_ENV_VAR]: suite.url });
     try {
       const stackId = await createStackRow(dimensions, "boot-review-surfaces-rows");
-      await saveStoredCandidate(dimensions.db, stackId, {
+      await insertCandidateRow(dimensions.db, stackId, {
         id: "row-1", title: "Row", slug: "row", summary: "", sources: [],
         body: "---\ntitle: Row\n---\n\nBody.\n", generatedAt: "2026-01-02T00:00:00.000Z",
         reviewMode: "forced", heldReasons: [{ code: "manual-review-requested" }],

@@ -32,12 +32,17 @@ import {
   deleteStoredCandidate,
   getStoredCandidate,
   listStoredCandidates,
-  saveStoredCandidate,
 } from "./candidate-store.js";
 import type { ReviewCandidate } from "../../utils/types.js";
 
 /**
- * Read, list, write and delete one Stack's candidates.
+ * Read, list and delete one Stack's candidates.
+ *
+ * There is no `save` member. The store's write half is retired — no production site
+ * ever staged a review candidate, and `compileAndReport` throws rather than promote
+ * one (`packages/wiki/src/compiler/index.ts:352-353`) — so a source that still
+ * advertised a write would describe a capability the product does not have. Test
+ * fixtures that need a row seed it with their own SQL.
  *
  * Every method is scoped to the Stack the handle was opened for, so a caller cannot
  * accidentally read another tenant's queue by passing the wrong root.
@@ -47,8 +52,6 @@ export interface CandidateRowsSource {
   list(): Promise<ReviewCandidate[]>;
   /** One candidate by id, or undefined when this Stack has none. */
   get(candidateId: string): Promise<ReviewCandidate | undefined>;
-  /** Store one candidate, replacing any candidate with the same id. */
-  save(candidate: ReviewCandidate): Promise<void>;
   /** Remove one candidate, reporting whether a row was actually removed. */
   remove(candidateId: string): Promise<boolean>;
 }
@@ -87,13 +90,12 @@ function resolvedStackId(env: NodeJS.ProcessEnv, authority?: StackAuthority): st
  *
  * @param db - The database handle, already scoped by the caller.
  * @param stackId - The Stack whose queue this source answers for.
- * @returns A source the read and write modules can use interchangeably.
+ * @returns A source the read modules can use interchangeably.
  */
 function candidateRowsSource(db: DatabaseHandle, stackId: string): CandidateRowsSource {
   return {
     list: () => listStoredCandidates(db, stackId),
     get: (candidateId) => getStoredCandidate(db, stackId, candidateId),
-    save: (candidate) => saveStoredCandidate(db, stackId, candidate),
     remove: (candidateId) => deleteStoredCandidate(db, stackId, candidateId),
   };
 }

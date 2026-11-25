@@ -50,7 +50,7 @@ import { rm } from "node:fs/promises";
 
 import { afterEach, beforeEach, expect, vi } from "vitest";
 
-import { saveStoredCandidate } from "../../packages/wiki/src/dimensions/wiki/candidate-store.js";
+import { insertCandidateRow } from "./candidate-rows.js";
 import type { ReviewCandidate } from "../../packages/wiki/src/utils/types.js";
 import type { PendingCandidateSeed } from "./candidate-queue.js";
 import { createPageWriteSink } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
@@ -264,10 +264,11 @@ export function draftFor(title: string, slug: string): PendingCandidateSeed {
 /**
  * Plant one pending candidate straight into a Stack's ROW queue.
  *
- * The row store is writable only through `saveStoredCandidate`, and the production
- * writer that used to call it is retired. Seeding through the dimensions store keeps
- * each case's subject the seam it measures — which tenant's queue is read — without a
- * writer, and without a file the row-backed store would never look at.
+ * The row store has no write half to call: `saveStoredCandidate` had no production caller
+ * and is deleted with the seam's `save` member, so the row comes from test-only SQL
+ * (`./candidate-rows.ts`). Seeding that way keeps each case's subject the seam it
+ * measures — which tenant's queue is read — without a writer, and without a file the
+ * row-backed store would never look at.
  *
  * @param harness - The Stack's provisioned harness, whose `db` the row is written to.
  * @param stackId - The Stack that owns the candidate.
@@ -286,7 +287,7 @@ export async function seedCandidateRow(
     reviewMode: seed.reviewMode ?? "forced",
     heldReasons: seed.heldReasons ?? [{ code: "manual-review-requested" }],
   };
-  await saveStoredCandidate(harness.db, stackId, candidate);
+  await insertCandidateRow(harness.db, stackId, candidate);
   return candidate;
 }
 

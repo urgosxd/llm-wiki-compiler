@@ -40,12 +40,10 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { describe, expect, it } from "vitest";
 
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
-import {
-  listStoredCandidates,
-  saveStoredCandidate,
-} from "../packages/wiki/src/dimensions/wiki/candidate-store.js";
+import { listStoredCandidates } from "../packages/wiki/src/dimensions/wiki/candidate-store.js";
 import { saveSourceDocument } from "../packages/wiki/src/dimensions/wiki/source-documents-store.js";
 import { SOURCES_DIR } from "../packages/wiki/src/utils/constants.js";
+import { insertCandidateRow } from "./fixtures/candidate-rows.js";
 import { seedPendingCandidate, snapshotCandidateQueue } from "./fixtures/candidate-queue.js";
 import { extractionAnswer, stubCompileProvider } from "./fixtures/compile-provider.js";
 import { usePerCaseFileMode, withFileMode } from "./fixtures/file-mode.js";
@@ -90,16 +88,17 @@ async function prepareRun(prefix: string): Promise<string> {
 /**
  * Plant the duplicate the live write supersedes, in ONE Stack's row queue.
  *
- * Seeded through the store rather than a production writer, because the writer that used
- * to stage candidates is retired; the store is what the seam under test reads, and reading
- * the row back afterwards is the same store, so the two observations cannot disagree.
+ * Seeded with test-only SQL (`./fixtures/candidate-rows.ts`) rather than a store call,
+ * because the store has no write half left: the writer that used to stage candidates is
+ * retired. The row the seam then reads is the same row this helper wrote, so the two
+ * observations cannot disagree.
  *
  * @param db - Handle the row is written through.
  * @param stackId - The Stack that owns the duplicate.
  */
 async function plantRowDuplicate(db: DatabaseHandle, stackId: string): Promise<void> {
   await saveSourceDocument(db, stackId, SOURCE);
-  await saveStoredCandidate(db, stackId, {
+  await insertCandidateRow(db, stackId, {
     id: DUPLICATE_ID, title: "Stale Candidate", slug: SLUG, summary: "s",
     sources: ["ref.md"], body: `# Stale Candidate\n\nbody\n`,
     generatedAt: "2026-01-01T00:00:00.000Z", reviewMode: "forced",

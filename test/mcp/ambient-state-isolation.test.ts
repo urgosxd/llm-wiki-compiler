@@ -37,7 +37,7 @@ import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createPageWriteSink } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
-import { saveStoredCandidate } from "../../packages/wiki/src/dimensions/wiki/candidate-store.js";
+import { insertCandidateRow } from "../fixtures/candidate-rows.js";
 import {
   hashSourceContent,
   saveSourceDocument,
@@ -118,7 +118,7 @@ async function seedStack(stack: ProbeStack, shape: StackShape): Promise<void> {
   }
   await writeWikiStateToRows(stack.harness.db, stack.harness.stackId, stateFor(shape));
   for (let index = 0; index < shape.candidates; index++) {
-    await saveStoredCandidate(stack.harness.db, stack.harness.stackId, {
+    await insertCandidateRow(stack.harness.db, stack.harness.stackId, {
       id: `candidate-${index}`,
       title: `Candidate ${index}`,
       slug: `candidate-${index}`,

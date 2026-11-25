@@ -26,11 +26,12 @@
  *
  * `wiki_status` resolves its corpus through the page seams, which read Postgres as
  * soon as a Stack is named, so a fixture row has to land where that read looks: in
- * the named Stack's tables. Both writers below are the ones PRODUCTION uses —
- * `createPageWriteSink(db, stackId)` for pages and `saveStoredCandidate(db, stackId,
- * …)` for the review queue — so a seeded row cannot differ in shape from a row the
- * product wrote. That is what makes a count on the named Stack an honest oracle:
- * the same number would come out of a normal ingest plus compile.
+ * the named Stack's tables. The page writer below is the one PRODUCTION uses
+ * (`createPageWriteSink(db, stackId)`); the review queue has no production writer left —
+ * the store's write half is retired — so its rows come from test-only SQL
+ * (`./candidate-rows.ts`). Neither seed can differ in shape from a row the reader
+ * reassembles, which is what makes a count on the named Stack an honest oracle: the
+ * same number would come out of a normal ingest plus compile.
  *
  * A file-backed seed cannot serve that purpose. `wiki/concepts/<slug>.md` would be
  * found either way, so a silent fallback to disk would pass; and a candidate file is
@@ -49,7 +50,7 @@
 
 import { afterEach, beforeEach } from "vitest";
 import { createPageWriteSink } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
-import { saveStoredCandidate } from "../../packages/wiki/src/dimensions/wiki/candidate-store.js";
+import { insertCandidateRow } from "./candidate-rows.js";
 import { createProbeStack } from "../dimensions/harness-lifecycle.js";
 import type { ProbeStack } from "../dimensions/harness-lifecycle.js";
 
@@ -115,7 +116,8 @@ async function storeConceptRow(
 }
 
 /**
- * Store candidates through the production candidate store.
+ * Store candidates as rows, through the test-only insert the retired writer's callers
+ * now share.
  *
  * `heldReasons` is what makes a candidate PENDING: a stored candidate with no held
  * reason is not awaiting review and would not be counted. `reviewMode: "policy"` is
@@ -130,7 +132,7 @@ async function storePendingCandidates(
 ): Promise<void> {
   const generatedAt = new Date().toISOString();
   for (const seed of seeds) {
-    await saveStoredCandidate(stack.harness.db, stack.harness.stackId, {
+    await insertCandidateRow(stack.harness.db, stack.harness.stackId, {
       id: seed.id,
       slug: seed.slug,
       title: seed.title,

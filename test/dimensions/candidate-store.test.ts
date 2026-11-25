@@ -6,6 +6,13 @@
  * document that the reviewer, the CLI and the approver all consume, so a round trip
  * must preserve it exactly — including which OPTIONAL fields are absent, because
  * `review show` prints an absent `trustDecision` differently from an empty one.
+ *
+ * The round trip is written by a TEST-ONLY insert (`test/fixtures/candidate-rows.ts`)
+ * because the store's write half is retired: it had no production caller, and
+ * `compileAndReport` throws rather than promote a held candidate
+ * (`packages/wiki/src/compiler/index.ts:352-353`). Every case below therefore measures
+ * the READER and the delete, which are the halves that remain, seeded with the exact
+ * column shape the reader is supposed to reassemble.
  */
 
 import { randomUUID } from "node:crypto";
@@ -14,9 +21,9 @@ import {
   deleteStoredCandidate,
   getStoredCandidate,
   listStoredCandidates,
-  saveStoredCandidate,
 } from "../../packages/wiki/src/dimensions/wiki/candidate-store.js";
 import type { ReviewCandidate } from "../../packages/wiki/src/utils/types.js";
+import { insertCandidateRow } from "../fixtures/candidate-rows.js";
 import type { KgPostgresHarness } from "../fixtures/kg-postgres.js";
 import { createProbeStack } from "./harness-lifecycle.js";
 
@@ -53,7 +60,7 @@ describe("review candidates as rows", () => {
 
   it("round-trips a candidate without inventing optional fields", async () => {
     const candidate = minimalCandidate("cand_1");
-    await saveStoredCandidate(harness.db, harness.stackId, candidate);
+    await insertCandidateRow(harness.db, harness.stackId, candidate);
 
     const stored = await getStoredCandidate(harness.db, harness.stackId, "cand_1");
     expect(stored).toEqual(candidate);
@@ -74,7 +81,7 @@ describe("review candidates as rows", () => {
       schemaViolations: [{ rule: "x" } as never],
       sourceStates: { "sources/a.md": { hash: "h", concepts: ["alpha"], compiledAt: "2026-02-01T10:00:00.000Z", version: 2 } },
     };
-    await saveStoredCandidate(harness.db, harness.stackId, candidate);
+    await insertCandidateRow(harness.db, harness.stackId, candidate);
 
     expect(await getStoredCandidate(harness.db, harness.stackId, "cand_2")).toEqual(candidate);
   });
@@ -82,7 +89,7 @@ describe("review candidates as rows", () => {
   it("keeps expectTargetAbsent distinct from absent", async () => {
     // The interface omits the flag when false; a row stores false. A round trip must
     // preserve the OMISSION, not turn it into `expectTargetAbsent: false`.
-    await saveStoredCandidate(harness.db, harness.stackId, {
+    await insertCandidateRow(harness.db, harness.stackId, {
       ...minimalCandidate("cand_3"), expectTargetAbsent: true,
     });
 
@@ -106,7 +113,7 @@ describe("review candidates as rows", () => {
       confidence: 0.82,
       contradicted: true,
     };
-    await saveStoredCandidate(harness.db, harness.stackId, candidate);
+    await insertCandidateRow(harness.db, harness.stackId, candidate);
 
     expect(await getStoredCandidate(harness.db, harness.stackId, "cand_5fields")).toEqual(candidate);
   });
@@ -115,7 +122,7 @@ describe("review candidates as rows", () => {
     // `review show` prints `contradicted: false` when the generator said so, and
     // prints nothing when the field was absent. A NOT NULL DEFAULT false column
     // would collapse the two and silently change the display.
-    await saveStoredCandidate(harness.db, harness.stackId, {
+    await insertCandidateRow(harness.db, harness.stackId, {
       ...minimalCandidate("cand_false"), contradicted: false,
     });
     const explicit = await getStoredCandidate(harness.db, harness.stackId, "cand_false");
@@ -125,23 +132,12 @@ describe("review candidates as rows", () => {
     expect("contradicted" in (absent ?? {})).toBe(false);
   });
 
-  it("replaces a candidate with the same id instead of duplicating", async () => {
-    await saveStoredCandidate(harness.db, harness.stackId, minimalCandidate("cand_4"));
-    await saveStoredCandidate(harness.db, harness.stackId, {
-      ...minimalCandidate("cand_4"), title: "Renamed",
-    });
-
-    const queue = await listStoredCandidates(harness.db, harness.stackId);
-    expect(queue).toHaveLength(1);
-    expect(queue[0]?.title).toBe("Renamed");
-  });
-
   it("keeps one Stack's queue invisible to another", async () => {
     // The defect this fixes: the file store was scoped to a CHECKOUT, so two hosts
     // reviewing one Stack kept two queues and neither saw the other's candidates.
     const other = (await createProbeStack("cand-b")).harness;
     try {
-      await saveStoredCandidate(harness.db, harness.stackId, minimalCandidate("cand_iso"));
+      await insertCandidateRow(harness.db, harness.stackId, minimalCandidate("cand_iso"));
 
       expect(await listStoredCandidates(harness.db, harness.stackId)).toHaveLength(1);
       expect(await listStoredCandidates(other.db, other.stackId)).toEqual([]);
@@ -152,7 +148,7 @@ describe("review candidates as rows", () => {
   });
 
   it("reports whether a delete consumed a real queue entry", async () => {
-    await saveStoredCandidate(harness.db, harness.stackId, minimalCandidate("cand_5"));
+    await insertCandidateRow(harness.db, harness.stackId, minimalCandidate("cand_5"));
 
     expect(await deleteStoredCandidate(harness.db, harness.stackId, "cand_5")).toBe(true);
     // Already gone: the same call is a no-op, which is the caller's signal that the
