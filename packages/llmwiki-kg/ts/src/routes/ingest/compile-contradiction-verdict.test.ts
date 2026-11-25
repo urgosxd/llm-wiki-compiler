@@ -232,6 +232,66 @@ afterEach(async () => {
   await deleteFixtureRows();
 });
 
+/**
+ * Runs one compile with the given variables set for the duration of the run.
+ *
+ * A1 and A2 differ only in WHAT the environment carries, so the environment is the seam: the
+ * compile is left to resolve its own runtime (`request.contradictions ?? contradictionRuntime()`),
+ * which is the production door these two cases are about.
+ *
+ * @param env - The variables to set; each is put back where it was when the run settles.
+ * @returns What the seam reported, or the refusal it raised.
+ */
+async function compileWithEnv(env: Readonly<Record<string, string>>): Promise<CompileOutcome> {
+  const names = Object.keys(env);
+  const previous = new Map(names.map((name) => [name, process.env[name]]));
+  for (const [name, value] of Object.entries(env)) process.env[name] = value;
+  try {
+    return await compileFixture();
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+/**
+ * Asserts the compile reached an evaluated, clean `proceed` and billed nothing to System One.
+ *
+ * `recorded.length > 0` is the positive control: the compile's own extraction is in the record, so
+ * an empty System One list is evidence about the gate rather than about a recorder nothing called.
+ *
+ * @param outcome - What the seam answered.
+ */
+function expectCleanProceed(outcome: CompileOutcome): void {
+  expect(outcome).not.toBeInstanceOf(Error);
+  const compiled = outcome as CompiledChunks<{ readonly done: true }>;
+  if (compiled.verdict.kind !== "evaluated") throw new Error("the gate offered no verdict");
+  // A `proceed` with no cause is the rule's absence: a refused compile throws, and an evaluated
+  // gate that carried a cause would have made the decision `review`.
+  expect(compiled.verdict.verdict.decision).toBe("proceed");
+  expect(compiled.verdict.verdict.causes).toEqual([]);
+  expect(recorded.length).toBeGreaterThan(0);
+  expect(recorded.filter((entry) => entry.url.endsWith(JEV_SYSTEM_ONE_PATH))).toEqual([]);
+}
+
+describe.skipIf(skipReason !== false)("the two engine doors are independent on the ingest path", () => {
+  it("A2 — the switch alone never reaches the client factory, so the compile proceeds", async () => {
+    // `createJevHttpClientFromEnv` throws `JevConfigError` on a missing key. Reaching it here would
+    // surface as an `Error` outcome, so an evaluated `proceed` is the no-throw property itself.
+    const outcome = await compileWithEnv({ LLMWIKI_CONTRADICTION_ENGINE: "1" });
+
+    expectCleanProceed(outcome);
+  });
+
+  it("A1 — a credential alone buys no call, because the switch is the intent to bill", async () => {
+    const outcome = await compileWithEnv({ TYPESAFE_API_KEY: "test-key-not-a-credential" });
+
+    expectCleanProceed(outcome);
+  });
+});
+
 describe.skipIf(skipReason !== false)("the compile's own diff reaches the contradiction rule", () => {
   it("refuses the document, naming the contradiction as the HIGH cause of the review", async () => {
     const outcome = await compileFixture(configuredContradictions());
