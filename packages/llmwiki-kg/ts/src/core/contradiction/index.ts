@@ -1,0 +1,31 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/contradiction/index.ts
+ * @description Public surface of the contradiction engine's MVP 1: the change set,
+ * the neighbourhood port, the claim normalizer, the free pair grouping and the
+ * JEV-backed evaluation (S1, S6, S7, S8, S9, S10).
+ *
+ * The directory is one substitutable unit and mirrors `core/semantic/index.ts`: the
+ * vocabulary (`types.ts`), the compile change set (`changeset.ts`), retrieval
+ * (`neighbourhood.ts`), normalization (`normalize.ts`), free pair grouping
+ * (`candidates.ts`), the switch (`engine-config.ts`) and the evaluation
+ * (`evaluate.ts`) that ties them together.
+ *
+ * Everything here is pure except one injected boundary: no module constructs a JEV
+ * client, reads `TYPESAFE_API_KEY`, opens a database connection or performs
+ * embeddings work. The neighbourhood is a port the caller satisfies, the decision
+ * client is a dependency the caller injects, and the engine is OFF by default — so a
+ * suite drives the whole engine with a fixed edge list and the scripted double, and
+ * a deployment that configures nothing reaches none of it (S10, S12).
+ *
+ * Deliberately absent, because they are MVP 2-4: the evidence verifier, the conflict
+ * registry, result fusion, the RDF adapter, SHACL, the OWL reasoner, the policy
+ * engine and the trusted graph view (S13).
+ */
+
+export * from "./types.js";
+export * from "./changeset.js";
+export * from "./candidates.js";
+export * from "./normalize.js";
+export * from "./neighbourhood.js";
+export * from "./evaluate.js";
+export * from "./engine-config.js";
