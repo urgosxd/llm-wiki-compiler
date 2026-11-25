@@ -24,9 +24,9 @@
  *
  * ## Why the dimensions are doubles, and why their finding shape is not invented
  *
- * The one production rule that declares `HIGH` today is `kg.relationship-cycle`
- * (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`), reached through `lintKgStack`:
- * a real KG run CAN block, and only by a rule writing `threat`, never by `severity` inference.
+ * No shipped rule declares `HIGH` today: `kg.relationship-cycle`
+ * (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`), reached through `lintKgStack`, reports
+ * its cycle at `MEDIUM`, so a real KG run blocks only when a finding writes `threat` explicitly.
  * This case still supplies its own finding, shaped by `portFindings` (`dimensions/kg/index.ts`)
  * at the fold: `threat` THROUGH, `contradiction` ABSENT — the absence forcing the `wf:` fallback in
  * `review-hold.ts:147-148`, the branch this file exists to prove by running it.

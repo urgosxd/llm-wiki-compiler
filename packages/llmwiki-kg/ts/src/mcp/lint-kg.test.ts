@@ -46,10 +46,11 @@
  * Two more properties are pinned where they can be observed, not merely promised: the payload's
  * `verdict` is the FILTERED set's decision, and the `lint_kg` pass writes no row and takes no
  * advisory lock (S5). The `verdict` half is pinned twice on purpose: `kg.relationship-cycle`
- * (`core/lint/graph-cycles.ts`) declares `HIGH` today through `lintKgStack`, and only an explicit
- * `threat` write reaches that tier, never `severity`; no fixture here can move the real report's
- * decision, so the two threat shapes are pinned through {@link withoutAcceptedFindings}, the
- * function the tool calls — and the fixture-level assertion pins the wire carries its decision.
+ * (`core/lint/graph-cycles.ts`) declares `MEDIUM` since `odd/tasks/kg-cycle-tier.md` (S3), so no
+ * shipped rule declares `HIGH` today and no fixture can move the real report's decision through a
+ * rule; the two threat shapes are therefore pinned through {@link withoutAcceptedFindings}, the
+ * function the tool calls, with an explicit `threat` write on a finding that declares none — and the
+ * fixture-level assertion pins that the wire carries the tier a rule DOES declare.
 
  * The axes pin lives beside this suite in `lint-kg-unrefolded.test.ts`: the declaration, the
  * complement it has to equal and the byte-identical record it promises are one story, and this
@@ -237,9 +238,10 @@ async function advisoryLockCount(client: Sql): Promise<number> {
  *
  * `severity: "error"` implies the yellow `MEDIUM` threat through the foundation's default table,
  * so only an explicit `"HIGH"` reaches the blocking tier — and the fixture reaches it precisely
- * because `kg.orphan-entity` declares no threat of its own: the one production rule that declares
- * `HIGH` is `kg.relationship-cycle`, so this helper can exercise the blocking branch without the
- * detector earning it.
+ * because `kg.orphan-entity` declares no threat of its own and NO shipped rule declares `HIGH`
+ * since `kg.relationship-cycle` was demoted to `MEDIUM` (`odd/tasks/kg-cycle-tier.md`, S3). The
+ * verdict branch below is therefore exercised by an explicit write on a synthetic finding, which is
+ * the only way left to reach it: a rule-earned `HIGH` does not exist in this tree.
  *
  * @param subject - The entity name the finding is about.
  * @param threat - The blocking tier, when the case needs one.
@@ -272,12 +274,12 @@ describe("lint_kg — the MCP twin of the KG lint, as advertised", () => {
       expect(tool?.inputSchema.required).toEqual(["stackId"]);
       // The payload gained a verdict and a finding may now carry a threat, so the sentence a client
       // reads first has to say so — and has to say the two halves that keep it honest: the verdict
-      // decides nothing in this dimension, and the blocking tier HAS a producer, which the
-      // description must name. A description that still said no rule produces `HIGH` would deny a
-      // tier the served payload now reports (S2).
+      // decides nothing in this dimension, and the blocking tier has NO producer on this branch,
+      // because the one rule that used to declare `HIGH` reports its cycle at `MEDIUM`. A
+      // description still claiming a producer would advertise a refusal no shipped rule can reach.
       expect(tool?.description).toContain("a verdict");
       expect(tool?.description).toContain("computed and not enforced");
-      expect(tool?.description).toContain("One rule produces HIGH: kg.relationship-cycle");
+      expect(tool?.description).toContain("No rule produces HIGH today: kg.relationship-cycle");
       // The cycle record is no longer an unconditional refusal, so the description has to state the
       // condition: a client that read "no type is declared acyclic" as permanent would skip an axis
       // the Stack's own declaration makes measurable (S1).
@@ -330,7 +332,7 @@ describe("lint_kg — the findings and axes it answers with", () => {
 });
 
 describe("lint_kg — the tier a rule declares reaches the payload (S2)", () => {
-  it("serves the HIGH threat of kg.relationship-cycle over real rows, and the decision it forces", async () => {
+  it("serves the MEDIUM threat of kg.relationship-cycle over real rows, and the decision it allows", async () => {
     // The rows here are the ones the detector reads: a declaration that calls a type acyclic, and
     // the edges that close a cycle in it. The point of building them instead of hand-writing a
     // finding is that `threat` has to survive the whole composition — the detector's literal, the
@@ -351,14 +353,17 @@ describe("lint_kg — the tier a rule declares reaches the payload (S2)", () => 
     const payload = payloadOf(answer) as LintPayload;
     const cycle = payload.findings.find((finding) => finding.rule === KG_RELATIONSHIP_CYCLE_RULE);
     expect(cycle).toBeDefined();
-    // The tier the payload serves IS the tier the rule wrote, not the default its severity implies
-    // (`warning` would read MEDIUM through `threatOf`), so a payload that dropped the field would
-    // answer `undefined` here even while its verdict said `review`.
-    expect(cycle?.threat).toBe("HIGH");
-    // And the verdict beside the list is the decision that tier forces, naming the same finding —
-    // the pair a client reads to learn a red block is red and why.
-    expect(payload.verdict.decision).toBe("review");
-    expect(payload.verdict.causes.map((cause) => cause.id)).toEqual([cycle?.id]);
+    // The tier the payload serves IS the tier the rule wrote, not the default its severity implies.
+    // Those two coincide at `MEDIUM` today, so the assertion keeps its discriminating power through
+    // PRESENCE: a rule that declares no threat serves a finding with no `threat` key at all — the
+    // orphan cases below assert exactly such a shape — and a payload that dropped the field would
+    // answer `undefined` here.
+    expect(Object.hasOwn(cycle ?? {}, "threat")).toBe(true);
+    expect(cycle?.threat).toBe("MEDIUM");
+    // And the verdict beside the list is the decision that tier allows: a cycle anymore refuses
+    // nothing, and the pair a client reads now says the finding is reported and admitted.
+    expect(payload.verdict.decision).toBe("proceed");
+    expect(payload.verdict.causes).toEqual([]);
   });
 });
 
@@ -431,9 +436,10 @@ describe("lint_kg — a Stack's acceptances take its findings out of the report 
         // assertion above and fail this one — and that is the bug S6 names, not a feature.
         expect(run2.findings.map((finding) => finding.rule)).toContain("kg.orphan-entity");
         // The decision beside the list agrees: `proceed` over what is still reported. `HIGH` is an
-        // explicit `threat` write — `kg.relationship-cycle` (`core/lint/graph-cycles.ts` via
-        // `lintKgStack`) — so these orphans, which declare none, read `proceed` in both runs and
-        // cannot move; the shapes that move it are pinned through `withoutAcceptedFindings` itself.
+        // explicit `threat` write — no shipped rule declares it since `kg.relationship-cycle` was
+        // demoted to `MEDIUM` (`odd/tasks/kg-cycle-tier.md`, S3) — so these orphans, which declare
+        // none, read `proceed` in both runs and cannot move; the shapes that move it are pinned
+        // through `withoutAcceptedFindings` itself.
         expect(run2.verdict).toEqual({ decision: "proceed", causes: [] });
 
         // And the axes agree with the findings they sit beside: A5 counts what is still reported,

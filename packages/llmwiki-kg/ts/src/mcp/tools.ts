@@ -114,10 +114,12 @@ const LIST_STACK_ID_TAIL = " Omit it to mark no entry current: this endpoint has
  * halves that keep it honest, which are the ones a reader is most likely to assume the other way.
  * The verdict is COMPUTED AND NOT ENFORCED here: this dimension commits entities and relationships
  * before it classifies them, so nothing on the ingest path reads THIS answer and a call blocks
- * nothing (S7). The blocking tier, however, now has a PRODUCER: `kg.relationship-cycle` declares
- * `HIGH` for a cycle over a relationship type the stored declaration calls acyclic, so a
- * description that still said no rule produces `HIGH` would deny a tier the payload it advertises
- * now carries — the one sentence here that was true in the last release and is false in this one.
+ * nothing (S7). The blocking tier, by contrast, has NO PRODUCER on this branch: `kg.relationship-cycle`
+ * reports a cycle over a relationship type the stored declaration calls acyclic at `MEDIUM`, because
+ * nothing in this tree assumes the declared acyclicity, so a description claiming a producing rule
+ * would advertise a refusal no shipped rule can reach — the mirror of the sentence that was true in
+ * the last release and is false in this one. The contradiction engine is the rule being wired to
+ * become the sole producer of that tier.
  */
 const LINT_KG_DESCRIPTION =
   "Run the report-only lint over one AKS Knowledge Stack's graph. Returns the findings" +
@@ -129,8 +131,10 @@ const LINT_KG_DESCRIPTION =
   " not enforced in this dimension, so a lint_kg call blocks nothing and no ingest reads it." +
   " A finding's threat is an optional classification its rule declares - HIGH, MEDIUM or LOW -" +
   " and a finding whose rule declares none takes the default its severity implies (info is LOW;" +
-  " warning and error are MEDIUM). One rule produces HIGH: kg.relationship-cycle, which" +
-  " classifies a cycle over a relationship type the Stack's ontology declares acyclic." +
+  " warning and error are MEDIUM). No rule produces HIGH today: kg.relationship-cycle," +
+  " which classifies a cycle over a relationship type the Stack's ontology declares acyclic," +
+  " reports it at MEDIUM because nothing in this tree assumes that declared acyclicity; the" +
+  " contradiction engine is the rule being wired to become the sole producer of that tier." +
   " The rules judge orphan entities, entity pairs that share a source chunk with no relationship joining" +
   " them, entity and relationship types the index ontology does not declare, declared types no row uses," +
   " relationship domain and range violations, and cycles among the relationship types it declares acyclic;" +

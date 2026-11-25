@@ -258,15 +258,17 @@ const GRAPH_HEALTH_IS_THE_GRAPH_DIMENSIONS =
 /**
  * Why contradiction cases appear on neither transport of either dimension.
  *
- * The key, the classification and the rule exist; the CASE surface does not. A client reaches the
- * lint result the rule emits; the persisted case rows have no route and no tool.
+ * The key, the classification and the rule exist — the derivation is `@repo/foundation`'s, and this
+ * tree keeps only the `cck:` prefix it recognises a key by — while the CASE surface does not. A
+ * client reaches the lint result the rule emits; the persisted case rows have no route and no tool.
  */
 const NO_CONTRADICTION_CASE_TRANSPORT =
   "No transport serves contradiction cases on either dimension: the `cck:` key and its `ev1:`" +
-  " fingerprint live in packages/wiki/src/linter/contradiction-key.ts, the contradicted-page rule" +
-  " emits a lint result (packages/wiki/src/linter/rules.ts:318), and the persisted case rows have" +
-  " no route and no tool (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts). A case is" +
-  " currently reachable only as a lint finding, never as a case with a state.";
+  " fingerprint come from @repo/foundation (packages/foundation/src/contradiction-key.ts), the" +
+  " contradicted-page rule emits a lint result (packages/wiki/src/linter/rules.ts:318), and the" +
+  " persisted case rows have no route and no tool" +
+  " (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts). A case is currently reachable only as" +
+  " a lint finding, never as a case with a state.";
 
 /**
  * Why page overrides appear on neither transport of either dimension.
@@ -295,27 +297,27 @@ const NO_PAGE_OVERRIDE_STORE =
  * the sentence names, not on the code being able to support it.
  */
 const THE_HIGH_BLOCK_AND_ITS_HOLD =
-  "A HIGH block requires human review, and it now has a producer: warning and error are MEDIUM" +
-  " (packages/foundation/src/lint-threat.ts:94-96), and exactly one production rule declares HIGH:" +
-  " kg.relationship-cycle, when a type the Stack's ontology declares acyclic carries stored edges" +
-  " closing a cycle (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129). The KG's own" +
-  " compile refuses it (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386) and keeps no" +
+  "A HIGH block requires human review, and the blocking tier has no production producer today:" +
+  " warning and error are MEDIUM (packages/foundation/src/lint-threat.ts:94-96), and no shipped" +
+  " rule declares HIGH: kg.relationship-cycle reports a cycle over a type the Stack's ontology" +
+  " declares acyclic at MEDIUM (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), because" +
+  " nothing in this tree assumes the declared acyclicity, so a cycle is reported and never refuses" +
+  " an ingest. The contradiction engine is the rule being wired to become the sole HIGH producer." +
+  " The hold path that tier drives is still driven end to end: the KG's own compile refuses a HIGH" +
+  " finding (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386) and keeps no" +
   " record, because that verdict is the rollback of the transaction that produced the rows; a KG" +
   " ingest instead folds the same finding into the coordinator's review refusal" +
   " (packages/wiki/src/dimensions/coordinator.ts:916, stamped as kg at :200) whose service supplies" +
   " a hold hook (packages/wiki/src/services/ingest/service.ts:604), so the WIKI ingest keeps a" +
   " durable record a human can answer: POST /api/ingest answers 409 ingest_blocked_by_threat" +
-  " carrying a res_ token, GET /api/ingest/resolutions lists it while it waits," +
-  " POST /api/ingest/resolutions/:token/justify accepts it - after which the same ingest answers" +
+  " carrying a res_ token, GET /api/ingest/resolutions lists it while it waits, POST /api/ingest/resolutions/:token/justify accepts it - after which the same ingest answers" +
   " 200 and its rows land - and POST /api/ingest/resolutions/:token/reject refuses it, after which" +
   " the same ingest is refused again with nothing stored. All three are driven end to end on the" +
-  " HTTP transport by packages/api/src/host/wiki-hold-path-proof.test.ts:79-155, and that HTTP" +
-  " transport is the only one this verdict rests on: the MCP tools named beside these operations" +
-  " (list_pending_resolutions, resolve_pending_resolution) are registered" +
-  " (packages/wiki/src/mcp/resolution-tools.ts) but were NOT driven by that case, so they are a" +
-  " declared exclusion rather than a verified surface. Nothing here claims the KG compile path" +
-  " keeps a record: it keeps none, which is what NO_GRAPH_RESOLUTION_STORE states for the absent" +
-  " transports beside these operations.";
+  " HTTP transport by packages/api/src/host/wiki-hold-path-proof.test.ts:201-277, over a world whose" +
+  " dimension port lifts the cycle finding's threat to HIGH and moves nothing else, and that HTTP" +
+  " transport is the only one this verdict rests on: the MCP tools named beside these operations (list_pending_resolutions, resolve_pending_resolution) are registered" +
+  " (packages/wiki/src/mcp/resolution-tools.ts) but were NOT driven by that case, so they are a declared exclusion rather than a verified surface. Nothing here claims the KG compile path" +
+  " keeps a record: it keeps none, which is what NO_GRAPH_RESOLUTION_STORE states for the absent transports beside these operations.";
 
 /** Freeze every part of each declaration, so a consumer cannot mutate the inventory. */
 function frozenOps(ops: readonly FlowDeclaration[]): readonly FlowDeclaration[] {
@@ -412,7 +414,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
     {
       // DECLARED REACHABLE on the product's own definition ("on any transport", see
       // `FlowDeclaration.reachableToday`), and DRIVEN on THIS dimension's HTTP transport:
-      // `packages/api/src/host/wiki-hold-path-proof.test.ts:79-155` lists the record this
+      // `packages/api/src/host/wiki-hold-path-proof.test.ts:201-277` lists the record this
       // dimension's hold mints while it waits. The `mcp` tool beside it is registered but was NOT
       // driven, which the evidence sentence states rather than implies.
       id: "pending_resolution_list",
@@ -455,7 +457,8 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: false,
       evidence:
         "No transport serves a case on either dimension: the `cck:` key and its `ev1:`" +
-        " fingerprint exist (packages/wiki/src/linter/contradiction-key.ts), and the persisted" +
+        " fingerprint exist (packages/foundation/src/contradiction-key.ts; the wiki keeps only the" +
+        " prefix re-export), and the persisted" +
         " case rows (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts) have no route and no" +
         " tool. The KG's one HIGH producer is kg.relationship-cycle" +
         " (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), which emits a finding" +

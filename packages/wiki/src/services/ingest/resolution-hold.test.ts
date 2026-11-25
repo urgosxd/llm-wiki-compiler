@@ -170,20 +170,14 @@ function portOf(...dimensions: readonly Dimension[]): DimensionsPort<Dimension> 
   return { resolve: () => [...dimensions] };
 }
 
-/** A blocking finding: a contradiction, so the record resolves on its `cck:` key (S7). */
-function contradictionFinding(): LintResult {
+/** A blocking finding: a `HIGH` threat, so the record holds the ingest (S1). */
+function blockingFinding(): LintResult {
   return {
     rule: "fixture-contradiction",
     severity: "error",
     threat: "HIGH",
     file: "sources/held-doc.md",
     message: "alpha states one value while beta states another",
-    contradiction: {
-      sides: [
-        { identity: "fact:alpha", evidence: ["sources/alpha.md"] },
-        { identity: "fact:beta", evidence: ["sources/beta.md"] },
-      ],
-    },
   };
 }
 
@@ -283,7 +277,7 @@ describe("a KG-origin HIGH threat blocking an ingest", () => {
     const { root, source } = await makeProject();
     const record = newRecord();
 
-    const error = await runIngest(root, source, record, [contradictionFinding()]);
+    const error = await runIngest(root, source, record, [blockingFinding()]);
     const pending = pendingOf(error);
 
     expect(pending.token).toMatch(/^res_[A-Za-z0-9]+$/);
@@ -293,8 +287,9 @@ describe("a KG-origin HIGH threat blocking an ingest", () => {
     expect(stored?.status).toBe("pending");
     expect(stored?.stackId).toBe(STACK_ID);
     expect(stored?.resolutionKeys).toEqual(pending.resolutionKeys);
-    // A contradiction resolves on its `cck:` key, and the finding it covers on its `wf:` id (S7).
-    expect(stored?.resolutionKeys[0]?.startsWith("cck:")).toBe(true);
+    // A wiki finding resolves on its own `wf:` id: the wiki mints no `cck:` key, and the field it
+    // would have carried is gone.
+    expect(stored?.resolutionKeys[0]?.startsWith("wf:")).toBe(true);
     expect(stored?.findingIds[0]?.startsWith("wf:")).toBe(true);
     // S9: two separate answers, neither of them empty and neither one the other.
     const remediation = stored?.remediation[0];
@@ -315,8 +310,8 @@ describe("a KG-origin HIGH threat blocking an ingest", () => {
 
   it("blocks again on a second attempt and leaves the first record untouched", async () => {
     const { root, source } = await makeProject();
-    const first = pendingOf(await runIngest(root, source, newRecord(), [contradictionFinding()]));
-    const second = pendingOf(await runIngest(root, source, newRecord(), [contradictionFinding()]));
+    const first = pendingOf(await runIngest(root, source, newRecord(), [blockingFinding()]));
+    const second = pendingOf(await runIngest(root, source, newRecord(), [blockingFinding()]));
 
     // Nothing is consulted or consumed by a second attempt: the human has still not answered.
     expect(second.token).not.toBe(first.token);
@@ -373,7 +368,7 @@ describe("the file-authority ingest path classifies without blocking (S1)", () =
     // No Stack named and no database configured, so this is the file mode. A wiki-origin `HIGH`
     // is REPORTED there and cannot refuse the run, which is the posture the row path already has.
     const outcome = await ingestSourceWithDimensions(root, source, undefined, {}, {}, undefined, {
-      classifyThreats: () => [contradictionFinding()],
+      classifyThreats: () => [blockingFinding()],
     });
 
     expect(outcome.lint?.decision).toBe("proceed");

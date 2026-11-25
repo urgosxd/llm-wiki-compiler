@@ -105,8 +105,8 @@ function statedPath(path: readonly string[]): readonly string[] {
 /**
  * The severity A10's finding speaks at: the wiki's vocabulary for "bad if true".
  *
- * The blocking class is `HIGH` and it arrives as the THREAT below, never as this field — `error`
- * derives `MEDIUM` from the shared table, which is exactly what this rule is not.
+ * The threat this rule speaks at arrives as the THREAT below, never as this field: `error` derives
+ * `MEDIUM` from the shared table, so a severity alone can never state how loud a rule is.
  */
 export const KG_RELATIONSHIP_CYCLE_SEVERITY: KgSeverity = "warning";
 
@@ -114,13 +114,13 @@ export const KG_RELATIONSHIP_CYCLE_SEVERITY: KgSeverity = "warning";
 export const KG_RELATIONSHIP_CYCLE_TIER: KgTier = "deterministic";
 
 /**
- * The threat A10 WRITES, and the second-oldest place `HIGH` enters the report.
+ * The threat A10 WRITES, and the reason a cycle is reported without blocking an ingest.
  *
- * `threatForSeverity` has no `HIGH` arm on purpose (S3), so this constant is the whole reason a
- * cycle can block an ingest: it is stated by the rule, read by the builder below, and read again by
- * the census — three readers of one value, so none of them can disagree about it.
+ * `threatForSeverity` has no `HIGH` arm on purpose (S3), so a threat is stated by the rule and
+ * nowhere else: it is written here, read by the builder below, and read again by the census — three
+ * readers of one value, so none of them can disagree about it.
  */
-export const KG_RELATIONSHIP_CYCLE_THREAT: Threat = "HIGH";
+export const KG_RELATIONSHIP_CYCLE_THREAT: Threat = "MEDIUM";
 
 /**
  * The finding for one cycle of one declared acyclic type, in A10's exact words.
@@ -144,8 +144,8 @@ export function cycleFinding(type: string, path: readonly string[]): KgFinding {
     // The traversal this package runs over the stored edges: a declared axiom over stored rows,
     // not a model's judgement. Saying so is what lets a reader weigh the claim without reading it.
     engine: "deterministic",
-    // The axiom is declared and the edges are stored, so the cycle is a violation rather than an
-    // open-world possibility: absence of a breaking edge is not what this finding rests on.
+    // The axiom is declared and the edges are stored, so this is a violation rather than an
+    // open-world possibility — and REPORTED only: nothing assumes acyclicity, so MEDIUM.
     assumption: "closed-world",
     threat: KG_RELATIONSHIP_CYCLE_THREAT,
   };

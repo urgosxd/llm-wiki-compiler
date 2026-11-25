@@ -40,6 +40,18 @@ WORKDIR /code
 # toolchain instead of a version hard-coded here.
 RUN corepack enable
 
+# WHY THE INSTALL BELOW RUNS WITH AN EXPLICIT OPT-OUT
+#
+# This stage installs the whole workspace, so the ROOT manifest's `prepare` runs here too:
+# `node scripts/hooks-wiring.ts`, which WIRES git hooks and deliberately REFUSES when there
+# is no work tree. That refusal is correct for a checkout and wrong for this stage — the
+# context is the repository root and carries no `.git` (`.dockerignore:22`), so there is no
+# gate to wire — and the flag is the script's own opt-out, honoured by its install mode ONLY.
+# `--verify`, the check `.husky/commit-msg` runs, still refuses unconditionally, so no gate in
+# any checkout is weakened. This is the same opt-out the root `Dockerfile` sets for the same
+# install, for the same reason; it is one contract, not a second mechanism.
+ENV SKIP_GIT_HOOKS_WIRING=1
+
 # Manifests first, so the dependency layer caches independently of source changes.
 # Every remaining workspace member declares its manifest where its `workspaces`
 # entry names it, because pnpm validates the whole workspace against the one
@@ -51,6 +63,13 @@ COPY packages/llmwiki-kg/ts/package.json packages/llmwiki-kg/ts/
 # `@repo/foundation` is the one workspace package `@repo/kg` names as
 # `workspace:*`, so the install has to be able to resolve the member.
 COPY packages/foundation/package.json packages/foundation/
+# `prepare` is `node scripts/hooks-wiring.ts`, so that ONE file has to exist before the
+# install runs it: the flag read from it is inert until Node can load it, and a missing
+# module fails the install with `Cannot find module '/code/scripts/hooks-wiring.ts'` —
+# measured on this file, line 54. ONE file, not `COPY scripts ./scripts`: the install loads
+# no other script, and this image ships no `scripts/` to the runtime stage at all (see the
+# runtime COPYs below), so the rest of the directory has no business here.
+COPY scripts/hooks-wiring.ts ./scripts/
 RUN pnpm install --frozen-lockfile
 
 # Build only this package. This stage deliberately does NOT prune: the runtime

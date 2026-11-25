@@ -141,9 +141,9 @@ interface GateSight {
 /**
  * A reader that lints the rows visible on the CALLER's transaction and escalates their threat.
  *
- * The escalation is the fixture's; `kg.relationship-cycle` (`core/lint/graph-cycles.ts`) declares
- * `HIGH` via `lintKgStack`, and only an explicit `threat` write reaches it — never a `severity`
- * inference. Everything else is the real lint over the compiled rows, so the finding the refusal
+ * The escalation is the fixture's: `kg.relationship-cycle` (`core/lint/graph-cycles.ts`) reports
+ * its cycle at `MEDIUM` via `lintKgStack`, and only an explicit `threat` write reaches the tier.
+ * The rest is the real lint over the compiled rows, so the finding the refusal
  * names — its rule, its subject, its message and its `kgf:` id — is what that rule produced.
  *
  * @param seen - Mutated with what this read observed; the assertions read it back.
@@ -376,7 +376,7 @@ describe.skipIf(skipReason !== false)("a refusal rolls the graph write back (S3)
 describe.skipIf(skipReason !== false)("PRESERVE: a clean document still writes its rows", () => {
   it("compiles over the production read and answers the counters of a first compile", async () => {
     // No injected reader: production read. `kg.relationship-cycle` (`core/lint/graph-cycles.ts`)
-    // declares `HIGH` via `lintKgStack`; `threat` explicit, never `severity`; no cycle, rows land.
+    // reports `MEDIUM` via `lintKgStack`; `threat` explicit, never `severity`; no cycle, rows land.
     const app = buildApp();
     const world = await ingested(app, BODY);
     const before = await stackFingerprint(world.stackId);

@@ -95,3 +95,20 @@ describe("a reader can recompute an id from the report alone", () => {
     expect(deriveLintFindingId(STACK, finding, 0)).not.toBe(second!.id);
   });
 });
+
+describe("a finding that names no contradiction keys on its own content (S1)", () => {
+  it("keeps the exact key the base tree derived, byte for byte", () => {
+    const finding: LintResult = {
+      rule: "broken-link",
+      severity: "error",
+      file: "concepts/a.md",
+      message: "broken link: b",
+      line: 7,
+    };
+
+    // A golden, not a relational assertion: this is the value the wiki wrote into live
+    // `acceptances.json` rows before the never-produced `contradiction` field was removed, so a
+    // different byte here would silently re-report findings a human already justified.
+    expect(deriveLintFindingId("stack-1", finding, 0)).toBe("wf:9324adcd4d389ae0");
+  });
+});
