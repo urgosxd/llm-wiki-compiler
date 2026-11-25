@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lint } from "../../packages/wiki/src/linter/index.js";
 import type { LintSummary } from "../../packages/wiki/src/linter/types.js";
 import { HEALTH_ATTRIBUTION_REASON } from "../../packages/wiki/src/linter/health.js";
+import { measureAttribution } from "../../packages/wiki/src/linter/attribution-axis.js";
 import { createPageWriteSink } from "../../packages/wiki/src/dimensions/wiki/page-write-sink.js";
 import { createProbeStack } from "../dimensions/harness-lifecycle.js";
 import type { ProbeStack } from "../dimensions/harness-lifecycle.js";
@@ -104,6 +105,25 @@ describe("the attribution sub-dimension states what it cannot verify", () => {
     expect(HEALTH_ATTRIBUTION_REASON).toContain("wiki.pages.attribution_gaps");
     expect(HEALTH_ATTRIBUTION_REASON).toContain("nothing records that attribution was ever computed");
     expect(HEALTH_ATTRIBUTION_REASON).toContain("cannot be told apart");
+  });
+});
+
+/**
+ * The function itself, not the report that carries it.
+ *
+ * The cases above assert the block the report exposes; this one pins the source of that block, so
+ * the name of the test states the limit out loud: the function takes no arguments, reads nothing,
+ * and therefore measures nothing. Wiring it to real data is option-B work and is deferred, which is
+ * why the asserted value is a constant and not a comparison against a stored population.
+ */
+describe("measureAttribution measures nothing", () => {
+  it("reports no-verificado unconditionally because it measures nothing", () => {
+    // No input, so no repository, Stack or page can change the answer: the call is a constant
+    // dressed as a measurement, and a figure here would be the fabricated denominator S13 forbids.
+    expect(measureAttribution()).toEqual({
+      state: "no-verificado",
+      reason: HEALTH_ATTRIBUTION_REASON,
+    });
   });
 });
 

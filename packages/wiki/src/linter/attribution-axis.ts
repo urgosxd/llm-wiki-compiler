@@ -49,6 +49,13 @@
  *
  * REPORT ONLY. Nothing in this module reads or writes a page, and nothing corrects a
  * citation: it states a limit (S2).
+ *
+ * NOT A MEASUREMENT. `measureAttribution` below returns a CONSTANT. It takes no arguments, reads
+ * no row and has no branch, so the `no-verificado` it reports is a declaration that no measurement
+ * exists to run — never the outcome of one that came back unknown, and never a zero standing in
+ * for a count. Why no measurement is possible is the four numbered facts above; wiring it to real
+ * data is option-B work and it is DEFERRED until the marker described under "What would change
+ * this" exists.
  */
 
 /**
@@ -90,13 +97,39 @@ export const HEALTH_ATTRIBUTION_REASON =
   "population to count over.";
 
 /**
- * The attribution sub-dimension for this run: always an honest unknown, never a zero.
+ * The attribution sub-dimension for this run.
+ *
+ * ## THIS FUNCTION MEASURES NOTHING. IT RETURNS A CONSTANT. WHY, IN THAT ORDER.
+ *
+ * `measureAttribution` takes no arguments, issues no query, reads no row, inspects no page and
+ * consults no counter: its whole body is the object literal below. Whoever reads a
+ * `no-verificado` in the report must not read it as the RESULT of a measurement that came out
+ * unknown — it is a declaration that no measurement exists to run. There is no input whose value
+ * could change the answer, and there is no code path in which the answer is anything else.
+ *
+ * WHY THERE IS NO MEASUREMENT TO RUN (the evidence is in the file header above, not restated):
+ * the column that would hold per-page attribution, `wiki.pages.attribution_gaps`
+ * (`packages/wiki/src/dimensions/wiki/schema.sql:104`), is written ONLY when a compile found an
+ * unattributed source (`packages/wiki/src/compiler/page-renderer.ts:385`) and defaults to an empty
+ * array. An empty array therefore means "fully attributed", "never computed" and "hand-authored,
+ * never compiled" at once, so any count built beside it would be a FABRICATED population — the
+ * failure mode S13 exists to refuse. A constant that says so is honest; a number would not be.
+ *
+ * DELIBERATELY NOT WIRED TO REAL DATA — that is option B and it is DEFERRED, not forgotten. The
+ * work that would make a real measurement possible is named in the header under "What would
+ * change this": a page-level marker that attribution was ever computed. Until that marker exists,
+ * adding a parameter here would invite the exact mistake this file refuses — passing a
+ * population that was never measured and letting the sub-dimension look like it counted.
+ *
+ * The constant is pinned by ONE test, `reports no-verificado unconditionally because it measures
+ * nothing`, in `test/linter/attribution-axis.test.ts`, so the name of the pin says what the
+ * function is: not a measurement, a constant.
  *
  * It takes no arguments and reads nothing ON PURPOSE. There is no row to consult that would
  * change the answer, and an input here would invite a later contributor to pass one and turn
  * an unknown into a count.
  *
- * @returns The sub-dimension, with the pinned reason.
+ * @returns The sub-dimension, always the same object: `no-verificado` with the pinned reason.
  */
 export function measureAttribution(): HealthAttributionV1 {
   return { state: "no-verificado", reason: HEALTH_ATTRIBUTION_REASON };
