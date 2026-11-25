@@ -228,16 +228,20 @@ Before committing any work, and before considering any task complete, you must:
 6. `pnpm run lint` — the house-rule ratchet: 400-line files, 40-line functions, no
    `any`, and the `src/` <-> `packages/llmwiki-kg` import boundary. It passes on a
    frozen baseline and fails only on newly introduced violations. `pnpm run lint:update`
-   is reduction-only: it rewrites the baseline only for a first freeze or when the
-   configuration digest has moved (`scripts/lint-ratchet.ts:363-366`), so when a
-   legitimate new allowance is needed it refuses instead of rebaselining and writes
-   nothing — exit `1`, and `eslint-baseline.json` is unchanged. **A legitimate new
-   allowance therefore cannot be recorded by the documented path.** Named follow-up:
-   the ratchet offers no sanctioned way to record a reviewed, legitimate new
-   allowance, so the choices are to avoid the reach entirely or to hand-edit
-   `eslint-baseline.json`; closing that gap is follow-up work, not part of this
-   change. Using the command to absorb an unreviewed violation still defeats the
-   gate.
+   is reduction-only, and precise about what that means: it drops the keys whose live
+   count is 0, refuses to add a key, refuses to increase an existing count, and never
+   writes a count that would absorb an excess. It exits non-zero while any excess
+   remains unrecorded, and the drops it did make stay written — so a baseline edit and
+   a red run can come out of one call, and `eslint-baseline.json` is dirty behind exit
+   `1`. **A legitimate new allowance therefore cannot be recorded by the documented
+   path.** Named follow-up: the ratchet offers no sanctioned way to record a reviewed,
+   legitimate new allowance, so the choices are to avoid the reach entirely or to
+   hand-edit `eslint-baseline.json`; closing that gap is follow-up work, not part of
+   this change. Using the command to absorb an unreviewed violation still defeats the
+   gate. A first freeze, and the migration after the configuration digest moves, are
+   the one case that rewrites the whole set, because the counts from before a moved
+   configuration are not comparable; `applyUpdate` in `scripts/lint-ratchet.ts` is the
+   only writer of that file in every case, so a hand edit is never the sanctioned path.
 
    The boundary half of that gate is two rules reading one set of patterns.
    `no-restricted-imports` reports static `import`/`export` declarations; the local

@@ -29,13 +29,21 @@
  * `<path> TS<code>`. The line is still named in failure text, because that is
  * what a reader needs to open the file.
  *
- * ## `--update` is reduction-only unless the configuration moved
+ * ## `--update` retires allowances; it never records one
  *
- * A routine fix may only lower counts, exactly as the precedents refuse an
- * increase on `--update`. A change to `eslint.config.mjs` or to a pinned linter
- * version is a migration rather than a routine fix, so that one case rewrites
- * the whole set; it is named in the stored document and reported before it is
- * accepted.
+ * A routine `--update` mutates the stored document instead of re-freezing it: an
+ * allowance whose live count is 0 is dropped, because nothing spends it any more,
+ * and every other entry keeps the count it was given — so the diff on the baseline
+ * is the removed line and nothing else. What it will NOT do is add a key or raise a
+ * count, which is the mistake this gate exists to catch: those are reported and the
+ * run exits non-zero, while the drops it did make stay written. Withholding the
+ * drops until every excess is gone would deadlock a tree that carries both drifts
+ * at once, and this repository does.
+ *
+ * A change to `eslint.config.mjs` or to a pinned linter version is a migration
+ * rather than a routine fix: the counts from before it are not comparable, so that
+ * one case rewrites the whole set; it is named in the stored document and reported
+ * before it is accepted.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -265,14 +273,19 @@ function decreaseMessage(key: string, current: number, allowed: number): string 
   return `${key}: violations decreased from ${allowed} to ${current}; drop the allowance with ${REFRESH_COMMAND}`;
 }
 
+/** More than allowed, one line per unspent violation; nothing when the key is within it. */
+function excessErrors(snapshot: Snapshot, key: string, allowed: number, files: Set<string>): string[] {
+  const current = snapshot.counts[key] ?? 0;
+  if (current <= allowed) return [];
+  return excessFor(snapshot.violations, key, allowed).map((violation) =>
+    excessMessage(violation, current, allowed, files),
+  );
+}
+
 /** Both directions for a single key: more than allowed, fewer than allowed, or neither. */
 function keyErrors(snapshot: Snapshot, key: string, allowed: number, files: Set<string>): string[] {
   const current = snapshot.counts[key] ?? 0;
-  if (current > allowed) {
-    return excessFor(snapshot.violations, key, allowed).map((violation) =>
-      excessMessage(violation, current, allowed, files),
-    );
-  }
+  if (current > allowed) return excessErrors(snapshot, key, allowed, files);
   if (current < allowed) return [decreaseMessage(key, current, allowed)];
   return [];
 }
@@ -283,12 +296,7 @@ function mergedKeys(counts: Record<string, number>, baseline: Record<string, num
 }
 
 /** Compare a run against its baseline; an empty list means the gate passes. */
-export function compareViolations(
-  snapshot: Snapshot,
-  baseline: Record<string, number>,
-  allowReplace = false,
-): string[] {
-  if (allowReplace) return [];
+export function compareViolations(snapshot: Snapshot, baseline: Record<string, number>): string[] {
   const files = baselinedFiles(baseline);
   return mergedKeys(snapshot.counts, baseline).flatMap((key) => keyErrors(snapshot, key, baseline[key] ?? 0, files));
 }
@@ -359,19 +367,50 @@ function readOptions(): { update: boolean } {
   return { update: values.update === true };
 }
 
-/** A rewrite is allowed only for a first freeze or a configuration migration. */
-function acceptsReplace(stored: LintBaseline | null, migrated: boolean, update: boolean): boolean {
-  if (!update) return false;
-  return stored === null || migrated;
-}
-
 /** Fail the gate unless the run matches the stored allowances exactly. */
-function assertNoRegression(snapshot: Snapshot, stored: LintBaseline | null, allowReplace: boolean): void {
-  const errors = compareViolations(snapshot, stored?.counts ?? {}, allowReplace);
+function assertNoRegression(snapshot: Snapshot, stored: LintBaseline | null): void {
+  const errors = compareViolations(snapshot, stored?.counts ?? {});
   if (errors.length) throw new Error(errors.join("\n"));
 }
 
-/** Compare the live run with the stored allowances, rewriting only when allowed. */
+/** Every excess an update run would have to RECORD as an allowance, which it never does. */
+function unrecordedExcess(snapshot: Snapshot, stored: Record<string, number>): string[] {
+  const files = baselinedFiles(stored);
+  return mergedKeys(snapshot.counts, stored).flatMap((key) =>
+    excessErrors(snapshot, key, stored[key] ?? 0, files),
+  );
+}
+
+/** The document a reduction writes: the stored one, minus the allowances nothing spends. */
+function reducedDocument(snapshot: Snapshot, stored: LintBaseline): LintBaseline {
+  const counts = Object.fromEntries(
+    Object.entries(stored.counts).filter(([key]) => (snapshot.counts[key] ?? 0) > 0),
+  );
+  return { ...stored, counts };
+}
+
+/**
+ * An `--update` run: apply the reduction, then fail for whatever it could not record.
+ *
+ * The two halves are separate on purpose. A dead allowance is provably wrong, so it is
+ * dropped and written. An addition or an increase is exactly what the gate exists to
+ * refuse, so it is never written at all and the run exits non-zero while it stands.
+ * Withholding the drop until the excess is gone would deadlock a tree that carries
+ * both drifts at once — this one does — and leave no sanctioned way to retire an
+ * allowance. The exit code is about recording the excess, not about the reduction.
+ */
+function applyUpdate(root: string, snapshot: Snapshot, stored: LintBaseline | null, migrated: boolean): void {
+  if (stored === null || migrated) {
+    // A first freeze, or a configuration that moved: the stored counts are not comparable.
+    writeBaseline(root, storedBaseline(snapshot));
+    return;
+  }
+  writeBaseline(root, reducedDocument(snapshot, stored));
+  const errors = unrecordedExcess(snapshot, stored.counts);
+  if (errors.length) throw new Error(errors.join("\n"));
+}
+
+/** Compare the live run with the stored allowances, mutating them only in an `--update` run. */
 async function main(): Promise<void> {
   const root = process.cwd();
   const update = readOptions().update;
@@ -380,8 +419,8 @@ async function main(): Promise<void> {
   const migrated = configurationMoved(stored, snapshot);
   assertBaselinePresent(stored, update);
   assertConfigurationPinned(migrated, update);
-  assertNoRegression(snapshot, stored, acceptsReplace(stored, migrated, update));
-  if (update) writeBaseline(root, storedBaseline(snapshot));
+  if (!update) assertNoRegression(snapshot, stored);
+  else applyUpdate(root, snapshot, stored, migrated);
   console.log(successLine(snapshot));
 }
 
