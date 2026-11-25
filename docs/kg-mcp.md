@@ -263,9 +263,18 @@ fields, which is what the tool description has always invited, is unaffected.
 (`evaluateVerdictOnTransaction`, `:184`), after that write, so the lint judges the graph the compile
 produced and not the graph as it stood before: a refusal rolls that write back, so no row of it
 survives, and the extraction that produced those rows has already been paid for. Only a `HIGH`
-threat refuses; a `MEDIUM` is consumed over MCP and never blocks an ingest. The enforcement is INERT
-until a real `HIGH` producer exists — no production KG rule declares one, so every finding shipped
-today is `MEDIUM` and the blocking tier is provable only against a fixture-annotated finding (S11).
+threat refuses; a `MEDIUM` is consumed over MCP and never blocks an ingest. The enforcement is LIVE:
+exactly one production rule declares the blocking tier instead of deriving it — `kg.relationship-cycle`,
+whose finding writes `threat: "HIGH"` literally
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`) — and no severity can derive it, because
+`threatOf` only falls back to `threatForSeverity` (`packages/foundation/src/lint-threat.ts:124-125`),
+whose table is `info -> LOW` and `warning`/`error -> MEDIUM` (`:94-98`). `lintKgStack` folds that
+finding into the verdict (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158`), the verdict comes
+out `review` (`packages/foundation/src/lint-verdict.ts:117`), and on the compile route that verdict is
+the 409 the gate answers (`refuseUnlessClear`,
+`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:385`; status at `routes/ingest/compile.ts:191`).
+A fixture-annotated finding is how a test reaches the tier without a cyclic graph — never a rule
+invented to reach it (S11).
 
 The field is a
 `LintVerdict<KgIdentifiedFinding>` (field at `lint-stack.ts:115`) — a discriminated union of three members,
@@ -301,9 +310,17 @@ gate's call stops following the provider stage or the graph write it judges — 
 forbade now has to exist, in that position. That a refusal writes nothing is a different class of
 evidence, pinned against the database in `routes/ingest/compile-verdict-refusal.test.ts`.
 
-**`HIGH` is also unproduced in this dimension today.** No shipped KG rule declares a threat at
-all, so every finding takes the default its severity implies and the graph cannot reach the
-blocking tier; the mechanism is proven by a fixture, never by inventing a rule (S11).
+**`HIGH` is produced here, by exactly one rule, and it is declared rather than derived.**
+`kg.relationship-cycle` writes the tier literally
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`, `threat: "HIGH"`), so a Stack whose
+stored relationships close a declared-acyclic cycle gets `verdict.decision === "review"` from this
+tool too: `lintKgStack` composes the verdict by calling `lintVerdict`
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158` is the call site, not the read site), and
+`lintVerdict` is where the tier is read: it filters on `threatOf(finding) === "HIGH"`
+(`packages/foundation/src/lint-verdict.ts:117`) and returns `review` with that finding as its cause.
+Every other rule takes the default its severity implies — `info -> LOW`, `warning` and `error -> MEDIUM`
+(`packages/foundation/src/lint-threat.ts:94-98`) — so only that one rule can reach the blocking tier.
+The fixture keeps a test able to exercise the tier without inventing a rule to reach it (S11).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
 `lintKgStack(tx, stackId)` (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:131`), which is

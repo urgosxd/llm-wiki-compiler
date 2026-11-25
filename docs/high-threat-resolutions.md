@@ -383,12 +383,22 @@ survives (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#evaluate-ver
 finding by id, compile again, and the document is ingested.
 
 What replaced the absence enforces ONE tier. Only a `HIGH` threat refuses
-(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict`); a `MEDIUM` is consumed over MCP and never blocks an ingest. And
-the enforcement is INERT until a real `HIGH` producer exists (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict`): no
-production KG rule declares a `HIGH` threat, so every finding shipped today is `MEDIUM`,
-nothing blocks, and the tier is proven against a fixture rather than by a rule invented to
-reach it. One exemption is stated rather than hidden: a Stack whose stored declaration cannot
-be parsed yields no verdict, and the gate admits the compile unevaluated
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict`); a `MEDIUM` is consumed over MCP and never blocks an ingest.
+The enforcement is LIVE, and the producer is exactly one rule that DECLARES the tier instead of
+deriving it: `kg.relationship-cycle` writes `threat: "HIGH"` literally
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`). Derivation cannot reach it —
+`threatOf` (`packages/foundation/src/lint-threat.ts:124-125`) defers to `threatForSeverity`
+(`packages/foundation/src/lint-threat.ts:94-98`), whose table is `info -> LOW` and both
+`warning` and `error -> MEDIUM` — so every other finding shipped today is `MEDIUM` and blocks
+nothing. `lintKgStack` composes the verdict by calling `lintVerdict`
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict`; the call site is
+`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158`), and `lintVerdict` is where the tier is
+read — it filters on `threatOf(finding) === "HIGH"`
+(`packages/foundation/src/lint-verdict.ts:117`) — so the verdict is `review`, and the gate answers
+it as this route's 409 (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#refuse-unless-clear`; status at
+`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`). The fixture still proves the mechanism
+without inventing a rule to reach it. One exemption is stated rather than hidden: a Stack whose
+stored declaration cannot be parsed yields no verdict, and the gate admits the compile unevaluated
 (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#unreadable-declaration-exemption`).
 
 Do not read the wiki flow above as graph enforcement. KG has no hold and no held artifact to
