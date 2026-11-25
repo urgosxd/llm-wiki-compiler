@@ -12,11 +12,11 @@
  *
  * ## Why a blocked ingest is INJECTED at the service seam
  *
- * No production rule emits a `HIGH` threat yet (S13), so nothing can make the real ingest block.
- * `ingestSource` is therefore replaced, per case, by a refusal the coordinator really raises —
- * `IngestBlockedByThreat`, carrying a `pending` payload built from a REAL pending record created
- * through the store's own path. What this file measures is the mapping the routes own: the status,
- * the body, and the two branches that must not change (busy, and an ordinary failure).
+ * A production rule DOES declare `HIGH` — `kg.relationship-cycle` in
+ * `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` via `lintKgStack`; only a written `threat`
+ * reaches it, never inferred from `severity`. This file measures the route mapping — status, body,
+ * busy and ordinary-failure branches — so `ingestSource` is replaced by a REAL
+ * `IngestBlockedByThreat` on a store-built `pending` record; a provoked cyclic KG stack would measure the detector, not the route.
  *
  * ## Why the justify case asserts the FILE
  *
@@ -112,7 +112,7 @@ const WIRE_REMEDIATION: readonly FindingRemediation[] = [
     whatMustChange: "replace the restated claim with the current one, then re-ingest the document",
   },
 ];
-/** The blocking finding the injected refusal names (S13: a fixture, because no rule emits HIGH). */
+/** The blocking finding the injected refusal names: a fixture of what `kg.relationship-cycle` writes, today's only route to `HIGH`. */
 const WIRE_FINDING: LintResult = {
   rule: "fixture-high-threat",
   severity: "error",

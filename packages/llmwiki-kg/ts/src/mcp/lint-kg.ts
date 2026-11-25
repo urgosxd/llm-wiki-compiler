@@ -102,9 +102,9 @@ import {
   ENTITY_COMPOSITION_AXIS,
   RELATIONSHIP_COMPOSITION_AXIS,
 } from "../core/lint/type-composition-axis.js";
-import { resolveStack } from "../core/stack_resolver.js";
+import { resolveStackAuthority } from "../core/stack-authority.js";
 import type { McpDependencies } from "./handlers.js";
-import { checkedStackId, errorResult, textResult } from "./handlers.js";
+import { errorResult, stackAuthorityRequest, textResult } from "./handlers.js";
 
 /**
  * The axis ids this surface does NOT re-measure, taken from the constants their own modules export.
@@ -234,7 +234,7 @@ async function refoldedAxes(
 /**
  * Lint one Stack and answer with the composition, as JSON.
  *
- * The refusals come first and come from the shared prologue: {@link checkedStackId} answers an
+ * The refusals come first and come from the shared prologue: {@link stackAuthorityRequest} answers an
  * absent `stackId` with the wording every graph tool uses and a malformed one with the sentence
  * `stackIdProblem` produces. This tool refuses in the same words as its siblings instead of
  * inventing a third phrasing for one argument, and shares that prologue with `accept_finding`. Only
@@ -258,18 +258,19 @@ export async function lintKg(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  const checked = checkedStackId(args);
+  const checked = stackAuthorityRequest(args);
   if (checked.refusal !== undefined) return checked.refusal;
   const database: Database = dependencies.database ?? db;
-  const resolved = await resolveStack(database, checked.stackId, null);
+  const resolved = await resolveStackAuthority(database, checked.request);
   if (!resolved.ok) return errorResult(`Error: ${resolved.error.body.detail}`);
-  const lint = await lintKgStack(database, checked.stackId);
-  const accepted = await loadAcceptedFindingIds(database, checked.stackId);
+  const { stackId } = checked.request;
+  const lint = await lintKgStack(database, stackId);
+  const accepted = await loadAcceptedFindingIds(database, stackId);
   const report = withoutAcceptedFindings(lint.findings, accepted);
   if (report.findings.length === lint.findings.length) {
     return textResult(JSON.stringify(lint));
   }
-  const axes = await refoldedAxes(database, checked.stackId, lint.axes, report.findings);
+  const axes = await refoldedAxes(database, stackId, lint.axes, report.findings);
   return textResult(
     JSON.stringify({ ...lint, findings: report.findings, verdict: report.verdict, axes }),
   );

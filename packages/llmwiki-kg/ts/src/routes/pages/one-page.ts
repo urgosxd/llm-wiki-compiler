@@ -37,7 +37,7 @@ import { z } from "zod";
 
 import { pickEntityIdByName } from "../../core/graph_read.js";
 import { getOrGeneratePage } from "../../core/page_generator.js";
-import { resolveStack } from "../../core/stack_resolver.js";
+import { resolveStackAuthority } from "../../core/stack-authority.js";
 import type { Database } from "../../db.js";
 import { AKSEntityPage } from "../../dto.js";
 import { apiError, pydanticString, toFastApiValidationError } from "../../errors.js";
@@ -110,7 +110,10 @@ export async function getEntityPage(req: Request, res: Response, tx: Database): 
     return;
   }
 
-  const stack = await resolveStack(tx, query.data.stackId, query.data.domain);
+  const stack = await resolveStackAuthority(tx, {
+    stackId: query.data.stackId,
+    domain: query.data.domain,
+  });
   if (!stack.ok) {
     sendApiError(res, stack.error);
     return;

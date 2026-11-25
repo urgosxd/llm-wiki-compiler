@@ -407,4 +407,16 @@ describe.skipIf(state.skipReason !== false)("pages endpoints (LLM stubbed)", () 
       });
     }
   });
+
+  it("answers 404 for an unknown Stack on both endpoints", async () => {
+    // The refusal is the resolver's and it precedes every read on both surfaces, so
+    // neither page generation nor a model call can happen for a Stack that does not
+    // exist. Asserted on both endpoints because each owns its own resolution site.
+    const unknown = "11111111-1111-1111-1111-111111111111";
+    for (const path of ["/aks/v1/pages", "/aks/v1/pages/Gateway"]) {
+      const response = await request(app).get(`${path}?stackId=${unknown}`).expect(404);
+      expect(response.body, path).toEqual({ detail: `Stack '${unknown}' not found` });
+    }
+    expect(completeMock.calls).toHaveLength(0);
+  });
 });

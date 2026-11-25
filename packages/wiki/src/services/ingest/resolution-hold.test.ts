@@ -22,12 +22,12 @@
  *
  * ## Why the `HIGH` is reported by a `kg` double
  *
- * The human's rule is that the wiki dimension has no `HIGH` tier: its findings are `MEDIUM` or
- * `LOW`, and only a `kg`-origin `HIGH` may refuse an ingest (`BLOCKING_DIMENSIONS` in
- * `dimensions/coordinator.ts`). A classifier's findings are wiki-origin and REPORT ONLY, so the
- * run this file pins a hold for has to reach the verdict through the dimension that owns the
- * blocking tier. No production rule emits `HIGH` yet, and this file must not invent one: the
- * fixture below is what supplies it, exactly as `test/lint-threat-blocking.test.ts` does.
+ * The wiki dimension has no `HIGH` tier: its findings are `MEDIUM` or `LOW`, a classifier's are
+ * wiki-origin and REPORT ONLY, and only a `kg`-origin `HIGH` may refuse an ingest
+ * (`BLOCKING_DIMENSIONS` in `dimensions/coordinator.ts`). `kg.relationship-cycle` in
+ * `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` DOES declare `HIGH` today via `lintKgStack`;
+ * a finding reaches `HIGH` only when a rule wrote `threat`, never by `severity` inference. This file
+ * invents no rule: the `kg` double below supplies it, as `test/lint-threat-blocking.test.ts` does.
  *
  * ## Why the file-authority path is pinned HERE
  *

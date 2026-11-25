@@ -16,7 +16,7 @@ import {
   toPostgresArrayLiteral,
 } from "../../core/aks_serializers.js";
 import type { ExportEntityRow, ExportRelationshipRow } from "../../core/aks_serializers.js";
-import { resolveStack } from "../../core/stack_resolver.js";
+import { resolveStackAuthority } from "../../core/stack-authority.js";
 import type { StackRow } from "../../core/stack_resolver.js";
 import type { Database } from "../../db.js";
 import { AKSBundle, AKSDocumentSummary } from "../../dto.js";
@@ -240,7 +240,7 @@ export async function exportBundle(req: Request, res: Response, tx: Database): P
 
   const { stackId, domain } = query.data;
 
-  const resolved = await resolveStack(tx, stackId, domain);
+  const resolved = await resolveStackAuthority(tx, { stackId, domain });
   if (!resolved.ok) {
     sendApiError(res, resolved.error);
     return;

@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
 import { getOrGeneratePage } from "../../core/page_generator.js";
-import { resolveStack } from "../../core/stack_resolver.js";
+import { resolveStackAuthority } from "../../core/stack-authority.js";
 import type { Database } from "../../db.js";
 import { apiError, toFastApiValidationError } from "../../errors.js";
 import { buildArchiveEntries, buildReadme } from "./archive.js";
@@ -114,7 +114,10 @@ export async function getAllPages(req: Request, res: Response, tx: Database): Pr
 
   const { min_confidence: minConfidence } = query.data;
 
-  const stack = await resolveStack(tx, query.data.stackId, query.data.domain);
+  const stack = await resolveStackAuthority(tx, {
+    stackId: query.data.stackId,
+    domain: query.data.domain,
+  });
   if (!stack.ok) {
     sendApiError(res, stack.error);
     return;

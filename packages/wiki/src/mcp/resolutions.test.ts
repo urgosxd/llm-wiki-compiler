@@ -21,12 +21,12 @@
  *
  * ## Why the blocked ingest is INJECTED at the service seam
  *
- * No production rule emits a `HIGH` threat yet (S13), so nothing can make the real ingest block. The
- * finding below therefore comes from a fixture, and the refusal is raised by the ingest service the
- * same way the coordinator raises it — with the `pending` payload the service built from a REAL
- * pending record, created through the store's own creation path. The token in the assertion is
- * consequently a token `resolve_pending_resolution` accepts, which is what makes the last case an
- * end-to-end answer instead of an echo.
+ * A production rule DOES declare `HIGH` today — `kg.relationship-cycle` in
+ * `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` via `lintKgStack`, and a finding reaches
+ * `HIGH` only when a rule writes `threat`, never by inference from `severity`. This file measures
+ * the MCP surface, so the finding is a fixture and the refusal is raised by the ingest service as
+ * the coordinator raises it — not a provoked cyclic KG stack, which would measure the detector: on
+ * that REAL `pending` record the store built, the token is one `resolve_pending_resolution` accepts.
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -80,7 +80,7 @@ const MCP_REMEDIATION: readonly FindingRemediation[] = [
     whatMustChange: "restate the release date from the linked source, then re-ingest the page",
   },
 ];
-/** The blocking finding the injected refusal names (S13: a fixture, because no rule emits HIGH). */
+/** The blocking finding the injected refusal names: a fixture, not the real `kg.relationship-cycle`. */
 const MCP_FINDING: LintResult = {
   rule: "fixture-high-threat",
   severity: "error",

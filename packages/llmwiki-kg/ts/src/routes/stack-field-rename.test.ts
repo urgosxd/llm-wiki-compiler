@@ -101,6 +101,25 @@ describe.skipIf(state.skipReason !== false)(
       });
     });
 
+    it("answers the resolver's refusals on the context body, so the current key is the one that resolves", async () => {
+      // Neither case was asserted anywhere: `POST /aks/v1/context` answers the
+      // resolver's OWN 422 when the body names no Stack, and a 404 naming an id
+      // nothing answers to. Both precede the query embedding, so no provider is
+      // needed and no model is called.
+      const absent = await request(app)
+        .post("/aks/v1/context")
+        .send({ query: "how does the gateway route traffic?" });
+      expect(absent.status).toBe(422);
+      expect(absent.body).toEqual(EITHER_OR);
+
+      const unknown = "11111111-1111-1111-1111-111111111111";
+      const notFound = await request(app)
+        .post("/aks/v1/context")
+        .send({ stackId: unknown, query: "how does the gateway route traffic?" });
+      expect(notFound.status).toBe(404);
+      expect(notFound.body).toEqual({ detail: `Stack '${unknown}' not found` });
+    });
+
     it("resolves the same rows by the current stackId and by domain", async () => {
       const byId = await request(app).get(`/aks/v1/entities?stackId=${stackId}`).expect(200);
       const byDomain = await request(app).get(`/aks/v1/entities?domain=${domain}`).expect(200);

@@ -7,10 +7,10 @@
  * ## Why the graph here is a double and the wiki is the shipped dimension
  *
  * The refusal is a property of the COORDINATOR: what it does with a finding a dimension reported.
- * No production KG rule declares a `HIGH` threat (`lint-stack.ts`), so the blocking class is only
- * reachable from a fixture — a rule name that exists in this file and nowhere else. The wiki side
- * is the SHIPPED row-backed dimension, because the interesting half of S3 is that a real write
- * inside the transaction is gone when the transaction rolls back.
+ * `kg.relationship-cycle` in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` DOES declare
+ * `HIGH` today, reached through `lintKgStack`; a finding reaches `HIGH` only when a rule writes
+ * `threat` explicitly, never by inference from `severity`. In THIS file the blocking class is only
+ * fixture-reachable — a rule name local to this file — while the wiki side is SHIPPED and row-backed.
  *
  * The double writes a REAL `stack_documents` row on the shared transaction before it reports its
  * finding, which is what makes the rollback measurable: the finding names the id that write

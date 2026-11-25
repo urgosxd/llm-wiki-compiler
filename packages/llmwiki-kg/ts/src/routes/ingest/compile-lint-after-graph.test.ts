@@ -18,8 +18,8 @@
  *
  * ## How a blocking verdict is reachable without inventing a rule
  *
- * The reader does not lean on a shipped rule declaring `threat: "HIGH"`, and inventing one to
- * make the blocking tier reachable is forbidden. So the reader runs the REAL detectors
+ * The reader does not lean on a shipped rule declaring `threat: "HIGH"` (`kg.relationship-cycle`),
+ * and inventing a rule of its own is forbidden: it reaches that tier by running the REAL detectors
  * (`readStackFindings` is `lintKgStack`'s own findings) and upgrades the threat of what they
  * report, keeping every field the detectors computed — including the stamped `kgf:` id the
  * refusal names. Nothing is added to production code and no rule is re-implemented: the finding
@@ -141,10 +141,10 @@ interface GateSight {
 /**
  * A reader that lints the rows visible on the CALLER's transaction and escalates their threat.
  *
- * The escalation is the fixture: it makes the blocking tier reachable without a production rule
- * that declares `HIGH`. Everything else is the real lint over the real rows, so the finding the
- * refusal names — its rule, its subject, its message and its `kgf:` id — is what a rule produced
- * about what the compile wrote.
+ * The escalation is the fixture's; `kg.relationship-cycle` (`core/lint/graph-cycles.ts`) declares
+ * `HIGH` via `lintKgStack`, and only an explicit `threat` write reaches it — never a `severity`
+ * inference. Everything else is the real lint over the compiled rows, so the finding the refusal
+ * names — its rule, its subject, its message and its `kgf:` id — is what that rule produced.
  *
  * @param seen - Mutated with what this read observed; the assertions read it back.
  * @returns The injected reader.
@@ -375,8 +375,8 @@ describe.skipIf(skipReason !== false)("a refusal rolls the graph write back (S3)
 
 describe.skipIf(skipReason !== false)("PRESERVE: a clean document still writes its rows", () => {
   it("compiles over the production read and answers the counters of a first compile", async () => {
-    // No injected reader: the production read over the compiled graph. Nothing declares `HIGH`,
-    // so the graph's real findings proceed and every row lands.
+    // No injected reader: production read. `kg.relationship-cycle` (`core/lint/graph-cycles.ts`)
+    // declares `HIGH` via `lintKgStack`; `threat` explicit, never `severity`; no cycle, rows land.
     const app = buildApp();
     const world = await ingested(app, BODY);
     const before = await stackFingerprint(world.stackId);

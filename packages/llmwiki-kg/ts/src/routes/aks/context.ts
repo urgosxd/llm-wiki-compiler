@@ -10,7 +10,7 @@
 import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
-import { resolveStack } from "../../core/stack_resolver.js";
+import { resolveStackAuthority } from "../../core/stack-authority.js";
 import { embedQuery } from "../../core/extraction.js";
 import { complete, LlmBudgetExhaustedError } from "../../core/llm_clients.js";
 import { retrieveRelevantChunks } from "../../core/retrieval.js";
@@ -539,7 +539,10 @@ export async function contextQuery(req: Request, res: Response, tx: Database): P
   }
   const payload = parsed.data;
 
-  const stack = await resolveStack(tx, payload.stackId, payload.domain);
+  const stack = await resolveStackAuthority(tx, {
+    stackId: payload.stackId,
+    domain: payload.domain,
+  });
   if (!stack.ok) {
     sendApiError(res, stack.error);
     return;

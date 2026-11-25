@@ -78,8 +78,8 @@ import { z } from "zod";
 
 import { requireApiKey, type ApiKeyMiddleware } from "../auth.js";
 import { measureStackHealth } from "../core/health/report.js";
+import { resolveStackAuthority } from "../core/stack-authority.js";
 import { readStackGraph } from "../core/stack_graph.js";
-import { resolveStack } from "../core/stack_resolver.js";
 import { withRequestTransaction, type Database, type TransactionalHandler } from "../db.js";
 import { toFastApiValidationError, pydanticBoolean } from "../errors.js";
 import type { ValidationFailure } from "../errors.js";
@@ -246,7 +246,7 @@ async function getStackGraphHealth(req: Request, res: Response, tx: Database): P
     return;
   }
 
-  const resolved = await resolveStack(tx, stackId.value, null);
+  const resolved = await resolveStackAuthority(tx, { stackId: stackId.value, domain: null });
   if (!resolved.ok) {
     sendApiError(res, resolved.error);
     return;

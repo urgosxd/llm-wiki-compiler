@@ -9,6 +9,7 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
+import type { StackAuthorityRequest } from "../core/stack-authority.js";
 import type { Database, TransactionRunner } from "../db.js";
 import type { ClassificationRuntime } from "../routes/ingest/classify-stage.js";
 import { stackIdProblem } from "../stack-id.js";
@@ -146,34 +147,11 @@ function optionalStringParam(
   return stringParam(args[key]);
 }
 
-/** The Stack a graph tool names, and the domain filter it may add to it. */
+/** The Stack a graph tool names, validated, and the domain filter it may add to it. */
 interface StackSelection {
-  readonly stackId: unknown;
+  readonly stackId: string;
   readonly domain: unknown;
   readonly hasDomain: boolean;
-}
-
-/**
- * `stackId`, which every graph tool requires, plus the optional `domain` filter.
- *
- * `stackId` is the only way these tools name a Stack: it is forwarded as given,
- * with no default and no fallback. `domain` used to be an alternative selector,
- * and that either/or is gone — `domain` alone is refused, exactly like no
- * argument at all, and when both are supplied `domain` is forwarded only as an
- * additional narrowing filter. Returns `undefined` when `stackId` is absent,
- * which {@link checkedStackArgs} answers with {@link MISSING_STACK_ERROR}.
- */
-function stackSelection(
-  args: Record<string, unknown>,
-): StackSelection | undefined {
-  if (!("stackId" in args)) {
-    return undefined;
-  }
-  return {
-    stackId: args["stackId"],
-    domain: args["domain"],
-    hasDomain: "domain" in args,
-  };
 }
 
 /**
@@ -185,38 +163,87 @@ type CheckedStackArgs =
   | { readonly stack?: undefined; readonly refusal: CallToolResult };
 
 /**
+ * A Stack request that names one Stack by id and nothing else.
+ *
+ * Narrower than {@link StackAuthorityRequest} because it is what a VALIDATED call yields: the id is
+ * text by then, and there is no domain to carry. MCP resolves no Stack by domain — the `domain` a
+ * graph tool may pass narrows what is FORWARDED to the AKS server, it never names the Stack being
+ * resolved — so the translated request holds the id alone and the absent domain stays the
+ * resolver's own default rule. Reading `domain` here would start consulting a filter as a
+ * selector, which is the either/or this surface already removed.
+ */
+interface NamedStackRequest extends StackAuthorityRequest {
+  readonly stackId: string;
+}
+
+/**
+ * What {@link stackAuthorityRequest} answers: the Stack the call named, or the refusal to return
+ * instead of resolving anything.
+ */
+type StackAuthorityCheck =
+  | { readonly request: NamedStackRequest; readonly refusal?: undefined }
+  | { readonly request?: undefined; readonly refusal: CallToolResult };
+
+/**
+ * The ONE translation from a tool call's `arguments` to the Stack it names.
+ *
+ * Every MCP path that needs a Stack starts here, whether it resolves it
+ * (`resolveStackAuthority`) or reads stored rows by it, so the two questions a tool argument raises
+ * — is there a `stackId`, and is it a Stack id — are answered in one place, from one wording, in
+ * one order. An absent `stackId` is refused before the id's shape is judged (there is no id to
+ * judge), and a call naming neither `stackId` nor `domain` is refused here exactly like one naming
+ * only `domain`: the id is the argument, and nothing else names a Stack.
+ *
+ * It adds no wording. Both refusals are the shared sentences, reused: {@link MISSING_STACK_ERROR}
+ * and {@link malformedStackIdRefusal}, each still written once in this file. S1 stands behind the
+ * absent case — there is no default Stack and nothing in the environment to resolve one from, so
+ * an unnamed Stack is a refusal and not a lookup with a fallback.
+ *
+ * @param args - The tool arguments.
+ * @returns The Stack request, or the refusal result to answer with.
+ */
+export function stackAuthorityRequest(args: Record<string, unknown>): StackAuthorityCheck {
+  if (!("stackId" in args)) {
+    return { refusal: errorResult(MISSING_STACK_ERROR) };
+  }
+  const malformed = malformedStackIdRefusal(args["stackId"]);
+  if (malformed !== undefined) {
+    return { refusal: errorResult(malformed) };
+  }
+  return { request: { stackId: asText(args["stackId"]) } };
+}
+
+/**
  * The argument checks every graph tool runs before it builds a request, in the one order
  * they must run, and the Stack they accept.
  *
- * Three checks, one order: an absent `stackId` is refused before the id's shape is judged
- * (there is no id to judge), and both are refused before `accepted_only`'s type is, so a
- * call that gets two arguments wrong learns about the Stack first. The order and the
- * wording are the contract — a client cannot see which branch the server took, only the
- * text that came back and whether `isError` was set — so both are stated here once rather
- * than copied into each handler, where one copy could drift from the others without any
- * tool being obviously wrong.
- *
- * The refusals are built from the shared wording: {@link MISSING_STACK_ERROR},
- * {@link malformedStackIdRefusal} and {@link acceptedOnlyRefusal} are each the only place
- * their sentence is written, and this adds no fourth phrasing.
+ * The Stack half is {@link stackAuthorityRequest}: an absent `stackId` and a malformed one are that
+ * function's refusals, unchanged and in its order, so no second copy of either sentence exists to
+ * drift. The third check, `accepted_only`'s type, stays here because it is not a Stack question and
+ * a tool that forwards this Stack must not answer a refusal for an argument the row-reading tools
+ * do not have. The two Stack refusals come first, so a call that gets two arguments wrong learns
+ * about the Stack first; the order is the contract, because a client cannot see which branch the
+ * server took, only the text that came back and whether `isError` was set.
  *
  * @param args - The tool arguments.
  * @returns The validated Stack, or the refusal result to answer with.
  */
 function checkedStackArgs(args: Record<string, unknown>): CheckedStackArgs {
-  const stack = stackSelection(args);
-  if (stack === undefined) {
-    return { refusal: errorResult(MISSING_STACK_ERROR) };
-  }
-  const malformed = malformedStackIdRefusal(stack.stackId);
-  if (malformed !== undefined) {
-    return { refusal: errorResult(malformed) };
+  const checked = stackAuthorityRequest(args);
+  if (checked.refusal !== undefined) {
+    return { refusal: checked.refusal };
   }
   const acceptedOnly = acceptedOnlyRefusal(args);
   if (acceptedOnly !== undefined) {
     return { refusal: errorResult(acceptedOnly) };
   }
-  return { stack };
+  return {
+    stack: {
+      stackId: checked.request.stackId,
+      domain: args["domain"],
+      hasDomain: "domain" in args,
+    },
+  };
 }
 
 /**
@@ -260,18 +287,20 @@ type StackIdCheck =
  * It is deliberately not {@link checkedStackArgs}: these two tools take no `domain` and no
  * `accepted_only`, so they must not answer a refusal for an argument they do not have.
  *
+ * It decides nothing itself: the two refusals are {@link stackAuthorityRequest}'s, and the id it
+ * answers with is that request's. Keeping the reading separate from the deciding is what makes the
+ * translation single — a tool that resolves and a tool that reads rows ask the same question of the
+ * same function and can only answer it the same way.
+ *
  * @param args - The tool arguments.
  * @returns The validated Stack id, already narrowed to text, or the refusal result to answer with.
  */
 export function checkedStackId(args: Record<string, unknown>): StackIdCheck {
-  if (!("stackId" in args)) {
-    return { refusal: errorResult(MISSING_STACK_ERROR) };
+  const checked = stackAuthorityRequest(args);
+  if (checked.refusal !== undefined) {
+    return { refusal: checked.refusal };
   }
-  const malformed = malformedStackIdRefusal(args["stackId"]);
-  if (malformed !== undefined) {
-    return { refusal: errorResult(malformed) };
-  }
-  return { stackId: asText(args["stackId"]) };
+  return { stackId: checked.request.stackId };
 }
 
 /**

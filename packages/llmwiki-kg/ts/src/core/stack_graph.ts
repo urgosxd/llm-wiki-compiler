@@ -44,7 +44,7 @@ import {
   toPostgresArrayLiteral,
 } from "./aks_serializers.js";
 import type { OntologyClassColumns } from "./aks_serializers.js";
-import { resolveStack } from "./stack_resolver.js";
+import { resolveStackAuthority } from "./stack-authority.js";
 import type { Database } from "../db.js";
 import { AKSClassification } from "../dto.js";
 import type { ApiError } from "../errors.js";
@@ -337,7 +337,7 @@ export async function readStackGraph(
   tx: Database,
   request: StackGraphRequest,
 ): Promise<StackGraphResult> {
-  const resolved = await resolveStack(tx, request.stackId, null);
+  const resolved = await resolveStackAuthority(tx, { stackId: request.stackId, domain: null });
   if (!resolved.ok) return { ok: false, error: resolved.error };
 
   const stackId = resolved.stack.id;

@@ -14,10 +14,10 @@
  *
  * ## Why there is no `HIGH` case here
  *
- * No production KG rule declares a `HIGH` threat, so inventing one would prove a rule this package
- * does not have (S4). What this suite pins is that the dimension REPORTS what its lint produced and
- * decides nothing: the fold, the refusal and the rollback all live in the coordinator, and are
- * measured in `dimensions/cross-dimension-lint-order.test.ts`.
+ * `kg.relationship-cycle` in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` DOES declare
+ * `HIGH` today via `lintKgStack`; a finding reaches `HIGH` only when a rule writes `threat`, never
+ * by `severity` inference. So this suite invents no rule (S4) and pins only what the dimension
+ * REPORTS: the fold, refusal and rollback are measured in `dimensions/cross-dimension-lint-order.test.ts`.
  */
 import { describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
@@ -109,7 +109,7 @@ describe("the graph dimension reports what its own lint read on the caller's tra
       // ever answer zero, which is the silent clean bill this change exists to remove.
       expect(observed.entitiesOnTransaction).toBe(1);
       expect(observed.findings?.map((finding) => finding.rule)).toContain("kg.orphan-entity");
-      // And it names no blocking class of its own: no production rule declares one (S4).
+      // An orphan finding writes no threat: only `kg.relationship-cycle` declares `HIGH` today (S4).
       expect(observed.findings?.every((finding) => finding.threat === undefined)).toBe(true);
     });
   });

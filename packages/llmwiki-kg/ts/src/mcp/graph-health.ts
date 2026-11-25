@@ -31,7 +31,7 @@
  * The HTTP route resolves the id first and answers 404 for one nothing holds
  * (`routes/stack_graph.ts`, `getStackGraphHealth`). Measuring first and answering a report for an
  * unknown id would tell a client the Stack is healthy AND empty — a different statement from "that
- * Stack does not exist" — so this tool resolves through the same {@link resolveStack} and refuses
+ * Stack does not exist" — so this tool resolves through the same `resolveStackAuthority` and refuses
  * with the route's own sentence. Every graph tool that reads rows now resolves the same way and
  * refuses in the same words: `lint_kg` and `list_findings` were the two that measured before they
  * resolved, and a clean report for a Stack that does not exist is the one answer a client cannot
@@ -40,11 +40,11 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { measureStackHealth } from "../core/health/report.js";
-import { resolveStack } from "../core/stack_resolver.js";
+import { resolveStackAuthority } from "../core/stack-authority.js";
 import { db } from "../db.js";
 import type { Database } from "../db.js";
 import type { McpDependencies } from "./handlers.js";
-import { checkedStackId, errorResult, textResult } from "./handlers.js";
+import { errorResult, stackAuthorityRequest, textResult } from "./handlers.js";
 
 /**
  * Serve one Stack's graph health report, as JSON.
@@ -57,12 +57,12 @@ export async function graphHealth(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  const checked = checkedStackId(args);
+  const checked = stackAuthorityRequest(args);
   if (checked.refusal !== undefined) {
     return checked.refusal;
   }
   const database: Database = dependencies.database ?? db;
-  const resolved = await resolveStack(database, checked.stackId, null);
+  const resolved = await resolveStackAuthority(database, checked.request);
   if (!resolved.ok) {
     return errorResult(`Error: ${resolved.error.body.detail}`);
   }
