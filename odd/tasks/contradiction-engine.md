@@ -173,6 +173,24 @@ Both exist deliberately. The guard arm is the SEMANTIC answer and it is correct 
 
 **2. `runContradictionEngine` returns a named result object, and the previous array shape is gone.** S16 says it returns "a named result object"; the type is `EngineRunResult` (`contradiction/evaluate.ts`), carrying `assessments`, `truncation`, `suppressedCandidates` and `severity`. It IS re-exported from the package surface: `contradiction/index.ts` ends with `export * from "./evaluate.js"`, so both the function and the type are public. The earlier return of a bare assessment array no longer exists — there is no overload, no compatibility shim and no deprecated alias. At the time of writing, no consumer outside `core/contradiction/` existed: a repository-wide search for `runContradictionEngine` and `EngineRunResult` outside that directory returns nothing, so the shape change broke no caller. This corrects an earlier false statement in the assignment, which claimed the result type was not re-exported.
 
+### S20 — Two commits exceed the ~400-authored-line review guidance, and that is a RECORDED DEVIATION
+
+Measured on this branch with `git show --stat`; the authored count is inserted plus deleted, and the numbers below were measured for this record rather than carried over from any earlier report.
+
+| commit | inserted | deleted | authored |
+|---|---|---|---|
+| `326c97e2` — the three-state guard | 471 | 65 | 536 |
+| `e12c12ef` — the severity gate | 628 | 168 | 796 |
+
+Both exceed the ~400-authored-line review guidance that a work unit is supposed to be sliced to, so neither fits in one comfortable review pass.
+
+They were NOT split, and the reasons are structural rather than convenient:
+
+- each slice's tests are the ONLY witness to the behaviour that slice introduced, and splitting tests away from the code they pin was forbidden for this unit (S12 requires colocated tests for every touched file), so those test lines cannot be deferred to a later commit without leaving the behaviour unwitnessed at the commit that introduces it;
+- the surplus in `e12c12ef` also includes `contradiction/contradiction-test-fixtures.ts` at 147 inserted lines, a fixtures EXTRACTION forced by the fallow gate to clear duplication the new tests would otherwise have introduced. An extraction is not a separate behaviour — it has none of its own — and committing it alone would have left the tests it serves unbuildable at that commit.
+
+Status, stated plainly because a reader must not misread it: the Manager explicitly decided NOT to split either commit now. This is a RECORDED DEVIATION from the review-slice guidance, NOT an approved exception. It is recorded here so that the review-workload cost is a named, findable fact instead of something a reviewer discovers mid-read.
+
 ## Tasks
 
 T1 — write this document — S1-S13 — route: worker — commit: docs
@@ -190,6 +208,7 @@ T11 — colocated tests including the default-configuration proof, and the gates
 T12 — extend this document with S14-S18 for the guard, the budget and the gate — S14, S15, S16, S17, S18 — route: worker — commit: ed22fe51
 T13 — correct this document's false premise, stale citations and commit records, and add L7-L8 — S14, S15, S16, S17, S19 — route: worker — commit: 43aafa09
 T14 — the durable spend-neutrality and reconciliation test — S17, S15, S16 — route: worker — commit: 6a0cf975
+T15 — record the cost precision on L8 and the review-workload deviation from the review-slice guidance — S20, S19, L8 — route: worker — commit: docs
 
 Commit records above are the SHAs that actually hold each task on this branch. T13 and T14 were named rather than numbered in the previous version of this list only because their SHAs did not exist yet; both now resolve on this branch, and each was confirmed with `git cat-file -e <sha>` plus `git log --oneline -1 <sha>`, which returned `docs(odd): correct the premise that the old guard prevented spending` for T13 (`43aafa09`) and `test(kg): pin the severity gate's spend and the candidate accounting` for T14 (`6a0cf975`).
 
@@ -295,6 +314,8 @@ Probe evidence from independent verification, at `fd0f7ae5` with both declaratio
 This is material, not pedantic. The severity gate's whole rationale depends on it: filtering above a guard that discarded every finding would have filtered a set that was never empty but always erased, and a spec that said "the model is never asked" would have credited the guard with a spend it never saved.
 
 Corrected in this document as a documentation-correction commit, together with the commit records in ## Tasks, the L7 ordering record, and two stale citations re-verified against `e12c12ef`: `reconcile` at `assess.ts:265-268` and its `decided` branch at `assess.ts:266`. The same false premise in the header comment of `contradiction/default-config-proof.test.ts` was corrected in that commit too.
+
+**Precision on the cost, added later and verified before it was written.** L8 says the old code billed and then discarded the answer. That is a statement about the CODE, not about money that was actually spent, and the difference is the whole point. `runContradictionEngine` has NO production caller: it is declared at `contradiction/evaluate.ts:367` and the only imports of it are five test files (`default-config-proof.test.ts`, `evaluate.test.ts`, `budget.test.ts`, `severity.test.ts`, `severity-spend.test.ts`); `assessSemanticConflict` is declared at `semantic/assess.ts:337` and its only non-test import is `contradiction/evaluate.ts:79`, which is itself uncalled from production — the remaining occurrences are prose in `core/lint/contradiction-pairs.ts:11` and `core/contradiction/types.ts:38`; and nothing outside `core/contradiction/` imports that directory's barrel. So no money was actually spent. The consequence, stated exactly: HAD the engine been wired, it would have billed the request and then thrown the answer away. Therefore the pre-filter before `assess` is the actual cost control and the guard is not — the filter is `contradiction/evaluate.ts:333-335`, `const spendable = admitted.filter(` / `(candidate) => !isDeclaredMultiValued(candidate.touchedEdge.type, deps.multiValuedPredicates),` / `);`, re-read on this tree rather than copied from an earlier citation, and still the same region S19 records. A reader who credits the guard with saving money is reading L8 backwards.
 
 ### L9 — Final verification of `fd0f7ae5..6a0cf975`, and this commit's citation-and-record corrections
 
