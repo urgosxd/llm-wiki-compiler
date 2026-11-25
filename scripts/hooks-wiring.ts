@@ -259,6 +259,22 @@ function skipRequested(env: Readonly<Record<string, string | undefined>>): boole
 }
 
 /**
+ * Install, or honour the caller's explicit opt-out of wiring anything at all.
+ *
+ * The opt-out lives HERE and nowhere else, on the install path alone. `--verify` is what
+ * `.husky/commit-msg` runs and it is dispatched straight to `verify`, so no value of the
+ * flag can route a gate through this function: that is the whole difference between a
+ * build stage that has nothing to wire and a gate that was quietly silenced.
+ * @param cwd - The directory the caller wants wired.
+ * @returns Null when the run is fine (wired, or deliberately skipped), else the refusal.
+ */
+function installHonouringOptOut(cwd: string): string | null {
+  if (!skipRequested(process.env)) return install(cwd);
+  process.stderr.write(`${SKIP_MESSAGE}\n`);
+  return null;
+}
+
+/**
  * Command entry: install-then-verify, or verify only.
  * @param argv - Arguments after the script path.
  * @returns The process exit status.
@@ -269,13 +285,7 @@ function main(argv: readonly string[]): number {
     process.stderr.write(`${USAGE}\n`);
     return EXIT_USAGE;
   }
-  // `--verify` never honours the opt-out: it is the check `.husky/commit-msg` runs, and a
-  // flag that could silence it would be the fail-open gate this whole file refuses.
-  if (mode === "install" && skipRequested(process.env)) {
-    process.stderr.write(`${SKIP_MESSAGE}\n`);
-    return 0;
-  }
-  const problem = mode === "verify" ? verify(process.cwd()) : install(process.cwd());
+  const problem = mode === "verify" ? verify(process.cwd()) : installHonouringOptOut(process.cwd());
   if (problem === null) return 0;
   process.stderr.write(`${problem}\n`);
   return EXIT_UNWIRED;
