@@ -95,7 +95,7 @@ describe("the resolution evidence is one sentence, cited to one real place (S1)"
     // Equal BY VALUE: two literals that happened to be pasted once can diverge on the next edit,
     // and each register would then serve a claim the other does not make.
     expect(new Set(served.map((entry) => entry.text)).size).toBe(1);
-    expect(served[0]?.text).toMatch(/exactly one production rule declares HIGH: kg\.relationship-cycle/);
+    expect(served[0]?.text).toMatch(/no shipped rule declares HIGH: kg\.relationship-cycle reports/);
   });
 
   it("cites a range that really contains the hold, the justify and the reject drives", async () => {

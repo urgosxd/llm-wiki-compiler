@@ -1,28 +1,37 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/lint/graph-cycles-tier.test.ts
- * @description The `HIGH` on `kg.relationship-cycle` is what turns an ingest into a refusal, and
- * this file makes that differential PERMANENT.
+ * @description The tier on `kg.relationship-cycle` is what decides whether an ingest is refused,
+ * and this file makes that differential PERMANENT — with the tier the rule actually declares.
  *
  * ## Why this exists next to the detector instead of in the route suite
  *
- * `odd/tasks/wiki-hold-path-proof.md`'s T4 proved the differential once, by rewriting
- * `threat: "HIGH"` to `"MEDIUM"` at `graph-cycles.ts:129` and re-running a real-database suite — a
- * measurement that left no trace in the tree, because a source rewrite cannot be committed as a
- * test. The claim it measured is the one this feature rests on: everything else about the finding
- * is identical between a run that refuses and a run that proceeds, so the TIER alone decides.
+ * `odd/tasks/wiki-hold-path-proof.md`'s T4 proved the differential once, by rewriting the tier at
+ * `graph-cycles.ts:129` and re-running a real-database suite — a measurement that left no trace in
+ * the tree, because a source rewrite cannot be committed as a test. The claim it measured is the one
+ * this feature rests on: everything else about the finding is identical between a run that refuses
+ * and a run that proceeds, so the TIER alone decides.
  *
  * The same claim is expressible through the two real public functions that own it — the detector
  * (`cycleFinding`) and the ONE verdict producer (`lintVerdict`, `@repo/foundation`) — with no
- * database, no rewrite and no double of either. So it is pinned here, in the module's own
- * directory, and it fails the day the rule stops declaring `HIGH` or the verdict stops reading it.
+ * database, no rewrite and no double of either. So it is pinned here, in the module's own directory,
+ * and it fails the day the rule stops declaring the tier it declares or the verdict stops reading it.
+ *
+ * ## Why the differential now runs UPWARD
+ *
+ * `odd/tasks/kg-cycle-tier.md` (S3) demoted the rule to `MEDIUM`: nothing consumes the declared
+ * acyclicity, so a cycle is a report and must not refuse an ingest. The pair below therefore takes
+ * the shipped finding as the ADMITTED half and lifts the tier to `HIGH` as the refusing half, which
+ * keeps the measurement identical while following production. The lifting is explicit and local: the
+ * value the rule declares is asserted from `cycleFinding`, never written by this file.
  *
  * ## What it does not claim
  *
- * Not that the finding is STORED, not that the wiki coordinator folds it, and not that a refusal
- * writes nothing: those are behavioural claims about real rows, and
- * `packages/api/src/host/wiki-hold-path-proof.test.ts` proves them over a real Stack. A verdict
- * over a finding and a refusal over stored rows are different classes of evidence, and neither
- * stands in for the other.
+ * Not that the finding is STORED, not that the wiki coordinator folds it, and not that an admission
+ * writes anything: those are behavioural claims about real rows, and
+ * `packages/api/src/host/wiki-hold-path-proof.test.ts` and
+ * `routes/ingest/compile-verdict-refusal-tier.test.ts` prove them over a real Stack. A verdict over
+ * a finding and a decision over stored rows are different classes of evidence, and neither stands in
+ * for the other.
  */
 import { describe, expect, it } from "vitest";
 
@@ -41,39 +50,41 @@ const CYCLE_PATH: readonly string[] = [
 ];
 
 /** The finding the shipped detector emits for that ring. */
-function highThreatFinding(): KgFinding {
+function shippedFinding(): KgFinding {
   return cycleFinding(CYCLE_TYPE, CYCLE_PATH);
 }
 
-/** The same finding with ONLY its tier rewritten: the one variable the differential moves. */
-function mediumThreatFinding(): KgFinding {
-  return { ...highThreatFinding(), threat: "MEDIUM" };
+/** The same finding with ONLY its tier lifted: the one variable the differential moves. */
+function blockingFinding(): KgFinding {
+  return { ...shippedFinding(), threat: "HIGH" };
 }
 
 describe("the tier, and only the tier, decides whether this finding blocks (S3)", () => {
-  it("emits HIGH from the shipped detector", () => {
+  it("emits MEDIUM from the shipped detector", () => {
     // The producer's own declaration, read off the value rather than off the source text.
-    expect(highThreatFinding().threat).toBe("HIGH");
-    expect(highThreatFinding().rule).toBe("kg.relationship-cycle");
+    expect(shippedFinding().threat).toBe("MEDIUM");
+    expect(shippedFinding().rule).toBe("kg.relationship-cycle");
   });
 
-  it("feeds that finding to the verdict and gets the review decision", () => {
-    const verdict = lintVerdict([highThreatFinding()]);
+  it("feeds that finding to the verdict and gets the proceed decision", () => {
+    const verdict = lintVerdict([shippedFinding()]);
 
-    expect(verdict.decision).toBe("review");
-    expect(verdict.causes).toHaveLength(1);
-    expect(verdict.causes[0]).toEqual(highThreatFinding());
+    // A tolerable criterion reports and does not refuse: this is the demotion's whole effect.
+    expect(verdict).toEqual({ decision: "proceed", causes: [] });
   });
 
-  it("proceeds for the same finding with only the tier changed", () => {
-    const high = highThreatFinding();
-    const medium = mediumThreatFinding();
+  it("refuses the same finding when only the tier is lifted to HIGH", () => {
+    const shipped = shippedFinding();
+    const blocking = blockingFinding();
     // The differential's own precondition, asserted instead of assumed: ONE field differs.
-    const differing = (Object.keys(high) as (keyof KgFinding)[]).filter(
-      (key) => high[key] !== medium[key],
+    const differing = (Object.keys(shipped) as (keyof KgFinding)[]).filter(
+      (key) => shipped[key] !== blocking[key],
     );
     expect(differing).toEqual(["threat"]);
 
-    expect(lintVerdict([medium])).toEqual({ decision: "proceed", causes: [] });
+    const verdict = lintVerdict([blocking]);
+    expect(verdict.decision).toBe("review");
+    expect(verdict.causes).toHaveLength(1);
+    expect(verdict.causes[0]).toEqual(blocking);
   });
 });

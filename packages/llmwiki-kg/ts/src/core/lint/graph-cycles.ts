@@ -123,10 +123,10 @@ export function cycleFinding(type: string, path: readonly string[]): KgFinding {
     // The traversal this package runs over the stored edges: a declared axiom over stored rows,
     // not a model's judgement. Saying so is what lets a reader weigh the claim without reading it.
     engine: "deterministic",
-    // The axiom is declared and the edges are stored, so the cycle is a violation rather than an
-    // open-world possibility: absence of a breaking edge is not what this finding rests on.
+    // The axiom is declared and the edges are stored, so this is a violation rather than an
+    // open-world possibility — and REPORTED only: nothing assumes acyclicity, so MEDIUM.
     assumption: "closed-world",
-    threat: "HIGH",
+    threat: "MEDIUM",
   };
 }
 

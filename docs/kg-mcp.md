@@ -263,15 +263,17 @@ fields, which is what the tool description has always invited, is unaffected.
 (`evaluateVerdictOnTransaction`, `:184`), after that write, so the lint judges the graph the compile
 produced and not the graph as it stood before: a refusal rolls that write back, so no row of it
 survives, and the extraction that produced those rows has already been paid for. Only a `HIGH`
-threat refuses; a `MEDIUM` is consumed over MCP and never blocks an ingest. The enforcement is LIVE:
-exactly one production rule declares the blocking tier instead of deriving it — `kg.relationship-cycle`,
-whose finding writes `threat: "HIGH"` literally
-(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`) — and no severity can derive it, because
+threat refuses; a `MEDIUM` is consumed over MCP and never blocks an ingest. The enforcement is LIVE,
+and NO shipped rule supplies the tier it reads today: the one production producer used to declare it
+instead of deriving it — `kg.relationship-cycle`, whose finding writes `threat: "MEDIUM"` literally
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`), because nothing in this tree consumes
+the declared acyclicity — so a cycle is reported and does not refuse. No severity can derive the
+tier either, because
 `threatOf` only falls back to `threatForSeverity` (`packages/foundation/src/lint-threat.ts:124-125`),
-whose table is `info -> LOW` and `warning`/`error -> MEDIUM` (`:94-98`). `lintKgStack` folds that
-finding into the verdict (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158`), the verdict comes
-out `review` (`packages/foundation/src/lint-verdict.ts:117`), and on the compile route that verdict is
-the 409 the gate answers (`refuseUnlessClear`,
+whose table is `info -> LOW` and `warning`/`error -> MEDIUM` (`:94-98`). `lintKgStack` folds its
+findings into the verdict (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158`), a `HIGH` among
+them would come out `review` (`packages/foundation/src/lint-verdict.ts:117`), and on the compile
+route that verdict is the 409 the gate answers (`refuseUnlessClear`,
 `packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:385`; status at `routes/ingest/compile.ts:191`).
 A fixture-annotated finding is how a test reaches the tier without a cyclic graph — never a rule
 invented to reach it (S11).
@@ -310,16 +312,18 @@ gate's call stops following the provider stage or the graph write it judges — 
 forbade now has to exist, in that position. That a refusal writes nothing is a different class of
 evidence, pinned against the database in `routes/ingest/compile-verdict-refusal.test.ts`.
 
-**`HIGH` is produced here, by exactly one rule, and it is declared rather than derived.**
-`kg.relationship-cycle` writes the tier literally
-(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`, `threat: "HIGH"`), so a Stack whose
-stored relationships close a declared-acyclic cycle gets `verdict.decision === "review"` from this
-tool too: `lintKgStack` composes the verdict by calling `lintVerdict`
+**`HIGH` is NOT produced here today, and the tier is still declared rather than derived.**
+The rule that used to declare it, `kg.relationship-cycle`, writes `threat: "MEDIUM"` literally
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`), so a Stack whose
+stored relationships close a declared-acyclic cycle gets the finding reported and its run proceeding
+rather than `verdict.decision === "review"`. The read site is unchanged and would answer a `HIGH`:
+`lintKgStack` composes the verdict by calling `lintVerdict`
 (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158` is the call site, not the read site), and
 `lintVerdict` is where the tier is read: it filters on `threatOf(finding) === "HIGH"`
 (`packages/foundation/src/lint-verdict.ts:117`) and returns `review` with that finding as its cause.
-Every other rule takes the default its severity implies — `info -> LOW`, `warning` and `error -> MEDIUM`
-(`packages/foundation/src/lint-threat.ts:94-98`) — so only that one rule can reach the blocking tier.
+Every rule takes the default its severity implies — `info -> LOW`, `warning` and `error -> MEDIUM`
+(`packages/foundation/src/lint-threat.ts:94-98`) — so no shipped rule can reach the blocking tier
+today, and one that declared it would be the only way to.
 The fixture keeps a test able to exercise the tier without inventing a rule to reach it (S11).
 
 **It composes nothing.** The handler calls the one aggregate entry point,
@@ -343,15 +347,17 @@ graph with two classes is a number whose unit is unknown. The ninth, `threat`, i
 on the type only** (`:239`): an absent value means "the default my severity implies", the
 blocking tier is reachable only by a rule that declares it, and because `JSON.stringify` omits
 a field that is not there, a finding whose rule declares no `threat` leaves it out of this payload.
-One rule does declare it: `kg.relationship-cycle` writes `threat: "HIGH"` literally
+One rule does declare it: `kg.relationship-cycle` writes `threat: "MEDIUM"` literally
 (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`), so a Stack whose stored relationships
-close a declared-acyclic cycle serialises the field, and no severity could stand in for it —
+close a declared-acyclic cycle serialises the field — at the tolerable value, which is why the
+verdict below is not reached — and no severity could stand in for it —
 `threatForSeverity` maps `info -> LOW` and `warning`/`error -> MEDIUM`
 (`packages/foundation/src/lint-threat.ts:94-98`) while `threatOf` (`:124-125`) fills only what a
 rule left absent. `lintKgStack` composes the verdict by calling `lintVerdict`
 (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158` is the call site, not the read site),
 whose `threatOf(finding) === "HIGH"` filter (`packages/foundation/src/lint-verdict.ts:117`)
-returns `review` — the decision the compile route answers as `409`
+returns `review` for a finding that declares the blocking tier — which no shipped rule does today —
+and that decision is the one the compile route answers as `409`
 (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`).
 
 **Every finding carries a `tier`, and today every finding is `deterministic`.** The tier

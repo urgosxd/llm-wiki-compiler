@@ -80,7 +80,7 @@
  * aggregated messages are unchanged by that split.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MCP_TOOLS } from "@repo/kg/mcp";
@@ -492,24 +492,48 @@ describe("the declared surface matches the real one", () => {
 });
 
 /**
- * A served sentence that denies the blocking tier a production producer.
+ * The two trees a shipped lint rule lives in — the population a `HIGH` declaration would be found
+ * in, and the same one `packages/api/src/lint-threat-axis.test.ts` scans for the same reason.
  *
- * `kg.relationship-cycle` emits `HIGH` (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`),
- * so a sentence claiming no rule does is false wherever a client reads it — and a register that is
- * only read by a test is still the place the next reader learns what the tree does.
+ * The census is taken here as well because the resolution sentence makes a claim about PRODUCTION,
+ * and a pin that only compares the two registers against each other compares a register to itself:
+ * it stays green while both copies say the same false thing. So the words are pinned, and then the
+ * words are held to the declaration the shipped sources actually carry.
  */
-const HIGH_DENIAL = /no production (rule|producer)|no shipped (KG |wiki )?rule|no rule (produces|declares|emits)/i;
+const RULE_TREES = ["packages/wiki/src/linter", "packages/llmwiki-kg/ts/src/core/lint"] as const;
 
-/** Every sentence a register serves for an operation: its evidence, plus each absence reason. */
-function servedSentences(): { where: string; text: string }[] {
-  return rows().flatMap((row) => [
-    { where: `${label(row)}:evidence`, text: row.declaration.evidence },
-    ...SIDES.flatMap((side) => {
-      const transport = transportOf(row, side);
-      const text = transport.kind === "absent" ? transport.reason : undefined;
-      return text === undefined ? [] : [{ where: `${label(row)}:${side}`, text }];
-    }),
-  ]);
+/** A `threat` field set to the blocking value, however the quotes are spelled. */
+const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']/;
+
+/** The live control: the rule the sentence names declares the tolerable value in a real file. */
+const DECLARED_MEDIUM = /threat\s*:\s*["']MEDIUM["']/;
+
+/** One scan over the rule trees: the files it read, and the ones that matched. */
+interface TreeScan {
+  /** Every non-test source the scan read, so a case can prove the scan was not vacuous. */
+  readonly scanned: readonly string[];
+  /** The files whose text matched, in scan order: a failure names the offender's path. */
+  readonly matching: readonly string[];
+}
+
+/**
+ * Read every production rule file under both trees and collect the ones that match.
+ *
+ * @param pattern - What a matching file's source must contain.
+ * @returns The files read and the files that matched.
+ */
+async function scanRuleTrees(pattern: RegExp): Promise<TreeScan> {
+  const scanned: string[] = [];
+  const matching: string[] = [];
+  for (const tree of RULE_TREES) {
+    const entries = await readdir(path.resolve(tree), { recursive: true });
+    for (const name of entries.map((entry) => path.join(tree, entry)).sort()) {
+      if (!name.endsWith(".ts") || name.endsWith(".test.ts")) continue;
+      scanned.push(name);
+      if (pattern.test(await readFile(path.resolve(name), "utf8"))) matching.push(name);
+    }
+  }
+  return { scanned, matching };
 }
 
 /** The three resolution operations' evidence, with the dimension that stated it. */
@@ -520,19 +544,37 @@ function resolutionEvidence(): { dimension: string; text: string }[] {
 }
 
 describe("the declarations state the blocking tier the code now has", () => {
-  it("keeps every served sentence in step with the rule that now declares HIGH", () => {
-    expect(servedSentences().filter((entry) => HIGH_DENIAL.test(entry.text)).map((entry) => entry.where)).toEqual([]);
-  });
-
-  it("states one HIGH producer, its trigger and its human review, identically on both registers", () => {
+  it("states the tier census and the hold path identically on both registers", () => {
     const evidence = resolutionEvidence();
     expect(evidence.map((entry) => entry.dimension)).toEqual(["kg", "kg", "kg", "wiki", "wiki", "wiki"]);
     const texts = new Set(evidence.map((entry) => entry.text));
     expect(texts.size).toBe(1);
     const [sentence] = [...texts];
     if (sentence === undefined) throw new Error("no resolution evidence");
-    expect(sentence).toMatch(/exactly one production rule declares HIGH: kg\.relationship-cycle/);
+    // Pinned phrase by phrase: the tier census the code has, the producer it is waiting on, the rule
+    // that used to be the producer, and the two facts about the hold path this unit moved.
+    expect(sentence).toContain("the blocking tier has no production producer today");
+    expect(sentence).toContain("no shipped rule declares HIGH");
+    expect(sentence).toContain("kg.relationship-cycle reports a cycle over a type the Stack's ontology");
+    expect(sentence).toContain(
+      "The contradiction engine is the rule being wired to become the sole HIGH producer",
+    );
     expect(sentence).toMatch(/declares acyclic/);
     expect(sentence).toMatch(/human review/);
+  });
+
+  it("agrees with the census: no shipped rule declares the blocking value", async () => {
+    const high = await scanRuleTrees(DECLARED_HIGH);
+    // The file list, not a match count: a rule that promotes itself fails naming its path, and the
+    // sentence above is proved to be about the tree rather than about itself.
+    expect(high.matching).toEqual([]);
+    // NON-VACUITY over the same population: the rule the sentence names declares the tolerable value
+    // in a real file, so the empty list above is a statement about the TIER and not about a reader
+    // that found nothing to read.
+    const tolerable = await scanRuleTrees(DECLARED_MEDIUM);
+    expect(tolerable.scanned).toEqual(high.scanned);
+    expect(tolerable.matching).toEqual([path.join(RULE_TREES[1], "graph-cycles.ts")]);
+    expect(high.scanned).toContain(path.join(RULE_TREES[0], "rules.ts"));
+    expect(high.scanned.filter((file) => file.endsWith(".test.ts"))).toEqual([]);
   });
 });

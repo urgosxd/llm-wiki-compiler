@@ -19,17 +19,25 @@
  *    extraction, so it has paid one chat request per chunk and no embedding call — the half a
  *    fingerprint alone cannot show.
  *
- * ## Why nothing here is a fabricated finding (S3)
+ * ## Why nothing here is a fabricated finding, and why the refusal half lifts one field (S3)
  *
  * This suite used to inject a reader that answered one hand-written `KgIdentifiedFinding[]` with
  * `threat: "HIGH"` typed into the literal, because no shipped KG rule emitted the blocking tier and
  * a fixture was the only way to reach it. An assertion raised that way had never passed over real
  * data: it pinned the refusal PAYLOAD while saying nothing about whether a detector could ever
- * produce a blocking cause. `kg.relationship-cycle` is the first production `HIGH`, so the fixture
- * is gone: every blocking finding below is what `detectGraphCycles` derives from rows the compile
- * wrote, at the tier the rule declares, stamped by the one derivation the package has. The world
- * those rows live in — and the order it takes to build one — is `compile-verdict-refusal-fixtures.ts`
- * so that this suite, the tier differential and the passthrough cases judge the SAME graph.
+ * produce a blocking cause. `kg.relationship-cycle` then became the first production `HIGH`, and the
+ * fixture was removed. `odd/tasks/kg-cycle-tier.md` (S3) demoted that rule to `MEDIUM` — nothing
+ * consumes the declared acyclicity, so a cycle must not refuse an ingest — so the refusal cases below
+ * need the blocking tier again, and they reach it the way `core/lint/graph-cycles-tier.test.ts` does:
+ * the REAL detectors run over rows the compile wrote, and ONE field of the finding they returned is
+ * rewritten to `HIGH` in {@link cycleLifted}. Nothing else is fabricated: the id, rule, class,
+ * subject and message are the detector's own, and the case asserts that the finding it copied is the
+ * finding the Stack still reports with only `threat` restored. The shipped tier is not left unpinned
+ * by this — {@link cycleLifted} is the fixture, and `compile-verdict-refusal-tier.test.ts` pins that
+ * the production read at the rule's own `MEDIUM` admits the same document over the same rows.
+ * The world those rows live in — and the order it takes to build one — is
+ * `compile-verdict-refusal-fixtures.ts` so that this suite, the tier differential and the passthrough
+ * cases judge the SAME graph.
  *
  * ## What the chain asserts, and why the id is recomputed rather than trusted
  *
@@ -66,6 +74,7 @@ import request from "supertest";
 import { sql } from "drizzle-orm";
 
 import { loadAcceptedFindingIds } from "../../core/lint/finding-acceptances.js";
+import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../../core/rdf/rules.js";
 import { acceptFinding } from "../../mcp/accept-finding.js";
 import { lintKg } from "../../mcp/lint-kg.js";
@@ -76,6 +85,8 @@ import {
   toolCalls,
   uninstallFetchStub,
 } from "../../core/extraction-harness.js";
+import { readStackFindings } from "./verdict-gate.js";
+import type { FindingReader } from "./verdict-gate.js";
 import {
   compileUrl,
   database,
@@ -97,6 +108,34 @@ import {
 } from "./compile-verdict-refusal-fixtures.js";
 
 useDomainPrefix("verdict");
+
+/**
+ * A reader that answers the REAL findings of the Stack with the cycle finding's tier lifted.
+ *
+ * The lift is the whole fixture, and it is why the refusal cases below still prove what they claim:
+ * the detectors run unchanged over the rows the compile wrote, so the finding's id, rule, class,
+ * subject and message are the rule's own and only `threat` differs from the value the rule declares
+ * (`MEDIUM`, `odd/tasks/kg-cycle-tier.md` S3). The acceptance filter and the refold still run below
+ * the port, on the caller's transaction, exactly as they do for the production read.
+ *
+ * @param served - Mutated with the finding the detector returned, so a case can compare it.
+ * @returns The injected reader.
+ */
+function cycleLifted(served: ServedCycle): FindingReader {
+  return async (tx, stackId) => {
+    const findings = await readStackFindings(tx, stackId);
+    served.served = findings.find((finding) => finding.rule === KG_RELATIONSHIP_CYCLE_RULE);
+    return findings.map((finding) =>
+      finding.rule === KG_RELATIONSHIP_CYCLE_RULE ? { ...finding, threat: "HIGH" as const } : finding,
+    );
+  };
+}
+
+/** One cycle finding, and what the reader served for it. */
+interface ServedCycle {
+  /** The finding the REAL detector derived on the transaction the compile was judged on. */
+  served: KgIdentifiedFinding | undefined;
+}
 
 /**
  * The acceptance rows one Stack holds, read straight from the durable store's table.
@@ -148,9 +187,12 @@ afterEach(async () => {
 
 describe.skipIf(skipReason !== false)("a review verdict refuses over rows the detectors derived (S3)", () => {
   it("names the real finding and the tier, and writes nothing", async () => {
-    // NO injected reader: the production read lints the whole Stack on the candidate write's
-    // transaction, so the cause is whatever a rule derives from the rows that are there.
-    const app = buildApp();
+    // NO hand-written finding: the production read lints the whole Stack on the candidate write's
+    // transaction, so the cause is whatever a rule derives from the rows that are there, with only
+    // the tier lifted — the one field `kg.relationship-cycle` no longer declares at the blocking
+    // value.
+    const served: ServedCycle = { served: undefined };
+    const app = buildApp(cycleLifted(served));
     const world = await cycleWorld(app);
     // The world a refusal must leave alone is a real one: the seed compile's rows are stored.
     expect(world.before.entities).toBe(world.seeded.body.entities_in_stack);
@@ -176,7 +218,11 @@ describe.skipIf(skipReason !== false)("a review verdict refuses over rows the de
     // derives over the rows that are still stored.
     const recomputed = await committedCycle(world.stackId);
     expect(recomputed.id).toBe(named);
-    expect(recomputed.threat).toBe("HIGH");
+    // The tier, from both sides: the refusal named the lifted one, and the detector's own value —
+    // restored on the finding this fixture served — is the `MEDIUM` that no longer refuses.
+    expect(recomputed.threat).toBe("MEDIUM");
+    expect(served.served).toBeDefined();
+    expect({ ...served.served, threat: recomputed.threat }).toEqual(recomputed);
     // And the rest of the sentence is that finding's own words rather than the gate's opinion.
     expect(detail).toContain(recomputed.subject);
     expect(detail).toContain(recomputed.message);
@@ -199,7 +245,7 @@ describe.skipIf(skipReason !== false)("a review verdict refuses over rows the de
 
 describe.skipIf(skipReason !== false)("the refusal terminates: the token it names is accepted (S3)", () => {
   it("records the acceptance durably and admits the same document on the same graph", async () => {
-    const app = buildApp();
+    const app = buildApp(cycleLifted({ served: undefined }));
     const world = await cycleWorld(app);
 
     // 1. The refusal, naming the token a human submits.

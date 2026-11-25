@@ -18,6 +18,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { lintVerdict } from "@repo/foundation";
 import {
   SERVICE_ROWS,
   idOf,
@@ -38,7 +39,7 @@ const ACYCLIC_ONTOLOGY = {
 };
 
 describe("detectGraphCycles — the threat the cycle rule declares", () => {
-  it("classifies a cycle it found over stored rows as HIGH", async () => {
+  it("keeps the finding a warning of the deterministic engine, whatever its tier (PRESERVE)", async () => {
     const findings = await withKgAxisFixture("a10-threat-high", async (fixture) => {
       await fixture.ontology(ACYCLIC_ONTOLOGY);
       const ids = await fixture.namedEntities(SERVICE_ROWS);
@@ -53,6 +54,48 @@ describe("detectGraphCycles — the threat the cycle rule declares", () => {
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.rule).toBe(KG_RELATIONSHIP_CYCLE_RULE);
-    expect(findings[0]?.threat).toBe("HIGH");
+    // PRESERVE: everything about the finding except the tier is unchanged by the demotion.
+    expect(findings[0]?.severity).toBe("warning");
+    expect(findings[0]?.class).toBe("relationship");
+    expect(findings[0]?.engine).toBe("deterministic");
+    expect(findings[0]?.assumption).toBe("closed-world");
+  });
+});
+
+describe("detectGraphCycles — a tolerant criterion reports and does not refuse (S3, S4)", () => {
+  it("classifies a cycle it found over stored rows as MEDIUM", async () => {
+    const findings = await withKgAxisFixture("a10-threat-medium", async (fixture) => {
+      await fixture.ontology(ACYCLIC_ONTOLOGY);
+      const ids = await fixture.namedEntities(SERVICE_ROWS);
+      const path = [
+        idOf(ids, "service a"),
+        idOf(ids, "service b"),
+        idOf(ids, "service c"),
+      ];
+      await fixture.relationships(path, serviceCycle(TYPE));
+      return await detectGraphCycles(fixture.db, fixture.stackId);
+    });
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0]?.rule).toBe(KG_RELATIONSHIP_CYCLE_RULE);
+    expect(findings[0]?.threat).toBe("MEDIUM");
+  });
+
+  it("does not turn a cycle-only finding set into a review verdict", async () => {
+    const findings = await withKgAxisFixture("a10-verdict-medium", async (fixture) => {
+      await fixture.ontology(ACYCLIC_ONTOLOGY);
+      const ids = await fixture.namedEntities(SERVICE_ROWS);
+      const path = [
+        idOf(ids, "service a"),
+        idOf(ids, "service b"),
+        idOf(ids, "service c"),
+      ];
+      await fixture.relationships(path, serviceCycle(TYPE));
+      return await detectGraphCycles(fixture.db, fixture.stackId);
+    });
+
+    // The finding exists, so `proceed` is the verdict over a real cycle and not over silence.
+    expect(findings.map((finding) => finding.rule)).toEqual([KG_RELATIONSHIP_CYCLE_RULE]);
+    expect(lintVerdict(findings)).toEqual({ decision: "proceed", causes: [] });
   });
 });

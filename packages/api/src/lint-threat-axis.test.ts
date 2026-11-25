@@ -2,7 +2,8 @@
  * @file packages/api/src/lint-threat-axis.test.ts
  * @description The one place both dimensions are visible at once, pinning the threat axis they
  * now share: the three oracle values, the ONE default table, the stored override that is the only
- * route to `HIGH`, and the ONE production rule that takes it.
+ * route to `HIGH`, and the enumeration of the shipped rules that take it — an EMPTY enumeration on
+ * this branch, asserted as such rather than dropped.
  *
  * ## Why this test lives in `packages/api`, and could not live anywhere else
  *
@@ -24,9 +25,19 @@
  * `warning` -> `MEDIUM`, `error` -> `MEDIUM`. Deriving `HIGH` from `error` was rejected because it
  * would promote four shipped wiki `error` rules — broken wikilink, broken citation, duplicate
  * concept and the event-store integrity rules — to blocking on the day the mechanism lands. So
- * `HIGH` is reachable ONLY by a rule that declares it, and the cases below name the ONE production
- * rule that does, `kg.relationship-cycle`, and prove no other rule in either dimension takes the
- * value. The tier was DECLARED there; no severity was raised to produce it.
+ * `HIGH` is reachable ONLY by a rule that declares it, which is why the enumeration below is the
+ * whole population rather than a sample.
+ *
+ * ## Why that enumeration is EMPTY on this branch
+ *
+ * `kg.relationship-cycle` used to be the one shipped rule that declared `HIGH`, and it is now
+ * `MEDIUM` (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`, demoted by
+ * `odd/tasks/kg-cycle-tier.md` S3: nothing consumes the declared acyclicity, so a cycle is a report
+ * and must not refuse an ingest). No shipped lint rule in either dimension declares `HIGH` today,
+ * so the expected enumeration is the empty list — a fact about production, asserted as a fact about
+ * production, with a live `MEDIUM` control beside it proving the scan would have seen a declaration
+ * in that very file. The tier was DECLARED where it existed; no severity was raised to produce it,
+ * and none was lowered to remove it.
  *
  * ## Why the axis is taken from the published door
  *
@@ -205,7 +216,7 @@ describe("one severity is one threat, in both dimensions (S10)", () => {
 });
 
 /**
- * The two trees a production rule lives in. Exactly one rule declares `HIGH`, and it is in the KG's.
+ * The two trees a production rule lives in. No rule in either tree declares `HIGH` on this branch.
  */
 const RULE_TREES = ["packages/wiki/src/linter", "packages/llmwiki-kg/ts/src/core/lint"] as const;
 
@@ -214,6 +225,12 @@ const TEST_FILE = /\.test\.ts$/;
 
 /** A `threat` field set to the blocking value, however the quotes are spelled. */
 const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']/;
+
+/**
+ * A `threat` field set to the tolerable value: the control that proves the scan can see a
+ * declaration at all, so the empty answer above is about the tier and not about a broken reader.
+ */
+const DECLARED_MEDIUM = /threat\s*:\s*["']MEDIUM["']/;
 
 /** A `severity` field set to the loudest value, which no KG rule states: `HIGH` is declared. */
 const DECLARED_ERROR = /severity\s*:\s*["']error["']/;
@@ -259,19 +276,25 @@ async function scanTrees(trees: readonly string[], pattern: RegExp): Promise<Tre
   return { scanned, matching };
 }
 
-describe("the production producers of HIGH: exactly one, and it is the cycle rule (S1)", () => {
-  it("names kg.relationship-cycle as the only declaring rule, and no wiki rule at all", async () => {
+describe("the production producers of HIGH: none on this branch (S1)", () => {
+  it("enumerates no declaring rule in either tree, with a live control proving the scan reads", async () => {
     const high = await scanTrees(RULE_TREES, DECLARED_HIGH);
 
-    // The file list, not a match count: the ONE rule that takes the blocking value is named here,
-    // so a second rule promoting itself — or this one quietly reverting — fails naming its path.
-    expect(high.matching).toEqual([path.join(RULE_TREES[1], "graph-cycles.ts")]);
+    // The file list, not a match count: every shipped rule that takes the blocking value is named
+    // here, so a rule promoting itself fails naming its path. NO shipped rule takes it today — the
+    // sibling contradiction unit is expected to make this enumeration non-empty again, and this
+    // list is where that lands.
+    expect(high.matching).toEqual([]);
 
-    // The rule that file declares, read from the module that names it rather than retyped here —
-    // and read back off the declaring file, so the tier is attributed to the rule it belongs to.
+    // NON-VACUITY, over the SAME files: the rule that used to take the blocking value declares the
+    // tolerable one instead, in exactly the file that names it. So the empty list above is a
+    // statement about the tier rather than about a reader that found nothing to read — and the
+    // declaration is attributed to the rule the declaring module names, not to this file.
     expect(KG_RELATIONSHIP_CYCLE_RULE).toBe("kg.relationship-cycle");
-    const [declaring] = high.matching;
-    if (declaring === undefined) throw new Error("the scan named no declaring rule");
+    const tolerable = await scanTrees(RULE_TREES, DECLARED_MEDIUM);
+    expect(tolerable.matching).toEqual([path.join(RULE_TREES[1], "graph-cycles.ts")]);
+    const [declaring] = tolerable.matching;
+    if (declaring === undefined) throw new Error("the control scan named no declaring rule");
     expect(await readFile(path.resolve(declaring), "utf8")).toContain(
       "rule: KG_RELATIONSHIP_CYCLE_RULE",
     );
@@ -284,6 +307,8 @@ describe("the production producers of HIGH: exactly one, and it is the cycle rul
     );
     expect(high.scanned.filter((file) => file.startsWith(RULE_TREES[1]))).not.toHaveLength(0);
     expect(high.scanned.filter((file) => TEST_FILE.test(file))).toEqual([]);
+    // Both scans read ONE population, so the control answers for the very files the pin read.
+    expect(tolerable.scanned).toEqual(high.scanned);
   });
 
   it("promotes no KG rule to `error`: the tier was declared, the severity was not raised", async () => {
