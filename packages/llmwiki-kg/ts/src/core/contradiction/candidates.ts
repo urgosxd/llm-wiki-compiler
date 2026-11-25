@@ -1,0 +1,243 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/contradiction/candidates.ts
+ * @description The free pair grouping over retrieved edges: same subject, same
+ * predicate, different object, one side inside the compile's change set (S1, S6, S9).
+ *
+ * ## The rule, in one sentence
+ *
+ * Two edges are a candidate when they share the same `fromEntityId` AND the same
+ * `type` AND name DIFFERENT `toEntityId` values. Nothing else is required and
+ * nothing else is consulted: no allowlist, no cardinality declaration, no
+ * confidence threshold.
+ *
+ * ## Why this replaces `core/lint/contradiction-pairs.ts`
+ *
+ * That module already groups assertions by subject and predicate — and it cannot
+ * emit a single pair today. `declaredContradictionPairs`
+ * (`core/lint/contradiction-pairs.ts:111`) reads `FUNCTIONAL_RELATION_TYPES`
+ * (`core/lint/functional-relation-types.ts:28`), which is EMPTY by human decision,
+ * and its grouping rule keeps only types declared functionally single-valued. With
+ * an empty declaration its result is empty BY CONSTRUCTION (S6). Seeding the
+ * allowlist is a domain decision about which relations are single-valued, and no
+ * relation type is declared single-valued today, so this unit does not seed it.
+ *
+ * The two modules therefore answer different questions. That one applies a
+ * FORMAL rule: two objects for a declared single-valued predicate is a violation.
+ * This one retrieves a CANDIDATE: the same subject and predicate with differing
+ * objects is the functional-collision SHAPE, and whether it actually contradicts is
+ * a judgement this module is not entitled to make — the classifier (phase 3B, JEV)
+ * decides. Retrieval may be broader than the formal rule precisely because it is
+ * not a verdict; what it must not be is unbounded, which is what S1's neighbourhood
+ * scope and {@link DEFAULT_MAX_CANDIDATE_PAIRS} enforce.
+ *
+ * ## Scope: the affected neighbourhood (S1)
+ *
+ * S1 fixes the input contract — the engine evaluates the graph diff, not the whole
+ * knowledge graph, so retrieval runs over the affected neighbourhood rather than
+ * all combinations. Two filters implement it, in this order:
+ *
+ * 1. only edges of `change.stackId` take part, because two stacks are two graphs
+ *    and an edge from another stack shares no meaning with this one;
+ * 2. at least one edge of a pair is INCIDENT to the change set: its `fromEntityId`
+ *    or its `toEntityId` is a touched entity. The `to` side matters — a compile
+ *    usually adds the object of an existing assertion, and the collision only
+ *    appears when that object arrives.
+ *
+ * The result is a cascade trigger, not a scan: an untouched pair of edges that
+ * collides is not retrieved here, because the compile that would have made it
+ * relevant did not touch it.
+ *
+ * ## Cost (S9)
+ *
+ * This is a pure function over an in-memory edge list: no database, no client, no
+ * I/O, no embeddings, and no billing. It is the reason the only billable call in
+ * the engine is the single classifier request per candidate that a caller later
+ * chooses to make — and an over-broad candidate set is therefore a cost defect as
+ * well as a noise defect, which is what the pair bound is for.
+ *
+ * ## Determinism
+ *
+ * The same edges in a different input order produce the same candidates in the same
+ * positions. {@link ContradictionCandidate.key} sorts the two objects, so the key of
+ * a pair does not depend on which side was named first, and the output is sorted by
+ * that key. Order is a property of the graph, never of the retrieval.
+ */
+
+import type { ContradictionCandidate, GraphChange, RelationshipEdge } from "./types.js";
+
+/**
+ * How many candidates one change set may hand to the classifier by default.
+ *
+ * A bound rather than a policy: candidate retrieval is free and the classifier is
+ * not, so the number of requests one ingest can cause has to have a ceiling even
+ * when the graph is large. 200 is generous for a single compile's neighbourhood and
+ * small enough that one pathological diff cannot turn into thousands of requests.
+ */
+export const DEFAULT_MAX_CANDIDATE_PAIRS = 200;
+
+/** The separator inside the internal subject-and-predicate group key. */
+const GROUP_SEPARATOR = "\u0000";
+
+/**
+ * Compare two strings by code unit, never by `localeCompare`.
+ *
+ * `localeCompare` follows the host's collation, so two machines could order the same
+ * pair differently, mint two keys for one disagreement, and let a resolved
+ * contradiction re-report.
+ *
+ * @param left - One string.
+ * @param right - The other.
+ * @returns A negative number, zero, or a positive number, as `sort` expects.
+ */
+function compareCodeUnits(left: string, right: string): number {
+  if (left < right) return -1;
+  return left > right ? 1 : 0;
+}
+
+/**
+ * Order two edges of one pair, so "both touched" has one answer.
+ *
+ * The id is the edge's identity in the graph, so it is the only stable tiebreaker
+ * available; the endpoints are compared after it only to keep the order total for
+ * inputs that reuse an id.
+ *
+ * @param left - One edge.
+ * @param right - The other.
+ * @returns A negative number, zero, or a positive number, as `sort` expects.
+ */
+function compareEdges(left: RelationshipEdge, right: RelationshipEdge): number {
+  return (
+    compareCodeUnits(left.id, right.id) ||
+    compareCodeUnits(left.toEntityId, right.toEntityId) ||
+    compareCodeUnits(left.fromEntityId, right.fromEntityId)
+  );
+}
+
+/**
+ * Whether an edge is incident to the change set, through either endpoint (S1).
+ *
+ * @param edge - The edge to test.
+ * @param touched - The compile's touched entity row ids.
+ * @returns `true` when the edge's subject or object is a touched entity.
+ */
+function isIncidentTo(edge: RelationshipEdge, touched: ReadonlySet<string>): boolean {
+  return touched.has(edge.fromEntityId) || touched.has(edge.toEntityId);
+}
+
+/**
+ * The pair's stable identity: stack, subject, predicate, and the two objects sorted.
+ *
+ * @param left - One edge of the pair.
+ * @param right - The other edge.
+ * @returns The key, identical for `(left, right)` and `(right, left)`.
+ */
+function pairKey(left: RelationshipEdge, right: RelationshipEdge): string {
+  const [objectA, objectB] =
+    compareCodeUnits(left.toEntityId, right.toEntityId) <= 0
+      ? [left.toEntityId, right.toEntityId]
+      : [right.toEntityId, left.toEntityId];
+  return `${left.stackId}|${left.fromEntityId}|${left.type}|${objectA}|${objectB}`;
+}
+
+/**
+ * One candidate, with the touched side named as the pair's starting point (S1).
+ *
+ * @param left - One edge of the pair; the two edges must name different objects.
+ * @param right - The other edge of the pair.
+ * @param touched - The compile's touched entity row ids.
+ * @returns The candidate, or `undefined` when the pair is outside the neighbourhood.
+ */
+function pairFor(
+  left: RelationshipEdge,
+  right: RelationshipEdge,
+  touched: ReadonlySet<string>,
+): ContradictionCandidate | undefined {
+  const leftTouched = isIncidentTo(left, touched);
+  const rightTouched = isIncidentTo(right, touched);
+  if (!leftTouched && !rightTouched) return undefined;
+  const touchedEdge = leftTouched && (!rightTouched || compareEdges(left, right) <= 0) ? left : right;
+  const peerEdge = touchedEdge === left ? right : left;
+  return { touchedEdge, peerEdge, key: pairKey(left, right) };
+}
+
+/**
+ * The candidates inside one subject-and-predicate group.
+ *
+ * Every unordered pair is visited once: the objects are compared by code unit and an
+ * ordering that is not ascending is skipped, which is also what makes an edge
+ * unable to pair with itself.
+ *
+ * @param group - Edges sharing one subject and one predicate.
+ * @param touched - The compile's touched entity row ids.
+ * @returns The candidates of this group, in input order.
+ */
+function candidatesWithin(
+  group: readonly RelationshipEdge[],
+  touched: ReadonlySet<string>,
+): readonly ContradictionCandidate[] {
+  const candidates: ContradictionCandidate[] = [];
+  for (const edge of group) {
+    for (const peer of group) {
+      if (compareCodeUnits(edge.toEntityId, peer.toEntityId) >= 0) continue;
+      const candidate = pairFor(edge, peer, touched);
+      if (candidate !== undefined) candidates.push(candidate);
+    }
+  }
+  return candidates;
+}
+
+/**
+ * The edges of one stack, grouped by subject and predicate (S1's first filter).
+ *
+ * @param edges - The retrieved edges, in any order.
+ * @param stackId - The stack the compile wrote into.
+ * @returns One group per distinct subject-and-predicate, other stacks dropped.
+ */
+function groupsOfStack(
+  edges: readonly RelationshipEdge[],
+  stackId: string,
+): readonly (readonly RelationshipEdge[])[] {
+  const groups = new Map<string, RelationshipEdge[]>();
+  for (const edge of edges) {
+    if (edge.stackId !== stackId) continue;
+    const key = `${edge.fromEntityId}${GROUP_SEPARATOR}${edge.type}`;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [edge]);
+    else group.push(edge);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Order two candidates, so the output is a property of the graph (K8).
+ *
+ * @param left - One candidate.
+ * @param right - The other.
+ * @returns A negative number, zero, or a positive number, as `sort` expects.
+ */
+function compareCandidates(left: ContradictionCandidate, right: ContradictionCandidate): number {
+  return compareCodeUnits(left.key, right.key) || compareEdges(left.touchedEdge, right.touchedEdge);
+}
+
+/**
+ * The candidates one compile's change set retrieves (S1, S6, S9).
+ *
+ * @param edges - The retrieved relationship edges, in any order.
+ * @param change - The compile's change set, which scopes retrieval to its stack and neighbourhood.
+ * @param options - `maxPairs` bounds the output after sorting; defaults to
+ * {@link DEFAULT_MAX_CANDIDATE_PAIRS}, and a non-positive value retrieves nothing.
+ * @returns One candidate per unordered pair of edges asserting the same thing about
+ * different objects, sorted by key.
+ */
+export function candidatePairs(
+  edges: readonly RelationshipEdge[],
+  change: GraphChange,
+  options: { readonly maxPairs?: number } = {},
+): readonly ContradictionCandidate[] {
+  const touched = new Set(change.touchedEntityIds);
+  const candidates = groupsOfStack(edges, change.stackId).flatMap((group) =>
+    candidatesWithin(group, touched),
+  );
+  const limit = Math.max(0, options.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
+  return candidates.sort(compareCandidates).slice(0, limit);
+}
