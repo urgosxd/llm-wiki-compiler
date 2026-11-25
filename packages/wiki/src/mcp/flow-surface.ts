@@ -258,15 +258,17 @@ const GRAPH_HEALTH_IS_THE_GRAPH_DIMENSIONS =
 /**
  * Why contradiction cases appear on neither transport of either dimension.
  *
- * The key, the classification and the rule exist; the CASE surface does not. A client reaches the
- * lint result the rule emits; the persisted case rows have no route and no tool.
+ * The key, the classification and the rule exist — the derivation is `@repo/foundation`'s, and this
+ * tree keeps only the `cck:` prefix it recognises a key by — while the CASE surface does not. A
+ * client reaches the lint result the rule emits; the persisted case rows have no route and no tool.
  */
 const NO_CONTRADICTION_CASE_TRANSPORT =
   "No transport serves contradiction cases on either dimension: the `cck:` key and its `ev1:`" +
-  " fingerprint live in packages/wiki/src/linter/contradiction-key.ts, the contradicted-page rule" +
-  " emits a lint result (packages/wiki/src/linter/rules.ts:318), and the persisted case rows have" +
-  " no route and no tool (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts). A case is" +
-  " currently reachable only as a lint finding, never as a case with a state.";
+  " fingerprint come from @repo/foundation (packages/foundation/src/contradiction-key.ts), the" +
+  " contradicted-page rule emits a lint result (packages/wiki/src/linter/rules.ts:318), and the" +
+  " persisted case rows have no route and no tool" +
+  " (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts). A case is currently reachable only as" +
+  " a lint finding, never as a case with a state.";
 
 /**
  * Why page overrides appear on neither transport of either dimension.
@@ -455,7 +457,8 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: false,
       evidence:
         "No transport serves a case on either dimension: the `cck:` key and its `ev1:`" +
-        " fingerprint exist (packages/wiki/src/linter/contradiction-key.ts), and the persisted" +
+        " fingerprint exist (packages/foundation/src/contradiction-key.ts; the wiki keeps only the" +
+        " prefix re-export), and the persisted" +
         " case rows (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts) have no route and no" +
         " tool. The KG's one HIGH producer is kg.relationship-cycle" +
         " (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), which emits a finding" +

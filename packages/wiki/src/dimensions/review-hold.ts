@@ -29,10 +29,10 @@
  *
  * ## Why one hold can carry SEVERAL keys
  *
- * One verdict can refuse an ingest for more than one `HIGH`, and two contradictions are two
- * decisions the human may answer differently. The keys therefore travel as a list in report order
- * with the primary finding's first, deduped: the same contradiction detected twice in one report
- * is ONE decision, and a store keyed on a single key could not express a second one at all.
+ * One verdict can refuse an ingest for more than one `HIGH`, and two findings are two decisions
+ * the human may answer differently. The keys therefore travel as a list in report order with the
+ * primary finding's first, deduped: the same finding reaching the hold twice is ONE decision, and
+ * a store keyed on a single key could not express a second one at all.
  *
  * ## Why the SYMMETRIC seam lives here too
  *
@@ -95,9 +95,10 @@ export interface ReviewHold {
   /**
    * Every key this block is resolved by (S7), deduped, in report order, primary first.
    *
-   * A contradiction resolves on its `cck:` key so a later compilation by another source finds the
-   * decision; a `HIGH` with no contradiction resolves on its own `wf:` id, because the user is
-   * always asked (S1) and a non-contradiction must not become an unresolvable dead end.
+   * A wiki `HIGH` resolves on its own `wf:` id, because the user is always asked (S1) and a
+   * finding must not become an unresolvable dead end. No key here is a `cck:` one: the wiki never
+   * produces a contradiction, so {@link resolutionKeyOf} marks every finding with the id stamping
+   * gave it.
    */
   readonly resolutionKeys: readonly string[];
   /** Per-finding text naming the defect and the edit that clears it (S9), in report order. */
@@ -111,11 +112,11 @@ export interface ReviewHold {
    * The value travels into the pending record and, on justify, into the acceptance verbatim, so the
    * human's decision covers exactly the evidence the human was shown.
    *
-   * A key derived from a finding that names no contradiction carries
-   * {@link NO_CONTRADICTION_EVIDENCE_FINGERPRINT}: S10 fingerprints a CONTRADICTION's evidence, and
-   * a `wf:` fallback has none to fingerprint. The sentinel is the empty string so it can never be
-   * mistaken for a fingerprint, and the resolution action is what turns it into a real value when a
-   * fallback decision is recorded.
+   * Every key a wiki report can carry is a `wf:` one, and a `wf:` finding stands on no evidence
+   * population, so its entry here is {@link NO_CONTRADICTION_EVIDENCE_FINGERPRINT}: S10
+   * fingerprints a CONTRADICTION's evidence, and there is none to fingerprint. The sentinel is the
+   * empty string so it can never be mistaken for a fingerprint, and the resolution action is what
+   * turns it into a real value when a decision is recorded.
    */
   readonly evidenceFingerprints: readonly string[];
   /** One artifact per run that prepared a write, in canonical run order. */
@@ -142,9 +143,9 @@ export type HoldForReview = (hold: ReviewHold) => Promise<ReviewHoldResult>;
  * What a filter is handed: the Stack, and its report with every finding already identified (S6).
  *
  * Stamped findings and not raw ones, because the filter's whole question is "was this decided"
- * and the answer is looked up by IDENTITY — the `cck:` key a contradiction resolves by, or the
- * `wf:` id of a finding that names none (S7). A hook handed unstamped findings would have to
- * re-derive identity, which would be a second definition of it.
+ * and the answer is looked up by IDENTITY — the `wf:` id stamping gave the finding, and no other
+ * key family, because a wiki report carries no contradiction (S7). A hook handed unstamped
+ * findings would have to re-derive identity, which would be a second definition of it.
  */
 export interface SuppressionContext {
   /** The Stack the report belongs to; decisions are looked up inside it and no other. */
@@ -272,12 +273,12 @@ function fingerprintOf(stamped: IdentifiedLintResult): string {
 /**
  * Every key a report is resolved by, deduped, with each key's evidence fingerprint aligned to it.
  *
- * Deduped because one report may detect the same contradiction twice (two pages of one source
- * disagreeing), and that is ONE decision the human has to take, not two. The order is the report's
- * own, so the primary finding's key comes first and a caller reading the list sees the block's
- * main reason before its siblings. The fingerprints are collected in the SAME pass, so a key and
- * its fingerprint cannot drift apart: the first finding that contributes a key also contributes the
- * evidence the decision will cover.
+ * Deduped because a key can arrive twice in one report, and two entries for one decision would ask
+ * the human to rule on the same finding twice. The order is the report's own, so the primary
+ * finding's key comes first and a caller reading the list sees the block's main reason before its
+ * siblings. The fingerprints are collected in the SAME pass, so a key and its fingerprint cannot
+ * drift apart: the first finding that contributes a key also contributes the evidence the decision
+ * will cover.
  *
  * @param stackId - The Stack the report belongs to.
  * @param stamped - The report's findings, already identified, in report order.

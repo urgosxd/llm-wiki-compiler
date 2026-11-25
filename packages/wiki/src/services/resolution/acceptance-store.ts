@@ -10,30 +10,32 @@
  * sources", and the human's own answer to that was "maybe a field that helps this". The field is a
  * fingerprint, and it is the difference between a decision and a blanket silence.
  *
- * A contradiction's identity (`contradictionKey`, S7) deliberately does NOT cover its evidence: the
- * evidence is the population that grows as sources accumulate, and a key that moved with it would
- * make every new source a brand new disagreement. So the key is stable across a growing
- * disagreement — which is exactly what a bare "accepted" flag would exploit. Accept once, and every
- * later source that adds evidence to the same disagreement would be checked against a decision taken
- * about a smaller set of claims. The acceptance would then outlive its justification: never revisited,
- * never re-reported, silently covering evidence nobody ever approved.
+ * A contradiction's identity (`contradictionKeyOfIdentities`, `@repo/foundation`, S7) deliberately
+ * does NOT cover its evidence: the evidence is the population that grows as sources accumulate, so
+ * a key that moved with it would make every new source a brand new disagreement. The key is
+ * therefore stable across a growing disagreement — which is exactly what a bare "accepted" flag
+ * would exploit. Accept once, and every later source that adds evidence to the same disagreement
+ * would be checked against a decision taken about a smaller set of claims. The acceptance would then
+ * outlive its justification: never revisited, never re-reported, silently covering evidence nobody
+ * ever approved.
  *
  * Recording {@link AcceptanceRecord.evidenceFingerprint} closes that hole. The fingerprint moves when
  * the evidence population moves and not otherwise, so {@link acceptanceState} can answer `live` (the
  * human approved exactly this) or `stale` (the disagreement has grown since, so ask again). This
- * module only PERSISTS that answer; deriving the fingerprint is `../../linter/contradiction-key.js`,
- * a pure function, and deciding what to do with a `stale` verdict belongs to the evaluation path.
+ * module only PERSISTS that answer; deriving the fingerprint is `evidenceFingerprintOfIdentities`
+ * (`@repo/foundation`), a pure function, and deciding what to do with a `stale` verdict belongs to
+ * the evaluation path.
  *
  * ## Why a lookup is scoped by STACK as well as by key
  *
- * `contradictionKey` hashes only the two side identities, and it excludes `stackId` on purpose (S7):
- * the same two assertions contradict each other regardless of which Stack noticed. But two Stacks
- * carrying the same contradiction key are NOT one decision. A Stack is the boundary a human reasons
- * inside — its own sources, its own conventions, its own reviewers — and an acceptance taken in one
- * says nothing about the other. A lookup keyed only on `resolutionKey` would therefore suppress a
- * finding that nobody in the second Stack ever accepted, and it would do so with no error, no log
- * line and no stale verdict: the plainest possible silent suppression. `stackId` is part of the
- * record's identity for that reason, and `findAcceptance` requires it.
+ * `contradictionKeyOfIdentities` hashes only the two side identities, and it excludes `stackId` on
+ * purpose (S7): the same two assertions contradict each other regardless of which Stack noticed,
+ * so two Stacks carrying the same contradiction key are NOT one decision. A Stack is the boundary
+ * a human reasons inside — its own sources, its own conventions, its own reviewers — and an
+ * acceptance taken in one says nothing about the other. A lookup keyed only on `resolutionKey`
+ * would therefore suppress a finding that nobody in the second Stack ever accepted, and it would do
+ * so with no error, no log line and no stale verdict: the plainest possible silent suppression.
+ * `stackId` is part of the record's identity for that reason, and `findAcceptance` requires it.
  *
  * ## Why a corrupt document must fail CLOSED, and still be repairable
  *
