@@ -77,7 +77,7 @@ import type { SemanticAssessmentDeps } from "../semantic/assess.js";
 import { isDeclaredMultiValued } from "../semantic/guards.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { JevDecisionClient } from "../jev/types.js";
-import { DEFAULT_MAX_CANDIDATE_PAIRS, candidatePairs } from "./candidates.js";
+import { DEFAULT_MAX_CANDIDATE_PAIRS, selectCandidatePairs } from "./candidates.js";
 import type { ContradictionEngineConfig } from "./engine-config.js";
 import type { RelationshipEdgeSource } from "./neighbourhood.js";
 import { normalizeEdge } from "./normalize.js";
@@ -122,6 +122,54 @@ export interface CandidateAssessment {
   readonly candidate: ContradictionCandidate;
   /** The classifier's assessment of the pair, carried through unchanged. */
   readonly assessment: SemanticConflictAssessment;
+}
+
+/**
+ * How the pair budget treated one change set's candidates (S16).
+ *
+ * A record rather than a count because the four numbers are read together: the cap
+ * that was applied, what the ordering produced, what it admitted and what it removed.
+ * `totalCandidates = keptCandidates + droppedCandidates` holds by construction, so a
+ * caller can reconcile the report instead of trusting it.
+ */
+export interface CandidateTruncation {
+  /** The ceiling that was applied to this run's candidates. */
+  readonly maxPairs: number;
+  /** How many candidates the total order produced BEFORE the ceiling. */
+  readonly totalCandidates: number;
+  /** How many the ceiling admitted; the most this run could have been billed for. */
+  readonly keptCandidates: number;
+  /** How many the ceiling removed — reported, never silently dropped. */
+  readonly droppedCandidates: number;
+}
+
+/** What one run of the engine produced (S16). */
+export interface EngineRunResult {
+  /**
+   * One assessment per evaluated candidate, in the candidate input order.
+   *
+   * Fewer than `truncation.keptCandidates` when a caller declaration settled a pair
+   * for free: see {@link EngineRunResult.suppressedCandidates}.
+   */
+  readonly assessments: readonly CandidateAssessment[];
+  /** What the pair budget admitted and what it removed. */
+  readonly truncation: CandidateTruncation;
+  /** Candidates a cardinality declaration settled without a request (S15). */
+  readonly suppressedCandidates: number;
+}
+
+/**
+ * The truncation record of a run that retrieved nothing, which still reports its cap.
+ *
+ * A disabled engine and an empty neighbourhood differ in what they COST, not in what
+ * they found, and both have to state the cap they would have applied — otherwise the
+ * cost contract is only visible on runs that had work to do.
+ *
+ * @param maxPairs - The ceiling the configuration carries.
+ * @returns A zeroed truncation record carrying that ceiling.
+ */
+function nothingTruncated(maxPairs: number): CandidateTruncation {
+  return { maxPairs, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 };
 }
 
 /** What one run of the engine evaluates (S1). */
@@ -261,21 +309,24 @@ export async function evaluateCandidates(
 }
 
 /**
- * One run of the engine over one compile's change set (S1, S10).
+ * One run of the engine over one compile's change set (S1, S10, S16).
  *
  * @param input - The change set and the neighbourhood source.
  * @param deps - The configuration and the injected classifier dependencies.
- * @returns One assessment per retrieved candidate, or nothing when the engine is off
- * or the neighbourhood holds no colliding pair.
+ * @returns One assessment per evaluated candidate plus what the budget and the
+ * declarations did to the candidate set, or a zeroed result when the engine is off or
+ * the neighbourhood holds no colliding pair.
  */
 export async function runContradictionEngine(
   input: RunContradictionEngineInput,
   deps: RunContradictionEngineDeps,
-): Promise<readonly CandidateAssessment[]> {
-  if (!deps.config.enabled) return [];
+): Promise<EngineRunResult> {
+  if (!deps.config.enabled) {
+    return { assessments: [], truncation: nothingTruncated(deps.config.maxPairs), suppressedCandidates: 0 };
+  }
   const edges = await input.source.edgesFor(input.change);
-  const candidates = candidatePairs(edges, input.change, { maxPairs: deps.config.maxPairs });
-  return evaluateCandidates(candidates, {
+  const selection = selectCandidatePairs(edges, input.change, { maxPairs: deps.config.maxPairs });
+  const evaluation = await evaluateAdmitted(selection.candidates, {
     client: deps.client,
     model: deps.model,
     maxPairs: deps.config.maxPairs,
@@ -284,4 +335,14 @@ export async function runContradictionEngine(
     exclusivePredicates: deps.config.exclusivePredicates,
     ...(deps.multiValuedPredicates === undefined ? {} : { multiValuedPredicates: deps.multiValuedPredicates }),
   });
+  return {
+    assessments: evaluation.assessments,
+    truncation: {
+      maxPairs: selection.maxPairs,
+      totalCandidates: selection.totalCandidates,
+      keptCandidates: selection.candidates.length,
+      droppedCandidates: selection.totalCandidates - selection.candidates.length,
+    },
+    suppressedCandidates: evaluation.suppressedCandidates,
+  };
 }

@@ -97,7 +97,9 @@ describe("runContradictionEngine: the switch comes before everything (S10)", () 
 
     const results = await runContradictionEngine({ change: CHANGE, source }, { config, client, model: MODEL });
 
-    expect(results).toEqual([]);
+    expect(results.assessments).toEqual([]);
+    expect(results.truncation).toEqual({ maxPairs: 200, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 });
+    expect(results.suppressedCandidates).toBe(0);
     expect(client.requests).toEqual([]);
     expect(source.calls).toBe(0);
   });
@@ -125,9 +127,9 @@ describe("runContradictionEngine: one candidate, exactly one decision (S6, S8)",
       { config: enabledConfig(), client, model: MODEL },
     );
 
-    expect(results).toHaveLength(1);
+    expect(results.assessments).toHaveLength(1);
     expect(client.requests).toHaveLength(1);
-    expect(results[0]?.assessment.evidenceIds).toEqual([]);
+    expect(results.assessments[0]?.assessment.evidenceIds).toEqual([]);
   });
 
   it("carries the classifier's own classification and confidence through unchanged", async () => {
@@ -180,7 +182,9 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
       { config: enabledConfig(), client, model: MODEL },
     );
 
-    expect(results).toEqual([]);
+    // No edge, so nothing was retrieved, asked about or truncated.
+    expect(results.assessments).toEqual([]);
+    expect(results.truncation).toEqual({ maxPairs: 200, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 });
     expect(client.requests).toEqual([]);
   });
 
@@ -193,7 +197,9 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
       { config: enabledConfig(), client, model: MODEL },
     );
 
-    expect(results).toEqual([]);
+    // A neighbourhood that was read and held no collision: nothing asked, nothing dropped.
+    expect(results.assessments).toEqual([]);
+    expect(results.truncation.totalCandidates).toBe(0);
     expect(client.requests).toEqual([]);
   });
 });
@@ -216,10 +222,12 @@ function usagePair(): readonly RelationshipEdge[] {
 async function engineVerdict(env: Record<string, string>): Promise<string | undefined> {
   const client = scriptedJevClient([contradicting()]);
   const config = parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1", ...env });
-  const [result] = await runContradictionEngine(
-    { change: CHANGE, source: new StubEdgeSource(usagePair()) },
-    { config, client, model: MODEL },
-  );
+  const [result] = (
+    await runContradictionEngine(
+      { change: CHANGE, source: new StubEdgeSource(usagePair()) },
+      { config, client, model: MODEL },
+    )
+  ).assessments;
   return result?.assessment.classification;
 }
 
