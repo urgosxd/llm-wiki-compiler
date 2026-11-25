@@ -40,14 +40,14 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { db } from "../db.js";
 import type { Database } from "../db.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
-import { resolveStack } from "../core/stack_resolver.js";
+import { resolveStackAuthority } from "../core/stack-authority.js";
 import type { McpDependencies } from "./handlers.js";
-import { checkedStackId, errorResult, textResult } from "./handlers.js";
+import { errorResult, stackAuthorityRequest, textResult } from "./handlers.js";
 
 /**
  * List one Stack's current findings, as JSON.
  *
- * The refusals come first and come from the shared prologue: {@link checkedStackId} answers an
+ * The refusals come first and come from the shared prologue: {@link stackAuthorityRequest} answers an
  * absent `stackId` with the wording every graph tool uses and a malformed one with the sentence
  * `stackIdProblem` produces, so this tool refuses in the same words as its siblings. Only a
  * well-formed id reaches the database.
@@ -70,15 +70,15 @@ export async function listFindings(
   args: Record<string, unknown>,
   dependencies: McpDependencies,
 ): Promise<CallToolResult> {
-  const checked = checkedStackId(args);
+  const checked = stackAuthorityRequest(args);
   if (checked.refusal !== undefined) {
     return checked.refusal;
   }
   const database: Database = dependencies.database ?? db;
-  const resolved = await resolveStack(database, checked.stackId, null);
+  const resolved = await resolveStackAuthority(database, checked.request);
   if (!resolved.ok) {
     return errorResult(`Error: ${resolved.error.body.detail}`);
   }
-  const lint = await lintKgStack(database, checked.stackId);
+  const lint = await lintKgStack(database, checked.request.stackId);
   return textResult(JSON.stringify(lint.findings));
 }
