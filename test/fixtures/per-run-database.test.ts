@@ -143,9 +143,29 @@ function deadPid(): number {
   return child.pid;
 }
 
-/** A per-run database name carrying `pid` and a stamp 45 minutes in the past. */
-function staleRunName(pid: number): string {
-  const stamp = (Date.now() - 45 * 60_000).toString(36);
+/**
+ * How far past the reaper's 30-minute TTL this file reaps.
+ *
+ * The staleness that makes a name a reaper candidate is applied to the CLOCK here, never
+ * to the name. Back-dating the name instead made it stale for every reaper on the
+ * server, and every worker that provisions a suite database reaps first
+ * (`createSuiteDatabase`), so a parallel worker could drop these names in the ~200 ms
+ * between the mint and this file's own reap — the reap then returned a list without them
+ * and the guard fired against a database another process had already collected. A name
+ * minted now stays out of reach that way: every other reaper reads the real clock, where
+ * it is seconds old, and the forces that decide its fate are the two gates this file is
+ * about. The clock is the only input that makes it stale, so the answer has one author.
+ */
+const REAP_CLOCK_AHEAD_MS = 45 * 60_000;
+
+/** Reap with the clock pinned ahead, so only the names minted here are stale. */
+async function reapThisFilesDebris(): Promise<string[]> {
+  return reapStalePerRunDatabases(Date.now() + REAP_CLOCK_AHEAD_MS);
+}
+
+/** A per-run database name carrying `pid`, stamped NOW, plus a random token. */
+function runName(pid: number): string {
+  const stamp = Date.now().toString(36);
   return `${PER_RUN_DATABASE_PREFIX}${stamp}_${pid}_${randomUUID().replace(/-/g, "").slice(0, 8)}`;
 }
 
@@ -263,15 +283,16 @@ describe("per-run database isolation", () => {
 
   it("still reaps a stale run token, so the safety above is not a no-op", async () => {
     // Without this, a reaper that never reaps anything would pass both cases above.
-    // The name is minted with an old stamp AND a pid no live process owns, which is
-    // exactly the debris the reaper exists for: a database left by a process that died
-    // without tearing down. Every other per-run database on the server was created
-    // seconds ago, so nothing live is stale at this clock.
-    const debris = staleRunName(deadPid());
+    // The name carries a pid no live process owns, which is exactly the debris the reaper
+    // exists for: a database left by a process that died without tearing down. The stamp
+    // is this moment and the age is supplied by the reaping clock, so at the REAL clock
+    // the name is seconds old and no other reaper — every one of them reads the real
+    // clock — may treat it as a candidate.
+    const debris = runName(deadPid());
     expect(isPerRunDatabaseName(debris)).toBe(true);
     await createForeignDatabase(debris);
 
-    const reaped = await reapStalePerRunDatabases();
+    const reaped = await reapThisFilesDebris();
 
     expect(reaped).toContain(debris);
     expect(await databaseExists(debris)).toBe(false);
@@ -280,17 +301,18 @@ describe("per-run database isolation", () => {
   it("never reaps a database whose owner is still alive, and still reaps a dead one", async () => {
     // Age alone must not be the criterion: a database past the TTL whose owning process
     // is STILL RUNNING cannot be dropped without destroying a live suite's data. Both
-    // halves run in ONE reap over names minted with the same stale stamp, so equal age
-    // and opposite outcomes: a reaper that drops nothing fails the dead half, and a
-    // reaper that only looks at age fails the live half.
-    const liveOwner = staleRunName(process.pid);
-    const deadOwner = staleRunName(deadPid());
-    const bogusPid = staleRunName(Number.MAX_SAFE_INTEGER);
+    // halves run in ONE reap over names minted with the same stamp, so equal age and
+    // opposite outcomes: a reaper that drops nothing fails the dead half, and a reaper
+    // that only looks at age fails the live half. The age is supplied by the reaping
+    // clock, which keeps the names young for every other reaper on the server.
+    const liveOwner = runName(process.pid);
+    const deadOwner = runName(deadPid());
+    const bogusPid = runName(Number.MAX_SAFE_INTEGER);
     await createForeignDatabase(liveOwner);
     await createForeignDatabase(deadOwner);
     await createForeignDatabase(bogusPid);
 
-    const reaped = await reapStalePerRunDatabases();
+    const reaped = await reapThisFilesDebris();
 
     expect(reaped).not.toContain(liveOwner);
     expect(await databaseExists(liveOwner)).toBe(true);
