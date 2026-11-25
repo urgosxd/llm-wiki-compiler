@@ -6,9 +6,13 @@
  *
  * S1 of `odd/tasks/kg-stack-authority.md` is a decision, not an implementation detail: **no default
  * Stack exists**, so a request that names no Stack is REFUSED and nothing may fall back to an
- * environment variable. Three of the four cases below are therefore refusal cases, and the fourth
- * exists only to prove that a Stack id sitting in `AKS_STACK_ID` cannot satisfy an unnamed request
- * even when the Stack it names really exists in the database.
+ * environment variable. Three of the four rule cases below are therefore refusal cases, and the
+ * fourth exists only to prove that a Stack id sitting in `AKS_STACK_ID` cannot satisfy an unnamed
+ * request even when the Stack it names really exists in the database.
+ *
+ * The fifth case is not a rule: it is a regression pin for the boundary between a blank id and an
+ * absent one (see `blankStackIdIsNotAbsent`). Nothing here pins a behaviour this suite does not
+ * already exercise, so it has no RED of its own.
  *
  * ## Why the sentences are literals here
  *
@@ -118,6 +122,27 @@ async function unknownIdIsRefused(): Promise<void> {
 }
 
 /**
+ * Rule 2b, a regression pin rather than a rule: a BLANK id is not an ABSENT one.
+ *
+ * `resolveStack`'s guard asks `stackId === null` (`core/stack_resolver.ts:228`), not whether the id
+ * is truthy, so `""` is not the absent case: it reaches the `stacks` query and leaves as whatever
+ * the database says about a blank uuid. That is the observable pinned here. A later "friendlier"
+ * change — normalizing a blank id to absent, the mistake this module's own doc comment warns
+ * against — would reclassify it and must fail here first.
+ *
+ * Only the rejection is asserted: the Postgres error text is version-dependent, so asserting it
+ * would pin the server's version rather than this package's behaviour.
+ */
+async function blankStackIdIsNotAbsent(): Promise<void> {
+  const outcome = await authorityFor({ stackId: "" }).then(
+    (authority) => (authority.ok ? "resolved" : `refused ${String(authority.error.status)}`),
+    () => "rejected",
+  );
+
+  expect(outcome).toBe("rejected");
+}
+
+/**
  * Rule 4: the absence of a default, proven against a Stack that really exists.
  *
  * The env value is not a decoy id: it is the id of a Stack created moments earlier, so a fallback
@@ -147,5 +172,6 @@ describe.skipIf(skipReason !== false)("resolveStackAuthority (live database)", (
   it("resolves a named stack to the stack the caller named", namedStackResolves);
   it("refuses a request that names no stack, with the existing sentence", absentSelectionIsRefused);
   it("refuses an unknown stack id, naming the id it was given", unknownIdIsRefused);
+  it("does not treat a blank stack id as an absent one", blankStackIdIsNotAbsent);
   it("proves no default exists: AKS_STACK_ID can never satisfy an unnamed request", environmentDefaultIsIgnored);
 });
