@@ -68,9 +68,9 @@ gate or test pins that prose.
 ## Tasks
 
 - T1 — create this feature document — S1,S2,S3,S4 — route: worker — commit: this commit (a commit cannot embed its own SHA; the SHA is reported in the handoff)
-- T2 — mutation-based update mode: drop zero-count keys, refuse additions and increases, never serialise an absorbing count; test-first — S1,S2 — route: worker — commit: pending
-- T3 — normal-mode invariance (same diagnostics and exit codes as the base commit) — S3 — route: worker — commit: pending
-- T4 — correct the `lint:update` description in AGENTS.md — S4 — route: worker — commit: pending
+- T2 — mutation-based update mode: drop zero-count keys, refuse additions and increases, never serialise an absorbing count; test-first — S1,S2 — route: worker — commit: 69a0dfa8
+- T3 — normal-mode invariance (same diagnostics and exit codes as the base commit) — S3 — route: worker — commit: 69a0dfa8
+- T4 — correct the `lint:update` description in AGENTS.md — S4 — route: worker — commit: 7a300132
 - T5 — run `pnpm run lint:update` once on the real baseline, capture diff and sha256 evidence — S1,S2,S3 — route: worker — commit: pending
 - T6 — independent verification of the whole change (lint both modes, ratchet tests, `pnpm run typecheck:tests`, `pnpm exec tsc --noEmit`, `pnpm run fallow:ci`, `fallow audit --changed-since 377432a6`) — S1,S2,S3,S4 — route: gentle-ai-verify — commit: pending
 
@@ -122,3 +122,72 @@ Create odd/tasks/lint-ratchet-reduction.md before the first source write: header
 ## Report
 Under 400 tokens: commit SHA(s) and diffstat; the before/after sha256 of the baseline with the exact one-line diff; the two seeded test observations quoted; lint exit codes and the surviving diagnostics; whether you included the triple-on-failure fix or skipped it and why; the AGENTS.md line as written now; anything you stopped on; Risk line - this is a gate script, so item 3 and item 6 both plausibly apply, say which and why, not none.
 ```
+
+L2 — the Lead's correction of its own brief, accepted as the decision. Verbatim opening:
+
+```text
+Correction — my guidance was wrong, your finding is right. Keep working in the same assignment; this
+changes the semantics, not the scope.
+```
+
+Summary of its points 1-7: the "refuse rather than partially apply" clause is withdrawn verbatim
+("I withdraw this clause from my assignment text: ... Do not implement it, and do not record it in
+`## Log` as a decision of L1."); L1 item 4 means only "normal (non-update) mode behaviour is
+UNCHANGED"; update mode must always apply the legal reduction (drop the live-zero keys, every other
+entry untouched byte-for-byte), never add a key and never raise a count, and exit non-zero while any
+addition or increase remains unrecorded; the seeded refusal test still holds byte-for-byte because a
+copy with an excess and no live-zero key has nothing to drop; a mixed-case test is required; the
+`AGENTS.md` prose must match this reading; T5 stays a separate assignment and must not be run here.
+
+L3 — the Lead's second follow-up, accepted: record the corrected reading as an explicit decision with
+its reason and accurate provenance, assert all three parts of the mixed case through the serialised
+file (not a diff stat or a key count), and state the four semantics in `AGENTS.md` in the repository's
+own words, keeping an on-failure count triple only if it was included.
+
+D1 — Decision recorded: update mode applies AND persists the legal reductions, and separately exits
+non-zero for the excess it refuses to record.
+Reason: this tree carries both drifts at once. `packages/wiki/src/dimensions/wiki/candidate-store.ts
+max-lines-per-function` is live 0 against a stored 2, while
+`test/services/preview-readonly.test.ts no-restricted-imports` is live 2 with no stored key. Under
+any-excess-aborts, update mode could never run: the one command meant to retire an allowance would
+refuse forever, and the only remaining path would be a hand edit of the baseline — the practice this
+ratchet exists to prevent.
+Provenance: the "refuse rather than partially apply" clause was NEVER in L1. It was added in the
+Lead's handoff brief as an inference from L1 item 2 and was withdrawn with Manager approval (L2). L1
+asks only that update mode drop live-zero keys (item 1), refuse additions and increases with today's
+non-zero exit (item 2), never serialise an absorbing count (item 3), and leave normal mode unchanged
+(item 4).
+
+D2 — Residual gap recorded, not fixed here: S1 scopes the mutation to keys whose live count is 0, so
+a PARTIAL decrease (live 1 against a stored 2) is still not written. It keeps its stored count, so
+the check mode still reports it and still points at `pnpm run lint:update`, which now cannot clear it.
+Widening the write to "store the live count when it is lower" is a real allowance change and belongs
+to its own task with its own spec, not to this repair.
+
+D3 — The conditional on-failure count triple was SKIPPED. It cannot be done "without changing
+normal-mode output": a red run IS a normal-mode run, so appending the triple changes failing-run
+stderr, which S3 asks to be compared byte-for-byte against `377432a6`. Reporting it anyway would
+trade a checked spec (S3) for an unchecked nicety, and reaching it from the `catch` needs either a
+module-level snapshot or a restructured `main`. Named follow-up for the Lead: print the triple from
+the failure path as its own change with its own differential.
+
+E1 — Evidence for T2/S1 and S2 (seed copies under `mktemp -d`, tests at `scripts/lint-ratchet.test.ts`):
+RED before the change — the mixed case refilled nothing and exited 1 for the old reason
+(`the dead allowance is dropped: expected '{\n  "version": 1,\n  "typescript": "…' not to contain
+'packages/demo/gone.js max-lines-per-f…'`), and the drop case failed on
+`packages/demo/big.js max-lines-per-function: violations decreased from 3 to 2; drop the allowance
+with pnpm run lint:update` with exit 1 instead of 0. GREEN after it — 7 tests pass, including
+`drops an allowance whose live count is 0 and rewrites no other entry`, `refuses to add a key:
+non-zero exit and a byte-identical baseline`, `refuses to raise a count: non-zero exit and a
+byte-identical baseline`, and `drops the dead key, refuses the excess and still exits non-zero in one
+run`.
+
+E2 — Evidence for T3/S3: normal mode compared against `377432a6` (scratch `git archive` checkout with
+a `node_modules` symlink) on green, decrease, excess, migrated, invalid and missing-baseline inputs
+plus `--reduce` and `--update --reduce`: stdout, stderr and exit code identical in all eight.
+
+E3 — Shape of the real T5 outcome, proved on a seeded COPY of `eslint-baseline.json` in a scratch
+checkout (the real file was never written): the update run exits 1, the copy loses exactly
+`"packages/wiki/src/dimensions/wiki/candidate-store.ts max-lines-per-function": 2,` and nothing else
+(sha256 24c7c06d… -> 25b9ed66…), a second update run changes no further byte, and check mode then
+reports only the two `test/services/preview-readonly.test.ts no-restricted-imports` violations.
