@@ -100,15 +100,23 @@ Evidence verifier, conflict registry, result fusion, RDF adapter, SHACL, OWL rea
 
 ### S14 — Exclusivity is the declaration that makes a contradiction detectable
 
-Established empirically, not assumed: for two claims sharing subject and predicate with DIFFERENT objects, evaluateSemanticGuards (guards.ts:388-393) decides compatible with basis distinct_object unless the predicate appears in the caller's exclusivePredicates (guards.ts:329-331), and a decided verdict overrides the model outright (assess.ts:252-253). Pinned by guards.test.ts:367 and assess.test.ts:260.
+Established empirically, not assumed: as MVP 1 shipped it, for two claims sharing subject and predicate with DIFFERENT objects, evaluateSemanticGuards decided compatible with basis distinct_object unless the predicate appeared in the caller's exclusivePredicates, and a decided verdict overrode the model outright. Those were the MVP 1 line numbers `guards.ts:388-393`, `guards.ts:329-331` and `assess.ts:252-253`. The two-state branch they described is GONE (S15); what survives is the precedence, and it is now cited by re-verified line. Pinned by guards.test.ts and assess.test.ts.
 
-Consequence for this engine: every candidate it generates is same-subject/same-predicate/different-object, so with no exclusivity declared it can never emit a contradiction. MVP 1 therefore exposes exclusivePredicates as a CALLER-SUPPLIED input, defaulting to empty, threaded to assessSemanticConflict. The empty default means the shipped engine detects nothing, and that is correct behaviour rather than a bug: the guards refuse to call a non-single-valued relation a contradiction, which is the same judgement that leaves FUNCTIONAL_RELATION_TYPES empty.
+Line numbers in this section were re-verified against `e12c12ef`, where the functional-collision branch is `guards.ts:449-456` and `reconcile` is `assess.ts:265-268`.
+
+Consequence for this engine: every candidate it generates is same-subject/same-predicate/different-object, so under MVP 1's two-state guard, with no exclusivity declared, it could never emit a contradiction. That half of the reasoning is superseded by S15 below: with nothing declared the pair is now UNKNOWN and reaches the model, so the exclusivity declaration is no longer the only way to detect anything. MVP 1 therefore exposes exclusivePredicates as a CALLER-SUPPLIED input, defaulting to empty, threaded to assessSemanticConflict. The guard refuses to call a non-single-valued relation a contradiction, which is the same judgement that leaves FUNCTIONAL_RELATION_TYPES empty.
 
 Exclusivity is a pure parameter of assessSemanticConflict (assess.ts:89): no schema column, no file and no new index are required. The relation-type allowlist stays empty and unseeded.
 
 ### S15 — Three-state cardinality: the guard stops guessing, the model judges
 
-MVP 1's verdict on the functional-collision shape was two-state, and the missing state is the default one. For the branch `sameSubjectAndPredicate && distinctObjects` the guard had exactly two answers: declared exclusive opens the pair, everything else decides `compatible`. Cardinality UNKNOWN — the shipped state, with both declaration lists empty — fell into `compatible`, so the model was never asked (assess.ts:252-253 reports the decided verdict) and the engine could detect nothing.
+MVP 1's verdict on the functional-collision shape was two-state, and the missing state is the default one. For the branch `sameSubjectAndPredicate && distinctObjects` the guard had exactly two answers: declared exclusive opens the pair, everything else decides `compatible`. Cardinality UNKNOWN — the shipped state, with both declaration lists empty — fell into `compatible`, and the engine could detect nothing.
+
+CORRECTION OF A FALSE PREMISE, and it is corrected rather than softened. An earlier version of this section said the unknown case meant "the model was never asked". That is FALSE, and it was verified against the base commit by probe. The order inside `assessSemanticConflict` is `deps.client.decide(request)` FIRST, then `evaluateSemanticGuards`, then `reconcile`; at base commit `fd0f7ae5` that order is visible as `assess.ts:334` (decide), `assess.ts:338` (guards), `assess.ts:339` (reconcile), and the order is unchanged today. At `fd0f7ae5`, with both declaration lists empty, the probe produced `decideCalls=1 reported=compatible`: the model WAS asked and billed first, and its `direct_contradiction` was then discarded by the guard's `compatible` verdict. The guard never prevented spending; it erased findings, so the engine spent money to report nothing.
+
+That spend consequence is why the severity gate's rationale depends on the correction: filtering above a guard that discarded every finding would have filtered a set that was never empty but always erased.
+
+Where the two statements this section rests on now live, re-verified against `e12c12ef`: `reconcile` is `assess.ts:265-268` and its `if (guards.kind === "decided")` branch is `assess.ts:266`; the three-state functional-collision branch is `guards.ts:449-456`, with the declared-multi-valued arm at `guards.ts:453-454`.
 
 The human's guidance, quoted verbatim:
 
@@ -154,6 +162,17 @@ Findings from this unit are MEDIUM and NON-BLOCKING. This unit does NOT touch `B
 
 The consequence a human must decide is unchanged from S11 and still open: HIGH means verdict `review` plus HTTP 409 on the ingest path, because `BLOCKING_DIMENSIONS = ['kg']` (`packages/wiki/src/dimensions/coordinator.ts:157`). The human has not decided the tier, and no code in this unit presumes it.
 
+### S19 — Two implementation nuances a reader must not misread
+
+**1. Zero spend for a declared multi-valued pair is DEFENCE IN DEPTH, not one guard.** Two mechanisms exist, and only one of them is what makes the spend zero:
+
+- the engine's PRE-FILTER skips a declared multi-valued pair before `assessSemanticConflict` is ever called — `contradiction/evaluate.ts:329-331` filtering with `isDeclaredMultiValued` (`semantic/guards.ts:377-382`). This is what makes the spend exactly zero: no request is built, so nothing can be billed;
+- the guard's own declared-multi-valued state (`semantic/guards.ts:453-454`, `{ kind: "decided", classification: "compatible", basis: "multi_valued_predicate" }`) also decides the pair compatible, so any caller that reaches the guards by another route still gets the same answer.
+
+Both exist deliberately. The guard arm is the SEMANTIC answer and it is correct on its own; the pre-filter is the COST answer and it is the only one that saves money. A future reader must not assume the guard alone guarantees zero spend: a caller that calls `assessSemanticConflict` directly without the engine's pre-filter is billed once per pair and then told `compatible` — which is precisely the failure this document corrects in S15. Verified line numbers against `e12c12ef`.
+
+**2. `runContradictionEngine` returns a named result object, and the previous array shape is gone.** S16 says it returns "a named result object"; the type is `EngineRunResult` (`contradiction/evaluate.ts`), carrying `assessments`, `truncation`, `suppressedCandidates` and `severity`. It IS re-exported from the package surface: `contradiction/index.ts` ends with `export * from "./evaluate.js"`, so both the function and the type are public. The earlier return of a bare assessment array no longer exists — there is no overload, no compatibility shim and no deprecated alias. At the time of writing, no consumer outside `core/contradiction/` existed: a repository-wide search for `runContradictionEngine` and `EngineRunResult` outside that directory returns nothing, so the shape change broke no caller. This corrects an earlier false statement in the assignment, which claimed the result type was not re-exported.
+
 ## Tasks
 
 T1 — write this document — S1-S13 — route: worker — commit: docs
@@ -164,10 +183,15 @@ T5 — claim normalizer, graph edges to SemanticClaim — S2, S7 — route: work
 T6 — JEV-backed evaluation over retrieved pairs, off by default, injected client only — S6, S8, S10, S12 — route: worker — commit: feat
 T5b — thread caller-supplied exclusivity so a contradiction is detectable — S14, S6 — route: worker — commit: feat
 T7 — colocated tests for every file, gates, no full suite — S12 — route: worker — commit: test
-T8 — three-state cardinality in the guards: unknown reaches the model, declared multi-valued spends nothing, both lists caller-supplied — S15, S14 — route: worker — commit: (pending)
-T9 — named budget with a stated total order, and a result object that reports truncation — S16 — route: worker — commit: (pending)
-T10 — the severity gate, last: named threshold, named contradictory set, permissive default, reported drops — S17, S15 — route: worker — commit: (pending)
-T11 — colocated tests including the default-configuration proof, and the gates — S12, S15, S16, S17 — route: worker — commit: (pending)
+T8 — three-state cardinality in the guards: unknown reaches the model, declared multi-valued spends nothing, both lists caller-supplied — S15, S14 — route: worker — commit: 326c97e2
+T9 — named budget with a stated total order, and a result object that reports truncation — S16 — route: worker — commit: 575fce7e
+T10 — the severity gate, last: named threshold, named contradictory set, permissive default, reported drops — S17, S15 — route: worker — commit: e12c12ef
+T11 — colocated tests including the default-configuration proof, and the gates — S12, S15, S16, S17 — route: worker — commit: e12c12ef (the tests landed with their slices, T8-T10, rather than in a trailing commit of their own)
+T12 — extend this document with S14-S18 for the guard, the budget and the gate — S14, S15, S16, S17, S18 — route: worker — commit: ed22fe51
+T13 — correct this document's false premise, stale citations and commit records, and add L7-L9 — S14, S15, S16, S17, S19 — route: worker — commit: the documentation-correction commit
+T14 — the durable spend-neutrality and reconciliation test — S17, S15, S16 — route: worker — commit: the second commit of the correction assignment, its SHA recorded in the Manager's report
+
+Commit records above are the SHAs that actually hold each task on this branch. The two correction-assignment commits are named rather than numbered on purpose: their SHAs are assigned by the commit itself and are recorded in the Manager's report rather than invented here.
 
 ## Log
 
@@ -230,8 +254,44 @@ The acceptance criterion for the priority change, verbatim:
 
 "the gate must be permissive by default, or its default must be justified by a measurement you show."
 
-Consequence for the plan: severity filtering alone cannot deliver this. Filtering above a guard that discards every pair filters over zero, which is why S15's three-state cardinality is T8 and the severity gate is T10, after it. The root cause is verified and not re-litigated: the `sameSubjectAndPredicate && distinctObjects` branch decided `compatible` for an undeclared predicate, and `exclusivePredicates` is empty in the shipped state, so no pair ever reached JEV.
+Consequence for the plan: severity filtering alone cannot deliver this. Filtering above a guard that discards every finding filters over a set that was never empty but always erased, which is why S15's three-state cardinality is T8 and the severity gate is T10, after it. The root cause is verified and not re-litigated: the `sameSubjectAndPredicate && distinctObjects` branch decided `compatible` for an undeclared predicate while `exclusivePredicates` is empty in the shipped state. What this log entry originally got WRONG about that root cause is corrected by L8: the model was not skipped, it was asked and billed, and the guard then discarded its contradiction.
 
 ### L6 — Severity is the last slice, and no committed work was reverted to reorder it
 
 Recorded because the human's priority change arrived after MVP 1 shipped: the reordering was done by ADDING the slices (T8, T9, T10, T11) after the already-committed MVP 1 work, not by rewriting or reverting any commit. No commit on the branch was amended, reverted or rewritten to place severity last; the existing behaviour that changed is one, named in S15 (the guard stops guessing for unknown cardinality), and every other committed behaviour is preserved and pinned.
+
+### L7 — The Manager's priority change, verbatim: the guard is the deliverable, severity comes later
+
+Recorded as an instruction that SUPERSEDES the ordering of the original assignment. Quoted verbatim:
+
+"PRIORITY CHANGE from the human, effective now: **the guard is the deliverable. Severity comes later.** They want it working, not tuned."
+
+"The acceptance criterion is no longer 'the severity gate filters correctly'. It is:"
+
+"**At default configuration, with the scripted JEV double, a pair with UNKNOWN cardinality - same subject, same predicate, different object - reaches the model and produces a contradiction that survives to the output.**"
+
+"That test must pass WITHOUT tuning any threshold. If you have to lower a severity constant to make it pass, the test is lying about the guard: restore the constant and report instead."
+
+"**The three-state guard is the must-have.** Unknown cardinality must reach the model. If your severity gate can suppress that pair at defaults, the gate is masking whether the guard works - so the gate must be permissive by default, or its default must be justified by a measurement you show."
+
+"**Keep the two-state regressions green and prove them by call count**: declared multi-valued suppresses with ZERO decide calls; declared single-valued lets the pair through. Those two are the guard's own contract and they outrank the severity work."
+
+"**The severity gate becomes the last slice, after the guard is proven.**"
+
+"**The budget stays.** It is a cost contract, not a filter: a cap that truncates must report the truncation count, and it must not be so small that the default-config proof depends on luck with ordering."
+
+"Do not revert committed work to reorder it; just make the ordering visible in the doc and the report."
+
+How the committed work answers it, so the ordering is visible rather than implied: T8 (the three-state guard, commit `326c97e2`) landed FIRST, T9 (the budget and its reported truncation, commit `575fce7e`) SECOND, T10 (the severity gate, commit `e12c12ef`) LAST, and T11 (the tests and gates) landed with the slices they pin. The gate's default is 0 (S17), so it cannot suppress the acceptance pair at defaults, and the acceptance criterion itself is pinned by `contradiction/default-config-proof.test.ts` without naming any threshold or declaration.
+
+### L8 — Verified correction: the old guard did not prevent spending, it erased findings
+
+The premise this document carried — and the premise the assignment for this unit carried with it — was that with `exclusivePredicates` empty no pair ever reached JEV. VERIFIED FALSE, and stated here so no later reader inherits it.
+
+The real order inside `packages/llmwiki-kg/ts/src/core/semantic/assess.ts` is `deps.client.decide(request)` FIRST, then `evaluateSemanticGuards`, then `reconcile`. At base commit `fd0f7ae5` that order reads `assess.ts:334` (decide) -> `assess.ts:338` (guards) -> `assess.ts:339` (reconcile); in the current tree it reads `assess.ts:348` (decide) -> `assess.ts:352` (guards) -> `assess.ts:353` (reconcile). The order never changed; only the line numbers did.
+
+Probe evidence from independent verification, at `fd0f7ae5` with both declaration lists empty: `decideCalls=1 reported=compatible`. So the old code billed the request and then overrode the model's `direct_contradiction` to `compatible`. The guard never prevented spending; it erased findings, and the engine spent money to report nothing.
+
+This is material, not pedantic. The severity gate's whole rationale depends on it: filtering above a guard that discarded every finding would have filtered a set that was never empty but always erased, and a spec that said "the model is never asked" would have credited the guard with a spend it never saved.
+
+Corrected in this document as a documentation-correction commit, together with the commit records in ## Tasks, the L7 ordering record, and two stale citations re-verified against `e12c12ef`: `reconcile` at `assess.ts:265-268` and its `decided` branch at `assess.ts:266`. The same false premise in the header comment of `contradiction/default-config-proof.test.ts` was corrected in that commit too.
