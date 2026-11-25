@@ -36,8 +36,6 @@ import type { DatabaseHandle } from "@repo/foundation";
 import { createWikiStoreDimension } from "../../dimensions/wiki/database.js";
 import type { StoredWikiWrite } from "../../dimensions/wiki/store-dimension.js";
 import type { CommittedWrite, Dimension, DimensionInput, PreparedWrite } from "../../dimensions/types.js";
-import { contradictionKey, evidenceFingerprint } from "../../linter/contradiction-key.js";
-import type { Contradiction } from "../../linter/types.js";
 import type { DimensionsPort } from "../../sdk/core-types.js";
 import { PENDING_RESOLUTIONS_DIR } from "../../utils/constants.js";
 import { LockBusyError } from "../../utils/lock.js";
@@ -77,13 +75,16 @@ const HELD_ARTIFACT: StoredWikiWrite = {
   slug: "held-doc",
   writeStatus: "created",
 };
-/** The disagreement the contradiction fixtures carry (S7). */
-const CONTRADICTION: Contradiction = {
-  sides: [
-    { identity: "assert:alpha-is-true", evidence: ["sources/alpha.md:1"] },
-    { identity: "assert:alpha-is-false", evidence: ["sources/beta.md:1", "sources/gamma.md:2"] },
-  ],
-};
+/**
+ * The `cck:` key a pending record is planted with.
+ *
+ * A literal, because the wiki mints no `cck:` key of its own: the only way such a key reaches this
+ * store is a human writing the record by hand, and the read path must judge that record rather than
+ * refuse it. The derivation lives in `@repo/foundation`, which this suite does not need to re-prove.
+ */
+const CONTRADICTION_KEY = "cck:de1b33f04cbff87d";
+/** The `ev1:` fingerprint such a record covers: a contradiction's evidence is not empty. */
+const CONTRADICTION_FINGERPRINT = "ev1:e19b2080a0b33372";
 /** The per-finding remediation the record carries to the decision surface (S9). */
 const REMEDIATION = [
   {
@@ -136,8 +137,8 @@ function plantedBody(overrides: Record<string, unknown> = {}): Record<string, un
     createdAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
     status: "pending",
-    resolutionKeys: [contradictionKey(CONTRADICTION)],
-    evidenceFingerprints: [evidenceFingerprint(CONTRADICTION)],
+    resolutionKeys: [CONTRADICTION_KEY],
+    evidenceFingerprints: [CONTRADICTION_FINGERPRINT],
     findingIds: ["wf:00000000000000a1"],
     remediation: REMEDIATION,
     artifact: HELD_ARTIFACT,
@@ -150,8 +151,8 @@ function blockedInput(root: string, overrides: Partial<CreatePendingResolutionIn
   return {
     root,
     stackId: STACK_ID,
-    resolutionKeys: [contradictionKey(CONTRADICTION)],
-    evidenceFingerprints: [evidenceFingerprint(CONTRADICTION)],
+    resolutionKeys: [CONTRADICTION_KEY],
+    evidenceFingerprints: [CONTRADICTION_FINGERPRINT],
     findingIds: ["wf:00000000000000a1"],
     remediation: REMEDIATION,
     artifact: HELD_ARTIFACT,
@@ -246,7 +247,7 @@ describe("justify commits the held artifact without re-running the compile (S2, 
     await expectPublished(root, outcome);
     expectReplayed(log);
     expect(outcome.accepted.map((accepted) => accepted.resolutionKey)).toEqual([
-      contradictionKey(CONTRADICTION),
+      CONTRADICTION_KEY,
     ]);
     expect(outcome.findingIds).toEqual(["wf:00000000000000a1"]);
     expect((await readPendingResolution(root, record.token))?.status).toBe("resolved");
@@ -259,9 +260,9 @@ describe("justify commits the held artifact without re-running the compile (S2, 
 
     await justifyPendingResolution(root, { token: record.token, motive: MOTIVE, port });
 
-    const acceptance = await findAcceptance(root, STACK_ID, contradictionKey(CONTRADICTION));
+    const acceptance = await findAcceptance(root, STACK_ID, CONTRADICTION_KEY);
     expect(acceptance?.evidenceFingerprint).toBe(record.evidenceFingerprints[0]);
-    expect(acceptance?.evidenceFingerprint).toBe(evidenceFingerprint(CONTRADICTION));
+    expect(acceptance?.evidenceFingerprint).toBe(CONTRADICTION_FINGERPRINT);
     expect(acceptance?.motive).toBe(MOTIVE);
   }, 30_000);
 

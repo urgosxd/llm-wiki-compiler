@@ -1,0 +1,154 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/contradiction/severity.test.ts
+ * @description The severity gate: which findings are reported, what the gate admits at
+ * its default, and what it says it removed (S17).
+ *
+ * WHY THIS FILE EXISTS. "Only the most severe, for now" is a REPORTING decision, and a
+ * reporting decision that is wrong in one direction is invisible: dropping a real
+ * contradiction looks exactly like a graph that holds none, which is the confusion the
+ * three-state guard (S15) was built to end. So the gate is pinned from both sides — the
+ * truth table of what it keeps, and the count it returns for what it removed — and its
+ * DEFAULT is pinned permissively, because the human's constraint is that the floor can
+ * never be the reason the guard's own proof fails.
+ *
+ * The engine-level cases run the whole run result path, not the predicate alone: a gate
+ * applied in the wrong place (before the budget, or not at all) would satisfy a unit
+ * test of the predicate and still report the wrong findings.
+ *
+ * Every engine case drives `ScriptedJevClient`, so nothing here can reach a vendor (S12).
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { changeFor, classified, contradictionAnswer, fixedEdgeSource, usagePair } from "./contradiction-test-fixtures.js";
+import { FIXTURE_MODEL } from "./contradiction-test-fixtures.js";
+import { parseContradictionEngineConfig } from "./engine-config.js";
+import { runContradictionEngine } from "./evaluate.js";
+import { DEFAULT_MIN_REPORTED_CONFIDENCE, keepsFinding } from "./severity.js";
+import { scriptedJevClient } from "../jev/doubles.js";
+import type { JevDecisionResponse } from "../jev/types.js";
+import type { SemanticClassification, SemanticConflictAssessment } from "../semantic/types.js";
+
+/** The compile's change set for a single colliding pair. */
+const CHANGE = changeFor(["ent-ada"]);
+
+/** The seven classifications, so "every non-contradictory one" is enumerated, not sampled. */
+const NON_CONTRADICTORY: readonly SemanticClassification[] = [
+  "compatible",
+  "equivalent",
+  "temporal_change",
+  "context_mismatch",
+  "partial_conflict",
+  "insufficient_information",
+];
+
+/**
+ * An assessment with only the fields the gate reads made explicit.
+ *
+ * The gate is a predicate over `classification` and `confidence`, so a builder that
+ * filled every field would let a test pass on a default it never named.
+ *
+ * @param classification - The classification the gate reads.
+ * @param confidence - The confidence the gate reads.
+ * @returns A complete assessment.
+ */
+function assessment(classification: SemanticClassification, confidence: number): SemanticConflictAssessment {
+  return {
+    claimAId: "claim-a",
+    claimBId: "claim-b",
+    classification,
+    confidence,
+    evidenceIds: [],
+    recommendation: "investigate",
+  };
+}
+
+/** The engine configuration with the switch on and nothing else set. */
+function enabledConfig() {
+  return parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1" });
+}
+
+/**
+ * One engine run over the shared collision, with the given scripted answer.
+ *
+ * @param answer - The vendor-shaped response to replay.
+ * @param minReportedConfidence - The floor to request; omitted means the house default.
+ * @returns The run result.
+ */
+function runOnce(answer: JevDecisionResponse = contradictionAnswer(), minReportedConfidence?: number) {
+  return runContradictionEngine(
+    { change: CHANGE, source: fixedEdgeSource(usagePair()) },
+    {
+      config: enabledConfig(),
+      client: scriptedJevClient([answer]),
+      model: FIXTURE_MODEL,
+      ...(minReportedConfidence === undefined ? {} : { minReportedConfidence }),
+    },
+  );
+}
+
+describe("keepsFinding: the truth table (S17)", () => {
+  it("keeps a contradiction at the floor and above it", () => {
+    expect(keepsFinding(assessment("direct_contradiction", 0.5), 0.5)).toBe(true);
+    expect(keepsFinding(assessment("direct_contradiction", 0.9), 0.5)).toBe(true);
+  });
+
+  it("drops a contradiction below the floor", () => {
+    expect(keepsFinding(assessment("direct_contradiction", 0.49), 0.5)).toBe(false);
+  });
+
+  it("drops every non-contradictory classification whatever its confidence", () => {
+    for (const classification of NON_CONTRADICTORY) {
+      expect(keepsFinding(assessment(classification, 1), 0)).toBe(false);
+    }
+  });
+});
+
+describe("the floor is applied in the run result path and reported (S17)", () => {
+  it("keeps the contradiction when it sits at or above the floor", async () => {
+    const result = await runOnce(contradictionAnswer(), 0.8);
+
+    expect(result.assessments.map((row) => row.assessment.classification)).toEqual(["direct_contradiction"]);
+    expect(result.severity).toEqual({
+      minConfidence: 0.8,
+      assessedFindings: 1,
+      keptFindings: 1,
+      droppedFindings: 0,
+    });
+  });
+
+  it("drops the contradiction below the floor, and reports the drop instead of hiding it", async () => {
+    const result = await runOnce(contradictionAnswer(), 0.95);
+
+    expect(result.assessments).toEqual([]);
+    expect(result.severity).toEqual({
+      minConfidence: 0.95,
+      assessedFindings: 1,
+      keptFindings: 0,
+      droppedFindings: 1,
+    });
+  });
+
+  it("drops a non-contradictory assessment at the default floor", async () => {
+    const result = await runOnce(classified("partial_conflict", 0.99));
+
+    expect(result.assessments).toEqual([]);
+    expect(result.severity.droppedFindings).toBe(1);
+  });
+});
+
+describe("the default floor is permissive, and the guard cannot be masked by it (S17, S15)", () => {
+  it("is zero, so nothing is dropped for scoring below it", () => {
+    expect(DEFAULT_MIN_REPORTED_CONFIDENCE).toBe(0);
+  });
+
+  it("keeps a low-confidence contradiction at default configuration", async () => {
+    // The point of the default: a finding the classifier is not sure about is still
+    // reported, so the guard's own proof can never depend on a tuned constant.
+    const result = await runOnce(contradictionAnswer(0.13));
+
+    expect(result.severity.minConfidence).toBe(DEFAULT_MIN_REPORTED_CONFIDENCE);
+    expect(result.assessments.map((row) => row.assessment.classification)).toEqual(["direct_contradiction"]);
+    expect(result.assessments[0]?.assessment.confidence).toBe(0.13);
+  });
+});

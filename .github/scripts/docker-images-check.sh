@@ -25,9 +25,9 @@
 #     is mandatory rather than defaulted;
 #   * root image, `serve` mode — one MCP SESSION over ONE stdin (`initialize`, its
 #     `initialized` notification, then `tools/list`) reaches a live server that names
-#     itself `llmwiki`, advertises all 18 union tool names (the wiki's 14 plus
-#     `query_stack`, `traverse_stack`, `get_entities` and `lint_kg`, with `list_stacks`
-#     counted once) and exits 0 when stdin closes. That last assertion is the requirement
+#     itself `llmwiki`, advertises exactly the 25 union tool names (the wiki's 16 plus the
+#     ten the graph contributes, with `list_stacks` counted once because it exists in
+#     both surfaces) and exits 0 when stdin closes. That last assertion is the requirement
 #     feature exists for, turned into a gate on the BUILT image rather than on `src`;
 #   * KG reference recipe — its own `/health` answers 200 with the oracle's body.
 #
@@ -81,17 +81,25 @@ INITIALIZE_REQUEST='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"pro
 INITIALIZED_NOTIFICATION='{"jsonrpc":"2.0","method":"notifications/initialized"}'
 TOOLS_LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
-# The 21 names the one published image's MCP surface must advertise: the wiki's 16 plus
-# the six the graph contributes, one of which (`lint_kg`) is the report-only KG lint.
-# `list_stacks` exists in BOTH surfaces and is resolved
+# The 25 names the one published image's MCP surface must advertise: the wiki's 16 plus
+# the ten the graph contributes. `list_stacks` exists in BOTH surfaces and is resolved
 # in favour of the wiki implementation, so it is counted ONCE — a duplicated name in one
 # `tools/list` is a defect, not a union. Written as a literal list on purpose: a gate
 # that derives its expectation from the code it checks asserts nothing about that code.
+#
+# Measured from the IMAGE, not from a list: `docker build --file Dockerfile --tag
+# llmwiki-measure-root:local .`, then one stdio session (`initialize`, its `initialized`
+# notification, `tools/list`) through `docker run --interactive --rm`, parsed out of the
+# `id:2` reply. It held these 25 names and no others. This array previously carried 21
+# (missing `graph_health`, `kg_maintenance`, `list_findings`, `list_link_candidates`),
+# and the check passed anyway because it only walked the list — which is why the compare
+# below is now an exact set both ways instead of a presence loop.
 UNION_TOOL_NAMES=(
   compile_wiki export_okf get_context_pack ingest_job_delete ingest_job_status
   ingest_jobs_list ingest_source lint_wiki list_pending_resolutions list_stacks query_wiki
   read_page resolve_pending_resolution run_eval search_pages wiki_status query_stack
-  traverse_stack get_entities lint_kg accept_finding
+  traverse_stack get_entities lint_kg accept_finding list_findings graph_health
+  kg_maintenance list_link_candidates
 )
 
 fail() {
@@ -216,21 +224,24 @@ assert_http() {
   fi
 }
 
-# Assert the union `tools/list` reply carried every one of the 18 names, with the one
-# shared name present exactly once. Each reply is a single line of JSON, so a quoted-name
-# grep is unambiguous; a name that never appears is exactly the defect this script
-# exists to catch. A count is asserted alongside the set because "18 present" and "no
-# duplicate" are two claims, and only the second one covers the name collision.
+# Assert the union `tools/list` reply carries EXACTLY the 25 recorded names, in both
+# directions: nothing recorded may be absent, and nothing served may be unrecorded.
 #
-# What is NOT asserted here: that the list holds exactly 18 entries. That exact-set
-# claim belongs to the suite, which parses the reply against the built distribution
-# (`test/mcp/one-image-both-mcp-surfaces.test.ts`), and doing it here with a grep would
-# be a count of the wrong thing — a schema property could match the same pattern. The
-# header of this file says what it proves; it does not claim more.
+# The second direction is the whole point. A loop that only walks the list proves the
+# image is a SUPERSET of the list, so a list that has drifted BEHIND the image stays
+# green forever — which is exactly what happened: the list named 21 tools while the
+# image served 25, and every run passed. Set equality turns the list into a gate.
+#
+# The served set is parsed out of the container's own reply by a JSON parser, never by a
+# quoted-name grep: a tool's `inputSchema` can carry a property called `name`, and
+# counting those would measure the schema instead of the surface. A count of
+# `list_stacks` is asserted alongside the set, because "no name is missing" and "the
+# shared name appears once" are two claims and only the second covers the collision.
 assert_union_tools_list() {
   local tools_dump="$1"
-  local name count
-  local missing=()
+  local served="$SCRATCH/served-tool-names.txt"
+  local expected="$SCRATCH/expected-tool-names.txt"
+  local missing unexpected count
   # A session that never answered `tools/list` at all is a different failure from one that
   # answered with the wrong names, and the message has to say which happened.
   if ! grep -q '"id":2' "$tools_dump"; then
@@ -238,22 +249,45 @@ assert_union_tools_list() {
       'a JSON-RPC reply carrying "id":2' \
       "no such reply (stdout: $(head -c 600 "$tools_dump"))"
   fi
-  for name in "${UNION_TOOL_NAMES[@]}"; do
-    if ! grep -q "\"name\":\"${name}\"" "$tools_dump"; then
-      missing+=("$name")
-    fi
-  done
-  if [ "${#missing[@]}" -gt 0 ]; then
-    fail "root serve mode: tools/list advertises all 18 union tool names" \
-      "one \"name\":\"<tool>\" per tool, for all of: ${UNION_TOOL_NAMES[*]}" \
-      "absent from the reply: ${missing[*]} (stdout: $(head -c 600 "$tools_dump"))"
+  if ! command -v node >/dev/null 2>&1; then
+    fail "root serve mode: the served tool names are read from the reply" \
+      'a node executable to parse the JSON-RPC reply' 'no node on PATH'
+  fi
+  node -e '
+    const fs = require("fs");
+    const replies = fs.readFileSync(process.argv[1], "utf8").split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line));
+    const reply = replies.find((message) => message.id === 2);
+    if (!reply || !reply.result || !Array.isArray(reply.result.tools)) {
+      process.stderr.write("the id:2 reply carries no result.tools array\n");
+      process.exit(1);
+    }
+    process.stdout.write(reply.result.tools.map((tool) => tool.name).join("\n") + "\n");
+  ' "$tools_dump" >"$served" ||
+    fail "root serve mode: tools/list answers with a tools array" \
+      'a reply whose result.tools is an array of tool objects' \
+      "unparseable reply (stdout: $(head -c 600 "$tools_dump"))"
+  printf '%s\n' "${UNION_TOOL_NAMES[@]}" | LC_ALL=C sort >"$expected"
+  LC_ALL=C sort "$served" -o "$served"
+  missing="$(LC_ALL=C comm -23 "$expected" "$served" | tr '\n' ' ')"
+  unexpected="$(LC_ALL=C comm -13 "$expected" "$served" | tr '\n' ' ')"
+  if [ -n "$missing" ]; then
+    fail "root serve mode: tools/list advertises all 25 union tool names" \
+      "one tool per name, for all of: ${UNION_TOOL_NAMES[*]}" \
+      "recorded but served nowhere: ${missing}"
+  fi
+  if [ -n "$unexpected" ]; then
+    fail "root serve mode: tools/list advertises nothing the record omits" \
+      'exactly the 25 recorded names, no others' \
+      "served but unrecorded: ${unexpected}"
   fi
   count="$(grep -o '"name":"list_stacks"' "$tools_dump" | wc -l | tr -d ' ')" || count=0
   if [ "$count" -ne 1 ]; then
     fail "root serve mode: list_stacks is advertised exactly once" \
       '1 occurrence of "name":"list_stacks"' "${count} occurrences"
   fi
-  note "  tools/list: all 18 union names present, list_stacks exactly once"
+  note "  tools/list: exactly the 25 recorded union names served, list_stacks exactly once"
 }
 
 check_root_host_mode() {
@@ -355,4 +389,4 @@ check_root_host_mode
 check_root_serve_mode
 check_kg_image
 print_summary
-note "OK: the published image builds, runs, and advertises all 18 union tools; the KG reference recipe still builds and boots."
+note "OK: the published image builds, runs, and advertises exactly the 25 recorded union tools; the KG reference recipe still builds and boots."

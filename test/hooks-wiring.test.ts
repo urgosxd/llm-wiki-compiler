@@ -54,6 +54,16 @@ const MISSING_DIRECTORY_VALUE = ".husky/_";
 /** The one line the script prints for an argument it does not take. */
 const USAGE_LINE = "usage: node scripts/hooks-wiring.ts [--install | --verify]";
 
+/**
+ * The explicit, build-only opt-out. `Dockerfile` sets it for the build stage's install,
+ * where the context carries no `.git` (`.dockerignore:22`) and there is no gate to wire.
+ */
+const SKIP_ENV = "SKIP_GIT_HOOKS_WIRING";
+
+/** The one line the script prints when that opt-out suppresses the install. */
+const SKIP_MESSAGE =
+  "hooks: SKIP_GIT_HOOKS_WIRING=1, so this install wires NO commit gate; an image build has no git work tree to wire.";
+
 /** Machine-readable path the fixture's stub `pre-commit` writes when git runs it. */
 const MARKER_NAME = "hook-ran";
 
@@ -96,15 +106,25 @@ interface Fixture {
   commit: (message: string) => RunResult;
   verify: () => RunResult;
   install: () => RunResult;
-  wiring: (args: readonly string[]) => RunResult;
+  wiring: (args: readonly string[], extraEnv?: Readonly<Record<string, string>>) => RunResult;
   setHooksPath: (value: string) => RunResult;
   state: () => { commits: string; porcelain: string };
 }
 
 const tempDirs: string[] = [];
 
-/** Run one child process in `cwd`, with isolated git config and this runner's Node. */
-function run(command: string, args: readonly string[], cwd: string): RunResult {
+/**
+ * Run one child process in `cwd`, with isolated git config and this runner's Node.
+ *
+ * `extraEnv` is layered last so a case can set exactly the variable it is about; the
+ * inherited environment is not trusted to be empty, so nothing else is inherited by name.
+ */
+function run(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  extraEnv: Readonly<Record<string, string>> = {},
+): RunResult {
   const nodeBin = path.dirname(process.execPath);
   const result = spawnSync(command, [...args], {
     cwd,
@@ -115,6 +135,7 @@ function run(command: string, args: readonly string[], cwd: string): RunResult {
       PATH: `${nodeBin}${path.delimiter}${process.env.PATH ?? ""}`,
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: NO_GLOBAL_GITCONFIG,
+      ...extraEnv,
     },
   });
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
@@ -170,7 +191,8 @@ function createFixture(): Fixture {
   writeStubHook(dir, "pre-commit", marker);
   writeStubHook(dir, "pre-push", marker);
   const git = (args: readonly string[]): RunResult => run("git", args, dir);
-  const wiring = (args: readonly string[]): RunResult => run(process.execPath, [WIRING_SCRIPT, ...args], dir);
+  const wiring = (args: readonly string[], extraEnv: Readonly<Record<string, string>> = {}): RunResult =>
+    run(process.execPath, [WIRING_SCRIPT, ...args], dir, extraEnv);
   git(["init", "-q", "."]);
   git(["config", "--local", "user.email", "fixture@example.test"]);
   git(["config", "--local", "user.name", "hooks-wiring fixture"]);
@@ -222,6 +244,24 @@ function expectRefusedCommit(fixture: Fixture, message: string): void {
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+/**
+ * A directory that is NOT a git work tree, holding only the wiring script in `scripts/`.
+ *
+ * This is the image's `/app` at install time: `prepare` runs
+ * `node scripts/hooks-wiring.ts`, the script is in the context, and no `.git` is, because
+ * `.dockerignore:22` excludes it. The fixture asserts its own premise rather than assuming
+ * `os.tmpdir()` is outside every repository on the machine running the suite.
+ */
+function createNonGitDirectory(): string {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hooks-nogit-"));
+  tempDirs.push(dir);
+  mkdirSync(path.join(dir, "scripts"), { recursive: true });
+  copyFileSync(path.join(REPO_ROOT, WIRING_SCRIPT), path.join(dir, WIRING_SCRIPT));
+  const top = run("git", ["rev-parse", "--show-toplevel"], dir);
+  if (top.status === 0) throw new Error(`fixture ${dir} is inside a git work tree (${top.stdout.trim()})`);
+  return dir;
+}
 
 it("names a committed hooks directory in this checkout", () => {
   const configured = run("git", ["config", "--get", "core.hooksPath"], REPO_ROOT);
@@ -308,6 +348,45 @@ it("exits 2 on an unknown flag and leaves the wired config untouched", () => {
   expect(refused.stderr).toBe(`${USAGE_LINE}\n`);
   expect(refused.stdout).toBe("");
   expect(fixture.git(["config", "--get", "core.hooksPath"]).stdout.trim()).toBe(before);
+});
+
+it("refuses to wire where there is no git work tree, unless the caller says so", () => {
+  const dir = createNonGitDirectory();
+  const unasked = run(process.execPath, [WIRING_SCRIPT], dir);
+  expect(unasked.status).toBe(EXIT_UNWIRED);
+  expect(unasked.stdout).toBe("");
+  expect(unasked.stderr.startsWith("hooks: ")).toBe(true);
+  expect(unasked.stderr).toContain("is not a git work tree");
+
+  const asked = run(process.execPath, [WIRING_SCRIPT], dir, { [SKIP_ENV]: "1" });
+  expect(asked.status).toBe(0);
+  expect(asked.stdout).toBe("");
+  expect(asked.stderr).toBe(`${SKIP_MESSAGE}\n`);
+});
+
+it("wires nothing under the flag, and wires again as soon as it is not 1", () => {
+  const fixture = createFixture();
+  expect(fixture.git(["config", "--local", "--unset", "core.hooksPath"]).status).toBe(0);
+
+  const skipped = fixture.wiring([], { [SKIP_ENV]: "1" });
+  expect(skipped.status).toBe(0);
+  expect(skipped.stdout).toBe("");
+  expect(skipped.stderr).toBe(`${SKIP_MESSAGE}\n`);
+  expect(fixture.git(["config", "--get", "core.hooksPath"]).status).not.toBe(0);
+
+  const otherValue = fixture.wiring([], { [SKIP_ENV]: "0" });
+  expect(otherValue.status).toBe(0);
+  expect(otherValue.stderr).toBe("");
+  expect(fixture.git(["config", "--get", "core.hooksPath"]).stdout.trim()).toBe(HOOKS_DIR);
+});
+
+it("never lets the flag silence --verify: an unwired checkout still refuses", () => {
+  const fixture = createFixture();
+  expect(fixture.git(["config", "--local", "--unset", "core.hooksPath"]).status).toBe(0);
+  const refused = fixture.wiring(["--verify"], { [SKIP_ENV]: "1" });
+  expect(refused.status).toBe(EXIT_UNWIRED);
+  expect(refused.stdout).toBe("");
+  expect(refused.stderr).toBe(`${NOT_SET_MESSAGE}\n`);
 });
 
 it("spawns nothing but git and stays a config write plus read-only checks", () => {

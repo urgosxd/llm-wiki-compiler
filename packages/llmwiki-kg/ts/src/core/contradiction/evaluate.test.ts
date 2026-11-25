@@ -17,42 +17,45 @@
  *
  * Every test drives `ScriptedJevClient` (S12). Nothing here can reach a vendor.
  *
- * X4-X7 pin the exclusivity finding (S14), which is the difference between an engine
- * that CAN detect a contradiction and one that structurally cannot. Every candidate
- * this engine retrieves is same-subject/same-predicate/different-object, and for that
- * shape `evaluateSemanticGuards` decides `compatible` unless the predicate was
- * declared exclusive (`guards.ts:388-393`); a decided verdict then overrides the
- * model outright (`assess.ts:252-253`). So X4 pins the honest DEFAULT — the model says
- * `direct_contradiction` and the assessment still reads `compatible` — and X5 pins the
- * same pair and the same scripted answer flipping to `direct_contradiction` once the
- * caller declares `uses` exclusive. X6 proves the declaration survives the whole
- * engine run rather than only `evaluateCandidates`, and X7 proves it changes the
- * verdict WITHOUT changing the spend: the declaration is a parameter, not an extra
- * question, so the request count is identical either way.
+ * X4-X7 pin the exclusivity finding (S14) and the default it used to bind (S15). Every
+ * candidate this engine retrieves is same-subject/same-predicate/different-object, and
+ * MVP 1 decided that shape `compatible` unless the predicate was declared exclusive
+ * (`guards.ts:388-393`, MVP 1's lines; the branch now lives at `guards.ts:449-456`),
+ * which made the declaration the difference between an engine that CAN report a
+ * contradiction and one that structurally cannot. A decided verdict still outranks the
+ * model (`assess.ts:265-268`, its `decided` branch at `:266`; re-verified against
+ * `e12c12ef`), but the UNDECLARED case no longer
+ * decides anything: X4 pins the default the human's priority change demanded — the
+ * model says `direct_contradiction` and it survives, with nothing declared at all —
+ * and X5 pins the same pair and the same scripted answer once the caller declares
+ * `uses` exclusive. X6 proves the declarations survive the whole engine run rather
+ * than only `evaluateCandidates`, and X7 proves a declaration changes the verdict
+ * WITHOUT changing the spend: it is a parameter, not an extra question, so the request
+ * count is identical either way.
  */
 
 import { describe, expect, it } from "vitest";
 
 import { candidatePairs } from "./candidates.js";
+import {
+  FIXTURE_MODEL as MODEL,
+  FIXTURE_STACK as STACK,
+  changeFor,
+  contradictionAnswer,
+  fanOutEdges,
+  fixtureEdge as edge,
+  fixedEdgeSource as StubEdgeSource,
+} from "./contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { normalizeEdge } from "./normalize.js";
 import { evaluateCandidates, runContradictionEngine } from "./evaluate.js";
-import type { RelationshipEdgeSource } from "./neighbourhood.js";
 import { assessSemanticConflict } from "../semantic/assess.js";
 import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../jev/doubles.js";
 import type { JevDecisionResponse } from "../jev/types.js";
 import type { ContradictionCandidate, GraphChange, RelationshipEdge } from "./types.js";
 
-const STACK = "stack-1";
-const MODEL = "jev-test";
-
-/** One edge from the compile's neighbourhood. */
-function edge(id: string, type: string, toEntityId: string): RelationshipEdge {
-  return { id, stackId: STACK, fromEntityId: "ent-ada", toEntityId, type };
-}
-
 /** The compile's change set: Ada was touched, nothing else was. */
-const CHANGE: GraphChange = { stackId: STACK, touchedEntityIds: ["ent-ada"], writtenRelationships: 2 };
+const CHANGE: GraphChange = changeFor(["ent-ada"]);
 
 /** A vendor-shaped response whose classification answer is deliberately not the default. */
 function respond(confidence = 0.42): JevDecisionResponse {
@@ -63,25 +66,8 @@ function respond(confidence = 0.42): JevDecisionResponse {
   });
 }
 
-/** A relationship source that returns a fixed edge list and counts its reads. */
-class StubEdgeSource implements RelationshipEdgeSource {
-  calls = 0;
-  private readonly rows: readonly RelationshipEdge[];
-
-  constructor(rows: readonly RelationshipEdge[]) {
-    this.rows = rows;
-  }
-
-  edgesFor(): Promise<readonly RelationshipEdge[]> {
-    this.calls += 1;
-    return Promise.resolve(this.rows);
-  }
-}
-
 /** `count` edges from one subject to distinct objects, i.e. C(count, 2) candidates. */
-function fanOut(count: number): readonly RelationshipEdge[] {
-  return Array.from({ length: count }, (_, index) => edge(`e${index}`, "works_at", `obj-${String(index)}`));
-}
+const fanOut = fanOutEdges;
 
 /** The candidates one edge set retrieves under {@link CHANGE}. */
 function candidatesOf(edges: readonly RelationshipEdge[]): readonly ContradictionCandidate[] {
@@ -91,12 +77,14 @@ function candidatesOf(edges: readonly RelationshipEdge[]): readonly Contradictio
 describe("runContradictionEngine: the switch comes before everything (S10)", () => {
   it("returns nothing, asks nothing and does not even read the neighbourhood when disabled", async () => {
     const client = scriptedJevClient([respond()]);
-    const source = new StubEdgeSource(fanOut(3));
+    const source = StubEdgeSource(fanOut(3));
     const config = parseContradictionEngineConfig({});
 
     const results = await runContradictionEngine({ change: CHANGE, source }, { config, client, model: MODEL });
 
-    expect(results).toEqual([]);
+    expect(results.assessments).toEqual([]);
+    expect(results.truncation).toEqual({ maxPairs: 200, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 });
+    expect(results.suppressedCandidates).toBe(0);
     expect(client.requests).toEqual([]);
     expect(source.calls).toBe(0);
   });
@@ -115,18 +103,19 @@ function enabledConfig() {
 }
 
 describe("runContradictionEngine: one candidate, exactly one decision (S6, S8)", () => {
-  it("returns one assessment for one colliding pair and asks the classifier once", async () => {
-    const client = scriptedJevClient([respond()]);
-    const source = new StubEdgeSource(fanOut(2));
+  it("returns one finding for one colliding pair and asks the classifier once", async () => {
+    const client = scriptedJevClient([contradicting()]);
+    const source = StubEdgeSource(fanOut(2));
 
     const results = await runContradictionEngine(
       { change: CHANGE, source },
       { config: enabledConfig(), client, model: MODEL },
     );
 
-    expect(results).toHaveLength(1);
+    expect(results.assessments).toHaveLength(1);
+    expect(results.severity).toEqual({ minConfidence: 0, assessedFindings: 1, keptFindings: 1, droppedFindings: 0 });
     expect(client.requests).toHaveLength(1);
-    expect(results[0]?.assessment.evidenceIds).toEqual([]);
+    expect(results.assessments[0]?.assessment.evidenceIds).toEqual([]);
   });
 
   it("carries the classifier's own classification and confidence through unchanged", async () => {
@@ -175,11 +164,13 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
     const client = scriptedJevClient([respond()]);
 
     const results = await runContradictionEngine(
-      { change: CHANGE, source: new StubEdgeSource([]) },
+      { change: CHANGE, source: StubEdgeSource([]) },
       { config: enabledConfig(), client, model: MODEL },
     );
 
-    expect(results).toEqual([]);
+    // No edge, so nothing was retrieved, asked about or truncated.
+    expect(results.assessments).toEqual([]);
+    expect(results.truncation).toEqual({ maxPairs: 200, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 });
     expect(client.requests).toEqual([]);
   });
 
@@ -188,22 +179,20 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
     const unrelated = [edge("e1", "works_at", "obj-1"), edge("e2", "lives_in", "obj-1")];
 
     const results = await runContradictionEngine(
-      { change: CHANGE, source: new StubEdgeSource(unrelated) },
+      { change: CHANGE, source: StubEdgeSource(unrelated) },
       { config: enabledConfig(), client, model: MODEL },
     );
 
-    expect(results).toEqual([]);
+    // A neighbourhood that was read and held no collision: nothing asked, nothing dropped.
+    expect(results.assessments).toEqual([]);
+    expect(results.truncation.totalCandidates).toBe(0);
     expect(client.requests).toEqual([]);
   });
 });
 
 /** A vendor-shaped response whose classification answer is deliberately `direct_contradiction`. */
 function contradicting(): JevDecisionResponse {
-  return vendorResponse({
-    classification: choiceAnswer("direct_contradiction", { direct_contradiction: 0.8, compatible: 0.2 }, 0.9),
-    severity: choiceAnswer("severe", { severe: 0.8, moderate: 0.2 }, 0.9),
-    sufficiency: noulAnswer(0.9),
-  });
+  return contradictionAnswer();
 }
 
 /** Two edges under one ASSERTION-shaped predicate, i.e. exactly what retrieval emits. */
@@ -215,15 +204,17 @@ function usagePair(): readonly RelationshipEdge[] {
 async function engineVerdict(env: Record<string, string>): Promise<string | undefined> {
   const client = scriptedJevClient([contradicting()]);
   const config = parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1", ...env });
-  const [result] = await runContradictionEngine(
-    { change: CHANGE, source: new StubEdgeSource(usagePair()) },
-    { config, client, model: MODEL },
-  );
+  const [result] = (
+    await runContradictionEngine(
+      { change: CHANGE, source: StubEdgeSource(usagePair()) },
+      { config, client, model: MODEL },
+    )
+  ).assessments;
   return result?.assessment.classification;
 }
 
 describe("the declaration decides the verdict (S14)", () => {
-  it("overrides the model with compatible when the caller declared no exclusivity", async () => {
+  it("keeps the model's contradiction when the caller declared nothing (S15)", async () => {
     const client = scriptedJevClient([contradicting()]);
 
     const [result] = await evaluateCandidates(candidatesOf(usagePair()), {
@@ -232,7 +223,7 @@ describe("the declaration decides the verdict (S14)", () => {
       exclusivePredicates: [],
     });
 
-    expect(result?.assessment.classification).toBe("compatible");
+    expect(result?.assessment.classification).toBe("direct_contradiction");
     expect(client.requests).toHaveLength(1);
   });
 
@@ -248,12 +239,12 @@ describe("the declaration decides the verdict (S14)", () => {
     expect(result?.assessment.classification).toBe("direct_contradiction");
   });
 
-  it("threads the declaration through a full engine run, both halves", async () => {
+  it("threads both declarations through a full engine run, and neither is required for detection", async () => {
     const declared = await engineVerdict({ LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES: "uses" });
     const silent = await engineVerdict({});
 
     expect(declared).toBe("direct_contradiction");
-    expect(silent).toBe("compatible");
+    expect(silent).toBe("direct_contradiction");
   });
 });
 

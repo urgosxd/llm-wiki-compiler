@@ -33,7 +33,9 @@ import {
   type IngestDimensionsOptions,
 } from "./coordinator.js";
 import {
+  EMPTY_EVIDENCE_FINGERPRINT,
   buildReviewHold,
+  buildReviewHoldFromStamped,
   type HeldRun,
   type HoldForReview,
   type ReviewHold,
@@ -41,23 +43,14 @@ import {
   type SuppressResolved,
 } from "./review-hold.js";
 import type { Dimension, DimensionInput, DimensionName } from "./types.js";
-import { contradictionKey, evidenceFingerprint } from "../linter/contradiction-key.js";
 import { stampLintFindingIds } from "../linter/finding-id.js";
-import type { Contradiction, LintResult } from "../linter/types.js";
+import type { LintResult } from "../linter/types.js";
 
 /** A real Stack id, so the hold is built for the shape production builds it for. */
 const STACK_ID = "11111111-1111-4111-8111-111111111111";
 
 /** The token the injected hook answers with; the refusal must carry exactly this. */
 const TOKEN = "res_01J0000000000000000000000A";
-
-/** One disagreement, whose key is derived from both sides sorted (S7). */
-const CONTRADICTION: Contradiction = {
-  sides: [
-    { identity: "assert:alpha-is-true", evidence: ["sources/a.md:1"] },
-    { identity: "assert:alpha-is-false", evidence: ["sources/b.md:1"] },
-  ],
-};
 
 /**
  * One blocking finding.
@@ -76,8 +69,8 @@ function highFinding(overrides: Partial<LintResult> = {}): LintResult {
   };
 }
 
-/** The finding that names a contradiction, so it resolves on the `cck:` key. */
-const CONTRADICTED = highFinding({ contradiction: CONTRADICTION });
+/** The primary blocking finding, so the hold is keyed on it first. */
+const BLOCKING = highFinding({});
 
 /** The finding that names none, so it resolves on its own `wf:` id (the S1 fallback). */
 const PLAIN = highFinding({ rule: "empty-page", file: "sources/c.md", message: "the page says nothing" });
@@ -284,32 +277,41 @@ async function expectHookFailure(
 }
 
 describe("the hold carries what a later decision needs (S1, S4)", () => {
-  it("stamps every finding and keeps its resolution key in report order, deduped, primary first", () => {
-    const report = [CONTRADICTED, PLAIN, CONTRADICTED];
+  it("stamps every finding and keys each one in report order, primary first", () => {
+    const report = [BLOCKING, PLAIN];
     const hold = buildReviewHold(STACK_ID, report, preparedRuns());
 
     expect(hold.stackId).toBe(STACK_ID);
     expect(hold.findings.map((finding) => finding.id)).toEqual(
       stampLintFindingIds(STACK_ID, report).map((finding) => finding.id),
     );
-    // The primary finding's key first, then the fallback: the repeated contradiction is ONE
-    // decision, so it contributes one key and not a second entry beside it.
-    expect(hold.resolutionKeys).toEqual([contradictionKey(CONTRADICTION), fallbackKeyOf(PLAIN)]);
-    expect(hold.resolutionKeys[0]).toMatch(/^cck:[0-9a-f]{16}$/);
-    expect(hold.resolutionKeys[1]).toMatch(/^wf:[0-9a-f]{16}$/);
+    // The keys ARE the stamped ids, in the report's own order, so the primary finding's key comes
+    // first and a caller reading the list sees the block's main reason before its siblings.
+    expect(hold.resolutionKeys).toEqual([fallbackKeyOf(BLOCKING), fallbackKeyOf(PLAIN)]);
+    for (const key of hold.resolutionKeys) expect(key).toMatch(/^wf:[0-9a-f]{16}$/);
+  });
+
+  it("holds ONE key for a finding the report repeats, because one key is one decision", () => {
+    // Two rows share a key only when they are the same stamped finding, which is what a
+    // suppression pass hands over: survivors that already carry the ids stamping gave them.
+    const only = stampLintFindingIds(STACK_ID, [BLOCKING])[0]!;
+    const hold = buildReviewHoldFromStamped(STACK_ID, [only, only], preparedRuns());
+
+    expect(hold.resolutionKeys).toEqual([only.id]);
+    expect(hold.evidenceFingerprints).toHaveLength(1);
   });
 
   it("carries one evidence fingerprint per key, aligned index-for-index (S10)", () => {
-    const hold = buildReviewHold(STACK_ID, [CONTRADICTED, PLAIN, CONTRADICTED], preparedRuns());
+    const hold = buildReviewHold(STACK_ID, [BLOCKING, PLAIN], preparedRuns());
 
-    // The contradiction's own fingerprint, and the sentinel for the `wf:` fallback: S10 concerns
-    // contradictions, and a finding with none covers no evidence set to fingerprint.
-    expect(hold.evidenceFingerprints).toEqual([evidenceFingerprint(CONTRADICTION), ""]);
+    // A finding that names no contradiction covers no evidence population, so every key carries the
+    // empty-string sentinel: S10 fingerprints a CONTRADICTION's evidence and the wiki has none.
+    expect(hold.evidenceFingerprints).toEqual(["", ""]);
     expect(hold.evidenceFingerprints).toHaveLength(hold.resolutionKeys.length);
   });
 
   it("carries one remediation per finding, each anchored to that finding's stamped id", () => {
-    const hold = buildReviewHold(STACK_ID, [CONTRADICTED, PLAIN], preparedRuns());
+    const hold = buildReviewHold(STACK_ID, [BLOCKING, PLAIN], preparedRuns());
 
     expect(hold.remediation.map((entry) => entry.findingId)).toEqual(
       hold.findings.map((finding) => finding.id),
@@ -322,7 +324,7 @@ describe("the hold carries what a later decision needs (S1, S4)", () => {
   });
 
   it("holds one artifact per run that prepared a write, and none for a run that did not", () => {
-    const hold = buildReviewHold(STACK_ID, [CONTRADICTED], preparedRuns());
+    const hold = buildReviewHold(STACK_ID, [BLOCKING], preparedRuns());
 
     expect(hold.artifacts).toHaveLength(1);
     expect(hold.artifacts[0]).toEqual({ dimension: "wiki", unchanged: false, handle: { slug: "a" } });
@@ -331,11 +333,11 @@ describe("the hold carries what a later decision needs (S1, S4)", () => {
 
 describe("a review verdict holds the write instead of dead-ending (S1, S4)", () => {
   it("throws the named refusal carrying the token, the keys and the remediation", async () => {
-    const { error, holds, timeline } = await heldRefusal({ findings: [CONTRADICTED, PLAIN] });
+    const { error, holds, timeline } = await heldRefusal({ findings: [BLOCKING, PLAIN] });
 
     expect(error.name).toBe("IngestBlockedByThreat");
     expect(error.pending?.token).toBe(TOKEN);
-    expect(error.pending?.resolutionKeys).toEqual([contradictionKey(CONTRADICTION), fallbackKeyOf(PLAIN)]);
+    expect(error.pending?.resolutionKeys).toEqual([fallbackKeyOf(BLOCKING), fallbackKeyOf(PLAIN)]);
     expect(error.pending?.remediation.map((entry) => entry.findingId)).toEqual(
       holds[0]?.findings.map((finding) => finding.id),
     );
@@ -346,7 +348,7 @@ describe("a review verdict holds the write instead of dead-ending (S1, S4)", () 
   });
 
   it("hands the hook the hold BEFORE discarding, and discards every handle after", async () => {
-    const { timeline } = await heldRefusal({ findings: [CONTRADICTED] });
+    const { timeline } = await heldRefusal({ findings: [BLOCKING] });
 
     // The hold is durable before the handles are released, so a process that died between the two
     // still left the record the decision will read (S4). Both compiles ran first: the `kg` finding
@@ -367,7 +369,7 @@ describe("a hook that throws fails closed", () => {
     const marker = new Error("the pending store refused the record");
 
     await expectHookFailure(
-      [CONTRADICTED],
+      [BLOCKING],
       { holdForReview: () => Promise.reject(marker) },
       marker,
     );
@@ -376,7 +378,7 @@ describe("a hook that throws fails closed", () => {
 
 describe("without a hook the refusal is what it was before the seam", () => {
   it("throws with no pending payload and leaves the transaction rolled back", async () => {
-    const { db, dimensions, input, timeline } = harness({ kg: [CONTRADICTED] });
+    const { db, dimensions, input, timeline } = harness({ kg: [BLOCKING] });
 
     const error = await refusalOf(ingestDimensions(db, STACK_ID, input, dimensions));
 
@@ -390,7 +392,7 @@ describe("without a hook the refusal is what it was before the seam", () => {
 
 describe("a suppressor filters the report the verdict is computed over (S5)", () => {
   it("commits when the suppressor drops every finding, and hands it stamped findings", async () => {
-    const { db, dimensions, input, timeline } = harness({ kg: [CONTRADICTED, PLAIN] });
+    const { db, dimensions, input, timeline } = harness({ kg: [BLOCKING, PLAIN] });
     const contexts: SuppressionContext[] = [];
 
     const outcome = await ingestDimensions(db, STACK_ID, input, dimensions, {
@@ -405,7 +407,7 @@ describe("a suppressor filters the report the verdict is computed over (S5)", ()
     expect(contexts).toHaveLength(1);
     expect(contexts[0]?.stackId).toBe(STACK_ID);
     expect(contexts[0]?.findings.map((finding) => finding.id)).toEqual(
-      stampLintFindingIds(STACK_ID, [CONTRADICTED, PLAIN]).map((finding) => finding.id),
+      stampLintFindingIds(STACK_ID, [BLOCKING, PLAIN]).map((finding) => finding.id),
     );
     // An emptied report is a `proceed`: the ingest commits exactly as it does with no findings.
     expect(outcome.dimensionRuns.map((run) => run.state)).toEqual(["committed", "committed"]);
@@ -414,7 +416,7 @@ describe("a suppressor filters the report the verdict is computed over (S5)", ()
 
   it("blocks on what the suppressor RETURNED, and the hold keeps only the remaining finding", async () => {
     const { error, holds, timeline } = await heldRefusal({
-      findings: [CONTRADICTED, PLAIN],
+      findings: [BLOCKING, PLAIN],
       suppressResolved: ({ findings }) =>
         Promise.resolve(findings.filter((finding) => finding.rule === PLAIN.rule)),
     });
@@ -462,7 +464,7 @@ describe("the report is stamped once, before the filter runs (S6)", () => {
 describe("a suppressor that throws fails closed", () => {
   it("surfaces its own error as the cause, and leaves nothing committed", async () => {
     const marker = new Error("the acceptance store could not be read");
-    const { db, dimensions, input, timeline } = harness({ kg: [CONTRADICTED] });
+    const { db, dimensions, input, timeline } = harness({ kg: [BLOCKING] });
 
     const settled = await settledOf(
       ingestDimensions(db, STACK_ID, input, dimensions, {
@@ -513,5 +515,14 @@ describe("a verdict that does not block never reaches the hook", () => {
     expect(afterPrepare(timeline)).toEqual(["wiki:commit", "kg:commit"]);
     expect(timeline.filter((entry) => entry === "transaction")).toHaveLength(1);
     expect(outcome.dimensionRuns.map((run) => run.state)).toEqual(["committed", "committed"]);
+  });
+});
+
+describe("the empty-evidence fingerprint is a persisted byte, not an implementation detail (S2)", () => {
+  it("keeps emitting the value live acceptances.json rows already carry", () => {
+    // Every `wf:` decision records this string. A different byte would silently make existing
+    // acceptances `stale` (`acceptance-store.ts:216`) and re-ask a human about a defect they
+    // already justified, so the value is pinned verbatim rather than compared to itself.
+    expect(EMPTY_EVIDENCE_FINGERPRINT).toBe("ev1:4f53cda18c2baa0c");
   });
 });
