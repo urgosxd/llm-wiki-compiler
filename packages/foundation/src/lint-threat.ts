@@ -20,12 +20,14 @@
  *
  * ## Why the value is STORED instead of derived
  *
- * The tempting design is a pure function `severity -> threat`, with no field at all. It fails on
- * one concrete requirement: this unit must be able to ship a blocking class that NO shipped rule
- * produces, and a derivation from `error` would produce it immediately. So the value is stored on
- * the finding, an absent value means "the default for my severity", and {@link threatOf} is the
- * ONE place that default is filled — a second copy of the table in the wiki linter and a third in
- * the KG linter is three tables free to disagree about the same document.
+ * The tempting design is a pure `severity -> threat` function, with no field at all. It fails on
+ * one requirement: when this unit landed it had to carry a blocking class no shipped rule produced
+ * yet, and an `error` derivation would have produced it immediately. So the value is stored on the
+ * finding, an absent value means "the default for my severity", and {@link threatOf} is the ONE
+ * place that default is filled; a second copy of the table in the wiki linter and a third in the KG
+ * linter would be three tables free to disagree about one document. That requirement is now met on
+ * purpose: `kg.relationship-cycle` in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`
+ * declares `HIGH` today via `lintKgStack`; a rule writes `threat`, never inferred from `severity`.
  *
  * ## Why `error` defaults to `MEDIUM`, and why `HIGH` is reachable ONLY by declaration
  *

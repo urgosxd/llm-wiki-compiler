@@ -24,11 +24,11 @@
  *
  * ## Why the dimensions are doubles, and why their finding shape is not invented
  *
- * No production rule declares a `HIGH` threat (`packages/llmwiki-kg/ts/src/core/lint/findings.ts`),
- * so a real KG run cannot block today; the fixture supplies the finding instead of pretending a
- * rule exists. Its shape is copied from `portFindings` (`dimensions/kg/index.ts`), which is what a
- * KG finding becomes on the way to the fold: `threat` passed THROUGH and `contradiction` ABSENT.
- * The absent `contradiction` is the whole point — it is what forces the `wf:` fallback in
+ * The one production rule that declares `HIGH` today is `kg.relationship-cycle`
+ * (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`), reached through `lintKgStack`:
+ * a real KG run CAN block, and only by a rule writing `threat`, never by `severity` inference.
+ * This case still supplies its own finding, shaped by `portFindings` (`dimensions/kg/index.ts`)
+ * at the fold: `threat` THROUGH, `contradiction` ABSENT — the absence forcing the `wf:` fallback in
  * `review-hold.ts:147-148`, the branch this file exists to prove by running it.
  */
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
