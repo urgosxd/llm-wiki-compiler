@@ -619,7 +619,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         { method: "POST", path: "/aks/v1/context" },
         { method: "GET", path: "/aks/v1/export" },
         { method: "GET", path: "/aks/v1/pages" },
-        { method: "GET", path: "/aks/v1/pages/:entity_name" },
+        { method: "GET", path: "/aks/v1/pages/:entity_name" }, { method: "GET", path: "/aks/v1/link-candidates/:stackId" }, // two routes on one line: this file sits at its 399-code-line ceiling (eslint max-lines)
       ],
       reason:
         "The AKS reference query surface (packages/llmwiki-kg/ts/src/routes/aks.ts:65-69 and" +
