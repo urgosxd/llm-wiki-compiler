@@ -73,6 +73,7 @@ gate or test pins that prose.
 - T4 — correct the `lint:update` description in AGENTS.md — S4 — route: worker — commit: 7a300132
 - T5 — run `pnpm run lint:update` once on the real baseline, capture diff and sha256 evidence — S1,S2,S3 — route: worker — commit: this commit (a commit cannot embed its own SHA; the SHA is reported in the handoff — see E4)
 - T6 — independent verification of the whole change (lint both modes, ratchet tests, `pnpm run typecheck:tests`, `pnpm exec tsc --noEmit`, `pnpm run fallow:ci`, `fallow audit --changed-since 377432a6`) — S1,S2,S3,S4 — route: gentle-ai-verify — commit: pending
+- T7 — pin the two gaps the verification proved by probe but no committed test held: an excess of N is never written as an absorbing `N`, and check mode never writes — S2,S3 — route: worker — commit: reported in the handoff (the SHA cannot live inside the commit it names)
 
 ## Log
 
@@ -241,3 +242,87 @@ baseline 0` — no absorbing count was written. The `candidate-store.ts max-line
 decrease diagnostic is GONE from check mode and cannot return: its allowance no longer exists in the
 baseline. The update run's own stderr reported only those same two excesses and no decrease, which is
 the same fact from the writing side.
+
+E5 — Evidence for T7/S2 and S3: two characterisation pins added to `scripts/lint-ratchet.test.ts`
+(existing seven cases untouched, file now 260 lines, no `any`). `never absorbs an excess of 3: three
+failure lines and a byte-identical baseline` seeds `counts: {}`, overwrites the existing scratch
+fixture with three long functions, runs `--update`, and asserts exit 1, three lines carrying
+`: 3 exceeds baseline 0`, and a baseline byte-identical to the seeded bytes — an excess of N is never
+written as an absorbing N. `fails on a live excess without writing the baseline or leaving an
+artefact` seeds `counts: {}` with two live violations, runs WITHOUT `--update`, and asserts exit 1,
+the excess diagnostic, unchanged baseline bytes, and an identical recursive directory listing of the
+scratch repository — a gate that must never mutate on a normal run.
+
+E5 (continued) — Non-vacuity by mutation, in a `mktemp -d` copy of the worktree only (the working
+tree was never mutated; the copy was removed afterwards). Mutation A, `applyUpdate`'s
+`writeBaseline(root, reducedDocument(snapshot, stored))` replaced by
+`writeBaseline(root, storedBaseline(snapshot))` — the refusal writes the live count:
+
+```text
+ FAIL  scripts/lint-ratchet.test.ts > lint-ratchet --update: the excess it refuses to record > never absorbs an excess of 3: three failure lines and a byte-identical baseline
+AssertionError: the refusal writes nothing at all: expected '{\n  "version": 1,\n  "typescript": "…' to be '{\n  "version": 1,\n  "typescript": "…' // Object.is equality
+
+- Expected
++ Received
+
+  {
+    "version": 1,
+    "typescript": "5.9.3",
+    "configuration": "f1553482ad740728da1df135e7d3b99ab7c6cbac3c776d8da8732012e6174a10",
+-   "counts": {}
++   "counts": {
++     "packages/demo/big.js max-lines-per-function": 3
++   }
+  }
+
+
+ ❯ scripts/lint-ratchet.test.ts:188:5
+    186|     const reported = run.stderr.split("\n").filter((line) => line.incl…
+    187|     expect(reported, "one line per unspent violation, never a single a…
+    188|     await expect(readFile(baseline, "utf8"), "the refusal writes nothi…
+       |     ^
+    189|   });
+    190| });
+```
+
+Mutation A also failed the other four excess cases (5 failed | 4 passed), as expected: the same write
+is on their path. Mutation B, restoring the script and making check mode call the writer
+(`if (!update) { writeBaseline(root, storedBaseline(snapshot)); assertNoRegression(snapshot, stored); }`),
+failed exactly one test (1 failed | 8 passed), the one that pins check mode:
+
+```text
+ FAIL  scripts/lint-ratchet.test.ts > lint-ratchet without --update > fails on a live excess without writing the baseline or leaving an artefact
+AssertionError: a check run never records what it refuses: expected '{\n  "version": 1,\n  "typescript": "…' to be '{\n  "version": 1,\n  "typescript": "…' // Object.is equality
+
+- Expected
++ Received
+
+  {
+    "version": 1,
+    "typescript": "5.9.3",
+    "configuration": "f1553482ad740728da1df135e7d3b99ab7c6cbac3c776d8da8732012e6174a10",
+-   "counts": {}
++   "counts": {
++     "packages/demo/big.js max-lines-per-function": 2
++   }
+  }
+
+
+ ❯ scripts/lint-ratchet.test.ts:243:5
+    241|     expect(run.status, "check mode is red while the excess stands").to…
+    242|     expect(run.stderr).toContain(`${LIVE_KEY}: 2 exceeds baseline 0`);
+    243|     await expect(readFile(baseline, "utf8"), "a check run never record…
+       |     ^
+    244|     expect(
+    245|       (await readdir(scratch, { recursive: true, encoding: "utf8" })).…
+```
+
+E5 (continued) — Checks on the real worktree after the mutation runs: `pnpm exec vitest run
+scripts/lint-ratchet.test.ts` 9 passed / 0 failed; `pnpm run lint` exit **1** with exactly the two
+`test/services/preview-readonly.test.ts` `no-restricted-imports` lines and nothing else;
+`pnpm run typecheck:tests` exit 0 (`2054 files checked; 234 baseline diagnostics in 85 files; no
+regression`); `pnpm exec tsc --noEmit` exit 0; `sha256sum eslint-baseline.json` still
+`25b9ed66fea138b51123808ee1f8e40ec8e32059410dc6c8276b7ae56917c2cb`; `git status --porcelain` showed
+only ` M scripts/lint-ratchet.test.ts` before the commit. No RED-before-GREEN is claimed for T7:
+these are characterisation pins for behaviour already implemented (D1), so non-vacuity was established
+by the two mutations above instead.

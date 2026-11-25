@@ -27,7 +27,7 @@
  * the drop is written, the excess is refused, and the exit code stays red.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +56,28 @@ const CONFIG = 'export default [{ rules: { "max-lines-per-function": ["error", {
 
 /** Two functions of three lines each, i.e. two violations of one key. */
 const FIXTURE = ["function first() {", "  return 1;", "}", "", "function second() {", "  return 2;", "}", ""].join("\n");
+
+/**
+ * Three functions of three lines each, i.e. one key with a live count of 3.
+ *
+ * The same fixture file, longer: an excess of several violations is the case where
+ * a careless writer swaps the count it is refusing for the count it measured, and
+ * that swap only shows up when the two numbers differ.
+ */
+const THREE_FUNCTION_FIXTURE = [
+  "function first() {",
+  "  return 1;",
+  "}",
+  "",
+  "function second() {",
+  "  return 2;",
+  "}",
+  "",
+  "function third() {",
+  "  return 3;",
+  "}",
+  "",
+].join("\n");
 
 /** One stored allowance map. */
 type Counts = Record<string, number>;
@@ -155,6 +177,16 @@ describe("lint-ratchet --update: the excess it refuses to record", () => {
     expect(run.stderr).toContain(`${LIVE_KEY}: 2 exceeds baseline 1`);
     await expect(readFile(baseline, "utf8")).resolves.toBe(seeded);
   });
+
+  it("never absorbs an excess of 3: three failure lines and a byte-identical baseline", async () => {
+    const seeded = await seedCounts({});
+    await writeFile(path.join(scratch, "packages", "demo", "big.js"), THREE_FUNCTION_FIXTURE, "utf8");
+    const run = runRatchet(["--update"]);
+    expect(run.status, "an excess of 3 is never recorded").toBe(1);
+    const reported = run.stderr.split("\n").filter((line) => line.includes(": 3 exceeds baseline 0"));
+    expect(reported, "one line per unspent violation, never a single absorbing line").toHaveLength(3);
+    await expect(readFile(baseline, "utf8"), "the refusal writes nothing at all").resolves.toBe(seeded);
+  });
 });
 
 describe("lint-ratchet --update: a tree that carries both drifts at once", () => {
@@ -200,6 +232,19 @@ describe("lint-ratchet without --update", () => {
     expect(run.status).toBe(1);
     expect(run.stdout).toBe("");
     expect(run.stderr).toBe(`${DEAD_KEY}: violations decreased from 1 to 0; drop the allowance with pnpm run lint:update\n`);
+  });
+
+  it("fails on a live excess without writing the baseline or leaving an artefact", async () => {
+    const seeded = await seedCounts({});
+    const before = await readdir(scratch, { recursive: true, encoding: "utf8" });
+    const run = runRatchet([]);
+    expect(run.status, "check mode is red while the excess stands").toBe(1);
+    expect(run.stderr).toContain(`${LIVE_KEY}: 2 exceeds baseline 0`);
+    await expect(readFile(baseline, "utf8"), "a check run never records what it refuses").resolves.toBe(seeded);
+    expect(
+      (await readdir(scratch, { recursive: true, encoding: "utf8" })).sort(),
+      "no temp, backup or partial file is left behind in the scanned repository",
+    ).toEqual([...before].sort());
   });
 });
 
