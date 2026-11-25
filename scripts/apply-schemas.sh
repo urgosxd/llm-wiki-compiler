@@ -95,6 +95,15 @@ readonly SCHEMA_FILES=(
   # (see the file) because the tenancy migration lists the tables that existed when it was
   # written.
   "packages/llmwiki-kg/db/migration_contradiction_registry.sql"
+  # Durable contradiction findings: one table the lint surface writes after an assessment, so a
+  # contradiction outlives the response that reported it. It references `public.stacks`, which
+  # `schema.sql` above creates, so it must follow it -- and it is ALSO mirrored into `schema.sql`,
+  # because that file is the container's own init script and a fresh volume never runs this list.
+  # Registered rather than mirrored-only for the reason stated above: an operator file the runner
+  # never applies is a deployment that silently misses the table. Its row-level-security policy
+  # travels with its DDL (see the file) because the tenancy migration lists the tables that existed
+  # when it was written.
+  "packages/llmwiki-kg/db/migration_contradiction_findings.sql"
   "packages/llmwiki-kg/db/migration_stack_ontology.sql"
   "packages/llmwiki-kg/db/migration_synthesize_descriptions.sql"
   # The inactivation flag for `stacks` (decision 1.3: deactivation is a flag, never a
@@ -166,6 +175,7 @@ readonly REQUIRED_TENANT_TABLES=(
   # were ABSENT from this list while `schema.sql` enabled RLS on all three, which meant the check
   # could never fail on them: the policy was written, mirrored, and never verified.
   "public.kg_classification_log"
+  "public.kg_contradiction_findings"
   "public.kg_evidence"
   "public.kg_finding_acceptances"
   "public.ontology_entities"

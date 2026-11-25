@@ -907,3 +907,63 @@ create policy tenant_isolation on contradiction_case_transitions
 drop policy if exists tenant_isolation on semantic_assessment_cache;
 create policy tenant_isolation on semantic_assessment_cache
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ============================================================
+-- GROUP 14: Contradiction findings
+-- ============================================================
+-- MIRRORED FROM `migration_contradiction_findings.sql`, in the same idempotent form and with the
+-- same effect. That file is the upgrade an existing database runs; this one is the container's init
+-- script, which is all a fresh volume gets. The column meanings, the idempotency argument and the
+-- evidence-binding rationale are documented in full in the migration file; the short version of the
+-- three decisions that are easy to "simplify" into a defect:
+--
+--   the finding is STORED because it cannot be recomputed
+--       every other rule's finding is a function of stored rows, so the next lint pass produces it
+--       again. `lintKgStack` cannot reach the contradiction engine (its `[Database, string]` arity
+--       is guarded by a type test), and that engine's answer costs a billed call, so without a row
+--       the finding is told to the user once and is unreachable forever.
+--
+--   `(stack_id, finding_id)` is the idempotency mechanism
+--       the id is the `kgf:` hash of the finding's own content, so the same contradiction assesses
+--       to the same id on every compile and a re-assessment upserts instead of appending. The Stack
+--       is in the key for the reason `kg_finding_acceptances` states: two Stacks holding one id hold
+--       two findings.
+--
+--   `first_seen_at` and `status` survive a re-assessment
+--       a re-assessment moves `last_seen_at` and increments `runs`; it must never move when the
+--       graph first disagreed, and never overwrite a human's decision about the finding.
+create table if not exists kg_contradiction_findings (
+    stack_id uuid not null references stacks(id) on delete cascade,
+    finding_id text not null,
+    rule text not null,
+    threat text not null,
+    tier text not null,
+    class text not null,
+    subject text not null,
+    message text not null,
+    -- The `ev1:` fingerprint of the change set the assessment judged
+    -- (`core/lint/contradiction-evidence.ts`, over `packages/foundation`'s ONE derivation). The
+    -- finding id hashes the finding's OWN fields and says nothing about the graph that produced
+    -- it, so a row carrying only the id would be an unfalsifiable claim.
+    evidence_fingerprint text not null,
+    status text not null default 'reported',
+    runs integer not null default 1,
+    first_seen_at timestamptz not null default now(),
+    last_seen_at timestamptz not null default now(),
+    primary key (stack_id, finding_id));
+
+-- Tenancy for the table above, in the same uniform id-only form every tenant relation uses.
+-- `migration_rls_tenancy.sql` lists the tables that existed when it was written, so this one would
+-- otherwise be the only `stack_id`-keyed relation in the schema with no policy -- and the tenant
+-- registration checks derive their population from the catalog
+-- (`scripts/apply-schemas.sh`, `test/schema/tenant-registration-coverage.test.ts`), so an ungoverned
+-- tenant table is a failure there rather than a smaller loop. FORCE matters because the application
+-- connects as the table OWNER in some deployments; a missing binding fails CLOSED, so the store
+-- binds `app.stack_id` before it writes or reads
+-- (`packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts`).
+alter table kg_contradiction_findings enable row level security;
+alter table kg_contradiction_findings force row level security;
+
+drop policy if exists tenant_isolation on kg_contradiction_findings;
+create policy tenant_isolation on kg_contradiction_findings
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
