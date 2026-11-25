@@ -46,6 +46,18 @@ LintResult is an exported @repo/wiki type; no in-repo consumer survives, but an 
 - L6 (writer, evidence): gates — `pnpm run typecheck:tests` 2068 files, 234 baseline diagnostics, no regression, exit 0; `pnpm exec tsc --noEmit` exit 0; `pnpm run lint` exit 0 with 554/393/420; `fallow audit --changed-since fd0f7ae5` exit 0, 12 changed files, no issues.
 - L7 (writer, evidence): commit `35d32b6` — `refactor(wiki): drop the unproduced LintResult.contradiction field`. `git diff --stat fd0f7ae5..HEAD`: 12 files changed, 261 insertions(+), 643 deletions(-).
 - L8 (writer, evidence): merged `main` into `chore/wiki-contradiction-field`. `git fetch origin main` answered `6b1144cc`, which is already an ANCESTOR of this branch's base `fd0f7ae5`, so the ref that names the new main is the local `refs/heads/main` = `618c00a6`; `git merge main --no-edit` merged it. Merge commit `6b5113a6` (parents `5e5a68ab` + `618c00a6`), so the merged upstream commit IS `618c00a6`. NO conflicts, textual or semantic: the two commits it brought are `725d21ca` (`.github/scripts/docker-images-check.sh`, `odd/tasks/ci-union-tool-names.md`) and `618c00a6` (`test/artifact/docker-images-check-union-record.test.ts`, the CI union-record drift test); 3 files, 251 insertions(+), 30 deletions(-). The drift test reads the CI image's tool-name union record and touches nothing on this change's surface — no `packages/**` file, no `mcp/tools.ts`, no `test/mcp/union-inventory.ts`, no parity golden — so it does not read, pin or invalidate the removed field or the prose in L9.
+  - MERGE RECORD, corrected. The earlier record naming `6b5113a6` as the merge commit is SUPERSEDED by
+    `dc7f263c86fc56847e402e6f1e19ef270299917f`: `6b5113a6` is merely an ancestor of the merge that landed, and
+    `dc7f263c` is the merge HEAD actually carries (`Merge branch 'main' into chore/wiki-contradiction-field`, parents
+    `641eaf6b3ce2e81fcafae81582c0e0214575d7e9` = this branch's last commit, `49a649a4`'s child, and
+    `6cefc32e6aa516a9b3a4ec735c6989a4e77c9c55` = main's tip). Every later citation uses `dc7f263c`.
+  - MERGE RECORD, surface proof. The merge touched NONE of this change's surface, proven by diffing what the merged
+    side actually brought: `git diff --name-status 618c00a6..6cefc32e` yields 17 paths, and all of them are under
+    `odd/tasks/contradiction-engine.md` or `packages/llmwiki-kg/ts/src/core/{contradiction,semantic}/**` (that one task
+    doc, 4 modified + 4 added files under `contradiction/`, 3 modified + 1 added under `semantic/`).
+    `git diff --name-status 618c00a6..6cefc32e | grep -cE '^(packages/wiki/|packages/api/src/|test/)'` answers `0`,
+    so no `packages/wiki/` file, no `packages/api/src/` file and no root `test/` file moved. The removed field, its
+    readers, the L9 prose and every frozen surface therefore survive the merge untouched by it.
 - L9 (writer, evidence): prose the removal made FALSE, comments and strings only, no behaviour. Sites and their OLD → NEW text:
   - `packages/wiki/src/mcp/flow-surface.ts:265-266` (the `NO_CONTRADICTION_CASE_TRANSPORT` reason string). OLD: "the `cck:` key and its `ev1:` fingerprint live in packages/wiki/src/linter/contradiction-key.ts, the contradicted-page rule emits a lint result …". NEW: "the `cck:` key and its `ev1:` fingerprint come from @repo/foundation (packages/foundation/src/contradiction-key.ts), the contradicted-page rule emits a lint result …". Its doc comment above says the same and was reworded to name `@repo/foundation` and the local prefix re-export.
   - `packages/wiki/src/mcp/flow-surface.ts:457-458`, the `contradiction_cases` entry's `evidence`, carried the same false claim and was fixed with it. OLD: "the `cck:` key and its `ev1:` fingerprint exist (packages/wiki/src/linter/contradiction-key.ts)". NEW: "… exist (packages/foundation/src/contradiction-key.ts; the wiki keeps only the prefix re-export)".
@@ -78,3 +90,26 @@ LintResult is an exported @repo/wiki type; no in-repo consumer survives, but an 
     - `contradiction_cases` evidence `:459-461` "No transport serves a case on either dimension: the `cck:` key and its `ev1:` fingerprint exist (packages/foundation/src/contradiction-key.ts; the wiki keeps only the prefix re-export), and the persisted" against the same `:50`, `:56`, `:95`, `:112` and `linter/contradiction-key.ts:29`.
     - evidence `:464` cites `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129` for `kg.relationship-cycle`; `:129` is `threat: "HIGH",`, the finding literal is built at `:113` with `rule: KG_RELATIONSHIP_CYCLE_RULE`, and `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:104` defines `export const KG_RELATIONSHIP_CYCLE_RULE = "kg.relationship-cycle";`. It is the only `threat: "HIGH"` in KG non-test source and there is none in `packages/wiki/src` non-test source.
   - Every symbol the two sentences name exists at the cited path, every cited path exists, and no sentence was contradicted, so no source file was changed by this check.
+- L13 (writer, evidence): LOAD-GUARD BREACH in this unit's own gate runs, recorded plainly rather than softened into
+  "load was elevated". Two test/lint batches were STARTED at 1-min load average `8.96` and `8.02`, both of them ABOVE the
+  host ceiling of `8`. The guard said SKIP and those two batches ran anyway. Every batch that ran ran to completion and
+  passed; NOTHING was skipped, so no gate result is missing. The other readings taken around them were `5.73`, `6.66`,
+  `7.07`, `7.15` and `6.70`, all under the ceiling. The ceiling exists because concurrent verification runs on this host
+  have produced FALSE REDS: a failure observed while another heavy run competed for CPU is not attributable to the tree
+  under test without a clean re-run, so a red seen over the guard is not a verdict. A run started over the guard is
+  therefore LOWER-QUALITY EVIDENCE, not evidence of failure — the passes above certify nothing on their own, and a red
+  from those windows would equally have certified nothing. The gate results stand because the final certification
+  re-runs everything under the guard, not because those two batches happened to pass.
+- L14 (writer, evidence): NAMED FOLLOW-UP, UNVERIFIED, expressly NOT FIXED here, and NOT caused by this branch. The
+  differential harness's baseline partitions survivors against the hold's per-key fingerprint — the `""` sentinel —
+  while the production filter fingerprints the same finding with `findingEvidenceFingerprint` (`ev1:` family), so one
+  stored record reads `stale` on the harness path and `live` on the production path, and a harness that classifies
+  differently from production is a machine for faking green. The two call sites, on the MERGED tree `dc7f263c`, with
+  the line numbers read at that commit:
+  - `packages/wiki/src/dimensions/review-hold.ts:268-271` — `function fingerprintOf(stamped: IdentifiedLintResult): string {` / `void stamped;` / `return NO_CONTRADICTION_EVIDENCE_FINGERPRINT;` / `}`. The value it answers with is declared at `:226` `const NO_CONTRADICTION_EVIDENCE_FINGERPRINT = "";`, and it reaches a hold through `resolutionsOf` at `:296` `evidenceFingerprints.push(fingerprintOf(finding));`.
+  - `packages/wiki/src/dimensions/review-hold.ts:250-253` — `export function findingEvidenceFingerprint(stamped: IdentifiedLintResult): string {` / `// @cite-anchor: finding-evidence-fingerprint` / `void stamped;` / `return EMPTY_EVIDENCE_FINGERPRINT;` — the `ev1:` value (`EMPTY_EVIDENCE_FINGERPRINT`, `:236`) that production compares a record against, consumed by the production filter at `packages/wiki/src/services/resolution/suppression.ts:79` `const state = acceptanceState(record, findingEvidenceFingerprint(finding));`.
+  Both spans were observed at `dc7f263c` before being written here, and both match the second-hand figures
+  (`~250-253` and `~268-271`), so no earlier figure needs correcting; the production consumption is `suppression.ts:79`,
+  not a third site inside `review-hold.ts`. Whether the harness should adopt `findingEvidenceFingerprint` or production
+  should adopt the sentinel is that follow-up's decision — changing either one HERE would make the differential
+  disagree with itself in the middle of the unit it certifies.
