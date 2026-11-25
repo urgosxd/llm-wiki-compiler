@@ -26,9 +26,9 @@ cache key.
 
 ## Tasks
 
-- **T1** — S1, S2, S5. This document: the criterion quoted, the operational definition quoted, the consumer set recorded with the failure mode each one does NOT have. No commit (documentation of the decision, carried by the unit). **Done** — S1 and S2 are quoted verbatim in `## Specs`, and the consumer table with the failure mode each entry does NOT have is L2. Commit: c26cf79a2e24bca287d1c139ae3fdd0da987f856
-- **T2** — S3. `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`: the finding's threat literal becomes `MEDIUM`; the pre-existing assertions that pin `HIGH` are updated in the same unit. **Done** — the literal at `graph-cycles.ts:129` reads `threat: "MEDIUM"` (line count unchanged), and every assertion that pinned the old tier was rewritten to the new truth instead of deleted (L4). Observed through the public surfaces: `mcp/lint-kg.test.ts` serves `MEDIUM` over real rows (11 passed), `routes/ingest/verdict-gate.test.ts` reads the shipped value off the constructor (5 passed). Commit: c26cf79a2e24bca287d1c139ae3fdd0da987f856
-- **T3** — S4. Pin A (`core/lint/graph-cycles.test.ts`): a cycle over a declared acyclic type yields threat exactly `MEDIUM`, through the detector over stored rows. Pin B (`packages/wiki/src/dimensions/ingest-verdict-cycle.test.ts`): a cycle-only KG finding set is committed, not refused, while a different HIGH finding still refuses. **Done** — both pinning suites are green on their own merits, run together in one `./node_modules/.bin/vitest run … --maxWorkers=2` invocation: `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.test.ts` 3 passed and `packages/wiki/src/dimensions/ingest-verdict-cycle.test.ts` 3 passed, inside the 31-file/169-test gate run recorded in L5. Commit: c26cf79a2e24bca287d1c139ae3fdd0da987f856
+- **T1** — S1, S2, S5. This document: the criterion quoted, the operational definition quoted, the consumer set recorded with the failure mode each one does NOT have. No commit (documentation of the decision, carried by the unit). **Done** — S1 and S2 are quoted verbatim in `## Specs`, and the consumer table with the failure mode each entry does NOT have is L2. Commit: 3df291b89e25cb406152b0c2d85cd090ab968dda
+- **T2** — S3. `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`: the finding's threat literal becomes `MEDIUM`; the pre-existing assertions that pin `HIGH` are updated in the same unit. **Done** — the literal at `graph-cycles.ts:129` reads `threat: "MEDIUM"` (line count unchanged), and every assertion that pinned the old tier was rewritten to the new truth instead of deleted (L4). Observed through the public surfaces: `mcp/lint-kg.test.ts` serves `MEDIUM` over real rows (11 passed), `routes/ingest/verdict-gate.test.ts` reads the shipped value off the constructor (5 passed). Commit: 3df291b89e25cb406152b0c2d85cd090ab968dda
+- **T3** — S4. Pin A (`core/lint/graph-cycles.test.ts`): a cycle over a declared acyclic type yields threat exactly `MEDIUM`, through the detector over stored rows. Pin B (`packages/wiki/src/dimensions/ingest-verdict-cycle.test.ts`): a cycle-only KG finding set is committed, not refused, while a different HIGH finding still refuses. **Done** — both pinning suites are green on their own merits, run together in one `./node_modules/.bin/vitest run … --maxWorkers=2` invocation: `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.test.ts` 3 passed and `packages/wiki/src/dimensions/ingest-verdict-cycle.test.ts` 3 passed, inside the 31-file/169-test gate run recorded in L5. Commit: 3df291b89e25cb406152b0c2d85cd090ab968dda
 
 ## Log
 
@@ -292,7 +292,54 @@ pins them, none is in this unit's surface):
 ("A production rule DOES declare `HIGH` …"). Each says the demoted rule still declares the blocking
 tier; each should read the census stated above.
 
-Commit: c26cf79a2e24bca287d1c139ae3fdd0da987f856 — the SHA of the commit this log entry was folded into (the `--amend --no-edit` that records this line re-derives HEAD, so the final HEAD is this SHA's successor).
+Commit: 3df291b89e25cb406152b0c2d85cd090ab968dda — the unit's single commit on this branch. The SHA
+this line originally carried (`c26cf79a…`) was a pre-amend object the fold replaced, so it named nothing
+reachable here; the amend that recorded it is L7's subject.
+
+**L7** — TRUTH-FIXUP after an independent acceptance review, carried by the commit whose parent is
+`3df291b89e25cb406152b0c2d85cd090ab968dda`. Four statements were false as of L5 and are corrected here,
+so every sentence in the tree is true at the new commit. Nothing behavioural moved: comments, document
+prose and one document field only — no logic, no assertion, no schema, no type signature, no line count.
+
+1. `docs/ingest-api-contract.md:1414-1417` said `lint-stack.ts:103-108` "still names
+   `kg.relationship-cycle` as a declaring rule, and that sentence is stale". False about the file it
+   cited: the same commit had rewritten `lint-stack.ts:101-114` to `UNREACHABLE TODAY` with the rule
+   reporting its cycle at `MEDIUM`. It now re-points to `:104-111` and states what that comment says.
+2. `docs/high-threat-resolutions.md:380-383` made the same claim ("it still names … declares `HIGH`").
+   It now records that no clause of that comment is stale, naming `UNREACHABLE TODAY` and `MEDIUM`.
+3. `packages/foundation/src/lint-threat.ts:28-30` — a SHIPPED module doc comment said
+   `kg.relationship-cycle` "declares `HIGH` today via `lintKgStack`". It now states the census: the
+   rule reports `MEDIUM`, since nothing assumes acyclicity, and the contradiction engine is the rule
+   being wired as the sole `HIGH` producer. Prose only, and LINE-COUNT NEUTRAL on purpose: `:63` and
+   `:94-98` are cited by both `flow-surface.ts` registers, which this unit may not edit.
+4. This document recorded `Commit: c26cf79a…`, a pre-amend object that does not exist on this branch.
+   Every occurrence now names `3df291b8…`, the branch's real commit.
+
+Stale test-file HEADERS from the same census, corrected in the same commit because a comment stating a
+false tier is the same defect: `packages/api/src/host/api-resolutions.test.ts:15-17`,
+`packages/api/src/host/kg-block-preview-reachability.test.ts:27-29`,
+`packages/api/src/lint-verdict.test.ts:40-44`,
+`packages/llmwiki-kg/ts/src/routes/ingest/compile-lint-after-graph.test.ts:144-146` and `:378-379`. Every
+one of those line sites was read first and confirmed to be a comment; no assertion was touched.
+
+STILL FALSE, named as follow-ups because they sit outside this unit's edit surface: the same sentence
+as (3) survives at `packages/wiki/src/mcp/resolutions.test.ts:24`,
+`packages/wiki/src/services/ingest/resolution-hold.test.ts:28`,
+`packages/wiki/src/dimensions/kg/commit-findings.test.ts:17` and `:112` (a comment above an assertion,
+not the assertion), `packages/wiki/src/dimensions/cross-dimension-lint-order.test.ts:10`,
+`packages/llmwiki-kg/ts/src/core/lint/lint-verdict.test.ts:17` and `test/lint-threat-blocking.test.ts:19`.
+The first `packages/wiki/**` site is the one the owner's lift deliberately left out.
+
+KNOWN MESSAGE INACCURACY, not rewritten because history is not rewritten here: the previous commit's
+message cites `:184-263` for the fourth flow-surface drive; L6's shared helper moved the span, and both
+registers plus this document carry `:201-277`.
+
+NAMED FOLLOW-UP, not a falsehood and not repaired here: L5 replaced the `HIGH_DENIAL` pin in
+`packages/api/src/parity/flow-surface-parity.test.ts` and, with it, the inverse guard — a future sentence
+claiming a `HIGH` producer that does not exist would now fail nothing. The census pin that replaced it
+scans the two rule trees for `threat: "HIGH"` and catches a shipped rule, not prose.
+
+Commit: the truth-fixup commit whose parent is `3df291b89e25cb406152b0c2d85cd090ab968dda`.
 
 **L6** — The pre-commit gate blocked the commit on a fallow duplication finding, the owner approved one
 surgical fix, and the citation was re-derived from the shifted file.

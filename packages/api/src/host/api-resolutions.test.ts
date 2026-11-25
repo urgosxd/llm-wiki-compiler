@@ -12,9 +12,9 @@
  *
  * ## Why a blocked ingest is INJECTED at the service seam
  *
- * A production rule DOES declare `HIGH` — `kg.relationship-cycle` in
- * `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` via `lintKgStack`; only a written `threat`
- * reaches it, never inferred from `severity`. This file measures the route mapping — status, body,
+ * No shipped rule declares `HIGH` today — `kg.relationship-cycle` in
+ * `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` reports its cycle at `MEDIUM` through
+ * `lintKgStack`, and only a written `threat` reaches it. This file measures the route mapping — status, body,
  * busy and ordinary-failure branches — so `ingestSource` is replaced by a REAL
  * `IngestBlockedByThreat` on a store-built `pending` record; a provoked cyclic KG stack would measure the detector, not the route.
  *

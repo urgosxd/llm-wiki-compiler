@@ -1411,9 +1411,9 @@ runner; both omit the `runOptions` argument, so what runs is the wiki dimension'
    whose `threatOf(finding) === "HIGH"` filter (`packages/foundation/src/lint-verdict.ts:117`)
    returns `review`; `refuseUnlessClear`
    (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#refuse-unless-clear`) turns that into
-   the `409` (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`). `lint-stack.ts:103-108`
-   still names `kg.relationship-cycle` as a declaring rule, and that sentence is stale: no rule
-   declares it, and no severity yields `HIGH`
+   the `409` (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`). `lint-stack.ts:104-111`,
+   the comment on that field, marks it `UNREACHABLE TODAY` for the same reason — `kg.relationship-cycle`
+   reports its cycle at `MEDIUM` — so no shipped rule declares `HIGH`, and no severity yields it
    (`packages/foundation/src/lint-threat.ts:94-98`).
 
 Write the client for both blocks; do not ship a UX that depends on seeing one.

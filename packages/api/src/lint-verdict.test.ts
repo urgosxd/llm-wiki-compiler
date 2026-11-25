@@ -37,11 +37,11 @@
  *
  * ## Why `dismiss` is declared here and produced nowhere (S5)
  *
- * `dismiss` belongs with the human-review store, deferred and outside this unit. `HIGH` is not
- * unproduced: `kg.relationship-cycle`, in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`,
- * declares it via `lintKgStack`, and only a written `threat` reaches it, never a `severity`
- * inference. This unit produces the other two decisions, proved over a matrix, beside a source
- * scan of the real files rather than a `grep` absence claim in a comment.
+ * `dismiss` belongs with the human-review store, deferred and outside this unit. `HIGH` is unproduced
+ * today — `kg.relationship-cycle`, in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`,
+ * reports `MEDIUM` via `lintKgStack`, and only a written `threat` reaches the tier,
+ * never a `severity` inference. This unit produces the other two decisions, proved over a matrix,
+ * beside a source scan of the real files rather than a `grep` absence claim in a comment.
  *
  * ## Why every case goes through the public door
  *

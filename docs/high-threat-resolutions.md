@@ -378,9 +378,9 @@ is deliberate", and the paragraph under it quoted the verdict field's own commen
 (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict`) saying the decision was
 "COMPUTED AND NOT ENFORCED". Neither string survives in that file: `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict` is what the
 comment says now (ENFORCED on the graph the compile produced, only a `HIGH` refusing), and neither
-was wrong about the code it described. One clause of that comment is stale and is corrected here
-rather than trusted: it still names `kg.relationship-cycle` as a rule that declares `HIGH`, and
-that rule is `MEDIUM` now (the status paragraph above states the current tier). The ingest committed
+was wrong about the code it described. No clause of that comment is stale today: it reads
+`UNREACHABLE TODAY` and records that `kg.relationship-cycle` reports its cycle at `MEDIUM` (the
+status paragraph above states the current tier). The ingest committed
 entities and relationships through `prepareIngest`
 (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts#prepare-ingest`) BEFORE it classified them,
 so a refusal after that commit would have written graph rows while telling the caller the
