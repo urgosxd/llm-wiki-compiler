@@ -22,50 +22,40 @@
 import { describe, expect, it } from "vitest";
 
 import { candidatePairs } from "./candidates.js";
+import {
+  FIXTURE_MODEL,
+  changeFor,
+  contradictionAnswer,
+  fanOutEdges,
+  fixtureEdge,
+  usagePair,
+} from "./contradiction-test-fixtures.js";
 import { evaluateCandidates } from "./evaluate.js";
-import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../jev/doubles.js";
-import type { JevDecisionResponse } from "../jev/types.js";
+import { scriptedJevClient } from "../jev/doubles.js";
 import type { ContradictionCandidate, GraphChange, RelationshipEdge } from "./types.js";
 
-const STACK = "stack-1";
-const MODEL = "jev-test";
-
 /** The compile's change set: Ada was touched, and her two usage edges came back. */
-const CHANGE: GraphChange = { stackId: STACK, touchedEntityIds: ["ent-ada"], writtenRelationships: 2 };
+const CHANGE: GraphChange = changeFor(["ent-ada"]);
 
-/** One edge from the compile's neighbourhood. */
-function edge(id: string, type: string, toEntityId: string): RelationshipEdge {
-  return { id, stackId: STACK, fromEntityId: "ent-ada", toEntityId, type };
-}
-
-/** The functional collision retrieval emits: one subject, one predicate, two objects. */
-function usagePair(): readonly RelationshipEdge[] {
-  return [edge("e1", "uses", "obj-redis"), edge("e2", "uses", "obj-postgres")];
-}
-
-/** The one candidate the usage pair retrieves. */
+/**
+ * The one candidate a fixture retrieves, or a loud failure.
+ *
+ * @param edges - The edges to group; the usage pair by default.
+ * @returns The single candidate they collide into.
+ */
 function onlyCandidate(edges: readonly RelationshipEdge[] = usagePair()): ContradictionCandidate {
   const [candidate] = candidatePairs(edges, CHANGE);
   if (candidate === undefined) throw new Error("the fixture no longer collides");
   return candidate;
 }
 
-/** A vendor-shaped response whose classification answer is `direct_contradiction`. */
-function contradicting(confidence = 0.9): JevDecisionResponse {
-  return vendorResponse({
-    classification: choiceAnswer("direct_contradiction", { direct_contradiction: 0.8, compatible: 0.2 }, confidence),
-    severity: choiceAnswer("severe", { severe: 0.8, moderate: 0.2 }, 0.9),
-    sufficiency: noulAnswer(0.9),
-  });
-}
-
 describe("a declared multi-valued predicate costs nothing (S15)", () => {
   it("spends zero decide calls and reports no assessment for the declared pair", async () => {
-    const client = scriptedJevClient([contradicting()]);
+    const client = scriptedJevClient([contradictionAnswer()]);
 
     const assessments = await evaluateCandidates([onlyCandidate()], {
       client,
-      model: MODEL,
+      model: FIXTURE_MODEL,
       multiValuedPredicates: ["uses"],
     });
 
@@ -77,12 +67,12 @@ describe("a declared multi-valued predicate costs nothing (S15)", () => {
     // Two collisions, one per predicate: the declaration names one of them, and the
     // pair it does not name must still be assessed. A suppression that swallowed the
     // whole neighbourhood would look identical from a single-predicate fixture.
-    const edges = [...usagePair(), edge("e3", "lives_in", "obj-berlin"), edge("e4", "lives_in", "obj-lisbon")];
-    const client = scriptedJevClient([contradicting()]);
+    const edges = [...usagePair(), fixtureEdge("e3", "lives_in", "obj-berlin"), fixtureEdge("e4", "lives_in", "obj-lisbon")];
+    const client = scriptedJevClient([contradictionAnswer()]);
 
     const assessments = await evaluateCandidates(candidatePairs(edges, CHANGE), {
       client,
-      model: MODEL,
+      model: FIXTURE_MODEL,
       multiValuedPredicates: ["uses"],
     });
 
@@ -94,20 +84,20 @@ describe("a declared multi-valued predicate costs nothing (S15)", () => {
 
 describe("an UNKNOWN cardinality reaches the model (S15)", () => {
   it("asks exactly once and keeps the model's contradiction when nothing is declared", async () => {
-    const client = scriptedJevClient([contradicting()]);
+    const client = scriptedJevClient([contradictionAnswer()]);
 
-    const [assessment] = await evaluateCandidates([onlyCandidate()], { client, model: MODEL });
+    const [assessment] = await evaluateCandidates([onlyCandidate()], { client, model: FIXTURE_MODEL });
 
     expect(client.requests).toHaveLength(1);
     expect(assessment?.assessment.classification).toBe("direct_contradiction");
   });
 
   it("asks exactly once when both declarations are present but empty", async () => {
-    const client = scriptedJevClient([contradicting()]);
+    const client = scriptedJevClient([contradictionAnswer()]);
 
     const [assessment] = await evaluateCandidates([onlyCandidate()], {
       client,
-      model: MODEL,
+      model: FIXTURE_MODEL,
       exclusivePredicates: [],
       multiValuedPredicates: [],
     });
@@ -119,11 +109,11 @@ describe("an UNKNOWN cardinality reaches the model (S15)", () => {
 
 describe("a declared single-valued predicate reaches the model (S15, S14)", () => {
   it("asks exactly once and keeps the model's contradiction", async () => {
-    const client = scriptedJevClient([contradicting()]);
+    const client = scriptedJevClient([contradictionAnswer()]);
 
-    const [assessment] = await evaluateCandidates([onlyCandidate()], {
+    const [assessment] = await evaluateCandidates([onlyCandidate(fanOutEdges(2))], {
       client,
-      model: MODEL,
+      model: FIXTURE_MODEL,
       exclusivePredicates: ["uses"],
     });
 

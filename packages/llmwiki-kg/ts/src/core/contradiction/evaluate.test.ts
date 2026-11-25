@@ -35,25 +35,25 @@
 import { describe, expect, it } from "vitest";
 
 import { candidatePairs } from "./candidates.js";
+import {
+  FIXTURE_MODEL as MODEL,
+  FIXTURE_STACK as STACK,
+  changeFor,
+  contradictionAnswer,
+  fanOutEdges,
+  fixtureEdge as edge,
+  fixedEdgeSource as StubEdgeSource,
+} from "./contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { normalizeEdge } from "./normalize.js";
 import { evaluateCandidates, runContradictionEngine } from "./evaluate.js";
-import type { RelationshipEdgeSource } from "./neighbourhood.js";
 import { assessSemanticConflict } from "../semantic/assess.js";
 import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../jev/doubles.js";
 import type { JevDecisionResponse } from "../jev/types.js";
 import type { ContradictionCandidate, GraphChange, RelationshipEdge } from "./types.js";
 
-const STACK = "stack-1";
-const MODEL = "jev-test";
-
-/** One edge from the compile's neighbourhood. */
-function edge(id: string, type: string, toEntityId: string): RelationshipEdge {
-  return { id, stackId: STACK, fromEntityId: "ent-ada", toEntityId, type };
-}
-
 /** The compile's change set: Ada was touched, nothing else was. */
-const CHANGE: GraphChange = { stackId: STACK, touchedEntityIds: ["ent-ada"], writtenRelationships: 2 };
+const CHANGE: GraphChange = changeFor(["ent-ada"]);
 
 /** A vendor-shaped response whose classification answer is deliberately not the default. */
 function respond(confidence = 0.42): JevDecisionResponse {
@@ -64,25 +64,8 @@ function respond(confidence = 0.42): JevDecisionResponse {
   });
 }
 
-/** A relationship source that returns a fixed edge list and counts its reads. */
-class StubEdgeSource implements RelationshipEdgeSource {
-  calls = 0;
-  private readonly rows: readonly RelationshipEdge[];
-
-  constructor(rows: readonly RelationshipEdge[]) {
-    this.rows = rows;
-  }
-
-  edgesFor(): Promise<readonly RelationshipEdge[]> {
-    this.calls += 1;
-    return Promise.resolve(this.rows);
-  }
-}
-
 /** `count` edges from one subject to distinct objects, i.e. C(count, 2) candidates. */
-function fanOut(count: number): readonly RelationshipEdge[] {
-  return Array.from({ length: count }, (_, index) => edge(`e${index}`, "works_at", `obj-${String(index)}`));
-}
+const fanOut = fanOutEdges;
 
 /** The candidates one edge set retrieves under {@link CHANGE}. */
 function candidatesOf(edges: readonly RelationshipEdge[]): readonly ContradictionCandidate[] {
@@ -92,7 +75,7 @@ function candidatesOf(edges: readonly RelationshipEdge[]): readonly Contradictio
 describe("runContradictionEngine: the switch comes before everything (S10)", () => {
   it("returns nothing, asks nothing and does not even read the neighbourhood when disabled", async () => {
     const client = scriptedJevClient([respond()]);
-    const source = new StubEdgeSource(fanOut(3));
+    const source = StubEdgeSource(fanOut(3));
     const config = parseContradictionEngineConfig({});
 
     const results = await runContradictionEngine({ change: CHANGE, source }, { config, client, model: MODEL });
@@ -118,9 +101,9 @@ function enabledConfig() {
 }
 
 describe("runContradictionEngine: one candidate, exactly one decision (S6, S8)", () => {
-  it("returns one assessment for one colliding pair and asks the classifier once", async () => {
-    const client = scriptedJevClient([respond()]);
-    const source = new StubEdgeSource(fanOut(2));
+  it("returns one finding for one colliding pair and asks the classifier once", async () => {
+    const client = scriptedJevClient([contradicting()]);
+    const source = StubEdgeSource(fanOut(2));
 
     const results = await runContradictionEngine(
       { change: CHANGE, source },
@@ -128,6 +111,7 @@ describe("runContradictionEngine: one candidate, exactly one decision (S6, S8)",
     );
 
     expect(results.assessments).toHaveLength(1);
+    expect(results.severity).toEqual({ minConfidence: 0, assessedFindings: 1, keptFindings: 1, droppedFindings: 0 });
     expect(client.requests).toHaveLength(1);
     expect(results.assessments[0]?.assessment.evidenceIds).toEqual([]);
   });
@@ -178,7 +162,7 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
     const client = scriptedJevClient([respond()]);
 
     const results = await runContradictionEngine(
-      { change: CHANGE, source: new StubEdgeSource([]) },
+      { change: CHANGE, source: StubEdgeSource([]) },
       { config: enabledConfig(), client, model: MODEL },
     );
 
@@ -193,7 +177,7 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
     const unrelated = [edge("e1", "works_at", "obj-1"), edge("e2", "lives_in", "obj-1")];
 
     const results = await runContradictionEngine(
-      { change: CHANGE, source: new StubEdgeSource(unrelated) },
+      { change: CHANGE, source: StubEdgeSource(unrelated) },
       { config: enabledConfig(), client, model: MODEL },
     );
 
@@ -206,11 +190,7 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
 
 /** A vendor-shaped response whose classification answer is deliberately `direct_contradiction`. */
 function contradicting(): JevDecisionResponse {
-  return vendorResponse({
-    classification: choiceAnswer("direct_contradiction", { direct_contradiction: 0.8, compatible: 0.2 }, 0.9),
-    severity: choiceAnswer("severe", { severe: 0.8, moderate: 0.2 }, 0.9),
-    sufficiency: noulAnswer(0.9),
-  });
+  return contradictionAnswer();
 }
 
 /** Two edges under one ASSERTION-shaped predicate, i.e. exactly what retrieval emits. */
@@ -224,7 +204,7 @@ async function engineVerdict(env: Record<string, string>): Promise<string | unde
   const config = parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1", ...env });
   const [result] = (
     await runContradictionEngine(
-      { change: CHANGE, source: new StubEdgeSource(usagePair()) },
+      { change: CHANGE, source: StubEdgeSource(usagePair()) },
       { config, client, model: MODEL },
     )
   ).assessments;

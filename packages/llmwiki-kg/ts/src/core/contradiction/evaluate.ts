@@ -78,6 +78,8 @@ import { isDeclaredMultiValued } from "../semantic/guards.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { JevDecisionClient } from "../jev/types.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS, selectCandidatePairs } from "./candidates.js";
+import { DEFAULT_MIN_REPORTED_CONFIDENCE, keepsFinding } from "./severity.js";
+import type { SeverityGateRecord } from "./severity.js";
 import type { ContradictionEngineConfig } from "./engine-config.js";
 import type { RelationshipEdgeSource } from "./neighbourhood.js";
 import { normalizeEdge } from "./normalize.js";
@@ -143,19 +145,51 @@ export interface CandidateTruncation {
   readonly droppedCandidates: number;
 }
 
-/** What one run of the engine produced (S16). */
+/** What one run of the engine produced (S16, S17). */
 export interface EngineRunResult {
   /**
-   * One assessment per evaluated candidate, in the candidate input order.
+   * The FINDINGS: one assessment per evaluated candidate that the severity gate kept,
+   * in the candidate input order.
    *
-   * Fewer than `truncation.keptCandidates` when a caller declaration settled a pair
-   * for free: see {@link EngineRunResult.suppressedCandidates}.
+   * Fewer than `truncation.keptCandidates` when a caller declaration settled a pair for
+   * free ({@link EngineRunResult.suppressedCandidates}) or the gate withheld an
+   * assessment ({@link EngineRunResult.severity}). The three counts reconcile, so no
+   * candidate is ever dropped without a number saying so.
    */
   readonly assessments: readonly CandidateAssessment[];
   /** What the pair budget admitted and what it removed. */
   readonly truncation: CandidateTruncation;
   /** Candidates a cardinality declaration settled without a request (S15). */
   readonly suppressedCandidates: number;
+  /** What the severity gate kept and what it withheld (S17). */
+  readonly severity: SeverityGateRecord;
+}
+
+/**
+ * Applies the severity gate to the assessments and reports what it removed (S17).
+ *
+ * Applied AFTER the spend, deliberately: this is a reporting decision, so it can never
+ * change what a run costs — only what it says. Keeping that separation is what lets the
+ * gate's default stay permissive without making the spend depend on a threshold.
+ *
+ * @param assessments - The assessments the classifier produced, in candidate order.
+ * @param minConfidence - The floor a reported finding must reach.
+ * @returns The findings the gate kept, plus the counts that reconcile them.
+ */
+function gateBySeverity(
+  assessments: readonly CandidateAssessment[],
+  minConfidence: number,
+): { readonly findings: readonly CandidateAssessment[]; readonly record: SeverityGateRecord } {
+  const findings = assessments.filter((row) => keepsFinding(row.assessment, minConfidence));
+  return {
+    findings,
+    record: {
+      minConfidence,
+      assessedFindings: assessments.length,
+      keptFindings: findings.length,
+      droppedFindings: assessments.length - findings.length,
+    },
+  };
 }
 
 /**
@@ -202,6 +236,15 @@ export interface RunContradictionEngineDeps {
    * absent means unknown cardinality, which is the shipped behaviour.
    */
   readonly multiValuedPredicates?: readonly string[];
+  /**
+   * The confidence floor a reported finding must reach (S17).
+   *
+   * Defaults to {@link DEFAULT_MIN_REPORTED_CONFIDENCE}, which is 0 and keeps every
+   * contradiction: the gate exists to keep only the most severe findings while
+   * precision is unproven, not to hide them, so a caller that wants a strict floor
+   * asks for one and nothing here guesses it.
+   */
+  readonly minReportedConfidence?: number;
 }
 
 /**
@@ -313,16 +356,22 @@ export async function evaluateCandidates(
  *
  * @param input - The change set and the neighbourhood source.
  * @param deps - The configuration and the injected classifier dependencies.
- * @returns One assessment per evaluated candidate plus what the budget and the
- * declarations did to the candidate set, or a zeroed result when the engine is off or
- * the neighbourhood holds no colliding pair.
+ * @returns The findings the severity gate kept, plus what the budget, the declarations
+ * and the gate did to the candidate set; a zeroed result when the engine is off or the
+ * neighbourhood holds no colliding pair.
  */
 export async function runContradictionEngine(
   input: RunContradictionEngineInput,
   deps: RunContradictionEngineDeps,
 ): Promise<EngineRunResult> {
+  const minConfidence = deps.minReportedConfidence ?? DEFAULT_MIN_REPORTED_CONFIDENCE;
   if (!deps.config.enabled) {
-    return { assessments: [], truncation: nothingTruncated(deps.config.maxPairs), suppressedCandidates: 0 };
+    return {
+      assessments: [],
+      truncation: nothingTruncated(deps.config.maxPairs),
+      suppressedCandidates: 0,
+      severity: { minConfidence, assessedFindings: 0, keptFindings: 0, droppedFindings: 0 },
+    };
   }
   const edges = await input.source.edgesFor(input.change);
   const selection = selectCandidatePairs(edges, input.change, { maxPairs: deps.config.maxPairs });
@@ -335,8 +384,9 @@ export async function runContradictionEngine(
     exclusivePredicates: deps.config.exclusivePredicates,
     ...(deps.multiValuedPredicates === undefined ? {} : { multiValuedPredicates: deps.multiValuedPredicates }),
   });
+  const gate = gateBySeverity(evaluation.assessments, minConfidence);
   return {
-    assessments: evaluation.assessments,
+    assessments: gate.findings,
     truncation: {
       maxPairs: selection.maxPairs,
       totalCandidates: selection.totalCandidates,
@@ -344,5 +394,6 @@ export async function runContradictionEngine(
       droppedCandidates: selection.totalCandidates - selection.candidates.length,
     },
     suppressedCandidates: evaluation.suppressedCandidates,
+    severity: gate.record,
   };
 }
