@@ -51,8 +51,12 @@
  *
  * Every candidate this module evaluates is same-subject/same-predicate/different-object,
  * and for that shape the semantic guards decide `compatible` unless the caller
- * declared the predicate exclusive (`core/semantic/guards.ts:388-393`); a decided
- * verdict then overrides the model outright (`core/semantic/assess.ts:252-253`). So
+ * declared the predicate exclusive (`core/semantic/guards.ts:449-456`, re-verified
+ * against `e12c12ef`); a decided verdict then overrides the model outright, which is
+ * `reconcile` at `core/semantic/assess.ts:265-268` with its `decided` branch at
+ * `assess.ts:266`. Note the order, because it decides who pays: the guards are
+ * evaluated AFTER `deps.client.decide` (`assess.ts:348`), so a decided verdict does not
+ * save a request — it discards an answer that was already billed. So
  * the declaration is not a refinement of the verdict — it is the difference between an
  * engine that CAN report a contradiction and one that structurally cannot. This module
  * threads it through unchanged and never re-derives it from the graph: which relations

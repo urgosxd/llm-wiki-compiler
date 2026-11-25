@@ -188,7 +188,7 @@ T9 — named budget with a stated total order, and a result object that reports 
 T10 — the severity gate, last: named threshold, named contradictory set, permissive default, reported drops — S17, S15 — route: worker — commit: e12c12ef
 T11 — colocated tests including the default-configuration proof, and the gates — S12, S15, S16, S17 — route: worker — commit: e12c12ef (the tests landed with their slices, T8-T10, rather than in a trailing commit of their own)
 T12 — extend this document with S14-S18 for the guard, the budget and the gate — S14, S15, S16, S17, S18 — route: worker — commit: ed22fe51
-T13 — correct this document's false premise, stale citations and commit records, and add L7-L9 — S14, S15, S16, S17, S19 — route: worker — commit: the documentation-correction commit
+T13 — correct this document's false premise, stale citations and commit records, and add L7-L8 — S14, S15, S16, S17, S19 — route: worker — commit: the documentation-correction commit
 T14 — the durable spend-neutrality and reconciliation test — S17, S15, S16 — route: worker — commit: the second commit of the correction assignment, its SHA recorded in the Manager's report
 
 Commit records above are the SHAs that actually hold each task on this branch. The two correction-assignment commits are named rather than numbered on purpose: their SHAs are assigned by the commit itself and are recorded in the Manager's report rather than invented here.

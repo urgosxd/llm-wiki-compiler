@@ -8,8 +8,9 @@
  * tests one mechanism; this one tests the DELIVERABLE. The human's priority change was
  * blunt about what "done" means — the guard, not the tuning — and the failure it names
  * is the failure that shipped: a pair with nothing declared was decided `compatible`
- * before the model was asked, so the engine detected nothing while looking perfectly
- * healthy. A regression to that state can satisfy any test that names a threshold, a
+ * AFTER the model had already been asked and billed, so its contradiction was discarded
+ * and the engine spent money to report nothing while looking perfectly healthy. A
+ * regression to that state can satisfy any test that names a threshold, a
  * declaration or a configuration knob, so this file names NONE of them: it parses the
  * house defaults, switches the engine on, and asserts the outcome only.
  *

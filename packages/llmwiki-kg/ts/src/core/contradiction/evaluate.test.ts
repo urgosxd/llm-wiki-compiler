@@ -20,9 +20,11 @@
  * X4-X7 pin the exclusivity finding (S14) and the default it used to bind (S15). Every
  * candidate this engine retrieves is same-subject/same-predicate/different-object, and
  * MVP 1 decided that shape `compatible` unless the predicate was declared exclusive
- * (`guards.ts:388-393`), which made the declaration the difference between an engine
- * that CAN report a contradiction and one that structurally cannot. A decided verdict
- * still outranks the model (`assess.ts:252-253`), but the UNDECLARED case no longer
+ * (`guards.ts:388-393`, MVP 1's lines; the branch now lives at `guards.ts:449-456`),
+ * which made the declaration the difference between an engine that CAN report a
+ * contradiction and one that structurally cannot. A decided verdict still outranks the
+ * model (`assess.ts:265-268`, its `decided` branch at `:266`; re-verified against
+ * `e12c12ef`), but the UNDECLARED case no longer
  * decides anything: X4 pins the default the human's priority change demanded — the
  * model says `direct_contradiction` and it survives, with nothing declared at all —
  * and X5 pins the same pair and the same scripted answer once the caller declares
