@@ -95,6 +95,12 @@ const COMPILE_RESPONSE_KEYS = [
   "relationships_written",
   "relationships_in_stack",
   "descriptions_synthesized",
+  // Appended by `CompileResult.extend`, and emitted on EVERY real compile — `null` says "not
+  // applicable", so a client never has to infer an outcome from a key's absence.
+  "contradiction_assessment",
+  "contradiction_findings",
+  "contradiction_reason",
+  "contradiction_detail",
 ];
 
 /** The compile route's URL, mirroring {@link ingestUrl}. */

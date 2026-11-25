@@ -38,38 +38,62 @@
  *    synthesis. NO transaction is open, so no connection is held across an external call (S44).
  *    It runs FIRST, because the gate below has to judge what it produced.
  * 2. VERDICT and WRITE, in ONE transaction — `prepareIngest` writes the graph (identity
- *    resolution, the evidence spans, the `pending` candidate rows) and the Stack's lint verdict is
- *    evaluated on that same transaction, over the rows just written ({@link
- *    evaluateVerdictOnTransaction}). One transaction is the point: a second one is a different
- *    snapshot, and under READ COMMITTED it cannot see this one's uncommitted rows, so a lint on
- *    its own connection would report a clean Stack over rows that are about to land. A `review`
- *    verdict throws out of the callback, which rolls the whole write back, and the callers above
- *    translate that one refusal into their status. Because the decision sits INSIDE this
- *    transaction and the decision stage below is outside it, a refusal cannot reach a classifier
- *    either. 3. decision stage — the support questions and then the classification questions, with nothing
+ *    resolution, the evidence spans, the `pending` candidate rows) and the Stack's DETERMINISTIC
+ *    lint verdict is evaluated on that same transaction, over the rows just written ({@link
+ *    evaluateVerdictOnTransaction}), then COMMITTED. One transaction is the point: a second one is
+ *    a different snapshot, and under READ COMMITTED it cannot see this one's uncommitted rows, so a
+ *    lint on its own connection would report a clean Stack over rows that are about to land. A
+ *    `review` verdict throws out of the callback, which rolls the whole write back, and the callers
+ *    above translate that one refusal into their status. Because the decision sits INSIDE this
+ *    transaction and the stages below are outside it, a refusal cannot reach a classifier or a
+ *    vendor either.
+ * 3. ASSESSMENT, with NO transaction open — the semantic contradiction engine judges the change set
+ *    this compile just COMMITTED (see the section below).
+ * 4. decision stage — the support questions and then the classification questions, with nothing
  *    open.
- * 4. WRITE — the classification persistence, and whatever the caller's `commitWith` step adds. It
- *    runs in the SAME transaction on purpose: a caller that writes its own audit blob there keeps
- *    it atomic with the decisions that describe it, which is the shape the compile route has.
+ * 5. WRITE — the classification persistence, the contradiction findings the assessment reported,
+ *    and whatever the caller's `commitWith` step adds, committed in ONE transaction. It runs in the
+ *    SAME transaction on purpose: a caller that writes its own audit blob there keeps it atomic
+ *    with the decisions that describe it, which is the shape the compile route has.
  *
  * What the gate decided — and, when it could not decide at all, why — travels back on
  * {@link CompiledChunks.verdict}, because a proceed that was never evaluated must not look like
  * one that was.
  *
- * ## The semantic contradiction engine judges the SAME diff, in the SAME read
+ * ## The semantic contradiction engine judges the COMMITTED diff, with NO transaction open
  *
- * Stage 2's findings read is COMPOSED here rather than injected as one function: the Stack's own
- * lint (`readFindings`, unchanged) plus the contradiction engine over the change set this compile
- * produced (`graphChangeFromCompile(written, ...)`). The composed reader is what
- * `evaluateVerdictOnTransaction` folds, so a contradiction reaches the verdict through the channel
- * every other KG rule uses — same timing, same transaction, same `review` decision — and never
- * through a side channel of its own. Because the reader runs INSIDE the transaction that wrote the
- * rows, the engine's neighbourhood query sees this compile's uncommitted edges; a read on a second
- * connection would see the graph as it stood before them.
+ * The engine bills one HTTP request per candidate pair, so it may not run inside a transaction
+ * (S44); and it cannot run BEFORE the write either, because the entity row ids its change set names
+ * are minted by the candidate write (`gen_random_uuid()` defaults on the entity rows). Hence two
+ * transactions with the assessment between them, and the order is the whole design:
  *
- * An unconfigured deployment composes the same reader and gets the same findings it always got: the
- * rule answers `[]` before it opens the neighbourhood (`core/lint/semantic-contradiction.ts`), so
- * nothing is queried and nothing is billed.
+ *   tx1  writes the graph and evaluates the DETERMINISTIC verdict, then COMMITS
+ *        ({@link compileChunks}, the first `run`).
+ *   run  reads the neighbourhood in ONE short transaction and closes it — the billed calls happen
+ *        on the committed change set with no transaction held
+ *        (`assessCommittedContradictions`, `core/lint/semantic-contradiction.ts`).
+ *   tx2  persists the classification and the findings the assessment reported, then COMMITS
+ *        ({@link compileChunks}, the second `run`).
+ *
+ * The consequence is stated rather than softened: a contradiction NO LONGER refuses an ingest. The
+ * document lands and a HIGH finding is reported afterwards. `kg.relationship-cycle` is `MEDIUM` and
+ * `kg.semantic-contradiction` is the only rule that declares `HIGH`, so the deterministic verdict
+ * carries no contradiction and an enabled deployment has no KG lint finding left that can answer
+ * `409`. What replaced the refusal is a persisted finding
+ * (`core/lint/contradiction-store.ts`) a human or an agent resolves after the fact.
+ *
+ * Persistence is not decoration. `lintKgStack` takes `[Database, string]` and that arity is pinned
+ * by a type test, so no later lint pass can reach the engine and recompute a contradiction; without
+ * the row the finding would live in one response body and be unreachable afterwards. The row also
+ * carries the `ev1:` fingerprint of the change set it was judged against
+ * (`core/lint/contradiction-evidence.ts`), because the `kgf:` id hashes only the finding's own
+ * fields and would otherwise outlive the contradiction it names.
+ *
+ * An unconfigured deployment opens no transaction for the assessment at all: the rule answers
+ * `not-assessed`/`engine-unconfigured` before it touches the neighbourhood port, so nothing is
+ * queried and nothing is billed (S4). A deployment that configured the engine but whose assessment
+ * fails reports `not-assessed` with a reason and writes NO finding — a failed assessment must never
+ * present as zero findings.
  */
 
 import { sql } from "drizzle-orm";
@@ -81,11 +105,15 @@ import {
 import { defaultOntology } from "../../core/default_ontology.js";
 import { normalizeCatalogName } from "../../core/catalog/names.js";
 import { graphChangeFromCompile } from "../../core/contradiction/changeset.js";
-import type { GraphChange } from "../../core/contradiction/types.js";
-import { relationshipEdgesOnTransaction } from "../../core/contradiction/neighbourhood-on-transaction.js";
+import { contradictionEvidenceFingerprint } from "../../core/lint/contradiction-evidence.js";
 import { contradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
-import { detectSemanticContradictions } from "../../core/lint/semantic-contradiction.js";
+import { persistContradictionFindings } from "../../core/lint/contradiction-store.js";
+import { assessCommittedContradictions } from "../../core/lint/semantic-contradiction.js";
+import type {
+  ContradictionAssessedFindings,
+  ContradictionNotAssessed,
+} from "../../core/lint/semantic-contradiction.js";
 import type { StackCatalogResolution } from "../../core/catalog/stack-catalog.js";
 import type { TypeCatalog } from "../../core/catalog/types.js";
 import {
@@ -161,6 +189,18 @@ export type TransactionRunner = <T>(work: (tx: Database) => Promise<T>) => Promi
 
 /** The state the candidate rows record, before any classifier has been asked anything. */
 const PENDING_STATE = "pending";
+
+/**
+ * What the semantic assessment of one compile's committed diff produced, and what tx2 stored.
+ *
+ * Two arms, three observable outcomes: `assessed` with no findings (the graph was judged and
+ * cleared), `assessed` with findings (they were persisted in tx2, `persisted` says how many), and
+ * `not-assessed` with a reason. A failed assessment is NEVER an empty `assessed`: the failure is
+ * reported as itself, no finding is invented and no row is written for it.
+ */
+export type ContradictionOutcome =
+  | (ContradictionAssessedFindings & { readonly persisted: number })
+  | ContradictionNotAssessed;
 
 /**
  * The fields of a chunk one run actually reads.
@@ -295,6 +335,14 @@ export interface CompiledChunks<TCommitted> {
    * apart without re-reading the gate's source or the database.
    */
   readonly verdict: VerdictOutcome;
+  /**
+   * What the semantic assessment of the committed diff produced, or why it produced nothing.
+   *
+   * The contradiction rule is NOT part of {@link verdict} any more: it is assessed after tx1 commits
+   * and persisted in tx2, so its outcome cannot be a gate decision. A caller that reported only the
+   * verdict would therefore tell a user "proceed" while a HIGH finding had just been stored.
+   */
+  readonly contradictions: ContradictionOutcome;
 }
 
 /**
@@ -308,43 +356,56 @@ export interface CompiledChunks<TCommitted> {
  * module header: `extractGraphFromChunks`, the optional `synthesizeEntityDescriptions`,
  * then — in ONE transaction — the candidate persistence (identity resolution, evidence
  * spans, `pending` entities and relationships with their consolidation) and the Stack's
- * lint verdict over the rows it just wrote; then classification when a runtime is configured,
- * and the classification persistence.
+ * DETERMINISTIC lint verdict over the rows it just wrote; then, with NO transaction open, the
+ * semantic assessment of the committed change set; then classification when a runtime is
+ * configured, and the classification persistence together with the contradictions the assessment
+ * reported.
  *
  * @param request - The chunks, the resolved context, the request, the runner and the
  *   caller's last step.
- * @returns The prepared run, its audit section, what `commitWith` returned, and what the gate
- *   decided (or why it could not).
- * @throws {IngestBlockedByVerdict} When the verdict over the graph this run wrote is `review`: the
- *   candidate write is rolled back with the exception, so no graph row, evidence row or
- *   classification row survives the refusal and no classifier was ever asked.
+ * @returns The prepared run, its audit section, what `commitWith` returned, what the gate decided
+ *   (or why it could not), and what the semantic assessment reported (or why it reported nothing).
+ * @throws {IngestBlockedByVerdict} When the DETERMINISTIC verdict over the graph this run wrote is
+ *   `review`: the candidate write is rolled back with the exception, so no graph row, evidence row
+ *   or classification row survives the refusal and no classifier and no vendor was ever asked. A
+ *   contradiction does not raise it — it is assessed after the commit and persisted as a finding.
  */
 export async function compileChunks<TCommitted>(
   request: CompileChunksRequest<TCommitted>,
 ): Promise<CompiledChunks<TCommitted>> {
   // @cite-anchor: compile-chunks
   const { chunks, input, params, run, classification, commitWith, readFindings } = request;
-  const contradictions = request.contradictions ?? contradictionRuntime();
+  const engine = request.contradictions ?? contradictionRuntime();
   // Provider stage: extraction, and the synthesis when it is asked for. No transaction is open
   // here, and none may be: the gate now needs what this produced, so it runs first.
   const processed = await extractAndSynthesize(params, chunks, input.document);
-  // The write and the gate share ONE transaction, so the lint judges the rows this compile wrote
-  // rather than the graph as it stood before. A `review` verdict throws out of this callback,
-  // which rolls every row of it back; the decision stage below is outside the transaction and is
-  // therefore unreachable on that path, so a refusal cannot reach a classifier either.
+  // tx1 — the write and the DETERMINISTIC gate share ONE transaction, so the lint judges the rows
+  // this compile wrote rather than the graph as it stood before. A `review` verdict throws out of
+  // this callback, which rolls every row of it back. The contradiction rule is deliberately NOT in
+  // this read: its assessment is billed, and a billed call may not run inside a transaction (S44).
   const { prepared, verdict } = await run(async (tx) => {
     const written = await prepareIngest(tx, { params, input }, processed);
-    const change = graphChangeFromCompile(written, params.stackId);
-    const findings = compileFindings(readFindings, change, contradictions);
-    const verdict = await evaluateVerdictOnTransaction(tx, findings, params.stackId);
+    const verdict = await evaluateVerdictOnTransaction(tx, readFindings, params.stackId);
     // Throwing HERE is the rollback: the runner discards every row this callback wrote.
     refuseUnlessClear(verdict, params.stackId, params.docId);
     return { prepared: written, verdict };
   });
+  // Assessment — tx1 has COMMITTED, so the change set names entity rows that exist, and the stage
+  // below holds no transaction across the vendor call. Its outcome is reported either way.
+  const change = graphChangeFromCompile(prepared, params.stackId);
+  const engineDeps = { run, ...(engine === undefined ? {} : { runtime: engine }) };
+  const assessment = await assessCommittedContradictions(change, engineDeps);
   // Decision stage: the support questions, then the classification questions.
-  const outcome =
-    classification === undefined ? undefined : await classifyDocument(prepared, classification);
+  const outcome = classification === undefined ? undefined : await classifyDocument(prepared, classification);
   const report = classificationReport(outcome, classification, prepared);
+  // tx2 — the classification, the findings the assessment reported, and the caller's last step, in
+  // ONE transaction: a finding is stored with the decisions about the same graph, or not at all.
+  //
+  // What comes back from `run` here is exactly what tx2 COMMITTED, so the number of finding rows it
+  // stored is carried out through the enclosing scope rather than widening the return value: the two
+  // are different facts, and `core/lint/lint-verdict.test.ts` pins the position of this committing
+  // stage relative to the refusal above.
+  let persisted = 0;
   const committed = await run(async (tx) => {
     await persistClassification(
       tx,
@@ -358,40 +419,14 @@ export async function compileChunks<TCommitted>(
       prepared.spans,
       outcome,
     );
+    // An empty list writes nothing and touches no row: what "not assessed" and "assessed, clean"
+    // both have to look like on this table.
+    const findings = assessment.kind === "assessed" ? assessment.findings : [];
+    persisted = await persistContradictionFindings(tx, params.stackId, findings, contradictionEvidenceFingerprint(change));
     return commitWith(tx, prepared, report);
   });
-  return { prepared, classification: report, committed, verdict };
-}
-
-/**
- * The findings read this compile hands the gate: the Stack's own lint, plus the contradiction
- * engine over the diff this compile produced.
- *
- * The composition happens HERE, inside the transaction that wrote the graph, for the reason the
- * module header gives: the engine's neighbourhood query and the Stack's lint have to see the same
- * rows, and only the caller's transaction can see the ones this compile has not committed yet.
- *
- * The contradicting rule's own answer is `[]` when no runtime is configured, and it returns before
- * it opens the port, so an unconfigured deployment pays neither a query nor a request for it.
- *
- * @param readFindings - The injected read of the Stack's own lint findings.
- * @param change - What this compile wrote, as the change set the engine evaluates.
- * @param runtime - The engine's runtime, or `undefined` when the deployment configured none.
- * @returns A reader answering the Stack's findings and the contradictions, in that order.
- */
-function compileFindings(
-  readFindings: FindingReader,
-  change: GraphChange,
-  runtime: ContradictionRuntime | undefined,
-): FindingReader {
-  return async (tx, stackId) => {
-    const findings = await readFindings(tx, stackId);
-    const contradictions = await detectSemanticContradictions(change, {
-      source: relationshipEdgesOnTransaction(tx),
-      ...(runtime === undefined ? {} : { runtime }),
-    });
-    return [...findings, ...contradictions];
-  };
+  const contradictions: ContradictionOutcome = assessment.kind === "assessed" ? { ...assessment, persisted } : assessment;
+  return { prepared, classification: report, committed, verdict, contradictions };
 }
 
 /**

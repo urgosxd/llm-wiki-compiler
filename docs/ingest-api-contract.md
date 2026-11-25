@@ -1216,8 +1216,9 @@ called from `readCompileRequest` at `:447`)
 | all §6.1 fields | — | — | — | — | `request.ts:167-196` |
 | `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:389-397` (`parseDryRun`), read at `:447`, details concatenated at `:449-452` |
 
-**Success `200` (real run):** `CompileResult` (`models.ts:67-76`) — note `chunks_read` instead of
-`chunks_created`, and no `truncated`:
+**Success `200` (real run):** `CompileResult` (`models.ts:156-185`) — note `chunks_read` instead of
+`chunks_created`, and no `truncated`. The eight keys a compile has always carried come first, in this
+order; **four** key/semantic-assessment keys are appended to them, and a real run emits all twelve:
 
 ```json
 {
@@ -1228,11 +1229,50 @@ called from `readCompileRequest` at `:447`)
   "relationships_extracted": 61,
   "relationships_written": 61,
   "relationships_in_stack": 963,
-  "descriptions_synthesized": false
+  "descriptions_synthesized": false,
+  "contradiction_assessment": "assessed",
+  "contradiction_findings": 1,
+  "contradiction_reason": null,
+  "contradiction_detail": null
 }
 ```
 
-**Success `200` (`?dry_run=true`):** `CompilePlan` (`models.ts:111-117`), never refused for cost —
+The four appended fields (declared by `CompileResult.extend`, `models.ts:156-185`; filled by
+`contradictionReport`, `compile.ts:683-699`, and re-parsed by the same schema at `compile.ts:661-667`)
+are **unconditional**: a client never has to infer a fact from a missing key.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `contradiction_assessment` | `"assessed" \| "not-assessed"` | whether the semantic contradiction engine judged this compile's committed diff |
+| `contradiction_findings` | integer | how many contradictions it reported — and, being the count the second transaction persisted, how many of this Stack's `kg_contradiction_findings` rows this run stored or refreshed |
+| `contradiction_reason` | `"engine-unconfigured" \| "assessment-failed" \| "budget-exhausted" \| null` | why no judgement was produced; a **closed** set (`z.enum(CONTRADICTION_REASONS)`, `models.ts:102-106`) so an unknown string never reaches a client; `null` for a run that ran |
+| `contradiction_detail` | string \| null | the vendor's own failure text, or the pair-ceiling arithmetic behind the reason, kept verbatim so an operator acts on what happened; `null` when there is nothing more to say |
+
+`budget-exhausted` is emitted only by an injected engine runtime with a zero ceiling; an
+environment-configured deployment cannot produce it, because a non-positive
+`LLMWIKI_CONTRADICTION_MAX_PAIRS` falls back to the default
+(`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:108-114`).
+
+The three **outcomes** are told apart by the first two fields, not by a third wire value:
+`assessed` + `0` is a graph judged and CLEAR, `assessed` + `n > 0` is a graph that contradicts itself
+(each finding is stored at threat `HIGH`, tier `provider-judgement`), and `not-assessed` is a run that
+produced no judgement at all. Two rules follow, and a client must not get either wrong:
+
+1. **A failed assessment is NEVER reported as zero findings.** `contradiction_findings: 0` means
+   "judged, nothing found" only when `contradiction_assessment` is `"assessed"`; for `"not-assessed"`
+   it means "no judgement exists", and the reason says which one. A vendor outage therefore cannot be
+   mistaken for a clean graph — the body reads `not-assessed` / `assessment-failed`.
+2. **`null` means "not applicable", never "absent".** All four keys are emitted on every real run,
+   whatever the deployment configured: a deployment with no engine answers `"not-assessed"` /
+   `"engine-unconfigured"` rather than omitting the keys, so "this deployment runs none" and "this
+   server changed its response shape" cannot read the same. Omitting a key is a contract violation,
+   not an optimisation.
+
+A contradiction no longer refuses an ingest: the document lands (this route answers `200`, not `409`)
+and the finding is persisted and reported afterwards. `409` remains for the deterministic lint
+verdict (see §8) and for the two non-verdict refusals.
+
+**Success `200` (`?dry_run=true`):** `CompilePlan` (`models.ts:220-226`), never refused for cost —
 the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts:474-506`):
 
 ```json
@@ -1336,24 +1376,34 @@ deliberately does **not** map to `HIGH`.
 
 ### 8.4 ⚠ CAVEAT — the `409` refusal path has NO producer in production today
 
-**No shipped lint rule declares a `HIGH` threat, so the `409 ingest_blocked_by_threat` path CANNOT
-fire on the tier this build declares: `kg.relationship-cycle` is `MEDIUM`
-(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`), so a Stack whose stored relationships
+**No shipped lint rule feeds a `HIGH` threat into a verdict, so the `409 ingest_blocked_by_threat`
+path CANNOT fire: the one rule that declares the tier and is read by the deterministic lint,
+`kg.relationship-cycle`, is `MEDIUM`
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:123`), so a Stack whose stored relationships
 close a relationship type its ontology declares acyclic gets the cycle reported at `MEDIUM` and its
 ingest proceeds — no `409`, and no `pending` token. A client must still handle the `409`, because
 the path is wired and a future rule that declares `HIGH` reaches it (hypothetically: any KG rule
 whose finding carries `threat: "HIGH"`); what a client must NOT assume today is that a cycle is
 what produces one.**
 
-Two independent facts decide it: whether any producer DECLARES the tier, and the rule that a
-wiki-origin finding cannot block — which is why the classifier this path now DOES run by default is
-not a candidate even if it declared a `HIGH`.
+The one shipped rule that DOES write `threat: "HIGH"` is `kg.semantic-contradiction`
+(`packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts:139`), and it is a
+`provider-judgement` rule: its findings are a vendor's assessment, not a deterministic reading of
+stored rows. It cannot produce a `409`, and the reason is structural rather than a matter of tier —
+the assessment runs AFTER the ingest commits (§6.2), so its findings are persisted and reported and
+never composed into the deterministic verdict, which means they never reach `lintVerdict` at all.
 
-1. **No producer, and derivation is never it.** `threatForSeverity` maps `error` to `MEDIUM` and
-   never to `HIGH` (§8.2) — `info -> LOW` (`:94-95`), `warning` and `error -> MEDIUM` (`:96-98`),
-   with `threatOf` (`:124-125`) filling only what a rule left absent — so no shipped rule reaches
-   the tier at all, declared or derived. The classifier the ingest service supplies by default is
-   `threatClassifierOf`'s fallback — `runOptions.classifyThreats ?? classifyDocumentThreats`
+Two independent facts decide it: whether any producer FEEDS the tier into the verdict, and the rule
+that a wiki-origin finding cannot block — which is why the classifier this path now DOES run by
+default is not a candidate even if it declared a `HIGH`.
+
+1. **No `HIGH` producer in the deterministic verdict, and derivation is never it.**
+   `threatForSeverity` maps `error` to `MEDIUM` and never to `HIGH` (§8.2) — `info -> LOW`
+   (`:94-95`), `warning` and `error -> MEDIUM` (`:96-98`), with `threatOf` (`:124-125`) filling only
+   what a rule left absent — so no severity reaches the tier, and the sole rule that DECLARES it
+   (`kg.semantic-contradiction`) is assessed outside the verdict rather than read by it. The
+   classifier the ingest service supplies by default is `threatClassifierOf`'s fallback —
+   `runOptions.classifyThreats ?? classifyDocumentThreats`
    (`packages/wiki/src/services/ingest/service.ts:671-673`), applied into the coordinator's options
    at `:656` and imported at `:71` — and it declares none; its findings are wiki-origin (2).
 2. **A wiki-origin `HIGH` could not block even if one existed.** The verdict is formed from the
@@ -1400,10 +1450,11 @@ runner; both omit the `runOptions` argument, so what runs is the wiki dimension'
 **Two consequences a client author must not conflate:**
 
 1. The **hold seam is wired** in production — `holdForReview: holdPendingResolution(root)`
-   — so when a `HIGH` arrives from the KG, the `409` **will** carry `pending` with a token. A
-   shipped rule does not supply one today (the cycle finding that used to is now `MEDIUM`,
-   `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`), and what a client must not infer
-   from the wiring is a second block: the classifier and the hold are not it.
+   — so when a `HIGH` arrives from the KG, the `409` **will** carry `pending` with a token. Nothing
+   feeds one today: the cycle finding that used to is now `MEDIUM`
+   (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:123`), and the sole rule that declares
+   `HIGH` (`kg.semantic-contradiction`) supplies it after the commit, outside the verdict. What a
+   client must not infer from the wiring is a second block: the classifier and the hold are not it.
 2. The **KG compile's** own block (`IngestBlockedByVerdict` → `409 {"detail": …}`) is fed by the
    same seam, and it does not depend on the host path at all: `lintKgStack` composes the verdict by
    calling `lintVerdict`
@@ -1413,8 +1464,10 @@ runner; both omit the `runOptions` argument, so what runs is the wiki dimension'
    (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#refuse-unless-clear`) turns that into
    the `409` (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`). `lint-stack.ts:104-111`,
    the comment on that field, marks it `UNREACHABLE TODAY` for the same reason — `kg.relationship-cycle`
-   reports its cycle at `MEDIUM` — so no shipped rule declares `HIGH`, and no severity yields it
-   (`packages/foundation/src/lint-threat.ts:94-98`).
+   reports its cycle at `MEDIUM`, and the sole rule that declares `HIGH`
+   (`kg.semantic-contradiction`) is assessed after the commit and never composed into this verdict —
+   so nothing feeds the `HIGH` filter, and no severity yields the tier
+   (`packages/foundation/src/lint-threat.ts:91-99`).
 
 Write the client for both blocks; do not ship a UX that depends on seeing one.
 

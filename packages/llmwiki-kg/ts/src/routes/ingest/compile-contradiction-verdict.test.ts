@@ -1,16 +1,18 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-contradiction-verdict.test.ts
  * @description S1, S2 and S4: the contradiction engine runs as part of the compile, over the diff
- * the compile itself produced, and what it reports reaches the SAME verdict the ingest gate already
- * enforces — a `HIGH` contradiction refuses the document, and an unconfigured engine adds nothing.
+ * the compile itself produced, and what it reports travels on the compile's own result — an
+ * ASSESSMENT, not a verdict. A contradiction no longer refuses the document: it is reported as a
+ * `HIGH` finding after the graph committed, and an unconfigured engine adds nothing and costs
+ * nothing.
  *
  * ## Why the compile is driven through the SEAM and not through the route
  *
- * The route answers its DTO and never exposes `CompiledChunks`, so the verdict is not visible from
- * it; the seam is where the composed findings read lives, which is exactly what this file is about.
+ * The route answers its DTO and never exposes `CompiledChunks`, so the assessment is not visible
+ * from it; the seam is where the engine is invoked, which is exactly what this file is about.
  * Everything else is production: the router stores the chunks, the transaction runner and the read
  * stage are the route's, and the graph rows the engine retrieves are the ones `prepareIngest` wrote
- * inside the transaction the verdict is folded in.
+ * and tx1 committed.
  *
  * ## Why the fixture stores two edges that leave ONE subject
  *
@@ -78,16 +80,7 @@ import { compileChunks } from "./compile-chunks.js";
 import type { CompileChunk, CompiledChunks } from "./compile-chunks.js";
 import { findDocument } from "./request.js";
 import type { IngestParams } from "./request.js";
-import {
-  createDocument,
-  createStack,
-  database,
-  deleteFixtureRows,
-  ingestUrl,
-  skipReason,
-  useDomainPrefix,
-} from "../ingest-harness.js";
-import { IngestBlockedByVerdict } from "./verdict-gate.js";
+import { createDocument, createStack, database, deleteFixtureRows, ingestUrl, skipReason, useDomainPrefix } from "../ingest-harness.js";
 
 useDomainPrefix("contradiction-verdict");
 
@@ -293,22 +286,34 @@ describe.skipIf(skipReason !== false)("the two engine doors are independent on t
 });
 
 describe.skipIf(skipReason !== false)("the compile's own diff reaches the contradiction rule", () => {
-  it("refuses the document, naming the contradiction as the HIGH cause of the review", async () => {
+  it("reports the contradiction as a HIGH finding and lets the document land", async () => {
     const outcome = await compileFixture(configuredContradictions());
 
-    expect(outcome).toBeInstanceOf(IngestBlockedByVerdict);
-    const refusal = outcome as IngestBlockedByVerdict;
-    expect(refusal.causes.map((cause) => [cause.rule, cause.threat])).toEqual([
+    // The document is NOT refused any more (decision C): the graph committed in tx1 and the
+    // finding is reported afterwards, which is what replaced the `409`.
+    expect(outcome).not.toBeInstanceOf(Error);
+    const compiled = outcome as CompiledChunks<{ readonly done: true }>;
+    if (compiled.contradictions.kind !== "assessed") throw new Error("the engine ran");
+    expect(compiled.contradictions.findings.map((finding) => [finding.rule, finding.threat])).toEqual([
       ["kg.semantic-contradiction", "HIGH"],
     ]);
-    expect(refusal.causes[0]?.findingId).toMatch(/^kgf:[0-9a-f]{16}$/);
+    expect(compiled.contradictions.findings[0]?.id).toMatch(/^kgf:[0-9a-f]{16}$/);
+    expect(compiled.contradictions.persisted).toBe(1);
+    // The deterministic gate judged the same graph and cleared it: the rule is not folded in.
+    if (compiled.verdict.kind !== "evaluated") throw new Error("the gate offered no verdict");
+    expect(compiled.verdict.verdict.decision).toBe("proceed");
+    expect(compiled.verdict.verdict.causes).toEqual([]);
   });
 
-  it("composes no contradiction finding when JEV is unconfigured, and proceeds unspent", async () => {
+  it("reports no assessment when JEV is unconfigured, and proceeds unspent", async () => {
     const outcome = await compileFixture();
 
     expect(outcome).not.toBeInstanceOf(Error);
     const compiled = outcome as CompiledChunks<{ readonly done: true }>;
+    expect(compiled.contradictions).toEqual({
+      kind: "not-assessed",
+      reason: "engine-unconfigured",
+    });
     if (compiled.verdict.kind !== "evaluated") throw new Error("the gate offered no verdict");
     expect(compiled.verdict.verdict.decision).toBe("proceed");
     expect(compiled.verdict.verdict.causes).toEqual([]);

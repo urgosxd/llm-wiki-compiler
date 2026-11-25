@@ -10,6 +10,7 @@
 import { z } from "zod";
 
 import { pydanticBoolean, pydanticUuid } from "../../errors.js";
+import type { ContradictionNotAssessedReason } from "../../core/lint/semantic-contradiction.js";
 
 
 /**
@@ -45,26 +46,14 @@ export const IngestionResult = z.object({
 export type IngestionResultDto = z.infer<typeof IngestionResult>;
 
 /**
- * `CompileResult` — the response body of `POST .../compile`, in declaration order.
+ * `CompileCore` — the eight fields a compile reported before the semantic assessment existed.
  *
- * ## Why it is NOT `IngestionResult`
- *
- * A compile and an ingest report different work, and two of the ingest keys would have
- * to lie to fit:
- *
- * - there is no `chunks_created`, because a compile creates no chunk. `chunks_read`
- *   replaces it and counts the stored `document_chunks` rows the run extracted from,
- *   which is the number a reader actually wants after phase two.
- * - there is no `truncated`, because truncation is a READ-STAGE fact: it is measured
- *   when the document body is loaded and cut to the extraction limit. A compile never
- *   loads the body, so it could only report a constant, and a constant on a wire shape
- *   is worse than an absent key.
- *
- * The remaining seven keys keep the meaning they have on the ingest response, and
- * `entities_in_stack` / `relationships_in_stack` are counted after consolidation, so
- * they include this run.
+ * Kept as its own schema because it is what the seam's last stage PRODUCES: the contradiction
+ * assessment runs outside every transaction and the count it stored is known only after that
+ * transaction commits, so `commitWith` cannot fill those fields. It answers this shape, and
+ * {@link CompileResult} appends the assessment's four fields to it.
  */
-export const CompileResult = z.object({
+export const CompileCore = z.object({
   document_id: pydanticUuid(),
   chunks_read: z.number().int(),
   entities_extracted: z.number().int(),
@@ -73,6 +62,126 @@ export const CompileResult = z.object({
   relationships_written: z.number().int(),
   relationships_in_stack: z.number().int(),
   descriptions_synthesized: z.boolean(),
+});
+
+/** The compile's core payload, derived from {@link CompileCore} so they cannot drift. */
+export type CompileCoreDto = z.infer<typeof CompileCore>;
+
+/**
+ * The closed set of reasons a compile reports when the assessment produced no result.
+ *
+ * Declared here rather than left as a bare `string` because the set IS closed: the seam
+ * (`core/lint/semantic-contradiction.ts`, {@link ContradictionNotAssessedReason}) can report these
+ * three and no fourth value. A free string would let "there is a reason I do not know" reach a
+ * client looking exactly like a fourth outcome, and would turn a typo in the seam into a wire value
+ * nobody agreed to.
+ *
+ * The three are answered differently by a caller, which is why they are distinguished at all: an
+ * unconfigured engine is a deployment fact nobody has to fix, a failed assessment is a fault to look
+ * at, and an exhausted pair ceiling is a configuration to raise.
+ *
+ * ## Why `budget-exhausted` has no environment door
+ *
+ * The third reason is reachable only through an INJECTED runtime (a programmatic ceiling), never
+ * through the environment door. It needs `maxPairs: 0`, and `readPositiveInt`
+ * (`core/contradiction/engine-config.ts`) coerces every non-positive
+ * `LLMWIKI_CONTRADICTION_MAX_PAIRS` to `DEFAULT_MAX_CANDIDATE_PAIRS` (200), so an
+ * environment-configured deployment cannot express it. The member is real, typed and testable by
+ * injection — a caller that supplies a runtime with an explicit `maxPairs: 0` receives it — and the
+ * door is deliberately NOT widened: a zero ceiling would duplicate what
+ * `LLMWIKI_CONTRADICTION_ENGINE=0` already means ("do not assess"), so admitting one is a separate
+ * product decision about the environment door rather than a reading of this closed set.
+ *
+ * ## Why it cannot drift from the seam
+ *
+ * Two compile-time checks, in both directions. The `satisfies` below refuses a value the seam cannot
+ * emit, and `contradictionReport` (`compile.ts`) assigns `outcome.reason` — typed as the full union —
+ * into {@link CompileResult}'s narrower field, so a fourth reason added to the union FAILS TO
+ * TYPECHECK until it is named here. Neither check can be satisfied by editing a test.
+ */
+export const CONTRADICTION_REASONS = [
+  "engine-unconfigured",
+  "assessment-failed",
+  "budget-exhausted",
+] as const satisfies readonly ContradictionNotAssessedReason[];
+
+/**
+ * The closed set of states `contradiction_assessment` reports.
+ *
+ * Two values, and the three OUTCOMES are told apart by the pair with
+ * {@link CompileResult.shape.contradiction_findings}: `assessed` with zero findings is a graph judged
+ * and CLEAR, `assessed` with one or more is a graph that contradicts itself, and `not-assessed` is a
+ * run that produced no judgement at all. A third state is deliberately NOT on the wire — it would be
+ * a new contract value for information the two fields already carry.
+ */
+export const CONTRADICTION_ASSESSMENTS = ["assessed", "not-assessed"] as const;
+
+/**
+ * `CompileResult` — the response body of `POST .../compile`, in declaration order.
+ *
+ * The eight keys of {@link CompileCore} come first and keep their order, so a client that reads
+ * them is unaffected; the assessment's fields are APPENDED by `extend`, in the order it declares
+ * them.
+ *
+ * ## What the appended fields say, and why they are unconditional
+ *
+ * A compile now reports what the semantic contradiction engine found over its committed diff, and
+ * the three outcomes must be distinguishable from the body: `assessed` with a count (zero or more),
+ * `not-assessed` with a reason, or — the third — an assessment that never ran because the
+ * deployment configured no engine. All four keys are therefore emitted on EVERY real compile,
+ * with `null` stating "not applicable" rather than absence: a client must never have to infer a
+ * fact from a missing key, because "this deployment has no engine" and "this server changed its
+ * response shape" would read the same.
+ *
+ * The field order of the eight core keys is the response's JSON key order and matches the oracle
+ * byte for byte.
+ *
+ * ## Where the degradation counters are, and why they are not here
+ *
+ * `mangledChunks` and `schemaViolations` are deliberately absent from this wire shape: the nine
+ * keys of the ingest response are the oracle contract, so the extraction run's quality cannot
+ * travel on the response. It is recorded in the document's `audit` blob instead — under the
+ * `extraction` section, optional and absent on a healthy ingest — and read back through
+ * `GET /stacks/:stackId/documents/:doc_id`. A caller that wants to know whether a small
+ * `entities_extracted` was a thin document or an impaired run must read that, not this.
+ *
+ * ## Why it is NOT `IngestionResult`
+ *
+ * A compile and an ingest report different work, and two of the ingest keys would have to lie to
+ * fit: there is no `chunks_created`, because a compile creates no chunk (`chunks_read` replaces it
+ * and counts the stored `document_chunks` rows the run extracted from), and there is no
+ * `truncated`, because truncation is a READ-STAGE fact a compile never observes — it would be a
+ * constant, and a constant on a wire shape is worse than an absent key.
+ */
+export const CompileResult = CompileCore.extend({
+  /** Whether the semantic contradiction assessment ran over this compile's committed diff. */
+  contradiction_assessment: z.enum(CONTRADICTION_ASSESSMENTS),
+  /**
+   * How many contradictions the assessment reported — and, being the count tx2 persisted, how many
+   * of this Stack's finding rows this run stored or refreshed.
+   *
+   * `0` for an `assessed` run that was judged CLEAR and `0` for a run that was not assessed at all:
+   * the two are told apart by {@link CompileResult.shape.contradiction_assessment}, never by this
+   * number alone. A failed assessment cannot reach the wire as a bare zero.
+   */
+  contradiction_findings: z.number().int(),
+  /**
+   * Why the assessment reported nothing, when it did not run to a result.
+   *
+   * One of `engine-unconfigured` (no credential or the engine switch off), `assessment-failed` (the
+   * vendor or the read behind it failed) or `budget-exhausted` (the pair ceiling admitted none of
+   * the diff's candidates) — validated as the closed set in {@link CONTRADICTION_REASONS}, so an
+   * unknown string is refused at the validator rather than shipped to a client; `null` when the
+   * assessment ran.
+   */
+  contradiction_reason: z.enum(CONTRADICTION_REASONS).nullable(),
+  /**
+   * The failure text or the budget arithmetic behind {@link CompileResult.shape.contradiction_reason}.
+   *
+   * The sentence that happened, kept verbatim, so an operator acts on the vendor's own words rather
+   * than on a summary; `null` when there is nothing more to say.
+   */
+  contradiction_detail: z.string().nullable(),
 });
 
 /** The compile response payload, derived from {@link CompileResult} so they cannot drift. */

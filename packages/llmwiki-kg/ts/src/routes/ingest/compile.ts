@@ -80,6 +80,19 @@
  *   extraction it already ran and leaves no row behind — the spend is the price of judging the
  *   compiled graph, and `compile-verdict-refusal.test.ts` measures it instead of assuming it.
  *
+ * ## What a contradiction does NOT do any more (decision C)
+ *
+ * A semantic contradiction does not refuse a compile. The engine bills one request per candidate
+ * pair, so it is assessed after the graph transaction COMMITS and with no transaction held; the
+ * findings it reports are persisted in the transaction that also persists the classification. The
+ * document lands, the response says `contradiction_assessment: "assessed"` with
+ * `contradiction_findings` — and a HIGH finding waits in `kg_contradiction_findings` for a human or
+ * an agent to resolve. `409` therefore remains reachable only through the DETERMINISTIC lint above,
+ * which is what `kg.relationship-cycle` (now MEDIUM) and every other rule answer; with
+ * `kg.semantic-contradiction` the sole HIGH producer, no lint finding it reports can block an
+ * ingest. An unconfigured engine answers `not-assessed` / `engine-unconfigured` explicitly, so a
+ * deployment that runs no engine can tell that apart from a graph that was judged and cleared.
+ *
  * ## The spend brake (S1, S2)
  *
  * Extraction sends one chat request per chunk, so the planned request count is already in
@@ -143,11 +156,12 @@ import type {
   CompileChunk,
   CompileInput,
   CompiledChunks,
+  ContradictionOutcome,
   PreparedIngest,
   TransactionRunner,
 } from "./compile-chunks.js";
-import { CompilePlan, CompileQuery, CompileResult } from "./models.js";
-import type { CompileResultDto } from "./models.js";
+import { CompileCore, CompilePlan, CompileQuery, CompileResult } from "./models.js";
+import type { CompileCoreDto, CompileResultDto } from "./models.js";
 import {
   findDocument,
   parseIngestRequest,
@@ -344,7 +358,7 @@ async function finishCompile(
   tx: Database,
   prepared: PreparedIngest,
   classification: ClassificationAudit,
-): Promise<CompileResultDto> {
+): Promise<CompileCoreDto> {
   const { params, processed } = prepared;
   // A fresh transaction, so the tenant binding has to be made again.
   await bindCallerStack(tx, params.stackId, null);
@@ -355,7 +369,7 @@ async function finishCompile(
     classification,
   });
   const totals = await stackTotals(tx, params.stackId);
-  return CompileResult.parse({
+  return CompileCore.parse({
     document_id: params.docId,
     chunks_read: processed.chunks.length,
     entities_extracted: processed.extraction.entities.length,
@@ -543,7 +557,7 @@ interface CompileStages {
  */
 async function compiledOrRefused(
   stages: CompileStages,
-): Promise<CompiledChunks<CompileResultDto> | undefined> {
+): Promise<CompiledChunks<CompileCoreDto> | undefined> {
   const { chunks, input, params, run, readFindings, classification, res } = stages;
   try {
     return await compileChunks({
@@ -610,7 +624,77 @@ async function compileDocument(
   // A refusal already answered for itself and wrote nothing.
   if (compiled === undefined) return;
   // The COMMIT above has landed, so no client can see pre-commit state after it.
-  res.status(200).json(compiled.committed);
+  res.status(200).json(compileResponse(compiled));
+}
+
+/**
+ * The four additive fields one compile result carries about the semantic assessment.
+ *
+ * Named once here so {@link contradictionReport} cannot answer a subset: the response emits all four
+ * on every real compile, and `null` is how "not applicable" is said.
+ */
+type ContradictionWireFields = Pick<
+  CompileResultDto,
+  | "contradiction_assessment"
+  | "contradiction_findings"
+  | "contradiction_reason"
+  | "contradiction_detail"
+>;
+
+/**
+ * The 200 payload: what `commitWith` produced, plus what the semantic assessment reported.
+ *
+ * ## Why the report is merged HERE and not inside the transaction
+ *
+ * `commitWith` runs inside tx2, which is what makes the audit blob and the stored findings atomic
+ * with the classification, and tx2 does not yet know how many finding rows it wrote when it builds
+ * the payload. The outcome is a value on {@link CompiledChunks}, so it is merged after the commit —
+ * and the schema re-parses the merged object, which keeps one validator for the whole wire shape
+ * instead of a hand-built object that could drift from it.
+ *
+ * The eight core fields are validated by `commitWith` itself ({@link CompileCore}), so this parse
+ * cannot quietly lose one.
+ *
+ * @param compiled - What the seam produced, commit included.
+ * @returns The validated payload, in `CompileResult`'s declaration order.
+ */
+function compileResponse(compiled: CompiledChunks<CompileCoreDto>): CompileResultDto {
+  return CompileResult.parse({
+    ...compiled.committed,
+    ...contradictionReport(compiled.contradictions),
+  });
+}
+
+/**
+ * The additive fields one compile result carries about the semantic assessment.
+ *
+ * All four, UNCONDITIONALLY. The three outcomes are told apart by the body alone: `assessed` with a
+ * count (zero or more), `not-assessed` with a reason, and `not-assessed`/`engine-unconfigured` for a
+ * deployment that runs no engine. A failed assessment therefore never reaches the wire as "zero
+ * findings", and no client has to infer a fact from a key's ABSENCE — which would make "this
+ * deployment has no engine" indistinguishable from "this server changed its response shape".
+ *
+ * `null` states "not applicable": no reason for a run that ran, and no failure detail for a reason
+ * that needs none.
+ *
+ * @param outcome - What the assessment reported, or why it reported nothing.
+ * @returns The four fields to merge into the payload.
+ */
+function contradictionReport(outcome: ContradictionOutcome): ContradictionWireFields {
+  if (outcome.kind === "not-assessed") {
+    return {
+      contradiction_assessment: "not-assessed",
+      contradiction_findings: 0,
+      contradiction_reason: outcome.reason,
+      contradiction_detail: outcome.detail ?? null,
+    };
+  }
+  return {
+    contradiction_assessment: "assessed",
+    contradiction_findings: outcome.persisted,
+    contradiction_reason: null,
+    contradiction_detail: null,
+  };
 }
 
 /**
