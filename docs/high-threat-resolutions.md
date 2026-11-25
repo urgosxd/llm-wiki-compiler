@@ -5,20 +5,27 @@ Maintainer reference. Repo-facing (plain `.md`, not on the Mintlify site), like
 `path:line` or `path#anchor` below was read from the source in this tree; nothing here is
 inferred from a plan.
 
-**Status, stated first because it changes how you read the rest.** The mechanism is live
-and nothing in the shipped rules exercises it. No production lint rule emits `HIGH`
-today: `threatForSeverity` (`packages/foundation/src/lint-threat.ts#threat-for-severity`) maps
-`info -> LOW` and both `warning` and `error -> MEDIUM`, and deliberately says so — "`error`
-deliberately does NOT map to `HIGH`" (`packages/foundation/src/lint-threat.ts#threat-for-severity`, the function's own doc comment). So a `HIGH` reaches the gate only from a
-finding that declares it: an explicit `threat` override (no shipped rule declares one) or a
-caller-supplied `classifyThreats` (`packages/wiki/src/dimensions/coordinator.ts#classify-threats-option`, used at `packages/wiki/src/dimensions/coordinator.ts#classify-threats-hook`). The ingest service
+**Status, stated first because it changes how you read the rest.** The mechanism is live, and
+exactly one shipped rule reaches it: `kg.relationship-cycle` declares the blocking tier literally
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`, `threat: "HIGH"`). Derivation cannot
+produce it: `threatForSeverity` (`packages/foundation/src/lint-threat.ts#threat-for-severity`) maps
+`info -> LOW` (`:94-95`) and both `warning` and `error -> MEDIUM` (`:96-98`), and deliberately says
+so — "`error` deliberately does NOT map to `HIGH`" (that function's own doc comment) — while
+`threatOf` (`:124-125`) is the one place a declared value wins over that default. So a `HIGH`
+reaches the gate only from a finding that declares it: that one rule, or a caller-supplied
+`classifyThreats` (`packages/wiki/src/dimensions/coordinator.ts#classify-threats-option`, used at `packages/wiki/src/dimensions/coordinator.ts#classify-threats-hook`). The ingest service
 does supply one — it defaults to the wiki dimension's own classifier
 (`packages/wiki/src/services/ingest/service.ts#coordinator-options`) — and a `HIGH` arriving from THAT seam
 could not block even if the classifier declared one: a classifier's findings are wiki-origin
 (`packages/wiki/src/dimensions/coordinator.ts#classifier-dimension`), and only a `kg`-origin finding forms a blocking verdict
-(`packages/wiki/src/dimensions/coordinator.ts#blocking-dimensions`). Today only tests reach the block at all. So a reader should not
-expect a `HIGH` block in a normal run: what follows is the path a future KG contradiction
-engine will take, proven by fixtures and integration tests rather than by a rule.
+(`packages/wiki/src/dimensions/coordinator.ts#blocking-dimensions`, whose list is `["kg"]` at `:157`).
+The cycle rule's finding IS `kg`-origin and travels this path with its `threat` passed through
+(`packages/wiki/src/dimensions/kg/index.ts:862-877`), so a reader CAN meet the block in a normal
+run: `lintKgStack` composes the verdict by calling `lintVerdict`
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158` is the call site, not the read site),
+which reads `threatOf(finding) === "HIGH"` (`packages/foundation/src/lint-verdict.ts:117`) and
+returns `review` with that finding as its cause. What stays proven only against a fixture is the
+contrast case, a `HIGH` no shipped rule declares — never the tier itself.
 
 ## The gate
 
@@ -358,14 +365,14 @@ none exists — that is the future contradiction engine's work, not this store's
 shorthand form. The code moved, so those numbers name neither the branch nor the construct above
 today, and they are left as they stand.)
 
-### 2. The KG enforces its verdict now, and the gate stays inert without a `HIGH` producer
+### 2. The KG enforces its verdict now, and one shipped rule supplies its `HIGH` producer
 
 TRUE UNTIL THIS UNIT, THEN SUPERSEDED. This heading read "KG enforces nothing today, and that
 is deliberate", and the paragraph under it quoted the verdict field's own comment
 (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict`) saying the decision was
 "COMPUTED AND NOT ENFORCED". Neither string survives in that file: `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict` is what the
-comment says now (ENFORCED on the graph the compile produced, only a `HIGH` refusing, inert until
-a real producer exists), and neither was wrong about the code it described. The ingest committed
+comment says now (ENFORCED on the graph the compile produced, only a `HIGH` refusing, reachable
+through one shipped rule), and neither was wrong about the code it described. The ingest committed
 entities and relationships through `prepareIngest`
 (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts#prepare-ingest`) BEFORE it classified them,
 so a refusal after that commit would have written graph rows while telling the caller the

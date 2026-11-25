@@ -1334,19 +1334,25 @@ deliberately does **not** map to `HIGH`.
 | `HIGH` | `review` | **Only from a `kg`-origin finding.** The verdict is formed over the blockable subset alone (`coordinator.ts:156`, `:910`), so a wiki-origin `HIGH` is REPORTED and the ingest proceeds; a blockable one makes the coordinator **discard prepared writes and throw** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat` with the `pending` payload; **nothing is written**, and the caller may justify and retry (`packages/wiki/src/dimensions/coordinator.ts:971-999`, `api-resolutions.ts:125-133`) |
 | (no findings) | `proceed` | The ordinary shape: the report holds nothing blockable, so the verdict is `proceed` and the run settles (`coordinator.ts:908-913`) |
 
-### 8.4 ⚠ CAVEAT — the `409` refusal path is unreachable in production today
+### 8.4 ⚠ CAVEAT — the `409` refusal path has exactly one producer in production today
 
-**No production rule in either package declares a `HIGH` threat, so the
-`409 ingest_blocked_by_threat` path cannot fire in production today. A client should be written to
-handle it, but must not expect to see it.**
+**One production rule declares a `HIGH` threat, so the `409 ingest_blocked_by_threat` path CAN
+fire: `kg.relationship-cycle` writes `threat: "HIGH"` literally
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`). A client must handle it, and it should
+expect it whenever a Stack's stored relationships close a relationship type its ontology declares
+acyclic.**
 
-Two independent facts keep it shut: the measured absence of a producer, and the rule that a
+Two independent facts decide it: one producer that DECLARES the tier, and the rule that a
 wiki-origin finding cannot block — which is why the classifier this path now DOES run by default is
 not a candidate even if it declared a `HIGH`.
 
-1. **No producer.** `threatForSeverity` maps `error` to `MEDIUM` and never to `HIGH` (§8.2), no
-   shipped rule declares a `threat` override, and the classifier the ingest service supplies by
-   default (`packages/wiki/src/services/ingest/service.ts:610`) declares none either.
+1. **One producer, and derivation is never it.** `threatForSeverity` maps `error` to `MEDIUM` and
+   never to `HIGH` (§8.2) — `info -> LOW` (`:94-95`), `warning` and `error -> MEDIUM` (`:96-98`),
+   with `threatOf` (`:124-125`) filling only what a rule left absent — so the KG rule above is the
+   single declared producer. The classifier the ingest service supplies by default is
+   `threatClassifierOf`'s fallback — `runOptions.classifyThreats ?? classifyDocumentThreats`
+   (`packages/wiki/src/services/ingest/service.ts:671-673`), applied into the coordinator's options
+   at `:656` and imported at `:71` — and it declares none; its findings are wiki-origin (2).
 2. **A wiki-origin `HIGH` could not block even if one existed.** The verdict is formed from the
    `kg`-origin findings alone, and a classifier's findings are wiki-origin, so they are reported
    and never decide a run.
@@ -1391,13 +1397,20 @@ runner; both omit the `runOptions` argument, so what runs is the wiki dimension'
 **Two consequences a client author must not conflate:**
 
 1. The **hold seam is wired** in production — `holdForReview: holdPendingResolution(root)`
-   — so *when* a `HIGH` arrives from the KG,
-   the `409` **will** carry `pending` with a token. What is missing is a producer, not the
-   classifier and not the hold.
-2. The **KG compile's** own block (`IngestBlockedByVerdict` → `409 {"detail": …}`) has the same
-   status: `lint-stack.ts:103-107` says "no production KG rule declares a `HIGH` threat, so every
-   finding shipped today is `MEDIUM`, nothing blocks, and the blocking tier is provable only
-   against a fixture-annotated finding".
+   — so when a `HIGH` arrives from the KG, the `409` **will** carry `pending` with a token. The
+   producer is `kg.relationship-cycle` (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`),
+   and what a client must not infer from that is a second block: the classifier and the hold are
+   not it.
+2. The **KG compile's** own block (`IngestBlockedByVerdict` → `409 {"detail": …}`) is supplied by
+   the same single producer, and it does not depend on the host path at all:
+   `lint-stack.ts:103-108` says a production KG rule DOES declare a `HIGH` threat today —
+   `kg.relationship-cycle` — and `lintKgStack` composes the verdict by calling `lintVerdict`
+   (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158` is the call site, not the read site),
+   whose `threatOf(finding) === "HIGH"` filter (`packages/foundation/src/lint-verdict.ts:117`)
+   returns `review`; `refuseUnlessClear`
+   (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#refuse-unless-clear`) turns that into
+   the `409` (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`). No severity yields `HIGH`
+   (`packages/foundation/src/lint-threat.ts:94-98`).
 
 Write the client for both blocks; do not ship a UX that depends on seeing one.
 

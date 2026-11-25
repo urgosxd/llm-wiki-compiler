@@ -342,8 +342,17 @@ discriminator column: a row's class is the table it lives in, and a count of "fi
 graph with two classes is a number whose unit is unknown. The ninth, `threat`, is **optional
 on the type only** (`:239`): an absent value means "the default my severity implies", the
 blocking tier is reachable only by a rule that declares it, and because `JSON.stringify` omits
-a field that is not there, no finding in this payload carries `threat` today — no shipped rule
-declares one.
+a field that is not there, a finding whose rule declares no `threat` leaves it out of this payload.
+One rule does declare it: `kg.relationship-cycle` writes `threat: "HIGH"` literally
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`), so a Stack whose stored relationships
+close a declared-acyclic cycle serialises the field, and no severity could stand in for it —
+`threatForSeverity` maps `info -> LOW` and `warning`/`error -> MEDIUM`
+(`packages/foundation/src/lint-threat.ts:94-98`) while `threatOf` (`:124-125`) fills only what a
+rule left absent. `lintKgStack` composes the verdict by calling `lintVerdict`
+(`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158` is the call site, not the read site),
+whose `threatOf(finding) === "HIGH"` filter (`packages/foundation/src/lint-verdict.ts:117`)
+returns `review` — the decision the compile route answers as `409`
+(`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`).
 
 **Every finding carries a `tier`, and today every finding is `deterministic`.** The tier
 answers a different question from the severity: not how bad the finding is but whether it can
