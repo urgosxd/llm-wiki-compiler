@@ -48,8 +48,8 @@ HONEST LIMIT, recorded because the contract says "touched and added": `entityIds
 ### S6 — What already exists and is reused, not duplicated
 
 - `packages/llmwiki-kg/ts/src/core/semantic/` is a complete, DB-free, embedding-free, tested unit (2892 lines, 15 files). It is CONSUMED as-is. Its barrel (`core/semantic/index.ts`) exports types, pair, questions, guards, evidence, policy and assess.
-- `assessSemanticConflict` (`core/semantic/assess.ts:323`) takes `SemanticAssessmentDeps` (`assess.ts:93-100`): `client`, `model`, optional `selectEvidence`. It makes exactly ONE vendor call, at `assess.ts:334`: `const response: JevDecisionResponse = await deps.client.decide(request);`
-- `buildSemanticConflictRequest` (`core/semantic/questions.ts:249-274`), `evaluateSemanticGuards` (`core/semantic/guards.ts:365`), `selectAssessmentEvidence` (`core/semantic/evidence.ts:62`), `recommendSemanticAction` (`core/semantic/policy.ts:156`) — all reused through `assessSemanticConflict`, never re-implemented here.
+- `assessSemanticConflict` (`core/semantic/assess.ts:337`) takes `SemanticAssessmentDeps` (`assess.ts:101-108`): `client`, `model`, optional `selectEvidence`. It makes exactly ONE vendor call, at `assess.ts:348`: `const response: JevDecisionResponse = await deps.client.decide(request);`
+- `buildSemanticConflictRequest` (`core/semantic/questions.ts:249-274`), `evaluateSemanticGuards` (`core/semantic/guards.ts:421`), `selectAssessmentEvidence` (`core/semantic/evidence.ts:62`), `recommendSemanticAction` (`core/semantic/policy.ts:156`) — all reused through `assessSemanticConflict`, never re-implemented here.
 - `assessPairWithCache` (`core/registry/assessment-cache.ts:496`) exists but is DB-backed; MVP 1 does not depend on it.
 - `contradictionPairs` / `declaredContradictionPairs` (`core/lint/contradiction-pairs.ts:91-115`) are FREE and deterministic, but the allowlist `FUNCTIONAL_RELATION_TYPES` (`core/lint/functional-relation-types.ts:73`) is EMPTY by human decision, and `declaredContradictionPairs` returns an empty list by construction with an empty allowlist. It CANNOT emit a pair today. MVP 1 must retrieve candidates another way; this unit does not seed the allowlist.
 
@@ -73,7 +73,7 @@ Therefore: nothing bills without the key ONLY on the env-construction path. MVP 
 
 - Retrieval uses graph adjacency over `ontology_relationships` by `stack_id`, `from_entity_id` and `to_entity_id`, already indexed by `idx_rels_stack` (`packages/llmwiki-kg/db/schema.sql:206`), `idx_rels_from` (:207) and `idx_rels_to` (:208). No new column and no new index is needed by this unit.
 - No embeddings billing and no pgvector for retrieval. `retrieval.ts` (`packages/llmwiki-kg/ts/src/core/retrieval.ts`, exports `RetrievedChunk` :62, `toVectorLiteral` :83, `retrieveRelevantChunks` :96) would be DB-CPU-only and free, but it ranks `document_chunks` by cosine similarity over stored embeddings, which is not the claim space this unit works in; it is NOT used.
-- The only billable call in MVP 1 is the single JEV request inside `assessSemanticConflict` (`assess.ts:334`), one per candidate pair, and only when a client is injected.
+- The only billable call in MVP 1 is the single JEV request inside `assessSemanticConflict` (`assess.ts:348`), one per candidate pair, and only when a client is injected.
 
 ### S10 — Off by default, and additive
 
@@ -138,7 +138,7 @@ Bound consequences. `multiValuedPredicates` is a second caller-supplied list on 
 
 ### S16 — The budget is the cost contract, and truncation is reported
 
-`DEFAULT_MAX_CANDIDATE_PAIRS = 200` (`contradiction/candidates.ts:12`) bounds how many pairs one change set may hand to the classifier, and its value is a contract, not a tuning knob: one billed request per pair. It is not lowered, because a default-configuration proof must not depend on ordering luck, and it is not raised here either.
+`DEFAULT_MAX_CANDIDATE_PAIRS = 200` (`contradiction/candidates.ts:84`) bounds how many pairs one change set may hand to the classifier, and its value is a contract, not a tuning knob: one billed request per pair. It is not lowered, because a default-configuration proof must not depend on ordering luck, and it is not raised here either.
 
 The ordering rule, stated so the kept set is a property of the graph and never of retrieval: candidates are sorted by the lexicographic tuple `(subjectId, predicate, first object id, second object id, id of the edge named first, id of the edge named second)`, every component a stable string, and the pairwise order is total and insertion-order independent.
 
@@ -166,7 +166,7 @@ The consequence a human must decide is unchanged from S11 and still open: HIGH m
 
 **1. Zero spend for a declared multi-valued pair is DEFENCE IN DEPTH, not one guard.** Two mechanisms exist, and only one of them is what makes the spend zero:
 
-- the engine's PRE-FILTER skips a declared multi-valued pair before `assessSemanticConflict` is ever called — `contradiction/evaluate.ts:329-331` filtering with `isDeclaredMultiValued` (`semantic/guards.ts:377-382`). This is what makes the spend exactly zero: no request is built, so nothing can be billed;
+- the engine's PRE-FILTER skips a declared multi-valued pair before `assessSemanticConflict` is ever called — `contradiction/evaluate.ts:333-335` filtering with `isDeclaredMultiValued` (`semantic/guards.ts:377-382`). This is what makes the spend exactly zero: no request is built, so nothing can be billed;
 - the guard's own declared-multi-valued state (`semantic/guards.ts:453-454`, `{ kind: "decided", classification: "compatible", basis: "multi_valued_predicate" }`) also decides the pair compatible, so any caller that reaches the guards by another route still gets the same answer.
 
 Both exist deliberately. The guard arm is the SEMANTIC answer and it is correct on its own; the pre-filter is the COST answer and it is the only one that saves money. A future reader must not assume the guard alone guarantees zero spend: a caller that calls `assessSemanticConflict` directly without the engine's pre-filter is billed once per pair and then told `compatible` — which is precisely the failure this document corrects in S15. Verified line numbers against `e12c12ef`.
@@ -188,10 +188,10 @@ T9 — named budget with a stated total order, and a result object that reports 
 T10 — the severity gate, last: named threshold, named contradictory set, permissive default, reported drops — S17, S15 — route: worker — commit: e12c12ef
 T11 — colocated tests including the default-configuration proof, and the gates — S12, S15, S16, S17 — route: worker — commit: e12c12ef (the tests landed with their slices, T8-T10, rather than in a trailing commit of their own)
 T12 — extend this document with S14-S18 for the guard, the budget and the gate — S14, S15, S16, S17, S18 — route: worker — commit: ed22fe51
-T13 — correct this document's false premise, stale citations and commit records, and add L7-L8 — S14, S15, S16, S17, S19 — route: worker — commit: the documentation-correction commit
-T14 — the durable spend-neutrality and reconciliation test — S17, S15, S16 — route: worker — commit: the second commit of the correction assignment, its SHA recorded in the Manager's report
+T13 — correct this document's false premise, stale citations and commit records, and add L7-L8 — S14, S15, S16, S17, S19 — route: worker — commit: 43aafa09
+T14 — the durable spend-neutrality and reconciliation test — S17, S15, S16 — route: worker — commit: 6a0cf975
 
-Commit records above are the SHAs that actually hold each task on this branch. The two correction-assignment commits are named rather than numbered on purpose: their SHAs are assigned by the commit itself and are recorded in the Manager's report rather than invented here.
+Commit records above are the SHAs that actually hold each task on this branch. T13 and T14 were named rather than numbered in the previous version of this list only because their SHAs did not exist yet; both now resolve on this branch, and each was confirmed with `git cat-file -e <sha>` plus `git log --oneline -1 <sha>`, which returned `docs(odd): correct the premise that the old guard prevented spending` for T13 (`43aafa09`) and `test(kg): pin the severity gate's spend and the candidate accounting` for T14 (`6a0cf975`).
 
 ## Log
 
@@ -295,3 +295,29 @@ Probe evidence from independent verification, at `fd0f7ae5` with both declaratio
 This is material, not pedantic. The severity gate's whole rationale depends on it: filtering above a guard that discarded every finding would have filtered a set that was never empty but always erased, and a spec that said "the model is never asked" would have credited the guard with a spend it never saved.
 
 Corrected in this document as a documentation-correction commit, together with the commit records in ## Tasks, the L7 ordering record, and two stale citations re-verified against `e12c12ef`: `reconcile` at `assess.ts:265-268` and its `decided` branch at `assess.ts:266`. The same false premise in the header comment of `contradiction/default-config-proof.test.ts` was corrected in that commit too.
+
+### L9 — Final verification of `fd0f7ae5..6a0cf975`, and this commit's citation-and-record corrections
+
+Independent verification of `fd0f7ae5..6a0cf975` ran TWICE, by a separate read-only agent, and its verdict was `ACCEPT WITH FINDINGS` with no code blocker. The findings were citation and bookkeeping errors inside this document, not defects in the engine. The gate results that verification observed, recorded as the verifier reported them and attributed to it rather than re-derived here:
+
+- `pnpm run build` — exit 0.
+- `pnpm run typecheck:kg` — exit 0: "580 files checked; 0 diagnostics baselined … no regression".
+- `pnpm run typecheck:tests` — exit 0: "2077 files checked; 234 baseline diagnostics in 85 files; no regression".
+- `pnpm exec tsc --noEmit` — exit 0 with zero output.
+- focused vitest — "Test Files 19 passed (19)" and "Tests 161 passed (161)".
+- `pnpm run lint` — exit 0, the `554/393/420` triple unchanged.
+
+The two passes were not redundant, and the difference between them is worth recording: the FIRST could not verify the typechecks or the build because they lay outside that agent's authority, and the SECOND pass closed exactly that gap. The numbers above are the second pass's.
+
+Attribution for L7, recorded because it cannot be confirmed from inside this repository: of the paragraphs quoted in L7, the five not already carried in L5 were supplied by the Lead, quoting the Manager's priority-change message. The independent verifier held no copy of that message and therefore could not compare them, and it reported them as `COULD NOT VERIFY`. The Lead attests they are quoted from that message. That is the Lead's attribution, not an independent confirmation, and it is recorded as an attribution rather than upgraded into one.
+
+This L9 recording commit is the citation-and-record commit. It changes no source file and no behaviour. It corrects `path:line` citations that were exact at earlier commits and drifted as code was added around them, and it records the two correction-commit SHAs against their tasks in `## Tasks`. Every corrected line was re-read on `6a0cf975` at the position now cited:
+
+- `assessSemanticConflict` — S6 cited `assess.ts:323`; the declaration is now `assess.ts:337`, `export async function assessSemanticConflict(`.
+- `SemanticAssessmentDeps` — S6 cited `assess.ts:93-100`; the interface is now `assess.ts:101-108`, opening with `export interface SemanticAssessmentDeps {`.
+- the single vendor call — S6 and S9 cited `assess.ts:334`; it is now `assess.ts:348`, `const response: JevDecisionResponse = await deps.client.decide(request);`.
+- `evaluateSemanticGuards` — S6 cited `guards.ts:365`; the declaration is now `guards.ts:421`, `export function evaluateSemanticGuards(input: GuardInput): GuardVerdict {`.
+- `DEFAULT_MAX_CANDIDATE_PAIRS` — S16 cited `candidates.ts:12`; the constant is at `candidates.ts:84`, `export const DEFAULT_MAX_CANDIDATE_PAIRS = 200;`. Unlike the others this citation was never right at any commit: the value moved from `:76` on the base to `:84` here, and `:12` held neither.
+- the engine's declared-multi-valued PRE-FILTER — S19 cited `evaluate.ts:329-331`, which was exact at `e12c12ef`; the filter is now `evaluate.ts:333-335`, `const spendable = admitted.filter(` / `(candidate) => !isDeclaredMultiValued(candidate.touchedEdge.type, deps.multiValuedPredicates),` / `);`, and `:329-331` is now the `): Promise<CandidateEvaluation> {` / `const limit =` / `const evidenceIds =` region.
+
+Because no source file changed, the build and the typechecks are deliberately NOT re-run for this commit: they cannot observe a prose-only change, and the numbers above are the verifier's own runs of the code that this commit leaves untouched. The gates that can observe it were run instead, on the tree this commit produces: `corepack pnpm run lint` — exit 0, with its own output `2168 files scanned; 554 baseline violations in 393 files across 420 rule/file entries; no regression`; and `corepack pnpm exec vitest run packages/llmwiki-kg/ts/src/core/contradiction` — exit 0, `Test Files 12 passed (12)`, `Tests 68 passed (68)`. That 12/68 is not a contradiction of the verifier's 19/161: its focused run spanned `core/contradiction` (12 files, 68 tests) together with `core/semantic` (7 files, 93 tests), and both halves were run here, separately and green.
