@@ -253,3 +253,5 @@ scope, so it is reported rather than edited.
 `Risk: item 3` — deleting `saveStoredCandidate` and the seam's `save:` member removes a
 contract that any unexamined caller could have consumed; the census, the 0-error `tsc` before
 and after, and the seven-suite differential are what hold that removal safe.
+
+**Named follow-up — stale lint allowance, NOT executed.** The `max-lines-per-function` allowance for `packages/wiki/src/dimensions/wiki/candidate-store.ts` is now stale: the violations it covers decreased 2 -> 0, so it is a reduction the lint ratchet will accept, but clearing it requires `pnpm run lint:update`, which writes `eslint-baseline.json` and is out of bounds for this unit — recorded as a named follow-up, not executed.
