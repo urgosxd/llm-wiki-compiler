@@ -71,7 +71,7 @@ const ABSENT_ID = "kgf:0000000000000000";
 /**
  * The six rule ids the fixture below fires, in the order `lintKgStack` concatenates its findings.
  *
- * The lint can fire EIGHT. `kg.relationship-cycle` and `kg.relationship-unattributed-result` need
+ * The lint can fire NINE. `kg.relationship-cycle` and `kg.relationship-unattributed-result` need
  * their own graphs — a declared acyclic type whose edges close on themselves, and a relationship
  * whose endpoint belongs to another Stack — so each is pinned by its own case rather than folded
  * into this table, and the registry's totality is asserted against the DERIVED set below.

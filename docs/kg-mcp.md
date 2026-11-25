@@ -430,9 +430,11 @@ the **wide** graph — every ontology verdict class — and every label says so
 `packages/llmwiki-kg/ts/src/core/lint/type-consistency-axis.ts:68-70`), which is the same
 position the health report takes.
 
-**The seven rules, with the severity and the engine each ships.** No rule here ships `error`: the
-three `warning`s describe a graph the declaration cannot describe, and the four `info`s are
-observations an agent can act on without a defect to name.
+**The seven rules, with the severity and the engine each ships.** None of these seven ships
+`error`: the three `warning`s describe a graph the declaration cannot describe, and the four
+`info`s are observations an agent can act on without a defect to name. The package's one `error`
+rule is `kg.semantic-contradiction` — tier `provider-judgement`, the contradiction engine's — and
+it is not one of these seven; the rule-registry paragraph below names it.
 
 | Rule id | Severity | Engine | Class | Fires when | Declared at |
 | --- | --- | --- | --- | --- | --- |
@@ -507,11 +509,12 @@ vanished into a counter would be the dropped-row failure this projection exists 
 That id is deliberately not A9's: a caller filtering on `kg.relationship-domain-range` must be
 able to see that a coverage diagnostic is not a verdict about its declaration. It is a served
 finding like any other, so `accept_finding` records a decision about it: the rule registry
-classifies all eight rules the lint can fire — this diagnostic and `kg.relationship-cycle`
-included — and the acceptance is keyed by finding id, so a rule whose subject names no stored row
-is still acceptable (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:206`). A rule id the
+classifies all nine rules the lint can fire — this diagnostic, `kg.relationship-cycle` and the
+`kg.semantic-contradiction` the contradiction engine reports included — and the acceptance is keyed
+by finding id, so a rule whose subject names no stored row
+is still acceptable (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:210`). A rule id the
 registry does not classify is answered by name through the one helper that spells that refusal
-(`:439`), so a rule that arrives unclassified is refused as a code, never quietly dropped.
+(`:448`), so a rule that arrives unclassified is refused as a code, never quietly dropped.
 
 **One refusal, and a second that refuses only while nothing is declared.** `A7-duplicate-entity`
 **cannot fire**: an exact duplicate is unrepresentable under `unique_identity_per_stack` and the
@@ -581,9 +584,9 @@ description ends on the wiki dimension's sentence, unchanged: `No LLM call, and 
 the id is the only value that crosses from the report to the repair path. Like `lint_kg` it is
 served from the Stack's stored rows and not from `baseUrl`: the dispatch hands it the raw
 dependencies (`packages/llmwiki-kg/ts/src/mcp/dispatch.ts:57-60`) and it recomputes the report
-with the same aggregate entry point (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:382-384`)
+with the same aggregate entry point (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:391-393`)
 through the handle the caller injected or the package's own pool
-(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:605-606`).
+(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:614-615`).
 
 **It is the one writer of a DECISION, and it writes one row.** (`kg_maintenance` is the other
 writer in this dimension and a different kind of thing: it runs the maintenance operations the HTTP
@@ -598,23 +601,23 @@ transaction: the advisory lock is `pg_advisory_xact_lock` taken as that transact
 statement, so the lock and the insert are one handle and therefore one DSN by construction. The
 answer is `outcome: "accepted"`, and the detector never learns of it.
 
-**All eight rules the registry names are accept-capable, and a rule outside them is still refused
+**All nine rules the registry names are accept-capable, and a rule outside them is still refused
 by name.** The acceptance is keyed by finding id, so it needs no row to land on; what the rule
 registry records is which row anchor a rule would have needed — for `kg.relationship-cycle` a
 cycle key over the edges of a type the declaration calls acyclic, for
 `kg.relationship-unattributed-result` the focus node of a result this projection could not resolve,
-neither of which any single row carries. It is a total map over the eight rule constants — a rule
+neither of which any single row carries. It is a total map over the nine rule constants — a rule
 added to that union without an entry is a compile error
-(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:206`) — and the totality is guarded by a test
+(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:210`) — and the totality is guarded by a test
 and not by that union alone: a case derives the exported `KG_*_RULE` constants from the package's
-own sources and requires the registry's keys to be exactly that set, so a ninth rule nobody
+own sources and requires the registry's keys to be exactly that set, so a tenth rule nobody
 registers fails at build time instead of refusing a served finding. A rule id the registry does not
-classify still answers `unsupported_finding_rule:<rule>` (`:134-136`) rather than being stored in
+classify still answers `unsupported_finding_rule:<rule>` (`:135-137`) rather than being stored in
 silence. That guard sits on the registry and not on the report for one reason: a lint rule that
 arrives with no entry must fail LOUDLY, because an acceptance recorded against a rule this surface
 cannot classify would be a decision nobody could name afterwards.
 The refusals that remain, each an exact token with its own named constant
-(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:111-123`):
+(`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:112-124`):
 
 | Reason | When it is answered |
 | --- | --- |
@@ -634,7 +637,7 @@ composed list is stamped once, after every rule has spoken
 finding rather than a different one, and the answer is `finding_not_found`.
 
 **`repaired` and `accepted` stay distinguishable.** The payload carries `findingCount` beside
-`acceptedCount` (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:272-287`), in the same seven
+`acceptedCount` (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:281-296`), in the same seven
 keys for both outcomes: an accepted finding keeps
 `findingCount` at the report's own length and sets `acceptedCount` to the Stack's stored total
 after its insert, so `acceptedCount + 1` holds literally — and a second acceptance of the same id
@@ -810,7 +813,7 @@ injects, and its optional `database` belongs to the tools that work on stored ro
 never read it. Those five — `lint_kg`, `accept_finding`, `list_findings`, `graph_health` and
 `kg_maintenance` — read or transact through the package's own handle
 (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:196-197`,
-`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:605-606`,
+`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:614-615`,
 `packages/llmwiki-kg/ts/src/mcp/list-findings.ts:82`,
 `packages/llmwiki-kg/ts/src/mcp/graph-health.ts:69`) and need no listener at all. For the
 four that do, a stdio process that bound nothing would advertise tools whose every call died
@@ -1053,7 +1056,7 @@ the HTTP API and four read or write the stored rows: `get_entities` proxies `/ak
 `list_stacks` proxies `/stacks`
 (`packages/llmwiki-kg/ts/src/mcp/handlers.ts:648`), while `lint_kg` and `accept_finding` run
 no provider at all (`packages/llmwiki-kg/ts/src/mcp/lint-kg.ts:188-207`,
-`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:599-608`), and `list_findings` and
+`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:608-617`), and `list_findings` and
 `graph_health` neither (`packages/llmwiki-kg/ts/src/mcp/list-findings.ts:82-83`,
 `packages/llmwiki-kg/ts/src/mcp/graph-health.ts:69`). The eighth, `kg_maintenance`, calls a model
 only in two of its three modes — `reclassify` and `synthesize` — while `prune` only reads unless

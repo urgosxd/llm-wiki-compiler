@@ -7,7 +7,7 @@
  * ## Why the key set is compared with `RULE_ANCHORS` and not with a list written here
  *
  * A rule id added to the lint and to the anchor registry but not to the binding would leave the
- * question answered for seven rules and unaskable for the eighth — the undeclared absence S2
+ * question answered for eight rules and unaskable for the ninth — the undeclared absence S2
  * describes. A literal list in this suite would have to be edited in the same commit as the
  * registry it is meant to guard, so it would guard nothing. Comparing the two registries with each
  * other means the only way to make this pass is to DECLARE the new rule, and the declaration's own
@@ -20,8 +20,8 @@
  * comparison with `RULE_ANCHORS` has a blind spot: a rule added to its owning module but never
  * added to that union would compile, would stay out of `RULE_ANCHORS`, and would agree with a
  * binding that also never heard of it. The two registries drifting together is precisely the
- * undeclared absence S2 exists to kill. So the case below takes the eight rule constants from the
- * modules that export them and requires the binding's keys to be that set: a ninth rule constant
+ * undeclared absence S2 exists to kill. So the case below takes the nine rule constants from the
+ * modules that export them and requires the binding's keys to be that set: a tenth rule constant
  * fails the pin before anyone remembers to widen the union.
  *
  * ## Why the absence arm is asserted as a SHAPE and not as a string
@@ -50,6 +50,7 @@ import { KG_MISSING_RELATION_RULE } from "../core/lint/missing-relation.js";
 import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../core/lint/relationship-consistency.js";
 import { RELATIONSHIP_CONSISTENCY_AXIS } from "../core/lint/relationship-consistency-axis.js";
+import { KG_SEMANTIC_CONTRADICTION_RULE } from "../core/lint/semantic-contradiction.js";
 import {
   KG_ONTOLOGY_ACYCLICITY_RULE,
   KG_TYPE_UNDECLARED_RULE,
@@ -81,10 +82,13 @@ const AXIS_OF_RULE: Readonly<Partial<Record<RuleId, string>>> = {
   [KG_TYPE_UNUSED_RULE]: TYPE_UNUSED_AXIS,
 };
 
-/** The two rules the lint emits with no axis measuring them; S2 names the first, L3 the second. */
+/**
+ * The three rules the lint emits with no axis measuring them; S2 names the first, L3 the second.
+ */
 const AXIS_LESS_RULES: readonly RuleId[] = [
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
   KG_ONTOLOGY_ACYCLICITY_RULE,
+  KG_SEMANTIC_CONTRADICTION_RULE,
 ];
 
 /**
@@ -121,7 +125,7 @@ describe("the rule → axis declaration — exhaustive over the rules the regist
 });
 
 describe("the rule → axis declaration — exhaustive over the rule constants themselves", () => {
-  it("keys the binding by exactly the eight rule constants their own modules export", () => {
+  it("keys the binding by exactly the nine rule constants their own modules export", () => {
     // The registry comparison above cannot see a rule nobody added to the hand-written `RuleId`
     // union; the modules that mint the ids can. Spelled from the imports and never as a literal,
     // because a literal here would have to be edited in the same commit as the module it guards.
@@ -134,16 +138,17 @@ describe("the rule → axis declaration — exhaustive over the rule constants t
       KG_TYPE_UNDECLARED_RULE,
       KG_TYPE_UNUSED_RULE,
       KG_ONTOLOGY_ACYCLICITY_RULE,
+      KG_SEMANTIC_CONTRADICTION_RULE,
     ].sort();
 
-    expect(minted).toHaveLength(8);
+    expect(minted).toHaveLength(9);
     expect(Object.keys(RULE_AXIS_BINDING).sort()).toEqual(minted);
 
-    // And the split is still six measured against two declared, so an eighth id cannot be absorbed
+    // And the split is still six measured against three declared, so a ninth id cannot be absorbed
     // into the wrong arm of the union while the key set stays right.
     const arms = Object.values(RULE_AXIS_BINDING);
     expect(arms.filter((binding) => binding.kind === "axis")).toHaveLength(6);
-    expect(arms.filter((binding) => binding.kind === "absence")).toHaveLength(2);
+    expect(arms.filter((binding) => binding.kind === "absence")).toHaveLength(3);
   });
 });
 
@@ -160,7 +165,7 @@ describe("the rule → axis declaration — a covered rule names its own axis mo
   });
 });
 
-describe("the rule → axis declaration — the two rules no axis measures say so", () => {
+describe("the rule → axis declaration — the three rules no axis measures say so", () => {
   it("carries the absence arm, with a non-blank reason and no axis, for each of them", () => {
     const reasons: string[] = [];
 

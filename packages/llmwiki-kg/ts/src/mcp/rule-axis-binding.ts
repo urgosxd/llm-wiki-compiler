@@ -67,6 +67,7 @@ import {
   KG_RELATIONSHIP_CYCLE_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
+import { KG_SEMANTIC_CONTRADICTION_RULE } from "../core/lint/semantic-contradiction.js";
 import type { RuleId } from "./accept-finding.js";
 
 /** A rule an axis MEASURES: the finding this rule fires is the axis record's numerator. */
@@ -102,7 +103,7 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * `Record<RuleId, …>` rather than a `Partial`, so a new rule id is a compile error here until its
  * axis or its absence is declared.
  *
- * The two absences carry the reasons S2 requires, and each is grounded in the emitting code:
+ * The three absences carry the reasons S2 requires, and each is grounded in the emitting code:
  *
  * `kg.relationship-unattributed-result` is emitted by the shapes adapter over a result it could
  * not resolve — the builder is `core/rdf/rules.ts:132` and the results are folded into
@@ -116,6 +117,14 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * no acyclic relationship type — the exact condition `A10` refuses under
  * (`core/lint/cycle-axis.ts:122-124`). An axis of its own would restate a refusal the report
  * already serves under a measured id, and its subject is the declaration rather than any row.
+ *
+ * `kg.semantic-contradiction` is this package's only `provider-judgement` rule
+ * (`core/lint/semantic-contradiction.ts:130`), and it is assessed on the COMMITTED diff: the
+ * ingest's first transaction closes before the assessment runs and no transaction is held across
+ * it (`routes/ingest/compile-chunks.ts:393-397`), so every axis — each measured over the Stack's
+ * stored rows — is composed before a judgement about those rows exists. Its subject is the PAIR key
+ * of two stored assertions (`core/contradiction/candidates.ts:142`, used at `:168`), which no
+ * single relationship row carries either.
  */
 export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
   [KG_ORPHAN_ENTITY_RULE]: { kind: "axis", axis: ORPHAN_ENTITY_AXIS },
@@ -140,5 +149,15 @@ export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
       "same condition A10 refuses under with its reason stated " +
       "(core/lint/cycle-axis.ts:122-124) — a second axis would count a declaration the report " +
       "already reports as unmeasurable, and the subject is not a row",
+  },
+  [KG_SEMANTIC_CONTRADICTION_RULE]: {
+    kind: "absence",
+    reason:
+      "it is this package's only `provider-judgement` rule (core/lint/semantic-contradiction.ts:130) " +
+      "and it runs on the COMMITTED diff, after the ingest's first transaction closes " +
+      "(routes/ingest/compile-chunks.ts:393-397), so every axis the health report composes is " +
+      "measured before a judgement about those rows exists; its subject is the PAIR key of two " +
+      "stored assertions (core/contradiction/candidates.ts:142, used at :168), so no single row " +
+      "carries it",
   },
 };

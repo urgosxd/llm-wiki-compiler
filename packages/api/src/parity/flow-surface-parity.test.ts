@@ -505,8 +505,12 @@ const RULE_TREES = ["packages/wiki/src/linter", "packages/llmwiki-kg/ts/src/core
 /** A `threat` field set to the blocking value, however the quotes are spelled. */
 const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']/;
 
-/** The live control: the rule the sentence names declares the tolerable value in a real file. */
-const DECLARED_MEDIUM = /threat\s*:\s*["']MEDIUM["']/;
+/**
+ * The live control: a tier DECLARED as tolerable, in the constant shape the demoted rule writes it
+ * (`graph-cycles.ts:123`, read by its own finding at `:150`) rather than as a field literal, which
+ * no rule writes any more.
+ */
+const DECLARED_MEDIUM = /THREAT\s*(?::\s*Threat\s*)?=\s*["']MEDIUM["']/;
 
 /** One scan over the rule trees: the files it read, and the ones that matched. */
 interface TreeScan {
@@ -563,17 +567,30 @@ describe("the declarations state the blocking tier the code now has", () => {
     expect(sentence).toMatch(/human review/);
   });
 
-  it("agrees with the census: no shipped rule declares the blocking value", async () => {
+  it("agrees with the census: exactly one shipped rule declares the blocking value", async () => {
     const high = await scanRuleTrees(DECLARED_HIGH);
     // The file list, not a match count: a rule that promotes itself fails naming its path, and the
-    // sentence above is proved to be about the tree rather than about itself.
-    expect(high.matching).toEqual([]);
+    // false claim above is what makes this census worth taking. Written out rather than derived from
+    // `high.matching`, so a rule that takes the tier must be added here in that same commit.
+    expect(high.matching).toEqual([
+      // NOT a rule: `lint-stack.ts:109` is the doc comment on the stack's `verdict` field, quoting
+      // `threat: "HIGH"` while explaining why `kg.semantic-contradiction` never reaches
+      // `lintVerdict`. The scan reads text, so prose that spells the field is a match.
+      "packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts",
+      // `kg.semantic-contradiction`: the ONE shipped rule that declares the blocking value, on the
+      // findings of its `provider-judgement` rule, after the ingest has committed.
+      "packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts",
+    ]);
     // NON-VACUITY over the same population: the rule the sentence names declares the tolerable value
-    // in a real file, so the empty list above is a statement about the TIER and not about a reader
-    // that found nothing to read.
+    // in a real file, so the list above is a statement about the TIER and not about a reader that
+    // found nothing to read.
     const tolerable = await scanRuleTrees(DECLARED_MEDIUM);
     expect(tolerable.scanned).toEqual(high.scanned);
-    expect(tolerable.matching).toEqual([path.join(RULE_TREES[1], "graph-cycles.ts")]);
+    expect(tolerable.matching).toEqual([
+      // `kg.relationship-cycle`, demoted to `MEDIUM` (`graph-cycles.ts:123`): the rule the sentence
+      // names, declaring a tolerable tier in a real file.
+      "packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts",
+    ]);
     expect(high.scanned).toContain(path.join(RULE_TREES[0], "rules.ts"));
     expect(high.scanned.filter((file) => file.endsWith(".test.ts"))).toEqual([]);
   });

@@ -2,8 +2,8 @@
  * @file packages/api/src/lint-threat-axis.test.ts
  * @description The one place both dimensions are visible at once, pinning the threat axis they
  * now share: the three oracle values, the ONE default table, the stored override that is the only
- * route to `HIGH`, and the enumeration of the shipped rules that take it — an EMPTY enumeration on
- * this branch, asserted as such rather than dropped.
+ * route to `HIGH`, and the enumeration of the files that spell it — written out literally, one
+ * entry per file, each entry saying why it is expected, rather than derived from the scan.
  *
  * ## Why this test lives in `packages/api`, and could not live anywhere else
  *
@@ -28,16 +28,27 @@
  * `HIGH` is reachable ONLY by a rule that declares it, which is why the enumeration below is the
  * whole population rather than a sample.
  *
- * ## Why that enumeration is EMPTY on this branch
+ * ## What that enumeration names today, and why it is written out
  *
  * `kg.relationship-cycle` used to be the one shipped rule that declared `HIGH`, and it is now
  * `MEDIUM` (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`, demoted by
  * `odd/tasks/kg-cycle-tier.md` S3: nothing consumes the declared acyclicity, so a cycle is a report
- * and must not refuse an ingest). No shipped lint rule in either dimension declares `HIGH` today,
- * so the expected enumeration is the empty list — a fact about production, asserted as a fact about
- * production, with a live `MEDIUM` control beside it proving the scan would have seen a declaration
- * in that very file. The tier was DECLARED where it existed; no severity was raised to produce it,
- * and none was lowered to remove it.
+ * and must not refuse an ingest).
+ *
+ * Exactly ONE shipped rule declares `HIGH` today: `kg.semantic-contradiction`
+ * (`packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts:139`), on the findings of the
+ * package's first `provider-judgement` rule — assessed AFTER the ingest commits, so its findings are
+ * persisted and reported rather than composed into a deterministic verdict. No rule in the wiki tree
+ * declares it, and the `severity` a KG rule states is not what blocks: `error` is still `MEDIUM`.
+ *
+ * The scan matches source TEXT, so it also matches the doc comment on the stack's `verdict` field
+ * (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:109`), which quotes the literal while
+ * explaining why the contradiction rule never reaches `lintVerdict`. The expected list names that
+ * file and says what it is, rather than leaving a reader to infer that a second blocking rule
+ * shipped. The list itself is written out under the assertion because a list derived from the scan
+ * would agree with itself and guard nothing: a rule that takes the tier has to be added to it in
+ * that same commit. A live `MEDIUM` control beside it proves the reader saw a declaration in the
+ * very file that used to carry the blocking one.
  *
  * ## Why the axis is taken from the published door
  *
@@ -216,7 +227,7 @@ describe("one severity is one threat, in both dimensions (S10)", () => {
 });
 
 /**
- * The two trees a production rule lives in. No rule in either tree declares `HIGH` on this branch.
+ * The two trees a production rule lives in: the whole population the `HIGH` enumeration censuses.
  */
 const RULE_TREES = ["packages/wiki/src/linter", "packages/llmwiki-kg/ts/src/core/lint"] as const;
 
@@ -227,12 +238,19 @@ const TEST_FILE = /\.test\.ts$/;
 const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']/;
 
 /**
- * A `threat` field set to the tolerable value: the control that proves the scan can see a
- * declaration at all, so the empty answer above is about the tier and not about a broken reader.
+ * The live control: a tier DECLARED as tolerable.
+ *
+ * The demoted rule states it as a typed constant its own finding reads (`graph-cycles.ts:123`, read
+ * at `:150`), so the control matches the DECLARATION rather than a field literal no rule writes any
+ * more. It proves the scan can see a tier declaration at all, which is what makes the answer above a
+ * statement about the tier instead of about a broken reader.
  */
-const DECLARED_MEDIUM = /threat\s*:\s*["']MEDIUM["']/;
+const DECLARED_MEDIUM = /THREAT\s*(?::\s*Threat\s*)?=\s*["']MEDIUM["']/;
 
-/** A `severity` field set to the loudest value, which no KG rule states: `HIGH` is declared. */
+/**
+ * A `severity` field set to the loudest value: exactly one KG rule states it, and the `threat` it
+ * states beside it — not this field — is what blocks.
+ */
 const DECLARED_ERROR = /severity\s*:\s*["']error["']/;
 
 /**
@@ -276,23 +294,35 @@ async function scanTrees(trees: readonly string[], pattern: RegExp): Promise<Tre
   return { scanned, matching };
 }
 
-describe("the production producers of HIGH: none on this branch (S1)", () => {
-  it("enumerates no declaring rule in either tree, with a live control proving the scan reads", async () => {
+describe("the production producers of HIGH: one shipped rule, declared (S1)", () => {
+  it("names the one declaring rule in either tree, with a live control proving the scan reads", async () => {
     const high = await scanTrees(RULE_TREES, DECLARED_HIGH);
 
-    // The file list, not a match count: every shipped rule that takes the blocking value is named
-    // here, so a rule promoting itself fails naming its path. NO shipped rule takes it today — the
-    // sibling contradiction unit is expected to make this enumeration non-empty again, and this
-    // list is where that lands.
-    expect(high.matching).toEqual([]);
+    // The file list, not a match count: every file that spells the blocking value is named here, so
+    // a rule promoting itself fails naming its path and an unexpected file fails by its own name.
+    // Written out rather than derived from `high.matching`, which would agree with itself.
+    expect(high.matching).toEqual([
+      // NOT a rule and NOT a blocking producer: `lint-stack.ts:109` is the doc comment on the
+      // stack's `verdict` field, quoting `threat: "HIGH"` to explain why `kg.semantic-contradiction`
+      // never reaches `lintVerdict`. The scan reads source text, so prose that spells the field
+      // matches it; nothing is declared here.
+      "packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts",
+      // `kg.semantic-contradiction` (S1): the ONE shipped rule that DECLARES the blocking value, on
+      // the findings of its `provider-judgement` rule, assessed after the ingest commits.
+      "packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts",
+    ]);
 
     // NON-VACUITY, over the SAME files: the rule that used to take the blocking value declares the
-    // tolerable one instead, in exactly the file that names it. So the empty list above is a
-    // statement about the tier rather than about a reader that found nothing to read — and the
-    // declaration is attributed to the rule the declaring module names, not to this file.
+    // tolerable one instead, in exactly the file that names it. So the list above is a statement
+    // about the tier rather than about a reader that found nothing to read — and the declaration is
+    // attributed to the rule the declaring module names, not to this file.
     expect(KG_RELATIONSHIP_CYCLE_RULE).toBe("kg.relationship-cycle");
     const tolerable = await scanTrees(RULE_TREES, DECLARED_MEDIUM);
-    expect(tolerable.matching).toEqual([path.join(RULE_TREES[1], "graph-cycles.ts")]);
+    expect(tolerable.matching).toEqual([
+      // `kg.relationship-cycle`, demoted to `MEDIUM` (`graph-cycles.ts:123`): the one rule in either
+      // tree that declares a tolerable tier, so this file is the whole control population.
+      "packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts",
+    ]);
     const [declaring] = tolerable.matching;
     if (declaring === undefined) throw new Error("the control scan named no declaring rule");
     expect(await readFile(path.resolve(declaring), "utf8")).toContain(
@@ -311,12 +341,18 @@ describe("the production producers of HIGH: none on this branch (S1)", () => {
     expect(tolerable.scanned).toEqual(high.scanned);
   });
 
-  it("promotes no KG rule to `error`: the tier was declared, the severity was not raised", async () => {
+  it("states `error` in exactly one KG rule, whose blocking tier is the declared `threat`", async () => {
     const loud = await scanTrees([RULE_TREES[1]], DECLARED_ERROR);
 
-    expect(loud.matching).toEqual([]);
-    // The scan walked the tree the declaring rule lives in, so an empty answer is a statement about
-    // the same population the case above read rather than about a directory nobody opened.
+    // `kg.semantic-contradiction` is the one KG rule that states the loudest severity, because its
+    // finding says two stored assertions cannot both be true; that severity is still `MEDIUM` by the
+    // default table, and the blocking tier is the `threat` declared beside it. A second rule
+    // promoted to `error` fails here naming its own file.
+    expect(loud.matching).toEqual([
+      "packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts",
+    ]);
+    // The scan walked the tree the declaring rule lives in, so the answer above is a statement
+    // about the same population the case above read rather than about a directory nobody opened.
     expect(loud.scanned).toContain(path.join(RULE_TREES[1], "graph-cycles.ts"));
   });
 });

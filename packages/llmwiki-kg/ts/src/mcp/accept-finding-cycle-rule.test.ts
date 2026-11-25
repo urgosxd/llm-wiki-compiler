@@ -37,7 +37,7 @@
  * prove that no OTHER rule the lint can fire is missing one, and that is the defect in its general
  * form: `RULE_ANCHORS` was total over the six constants one earlier unit happened to import while
  * the package exported eight. So the second case derives the exported `KG_*_RULE` set from the
- * package's own sources and requires the registry's key set to be exactly that set — a ninth rule
+ * package's own sources and requires the registry's key set to be exactly that set — a tenth rule
  * nobody registers fails at build time instead of refusing a served finding at runtime.
  */
 import { readdirSync, readFileSync } from "node:fs";

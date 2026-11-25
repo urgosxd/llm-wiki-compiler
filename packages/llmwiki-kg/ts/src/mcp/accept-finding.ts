@@ -33,18 +33,18 @@
  * ## Why the rule registry is ONE total map, and what it no longer decides
  *
  * `RULE_ANCHORS` is `Readonly<Record<RuleId, RuleAnchor>>`, keyed by the detectors' own exported
- * rule constants — ALL EIGHT of them, which is every rule this package's lint can fire, the two
+ * rule constants — ALL NINE of them, which is every rule this package's lint can fire, the two
  * the shapes engine raises included — so a rule added to that union without an entry here is a
  * COMPILE error. The union is hand-written, so that error only covers a rule somebody thought to
  * add to it; the runtime half is a test that derives the exported `KG_*_RULE` constants from the
- * package's own sources and requires this registry's key set to be exactly them, so a NINTH rule
+ * package's own sources and requires this registry's key set to be exactly them, so a TENTH rule
  * nobody registers fails loudly instead of refusing a served finding at runtime (S3).
  *
  * What the map does NOT do any more is decide whether an acceptance is possible. The store is keyed
  * by finding id and scoped by Stack (S1), so acceptance does not need a row to land on and every
  * rule the lint can fire is accept-capable. The entry therefore keeps its other job: it is the
  * record of which row anchor a rule would have needed, so a refusal can name a concrete anchor and
- * a reader can see why seven of the eight have none. The one `rowAnchored` rule keeps one
+ * a reader can see why eight of the nine have none. The one `rowAnchored` rule keeps one
  * CONSEQUENCE and no longer a precondition: its subject is a display NAME that more than one row of
  * the Stack may carry, so this surface counts the rows that carry it and, when there are several,
  * says in the answer that the acceptance covers only the occurrence the finding names. The count
@@ -105,6 +105,7 @@ import {
   KG_RELATIONSHIP_CYCLE_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
+import { KG_SEMANTIC_CONTRADICTION_RULE } from "../core/lint/semantic-contradiction.js";
 import { db } from "../db.js";
 import type { Database } from "../db.js";
 import type { McpDependencies } from "./handlers.js";
@@ -166,7 +167,7 @@ export interface RuleAnchor {
 }
 
 /**
- * The rule ids the anchor registry classifies: all EIGHT rules the lint can fire.
+ * The rule ids the anchor registry classifies: all NINE rules the lint can fire.
  *
  * Written as the rule constants' own literal types rather than as `string`, because that is what
  * makes {@link RULE_ANCHORS} a total record: a rule added to this union without an entry below is a
@@ -184,7 +185,8 @@ export type RuleId =
   | typeof KG_RELATIONSHIP_CYCLE_RULE
   | typeof KG_TYPE_UNDECLARED_RULE
   | typeof KG_TYPE_UNUSED_RULE
-  | typeof KG_ONTOLOGY_ACYCLICITY_RULE;
+  | typeof KG_ONTOLOGY_ACYCLICITY_RULE
+  | typeof KG_SEMANTIC_CONTRADICTION_RULE;
 
 /**
  * The rule → anchor classification, declared once and read by every branch.
@@ -198,7 +200,9 @@ export type RuleId =
  * verdict row a finding could land on. `kg.relationship-cycle`'s subject is a PATH over many
  * relationship rows, which no one row carries. `kg.relationship-unattributed-result`'s subject is
  * the focus node of a shapes result this projection could not resolve to a pair, so even the row it
- * points at is one the projection does not hold.
+ * points at is one the projection does not hold. `kg.semantic-contradiction`'s subject is the PAIR
+ * key of two stored assertions the semantic classifier judged contradictory — two rows, not one, so
+ * no single relationship row carries it.
  *
  * The keys are the detectors' own exported rule ids rather than repeats of those strings, so a
  * renamed rule cannot leave this map silently describing a rule the lint no longer emits.
@@ -243,6 +247,11 @@ export const RULE_ANCHORS: Readonly<Record<RuleId, RuleAnchor>> = {
     rowAnchored: false,
     anchor: "the focus node of a shapes result the adapter could not resolve to a pair",
     why: "the node names a row this projection does not hold, which is what made it unattributable",
+  },
+  [KG_SEMANTIC_CONTRADICTION_RULE]: {
+    rowAnchored: false,
+    anchor: "the pair key of two stored assertions the semantic classifier judged contradictory",
+    why: "the subject is the PAIR's own order-independent key, so no single relationship row carries it",
   },
 };
 
