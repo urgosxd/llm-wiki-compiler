@@ -45,7 +45,7 @@
  * re-derived, because a second definition of either would be free to disagree with the record the
  * human actually signed.
  */
-import { evidenceFingerprint, resolutionKey } from "../linter/contradiction-key.js";
+import { evidenceFingerprintOfIdentities } from "@repo/foundation";
 import { stampLintFindingIds, type IdentifiedLintResult } from "../linter/finding-id.js";
 import { remediationsFor, type FindingRemediation } from "../linter/remediation.js";
 import type { LintResult } from "../linter/types.js";
@@ -180,42 +180,35 @@ export type ReviewHoldPending = Pick<ReviewHold, "resolutionKeys" | "remediation
   Pick<ReviewHoldResult, "token">;
 
 /**
- * The key one stamped finding is resolved by.
+ * The key one stamped finding is resolved by: the id stamping gave it.
  *
- * `resolutionKey`'s fallback IS the stamped id — `deriveLintFindingId` over the very occurrence
- * stamping already counted — so the fallback reads the id stamping produced instead of re-counting
- * the ordinal here: a second occurrence counter would be a second definition of identity, and two
- * content-identical findings would collapse onto one key. The ordinal is passed as `0` for the
- * contradiction branch, where `resolutionKey` ignores it by definition.
+ * That id IS `deriveLintFindingId` over the very occurrence stamping already counted, so this reads
+ * the id stamping produced instead of re-counting the ordinal here: a second occurrence counter
+ * would be a second definition of identity, and two content-identical findings would collapse onto
+ * one key.
  *
  * Exported because the suppression seam must answer the SAME question for the same finding: a
  * filter that derived a key of its own could disagree with the record a justify wrote, and the
  * disagreement would be invisible — the finding would simply re-report.
  *
- * ## The wiki-side exclusion point, and why the branch is still here
+ * ## The wiki-side exclusion point
  *
- * The guard below is where the wiki's origin rule is enforced at resolve time: a wiki finding names
- * no contradiction, so it resolves on its own `wf:` id and never on a `cck:` key. That is the
- * human's rule in one line — contradictions are `HIGH`, only the KG may report `HIGH`, so they are
- * DISABLED for the wiki and ENABLED for the KG — and `./linter/contradiction-surface.test.ts` is
- * the pin that fails if a wiki rule ever hands a finding with a `contradiction` through here.
+ * A wiki finding resolves on its own `wf:` id and never on a `cck:` key: contradictions are `HIGH`,
+ * only the KG may report `HIGH`, so they are DISABLED for the wiki and ENABLED for the KG. The wiki
+ * used to carry the channel a KG-origin finding would arrive on (`LintResult.contradiction`); it is
+ * gone because nothing produced it, so every reachable value was `undefined` and no stored key
+ * depended on it. The `cck:` family is still recognised where a record is READ
+ * (`CONTRADICTION_KEY_PREFIX`, `resolution-actions.ts`), so a hand-written `cck:` record is judged
+ * rather than discarded.
  *
- * The contradiction branch is KEPT even though nothing fills that field in production today, and
- * the absence has one specific cause: there is no PAIR SOURCE, so the semantic engine has no input
- * and `portFindings` (`./kg/index.ts`) copies no contradiction across from a KG finding. Deleting
- * the branch would change no behaviour and would still foreclose the enabled-for-KG path — the only
- * path a KG-origin disagreement could ever be resolved by the human's decision rather than
- * re-reported — so it is declared here instead of removed. What is NOT vestigial is
- * {@link findingEvidenceFingerprint} below: `acceptanceState` compares its `ev1:` value to decide
- * `live` versus `stale`.
- *
- * @param stackId - The Stack the report belongs to.
+ * @param stackId - The Stack the report belongs to. It is already inside `stamped.id`, and it stays
+ *   in the signature because a caller reads the same two facts it always did.
  * @param stamped - One finding, already carrying its id.
- * @returns The `cck:` key for a contradiction, else the finding's `wf:` id.
+ * @returns The finding's `wf:` id.
  */
 export function resolutionKeyOf(stackId: string, stamped: IdentifiedLintResult): string {
-  if (stamped.contradiction === undefined) return stamped.id;
-  return resolutionKey(stackId, stamped, 0);
+  void stackId;
+  return stamped.id;
 }
 
 /**
@@ -239,28 +232,24 @@ const NO_CONTRADICTION_EVIDENCE_FINGERPRINT = "";
  * compares a later report against it. Declared once so the two ends cannot agree by coincidence on
  * a hash they each computed.
  */
-export const EMPTY_EVIDENCE_FINGERPRINT = evidenceFingerprint({
-  sides: [
-    { identity: "", evidence: [] },
-    { identity: "", evidence: [] },
-  ],
-});
+export const EMPTY_EVIDENCE_FINGERPRINT = evidenceFingerprintOfIdentities([]);
 
 /**
- * The fingerprint a stamped finding stands on RIGHT NOW (S10).
+ * The fingerprint a stamped finding stands on RIGHT NOW (S10): the empty evidence set.
  *
- * Derived from the contradiction in hand and never from the one stored: the record's fingerprint is
- * the evidence the human's decision COVERED, so comparing it with itself would answer "was this
- * accepted" and never "is it still accepted". Comparing the CURRENT value with the recorded one is
- * what makes a grown evidence population re-report instead of hiding behind an older decision.
+ * A finding that names no contradiction covers no evidence population, so the value is the empty
+ * set's own fingerprint rather than a blank a reader could mistake for a bug. It is derived from
+ * what exists NOW and never from the record's stored value: comparing a record with itself would
+ * answer "was this accepted" and never "is it still accepted", which is the difference that makes
+ * a grown evidence population re-report instead of hiding behind an older decision.
  *
- * @param stamped - One finding, already carrying its id and its contradiction when it has one.
- * @returns Its `ev1:` fingerprint, or the empty-set fingerprint for a `wf:` fallback.
+ * @param stamped - One finding, already carrying its id.
+ * @returns The empty-set `ev1:` fingerprint.
  */
 export function findingEvidenceFingerprint(stamped: IdentifiedLintResult): string {
   // @cite-anchor: finding-evidence-fingerprint
-  if (stamped.contradiction === undefined) return EMPTY_EVIDENCE_FINGERPRINT;
-  return evidenceFingerprint(stamped.contradiction);
+  void stamped;
+  return EMPTY_EVIDENCE_FINGERPRINT;
 }
 
 /** What one report resolves by: its keys and each key's evidence fingerprint, aligned. */
@@ -272,12 +261,12 @@ interface ReportResolutions {
 /**
  * The evidence fingerprint one stamped finding stands on (S10).
  *
- * @param stamped - One finding, already carrying its id and its contradiction when it has one.
- * @returns Its `ev1:` fingerprint, or {@link NO_CONTRADICTION_EVIDENCE_FINGERPRINT}.
+ * @param stamped - One finding, already carrying its id.
+ * @returns {@link NO_CONTRADICTION_EVIDENCE_FINGERPRINT}.
  */
 function fingerprintOf(stamped: IdentifiedLintResult): string {
-  if (stamped.contradiction === undefined) return NO_CONTRADICTION_EVIDENCE_FINGERPRINT;
-  return evidenceFingerprint(stamped.contradiction);
+  void stamped;
+  return NO_CONTRADICTION_EVIDENCE_FINGERPRINT;
 }
 
 /**
