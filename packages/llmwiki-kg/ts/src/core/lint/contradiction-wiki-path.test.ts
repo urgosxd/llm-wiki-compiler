@@ -18,8 +18,11 @@
  * structural fact this unit keeps rather than a list a test could forget to update. The scan is the
  * independent half: whatever a future rule adds, a wiki-side read that reported a `HIGH` would
  * block an ingest, so the case pins the blocking tier at zero over a graph with nothing blocking in
- * it — and the second case proves the scan can see a `HIGH` at all, by finding the one
- * `kg.relationship-cycle` still declares.
+ * it. After `main` demoted `kg.relationship-cycle` to `MEDIUM`, the scan has NO positive control on
+ * this path: the sole remaining `HIGH` producer is the contradiction rule, which `lintKgStack`
+ * never composes, so this read can only ever answer zero. The positive control lives in
+ * `contradiction-wiki-path-configured.test.ts`, which drives the engine directly over the same
+ * graph and finds the `HIGH` there — the vocabulary works; this path just cannot carry it.
  *
  * ## Why the entry point's PARAMETERS are asserted, not only its output
  *
@@ -36,6 +39,7 @@ import type { Database } from "../../db.js";
 import { SERVICE_ROWS, idOf, serviceCycle, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../rdf/rules.js";
 import { readFindingsOnTransaction } from "./findings-on-transaction.js";
+import { KG_RELATIONSHIP_CYCLE_THREAT } from "./graph-cycles.js";
 import { lintKgStack } from "./lint-stack.js";
 import { KG_ORPHAN_ENTITY_RULE } from "./orphan-entity.js";
 import { KG_SEMANTIC_CONTRADICTION_RULE } from "./semantic-contradiction.js";
@@ -87,7 +91,7 @@ describe("S5 — the wiki's read has no door a change set could arrive through",
 });
 
 describe("S5 — an existing rule's prior behaviour holds through the same read", () => {
-  it("still reports kg.relationship-cycle with the HIGH threat it declares itself", async () => {
+  it("still reports kg.relationship-cycle with the threat it declares itself", async () => {
     const findings = await withKgAxisFixture("wiki-kg-read-cycle", async (fixture) => {
       await fixture.ontology({
         entityTypes: ["SERVICE"],
@@ -103,7 +107,12 @@ describe("S5 — an existing rule's prior behaviour holds through the same read"
     });
     const cycle = findings.find((finding) => finding.rule === KG_RELATIONSHIP_CYCLE_RULE);
 
-    expect(cycle?.threat).toBe("HIGH");
+    // Read from the rule's own constant, not retyped: `main` demoted this rule to `MEDIUM`, and the
+    // extraction this branch added is what lets the assertion follow the constant instead of a
+    // sentence. What this case still proves is that an existing rule flows through the wiki's read
+    // unchanged, and that the contradiction rule is absent from it.
+    expect(cycle?.threat).toBe(KG_RELATIONSHIP_CYCLE_THREAT);
+    expect(cycle?.threat).toBe("MEDIUM");
     expect(cycle?.tier).toBe("deterministic");
     expect(findings.some((finding) => finding.rule === KG_SEMANTIC_CONTRADICTION_RULE)).toBe(false);
   });

@@ -286,18 +286,27 @@ describe("the KG rule census — nine rules, each row read from the code that em
       Object.values(rows).filter(
         (row) => row.severity === value || row.tier === value || row.threat === value,
       ).length;
-    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([2, 3, 4]);
+    // The merged truth of the census, one column at a time. `main` demoted `kg.relationship-cycle`
+    // from HIGH to MEDIUM (`graph-cycles.ts`, `KG_RELATIONSHIP_CYCLE_THREAT`), so the blocking class
+    // lost one row and the MEDIUM class gained it: HIGH 2 -> 1, MEDIUM 3 -> 4, LOW unchanged. The
+    // row itself still comes from the rule's own constant; only the count it lands in moved.
+    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([1, 4, 4]);
     expect([count("error"), count("warning"), count("info")]).toEqual([1, 4, 4]);
     expect([count("deterministic"), count("provider-judgement"), count("derived-view")]).toEqual([
       8, 1, 0,
     ]);
-    // S3: the blocking class is reachable only where a rule WROTE it.
+    // S3: the blocking class is reachable only where a rule WROTE it, and after the merge only ONE
+    // rule writes it. This is the assertion that must not pass by accident: it names the survivors
+    // rather than counting them, so a second HIGH producer reappearing fails here by NAME even when
+    // the counts above still add up. The cycle rule was the other one until `main` demoted it to
+    // MEDIUM; it is listed here as the negative case it now is.
     expect(
       Object.entries(rows)
         .filter(([, row]) => row.threat === "HIGH")
         .map(([rule]) => rule)
         .sort(),
-    ).toEqual([KG_RELATIONSHIP_CYCLE_RULE, KG_SEMANTIC_CONTRADICTION_RULE]);
+    ).toEqual([KG_SEMANTIC_CONTRADICTION_RULE]);
+    expect(CENSUS[KG_RELATIONSHIP_CYCLE_RULE]?.threat).toBe("MEDIUM");
   });
 
   it("derives no HIGH from any severity, so a rule cannot reach the blocking class by accident", async () => {
