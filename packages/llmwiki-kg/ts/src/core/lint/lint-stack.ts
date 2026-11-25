@@ -102,13 +102,18 @@ export interface KgLintResult {
    * ingest; `lintVerdict` reviews on a `HIGH` threat alone.
    *
    * UNREACHABLE TODAY, and that is a fact about the rules rather than about this field: no shipped
-   * KG rule declares a `HIGH` threat — `kg.relationship-cycle` in `./graph-cycles.ts`, which
-   * {@link lintKgStack} runs below, reports its cycle at `MEDIUM` because nothing consumes the
-   * declared acyclicity — so a `review` verdict is reachable only from the fixture-annotated finding
-   * in `lint-verdict.test.ts`. The contradiction engine is the rule being wired to become the sole
-   * producer of that tier. What that does NOT license is inventing a rule to make a tier reachable
-   * (S11): a producer has to arrive as a detector for a defect an operator can see, and that bar is
-   * what the contradiction engine has to clear.
+   * KG rule FEEDS a `HIGH` threat into this stack's verdict — `kg.relationship-cycle` in
+   * `./graph-cycles.ts`, which {@link lintKgStack} runs below, reports its cycle at `MEDIUM` because
+   * nothing consumes the declared acyclicity — so a `review` verdict is reachable only from the
+   * fixture-annotated finding in `lint-verdict.test.ts`. The one shipped rule that DOES write
+   * `threat: "HIGH"` is `kg.semantic-contradiction` in `./semantic-contradiction.ts`, and it never
+   * reaches this function at all: it is a `provider-judgement` rule, assessed AFTER the ingest
+   * commits, so its findings are persisted and reported rather than composed into the deterministic
+   * verdict here — which is also why these parameters stay `[Database, string]`, with no runtime to
+   * hand it and no transaction for it to judge. What that does NOT license is inventing a rule to
+   * make a tier reachable (S11): a producer has to arrive as a detector for a defect an operator can
+   * see, and that bar is what the contradiction engine has to clear — it clears it in the channel
+   * just described, never by being added to this stack.
    *
    * What the lint test pins is confinement and order, not absence: it scans every non-test file
    * under `routes/` and under the wiki's `dimensions/kg/` and fails, naming the file, if a module

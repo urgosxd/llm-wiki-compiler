@@ -1377,8 +1377,7 @@ deliberately does **not** map to `HIGH`.
 ### 8.4 ⚠ CAVEAT — the `409` refusal path has NO producer in production today
 
 **No shipped lint rule feeds a `HIGH` threat into a verdict, so the `409 ingest_blocked_by_threat`
-path CANNOT fire: the one rule that declares the tier and is read by the deterministic lint,
-`kg.relationship-cycle`, is `MEDIUM`
+path CANNOT fire: the deterministic rule that reports cycles, `kg.relationship-cycle`, is `MEDIUM`
 (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:123`), so a Stack whose stored relationships
 close a relationship type its ontology declares acyclic gets the cycle reported at `MEDIUM` and its
 ingest proceeds — no `409`, and no `pending` token. A client must still handle the `409`, because
