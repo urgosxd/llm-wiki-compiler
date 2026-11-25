@@ -9,6 +9,7 @@ import { acceptFinding } from "./accept-finding.js";
 import { graphHealth } from "./graph-health.js";
 import { kgMaintenance } from "./kg-maintenance.js";
 import { lintKg } from "./lint-kg.js";
+import { listLinkCandidates } from "./link-candidates.js";
 import { listFindings } from "./list-findings.js";
 import { MCP_TOOLS } from "./tools.js";
 import {
@@ -69,6 +70,10 @@ export async function callTool(
       // The one tool that transacts and can call a model: it forwards to the three operations the
       // HTTP routes own, through the dependencies the caller supplied.
       return kgMaintenance(args, dependencies);
+    case "list_link_candidates":
+      // The route's own detect function, read through the caller's handle for the same reason
+      // `lint_kg` is — it answers from stored rows rather than from a request. Nothing is written.
+      return listLinkCandidates(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

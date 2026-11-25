@@ -180,23 +180,24 @@ describe("listTools", () => {
       "list_findings",
       "graph_health",
       "kg_maintenance",
+      "list_link_candidates",
     ]);
   });
 
-  it("advertises nine tools: four mirrored from Python, plus lint_kg, accept_finding and the three graph operations", () => {
-    // Guards the exact staleness documented in the module header: four of the nine
+  it("advertises ten tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations and list_link_candidates", () => {
+    // Guards the exact staleness documented in the module header: four of the ten
     // are `Tool(...)` literals in the Python source, where the prose says three; the
     // other five — `lint_kg`, `accept_finding`, `list_findings`, `graph_health` and
     // `kg_maintenance` — have no Python counterpart at all.
     // Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(9);
+    expect(MCP_TOOLS).toHaveLength(10);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(9);
+    expect(listTools()).toHaveLength(10);
   });
 
   it("requires stackId on all three graph tools", () => {

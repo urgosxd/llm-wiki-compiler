@@ -199,9 +199,9 @@ const MEDIUM_IS_MCP_ONLY =
  * declared here so it is not mistaken for a missing tool.
  */
 const NO_MCP_INGEST_GATE =
-  "The graph dimension registers no MCP ingest tool: the nine names in MCP_TOOLS" +
+  "The graph dimension registers no MCP ingest tool: the ten names in MCP_TOOLS" +
   " (packages/llmwiki-kg/ts/src/mcp/tools.ts) are query_stack, traverse_stack, get_entities," +
-  " list_stacks, lint_kg, accept_finding, list_findings, graph_health and kg_maintenance, and ingest" +
+  " list_stacks, lint_kg, accept_finding, list_findings, graph_health, kg_maintenance and list_link_candidates, and ingest" +
   " arrives over MCP through the wiki's ingest_source, which writes through the configured" +
   " dimensions port (packages/api/src/host/server.ts). The graph's ingest and compile routes" +
   " (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the indexer's own phases," +
@@ -562,6 +562,11 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       reason:
         "Stack provisioning and discovery: stacks are created and listed so a flow can be run" +
         " against one, which is setup rather than a step of the ingest to findings flow.",
+    },
+    {
+      tool: "list_link_candidates",
+      reason:
+        "Proposes page links from the Stack's stored evidence: a read path over the rows the flow already produced, not a step.",
     },
   ]),
   outOfFlowRoutes: frozenRouteGroups([

@@ -242,6 +242,29 @@ const KG_MAINTENANCE_DESCRIPTION =
   " Omit mode and the call is refused, naming the accepted values.";
 
 /**
+ * The `list_link_candidates` description: the proposed links, and the three things that make them
+ * safe to act on.
+ *
+ * The read-only, deterministic, no-model sentence is stated because it is what tells a client this
+ * is a measurement rather than a write, and the empty-array sentence is stated because a client
+ * that read `[]` as a refusal would report the tool broken. `pageSlug` is named as a real page
+ * address: a target with no cached page is not proposed at all, so every slug can be opened with
+ * `GET /aks/v1/pages/:entity_name`.
+ */
+const LIST_LINK_CANDIDATES_DESCRIPTION =
+  "Propose the page links one AKS Knowledge Stack's stored evidence supports, as a JSON array" +
+  " ordered strongest first: pageSlug (the page address a reader could link to), entityId (that" +
+  " target entity), anchorText (the quote the link would wrap), chunkRef" +
+  " (<document_id>:<chunk_index> of the source chunk) and score (a structural value in [0, 1])." +
+  " A candidate is offered only for an entity mentioned beside another in one source chunk whose" +
+  " page is cached and whose pair no relationship row already joins, so a link the graph already" +
+  " holds is never proposed again." +
+  " The score is a function of stored structure alone: no model is called, nothing is embedded," +
+  " and nothing is written, so the same Stack answers the same candidates twice." +
+  " An empty array means this Stack's evidence supports no link, which is a successful answer. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
  * Where an operation's MCP inputSchema deliberately differs from its HTTP query schema.
  *
  * The two transports describe the same operation, so a difference between them is either
@@ -526,6 +549,20 @@ export const MCP_TOOLS: readonly Tool[] = [
         },
       },
       required: ["stackId", "mode"],
+    },
+  },
+  {
+    name: "list_link_candidates",
+    description: LIST_LINK_CANDIDATES_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: {
+          type: "string",
+          description: REQUIRED_STACK_DESCRIPTION,
+        },
+      },
+      required: ["stackId"],
     },
   },
 ];
