@@ -106,6 +106,54 @@ Consequence for this engine: every candidate it generates is same-subject/same-p
 
 Exclusivity is a pure parameter of assessSemanticConflict (assess.ts:89): no schema column, no file and no new index are required. The relation-type allowlist stays empty and unseeded.
 
+### S15 — Three-state cardinality: the guard stops guessing, the model judges
+
+MVP 1's verdict on the functional-collision shape was two-state, and the missing state is the default one. For the branch `sameSubjectAndPredicate && distinctObjects` the guard had exactly two answers: declared exclusive opens the pair, everything else decides `compatible`. Cardinality UNKNOWN — the shipped state, with both declaration lists empty — fell into `compatible`, so the model was never asked (assess.ts:252-253 reports the decided verdict) and the engine could detect nothing.
+
+The human's guidance, quoted verbatim:
+
+"solo las más graves"
+
+The acceptance criterion for this unit, quoted verbatim:
+
+"At default configuration, with the scripted JEV double, a pair with UNKNOWN cardinality - same subject, same predicate, different object - reaches the model and produces a contradiction that survives to the output."
+
+Therefore the guard no longer guesses; the model judges. The branch has three states, and the cardinality declaration is caller-supplied exactly as S14's exclusivity is:
+
+| predicate cardinality | guard verdict | model spend |
+|---|---|---|
+| DECLARED single-valued (predicate in `exclusivePredicates`) | `{ kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "exclusive_predicate" }` | reaches the model |
+| DECLARED multi-valued (predicate in `multiValuedPredicates`) | `{ kind: "decided", classification: "compatible", basis: "multi_valued_predicate" }` | ZERO decide calls |
+| CARDINALITY UNKNOWN (in neither list) | `{ kind: "open", excluded: EXCLUSIVE_PREDICATE_EXCLUSIONS, basis: "unsettled" }` | reaches the model |
+
+Bound consequences. `multiValuedPredicates` is a second caller-supplied list on `GuardInput` and `SemanticConflictAssessmentInput`, defaulting to `undefined`/empty and threaded, never hardcoded; neither list is seeded with a guess. `multi_valued_predicate` is a new member of `SemanticClassificationBasis` and is deliberately NOT a member of `EXCLUSIVE_PREDICATE_EXCLUSIONS`, so a declared multi-valued pair can never be re-opened. `distinct_object` is retained in the type and no longer emitted. The unknown case excludes `compatible` and `equivalent` for the same reason exclusivity does: both readings claim the two objects can both hold, which nobody has established.
+
+### S16 — The budget is the cost contract, and truncation is reported
+
+`DEFAULT_MAX_CANDIDATE_PAIRS = 200` (`contradiction/candidates.ts:12`) bounds how many pairs one change set may hand to the classifier, and its value is a contract, not a tuning knob: one billed request per pair. It is not lowered, because a default-configuration proof must not depend on ordering luck, and it is not raised here either.
+
+The ordering rule, stated so the kept set is a property of the graph and never of retrieval: candidates are sorted by the lexicographic tuple `(subjectId, predicate, first object id, second object id, id of the edge named first, id of the edge named second)`, every component a stable string, and the pairwise order is total and insertion-order independent.
+
+Truncation is REPORTED, never silently dropped. `runContradictionEngine` returns a named result object carrying the assessments plus a truncation record with the cap, the total candidate count, the kept count and the dropped count. The identity `totalCandidates = keptCandidates + droppedCandidates` holds by construction, and a test pins both the determinism of the kept set and that the dropped count equals candidates-minus-kept.
+
+### S17 — The severity gate, subordinate to S15
+
+The human wants, for now, only the most severe findings. The gate keeps a finding only when the classification is contradictory AND `confidence` is at or above a named threshold, `DEFAULT_MIN_REPORTED_CONFIDENCE`. "Contradictory" is a named set holding `direct_contradiction` alone; `partial_conflict` is deliberately excluded because an overlap is not a contradiction and admitting it would dilute the word the gate exists to honour.
+
+The default threshold is 0, and it is deliberately permissive so the gate can never mask whether the guard works — a strict default would make the acceptance criterion in S15 untestable at defaults. The gate is applied in the run result path and the count it drops is reported, never silently dropped. If a strict default were ever needed to make the S15 proof pass, the instruction is quoted verbatim:
+
+"That test must pass WITHOUT tuning any threshold. If you have to lower a severity constant to make it pass, the test is lying about the guard: restore the constant and report instead."
+
+And the constraint on its default, quoted verbatim:
+
+"the gate must be permissive by default, or its default must be justified by a measurement you show."
+
+### S18 — The HIGH tier remains UNRESOLVED, and is not implemented here
+
+Findings from this unit are MEDIUM and NON-BLOCKING. This unit does NOT touch `BLOCKING_DIMENSIONS`, does NOT map anything to HIGH and does NOT wire the engine into `core/lint/lint-stack.ts`.
+
+The consequence a human must decide is unchanged from S11 and still open: HIGH means verdict `review` plus HTTP 409 on the ingest path, because `BLOCKING_DIMENSIONS = ['kg']` (`packages/wiki/src/dimensions/coordinator.ts:157`). The human has not decided the tier, and no code in this unit presumes it.
+
 ## Tasks
 
 T1 — write this document — S1-S13 — route: worker — commit: docs
@@ -116,6 +164,10 @@ T5 — claim normalizer, graph edges to SemanticClaim — S2, S7 — route: work
 T6 — JEV-backed evaluation over retrieved pairs, off by default, injected client only — S6, S8, S10, S12 — route: worker — commit: feat
 T5b — thread caller-supplied exclusivity so a contradiction is detectable — S14, S6 — route: worker — commit: feat
 T7 — colocated tests for every file, gates, no full suite — S12 — route: worker — commit: test
+T8 — three-state cardinality in the guards: unknown reaches the model, declared multi-valued spends nothing, both lists caller-supplied — S15, S14 — route: worker — commit: (pending)
+T9 — named budget with a stated total order, and a result object that reports truncation — S16 — route: worker — commit: (pending)
+T10 — the severity gate, last: named threshold, named contradictory set, permissive default, reported drops — S17, S15 — route: worker — commit: (pending)
+T11 — colocated tests including the default-configuration proof, and the gates — S12, S15, S16, S17 — route: worker — commit: (pending)
 
 ## Log
 
@@ -163,3 +215,23 @@ Consequence a human must weigh before any lint wiring: with the shipped default 
 ### L4 - citation audit
 
 Independent verification passed the slice but reported that several path:line citations in this document were wrong: they came from the first reconnaissance read and pointed at the right file and the wrong lines. Every path:line claim in the document was re-checked against the real file and corrected. The claims themselves were unchanged, which is the point of the check: the substance held while the evidence pointers did not. Two consequences recorded: a citation is evidence and must be verified, not inherited from a subagent summary; and this repository's rule that documentation gates nothing does not excuse a wrong citation inside a spec that workers are expected to follow.
+
+### L5 — PRIORITY CHANGE: the guard is the deliverable, severity is last
+
+From the human, verbatim:
+
+"PRIORITY CHANGE from the human, effective now: **the guard is the deliverable. Severity comes later.** They want it working, not tuned."
+
+The acceptance criterion for the priority change, verbatim:
+
+"At default configuration, with the scripted JEV double, a pair with UNKNOWN cardinality - same subject, same predicate, different object - reaches the model and produces a contradiction that survives to the output."
+
+"That test must pass WITHOUT tuning any threshold. If you have to lower a severity constant to make it pass, the test is lying about the guard: restore the constant and report instead."
+
+"the gate must be permissive by default, or its default must be justified by a measurement you show."
+
+Consequence for the plan: severity filtering alone cannot deliver this. Filtering above a guard that discards every pair filters over zero, which is why S15's three-state cardinality is T8 and the severity gate is T10, after it. The root cause is verified and not re-litigated: the `sameSubjectAndPredicate && distinctObjects` branch decided `compatible` for an undeclared predicate, and `exclusivePredicates` is empty in the shipped state, so no pair ever reached JEV.
+
+### L6 — Severity is the last slice, and no committed work was reverted to reorder it
+
+Recorded because the human's priority change arrived after MVP 1 shipped: the reordering was done by ADDING the slices (T8, T9, T10, T11) after the already-committed MVP 1 work, not by rewriting or reverting any commit. No commit on the branch was amended, reverted or rewritten to place severity last; the existing behaviour that changed is one, named in S15 (the guard stops guessing for unknown cardinality), and every other committed behaviour is preserved and pinned.
