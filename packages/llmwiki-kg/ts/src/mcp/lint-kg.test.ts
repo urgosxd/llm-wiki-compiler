@@ -43,13 +43,13 @@
  * acceptance that silenced the RULE would pass a case that only checked "the accepted id is
  * gone", and that is the bug S6 names.
  *
- * Two more properties are pinned where they can be observed and not merely promised: the payload's
- * `verdict` is the FILTERED set's decision, and the pass `lint_kg` runs writes no row and takes no
- * advisory lock (S5). The `verdict` half is pinned twice on purpose. No production KG rule declares
- * a `HIGH` threat yet (`core/lint/lint-stack.ts` records that), so no fixture can make a real
- * report's decision MOVE; the two threat shapes are therefore pinned through the exported
- * {@link withoutAcceptedFindings}, which is the function the tool itself calls — and the fixture
- * level assertion beside them pins that the wire carries the decision that function computed.
+ * Two more properties are pinned where they can be observed, not merely promised: the payload's
+ * `verdict` is the FILTERED set's decision, and the `lint_kg` pass writes no row and takes no
+ * advisory lock (S5). The `verdict` half is pinned twice on purpose: `kg.relationship-cycle`
+ * (`core/lint/graph-cycles.ts`) declares `HIGH` today through `lintKgStack`, and only an explicit
+ * `threat` write reaches that tier, never `severity`; no fixture here can move the real report's
+ * decision, so the two threat shapes are pinned through {@link withoutAcceptedFindings}, the
+ * function the tool calls — and the fixture-level assertion pins the wire carries its decision.
 
  * The axes pin lives beside this suite in `lint-kg-unrefolded.test.ts`: the declaration, the
  * complement it has to equal and the byte-identical record it promises are one story, and this
@@ -430,10 +430,10 @@ describe("lint_kg — a Stack's acceptances take its findings out of the report 
         // The rule still speaks. An acceptance that silenced `kg.orphan-entity` would satisfy the
         // assertion above and fail this one — and that is the bug S6 names, not a feature.
         expect(run2.findings.map((finding) => finding.rule)).toContain("kg.orphan-entity");
-        // The decision beside the list agrees with it: `proceed` over what is still reported. No
-        // production KG rule declares a HIGH threat, so this fixture's decision reads `proceed` in
-        // BOTH runs and cannot move; the two shapes that move it are pinned through
-        // `withoutAcceptedFindings` below, which is the function this tool calls.
+        // The decision beside the list agrees: `proceed` over what is still reported. `HIGH` is an
+        // explicit `threat` write — `kg.relationship-cycle` (`core/lint/graph-cycles.ts` via
+        // `lintKgStack`) — so these orphans, which declare none, read `proceed` in both runs and
+        // cannot move; the shapes that move it are pinned through `withoutAcceptedFindings` itself.
         expect(run2.verdict).toEqual({ decision: "proceed", causes: [] });
 
         // And the axes agree with the findings they sit beside: A5 counts what is still reported,
