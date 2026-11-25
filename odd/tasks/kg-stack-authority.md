@@ -31,7 +31,31 @@ Slices that touch shared read paths are additionally proven by a differential ch
 | T1 | `core/stack-authority.ts` + additive barrel export: the KG authority value and one entry point wrapping `resolveStack`; test-first RED then GREEN | S1, S2, S3, S4 | `gentle-ai-worker`, verified by `gentle-ai-verify` | landed — `363139a54c2820314befea68596284a2203c9900` (see L2) |
 | T2 | MCP adoption: the args→authority translation site becomes the sole one; tool schemas and descriptions untouched | S1, S2, S3 | `gentle-ai-worker` + differential, verified by `gentle-ai-verify` | landed — `a89940d5d737229df7d5ce32b9d24cb22388242a` (see L2 and L5) |
 | T3 | Read/route adoption: graph read and route sites adopt the entry point through the entry point's request shape, not a rewrite; outputs must not change | S2, S3 | `gentle-ai-worker` + differential, verified by `gentle-ai-verify` | landed — `bd93d3dfb801b5b79addf7dfc005d4ad3852bb86` (see L6) |
-| T4 | Ingest adoption — **dropped (Manager decision)**, see L3. Nothing in ingest is adopted; the unit closes at T1-T3 | — | not routed | — |
+| T4 | Ingest adoption — **dropped (Manager decision)**, see L3. Nothing in ingest is adopted | — | not routed | — |
+| T3b | Blank-`stackId` regression pin in `core/stack-authority.test.ts` plus record corrections — made **beyond the brief, approved retroactively by the Manager**, see L9 | S2 | inline (Lead) | landed — `cbe7fb26392af01a1ac924821db0eb0ebf801a8e` (see L9) |
+| T5 | Final five adoption sites: the last non-test `resolveStack` callers in `routes/synthesize/backfill.ts:177`, `routes/synthesize/one-entity.ts:93`, `routes/stack_graph.ts:249`, `routes/aks/export.ts:243`, `core/stack_graph.ts:340` route through `resolveStackAuthority`; mechanics only, no observable change | S2, S3 | `gentle-ai-worker` + differential | see L10 and `refactor(kg): adopt the last five stack resolution sites` |
+
+## Known defects carried forward
+
+**Blank stack id is not treated as absent, and deliberately is not fixed here.**
+
+The resolver's absent-reference guard is, verbatim, `packages/llmwiki-kg/ts/src/core/stack_resolver.ts:228`:
+
+```ts
+if (stackId === null && !hasDomain) {
+```
+
+It tests `null`, not truthiness, so `""` passed as `stackId` is **not** the absent case: it passes the guard, reaches the `stacks` query (`where id = ''`) and fails at the database layer — a rejection out of the driver, not the 422 the error vocabulary describes. This is a real defect.
+
+It is **deliberately not fixed in this unit**. Turning a database-level failure into a 422 is a behaviour change, and this unit's contract (S2) is no behaviour change; the defect becomes its own unit with its own authorization. The `blankStackIdIsNotAbsent` pin in `core/stack-authority.test.ts` exists so a future change cannot silently reclassify `""` as absent without a red test forcing the decision into the open.
+
+## Corrections to the brief
+
+**C1 — `resolveStack` returns, it does not throw.** Its signature is `Promise<StackResolution>` (`core/stack_resolver.ts:221`), i.e. `{ok:true, stack}` | `{ok:false, error}`; the refusals are returned values. An entry point that manufactured a throw to match the brief's wording would have wedged `try`/`catch` into every one of the 14 call sites — a behaviour change S2 forbids. Only a genuine database failure still leaves `resolveStack` as an exception.
+
+**C2 — `mcp/handlers.ts:206` (`checkedStackArgs`) is not the resolve-bearing validator.** `checkedStackId` is what the MCP resolve sites call, and `:206` validates only and holds no database handle, so it cannot resolve anything. Recorded in L5 when T2 started.
+
+**C3 — the brief's claim that a "blank" stack is refused was false.** Asserting it as a rule would have produced a wrong test; `""` is not refused by the resolver guard. See the known defect above and the `blankStackIdIsNotAbsent` pin (L8).
 
 ## Log
 
@@ -143,3 +167,11 @@ The independent verification pass found this: `environmentDefaultIsIgnored` sets
 **L8 — one regression pin added for the blank-id boundary (`core/stack-authority.test.ts`).**
 
 `resolveStack`'s guard tests `stackId === null` (`core/stack_resolver.ts:228`), not truthiness, so `stackId: ""` is not the absent case: it reaches the `stacks` query and leaves as the database's own complaint about a blank uuid. The new case `blankStackIdIsNotAbsent` pins exactly that, asserting only that the call does not come back at all (a rejection, not an envelope) — the Postgres message is version-dependent and is deliberately not asserted — so a later "friendlier" normalisation of a blank id to absent fails here first. It pins behaviour that already holds, so there is no RED to observe; it is green on arrival and `core/stack-authority.ts` was not touched to produce it.
+
+**L9 — T3b: `cbe7fb26392af01a1ac924821db0eb0ebf801a8e` was beyond the brief and is approved retroactively.**
+
+That commit (`test(kg): pin blank stackId behaviour and correct the stack-authority record`) added the `blankStackIdIsNotAbsent` case in `core/stack-authority.test.ts` and corrected this record. It was not in the authorized slice list — the brief's slice 1 named four rules and this is a fifth, boundary case — and it is recorded here as **approved retroactively by the Manager**, so the history does not read as a rogue commit. It touches a test file and this document only; no source file, no behaviour.
+
+**L10 — T5 authorized (Manager): the last five `resolveStack` sites.**
+
+The five sites T3 left pending (see the residual table in L6) are authorized as their own slice, plus the record corrections in this entry's commit. Mechanics only: each site's direct `resolveStack(tx, <id>, <domain>)` becomes `resolveStackAuthority(tx, {stackId: <id>, domain: <domain>})` with the same values forwarded, no `try`/`catch`, no restructured function, no reordered validation, no changed status code or rendered string. `KgStackAuthority` aliases `StackResolution`, so `ok`/`stack`/`error.body.detail` are the same values. Acceptance: no non-test call site of `core/stack_resolver.ts`'s `resolveStack` remains outside `routes/backfeed/*`, which call the *different* local resolver at `routes/backfeed/stack.ts:36`.
