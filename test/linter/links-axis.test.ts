@@ -31,6 +31,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lint } from "../../packages/wiki/src/linter/index.js";
+import { measureBrokenWikilinks } from "../../packages/wiki/src/linter/links-axis.js";
+import type { LintPage } from "../../packages/wiki/src/linter/corpus.js";
 import type { LintResult, LintSummary } from "../../packages/wiki/src/linter/types.js";
 import type { HealthAxisReportV1 } from "../../packages/wiki/src/linter/health.js";
 import { tempRootTracker } from "../temp-roots.js";
@@ -200,6 +202,61 @@ describe("A4 broken wikilink: one answer, not two", () => {
     expect(a4.items).toHaveLength(conceptFindings.length);
     // Population is links, not findings: alpha's THREE links plus beta's one.
     expect(a4.population).toBe(4);
+  });
+});
+
+describe("A4 broken wikilink: the view, measured without lint()", () => {
+  /**
+   * One page as the run hands it over: the path it was read from, and its markdown.
+   *
+   * No file is written: the axis is a VIEW over pages and findings, so calling it
+   * directly is the only way to hand it a page no rule would ever have produced —
+   * which is what a leftover file in the retired directory is.
+   */
+  function page(directory: string, slug: string, links: readonly string[]): LintPage {
+    const filePath = path.join("wiki", directory, `${slug}.md`);
+    const body = links.map((target) => `See [[${target}]].`).join("\n");
+    return { filePath, content: `# ${slug}\n\n${body}\n` };
+  }
+
+  /** A `broken-wikilink` finding in the shape the rule renders it (`rules.ts:117`). */
+  function broken(filePath: string, target: string): LintResult {
+    return {
+      rule: "broken-wikilink",
+      severity: "error",
+      file: filePath,
+      line: 4,
+      message: `Broken wikilink [[${target}]] — no matching page found`,
+    };
+  }
+
+  it("counts one item per concept occurrence, excludes the leftover directory, and populates from links", () => {
+    const alpha = page("concepts", "alpha", ["Beta", "Ghost One", "Ghost Two"]);
+    // A concept page with NO link at all: it must contribute 0, not be skipped or refused.
+    const beta = page("concepts", "beta", []);
+    const leftover = page("queries", "gamma", ["Missing"]);
+
+    const measurement = measureBrokenWikilinks(
+      [alpha, beta, leftover],
+      [
+        broken(alpha.filePath, "Ghost One"),
+        broken(alpha.filePath, "Ghost Two"),
+        broken(leftover.filePath, "Missing"),
+      ],
+    );
+
+    // The finding outside `concepts` is EXCLUDED, so two items, both alpha's.
+    expect(measurement.items.map((item) => item.id)).toEqual(["concepts/alpha", "concepts/alpha"]);
+    expect(measurement.count).toBe(2);
+    // The count is derived from the items, never asserted independently.
+    expect(measurement.count).toBe(measurement.items.length);
+    // Population is LINKS: alpha's three, beta's zero, and nothing from the leftover file.
+    expect(measurement.population).toBe(3);
+    expect(measurement.populationLabel).toContain("concept pages");
+    // The leftover file's finding names no item, and its target appears nowhere: the
+    // population LABEL may describe the retired directory, the measurement may not carry it.
+    expect(JSON.stringify(measurement.items)).not.toContain("queries");
+    expect(JSON.stringify(measurement.items)).not.toContain("Missing");
   });
 });
 

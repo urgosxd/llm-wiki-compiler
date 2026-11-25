@@ -365,6 +365,31 @@ function toInsertValues(stackId: string, c: ReviewCandidate) {
 /**
  * Store one candidate for a Stack.
  *
+ * ## THE WRITE HALF IS RETIRED, AND THIS FUNCTION SAYS SO
+ *
+ * There is NO PRODUCTION CALLER. The only thing that wires this function up is the seam
+ * `candidateRowsSource` (`packages/wiki/src/dimensions/wiki/candidate-source.ts:96`),
+ * which binds it to `CandidateRowsSource.save` — and no production site invokes `save`:
+ * the five production `withCandidateSource` call sites
+ * (`packages/wiki/src/compiler/candidates.ts:104,148`;
+ * `packages/wiki/src/compiler/candidate-read.ts:212,473,537`) use only `list`, `get` and
+ * `remove`. That is the same retirement recorded on the file-backed half, where a new
+ * candidate record "has no producer any more"
+ * (`packages/wiki/src/compiler/candidates.ts:3-10`), and it is the gap
+ * `compileAndReport` refuses to paper over: a compile carrying the old `review` option
+ * THROWS, because "no surface promotes a held candidate"
+ * (`packages/wiki/src/compiler/index.ts:352-353`).
+ *
+ * WHY IT IS KEPT RATHER THAN DELETED. Rows are still READ, and read for a real decision:
+ * `listLinkResolvablePendingSlugs` (`packages/wiki/src/compiler/candidate-read.ts:122`)
+ * → `listCandidates` → `source.list()` → `listStoredCandidates` (`:211`) feeds the
+ * broken-link rule (`packages/wiki/src/linter/rules.ts:83`), the repair resolver
+ * (`packages/wiki/src/compiler/link-repair.ts:359`) and the resolve lookup
+ * (`packages/wiki/src/compiler/resolver.ts:631`). A queue that is only ever consumed has
+ * to keep its consumption side whole, and this store's job today is custody of rows that
+ * already exist — not admission of new ones. Restoring a producer is a DESIGN decision
+ * (what may create a candidate, and what promotes it), never a caller added here.
+ *
  * @param db - The database handle.
  * @param stackId - The Stack that owns the candidate.
  * @param candidate - The candidate to store.
