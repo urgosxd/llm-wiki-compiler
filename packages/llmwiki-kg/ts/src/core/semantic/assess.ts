@@ -69,7 +69,7 @@
  */
 
 import { evaluateSemanticGuards } from "./guards.js";
-import type { GuardInput, GuardVerdict } from "./guards.js";
+import type { GuardVerdict } from "./guards.js";
 import { selectAssessmentEvidence } from "./evidence.js";
 import { recommendSemanticAction } from "./policy.js";
 import { SEMANTIC_CONFLICT_QUESTION_IDS, SEVERITY_BANDS, buildSemanticConflictRequest } from "./questions.js";
@@ -87,6 +87,14 @@ export interface SemanticConflictAssessmentInput {
   readonly evidenceIds: readonly string[];
   /** Predicates a retrieved source asserts exclusive, passed through to the guards. */
   readonly exclusivePredicates?: readonly string[];
+  /**
+   * Predicates the caller declares multi-valued, passed through to the guards (S15).
+   *
+   * The third state of the functional-collision branch: absent or empty means the
+   * cardinality is UNKNOWN, which leaves the pair for the model to judge instead of
+   * deciding it. Nothing here seeds either declaration.
+   */
+  readonly multiValuedPredicates?: readonly string[];
 }
 
 /** Everything the assessment needs besides its input, injected so tests need no vendor (S12). */
@@ -223,17 +231,22 @@ function severityBandFrom(answers: Readonly<Record<string, JevAnswer>>): Semanti
 }
 
 /**
- * Evaluates the deterministic guards for the pair, with or without asserted exclusivity.
+ * Evaluates the deterministic guards for the pair, with or without asserted cardinality.
+ *
+ * Both declaration lists are forwarded only when the caller supplied one: the guard
+ * input declares them optional, and an empty array and an absent field reach the same
+ * three-state branch (S15), so the absent form is the honest one.
  *
  * @param input - The assessment input.
  * @returns The guard verdict.
  */
 function guardVerdictOf(input: SemanticConflictAssessmentInput): GuardVerdict {
-  const guardInput: GuardInput =
-    input.exclusivePredicates === undefined
-      ? { claimA: input.claimA, claimB: input.claimB }
-      : { claimA: input.claimA, claimB: input.claimB, exclusivePredicates: input.exclusivePredicates };
-  return evaluateSemanticGuards(guardInput);
+  return evaluateSemanticGuards({
+    claimA: input.claimA,
+    claimB: input.claimB,
+    ...(input.exclusivePredicates === undefined ? {} : { exclusivePredicates: input.exclusivePredicates }),
+    ...(input.multiValuedPredicates === undefined ? {} : { multiValuedPredicates: input.multiValuedPredicates }),
+  });
 }
 
 /**
@@ -314,7 +327,8 @@ function selectedEvidence(input: SemanticConflictAssessmentInput, deps: Semantic
  * answer carries the decision alone (S3, S8). Nothing is written, staged or mutated:
  * the claims and the evidence are read, and an assessment is returned (S1, S8).
  *
- * @param input - The claim pair, the caller's validated evidence, and any exclusivity.
+ * @param input - The claim pair, the caller's validated evidence, and any declaration
+ *   of predicate cardinality.
  * @param deps - The decision client, the model id, and an optional evidence selector.
  * @returns The assessment, naming the caller's pair in the caller's order.
  * @throws {InventedEvidenceIdError} when the evidence selection names an unknown id.

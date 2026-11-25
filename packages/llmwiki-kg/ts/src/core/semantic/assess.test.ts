@@ -257,13 +257,15 @@ describe("assessSemanticConflict: the guard reconciliation (S8)", () => {
     expect(assessment.recommendation).toBe("investigate");
   });
 
-  it("decides the two-object pair compatible when no source asserts exclusivity", async () => {
+  it("keeps the model's contradiction for an undeclared two-object pair (S15)", async () => {
     const chosen = respond({ classification: choiceAnswer("direct_contradiction", { direct_contradiction: 0.8 }, 0.9) });
 
     const { assessment } = await assess(chosen, { claims: [USES_REDIS, USES_POSTGRES] });
 
-    expect(assessment.classification).toBe("compatible");
-    expect(assessment.recommendation).toBe("no_action");
+    // Unknown cardinality is not a decided compatibility any more: the pair is open,
+    // the model's answer is not among the excluded readings, and it stands.
+    expect(assessment.classification).toBe("direct_contradiction");
+    expect(assessment.recommendation).toBe("human_review");
   });
 });
 
