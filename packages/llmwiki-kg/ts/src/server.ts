@@ -10,6 +10,7 @@ import { createDocumentsRouter } from "./routes/documents.js";
 import type { DocumentsRouterDependencies } from "./routes/documents.js";
 import { createIngestRouter } from "./routes/ingest.js";
 import type { IngestRouterDependencies } from "./routes/ingest.js";
+import { createLinkCandidatesRouter } from "./routes/link-candidates/router.js";
 import { createPagesRouter } from "./routes/pages.js";
 import type { PagesRouterDependencies } from "./routes/pages.js";
 import { createStackGraphRouter } from "./routes/stack_graph.js";
@@ -228,6 +229,7 @@ function installRouters(
   app.use(createStackGraphRouter(deps));
   app.use("/aks/v1", createAksRouter(deps));
   app.use("/aks/v1/pages", createPagesRouter(deps));
+  app.use("/aks/v1/link-candidates", createLinkCandidatesRouter(deps));
   app.use("/aks/v1/backfeed", createBackfeedRouter(deps));
   // Root mounts, no prefix: these modules carry full absolute paths on their
   // routes, so any prefix here would move their endpoints.

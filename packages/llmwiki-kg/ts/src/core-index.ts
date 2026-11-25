@@ -348,3 +348,13 @@ export type { KgIdentifiedFinding } from "./core/lint/findings.js";
 // dimension refusing an id the other accepts. The compiler reaches it by importing
 // the package name, which it already depends on, so nothing new is wired here.
 export { isStackId, stackIdProblem, STACK_ID_PATTERN } from "./stack-id.js";
+
+// The page-link candidates a Stack's stored evidence supports, and the record they are (S1, S2).
+//
+// Exported because the candidate set is a READ's output rather than a stored row: a consumer that
+// wants the proposals for a Stack either takes them from `GET /aks/v1/link-candidates/:stackId` or
+// calls this function on its own transaction. Publishing it adds no side effect to a consumer's boot
+// — it embeds nothing, calls no provider, and writes nothing, so storing a candidate is a decision no
+// consumer inherits from this line.
+export { detectLinkCandidates } from "./core/link-candidates/detect.js";
+export type { LinkCandidate } from "./core/link-candidates/types.js";
