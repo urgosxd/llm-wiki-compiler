@@ -58,10 +58,23 @@
  * threads it through unchanged and never re-derives it from the graph: which relations
  * are single-valued is the caller's declaration, and with none declared the engine
  * reports zero contradictions, which is correct behaviour rather than a defect.
+ *
+ * ## And why that branch now has THREE states instead of two (S15)
+ *
+ * The reasoning above is what MVP 1 shipped, and it had one arm too few: an undeclared
+ * predicate fell into `compatible`, so "nobody declared anything" was silently read as
+ * "declared multi-valued". The guards no longer guess. An undeclared predicate is
+ * UNKNOWN, and unknown opens the pair for the model to judge with `compatible` and
+ * `equivalent` excluded. The consequence here is the opposite of the one above: a
+ * caller-supplied `multiValuedPredicates` list is what makes the engine report ZERO
+ * for a pair, and it does so WITHOUT a request — a declared multi-valued pair is
+ * skipped before `assessSemanticConflict` is reached, because a structural
+ * non-contradiction cannot be improved by paying a vendor to agree with it.
  */
 
 import { assessSemanticConflict } from "../semantic/assess.js";
 import type { SemanticAssessmentDeps } from "../semantic/assess.js";
+import { isDeclaredMultiValued } from "../semantic/guards.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { JevDecisionClient } from "../jev/types.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS, candidatePairs } from "./candidates.js";
@@ -91,6 +104,16 @@ export interface EvaluateCandidatesDeps {
    * zero. Absent and empty are the same input to the guards.
    */
   readonly exclusivePredicates?: readonly string[];
+  /**
+   * The predicates the caller declares MULTI-VALUED, passed verbatim to the guards and
+   * to the spend (S15).
+   *
+   * A pair whose predicate is declared multi-valued is a structural
+   * non-contradiction, so it is skipped before the classifier is asked: the guard would
+   * override the answer anyway, which would make the request pure cost. Absent and
+   * empty both mean NO declaration, i.e. unknown cardinality, which reaches the model.
+   */
+  readonly multiValuedPredicates?: readonly string[];
 }
 
 /** One candidate together with the classifier's opinion about it. */
@@ -123,6 +146,14 @@ export interface RunContradictionEngineDeps {
   readonly evidenceIds?: readonly string[];
   /** The caller's exclusivity declaration, passed through unchanged (S14). */
   readonly exclusivePredicates?: readonly string[];
+  /**
+   * The caller's multi-valued declaration, passed through unchanged (S15).
+   *
+   * Read from the dependencies rather than the parsed configuration because no
+   * environment setting exists for it yet: it is an additive caller parameter, and
+   * absent means unknown cardinality, which is the shipped behaviour.
+   */
+  readonly multiValuedPredicates?: readonly string[];
 }
 
 /**
@@ -161,15 +192,57 @@ function assessCandidate(
 ): Promise<SemanticConflictAssessment> {
   const { touchedEdge, peerEdge } = candidate;
   const exclusivePredicates = deps.exclusivePredicates ?? [];
+  const multiValuedPredicates = deps.multiValuedPredicates ?? [];
   return assessSemanticConflict(
     {
       claimA: normalizeEdge(touchedEdge, touchedEdge.stackId),
       claimB: normalizeEdge(peerEdge, peerEdge.stackId),
       evidenceIds,
       ...(exclusivePredicates.length === 0 ? {} : { exclusivePredicates }),
+      ...(multiValuedPredicates.length === 0 ? {} : { multiValuedPredicates }),
     },
     classifierDeps(deps),
   );
+}
+
+/** What one pass over a candidate list produced: the assessments and the free skips (S15). */
+interface CandidateEvaluation {
+  /** One assessment per candidate the classifier was asked about, in candidate order. */
+  readonly assessments: readonly CandidateAssessment[];
+  /** Candidates a caller declaration settled without a request; reported, never silent. */
+  readonly suppressedCandidates: number;
+}
+
+/**
+ * Evaluates the candidates the ceiling admits, skipping the ones a declaration settles.
+ *
+ * The ceiling is applied first, so the spend bound is a bound on REQUESTS. Suppression
+ * comes second and is the one skip this module performs without asking anybody: a
+ * predicate the caller declared multi-valued is a structural non-contradiction, and the
+ * guards would override whatever the model answered, so the request would buy nothing.
+ * It is a DECLARATION rather than a heuristic, which is why it is not a confidence
+ * threshold in disguise and why it cannot quietly hide a broken guard: a caller who has
+ * declared nothing suppresses nothing.
+ *
+ * @param candidates - The candidates retrieval produced, in the order they must be reported.
+ * @param deps - The injected client, model, evidence, ceiling and declarations.
+ * @returns The assessments, plus how many candidates were settled for free.
+ */
+async function evaluateAdmitted(
+  candidates: readonly ContradictionCandidate[],
+  deps: EvaluateCandidatesDeps,
+): Promise<CandidateEvaluation> {
+  const limit = Math.max(0, deps.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
+  const evidenceIds = deps.evidenceIds ?? [];
+  const admitted = candidates.slice(0, limit);
+  const spendable = admitted.filter(
+    (candidate) => !isDeclaredMultiValued(candidate.touchedEdge.type, deps.multiValuedPredicates),
+  );
+  const assessments: CandidateAssessment[] = [];
+  for (const candidate of spendable) {
+    assessments.push({ candidate, assessment: await assessCandidate(candidate, deps, evidenceIds) });
+  }
+  return { assessments, suppressedCandidates: admitted.length - spendable.length };
 }
 
 /**
@@ -183,13 +256,8 @@ export async function evaluateCandidates(
   candidates: readonly ContradictionCandidate[],
   deps: EvaluateCandidatesDeps,
 ): Promise<readonly CandidateAssessment[]> {
-  const limit = Math.max(0, deps.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
-  const evidenceIds = deps.evidenceIds ?? [];
-  const results: CandidateAssessment[] = [];
-  for (const candidate of candidates.slice(0, limit)) {
-    results.push({ candidate, assessment: await assessCandidate(candidate, deps, evidenceIds) });
-  }
-  return results;
+  const evaluation = await evaluateAdmitted(candidates, deps);
+  return evaluation.assessments;
 }
 
 /**
@@ -214,5 +282,6 @@ export async function runContradictionEngine(
     ...(deps.selectEvidence === undefined ? {} : { selectEvidence: deps.selectEvidence }),
     ...(deps.evidenceIds === undefined ? {} : { evidenceIds: deps.evidenceIds }),
     exclusivePredicates: deps.config.exclusivePredicates,
+    ...(deps.multiValuedPredicates === undefined ? {} : { multiValuedPredicates: deps.multiValuedPredicates }),
   });
 }

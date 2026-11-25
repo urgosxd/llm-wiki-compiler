@@ -17,18 +17,19 @@
  *
  * Every test drives `ScriptedJevClient` (S12). Nothing here can reach a vendor.
  *
- * X4-X7 pin the exclusivity finding (S14), which is the difference between an engine
- * that CAN detect a contradiction and one that structurally cannot. Every candidate
- * this engine retrieves is same-subject/same-predicate/different-object, and for that
- * shape `evaluateSemanticGuards` decides `compatible` unless the predicate was
- * declared exclusive (`guards.ts:388-393`); a decided verdict then overrides the
- * model outright (`assess.ts:252-253`). So X4 pins the honest DEFAULT — the model says
- * `direct_contradiction` and the assessment still reads `compatible` — and X5 pins the
- * same pair and the same scripted answer flipping to `direct_contradiction` once the
- * caller declares `uses` exclusive. X6 proves the declaration survives the whole
- * engine run rather than only `evaluateCandidates`, and X7 proves it changes the
- * verdict WITHOUT changing the spend: the declaration is a parameter, not an extra
- * question, so the request count is identical either way.
+ * X4-X7 pin the exclusivity finding (S14) and the default it used to bind (S15). Every
+ * candidate this engine retrieves is same-subject/same-predicate/different-object, and
+ * MVP 1 decided that shape `compatible` unless the predicate was declared exclusive
+ * (`guards.ts:388-393`), which made the declaration the difference between an engine
+ * that CAN report a contradiction and one that structurally cannot. A decided verdict
+ * still outranks the model (`assess.ts:252-253`), but the UNDECLARED case no longer
+ * decides anything: X4 pins the default the human's priority change demanded — the
+ * model says `direct_contradiction` and it survives, with nothing declared at all —
+ * and X5 pins the same pair and the same scripted answer once the caller declares
+ * `uses` exclusive. X6 proves the declarations survive the whole engine run rather
+ * than only `evaluateCandidates`, and X7 proves a declaration changes the verdict
+ * WITHOUT changing the spend: it is a parameter, not an extra question, so the request
+ * count is identical either way.
  */
 
 import { describe, expect, it } from "vitest";
@@ -223,7 +224,7 @@ async function engineVerdict(env: Record<string, string>): Promise<string | unde
 }
 
 describe("the declaration decides the verdict (S14)", () => {
-  it("overrides the model with compatible when the caller declared no exclusivity", async () => {
+  it("keeps the model's contradiction when the caller declared nothing (S15)", async () => {
     const client = scriptedJevClient([contradicting()]);
 
     const [result] = await evaluateCandidates(candidatesOf(usagePair()), {
@@ -232,7 +233,7 @@ describe("the declaration decides the verdict (S14)", () => {
       exclusivePredicates: [],
     });
 
-    expect(result?.assessment.classification).toBe("compatible");
+    expect(result?.assessment.classification).toBe("direct_contradiction");
     expect(client.requests).toHaveLength(1);
   });
 
@@ -248,12 +249,12 @@ describe("the declaration decides the verdict (S14)", () => {
     expect(result?.assessment.classification).toBe("direct_contradiction");
   });
 
-  it("threads the declaration through a full engine run, both halves", async () => {
+  it("threads both declarations through a full engine run, and neither is required for detection", async () => {
     const declared = await engineVerdict({ LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES: "uses" });
     const silent = await engineVerdict({});
 
     expect(declared).toBe("direct_contradiction");
-    expect(silent).toBe("compatible");
+    expect(silent).toBe("direct_contradiction");
   });
 });
 

@@ -364,12 +364,22 @@ describe("evaluateSemanticGuards: two different objects (S7)", () => {
     modality: "asserted",
   });
 
-  it("decides compatibility for two objects under one subject and predicate", () => {
-    // The human's example: `uses PostgreSQL` / `uses Redis` is compatible.
+  it("opens the pair for the judgement when nobody declared the predicate (S15)", () => {
+    // The human's example, `uses PostgreSQL` / `uses Redis`, is NOT decided by the
+    // guards any more: an undeclared predicate is unknown cardinality, and the two
+    // readings that would answer the question by fiat are excluded. The model judges.
     expect(evaluateSemanticGuards({ claimA: postgres, claimB: redis })).toEqual({
+      kind: "open",
+      excluded: ["compatible", "equivalent"],
+      basis: "unsettled",
+    });
+  });
+
+  it("decides compatibility from the declaration when the predicate is declared multi-valued (S15)", () => {
+    expect(evaluateSemanticGuards({ claimA: postgres, claimB: redis, multiValuedPredicates: ["uses"] })).toEqual({
       kind: "decided",
       classification: "compatible",
-      basis: "distinct_object",
+      basis: "multi_valued_predicate",
     });
   });
 
