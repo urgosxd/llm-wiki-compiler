@@ -3,7 +3,7 @@
 Branch `feat/contradiction-engine-mvp1`, base main `80bd132a3179bab25e73cad8a951aa20b6389d2b`.
 MVP 1 ONLY. Additive and OFF BY DEFAULT: no existing behaviour changes, nothing is wired into the lint stack, and nothing bills unless `TYPESAFE_API_KEY` is present.
 
-NAMING CONVENTION FOR THIS FILE: every ` below stands for one literal backtick. Convert each ` to a single backtick when writing this section into the file. Nothing else changes.
+## Specs
 
 ### S1 — The input contract: the linter evaluates the GRAPH DIFF after compilation
 
