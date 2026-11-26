@@ -22,6 +22,8 @@ import { apiError, pydanticString, pydanticUuid, toFastApiValidationError } from
 import type { ApiError, ValidationFailure } from "../errors.js";
 import { acceptFinding } from "../mcp/accept-finding.js";
 import { lintKg } from "../mcp/lint-kg.js";
+import { listContradictions } from "../mcp/contradictions.js";
+import { toolPayload } from "./tool-payload.js";
 
 /**
  * `/stacks` router — the TypeScript port of `app/routers/stacks.py`.
@@ -464,37 +466,6 @@ type FindingIdParse =
   | { readonly ok: false; readonly failure: ValidationFailure };
 
 /**
- * The object an MCP tool answered with, unwrapped from its transport envelope.
- *
- * Both twins below (`lint_kg`, `accept_finding`) answer ONE JSON payload inside
- * `{content: [{type: "text", text}]}`, which is the MCP transport's requirement and not part of
- * the answer. The HTTP body IS that payload (S4): a client that already reads the tool's answer
- * must not have to learn a second envelope, and one serialisation is what keeps the two
- * transports from drifting.
- *
- * `isError` is refused rather than parsed: the tools use it for ARGUMENT errors, and both routes
- * validate their arguments before calling them, so an error result here means those guards and
- * the tools' own disagree — an invariant failure, not a caller's mistake.
- *
- * @param result - The tool result, as returned.
- * @returns The payload it carries.
- */
-function toolPayload(result: {
-  readonly content?: readonly { readonly type?: string; readonly text?: string }[];
-  // `| undefined` is required, not stylistic: `exactOptionalPropertyTypes` is on in this
-  // package's build config, and the tool result this receives (the MCP SDK's `CallToolResult`)
-  // declares `isError?: boolean | undefined`. Without it the call sites are TS2379, "consider
-  // adding 'undefined' to the types of the target's properties".
-  readonly isError?: boolean | undefined;
-}): unknown {
-  const [first] = result.content ?? [];
-  if (result.isError === true || first?.text === undefined) {
-    throw new Error("an MCP twin answered an error result for a request this route validated");
-  }
-  return JSON.parse(first.text) as unknown;
-}
-
-/**
  * `POST /stacks/:stackId/lint` — the graph lint, report-only, as the `lint_kg` tool computes it.
  *
  * The lint itself is NOT here: `lintKg` is imported and its payload served, so the two transports
@@ -538,6 +509,36 @@ async function acceptStackFinding(req: Request, res: Response, tx: Database): Pr
     return;
   }
   res.json(toolPayload(await acceptFinding({ stackId, findingId: findingId.value }, { database: tx })));
+}
+
+/**
+ * `GET /stacks/:stackId/contradictions` — the HTTP twin of `list_contradictions`.
+ *
+ * The read is not re-implemented here: `listContradictions` is imported and its payload served, the
+ * way the lint route above serves `lint_kg`. Two surfaces, one reader — which is the whole contract
+ * of this route, because a second query would be a second interpretation of
+ * `kg_contradiction_findings`, free to disagree about a column, an order or a Stack's tenancy.
+ *
+ * The body IS the payload (`[{...}]`, or `[]`), not a `{content: [{type: "text"}]}` envelope: MCP
+ * needs the envelope, HTTP does not, and a client that has read one transport already knows how to
+ * read the other.
+ *
+ * A Stack no row carries is the sibling routes' own 404, worded exactly as `GET /stacks/:stackId`
+ * words it. `[]` is a real answer — "this Stack's assessment stored nothing" — and returning it for
+ * an id nothing holds would tell a caller its Stack has no contradictions when the Stack does not
+ * exist. The check runs BEFORE the tool so the refusal arrives as a status, not as the tool's
+ * `isError` text, which `toolPayload` rightly refuses to treat as a body.
+ */
+async function listStackContradictions(req: Request, res: Response, tx: Database): Promise<void> {
+  const stackId = await boundStackId(req, res, tx);
+  if (stackId === undefined) {
+    return;
+  }
+  if (!(await stackRowExists(tx, stackId))) {
+    sendApiError(res, apiError(404, `Stack '${stackId}' not found`));
+    return;
+  }
+  res.json(toolPayload(await listContradictions({ stackId }, { database: tx })));
 }
 
 /** `GET /stacks/:stackId` — one Stack, or 404. */
@@ -826,6 +827,9 @@ export function createStacksRouter(
   // it is the twin of. Same router-level auth, same request transaction as their siblings.
   router.post("/:stackId/lint", deps.wrap(lintStack));
   router.post("/:stackId/findings/:findingId/accept", deps.wrap(acceptStackFinding));
+  // The persisted contradiction findings, served by the MCP reader's own payload
+  // (`routes/stacks-contradictions.ts`), so the two transports cannot disagree.
+  router.get("/:stackId/contradictions", deps.wrap(listStackContradictions));
 
   // Last, so it sees what any route above threw. See {@link handleMissingMigration} for
   // why the missing-migration refusal is answered here and nowhere else.

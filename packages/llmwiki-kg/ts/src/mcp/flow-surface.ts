@@ -241,17 +241,23 @@ const NO_GRAPH_RESOLUTION_STORE =
   " (packages/api/src/host/api-resolutions.ts:299).";
 
 /**
- * Why contradiction cases appear on neither transport of either dimension.
+ * What serves `contradiction_cases` in this dimension, now that the persisted rows have a reader.
  *
- * The key, the classification and the rule exist; the CASE surface does not. What a client can
- * reach is the lint result the rule emits; what persists the cases has no route and no tool.
+ * The word "cases" is the flow's; the ROWS are `kg_contradiction_findings`, the table the semantic
+ * engine writes in a second transaction after the compile commits. Until this unit nothing read
+ * that table back in production — `readContradictionFindings` had no caller and
+ * `mcp/contradictions.ts` did not exist — so the operation was declared unreachable on both
+ * transports, truthfully at the time and a lie the moment the reader landed. Both shapes arrive
+ * through the one reader: an edge pair as `class: "relationship"` and a node as `class: "entity"`.
  */
-const NO_CONTRADICTION_CASE_TRANSPORT =
-  "No transport serves contradiction cases on either dimension: the `cck:` key and its `ev1:`" +
-  " fingerprint live in packages/wiki/src/linter/contradiction-key.ts, the contradicted-page rule" +
-  " emits a lint result (packages/wiki/src/linter/rules.ts:318), and the persisted case rows have" +
-  " no route and no tool (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts). A case is" +
-  " currently reachable only as a lint finding, never as a case with a state.";
+const CONTRADICTION_READER =
+  "Both transports serve the STORED contradiction findings of one Stack, through ONE reader:" +
+  " readContradictionFindings (packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts) behind" +
+  " list_contradictions (packages/llmwiki-kg/ts/src/mcp/contradictions.ts) and its HTTP twin" +
+  " GET /stacks/:stackId/contradictions (packages/llmwiki-kg/ts/src/routes/stacks-contradictions.ts)." +
+  " Both shapes come from the same table: kg.semantic-contradiction writes a relationship pair and" +
+  " kg.semantic-node-conflict / kg.semantic-type-mismatch write an entity. A Stack whose assessment" +
+  " has stored nothing answers an empty array, and nothing is re-judged on the read path.";
 
 /**
  * Why page overrides appear on neither transport of either dimension.
@@ -452,16 +458,13 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
     {
       id: "contradiction_cases",
       tier: "HIGH",
-      reachableToday: false,
-      evidence:
-        "No transport serves a case on either dimension: the `cck:` key and its `ev1:`" +
-        " fingerprint exist (packages/wiki/src/linter/contradiction-key.ts), and the persisted" +
-        " case rows (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts) have no route and no" +
-        " tool. The KG's one HIGH producer is kg.relationship-cycle" +
-        " (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), which emits a finding" +
-        " rather than a case: the case surface itself is unbuilt.",
-      http: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
-      mcp: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
+      reachableToday: true,
+      evidence: CONTRADICTION_READER,
+      http: {
+        kind: "present",
+        routes: [{ method: "GET", path: "/stacks/:stackId/contradictions" }],
+      },
+      mcp: { kind: "present", tool: "list_contradictions" },
     },
     {
       // SERVED on both transports. The MCP side is a real tool and NOT a declared twin of `lint_kg`:

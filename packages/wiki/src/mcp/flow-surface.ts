@@ -454,15 +454,18 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
     {
       id: "contradiction_cases",
       tier: "HIGH",
-      reachableToday: false,
+      reachableToday: true,
       evidence:
-        "No transport serves a case on either dimension: the `cck:` key and its `ev1:`" +
-        " fingerprint exist (packages/foundation/src/contradiction-key.ts; the wiki keeps only the" +
-        " prefix re-export), and the persisted" +
-        " case rows (packages/llmwiki-kg/ts/src/core/registry/case-rows.ts) have no route and no" +
-        " tool. The KG's one HIGH producer is kg.relationship-cycle" +
-        " (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), which emits a finding" +
-        " rather than a case: the case surface itself is unbuilt.",
+        "Reachable TODAY, on the GRAPH dimension's transports: the persisted contradiction findings" +
+        " (`kg_contradiction_findings`) have a reader — list_contradictions" +
+        " (packages/llmwiki-kg/ts/src/mcp/contradictions.ts) over MCP and" +
+        " GET /stacks/:stackId/contradictions" +
+        " (packages/llmwiki-kg/ts/src/routes/stacks-contradictions.ts in the same unit, registered at" +
+        " packages/llmwiki-kg/ts/src/routes/stacks.ts) over HTTP — both through" +
+        " readContradictionFindings" +
+        " (packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts). reachableToday is the" +
+        " product's 'on any transport', which is why it is true here while this dimension's own" +
+        " transports stay absent: the wiki serves no part of that reader.",
       http: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
       mcp: { kind: "absent", reason: NO_CONTRADICTION_CASE_TRANSPORT },
     },

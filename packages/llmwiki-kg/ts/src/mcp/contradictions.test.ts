@@ -1,0 +1,242 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/mcp/contradictions.test.ts
+ * @description S5: a persisted contradiction stops being write-only — the MCP half of the reader.
+ *
+ * ## Why the compile is DRIVEN, and nothing is inserted by hand
+ *
+ * The rows under test are the ones `persistContradictionFindings` wrote after a real compile
+ * (`POST .../compile`, engine on, extraction answer scripted). A hand-inserted row would prove the
+ * reader can read what the test wrote, not that a finding the PRODUCT produces is reachable — and
+ * reachability is the whole defect this unit closes.
+ *
+ * ## Why a connected client instead of a direct `callTool`
+ *
+ * A tool missing from `tools/list` would still answer a direct call, so the client asks the way an
+ * agent asks: one call proves the registry entry, the dispatch case and the payload together.
+ *
+ * ## What both shapes cost
+ *
+ * `collidingAnswer()` is the fixture that bills BOTH passes: two `cita` edges from one subject (the
+ * edge pair) and two objects sharing a class the catalog declares (the node pair). One compile
+ * therefore persists one `relationship` row and one `entity` row, which is what makes the "both
+ * shapes are served" case a statement about ONE reader rather than two.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+// FIRST import, and it must stay first: the provider layer reads `process.env` once, so this
+// module's side effect has to run before anything below reaches it.
+import "../core/extraction-provider-env.js";
+
+import request from "supertest";
+
+import {
+  disableEngine,
+  enableEngineTransport,
+} from "../core/contradiction/contradiction-transport-fixtures.js";
+import type {
+  FixtureExtraction,
+  FixtureTriplet,
+} from "../core/contradiction/contradiction-test-fixtures.js";
+import {
+  installFetchStub,
+  setToolResponse,
+  uninstallFetchStub,
+} from "../core/extraction-harness.js";
+import {
+  KG_SEMANTIC_CONTRADICTION_RULE,
+  KG_SEMANTIC_NODE_CONFLICT_RULE,
+} from "../core/lint/semantic-contradiction.js";
+import { connectMcpClient, payloadOf } from "../mcp-harness.js";
+import { buildApp } from "../routes/ingest/compile-verdict-refusal-fixtures.js";
+import {
+  compileUrl,
+  createDocument,
+  createStack,
+  database,
+  deleteFixtureRows,
+  ingestUrl,
+  skipReason,
+  useDomainPrefix,
+} from "../routes/ingest-harness.js";
+
+useDomainPrefix("contradiction-reader-mcp");
+
+/** The prose of the document every case ingests; the rows come from the answer, not from this. */
+const BODY = "El manual cita la política de retención y también la política de borrado.";
+
+/** The tool under test, spelled once so a rename cannot leave a case asking a dead name. */
+const TOOL = "list_contradictions";
+
+/**
+ * Every key one served row carries, in the order the store's own read maps them.
+ *
+ * Pinned as a LIST rather than a set: the row is a client's whole view of a finding, and a column
+ * dropped on the way out is a fact nobody can reach — the exact defect this unit closes.
+ */
+const ROW_KEYS = [
+  "stackId",
+  "findingId",
+  "rule",
+  "threat",
+  "tier",
+  "class",
+  "subject",
+  "message",
+  "evidenceFingerprint",
+  "status",
+  "runs",
+  "firstSeenAt",
+  "lastSeenAt",
+];
+
+/** One triplet, with each endpoint's class spelled as the extraction model spells it. */
+function triplet(
+  subjectType: string,
+  subjectName: string,
+  relation: string,
+  objectType: string,
+  objectName: string,
+): FixtureTriplet {
+  return {
+    subject: { type: subjectType, name: subjectName },
+    relation: { type: relation },
+    object: { type: objectType, name: objectName },
+  };
+}
+
+/**
+ * The answer whose diff holds BOTH kinds of candidate.
+ *
+ * `norma` is deliberately absent from the Stack's catalog, so no `node-ontology` pair forms here and
+ * the node pass bills only the `node-node` pair the two object names collide in.
+ *
+ * @returns The extraction answer, with both edges in a fixed order.
+ */
+function collidingAnswer(): FixtureExtraction {
+  return {
+    triplets: [
+      triplet("servicio", "manual", "cita", "norma", "política de retención"),
+      triplet("servicio", "manual", "cita", "norma", "política de borrado"),
+    ],
+    entities: [],
+  };
+}
+
+/**
+ * The one row a case is about, refusing loudly when the compile stored none.
+ *
+ * A helper rather than an optional-chained read at each assertion: the row is non-null by the time
+ * a case reads it, so the twelve fields below are read without a branch apiece.
+ *
+ * @param rows - The served rows.
+ * @param wanted - What the row has to be.
+ * @returns The row.
+ */
+function requiredRow(
+  rows: ReadonlyArray<Record<string, unknown>>,
+  wanted: (row: Record<string, unknown>) => boolean,
+): Record<string, unknown> {
+  const found = rows.find(wanted);
+  if (found === undefined) {
+    throw new Error(`the compile persisted no row for this case (served ${String(rows.length)})`);
+  }
+  return found;
+}
+
+/**
+ * Ingest and compile one document with the engine on, so the table holds the compile's own rows.
+ *
+ * @param extraction - The scripted extraction answer, used for both calls.
+ * @returns The Stack the rows landed on.
+ */
+async function compiledStack(extraction: FixtureExtraction): Promise<string> {
+  const app = buildApp();
+  const stackId = await createStack();
+  const documentId = await createDocument(stackId, BODY);
+  setToolResponse([extraction]);
+  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+  enableEngineTransport();
+  setToolResponse([extraction]);
+  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  return stackId;
+}
+
+/**
+ * Ask the reader, over the real MCP transport, what one Stack holds.
+ *
+ * @param stackId - The Stack the call names.
+ * @returns The served rows, as a client reads them.
+ */
+async function rowsOverMcp(stackId: string): Promise<ReadonlyArray<Record<string, unknown>>> {
+  const mcp = await connectMcpClient({ database: database() }, "contradiction-reader");
+  try {
+    const answer = await mcp.client.callTool({ name: TOOL, arguments: { stackId } });
+    expect(answer.isError).toBeUndefined();
+    return payloadOf(answer) as ReadonlyArray<Record<string, unknown>>;
+  } finally {
+    await mcp.close();
+  }
+}
+
+beforeEach(async () => {
+  await deleteFixtureRows();
+  installFetchStub();
+});
+
+afterEach(async () => {
+  disableEngine();
+  uninstallFetchStub();
+  await deleteFixtureRows();
+});
+
+describe.skipIf(skipReason !== false)("the contradiction reader over MCP", () => {
+  it("serves every column a persisted finding holds, for one Stack", async () => {
+    const stackId = await compiledStack(collidingAnswer());
+    const rows = await rowsOverMcp(stackId);
+    const edge = requiredRow(rows, (row) => row["class"] === "relationship");
+    expect(Object.keys(edge)).toEqual(ROW_KEYS);
+    expect(edge["stackId"]).toBe(stackId);
+    expect(edge["rule"]).toBe(KG_SEMANTIC_CONTRADICTION_RULE);
+    expect(edge["threat"]).toBe("HIGH");
+    expect(edge["tier"]).toBe("provider-judgement");
+    expect(edge["status"]).toBe("reported");
+    expect(edge["runs"]).toBe(1);
+    expect(edge["evidenceFingerprint"]).toMatch(/^ev1:/);
+    expect(edge["firstSeenAt"]).toBe(edge["lastSeenAt"]);
+    expect(String(edge["subject"])).not.toBe("");
+    expect(String(edge["message"])).not.toBe("");
+    expect(String(edge["firstSeenAt"])).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("serves the node shape too: one entity row carrying its own rule", async () => {
+    const stackId = await compiledStack(collidingAnswer());
+    const nodes = (await rowsOverMcp(stackId)).filter((row) => row["class"] === "entity");
+    expect(nodes).toHaveLength(1);
+    const node = requiredRow(nodes, () => true);
+    expect(node["rule"]).toBe(KG_SEMANTIC_NODE_CONFLICT_RULE);
+    expect(node["threat"]).toBe("HIGH");
+    expect(String(node["subject"])).toContain("política de retención");
+  });
+
+});
+
+describe.skipIf(skipReason !== false)("the contradiction reader's Stack boundary", () => {
+  it("answers an empty list, and no error, for a Stack with no persisted contradiction", async () => {
+    const stackId = await createStack();
+    const mcp = await connectMcpClient({ database: database() }, "contradiction-reader-empty");
+    try {
+      const answer = await mcp.client.callTool({ name: TOOL, arguments: { stackId } });
+      expect(answer.isError).toBeUndefined();
+      expect(payloadOf(answer)).toEqual([]);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("never serves one Stack's rows to another", async () => {
+    const populated = await compiledStack(collidingAnswer());
+    const quiet = await createStack();
+    expect((await rowsOverMcp(populated)).length).toBeGreaterThan(0);
+    expect(await rowsOverMcp(quiet)).toEqual([]);
+  });
+});

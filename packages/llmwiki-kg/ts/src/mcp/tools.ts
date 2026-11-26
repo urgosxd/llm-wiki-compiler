@@ -246,6 +246,21 @@ const KG_MAINTENANCE_DESCRIPTION =
   " Omit mode and the call is refused, naming the accepted values.";
 
 /**
+ * The `list_contradictions` description: the STORED contradictions, in both shapes, and nothing new.
+ *
+ * The field list is spelled out because it is the whole reason the tool exists: the table was
+ * write-only, so a client could not name a single one of these columns. "Both shapes" is stated
+ * because the two rules write the same table — an edge pair as `relationship`, a node as `entity` —
+ * and a client that expected one tool per shape would look for a transport that does not exist.
+ * The last sentence separates the empty answer from a refusal, as `list_findings` does.
+ */
+const LIST_CONTRADICTIONS_DESCRIPTION =
+  "List the contradiction findings one AKS Knowledge Stack has STORED, as a JSON array of rows: findingId, rule, threat, tier, class, subject, message, evidenceFingerprint, status, runs, firstSeenAt and lastSeenAt." +
+  " Both shapes come from one table - an edge pair as class relationship and a node as class entity - and nothing is re-judged: no LLM call is made and nothing is written." +
+  " An empty array means no assessment stored a contradiction for this Stack, which is a successful answer. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
  * The `list_link_candidates` description: the proposed links, and the three things that make them
  * safe to act on.
  *
@@ -566,6 +581,15 @@ export const MCP_TOOLS: readonly Tool[] = [
           description: REQUIRED_STACK_DESCRIPTION,
         },
       },
+      required: ["stackId"],
+    },
+  },
+  {
+    name: "list_contradictions",
+    description: LIST_CONTRADICTIONS_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: { stackId: { type: "string", description: REQUIRED_STACK_DESCRIPTION } },
       required: ["stackId"],
     },
   },

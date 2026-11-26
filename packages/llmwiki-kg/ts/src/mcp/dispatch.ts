@@ -6,6 +6,7 @@
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { acceptFinding } from "./accept-finding.js";
+import { listContradictions } from "./contradictions.js";
 import { graphHealth } from "./graph-health.js";
 import { kgMaintenance } from "./kg-maintenance.js";
 import { lintKg } from "./lint-kg.js";
@@ -74,6 +75,11 @@ export async function callTool(
       // The route's own detect function, read through the caller's handle for the same reason
       // `lint_kg` is — it answers from stored rows rather than from a request. Nothing is written.
       return listLinkCandidates(args, dependencies);
+    case "list_contradictions":
+      // The STORED findings, read back through `readContradictionFindings` on the caller's handle.
+      // The one production caller the contradiction table has, and the only route to a finding the
+      // compile judged after its transaction had already committed.
+      return listContradictions(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 24 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 25 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,24 +67,28 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 24 tools, and `list_stacks` answered by the wiki
+## The union: 25 tools, and `list_stacks` answered by the wiki
 
 The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's nine (`MCP_TOOLS`,
-`packages/llmwiki-kg/ts/src/mcp/tools.ts:258-488`), minus the name both
-declare: **24 names**, with `list_stacks` advertised **once**. Four of the nine graph tools are
-HTTP clients of the graph API; the other five work on the Stack's stored rows instead — `lint_kg`
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's ten (`MCP_TOOLS`,
+`packages/llmwiki-kg/ts/src/mcp/tools.ts`), minus the name both
+declare: **25 names**, with `list_stacks` advertised **once**. Four of the ten graph tools are
+HTTP clients of the graph API; the other six work on the Stack's stored rows instead — `lint_kg`
 and `list_findings` read them, `graph_health` measures them, `accept_finding` records one decision
-in them, and `kg_maintenance` runs the three maintenance operations the HTTP routes own. The last
+in them, `kg_maintenance` runs the three maintenance operations the HTTP routes own, and
+`list_contradictions` reads the contradiction rows the semantic engine persists. The last
 three are [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
 their own sections ([lint_kg](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire),
-[accept_finding](#accept_finding-the-repair-surface-that-records-a-decision)).
+[accept_finding](#accept_finding-the-repair-surface-that-records-a-decision)), and
+`list_contradictions` has its own
+([below](#list_contradictions-the-stored-contradictions-in-both-shapes)).
 
 The collision is resolved by name, not by ordering. `UNION_YIELDS_TO_WIKI` is the single
 literal `"list_stacks"` (`packages/llmwiki-kg/ts/src/mcp/union.ts:53`), and the graph's
 contribution is `MCP_TOOLS` filtered on it (`packages/llmwiki-kg/ts/src/mcp/union.ts:62-63`),
 so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg`, `accept_finding`, `list_findings`,
-`graph_health` and `kg_maintenance` join the surface while the graph's `list_stacks` does not.
+`graph_health`, `kg_maintenance` and `list_contradictions` join the surface while the graph's
+`list_stacks` does not.
 The **wiki** implementation answers, for three reasons:
 
 1. The 16 existing tools must not change behaviour, and the client that already talks to
@@ -119,6 +123,7 @@ the six that do not say why.
 | `list_findings` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:430-439` is its whole schema) | — | returns findings, not rows: each finding names its own class, and the list applies no filter at all |
 | `graph_health` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:444-453` is its whole schema) | — | excluded on purpose: a parameter that could hide one class would remove the only observability the report provides ([above](#the-health-report-measured-wide-and-served-on-both-transports)) |
 | `kg_maintenance` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:458-484` is its whole schema) | — | takes a Stack, a mode and an optional `confirm`, never a class: its three modes operate on stored rows, and none of them selects by verdict |
+| `list_contradictions` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/tools.ts`) | — | reads the contradiction rows, not graph rows: an entity finding and a relationship finding are both `kg_contradiction_findings` rows, and the table carries no verdict to narrow |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -663,12 +668,17 @@ the lint reads before and after a run and asserts byte equality, and the write p
 a module the lint never imports. `No LLM call, and nothing is written.` remains `lint_kg`'s own
 sentence, and it is the one sentence this tool may not carry.
 
-### The three tools the flow-parity work added
+### The tools the flow-parity work added, and the contradiction reader
 
 The flow this repository is reached through — ingest, lint, findings, decisions, health,
 maintenance — has to be reachable over MCP as well as over HTTP (S2), so the registry gained three
 names. Each states what it is NOT as plainly as what it is, because every one of them sits beside a
 sibling a client could mistake it for.
+
+A fourth — `list_contradictions` — arrived with the contradiction engine rather than with the
+flow-parity work, and it is documented in this section for the same reason: it sits beside
+`list_findings` and answers a different population, so a client that mistook one for the other
+would read lint findings where it asked for stored contradictions.
 
 #### `list_findings`: the bare list beside the report
 
@@ -693,6 +703,45 @@ one it names. A caller that wants the narrowed view calls `lint_kg`.
 `packages/llmwiki-kg/ts/src/mcp/graph-health.ts:65`) and answer the route's own sentence for an id
 nothing holds, because `[]` for a Stack that does not exist tells a client the graph is clean — the
 same lie `lint_kg` once told with a clean report.
+
+#### `list_contradictions`: the stored contradictions, in both shapes
+
+`list_contradictions` answers the contradiction findings one Stack has **stored**, as a JSON array
+and nothing else (`packages/llmwiki-kg/ts/src/mcp/tools.ts` is its whole entry, the handler at
+`packages/llmwiki-kg/ts/src/mcp/contradictions.ts:92`). Its HTTP twin is
+`GET /stacks/:stackId/contradictions`
+(`packages/llmwiki-kg/ts/src/routes/stacks-contradictions.ts:42`), which serves the same payload
+unwrapped. Both read through ONE function, `readContradictionFindings`
+(`packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts:298`), and neither composes anything:
+the rows are that read's own `StoredContradictionFinding` values, serialised. A second query here
+would be a second interpretation of the same table, free to disagree about a column, an order or a
+Stack's tenancy.
+
+**This is the only reader the table has.** The semantic engine judges a contradiction AFTER the
+compile's write transaction has committed — a billed call that is never repeated for free — and
+persists it in a second transaction (`packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts`).
+Until this tool existed nothing in production read those rows back, so a finding was told to the
+caller once, in one response body, and was unreachable afterwards. That is also why the flow's
+`contradiction_cases` operation stopped being declared absent: it is served here, over both
+transports (`packages/llmwiki-kg/ts/src/mcp/flow-surface.ts`).
+
+**Both shapes arrive from the one reader**, and that is the point of a single tool rather than two:
+an edge pair is `class: "relationship"` under `kg.semantic-contradiction`, and a node is
+`class: "entity"` under `kg.semantic-node-conflict` or `kg.semantic-type-mismatch`. They are rows of
+the same table written by the same store, so a client filters on `class` and `rule` instead of
+choosing a tool.
+
+**Every column the row holds is served**, in the store's own order: `stackId`, `findingId`, `rule`,
+`threat`, `tier`, `class`, `subject`, `message`, `evidenceFingerprint`, `status`, `runs`,
+`firstSeenAt`, `lastSeenAt`. Nothing is invented: the model's confidence, its explanation and its
+raw answer are dropped BEFORE persistence, so a field for them would be a value no row holds.
+
+**The answers, told apart.** An empty array means this Stack's assessment has stored no
+contradiction, which is a successful answer; a Stack id that names NO row is refused with the
+resolver's own sentence instead, because `[]` for a Stack that does not exist would report a
+contradiction-free Stack that is not there. Over HTTP that refusal is the sibling routes' `404`, and
+an id that is not a UUID is the router's `422`. No LLM call is made on either transport and nothing
+is written.
 
 #### `graph_health`: the report the route serves, reachable over MCP
 

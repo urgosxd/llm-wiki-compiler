@@ -99,7 +99,7 @@ UNION_TOOL_NAMES=(
   ingest_jobs_list ingest_source lint_wiki list_pending_resolutions list_stacks query_wiki
   read_page resolve_pending_resolution run_eval search_pages wiki_status query_stack
   traverse_stack get_entities lint_kg accept_finding list_findings graph_health
-  kg_maintenance list_link_candidates
+  kg_maintenance list_link_candidates list_contradictions
 )
 
 fail() {

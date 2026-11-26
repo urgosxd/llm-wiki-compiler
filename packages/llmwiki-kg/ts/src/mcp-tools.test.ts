@@ -181,23 +181,27 @@ describe("listTools", () => {
       "graph_health",
       "kg_maintenance",
       "list_link_candidates",
+      "list_contradictions",
     ]);
   });
 
-  it("advertises ten tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations and list_link_candidates", () => {
-    // Guards the exact staleness documented in the module header: four of the ten
+  it("advertises eleven tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, list_link_candidates and list_contradictions", () => {
+    // Guards the exact staleness documented in the module header: four of the eleven
     // are `Tool(...)` literals in the Python source, where the prose says three; the
-    // other five — `lint_kg`, `accept_finding`, `list_findings`, `graph_health` and
-    // `kg_maintenance` — have no Python counterpart at all.
+    // rest — `lint_kg`, `accept_finding`, `list_findings`, `graph_health`,
+    // `kg_maintenance`, `list_link_candidates` and `list_contradictions` — have no
+    // Python counterpart at all. `list_contradictions` is LAST, and the reason is the
+    // one this pin is for: the contradiction table was write-only until it existed, so
+    // the findings the engine stores after the compile commits had no reader.
     // Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(10);
+    expect(MCP_TOOLS).toHaveLength(11);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(10);
+    expect(listTools()).toHaveLength(11);
   });
 
   it("requires stackId on all three graph tools", () => {
