@@ -10,7 +10,7 @@
 import { z } from "zod";
 
 import { pydanticBoolean, pydanticUuid } from "../../errors.js";
-import type { ContradictionNotAssessedReason } from "../../core/lint/semantic-contradiction.js";
+import { CONTRADICTION_ENGINE_UNCONFIGURED, type ContradictionNotAssessedReason } from "../../core/lint/semantic-contradiction.js";
 
 
 /**
@@ -99,8 +99,8 @@ export type CompileCoreDto = z.infer<typeof CompileCore>;
  * into {@link CompileResult}'s narrower field, so a fourth reason added to the union FAILS TO
  * TYPECHECK until it is named here. Neither check can be satisfied by editing a test.
  */
-export const CONTRADICTION_REASONS = [
-  "engine-unconfigured",
+const CONTRADICTION_REASONS = [
+  CONTRADICTION_ENGINE_UNCONFIGURED,
   "assessment-failed",
   "budget-exhausted",
 ] as const satisfies readonly ContradictionNotAssessedReason[];
@@ -114,7 +114,7 @@ export const CONTRADICTION_REASONS = [
  * run that produced no judgement at all. A third state is deliberately NOT on the wire — it would be
  * a new contract value for information the two fields already carry.
  */
-export const CONTRADICTION_ASSESSMENTS = ["assessed", "not-assessed"] as const;
+const CONTRADICTION_ASSESSMENTS = ["assessed", "not-assessed"] as const;
 
 /**
  * `CompileResult` — the response body of `POST .../compile`, in declaration order.

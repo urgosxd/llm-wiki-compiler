@@ -156,7 +156,7 @@ export const CONTRADICTION_ENGINE_UNCONFIGURED = "engine-unconfigured";
  * ran" used to travel as the same empty list, and a caller that has to tell a user which happened
  * cannot read the difference out of a value neither state carries.
  */
-export type SemanticContradictionOutcome =
+type SemanticContradictionOutcome =
   | {
       /** The engine ran: these are the findings the severity gate kept, and what the budget did. */
       readonly kind: "assessed";
@@ -182,7 +182,7 @@ export type SemanticContradictionOutcome =
  * @returns The findings the severity gate kept and the budget record; or `not-assessed` with the
  *   unconfigured reason, in which case the neighbourhood port was never opened.
  */
-export async function assessSemanticContradictions(
+async function assessSemanticContradictions(
   change: GraphChange,
   deps: SemanticContradictionDeps,
 ): Promise<SemanticContradictionOutcome> {
