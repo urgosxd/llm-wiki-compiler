@@ -104,6 +104,7 @@ import {
   readJsonBody,
   respondToThrow,
 } from "./api-resolutions.js";
+import { handleRetractionRequest } from "./api-retraction.js";
 
 /**
  * The dimensions port this mount threads to the ingest service.
@@ -115,7 +116,7 @@ import {
 export type IngestDimensionsPort = ReturnType<typeof createDimensionsPort>;
 
 /** What the ingest endpoint accepts. */
-interface IngestRequest {
+export interface IngestRequest {
   readonly source: string;
   /** Set false to ingest without compiling; defaults to compiling. */
   readonly compile?: boolean;
@@ -136,6 +137,15 @@ interface IngestRequest {
    * sibling. Validated before it reaches the database -- see `stackIdProblem`.
    */
   readonly stackId?: string;
+  /**
+   * Retract an already-ingested source: see the removal branch of `handleIngest`.
+   *
+   * Typed `unknown` on purpose: the HANDLER validates it, one level down in
+   * `./api-retraction.ts`, because a retraction REFUSES input it cannot apply rather than
+   * rebuilding it the way `compile` and `async` rebuild a request. Only the boolean `true`
+   * retracts; `undefined` and `false` select the ordinary ingest, any other value is a `400`.
+   */
+  readonly retract?: unknown;
 }
 
 /**
@@ -268,6 +278,14 @@ async function handleIngest(
 ): Promise<void> {
   const request = await readIngestRequest(req, res);
   if (request === undefined) return;
+  // FIRST, before the async branch: `retract` + `async` must be REFUSED (400), not accepted as a
+  // job, because the compile IS the deletion and a job would answer before it exists. ABSENT and
+  // `false` both take the ordinary ingest (`false` means the same thing there), while every OTHER
+  // value reaches the removal branch, which refuses it by name rather than ingesting it back.
+  if (request.retract !== undefined && request.retract !== false) {
+    await handleRetractionRequest(root, request, res);
+    return;
+  }
   if (request.async === true) {
     acceptAsyncIngest(root, request, res, deps);
     return;

@@ -560,6 +560,13 @@ interface IngestRequest {
   readonly compile?: boolean;
   readonly async?: boolean;
   readonly stackId?: string;
+  /**
+   * Retract an already-ingested source: see the removal branch of `handleIngest`.
+   *
+   * Typed `unknown` on purpose: the HANDLER validates it, because a retraction REFUSES input it
+   * cannot apply rather than rebuilding it the way `compile` and `async` rebuild a request.
+   */
+  readonly retract?: unknown;
 }
 ```
 
@@ -567,16 +574,19 @@ interface IngestRequest {
 | --- | --- | --- | --- | --- | --- |
 | `source` | string | **yes** | — | must be a string; `trim() !== ""`; otherwise `400` | `api.ts:297-302` |
 | `compile` | boolean | no | `true` (compiles) | only `false` is meaningful (`request.compile === false`) | `api.ts:213`, `:432-436` |
-| `async` | boolean | no | `false` (synchronous) | only `true` is meaningful (`request.async === true`) | `api.ts:271-274` |
+| `async` | boolean | no | `false` (synchronous) | only `true` is meaningful (`request.async === true`) | `api.ts:289-292` |
 | `stackId` | string | conditional | none | shape-checked by `stackIdProblem` → `400`; with a database configured, a request that names **no** Stack is refused `409` | `api.ts:331-343`, `:361-375` |
+| `retract` | `unknown`, and only the boolean `true` retracts | no | absent (ingests) | `absent` and `false` select the ORDINARY ingest; every other value selects the REMOVAL branch (`request.retract !== undefined && request.retract !== false`, `api.ts:285-288`), which then refuses anything but the boolean `true` with `400 invalid_request` — `"retract" must be the boolean "true"; received a "<typeof>".` (`api-retraction.ts:106-108`, `:179-186`) and also refuses `async` and `compile: false` (§5.1.1). The type is validated rather than read leniently **because the ordinary ingest does the opposite**: it would re-ingest the source and clear its mark | `api.ts:148`, `:285-288`, `api-retraction.ts:106` |
 
 **Unknown fields are silently ignored, not rejected.** The handler *casts* the parsed body instead
 of validating it — `const request = body.value as IngestRequest | undefined`
-(`packages/api/src/host/api.ts:297`) — and spreads the object into the request as it stands at
-`:317`. Only `source` is actually inspected, and it is re-checked with `typeof` at `:298-302`. So
+(`packages/api/src/host/api.ts:315`) — and spreads the object into the request as it stands at
+`:335`. Only the five fields above are ever read, each against the one value it means
+(`typeof` for `source`, `===`/`!==` for the four flags and ids, plus the `typeof` refusal a
+non-boolean `retract` earns); the cast keeps every unknown field in the object, unread. So
 `{"Source": "https://…"}` is a `400` for a missing `source`, while
 `{"source": "https://…", "extra": 1}` is a normal `200` with `extra` never read. **The contract is
-the four fields above, and only those four are read.**
+the five fields above, and only those five are read.**
 
 Bounds a frontend must know before it hits them:
 
@@ -675,6 +685,140 @@ export interface IngestJobAccepted {
 
 The `413`/`400`-on-body cases share one reader, which is why the messages come from
 `api-resolutions.ts` and are re-wrapped by `api.ts`.
+
+### 5.1.1 `POST /api/ingest` with `retract: true` — retracting an ingested source
+
+`Provenance: read from code`
+
+A removal is expressed through the SAME endpoint, in the endpoint's own vocabulary (S1 of
+`odd/tasks/source-removal-via-ingest.md`: the owner's words are "se hará una compilación para
+remover, usará la misma vía endpoint como ingestar"). There is no second endpoint family and no
+second deletion routine.
+
+**Request.** `IngestRequest` as it now stands (`packages/api/src/host/api.ts:119-150`), quoted:
+
+```ts
+interface IngestRequest {
+  readonly source: string;
+  /** Set false to ingest without compiling; defaults to compiling. */
+  readonly compile?: boolean;
+  /**
+   * Answer 202 with a job id immediately, and run the work in the background.
+   */
+  readonly async?: boolean;
+  readonly stackId?: string;
+  /**
+   * Retract an already-ingested source: see the removal branch of `handleIngest`.
+   */
+  readonly retract?: unknown;
+}
+```
+
+`retract` is typed `unknown` because the removal branch VALIDATES it (`unsupportedFieldMessage`,
+`packages/api/src/host/api-retraction.ts:179-186`) instead of reading it the lenient way `compile`
+and `async` are read.
+
+`source` keeps its existing meaning: **the identity the client ingested with**, which is the key of
+`wiki.source_documents`. `retract: true` selects the removal branch; `retract` absent or `false`
+selects the ordinary ingest, unchanged in every field and every status. Any OTHER value — `"true"`,
+`1`, `null` — reaches the removal branch, which refuses it by name with `400 invalid_request`
+(§5.1.1's table), because the ordinary ingest would re-ingest the source and clear its mark.
+
+**Success — `200`, `status: "removed"`:**
+
+```json
+{
+  "retraction": {
+    "source": "https://example.com/article",
+    "status": "removed",
+    "documentsRemoved": 1,
+    "entitiesRemoved": 3,
+    "relationshipsRemoved": 1
+  },
+  "compiled": {
+    "compiled": 0,
+    "skipped": 0,
+    "deleted": 1,
+    "concepts": [],
+    "pages": [],
+    "errors": []
+  }
+}
+```
+
+`compiled` is the `CompileResult` (§5.1) of the run that applied the removal, and it is the SAME
+compile `POST /api/compile` runs. The three counts are MEASURED from the database before and after
+that run — `stack_documents` rows whose `storage_path` is the source, `ontology_entities` and
+`ontology_relationships`, all scoped to the Stack — never from a return value.
+
+**Success — `200`, `status: "already_retracted"`:**
+
+```json
+{
+  "retraction": {
+    "source": "https://example.com/article",
+    "status": "already_retracted",
+    "documentsRemoved": 0,
+    "entitiesRemoved": 0,
+    "relationshipsRemoved": 0
+  },
+  "compiled": {
+    "compiled": 0,
+    "skipped": 0,
+    "deleted": 0,
+    "concepts": [],
+    "pages": [],
+    "errors": []
+  }
+}
+```
+
+**A retraction ALWAYS compiles**, so the two `200` bodies have the SAME shape: this branch was already
+marked retracted, and `compiled` is still the run that just executed. That is the self-heal, and it
+is the reason the early return this shape used to carry is gone: the mark alone removes nothing, so a
+request that marked a source and then died before its compile (a crash between the two, or the
+retryable `409 busy`) leaves a marked row beside every `stack_documents`, `ontology_entities` and
+`ontology_relationships` row it was supposed to retire. Answering such a retry with `200` and
+`compiled: null` would confirm a removal that never happened, and this endpoint would never apply it.
+So the retry compiles too, and the removal the first attempt marked is applied. It stays idempotent
+in the only sense that matters: a retry AFTER the removal landed **moves no row** — the compile state
+no longer lists the identity and the reconcile finds nothing to forget, so the three deltas read `0`
+— while a retry after an attempt that marked and never compiled reports the rows it actually retired,
+because those deltas are measured and not assumed. Removing the same source twice is not an error
+(S4): the answer states which of the two removals this was.
+
+**How the deletion is applied.** The request writes a RETRACTION MARK on the source's row in
+`wiki.source_documents`, removes the projected `sources/<slug>.md` when this project has one (an
+absent file is not an error), and then runs the ORDINARY compile. The deletion is applied by that
+ordinary compile through the EXISTING reconciler: the compiler's change detector stops listing a
+retracted row, the identity therefore counts as a deleted source, and the reconcile path already in
+`packages/wiki/src/compiler/index.ts:1249-1258` and `:1598` orphans the pages the source alone owned
+and asks the `kg` dimension to `forget` it. No new deletion logic is reachable from this route.
+
+**What a removal does not remove.** One limitation, stated rather than implied, and it is the
+deletion rule's own: an entity nothing else supports is deleted and its edges leave with it, while a
+relationship between two entities the other sources still support is kept, because
+`kg_evidence.candidate_ref` for a relationship is a run-scoped text key and not the row's UUID.
+
+**Every status this branch can answer**
+
+| Status | Body | Emitted by | Branch or fatal? | Written server-side before the status? |
+| --- | --- | --- | --- | --- |
+| `200` | `{"retraction":{…,"status":"removed"},"compiled":{…}}` | `applyRetraction`, `packages/api/src/host/api-retraction.ts:233-255` | Success | The mark, the file removal and the compile |
+| `200` | `{"retraction":{…,"status":"already_retracted"},"compiled":{…}}` | same | **Success, and idempotent** — do not retry-loop on it; the compile ran and moved no row | The file removal and the compile; the mark changes no row because it already holds |
+| `400` | `{"error":{"code":"invalid_request","message":"`retract` must be the boolean `true`; received a string."}}` | `retractTypeRefusal`, `api-retraction.ts:106-108`, reached from `unsupportedFieldMessage` `:179-186` | **Fatal** — send the boolean `true`, or omit `retract` (or send `false`) to ingest | Nothing: refused before the marker, the file removal and the compile |
+| `400` | `{"error":{"code":"invalid_request","message":"a retraction is synchronous: it compiles before answering, so `async` cannot be set"}}` | `unsupportedFieldMessage`, `api-retraction.ts:180-186` | **Fatal** — drop `async` | Nothing: refused before the marker exists |
+| `400` | `{"error":{"code":"invalid_request","message":"a retraction is applied by a compile: `compile` cannot be false"}}` | same | **Fatal** — drop `compile: false` | Nothing |
+| `404` | `{"error":{"code":"source_not_ingested","message":"Stack <id> holds no ingested source with the identity <source>, so there is nothing to retract."}}` | `notIngestedMessage`, `api-retraction.ts:263-269` | **Must branch** — this Stack never held that source | Nothing |
+| `409` | `{"error":{"code":"retraction_requires_stack","message":"a retraction is recorded per Stack; this host has no database, so there is nothing to mark a source retracted."}}` | `retract`, `api-retraction.ts:200-220` | **Fatal for this deployment** — a file-backed host has no per-Stack record to mark | Nothing |
+| `409` | `{"error":{"code":"busy","message":"the source is marked retracted, but another mutation holds the lock, so the compile that applies the removal did not start. Retry: the next compile applies it."}}` | `applyRetraction`, `api-retraction.ts:248-251` | **Must branch** — retryable; the MARK is already durable, and the retry compiles | The mark and the file removal, NOT the compile |
+| `409` `404` `503` `403` `500` | the Stack refusals, the origin refusal, `invalid_request` on a malformed body and `internal_error` (§5.1's table) | inherited unchanged | as §5.1 | as §5.1 |
+
+**No token, ever.** A retraction compiles, and a compile does not mint a hold: the hold is minted by
+the ingest service's `holdForReview` (`packages/wiki/src/services/ingest/service.ts:279`, wired at
+`:641` into `ingestDimensions`, whose only caller is `:720`), and `compileAndReport` reaches neither
+the coordinator nor a verdict fold. So a `retract: true` answer never carries `pending` and never a
+`res_` token (S5): there is nothing a client could be handed and unable to honour.
 
 ### 5.2 `POST /api/compile`
 
@@ -1470,6 +1614,12 @@ work detached.
 
 `{"async": true}` answers `202` (`api.ts:206-243`) and the work is started with `void
 runIngestJob(...)` **after** the response (`api.ts:240-244`).
+
+**A retraction is ALWAYS synchronous, and that is not a preference.** `{"retract": true}` compiles
+before it answers, because that compile IS the deletion (S1) — so `async` alongside `retract` is
+refused `400 invalid_request` rather than queued, and `compile: false` alongside it is refused for the
+same reason (§5.1.1). The only two outcomes are `200` with the removal applied and `200` with
+`already_retracted`; neither is a `202`.
 
 ### 9.2 The KG ingest route differs: always synchronous, never queued
 
