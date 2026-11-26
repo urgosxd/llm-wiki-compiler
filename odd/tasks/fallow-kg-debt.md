@@ -28,13 +28,14 @@ S10. Also run `pnpm run build`, `pnpm run gates:static` (each labelled block), `
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1 | one-line value import at `models.ts:13`, bare literal replaced by the constant | done, uncommitted |
-| T2 | S2 | drop export on `assessSemanticContradictions` | done, uncommitted |
-| T3 | S3 | drop export on `CONTRADICTION_REASONS` | done, uncommitted |
-| T4 | S4 | drop export on `CONTRADICTION_ASSESSMENTS` | done, uncommitted |
-| T5 | S6, S7 | extract the 8 clone shapes into the existing homes; storedChunks finds a home; G26/G37 left in place and reported | done, uncommitted — all four new contradiction suites (`compile-contradiction-assessment`, `-response`, `-verdict`, `contradiction-gate-combinations`): provider env → `core/extraction-provider-env.ts`, app builder → `compile-verdict-refusal-fixtures.buildApp`, `storedChunks` → `ingest-harness.ts`, guard → `core/extraction-provider-env.test.ts`; counts identical across every touched file, residual assertion bodies named in L9 |
-| T6 | S7 | two mutation proofs | done, uncommitted — both extracted helpers proven load-bearing by breaking them and observing the dependent suites fail |
-| T7 | S9, S10 | non-vacuous fallow:kg, build, gates:static, lint, focused tests | done, uncommitted — gate, build, gates:static, lint and focused tests all exit 0; lint triple corrected in L7 |
+| T1 | S1 | one-line value import at `models.ts:13`, bare literal replaced by the constant | 20d02aae |
+| T2 | S2 | drop export on `assessSemanticContradictions` | 20d02aae |
+| T3 | S3 | drop export on `CONTRADICTION_REASONS` | 20d02aae |
+| T4 | S4 | drop export on `CONTRADICTION_ASSESSMENTS` | 20d02aae |
+| T5 | S6, S7 | extract the 8 clone shapes into the existing homes; storedChunks finds a home; G26/G37 left in place and reported | 0771bc24 + a1740770 — all four new contradiction suites (`compile-contradiction-assessment`, `-response`, `-verdict`, `contradiction-gate-combinations`): provider env → `core/extraction-provider-env.ts`, app builder → `compile-verdict-refusal-fixtures.buildApp`, `storedChunks` → `ingest-harness.ts`, guard → `core/extraction-provider-env.test.ts`; counts identical across every touched file, residual assertion bodies named in L9 |
+| T6 | S7 | two mutation proofs | evidence only — the proofs verify a1740770 and 20d02aae |
+| T7 | S9, S10 | non-vacuous fallow:kg, build, gates:static, lint, focused tests | evidence only — run against a tree whose content 67b51f0e preserves |
+| T8 | S6, S7 | intra-file cycle dedupe in `core/lint/graph-cycles.test.ts` and `mcp/lint-kg.test.ts` | 67b51f0e |
 
 ## Log
 
