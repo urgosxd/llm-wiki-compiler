@@ -14,21 +14,22 @@
  * function that returns `void` cannot report that, so each case reads `ontology_entities`,
  * `ontology_relationships`, `entity_source_documents` and `stack_documents` with SQL.
  *
- * ## What is deliberately NOT retired
+ * ## What is retired, and what must NEVER be
  *
- * Three cases pin what must NOT change, and they pass on the tree that predates the
- * retirement by construction:
+ * An EDGE is retired by its own attribution now: `relationship_source_documents` records
+ * which documents stated an edge, so "this source stated it and nothing else did" is
+ * answerable and the edge's endpoints surviving no longer keeps it alive (S3).
  *
- *  - an edge between two SURVIVING entities survives even when only the forgotten source
- *    stated it, because `kg_evidence.candidate_ref` for a relationship is a run-scoped
- *    text key (`relationship:<documentId>:<from>|<predicate>|<to>`) and never the
- *    relationship's UUID, so no edge row can be attributed to the documents that stated
- *    it (S3's stated limitation, not an oversight);
- *  - an entity carrying NO support row at all is never retired, because absence of support
- *    is not evidence that this source owned the entity;
- *  - a sibling Stack holding the SAME source identity is untouched, because every
- *    statement binds `stack_id` — two Stacks may ingest one source, and that is the shape
- *    a lost scope clause silently reaches across.
+ * An edge or an entity carrying NO support row at all is NEVER retired, and that is the rule
+ * this file exists to protect rather than a detail of it: every row written before the
+ * attribution table existed has zero support rows, so a rule that read absence as ownership
+ * would delete the whole pre-existing graph on the first retraction. The two `exists` clauses
+ * — "this source supports it" AND "nothing else does" — are what make absence UNKNOWN.
+ *
+ * Two more cases pin what must not move: an entity carrying no support row survives, and a
+ * sibling Stack holding the SAME source identity is untouched, because every statement binds
+ * `stack_id` — two Stacks may ingest one source, and that is the shape a lost scope clause
+ * silently reaches across.
  *
  * ## Why every case owns its Stacks
  *
@@ -53,6 +54,7 @@ import {
   forgetDocumentRows,
   registerDocumentRow,
 } from "./document-consolidation.js";
+import { countEntitiesRetiredBy, countRelationshipsRetiredBy } from "./source-forget.js";
 import type { ExtractedEntity, ExtractedRelationship } from "./extraction.js";
 
 /** This process's database, and the gate for every block below. */
@@ -119,6 +121,23 @@ async function edgeLabels(stackId: string): Promise<string[]> {
       join ontology_entities source on source.id = edge.from_entity_id
       join ontology_entities target on target.id = edge.to_entity_id
       where edge.stack_id = ${stackId}
+    `),
+  );
+  return rows.map((row) => row.label);
+}
+
+/** `from->to` labels of every edge, with the `storage_path` of each document supporting it. */
+async function edgeSupporters(stackId: string): Promise<string[]> {
+  const rows = await withClient(probe.url, (client) =>
+    createDatabase(client).execute<{ label: string }>(sql`
+      select source.name || '->' || target.name || ' by ' || document.storage_path as label
+      from ontology_relationships edge
+      join ontology_entities source on source.id = edge.from_entity_id
+      join ontology_entities target on target.id = edge.to_entity_id
+      join relationship_source_documents support on support.relationship_id = edge.id
+      join stack_documents document on document.id = support.document_id
+      where edge.stack_id = ${stackId}
+      order by label
     `),
   );
   return rows.map((row) => row.label);
@@ -245,8 +264,8 @@ describe.skipIf(probe.skipReason !== false)("retiring edges and unsupported enti
   });
 });
 
-describe.skipIf(probe.skipReason !== false)("scoping, and the stated limitation", () => {
-  it("keeps an edge between two surviving entities the source alone stated", async () => {
+describe.skipIf(probe.skipReason !== false)("retiring an edge by its own attribution", () => {
+  it("removes an edge only the forgotten source stated, though both endpoints survive", async () => {
     const stackId = await newStack();
     const forgotten = sourceOf();
     const kept = sourceOf();
@@ -255,15 +274,193 @@ describe.skipIf(probe.skipReason !== false)("scoping, and the stated limitation"
 
     await forget(stackId, forgotten);
 
-    // STATED LIMITATION, pinned as behaviour: kept even though only the forgotten source
-    // stated it, because a relationship has no document attribution —
-    // `kg_evidence.candidate_ref` for a relationship is the run-scoped TEXT KEY
-    // `relationship:<documentId>:<from>|<predicate>|<to>`, never the relationship's UUID,
-    // so attributing this row would mean reconstructing that key, which couples the
-    // deletion to a classifier format that is free to change.
-    expect(await edgeLabels(stackId)).toEqual(["Gamma->Delta"]);
+    // Both entities survive, so the entity cascade cannot be what retired this edge: the
+    // edge's OWN support is what made it this source's, and nothing else stated it.
+    expect(await entityNames(stackId)).toEqual(["Delta", "Gamma"]);
+    expect(await edgeLabels(stackId)).toEqual([]);
   });
 
+  it("keeps an edge a second document also stated, with its support row intact", async () => {
+    const stackId = await newStack();
+    const forgotten = sourceOf();
+    const kept = sourceOf();
+    const shared = { entities: ["Alpha", "Beta"], edges: [["Alpha", "Beta"] as const] };
+    await seed(stackId, forgotten, shared);
+    await seed(stackId, kept, shared);
+
+    await forget(stackId, forgotten);
+
+    expect(await edgeLabels(stackId)).toEqual(["Alpha->Beta"]);
+    // The surviving document's own support row is the evidence the edge was not this
+    // source's alone; the forgotten source's row cascaded with its `stack_documents` row.
+    expect(await edgeSupporters(stackId)).toEqual([`Alpha->Beta by ${kept}`]);
+  });
+});
+
+/**
+ * The PRE-MIGRATION state of a Stack: graph rows with NO support row at all.
+ *
+ * Written with raw SQL because no shipped writer can produce it: an edge carrying no
+ * `relationship_source_documents` row is exactly what every edge stored before that table existed
+ * looks like, and it is the state a retirement must never read as "this source's".
+ *
+ * @param stackId - Stack to write into.
+ * @param source - Source identity that will state ONE of the two edges.
+ * @returns The unattributed edge's id, and the attributed edge's id.
+ */
+/**
+ * The `id` of the row at `index`, refusing an absent one instead of passing `undefined` on.
+ *
+ * @param rows - Rows returned by a `returning id` statement.
+ * @param index - Which row is wanted.
+ * @returns That row's id.
+ */
+function idAt(rows: readonly { id: string }[], index: number): string {
+  const row = rows[index];
+  if (row === undefined) throw new Error(`expected a row at index ${index}`);
+  return row.id;
+}
+
+async function seedPreMigrationStack(
+  stackId: string,
+  source: string,
+): Promise<{ readonly unattributed: string; readonly attributed: string }> {
+  return inTransaction(async (tx) => {
+    const ids = await tx.execute<{ id: string }>(sql`
+      insert into ontology_entities (stack_id, name, type)
+      values (${stackId}, 'First', 'concept'), (${stackId}, 'Second', 'concept'),
+             (${stackId}, 'Third', 'concept'), (${stackId}, 'Fourth', 'concept')
+      returning id
+    `);
+    const edges = await tx.execute<{ id: string }>(sql`
+      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
+      values (${stackId}, ${idAt(ids, 0)}, ${idAt(ids, 1)}, 'RELATES_TO'),
+             (${stackId}, ${idAt(ids, 2)}, ${idAt(ids, 3)}, 'RELATES_TO')
+      returning id
+    `);
+    const documentId = await registerDocumentRow(tx, { stackId, source, body: "body", title: "Doc" });
+    // Support for ONE of the two edges, and for NO entity: the entity cascade must not be what
+    // decides this case.
+    await tx.execute(sql`
+      insert into relationship_source_documents (relationship_id, document_id, stack_id)
+      values (${idAt(edges, 1)}, ${documentId}, ${stackId})
+    `);
+    return { unattributed: idAt(edges, 0), attributed: idAt(edges, 1) };
+  });
+}
+
+/** One entity row carrying NO support row, which is what a row written before attribution is. */
+async function insertUnattributedEntity(stackId: string, name: string): Promise<void> {
+  await inTransaction((tx) =>
+    tx.execute(sql`
+      insert into ontology_entities (stack_id, name, type) values (${stackId}, ${name}, 'concept')
+    `),
+  );
+}
+
+/** The ids of every relationship row this Stack still holds. */
+async function edgeIds(stackId: string): Promise<string[]> {
+  const rows = await withClient(probe.url, (client) =>
+    createDatabase(client).execute<{ id: string }>(sql`
+      select id from ontology_relationships where stack_id = ${stackId}
+    `),
+  );
+  return rows.map((row) => row.id);
+}
+
+describe.skipIf(probe.skipReason !== false)("an edge written before any attribution existed", () => {
+  it("is never retired, while the supported edge beside it is", async () => {
+    const stackId = await newStack();
+    const source = sourceOf();
+    const { unattributed, attributed } = await seedPreMigrationStack(stackId, source);
+    expect(await edgeIds(stackId)).toHaveLength(2);
+
+    await forget(stackId, source);
+
+    // The one this source alone stated is retired; the one carrying NO support row is UNKNOWN and
+    // survives, because absence of attribution is not evidence of ownership.
+    expect(await edgeIds(stackId)).toEqual([unattributed]);
+    expect(attributed).not.toBe(unattributed);
+  });
+
+  it("leaves a Stack of unsupported edges whole when a different source is retracted", async () => {
+    const stackId = await newStack();
+    const source = sourceOf();
+    await seed(stackId, source, { entities: ["Solo"] });
+    await inTransaction(async (tx) => {
+      const ids = await tx.execute<{ id: string }>(sql`
+        insert into ontology_entities (stack_id, name, type)
+        values (${stackId}, 'Left', 'concept'), (${stackId}, 'Right', 'concept')
+        returning id
+      `);
+      await tx.execute(sql`
+        insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
+        values (${stackId}, ${ids[0]?.id}, ${ids[1]?.id}, 'RELATES_TO')
+      `);
+    });
+
+    await forget(stackId, source);
+
+    // `Solo` was this source's and leaves with it; not one unattributed edge does.
+    expect(await entityNames(stackId)).toEqual(["Left", "Right"]);
+    expect(await edgeLabels(stackId)).toEqual(["Left->Right"]);
+  });
+});
+
+describe.skipIf(probe.skipReason !== false)("counting what a retirement retires", () => {
+  it("answers the exact number before the deletion, and zero after it", async () => {
+    const stackId = await newStack();
+    const forgotten = sourceOf();
+    const kept = sourceOf();
+    await seed(stackId, forgotten, {
+      entities: ["Alpha", "Beta", "Gamma", "Carried"],
+      edges: [
+        ["Alpha", "Beta" as const],
+        ["Alpha", "Gamma" as const],
+        ["Carried", "Alpha" as const],
+      ],
+    });
+    await seed(stackId, kept, { entities: ["Alpha", "Beta", "Gamma"], edges: [["Alpha", "Beta"]] });
+
+    const before = await inTransaction((tx) =>
+      countRelationshipsRetiredBy(tx, stackId, forgotten),
+    );
+    // TWO, by two different paths: the edge only this source stated, and the edge one of its own
+    // entities carried. `Alpha->Beta` is NOT counted, because the surviving document also stated
+    // it — a count of "edges this Stack holds" would have answered 3.
+    expect(before).toBe(2);
+
+    await forget(stackId, forgotten);
+
+    // The shared edge survives, so a Stack-wide delta would have answered 2 as well — while a
+    // compile that wrote rows during the removal would have moved that delta and not this
+    // number. The predicate reads attribution, not the size of the table.
+    expect(await edgeLabels(stackId)).toEqual(["Alpha->Beta"]);
+    const after = await inTransaction((tx) => countRelationshipsRetiredBy(tx, stackId, forgotten));
+    expect(after).toBe(0);
+  });
+
+  it("counts the entities the same retirement retires, and none it must keep", async () => {
+    const stackId = await newStack();
+    const forgotten = sourceOf();
+    const kept = sourceOf();
+    await seed(stackId, forgotten, { entities: ["Doomed", "Shared"] });
+    await seed(stackId, kept, { entities: ["Shared"] });
+    // An entity with NO support row: UNKNOWN, so never counted and never retired.
+    await insertUnattributedEntity(stackId, "Unknown");
+
+    // ONE: `Doomed`. Not `Shared`, which the surviving document also supports, and not
+    // `Unknown`, which nothing attributes.
+    expect(await inTransaction((tx) => countEntitiesRetiredBy(tx, stackId, forgotten))).toBe(1);
+
+    await forget(stackId, forgotten);
+
+    expect(await entityNames(stackId)).toEqual(["Shared", "Unknown"]);
+    expect(await inTransaction((tx) => countEntitiesRetiredBy(tx, stackId, forgotten))).toBe(0);
+  });
+});
+
+describe.skipIf(probe.skipReason !== false)("scoping, and an unknown source", () => {
   it("leaves the same source identity in a sibling Stack untouched, and an unknown source is a no-op", async () => {
     const stackId = await newStack();
     const siblingId = await newStack();

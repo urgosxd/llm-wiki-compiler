@@ -79,10 +79,11 @@ import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
 import { listSources } from "../../../wiki/src/sources/store.js";
 import { SOURCES_DIR } from "../../../wiki/src/utils/constants.js";
 import { bindStack } from "../../../wiki/src/utils/embeddings-tenant.js";
+import { markSourceRetracted, sourceRetractionState } from "../../../wiki/src/dimensions/wiki/source-documents-store.js";
 import {
-  markSourceRetracted,
-  sourceRetractionState,
-} from "../../../wiki/src/dimensions/wiki/source-documents-store.js";
+  countEntitiesRetiredBy,
+  countRelationshipsRetiredBy,
+} from "../../../llmwiki-kg/ts/src/core/source-forget.js";
 import { respondToThrow } from "./api-resolutions.js";
 import type { IngestRequest } from "./api.js";
 
@@ -137,14 +138,14 @@ interface RetractionTarget {
   readonly env: NodeJS.ProcessEnv;
 }
 
-/** Rows of the three tables a removal is measured by, all scoped to one Stack. */
+/** What a removal is measured by, all scoped to one Stack. */
 interface RowCounts {
   /** `stack_documents` rows whose `storage_path` is the source identity. */
   readonly documents: number;
-  /** `ontology_entities` rows of this Stack. */
-  readonly entities: number;
-  /** `ontology_relationships` rows of this Stack. */
-  readonly relationships: number;
+  /** Entity rows the retirement WILL delete, read from the same predicate the delete uses. */
+  readonly retiringEntities: number;
+  /** Relationship rows the retirement WILL delete, by attribution or by entity cascade. */
+  readonly retiringRelationships: number;
 }
 
 /**
@@ -268,15 +269,21 @@ function notIngestedMessage(target: RetractionTarget): string {
 }
 
 /**
- * The `200` body for a removal this request applied, from the counts measured BEFORE and AFTER.
+ * The `200` body for a removal this request applied, measured BEFORE and AFTER the compile.
  *
  * The `status` is the only thing the source's prior state decides: `already_retracted` means this
  * Stack had marked it already, `removed` means this request did the marking. Both ran the compile,
- * so both carry its result and both report measured deltas — `0` when the compile found nothing
+ * so both carry its result and both report measured numbers — `0` when the compile found nothing
  * left to forget, which is the idempotent second call.
  *
- * The deltas come from the database and never from a return value: `forget` reports nothing, and a
- * count a service volunteered would be a claim this route could not check.
+ * WHERE EACH NUMBER COMES FROM. `documentsRemoved` is a difference the route measures, because the
+ * document table is the one thing it can count directly on both sides. The two GRAPH numbers are
+ * counts read from the retirement's OWN predicates before the compile — the number of rows that
+ * deletion is about to remove — and not a Stack-wide difference across it. A difference would be
+ * moved by any row a compile happened to write, so a graph update running beside a removal would
+ * silently change what a client was told the removal did; the predicate cannot see that row at all.
+ * Neither number comes from a return value: `forget` reports nothing, and a count a service
+ * volunteered would be a claim this route could not check.
  *
  * @param source - The source identity that was removed.
  * @param status - Which of the two removals this was.
@@ -294,8 +301,11 @@ function removedBody(
     source,
     status,
     documentsRemoved: before.documents - after.documents,
-    entitiesRemoved: before.entities - after.entities,
-    relationshipsRemoved: before.relationships - after.relationships,
+    // The two GRAPH numbers are what the retirement is about to delete, counted with the same
+    // predicate the deletion uses, and not the Stack-wide difference across the compile: a compile
+    // that wrote rows of its own would move that difference and hide the retirement behind it.
+    entitiesRemoved: before.retiringEntities,
+    relationshipsRemoved: before.retiringRelationships,
   };
 }
 
@@ -318,17 +328,13 @@ async function countRows(db: DatabaseHandle, target: RetractionTarget): Promise<
       sql`select count(*)::int as n from stack_documents
           where stack_id = ${target.stackId} and storage_path = ${target.source}`,
     );
-    const [entities] = await tx.execute<{ n: number }>(sql`
-      select count(*)::int as n from ontology_entities where stack_id = ${target.stackId}`,
-    );
-    const [relationships] = await tx.execute<{ n: number }>(sql`
-      select count(*)::int as n from ontology_relationships where stack_id = ${target.stackId}`,
-    );
-    return {
-      documents: documents?.n ?? 0,
-      entities: entities?.n ?? 0,
-      relationships: relationships?.n ?? 0,
-    };
+    // Both retirement counts read the SAME predicates the deletion reads, spliced from
+    // `core/source-forget.ts`, and they are measured on the same bound transaction as the count
+    // above. Only the BEFORE call's pair is reported; taken after the compile the answer is 0,
+    // because the support rows the predicates are made of are gone.
+    const retiringEntities = await countEntitiesRetiredBy(tx, target.stackId, target.source);
+    const retiringRelationships = await countRelationshipsRetiredBy(tx, target.stackId, target.source);
+    return { documents: documents?.n ?? 0, retiringEntities, retiringRelationships };
   });
 }
 

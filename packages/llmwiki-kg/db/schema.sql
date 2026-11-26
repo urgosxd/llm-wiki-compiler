@@ -1141,3 +1141,52 @@ create policy tenant_isolation on kg_contradiction_affected_rows
 drop policy if exists tenant_isolation on kg_contradiction_blocks;
 create policy tenant_isolation on kg_contradiction_blocks
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ============================================================
+-- GROUP 17: Relationship provenance
+-- ============================================================
+-- Relationship-level provenance, mirroring `entity_source_documents` in every field: the
+-- same four columns, the same composite primary key, the same two indexes and the same
+-- tenancy, so a reader who knows one knows the other.
+--
+-- WHY IT IS ITS OWN TRAILING GROUP rather than a block beside `entity_source_documents` in
+-- GROUP 3: every table added after the original schema has been appended this way (GROUPs 13
+-- to 16 are the contradiction tables), and the served prose in `core/health/report.ts` and
+-- `core/health/staleness.ts` cites this file by ABSOLUTE line number -- `:61`, `:75`, `:101`,
+-- `:159`, `:162`, `:168`, `:194`, `:417`, `:593` -- with a suite that reads the fact at each
+-- one. Inserting above those lines would move each citation without changing what it says; an
+-- append cannot.
+--
+-- WHY IT EXISTS. `entity_source_documents` answers "which documents contributed to this
+-- ENTITY" and nothing answered it for an edge, so a source could not be retired from the
+-- GRAPH: `kg_evidence.candidate_ref` for a relationship is a RUN-SCOPED TEXT KEY
+-- (`relationship:<documentId>:<from>|<predicate>|<to>`), never the relationship's UUID, so
+-- no edge row was attributable to the documents that stated it.
+--
+-- A ROW HERE IS EVIDENCE OF SUPPORT. ABSENCE IS UNKNOWN, NEVER "UNSUPPORTED". Every edge
+-- written before this table existed has ZERO rows here, and so does every row a path that
+-- holds no document wrote (a backfeed, a consolidation, a repair). The retirement rule that
+-- reads this table is therefore two `exists` clauses -- "this source supports it" AND
+-- "nothing else does" -- and an edge with no rows at all satisfies neither. The attribution
+-- is added going forward; it is never inferred backwards.
+create table if not exists relationship_source_documents (
+    relationship_id uuid not null references ontology_relationships(id) on delete cascade,
+    document_id uuid not null references stack_documents(id) on delete cascade,
+    stack_id uuid not null references stacks(id) on delete cascade,
+    contributed_at timestamptz not null default now(),
+    primary key (relationship_id, document_id)
+);
+
+create index if not exists idx_rsd_relationship on relationship_source_documents(relationship_id);
+create index if not exists idx_rsd_doc on relationship_source_documents(document_id);
+
+-- Its own tenancy triple, because `migration_rls_tenancy.sql` lists the tables that existed
+-- when it was written. The predicate is that file's uniform id-only one, unchanged, and the
+-- grants to `llmwiki_app` arrive from its `grant ... on all tables in schema public`, which
+-- runs after this file creates the table.
+alter table relationship_source_documents enable row level security;
+alter table relationship_source_documents force row level security;
+
+drop policy if exists tenant_isolation on relationship_source_documents;
+create policy tenant_isolation on relationship_source_documents
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);

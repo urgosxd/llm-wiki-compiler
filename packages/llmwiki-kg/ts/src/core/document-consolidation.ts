@@ -4,7 +4,15 @@ import { sql } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database } from "../db.js";
 import { bindCallerStack } from "./stack_resolver.js";
-import { retireGraphRowsOnlySupportedBy } from "./source-forget.js";
+import {
+  retireGraphRowsOnlySupportedBy,
+  retireRelationshipsOnlySupportedBy,
+} from "./source-forget.js";
+import {
+  recordContribution,
+  recordRelationshipSupport,
+  type EntityWriteMap,
+} from "./graph-support.js";
 import { extractionModel } from "./llm/endpoints.js";
 import type { ExtractedEntity, ExtractedRelationship } from "./extraction.js";
 import type { OntologyClassification } from "./ontology.js";
@@ -315,38 +323,6 @@ async function insertEntity(
 }
 
 /**
- * Records that `documentId` contributed to `entityId`, reporting whether this is
- * a NEW contribution or a REPLAY of one already recorded.
- *
- * `on conflict (entity_id, document_id) do nothing` — a re-ingest does not
- * duplicate the contribution, which is why `entity_source_documents` keeps
- * exactly one row per entity/document pair.
- *
- * ## Why the return value exists
- *
- * `RETURNING` on a conflict-skipped insert yields ZERO rows, while a real insert
- * yields one (measured). That difference is the only available proof of whether
- * this document is new corroboration for the entity, and the caller needs it to
- * decide whether confidence may rise — see {@link consolidateEntityRows}.
- *
- * @returns `true` when a contribution row was actually inserted.
- */
-async function recordContribution(
-  tx: DatabaseHandle,
-  entityId: string,
-  documentId: string,
-  stackId: string,
-): Promise<boolean> {
-  const inserted = await tx.execute<{ entity_id: string }>(sql`
-    insert into entity_source_documents (entity_id, document_id, stack_id)
-    values (${entityId}, ${documentId}, ${stackId})
-    on conflict (entity_id, document_id) do nothing
-    returning entity_id
-  `);
-  return inserted.length > 0;
-}
-
-/**
  * `consolidate_entities` — insert or update entities, return the name→id map.
  *
  * Reproduced from `app/core/consolidation.py`, including three details that are
@@ -371,8 +347,10 @@ async function recordContribution(
  * Like {@link consolidateRelationshipRows}, both writes report the row they stored: the
  * return value is the name→id map the call has always produced, now also carrying
  * `rejectedRows`, so a caller can say how many entity rows are stored `rejected` instead of
- * deriving it from the extraction it handed in, and `disagreements`, so a caller can say how
- * many accepted rows this run's verdicts REFUSED without being able to change them (S9).
+ * deriving it from the extraction it handed in, `disagreements`, so a caller can say how
+ * many accepted rows this run's verdicts REFUSED without being able to change them (S9), and
+ * `documentId`, so the relationship pass attributes the edges it writes to the SAME document
+ * without a second parameter at every call site.
  *
  * @returns lowercased entity name → entity id, consumed by
  *   {@link consolidateRelationshipRows}, carrying the rejected-row and disagreement counts.
@@ -382,9 +360,7 @@ export async function consolidateEntityRows(
   stackId: string,
   documentId: string,
   extracted: readonly ConsolidationEntity[],
-): Promise<
-  Map<string, string> & { readonly rejectedRows: number; readonly disagreements?: number }
-> {
+): Promise<EntityWriteMap> {
   // Bind the tenant before any write: every statement below is tenant-scoped, so under
   // RLS an unbound insert is refused. `stackId` is already this call's own filter.
   await bindCallerStack(tx, stackId, null);
@@ -435,6 +411,7 @@ export async function consolidateEntityRows(
   return Object.assign(nameToId, {
     rejectedRows: rejectedRowCount(verdictByRow),
     disagreements: disagreedIds.size,
+    documentId,
   });
 }
 /**
@@ -816,6 +793,11 @@ export async function consolidateRelationshipRowsDetailed(
     noteRefusal(stored, relationship.ontologyVerdict, disagreedIds);
 
     const row = await upsertRelationshipRow(tx, stackId, { fromId, toId }, relationship);
+    // The attribution is recorded HERE, in the same pass and on the same transaction as the
+    // edge itself, and it FAILS CLOSED: a support row that cannot be written aborts this
+    // transaction, so an ingest never lands an edge nothing could ever retire. `nameToId`
+    // carries the document the entity pass wrote for; a caller holding none records none.
+    await recordRelationshipSupport(tx, stackId, row.id, nameToId);
     verdictByRow.set(row.id, row.verdict);
     written += 1;
   }
@@ -928,9 +910,12 @@ export async function registerDocumentRow(
  * RETIRES THE COMPILED ROWS THE SOURCE ALONE SUPPORTED, FIRST. The compiled graph carries no
  * document column, so the cascade cannot reach it: `ontology_entities` and
  * `ontology_relationships` would keep being served after their only source was retracted.
- * {@link retireGraphRowsOnlySupportedBy} removes the entities nothing else supports — and
- * their edges, by cascade — and it has to run BEFORE the delete below, because the support it
- * reads from `entity_source_documents` cascades away with the document rows.
+ * {@link retireRelationshipsOnlySupportedBy} removes the edges nothing else stated and
+ * {@link retireGraphRowsOnlySupportedBy} removes the entities nothing else supported — and both
+ * have to run BEFORE the delete below, because the support they read cascades away with the
+ * document rows. The RELATIONSHIPS go first: an entity delete cascades its edges and their support
+ * rows away, so after it an unattributed edge and one whose attribution had just vanished would be
+ * indistinguishable, and the edge's own predicate could no longer be evaluated.
  *
  * @param tx - Transaction carrying the deletion.
  * @param stackId - Stack the source belongs to; scoping prevents a cross-stack delete.
@@ -941,6 +926,7 @@ export async function forgetDocumentRows(
   stackId: string,
   source: string,
 ): Promise<void> {
+  await retireRelationshipsOnlySupportedBy(tx, stackId, source);
   await retireGraphRowsOnlySupportedBy(tx, stackId, source);
   await tx.execute(sql`
     delete from stack_documents

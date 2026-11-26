@@ -99,6 +99,29 @@ interface RemovalRows {
 /** What a Stack that has forgotten a source holds in those three tables. */
 const NOTHING: RemovalRows = { documents: 0, entities: 0, relationships: 0 };
 
+/**
+ * What the extraction double answers for a SECOND source in the same Stack.
+ *
+ * It mentions every entity the first source's answer produces and states one edge of its own, so
+ * after both ingests both of the first source's edge endpoints are still supported by a surviving
+ * document: the retirement of that edge can only be the edge's OWN attribution.
+ */
+const SECOND_SOURCE_ANSWER = {
+  triplets: [
+    {
+      subject: { type: "role", name: "auditor" },
+      relation: { type: "aprueba" },
+      object: { type: "document", name: "informe" },
+    },
+    {
+      subject: { type: "role", name: "auditor" },
+      relation: { type: "revisa" },
+      object: { type: "policy", name: "norma anterior" },
+    },
+  ],
+  entities: [{ type: "policy", name: "norma anterior" }],
+};
+
 /** One request's status with its parsed body. */
 interface WireAnswer {
   readonly status: number;
@@ -382,6 +405,40 @@ describe("a retract value that is not the boolean true", () => {
       });
       // Refused before any write: the retracted source's rows did not come back.
       expect(await readRows(world)).toEqual(NOTHING);
+    });
+  }, 120_000);
+});
+
+describe("an edge only the retracted source stated", () => {
+  it("retires it, and reports it exactly, though both its entities survive", async () => {
+    await withWorld(async (world) => {
+      // A second source in the SAME Stack. The stub's queue is FIFO for the whole world and the
+      // wiki compile may not consume its own answer, so it is RESET here: only the second
+      // source's answer may reach the graph extraction.
+      const second = path.join(world.root, "second.md");
+      await writeFile(second, "El auditor aprueba el informe.\n", "utf-8");
+      uninstallFetchStub();
+      installFetchStub();
+      setToolResponse([SECOND_SOURCE_ANSWER, SECOND_SOURCE_ANSWER]);
+      expect((await postIngest(world, { source: second, compile: true })).status).toBe(200);
+      const before = await readRows(world);
+      expect(before).toEqual({ documents: 1, entities: 3, relationships: 3 });
+
+      const answer = await retract(world, world.source);
+
+      expect(answer.status).toBe(200);
+      // MEASURED, not reported by the route: the source's document row and the edge it alone
+      // stated are gone, and every entity it shares with the surviving source is still there.
+      expect(await readRows(world)).toEqual({ documents: 0, entities: 3, relationships: 2 });
+      // The edge is retired by its own attribution — both endpoints survive — and the number is
+      // the count of edges the retirement retires, not the Stack-wide difference.
+      expect(answer.body["retraction"]).toEqual({
+        source: world.source,
+        status: "removed",
+        documentsRemoved: 1,
+        entitiesRemoved: 0,
+        relationshipsRemoved: 1,
+      });
     });
   }, 120_000);
 });

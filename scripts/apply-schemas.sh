@@ -130,6 +130,15 @@ readonly SCHEMA_FILES=(
   # mirrored-only because an operator file the runner never applies is a deployment that silently
   # misses the table.
   "packages/llmwiki-kg/db/migration_contradiction_quarantine.sql"
+  # Which documents stated a relationship. A new TABLE that references `ontology_relationships`,
+  # `stack_documents` and `stacks`, all created by `schema.sql` first above, so it needs no later
+  # file -- and it is ALSO mirrored into `schema.sql`, which is what a fresh volume actually
+  # executes. Registered rather than mirrored-only for the reason every entry here gives: an
+  # operator file the runner never applies is a deployment that silently misses the table, and this
+  # one is read by a DELETE, so a missing table there is a retirement that cannot be attributed.
+  # Its grants to `llmwiki_app` come from the tenancy migration later in this list, which grants on
+  # all existing public tables; its row-level-security triple travels with its own DDL.
+  "packages/llmwiki-kg/db/migration_relationship_source_documents.sql"
   "packages/llmwiki-kg/db/migration_stack_ontology.sql"
   "packages/llmwiki-kg/db/migration_synthesize_descriptions.sql"
   # The inactivation flag for `stacks` (decision 1.3: deactivation is a flag, never a
@@ -222,6 +231,11 @@ readonly REQUIRED_TENANT_TABLES=(
   "public.kg_finding_acceptances"
   "public.ontology_entities"
   "public.ontology_relationships"
+  # Which documents stated which relationship. Its rows are one Stack's own attribution, so a
+  # missing policy is a cross-tenant read of another Stack's provenance -- and, worse, a
+  # cross-tenant DELETE: the retirement this table exists for deletes graph rows, and a session
+  # that could write it unbound could make another tenant's edge look unsupported.
+  "public.relationship_source_documents"
   # The S6 assessment cache. Its rows are one Stack's verdicts about its own claim pairs, so a
   # missing policy here is a cross-tenant read of another Stack's assessments -- and, worse, a
   # cross-tenant TOMBSTONE: a session that could write this table unbound would be able to
