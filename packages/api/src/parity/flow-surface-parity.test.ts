@@ -584,19 +584,19 @@ describe("the declarations state the blocking tier the code now has", () => {
     expect(sentence).toMatch(/human review/);
   });
 
-  it("agrees with the census: exactly one shipped rule declares the blocking value", async () => {
+  it("agrees with the census: exactly one shipped module spells the blocking value", async () => {
     const high = await scanRuleTrees(DECLARED_HIGH);
     // The file list, not a match count: a rule that promotes itself fails naming its path, and the
     // false claim above is what makes this census worth taking. Written out rather than derived from
-    // `high.matching`, so a rule that takes the tier must be added here in that same commit.
+    // `high.matching`, so a module that takes the tier must be added here in that same commit.
     expect(high.matching).toEqual([
-      // NOT a rule: `lint-stack.ts:109` is the doc comment on the stack's `verdict` field, quoting
-      // `threat: "HIGH"` while explaining why `kg.semantic-contradiction` never reaches
-      // `lintVerdict`. The scan reads text, so prose that spells the field is a match.
-      "packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts",
-      // `kg.semantic-contradiction`: the ONE shipped rule that declares the blocking value, on the
-      // findings of its `provider-judgement` rule, after the ingest has committed.
-      "packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts",
+      // The DECIDER, and the only file that spells the value any more. The engine-honesty unit (S3)
+      // made the blocking tier a DERIVED value rather than a literal on a rule's findings:
+      // `judgedThreat` returns it for an `error` the model was confident about, and
+      // `kg.semantic-contradiction` spreads that result onto its findings without naming the tier
+      // itself. ONE place can decide a block, which is what this list is here to keep true while the
+      // register sentence above is deferred (S2).
+      "packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts",
     ]);
     // NON-VACUITY over the same population: the rule the sentence names declares the tolerable value
     // in a real file, so the list above is a statement about the TIER and not about a reader that

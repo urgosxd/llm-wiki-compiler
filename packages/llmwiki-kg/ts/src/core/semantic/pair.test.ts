@@ -37,14 +37,29 @@ type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Assert<T extends true> = T;
 
 /**
- * S2's "No field may be added to these three declarations" — a failure here means S2's
- * field list changed. Compile-time on purpose: the previous `Object.keys` pin
- * enumerated a test-built literal, so it could not see an added OPTIONAL field.
+ * The field list of the assessment, pinned EXACTLY.
+ *
+ * Compile-time on purpose: the previous `Object.keys` pin enumerated a test-built literal, so it
+ * could not see an added OPTIONAL field.
+ *
+ * It pins a LIST and not a closed door, and it has been widened once, deliberately: `severityBand`
+ * was added by the engine-honesty unit (S3), because a finding's severity is now DERIVED from the
+ * band the model answered (`core/lint/semantic-judgement.ts`) and the band survived only inside
+ * `explanation`, as prose no consumer may key on. Every other S2 field is unchanged, and adding a
+ * field still stops this file compiling until someone edits this line — which is the whole point of
+ * writing the list out.
  */
 export type _AssessmentKeysAreExact = Assert<
   Exact<
     keyof SemanticConflictAssessment,
-    "claimAId" | "claimBId" | "classification" | "confidence" | "evidenceIds" | "explanation" | "recommendation"
+    | "claimAId"
+    | "claimBId"
+    | "classification"
+    | "confidence"
+    | "evidenceIds"
+    | "explanation"
+    | "recommendation"
+    | "severityBand"
   >
 >;
 

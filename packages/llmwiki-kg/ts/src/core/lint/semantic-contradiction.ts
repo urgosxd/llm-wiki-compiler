@@ -1,18 +1,22 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts
  * @description The lint rule over the contradiction engine: one contradiction the engine reports
- * becomes one KG finding, carrying an explicit `HIGH` threat and the report's own stable id
- * (S1, S2, S3, S6).
+ * becomes one KG finding, carrying the severity and threat the model's own judgement implies and the
+ * model's confidence, classification, band and explanation (S1, S2, S3, S6).
  *
- * ## Why `HIGH` is WRITTEN here rather than derived
+ * ## The blocking tier is DERIVED now, and this module only applies it
  *
- * `threatForSeverity` (`packages/foundation/src/lint-threat.ts:94-98`) maps `info` to `LOW` and
- * both `warning` and `error` to `MEDIUM`; it has NO `HIGH` arm, and this unit may not add one —
- * widening it would silently promote every existing `warning` rule at once. So the blocking tier
- * arrives the way `kg.relationship-cycle` declares it (`core/lint/graph-cycles.ts:129`): a rule
- * that writes `threat: "HIGH"` on its own findings. `threatOf` then reads the written threat and
- * `lintVerdict` turns it into a `review`, which is the whole reason an ingest can be refused for a
- * contradiction.
+ * Both axes used to be literals here: every judged contradiction was `error` and blocking, whatever
+ * the model answered, so the Score answer and the confidence were paid for, carried this far and
+ * thrown away. `threatForSeverity` (`packages/foundation/src/lint-threat.ts`) has no blocking arm
+ * and this unit may not add one — widening it would promote every existing `warning` rule at once —
+ * so a rule still states the tier on its own findings rather than inheriting it. What changed is
+ * WHERE the value comes from: {@link judgedThreat} (`./semantic-judgement.ts`) reads the band the
+ * model answered for the severity and the confidence it answered for the blocking arm, and
+ * {@link axesOf} below spreads the result onto every finding these rules produce. A judgement the
+ * model called a wording difference is reported and does not block; one it called a contradiction it
+ * was confident about still does, which is what keeps `lintVerdict`'s `review` meaningful instead of
+ * constant.
  *
  * ## Why the tier is `provider-judgement`
  *
@@ -65,6 +69,9 @@ import type { ContradictionRuntime } from "./contradiction-runtime.js";
 import { stampFindingIds } from "./finding-id.js";
 import { compareText } from "./findings.js";
 import type { KgFinding, KgIdentifiedFinding } from "./findings.js";
+import { judgedThreat } from "./semantic-judgement.js";
+import type { SemanticConflictAssessment } from "../semantic/types.js";
+import type { SeverityGateRecord } from "../contradiction/severity.js";
 
 /** The rule id a consumer filters on. */
 export const KG_SEMANTIC_CONTRADICTION_RULE = "kg.semantic-contradiction";
@@ -147,13 +154,12 @@ function messageOf(candidate: ContradictionCandidate): string {
  * Projects one kept assessment into the rule's finding.
  *
  * @param row - The pair and the classifier's assessment of it.
- * @returns The finding, with the tier, the engine and the `HIGH` threat this rule declares.
+ * @returns The finding, with the tier, the engine, and the severity and threat the judgement implies.
  */
 function findingOf(row: CandidateAssessment): KgFinding {
   return {
     rule: KG_SEMANTIC_CONTRADICTION_RULE,
-    // The wiki's vocabulary for "bad if true"; the blocking tier is the `threat` below, never this.
-    severity: "error",
+    ...axesOf(row.assessment),
     tier: "provider-judgement",
     class: "relationship",
     // The pair's own order-independent identity, so the id names the contradiction and not a row.
@@ -163,7 +169,30 @@ function findingOf(row: CandidateAssessment): KgFinding {
     // The finding states what two STORED assertions cannot both be; it claims nothing about a value
     // the graph did not store, so absence is not evidence for it.
     assumption: "open-world",
-    threat: "HIGH",
+  };
+}
+
+/**
+ * The axes a judged finding inherits from the assessment that produced it (S3).
+ *
+ * One composition, shared by the edge rule and both node rules: the severity and the threat are
+ * DERIVED from the model's band and confidence (`./semantic-judgement.js`), and the band, the
+ * classification, the confidence and the explanation travel as the model's own words so a reader —
+ * and the store — can weigh the judgement instead of taking a literal's word for it.
+ *
+ * @param judgement - The classifier's assessment of one pair.
+ * @returns The axes, ready to spread into a `KgFinding`.
+ */
+function axesOf(judgement: SemanticConflictAssessment): Pick<
+  KgFinding,
+  "severity" | "threat" | "confidence" | "classification" | "severityBand" | "explanation"
+> {
+  return {
+    ...judgedThreat(judgement),
+    confidence: judgement.confidence,
+    classification: judgement.classification,
+    severityBand: judgement.severityBand,
+    explanation: judgement.explanation,
   };
 }
 
@@ -200,14 +229,14 @@ function nodeMessageOf(candidate: NodeCandidate): string {
  * names the single entity whose stored class its own declaration contradicts.
  *
  * @param row - The node pair and the classifier's assessment of it.
- * @returns The finding, with the tier, the engine and the `HIGH` threat this rule declares.
+ * @returns The finding, with the tier, the engine, and the severity and threat the judgement implies.
  */
 function nodeFindingOf(row: NodeCandidateAssessment): KgFinding {
   const { candidate } = row;
   const pair = candidate.kind === "node-node";
   return {
     rule: pair ? KG_SEMANTIC_NODE_CONFLICT_RULE : KG_SEMANTIC_TYPE_MISMATCH_RULE,
-    severity: "error",
+    ...axesOf(row.assessment),
     tier: "provider-judgement",
     class: "entity",
     // The pair's own identity for `node-node`, the single entity for `type-mismatch`: a human acts
@@ -218,7 +247,6 @@ function nodeFindingOf(row: NodeCandidateAssessment): KgFinding {
     // A stored class is a declaration the graph made; nothing here reads an absent value as
     // evidence of anything, so the reading is open-world.
     assumption: "open-world",
-    threat: "HIGH",
   };
 }
 
@@ -246,6 +274,16 @@ type SemanticContradictionOutcome =
       readonly truncation: CandidateTruncation;
       /** What the NODE pair budget removed, reported beside the edge budget (S2, S3). */
       readonly nodeTruncation: CandidateTruncation;
+      /**
+       * What the severity gate withheld, and what a cardinality declaration settled for free (S3).
+       *
+       * `assessedFindings = keptFindings + droppedFindings` holds inside the record, so this is the
+       * fact that stops a rejected candidate vanishing: before it travelled here, a pair the gate
+       * dropped and a graph that disagreed nowhere produced the same empty finding list.
+       */
+      readonly severity: SeverityGateRecord;
+      /** Candidates a caller's multi-valued declaration settled without a request. */
+      readonly suppressedCandidates: number;
     }
   | {
       /** The engine never ran, and this is the one reason this module can answer for it. */
@@ -307,6 +345,8 @@ async function assessSemanticContradictions(
     findings: stampFindingIds(change.stackId, findings),
     truncation: result.truncation,
     nodeTruncation: result.nodeTruncation,
+    severity: result.severity,
+    suppressedCandidates: result.suppressedCandidates,
   };
 }
 
@@ -351,6 +391,16 @@ export interface ContradictionAssessedFindings {
   readonly findings: readonly KgIdentifiedFinding[];
   /** Candidate pairs the ceiling removed before they were judged: a PARTIAL assessment says so. */
   readonly truncated: number;
+  /**
+   * Candidate pairs the severity gate looked at and withheld (S3).
+   *
+   * The judgement was MADE and BILLED, so the finding is not missing — it was rejected, and this
+   * count is the only thing that tells the two apart. Recording each rejection is a separate unit;
+   * until it lands, this number is where the loss is visible.
+   */
+  readonly withheld: number;
+  /** Candidate pairs a caller's multi-valued declaration settled without a request (S15). */
+  readonly suppressed: number;
 }
 
 /** An assessment that did not run, or did not run to a result, and why. */
@@ -443,7 +493,13 @@ export async function assessCommittedContradictions(
         detail: budgetDetail(truncation, nodeTruncation),
       };
     }
-    return { kind: "assessed", findings: assessed.findings, truncated: dropped };
+    return {
+      kind: "assessed",
+      findings: assessed.findings,
+      truncated: dropped,
+      withheld: assessed.severity.droppedFindings,
+      suppressed: assessed.suppressedCandidates,
+    };
   } catch (error) {
     // Every failure on this stage is REPORTED: never rethrown, and never read as zero findings.
     return { kind: "not-assessed", reason: "assessment-failed", detail: failureDetail(error) };

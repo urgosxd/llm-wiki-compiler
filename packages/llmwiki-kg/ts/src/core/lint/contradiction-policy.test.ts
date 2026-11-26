@@ -70,6 +70,12 @@ function findingSeen(runs: number): StoredContradictionFinding {
     class: "relationship",
     subject: FINDING.subject,
     message: FINDING.message,
+    // The judgement columns (S3): null here because this rule reads `runs` and nothing else, and the
+    // policy is a function of the count, never of what the model answered.
+    confidence: null,
+    classification: null,
+    severityBand: null,
+    explanation: null,
     evidenceFingerprint: "ev1:0123456789abcdef",
     status: "reported",
     resolvedAt: null,

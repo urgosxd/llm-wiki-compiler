@@ -106,6 +106,22 @@
  * report's order" is. Where one subject legitimately carries several findings, the message is
  * the final key and {@link sortFindingsByMessage} states that variant once.
  *
+ * ## Why a judgement's provenance travels on the finding (S3)
+ *
+ * A `provider-judgement` finding records what a MODEL asserted, and four facts about that assertion
+ * were previously dropped between the assessment and the row: the confidence the model answered
+ * with, the classification it chose, the severity band it named, and its explanation. The rule's own
+ * severity and threat were written as literals instead, so the numbers a reader would need to weigh
+ * the judgement never left the process. They travel here now, as OPTIONAL fields, because the fields
+ * describe a judgement and only the semantic rules make one: the deterministic rules decide from
+ * declared constraints, have nothing to be confident about, and must not be forced to invent a
+ * value. An absent field is omitted by `JSON.stringify`, so no existing report or golden moves.
+ *
+ * They are NOT part of the finding's identity — `finding-id.ts` hashes an explicit array of
+ * `[stackId, rule, class, subject, message, occurrence]` — so a re-assessment that answers 0.91 and
+ * then 0.88 about the same pair keeps one id, which is the whole reason confidence is hashed
+ * nowhere.
+ *
  * ## Why the id lives on {@link KgIdentifiedFinding} and not on {@link KgFinding}
  *
  * A rule decides CONTENT; the report carries IDENTITY. {@link KgFinding} is what a detector
@@ -237,6 +253,30 @@ export interface KgFinding {
    * there is omitted by `JSON.stringify`, so no report or golden moves.
    */
   readonly threat?: Threat;
+  /**
+   * How confident the model was in the classification, verbatim from its answer (S3).
+   *
+   * Present only on a judgement: a deterministic rule reproduces, so it has nothing to be confident
+   * about. Never an input to the finding's id, and never read here — the reporting floor and the
+   * `HIGH` arm read it (`core/contradiction/severity.ts`, `core/lint/semantic-judgement.ts`).
+   */
+  readonly confidence?: number | undefined;
+  /** The classification the model chose, verbatim, for a reader weighing the message (S3). */
+  readonly classification?: string | undefined;
+  /**
+   * The severity band the model answered, verbatim from the ordered scale (`SEVERITY_BANDS`).
+   *
+   * Carried as the model's own word rather than as a number, so the one scale stays the only table;
+   * absent when the producer never asked the severity question.
+   */
+  readonly severityBand?: string | undefined;
+  /**
+   * Why the judgement came out this way, in the deterministic sentence the assessor built (S3).
+   *
+   * Built from structural facts — the guards' basis and the band — never from model prose, so it is
+   * safe to serve: it says which rule decided the pair, not what a vendor felt about it.
+   */
+  readonly explanation?: string | undefined;
 }
 
 /**

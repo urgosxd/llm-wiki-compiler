@@ -5,6 +5,17 @@
  * route to `HIGH`, and the enumeration of the files that spell it — written out literally, one
  * entry per file, each entry saying why it is expected, rather than derived from the scan.
  *
+ * ## What S3 changed here, and what it did not
+ *
+ * The blocking tier used to be a literal on every contradiction finding
+ * (`core/lint/semantic-contradiction.ts`), so the enumeration named that rule. The engine-honesty
+ * unit (S3) DERIVES it instead: `core/lint/semantic-judgement.ts` maps the model's severity band
+ * onto the finding's severity and lets `HIGH` through only for an `error` the model was confident
+ * about, and the rule spreads the result onto its findings. The number of files that spell the
+ * blocking value went from one to one — the DECIDER — while the rule stopped spelling it at all,
+ * which is why the lists below name `semantic-judgement.ts` rather than the rule. The ruling this
+ * file defends is unchanged: `HIGH` is never something a rule inherits from its severity.
+ *
  * ## Why this test lives in `packages/api`, and could not live anywhere else
  *
  * `packages/api` is the sanctioned joiner: `eslint.config.mjs:311` sets
@@ -302,14 +313,12 @@ describe("the production producers of HIGH: one shipped rule, declared (S1)", ()
     // a rule promoting itself fails naming its path and an unexpected file fails by its own name.
     // Written out rather than derived from `high.matching`, which would agree with itself.
     expect(high.matching).toEqual([
-      // NOT a rule and NOT a blocking producer: `lint-stack.ts:109` is the doc comment on the
-      // stack's `verdict` field, quoting `threat: "HIGH"` to explain why `kg.semantic-contradiction`
-      // never reaches `lintVerdict`. The scan reads source text, so prose that spells the field
-      // matches it; nothing is declared here.
-      "packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts",
-      // `kg.semantic-contradiction` (S1): the ONE shipped rule that DECLARES the blocking value, on
-      // the findings of its `provider-judgement` rule, assessed after the ingest commits.
-      "packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts",
+      // The DECIDER, and the only file that names the value any more: `judgedThreat` returns `HIGH`
+      // when — and only when — the model's band reads as an `error` and its confidence clears the
+      // reported-confidence threshold (S3). `kg.semantic-contradiction` applies that result to its
+      // findings and spells no literal of its own, which is the shape this census wants: ONE place
+      // that can decide a block.
+      "packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts",
     ]);
 
     // NON-VACUITY, over the SAME files: the rule that used to take the blocking value declares the
@@ -341,15 +350,15 @@ describe("the production producers of HIGH: one shipped rule, declared (S1)", ()
     expect(tolerable.scanned).toEqual(high.scanned);
   });
 
-  it("states `error` in exactly one KG rule, whose blocking tier is the declared `threat`", async () => {
+  it("states `error` in exactly one KG module, whose blocking tier is the derived threat", async () => {
     const loud = await scanTrees([RULE_TREES[1]], DECLARED_ERROR);
 
-    // `kg.semantic-contradiction` is the one KG rule that states the loudest severity, because its
-    // finding says two stored assertions cannot both be true; that severity is still `MEDIUM` by the
-    // default table, and the blocking tier is the `threat` declared beside it. A second rule
-    // promoted to `error` fails here naming its own file.
+    // The loudest severity is no longer stated by a rule either: `SEVERITY_OF_BAND` in
+    // `semantic-judgement.ts` is the table that reads the model's top two bands as `error`, and the
+    // blocking tier is the `threat` that same module derives beside it (S3). A second module
+    // promoting a band to `error` fails here naming its own file.
     expect(loud.matching).toEqual([
-      "packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts",
+      "packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts",
     ]);
     // The scan walked the tree the declaring rule lives in, so the answer above is a statement
     // about the same population the case above read rather than about a directory nobody opened.

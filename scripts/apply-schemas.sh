@@ -110,6 +110,13 @@ readonly SCHEMA_FILES=(
   # runner never applies is a deployment that silently misses the column -- and it is ALSO mirrored
   # into `schema.sql`, which is what a fresh volume actually executes.
   "packages/llmwiki-kg/db/migration_contradiction_resolution.sql"
+  # The judgement a finding records: four nullable columns holding the model's confidence,
+  # classification, severity band and the assessor's explanation. Registered HERE, immediately after
+  # the two files that shape the same table, because an operator file the runner never applies is a
+  # deployment that silently misses the columns -- and it is ALSO mirrored into `schema.sql`, which
+  # is what a fresh volume actually executes. Nullable on purpose: the columns describe a judgement,
+  # and a deterministic producer has none.
+  "packages/llmwiki-kg/db/migration_contradiction_judgement.sql"
   "packages/llmwiki-kg/db/migration_stack_ontology.sql"
   "packages/llmwiki-kg/db/migration_synthesize_descriptions.sql"
   # The inactivation flag for `stacks` (decision 1.3: deactivation is a flag, never a

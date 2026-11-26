@@ -1,0 +1,53 @@
+-- ============================================================
+-- Migration: the judgement a contradiction finding records
+-- ============================================================
+-- Run once against an existing database, after `schema.sql`, after
+-- `migration_contradiction_findings.sql` and after `migration_contradiction_resolution.sql`, or --
+-- which is what an operator actually does -- let `scripts/apply-schemas.sh` apply it in the order
+-- that file registers.
+--
+--   docker compose exec -T db psql -U aks -d aks -f /path/to/this/file
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, in the same idempotent form and with the same
+-- effect. `schema.sql` is the container's own init script, so a fresh volume gets these columns from
+-- it and never runs this file; this file is the upgrade a database that already exists needs. Keep
+-- both in step, for the reason `migration_claim_supersession.sql` states, and note that
+-- `scripts/schema-parity-check.ts` compares a live database against every registered file, so drift
+-- between the two shows up as a parity failure instead of as a silent difference.
+--
+-- ## Why a NEW file instead of an edit to `migration_contradiction_findings.sql`
+--
+-- That file has already run on every database that holds findings, so adding a column to its
+-- `create table` would change nothing there: the table exists, `create table if not exists` is a
+-- no-op, and the upgraded deployment would silently miss the column. A migration is a record of what
+-- ran; adding to a table is a later statement. Same reasoning as
+-- `migration_contradiction_resolution.sql` one file over.
+--
+-- ## What the four columns are, and why every one is NULLABLE
+--
+-- They are the model's answer about the pair, which the assessor used to compute and then throw
+-- away -- the finding said `HIGH` without saying what the model actually answered, and the row could
+-- not be re-weighed by a reader or by a later cost pass:
+--
+--   confidence       the vendor's own confidence in the classification, verbatim
+--   classification   the arm it chose, verbatim (`direct_contradiction` and the six others)
+--   severity_band    the band it named on the ordered scale (`none` .. `critical`), as its own word
+--                    rather than a number, so `core/semantic/questions.ts` stays the only scale
+--   explanation      the assessor's DETERMINISTIC sentence (the guards' basis and the band), never
+--                    model prose, which is what makes it safe to serve
+--
+-- Nullable and with NO default, because these describe a JUDGEMENT and not every future producer of
+-- a finding is one: a deterministic rule decides from a declared constraint and has nothing to be
+-- confident about. A `not null` column would force such a producer to invent a value, and a default
+-- would read as an answer nobody gave. A row written before this file runs keeps NULL in all four,
+-- which is exactly true: its judgement was never recorded.
+--
+-- ## Non-destructive by construction
+--
+-- Four `add column if not exists`, nullable, no default, no backfill, no UPDATE, no rewrite of any
+-- row and no change to any other table or index. Re-running this file on an up-to-date database is a
+-- no-op, which is what lets `scripts/apply-schemas.sh` keep it in the list unconditionally.
+alter table kg_contradiction_findings add column if not exists confidence real;
+alter table kg_contradiction_findings add column if not exists classification text;
+alter table kg_contradiction_findings add column if not exists severity_band text;
+alter table kg_contradiction_findings add column if not exists explanation text;

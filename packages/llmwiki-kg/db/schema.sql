@@ -965,6 +965,27 @@ create table if not exists kg_contradiction_findings (
 -- whatever a caller typed and would read as a provenance the surface cannot establish.
 alter table kg_contradiction_findings add column if not exists resolved_at timestamptz;
 
+-- What the MODEL answered about the pair, in its own words (S3). All four were computed by the
+-- assessor and dropped before the store, so the row said `HIGH` without saying what the judgement
+-- was; `core/lint/semantic-judgement.ts` now derives the severity and the threat from exactly these
+-- values, which is why they have to survive the write to be weighable afterwards.
+--   confidence     the vendor's confidence in the classification, verbatim
+--   classification the arm it chose, verbatim
+--   severity_band  the band it named (`none` .. `critical`), its own word and not a number, so
+--                  `core/semantic/questions.ts` stays the only scale
+--   explanation    the assessor's DETERMINISTIC sentence (guards' basis + band), never model prose
+-- NULLABLE and with NO default, because these describe a JUDGEMENT and not every future producer of
+-- a finding is one: a deterministic rule decides from a declared constraint and has nothing to be
+-- confident about, so `not null` would force it to invent a value and a default would read as an
+-- answer nobody gave. A row written before this statement keeps NULL, which is exactly true.
+-- `migration_contradiction_judgement.sql` is the operator's copy of these four statements, and a NEW
+-- file for the same reason the statement above has one: a migration an operator already ran is never
+-- rewritten.
+alter table kg_contradiction_findings add column if not exists confidence real;
+alter table kg_contradiction_findings add column if not exists classification text;
+alter table kg_contradiction_findings add column if not exists severity_band text;
+alter table kg_contradiction_findings add column if not exists explanation text;
+
 -- Tenancy for the table above, in the same uniform id-only form every tenant relation uses.
 -- `migration_rls_tenancy.sql` lists the tables that existed when it was written, so this one would
 -- otherwise be the only `stack_id`-keyed relation in the schema with no policy -- and the tenant

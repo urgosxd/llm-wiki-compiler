@@ -22,7 +22,9 @@
  * - `exclusivePredicates` is empty and `multiValuedPredicates` is undefined, so the
  *   cardinality under test is UNKNOWN, which is the shipped state;
  * - the pair budget is the house default, untouched;
- * - the severity floor is the house default, untouched;
+ * - the severity floor is the house default, untouched — and the default is now the
+ *   reported-confidence threshold (0.7), which this answer's 0.83 clears. The number is
+ *   asserted rather than assumed so a later floor change has to say so here.
  * - the claim pair is exactly the shape retrieval emits — one subject, one predicate,
  *   two different objects.
  *
@@ -51,7 +53,7 @@ describe("the acceptance criterion: an unknown cardinality reaches the model (S1
     // them and leave the test green about a different engine.
     expect(config.exclusivePredicates).toEqual([]);
     expect(config.maxPairs).toBe(DEFAULT_MAX_CANDIDATE_PAIRS);
-    expect(DEFAULT_MIN_REPORTED_CONFIDENCE).toBe(0);
+    expect(DEFAULT_MIN_REPORTED_CONFIDENCE).toBe(0.7);
 
     const result = await runContradictionEngine(
       { change: changeFor(["ent-ada"]), source: fixedEdgeSource(usagePair()) },
@@ -72,6 +74,6 @@ describe("the acceptance criterion: an unknown cardinality reaches the model (S1
       droppedCandidates: 0,
     });
     expect(result.suppressedCandidates).toBe(0);
-    expect(result.severity).toEqual({ minConfidence: 0, assessedFindings: 1, keptFindings: 1, droppedFindings: 0 });
+    expect(result.severity).toEqual({ minConfidence: 0.7, assessedFindings: 1, keptFindings: 1, droppedFindings: 0 });
   });
 });

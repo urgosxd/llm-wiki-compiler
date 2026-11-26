@@ -268,6 +268,9 @@ describe.skipIf(skipReason !== false)("a diff with no colliding pair is assessed
       findings: [],
       persisted: 0,
       truncated: 0,
+      // Nothing was withheld and nothing was settled by a declaration: the diff was judged clean.
+      withheld: 0,
+      suppressed: 0,
     });
     // Retrieval found no pair, so nothing was billed: "clean" costs nothing.
     expect(urls).toEqual([]);

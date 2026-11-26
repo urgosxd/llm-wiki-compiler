@@ -1,7 +1,7 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/contradiction/severity.ts
  * @description "Only the most severe, for now": the one reporting gate between an
- * assessment and a reported finding, and why its default floor is zero (S17).
+ * assessment and a reported finding, and the confidence floor it reports against (S17).
  *
  * ## What this module is
  *
@@ -27,15 +27,25 @@
  * word this gate exists to honour. The set is data rather than a branch so that adding
  * a classification to it reads as the product decision it is.
  *
- * ## Why the default floor is ZERO
+ * ## Why the default floor is the reported-confidence threshold, and not zero
  *
- * A floor of 0 keeps every contradiction, so the gate can never mask whether the guard
- * works — or whether it is broken. The human's constraint is explicit: the gate must be
- * permissive by default, or its default must be justified by a measurement. There is no
- * measurement yet (the guard was the deliverable; severity comes later), so any floor
- * above 0 would be a number with no evidence behind it — and the worst kind, because it
- * hides contradictions rather than showing them. A deployment that wants a strict floor
- * passes one; nothing here guesses one.
+ * It WAS zero, and zero was a lie of a specific kind: it admitted an answer of `0.0` — a
+ * model saying it had no confidence at all — as a reported contradiction, so the gate that
+ * exists to withhold weak judgements withheld nothing and the number it advertised was the
+ * one value that cannot withhold. The floor is now {@link DEFAULT_REPORTED_CONFIDENCE_THRESHOLD},
+ * the same constant the threat composition reads, so one number decides both "is this
+ * reported" and "may this block", and a finding can never be reported as a judgement the
+ * HIGH tier would call unconfident.
+ *
+ * ## Why the threshold is a CONSTANT and not an environment variable
+ *
+ * Cost and behaviour tuning are deferred (the engine has to become economical before its
+ * thresholds are worth exposing), and an env var would do the opposite of deferring: it
+ * would put a product decision into each deployment's environment, make two hosts report
+ * different findings over one graph, and let the default-configuration proof depend on
+ * whatever the running host happened to export. A caller that needs a different floor
+ * passes `minConfidence` / `minReportedConfidence` explicitly, which is visible at the call
+ * site; the default stays one reviewed number here.
  */
 
 import type { SemanticClassification, SemanticConflictAssessment } from "../semantic/types.js";
@@ -53,14 +63,24 @@ const CONTRADICTORY_CLASSIFICATIONS: readonly SemanticClassification[] = Object.
 ]);
 
 /**
+ * The vendor confidence at which a judged contradiction is treated as reliable (S3, S17).
+ *
+ * Three readers, one number: the reporting gate below, the `HIGH` arm of the threat
+ * composition (`core/lint/semantic-judgement.ts`), and the persisted `confidence` column,
+ * which a later cost pass compares against this value rather than restating it. Named
+ * rather than inlined for the reason the module header gives, and NOT read from the
+ * environment: a threshold in a host's environment is a product decision nobody reviewed.
+ */
+export const DEFAULT_REPORTED_CONFIDENCE_THRESHOLD = 0.7;
+
+/**
  * The confidence floor a reported finding must reach, when the caller names none (S17).
  *
- * Zero — every contradiction survives — because the default must never be the reason a
- * finding disappears. A strict default would make the guard's own default-configuration
- * proof depend on a tuned constant, and a gate that can mask a broken guard is worse
- * than no gate at all.
+ * The same value as {@link DEFAULT_REPORTED_CONFIDENCE_THRESHOLD}, under the name the gate
+ * and its callers already use: zero admitted a zero-confidence answer, which is the one
+ * thing a reporting floor may not do. A caller that wants a different floor passes one.
  */
-export const DEFAULT_MIN_REPORTED_CONFIDENCE = 0;
+export const DEFAULT_MIN_REPORTED_CONFIDENCE = DEFAULT_REPORTED_CONFIDENCE_THRESHOLD;
 
 /**
  * What one application of the gate did, so a caller can report it (S17).
@@ -84,8 +104,8 @@ export interface SeverityGateRecord {
  *
  * Two tests, both required: the classification must be contradictory, and the
  * confidence must be AT or above the floor. Confidence alone cannot promote a
- * `compatible`, and a contradiction the classifier is unsure about is dropped only when
- * the caller asked for a floor above it — the default floor of 0 keeps it.
+ * `compatible`, and a contradiction the classifier is unsure about is dropped — by the
+ * default floor as much as by a caller's stricter one.
  *
  * @param assessment - One assessment, already reconciled with the guards.
  * @param minConfidence - The floor a finding must reach; defaults to

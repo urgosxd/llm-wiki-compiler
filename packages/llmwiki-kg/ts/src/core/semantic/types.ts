@@ -36,6 +36,7 @@
  * request `state`, so (A,B) and (B,A) send identical bytes, and it will govern the
  * `cck:` key iteration 2 mints — never these two id fields. See L10.
  */
+import type { SemanticSeverityBand } from "./questions.js";
 
 /**
  * How two claims relate, as one closed vocabulary (S2).
@@ -131,6 +132,17 @@ export interface SemanticConflictAssessment {
   classification: SemanticClassification;
   /** How confident the classifier is in that classification; not correctness. */
   confidence: number;
+  /**
+   * The severity band the Score question answered, on the ordered scale of
+   * `SEVERITY_BANDS` (`questions.ts`).
+   *
+   * Optional because not every producer asks the severity question: the registry's
+   * assessment cache replays verdicts stored before this answer travelled. A producer
+   * that asked it MUST set it, which is what makes the band reachable at all — before
+   * this field existed the band survived only inside `explanation`, as prose, so nothing
+   * downstream could map it onto a finding's severity without parsing a sentence.
+   */
+  severityBand?: SemanticSeverityBand;
   /** The evidence the conclusion rests on, selected from the caller's set. */
   evidenceIds: string[];
   /** Why the classification was chosen, when there is something to say. */

@@ -105,9 +105,10 @@ export interface KgLintResult {
    * KG rule FEEDS a `HIGH` threat into this stack's verdict — `kg.relationship-cycle` in
    * `./graph-cycles.ts`, which {@link lintKgStack} runs below, reports its cycle at `MEDIUM` because
    * nothing consumes the declared acyclicity — so a `review` verdict is reachable only from the
-   * fixture-annotated finding in `lint-verdict.test.ts`. The one shipped rule that DOES write
-   * `threat: "HIGH"` is `kg.semantic-contradiction` in `./semantic-contradiction.ts`, and it never
-   * reaches this function at all: it is a `provider-judgement` rule, assessed AFTER the ingest
+   * fixture-annotated finding in `lint-verdict.test.ts`. The one shipped rule that DOES produce a
+   * blocking tier is `kg.semantic-contradiction` (`./semantic-contradiction.ts`, whose findings take
+   * the tier `./semantic-judgement.ts` computes), and it never reaches this function at all: it is a
+   * `provider-judgement` rule, assessed AFTER the ingest
    * commits, so its findings are persisted and reported rather than composed into the deterministic
    * verdict here — which is also why these parameters stay `[Database, string]`, with no runtime to
    * hand it and no transaction for it to judge. What that does NOT license is inventing a rule to

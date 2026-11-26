@@ -738,13 +738,17 @@ the same table written by the same store, so a client filters on `class` and `ru
 choosing a tool.
 
 **Every column the row holds is served**, in the store's own order: `stackId`, `findingId`, `rule`,
-`threat`, `tier`, `class`, `subject`, `message`, `evidenceFingerprint`, `status`, `resolvedAt`,
-`runs`, `firstSeenAt`, `lastSeenAt`. Nothing is invented: the model's confidence, its explanation
-and its raw answer are dropped BEFORE persistence, so a field for them would be a value no row
-holds, and `resolvedAt` is the row's own `resolved_at` — `null` while the finding is still only
-`reported`, and the instant a human's verdict was recorded afterwards. It is NOT `lastSeenAt`
-under another name: that column moves on every re-assessment, which answers "when did the graph
-last disagree" rather than "when did a person settle it".
+`threat`, `tier`, `class`, `subject`, `message`, `confidence`, `classification`, `severityBand`,
+`explanation`, `evidenceFingerprint`, `status`, `resolvedAt`, `runs`, `firstSeenAt`, `lastSeenAt`.
+Nothing is invented: `confidence`, `classification`, `severityBand` and `explanation` are the model's
+own answer and the assessor's deterministic sentence about it, stored in the four nullable columns
+`migration_contradiction_judgement.sql` adds — they were dropped before persistence until S3, which
+is why the row used to say `HIGH` without saying what the judgement was. They are `null` for a row
+written before that migration and for any producer that is not a judgement, and `resolvedAt` is the
+row's own `resolved_at` — `null` while the finding is still only `reported`, and the instant a
+human's verdict was recorded afterwards. It is NOT `lastSeenAt` under another name: that column
+moves on every re-assessment, which answers "when did the graph last disagree" rather than "when
+did a person settle it".
 
 **The answers, told apart.** An empty array means this Stack's assessment has stored no
 contradiction, which is a successful answer; a Stack id that names NO row is refused with the

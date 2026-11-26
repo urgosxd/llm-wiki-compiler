@@ -5,7 +5,8 @@
  * exists in `packages/llmwiki-kg/db/schema.sql` (GROUP 14, the container's init script, which is
  * all a fresh volume ever gets) and in `packages/llmwiki-kg/db/migration_contradiction_findings.sql`
  * (the upgrade an existing database runs), with its later columns arriving through
- * `packages/llmwiki-kg/db/migration_contradiction_resolution.sql` — a file of its own because a
+ * `packages/llmwiki-kg/db/migration_contradiction_resolution.sql` and
+ * `packages/llmwiki-kg/db/migration_contradiction_judgement.sql` — files of their own because a
  * migration an operator already ran is never rewritten. Nothing failed if the copies drifted, so
  * the drift would be discovered as "the upgraded deployment is missing the column" months later.
  *
@@ -69,6 +70,14 @@ const MIGRATION = "packages/llmwiki-kg/db/migration_contradiction_findings.sql";
 const RESOLUTION = "packages/llmwiki-kg/db/migration_contradiction_resolution.sql";
 
 /**
+ * The LATEST registered migration, which adds the four judgement columns (S3): the model's
+ * confidence, classification and severity band, and the assessor's explanation. Applied last, in the
+ * order `scripts/apply-schemas.sh` registers the three files, because that order is what an
+ * operator executes.
+ */
+const JUDGEMENT = "packages/llmwiki-kg/db/migration_contradiction_judgement.sql";
+
+/**
  * Everything the upgrade path applies to reach today's shape, in registration order.
  *
  * Concatenated rather than compared file by file: the catalog a database ends up with is the
@@ -76,7 +85,7 @@ const RESOLUTION = "packages/llmwiki-kg/db/migration_contradiction_resolution.sq
  * (`scripts/apply-schemas.sh` names both, in this order).
  */
 async function upgradeCopy(): Promise<string> {
-  return `${await sqlText(MIGRATION)}\n${await sqlText(RESOLUTION)}`;
+  return `${await sqlText(MIGRATION)}\n${await sqlText(RESOLUTION)}\n${await sqlText(JUDGEMENT)}`;
 }
 
 /** The relation both copies declare. */

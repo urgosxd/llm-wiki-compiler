@@ -32,6 +32,18 @@
  * next compile re-observing it. `runs` is what keeps the reminder: the row is one, but the fact that
  * the graph KEEPS disagreeing is counted rather than hidden.
  *
+ * ## Why the judgement is now ROWS and not just adjectives (S3)
+ *
+ * `confidence`, `classification`, `severity_band` and `explanation` were computed by the assessor
+ * and dropped before this statement, so the row said "HIGH" without saying what the model answered.
+ * They are written here and re-written on conflict, because a re-assessment IS a fresh judgement and
+ * the latest one is the row's opinion: `first_seen_at` is history, `message` and the judgement are
+ * the current reading. All four are NULLABLE, deliberately — the columns describe a judgement, and a
+ * future producer of findings may have none (a deterministic rule has nothing to be confident
+ * about), so a `not null` here would force a later writer to invent a value. `severity_band` keeps
+ * the model's own word rather than a number, so the ordered scale in `core/semantic/questions.ts`
+ * stays the only table.
+ *
  * ## A recorded decision, never an applied one
  *
  * {@link resolveContradictionFinding} is the only writer of `status` and `resolved_at`, and those
@@ -89,6 +101,7 @@ const STORED_CLASSES: readonly KgFindingClass[] = ["entity", "relationship"];
 /** The columns one stored finding carries, for the read below. */
 const STORED_COLUMNS = sql.raw(
   "stack_id, finding_id, rule, threat, tier, class, subject, message," +
+    " confidence, classification, severity_band, explanation," +
     " evidence_fingerprint, status, resolved_at, runs, first_seen_at, last_seen_at",
 );
 
@@ -149,6 +162,14 @@ export interface ContradictionFindingInput {
   readonly subject: string;
   /** What the engine judged, in one sentence. */
   readonly message: string;
+  /** How confident the model was, when the rule is a judgement (S3). */
+  readonly confidence?: number | undefined;
+  /** The classification the model chose, when the rule is a judgement (S3). */
+  readonly classification?: string | undefined;
+  /** The severity band the model answered, when the rule is a judgement (S3). */
+  readonly severityBand?: string | undefined;
+  /** The assessor's deterministic sentence about why, when the rule is a judgement (S3). */
+  readonly explanation?: string | undefined;
 }
 
 /** One finding as it came back out of the table. */
@@ -169,6 +190,14 @@ export interface StoredContradictionFinding {
   readonly subject: string;
   /** The judged sentence, as the latest assessment wrote it. */
   readonly message: string;
+  /** The model's confidence in the classification, or `null` for a rule that is not a judgement. */
+  readonly confidence: number | null;
+  /** The classification the model chose, or `null` (S3). */
+  readonly classification: string | null;
+  /** The severity band the model answered, or `null` when it was never asked (S3). */
+  readonly severityBand: string | null;
+  /** The assessor's sentence about why the judgement came out that way, or `null` (S3). */
+  readonly explanation: string | null;
   /** The `ev1:` fingerprint of the change set the latest assessment judged
    * (`./contradiction-evidence.js`). */
   readonly evidenceFingerprint: string;
@@ -200,6 +229,14 @@ type StoredFindingRow = {
   readonly class: string;
   readonly subject: string;
   readonly message: string;
+  /** The model's confidence, or `null`. Nullable because not every producer is a judgement. */
+  readonly confidence: number | null;
+  /** The classification the model chose, or `null`. */
+  readonly classification: string | null;
+  /** The severity band the model answered, or `null`. */
+  readonly severity_band: string | null;
+  /** The assessor's sentence about why, or `null`. */
+  readonly explanation: string | null;
   readonly evidence_fingerprint: string;
   readonly status: string;
   readonly resolved_at: string | null;
@@ -245,6 +282,10 @@ function asStoredFinding(row: StoredFindingRow): StoredContradictionFinding {
     class: storedOneOf(row.class, STORED_CLASSES, "class"),
     subject: row.subject,
     message: row.message,
+    confidence: row.confidence,
+    classification: row.classification,
+    severityBand: row.severity_band,
+    explanation: row.explanation,
     evidenceFingerprint: row.evidence_fingerprint,
     status: row.status,
     resolvedAt: row.resolved_at,
@@ -290,9 +331,12 @@ async function upsertFinding(
 ): Promise<number> {
   const rows = await tx.execute<{ finding_id: string }>(sql`
     insert into kg_contradiction_findings
-      (stack_id, finding_id, rule, threat, tier, class, subject, message, evidence_fingerprint)
+      (stack_id, finding_id, rule, threat, tier, class, subject, message, evidence_fingerprint,
+       confidence, classification, severity_band, explanation)
     values (${stackId}, ${finding.id}, ${finding.rule}, ${storedThreat(finding)}, ${finding.tier},
-            ${finding.class}, ${finding.subject}, ${finding.message}, ${evidenceFingerprint})
+            ${finding.class}, ${finding.subject}, ${finding.message}, ${evidenceFingerprint},
+            ${finding.confidence ?? null}, ${finding.classification ?? null},
+            ${finding.severityBand ?? null}, ${finding.explanation ?? null})
     on conflict (stack_id, finding_id) do update set
       threat = excluded.threat,
       tier = excluded.tier,
@@ -300,6 +344,10 @@ async function upsertFinding(
       subject = excluded.subject,
       message = excluded.message,
       evidence_fingerprint = excluded.evidence_fingerprint,
+      confidence = excluded.confidence,
+      classification = excluded.classification,
+      severity_band = excluded.severity_band,
+      explanation = excluded.explanation,
       last_seen_at = now(),
       runs = kg_contradiction_findings.runs + 1
     returning finding_id

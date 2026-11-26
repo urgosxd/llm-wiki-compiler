@@ -20,6 +20,14 @@
  * edge pair) and two objects sharing a class the catalog declares (the node pair). One compile
  * therefore persists one `relationship` row and one `entity` row, which is what makes the "both
  * shapes are served" case a statement about ONE reader rather than two.
+ *
+ * ## Why the JUDGEMENT is asserted through this reader (S3)
+ *
+ * `confidence`, `classification`, `severity_band` and `explanation` were the four facts the engine
+ * paid for and threw away before the row existed, so pinning them on the served payload is the only
+ * check that covers the whole way round: judged by `contradictionAnswer()` (band `severe`, confidence
+ * 0.9), written by the store, read by `list_contradictions`. A unit test of any one leg would pass
+ * while the value still died between them.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -82,6 +90,11 @@ const ROW_KEYS = [
   "class",
   "subject",
   "message",
+  // What the model answered about the pair (S3): the judgement used to stop before the row.
+  "confidence",
+  "classification",
+  "severityBand",
+  "explanation",
   "evidenceFingerprint",
   "status",
   // When a human's verdict was recorded; `null` while the row is still only `reported`.
@@ -208,6 +221,20 @@ describe.skipIf(skipReason !== false)("the contradiction reader over MCP", () =>
     expect(String(edge["subject"])).not.toBe("");
     expect(String(edge["message"])).not.toBe("");
     expect(String(edge["firstSeenAt"])).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("serves the judgement the model answered, not a severity the rule wrote over it", async () => {
+    const stackId = await compiledStack(collidingAnswer());
+    const rows = await rowsOverMcp(stackId);
+    const edge = requiredRow(rows, (row) => row["class"] === "relationship");
+
+    // The scripted answer: `direct_contradiction`, band `severe`, confidence 0.9 — so the
+    // judgement implies the same HIGH this rule used to write unconditionally. The point of the
+    // case is that the values now TRAVEL: analysed once, stored, and served back verbatim.
+    expect(edge["classification"]).toBe("direct_contradiction");
+    expect(edge["severityBand"]).toBe("severe");
+    expect(edge["confidence"]).toBe(0.9);
+    expect(String(edge["explanation"])).toContain("severity band severe");
   });
 
   it("serves the node shape too: one entity row carrying its own rule", async () => {

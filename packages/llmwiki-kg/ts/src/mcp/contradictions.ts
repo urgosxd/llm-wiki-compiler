@@ -16,9 +16,10 @@
  *
  * The rows are `readContradictionFindings`'s own `StoredContradictionFinding` values, serialised.
  * A projection here would be a second definition of the row: the day the store gains a column, a
- * hand-written mapper would silently stop serving it. That is also why nothing is invented —
- * `confidence`, the provider's explanation and its raw answer are DROPPED before persistence (see
- * `core/lint/contradiction-store.ts`), so a field for them here would be a value no row holds.
+ * hand-written mapper would silently stop serving it. That is also why nothing is invented — the
+ * judgement (`confidence`, `classification`, `severityBand`, `explanation`) is written by the store
+ * from the finding the rule produced (S3), so this tool serves it rather than deriving a second
+ * copy of it. The provider's RAW answer is still not stored, and there is no field for it here.
  *
  * ## Why the read opens its own transaction
  *

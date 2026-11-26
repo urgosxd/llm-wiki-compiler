@@ -8,8 +8,10 @@
  * contradiction looks exactly like a graph that holds none, which is the confusion the
  * three-state guard (S15) was built to end. So the gate is pinned from both sides — the
  * truth table of what it keeps, and the count it returns for what it removed — and its
- * DEFAULT is pinned permissively, because the human's constraint is that the floor can
- * never be the reason the guard's own proof fails.
+ * DEFAULT is pinned to the reported-confidence threshold, which is what it is now:
+ * zero admitted a zero-confidence answer, which is the one thing a reporting floor may not
+ * do. What the default must still never do is HIDE a drop: the last case proves a
+ * withheld contradiction is counted.
  *
  * The engine-level cases run the whole run result path, not the predicate alone: a gate
  * applied in the wrong place (before the budget, or not at all) would satisfy a unit
@@ -24,7 +26,7 @@ import { changeFor, classified, contradictionAnswer, fixedEdgeSource, usagePair 
 import { FIXTURE_MODEL } from "./contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { runContradictionEngine } from "./evaluate.js";
-import { DEFAULT_MIN_REPORTED_CONFIDENCE, keepsFinding } from "./severity.js";
+import { DEFAULT_MIN_REPORTED_CONFIDENCE, DEFAULT_REPORTED_CONFIDENCE_THRESHOLD, keepsFinding } from "./severity.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 import type { JevDecisionResponse } from "../jev/types.js";
 import type { SemanticClassification, SemanticConflictAssessment } from "../semantic/types.js";
@@ -137,18 +139,24 @@ describe("the floor is applied in the run result path and reported (S17)", () =>
   });
 });
 
-describe("the default floor is permissive, and the guard cannot be masked by it (S17, S15)", () => {
-  it("is zero, so nothing is dropped for scoring below it", () => {
-    expect(DEFAULT_MIN_REPORTED_CONFIDENCE).toBe(0);
+describe("the default floor is the reported-confidence threshold (S17, S3)", () => {
+  it("is the threshold the threat composition reads, so one number decides both", () => {
+    expect(DEFAULT_MIN_REPORTED_CONFIDENCE).toBe(DEFAULT_REPORTED_CONFIDENCE_THRESHOLD);
+    expect(DEFAULT_MIN_REPORTED_CONFIDENCE).toBe(0.7);
   });
 
-  it("keeps a low-confidence contradiction at default configuration", async () => {
-    // The point of the default: a finding the classifier is not sure about is still
-    // reported, so the guard's own proof can never depend on a tuned constant.
+  it("withholds a contradiction the classifier is unsure about, and counts it", async () => {
+    // The floor was 0 and admitted this answer, so the gate advertised a number that could not
+    // withhold anything. The drop is REPORTED, which is what keeps it from reading as a clean graph.
     const result = await runOnce(contradictionAnswer(0.13));
 
     expect(result.severity.minConfidence).toBe(DEFAULT_MIN_REPORTED_CONFIDENCE);
-    expect(result.assessments.map((row) => row.assessment.classification)).toEqual(["direct_contradiction"]);
-    expect(result.assessments[0]?.assessment.confidence).toBe(0.13);
+    expect(result.assessments).toEqual([]);
+    expect(result.severity).toEqual({
+      minConfidence: DEFAULT_MIN_REPORTED_CONFIDENCE,
+      assessedFindings: 1,
+      keptFindings: 0,
+      droppedFindings: 1,
+    });
   });
 });

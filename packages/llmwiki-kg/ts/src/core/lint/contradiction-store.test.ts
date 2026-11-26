@@ -73,13 +73,28 @@ const RESOLUTION_SQL = await readFile(
   "utf-8",
 );
 
+/**
+ * The LATER registered file that adds the four judgement columns this store writes (S3).
+ *
+ * Read from its own file and applied last, because that is where `scripts/apply-schemas.sh`
+ * registers it: the columns describe a judgement, so they arrive after the table and its earlier
+ * additions exist.
+ */
+const JUDGEMENT_SQL = await readFile(
+  new URL("../../../../db/migration_contradiction_judgement.sql", import.meta.url),
+  "utf-8",
+);
+
 /** The two files an operator's database applies, in registration order, to reach this shape. */
-const UPGRADE_SQL = `${MIGRATION_SQL}\n${RESOLUTION_SQL}`;
+const UPGRADE_SQL = `${MIGRATION_SQL}\n${RESOLUTION_SQL}\n${JUDGEMENT_SQL}`;
 
 /** The columns the table must carry, in the order `information_schema` lists them. */
 const EXACT_COLUMNS = [
   "class",
+  "classification",
+  "confidence",
   "evidence_fingerprint",
+  "explanation",
   "finding_id",
   "first_seen_at",
   "last_seen_at",
@@ -87,6 +102,7 @@ const EXACT_COLUMNS = [
   "resolved_at",
   "rule",
   "runs",
+  "severity_band",
   "stack_id",
   "status",
   "subject",
@@ -121,6 +137,11 @@ const FINDING: ContradictionFindingInput = {
   class: "relationship",
   subject: "USES",
   message: "USES carries two values the assessor judged contradictory.",
+  // The judgement itself (S3): what the model answered, which used to be dropped before the write.
+  confidence: 0.91,
+  classification: "direct_contradiction",
+  severityBand: "severe",
+  explanation: "direct_contradiction: left open by the guards (unknown-cardinality); severity band severe",
 };
 
 /** A second finding of the same assessment, with an id that sorts after {@link FINDING}'s. */
@@ -134,6 +155,8 @@ const OTHER_FINDING: ContradictionFindingInput = {
 const JUDGED_AGAIN: ContradictionFindingInput = {
   ...FINDING,
   message: "USES carries two values the assessor judged contradictory on the second compile.",
+  // A fresh judgement: the row's opinion follows the LATEST assessment, unlike `first_seen_at`.
+  confidence: 0.72,
 };
 
 /** Run `work` against this process's database through a client that outlives the statements. */
@@ -260,6 +283,13 @@ describe("what a re-assessment preserves", () => {
     expect(second.subject).toBe(FINDING.subject);
     // The verdict's own words follow the latest assessment.
     expect(second.message).toBe(JUDGED_AGAIN.message);
+    // And so does the judgement it recorded, which is the half the row used to lose entirely (S3).
+    expect([second.confidence, second.classification, second.severityBand]).toEqual([
+      JUDGED_AGAIN.confidence,
+      FINDING.classification,
+      FINDING.severityBand,
+    ]);
+    expect(second.explanation).toBe(FINDING.explanation);
     // The evidence reference follows the graph that was judged.
     expect(second.evidenceFingerprint).toBe(FINGERPRINT_TWO);
   });

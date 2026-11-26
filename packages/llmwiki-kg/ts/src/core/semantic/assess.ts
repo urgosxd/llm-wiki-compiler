@@ -52,13 +52,16 @@
  * carried onto the assessment verbatim and read by nothing here, so a confident answer
  * buys no authority over the guards or the policy (S10).
  *
- * ## The severity answer is observable through its effect, and only through it
+ * ## The severity answer is observable through its effect, and through its band
  *
- * S2 closes {@link SemanticConflictAssessment}, so no severity field may be added to
- * it. The Score answer reaches the caller through the recommendation the policy
- * derives from its band, and through the band named in `explanation`; the value is
- * read off {@link SEVERITY_BANDS} by INDEX and never restated as a number, so the
- * ordered scale stays the only table and nothing can drift from it (L3, L9, L13).
+ * The Score answer reaches the caller through the recommendation the policy
+ * derives from its band, through the band named in `explanation`, and through the
+ * `severityBand` the assessment carries. That last field was added when the eslint
+ * lint rule needed it: a finding's severity is now DERIVED from the band
+ * (`core/lint/semantic-judgement.ts`), and prose is not a value anything downstream
+ * may key on. The value is read off {@link SEVERITY_BANDS} by name and never restated
+ * as a number, so the ordered scale stays the only table and nothing can drift from
+ * it (L3, L9, L13).
  *
  * ## What the assessment says about the pair
  *
@@ -356,6 +359,9 @@ export async function assessSemanticConflict(
     claimBId: input.claimB.id,
     classification,
     confidence: classificationAnswer.confidence,
+    // The band the Score question answered, carried as a value rather than only inside the
+    // explanation below: a finding's severity is derived from it (`core/lint/semantic-judgement.ts`).
+    severityBand,
     evidenceIds: [...evidenceIds],
     explanation: buildExplanation(classification, guards, severityBand),
     recommendation: recommendSemanticAction({

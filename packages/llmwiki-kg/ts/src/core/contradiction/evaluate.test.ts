@@ -113,7 +113,9 @@ describe("runContradictionEngine: one candidate, exactly one decision (S6, S8)",
     );
 
     expect(results.assessments).toHaveLength(1);
-    expect(results.severity).toEqual({ minConfidence: 0, assessedFindings: 1, keptFindings: 1, droppedFindings: 0 });
+    // The floor is the house default, which is now the reported-confidence threshold rather than
+    // zero: the answer's own confidence (0.9) clears it, so nothing about this case's subject moved.
+    expect(results.severity).toEqual({ minConfidence: 0.7, assessedFindings: 1, keptFindings: 1, droppedFindings: 0 });
     expect(client.requests).toHaveLength(1);
     expect(results.assessments[0]?.assessment.evidenceIds).toEqual([]);
   });
