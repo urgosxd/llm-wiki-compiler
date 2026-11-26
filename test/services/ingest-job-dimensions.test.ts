@@ -228,19 +228,25 @@ function reportOf(job: IngestJob | undefined): readonly DimensionOutcome[] {
   return job?.dimensions ?? [];
 }
 
-/** The one sentence a refusal settles with, quoted from the coordinator's own constant. */
-const REFUSAL_MESSAGE = "ingest blocked: a high threat requires human review";
-
 /**
  * The per-dimension report of a run a `kg`-origin HIGH refused.
  *
  * `failed` for both and never `succeeded`: the refusal is the transaction's ROLLBACK, so the writes
  * ran and no row survived, which is a different fact from a dimension that never wrote.
+ *
+ * The sentence is a PARAMETER rather than a constant because a refusal's wording now depends on
+ * whether its causes are holdable: this fixture carries no provenance, so it is refused structurally
+ * and the sentence names the findings and their exits (`odd/tasks/wiki-hold-structural-refusal.md`
+ * S2). Passing the settled sentence in keeps the claim being made — every dimension reports the one
+ * reason the run settled with — without a second copy of prose that is free to drift.
+ *
+ * @param message - The sentence the settled run carried.
+ * @returns One entry per known dimension, both failed with that sentence.
  */
-function refusedReport(): readonly DimensionOutcome[] {
+function refusedReport(message: string): readonly DimensionOutcome[] {
   return [
-    { name: "wiki", status: "failed", error: REFUSAL_MESSAGE },
-    { name: "kg", status: "failed", error: REFUSAL_MESSAGE },
+    { name: "wiki", status: "failed", error: message },
+    { name: "kg", status: "failed", error: message },
   ];
 }
 
@@ -459,14 +465,17 @@ describe("the lint phase a settled job carries (S2)", () => {
 
     // The refusal is a real failed settle, with the refusal's own sentence.
     expect(settled?.ingest.status).toBe("failed");
-    expect(settled?.ingest.error).toBe(REFUSAL_MESSAGE);
+    const refusalMessage = settled?.ingest.error ?? "";
+    expect(refusalMessage).toMatch(/^ingest blocked: refused by /);
+    expect(refusalMessage).toContain(FIXTURE_HIGH_THREAT);
+    expect(refusalMessage).toContain("accept_finding");
     // `["wiki", "kg"]`, where a refusal taken BEFORE the transaction would have left this EMPTY,
     // and that difference is not a bug in the assertion: a `kg`-origin refusal is decided INSIDE
     // the transaction, so both dimensions' writes executed and the refusal IS the rollback that
     // discarded them. Durability now rests on that rollback rather than on an early exit, which is
     // the observable trace of the `item 1` downgrade, and it is why both report `failed` below.
     expect(commits).toEqual(["wiki", "kg"]);
-    expect(reportOf(settled)).toEqual(refusedReport());
+    expect(reportOf(settled)).toEqual(refusedReport(refusalMessage));
     expect(settled?.lint).toEqual(REFUSED_LINT);
     // Key presence again: a zero is the shape that must not come back.
     expect(Object.keys(settled?.lint?.findingsByThreat ?? {})).toEqual(["HIGH"]);

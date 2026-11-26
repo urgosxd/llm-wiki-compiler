@@ -220,7 +220,13 @@ describe("a KG-origin HIGH refuses the ingest (S6, S11)", () => {
     expect(INGEST_BLOCKED_BY_THREAT_MESSAGE).toBe(
       "ingest blocked: a high threat requires human review",
     );
-    expect(error.message).toBe(INGEST_BLOCKED_BY_THREAT_MESSAGE);
+    // The sentence is NOT that constant here: the fixture carries no provenance, so the refusal is
+    // STRUCTURAL and says so — it names the rule and the exits a token could not offer, and it mints
+    // nothing (`odd/tasks/wiki-hold-structural-refusal.md` S1, S2). The constant stays the HELD
+    // refusal's wording, which `wiki-hold-path-proof.test.ts` pins over the live route.
+    expect(error.message).toContain(FIXTURE_HIGH_THREAT);
+    expect(error.message).toContain("accept_finding");
+    expect(error.pending).toBeUndefined();
     // The refusal reuses the existing failure record rather than adding a second one (S6).
     expect(error).toBeInstanceOf(IngestDimensionFailure);
     expect(error.verdict.decision).toBe("review");

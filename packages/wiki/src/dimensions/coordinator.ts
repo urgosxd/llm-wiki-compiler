@@ -79,25 +79,22 @@
  *                                                 the findings that refused it. Only a `kg`-origin
  *                                                 `HIGH` reaches it: the wiki dimension has no
  *                                                 blocking tier, so its findings are reported and
- *                                                 never decide a run (see {@link BLOCKING_DIMENSIONS}).
+ *                                                 never decide a run (see `eligibleOf` in
+ *                                                 `./blocking-eligibility.ts`).
  */
 
 import { sql } from "drizzle-orm";
-import { lintVerdict, type DatabaseHandle, type LintDecision, type LintVerdict } from "@repo/foundation";
+// Kept to one line: this file is at the effective-line cap, and a spread import costs six of them.
+import { isHoldable, lintVerdict, type DatabaseHandle, type LintDecision, type LintVerdict } from "@repo/foundation";
 import type { LintResult } from "../linter/types.js";
 import type { IdentifiedLintResult } from "../linter/finding-id.js";
-import {
-  reconcileWithReport,
-  stampedDimensionOf,
-  stampedFindingsOf,
-  type DimensionFinding,
-} from "./provenance.js";
+import { CLASSIFIER_DIMENSION, eligibleOf, structuralRefusalMessageOf } from "./blocking-eligibility.js";
+import { reconcileWithReport, stampedFindingsOf, type DimensionFinding } from "./provenance.js";
 import type {
   AfterCommitEffect,
   CommittedWrite,
   Dimension,
   DimensionInput,
-  DimensionName,
   PreparedWrite,
 } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
@@ -145,60 +142,6 @@ interface DimensionRun {
    */
   failure: string | undefined;
 }
-
-/**
- * The dimensions whose findings may form a blocking verdict.
- *
- * ONE member, and it is the requirement: the wiki dimension has no `HIGH` tier, so only the KG can
- * report a finding that refuses an ingest. A dimension listed here can block; a dimension absent
- * from it is reported and never blocks, which is the safe side of the default to forget.
- */
-// @cite-anchor: blocking-dimensions
-const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
-
-/**
- * The dimension a classifier's findings belong to.
- *
- * `classifyThreats` is the WIKI linter's output - `services/ingest/service.ts` forwards it, and its
- * default supplier is `classifyDocumentThreats` (`services/ingest/classify-document.ts`), which runs
- * ONE rule - `checkPageMalformedCitations` over a single page - and is not the whole wiki linter -
- * so its findings are wiki-origin: folded into the same report as a dimension's own, and ineligible
- * to form a verdict for the same reason. No wiki-side contradiction engine exists and
- * the wiki dimension cannot produce a contradiction finding at all, which is exactly why it is
- * absent from {@link BLOCKING_DIMENSIONS}: only the KG may emit `HIGH`. That is why the classifier's
- * list can no longer refuse anything, and why the pre-transaction refusal is gone rather than left
- * unreachable.
- */
-// @cite-anchor: classifier-dimension
-const CLASSIFIER_DIMENSION: DimensionName = "wiki";
-
-/**
- * Whether a finding carrying this provenance may form a blocking verdict.
- *
- * A finding that carries NO provenance - a hook that answered with an object it rebuilt from
- * nothing - is NOT eligible: a refusal whose origin cannot be stated is exactly what this gate
- * exists to prevent. That is the safe direction, because an unstated origin may be the wiki, and
- * the wiki dimension never blocks (S1).
- *
- * @param dimension - The dimension that produced the finding, or `undefined` when unknown.
- * @returns `true` only for a dimension in {@link BLOCKING_DIMENSIONS}.
- */
-function mayFormBlockingVerdict(dimension: DimensionName | undefined): boolean {
-  // @cite-anchor: may-form-blocking-verdict
-  return dimension !== undefined && BLOCKING_DIMENSIONS.includes(dimension);
-}
-
-/**
- * The BLOCKABLE part of a report: the findings a verdict may be formed from.
- *
- * ONE rule, read by the two branches of {@link reviewedFindings} and by
- * {@link classifierLintObservation}: a second spelling of "what may block" is a second gate.
- *
- * @param findings - The report, in its own order, each finding either stamped or not.
- * @returns The findings whose provenance is in {@link BLOCKING_DIMENSIONS}, in report order.
- */
-const eligibleOf = (findings: readonly LintResult[]): readonly LintResult[] =>
-  findings.filter((finding) => mayFormBlockingVerdict(stampedDimensionOf(finding)));
 
 /**
  * Record what one dimension's commit reported, stamping its findings with its own name HERE.
@@ -373,7 +316,8 @@ export interface IngestLintObservation {
    * was computed from.
    *
    * That difference IS the rule: {@link IngestLintObservation.decision} is derived from the
-   * BLOCKABLE subset alone (the findings whose provenance is in {@link BLOCKING_DIMENSIONS},
+   * BLOCKABLE subset alone (the findings whose provenance is in `BLOCKING_DIMENSIONS`,
+   * `./blocking-eligibility.ts`),
    * `kg` today), while a wiki-origin finding — the classifier's own output included
    * ({@link CLASSIFIER_DIMENSION}) — is carried here. So `decision: "proceed"` beside a
    * NON-EMPTY `findings` is the rule working, not an inconsistency.
@@ -401,7 +345,7 @@ export class IngestDimensionFailure extends Error {
 }
 
 /**
- * The one spelling of the refusal a `review` verdict produces.
+ * The one spelling of the HELD refusal a `review` verdict produces.
  *
  * Declared once, as a constant, because three parties name this string and none of them may own
  * its wording: the error's message, a test that asserts it character for character, and an
@@ -411,6 +355,11 @@ export class IngestDimensionFailure extends Error {
  * It says what happened and what unblocks it, and it deliberately carries no count: how many
  * findings caused the refusal is named by {@link IngestBlockedByThreat.verdict}, which the caller
  * holds, so a count in the prose would be a second copy of a value that is already there.
+ *
+ * It is the DEFAULT and not the only sentence, because a refusal whose causes cannot be HELD has a
+ * different thing to say: nothing is waiting to be resolved, so it names its findings and the exits
+ * a token could not offer (`structuralRefusalMessageOf`, `./blocking-eligibility.ts`). What a client
+ * branches on is `pending`, never this prose.
  */
 export const INGEST_BLOCKED_BY_THREAT_MESSAGE =
   // @cite-anchor: blocked-by-threat-message
@@ -436,15 +385,20 @@ export class IngestBlockedByThreat extends IngestDimensionFailure {
    * @param verdict - The findings that refused the run.
    * @param dimensionRuns - Per-dimension state, exactly as before this payload existed.
    * @param pending - The durable record's token, keys and remediation, when the run was HELD.
-   * Omitted when no hold hook was supplied, so every refusal that existed before the hold seam
-   * keeps its shape and a caller that reads only `verdict` is unaffected.
+   * Omitted when no hold hook was supplied, and also whenever the causes are not holdable at all
+   * (see {@link blockOnVerdict}), so every refusal that existed before the hold seam keeps its
+   * shape and a caller that reads only `verdict` is unaffected.
+   * @param message - The sentence the refusal carries. Defaults to the constant above, which is the
+   * HELD (and unheld-but-holdable) wording; a STRUCTURAL refusal passes its own, because it has to
+   * name the findings and the exits a token could not offer.
    */
   constructor(
     readonly verdict: LintVerdict<LintResult>,
     dimensionRuns: readonly DimensionRunReport[],
     readonly pending?: ReviewHoldPending,
+    message: string = INGEST_BLOCKED_BY_THREAT_MESSAGE,
   ) {
-    super(INGEST_BLOCKED_BY_THREAT_MESSAGE, {}, dimensionRuns);
+    super(message, {}, dimensionRuns);
     this.name = "IngestBlockedByThreat";
   }
 }
@@ -785,7 +739,8 @@ interface ReviewedFindings {
   readonly findings: readonly LintResult[];
   /**
    * The survivors a blocking verdict may be formed from: the `kg`-origin ones (see
-   * {@link BLOCKING_DIMENSIONS}). Every finding is reported; only these can decide the run.
+   * `BLOCKING_DIMENSIONS`, `./blocking-eligibility.ts`). Every finding is reported; only these can
+   * decide the run.
    *
    * COMPUTED BY {@link eligibleOf} IN EVERY PRODUCER, never recomputed by a reader, so the verdict
    * and the object it is formed from travel together — which is what `docs/high-threat-resolutions.md`
@@ -815,7 +770,7 @@ interface ReviewedFindings {
  * PROVENANCE SURVIVES THIS PASS, and it survives as DATA. {@link stampedFindingsOf} stamps the
  * report once, and each stamped copy still carries the `dimension` recorded by the run that produced
  * the finding ({@link DimensionFinding}), so the gate reads a survivor's origin off the value in
- * hand ({@link stampedDimensionOf}). NOTHING HERE DEPENDS ON OBJECT IDENTITY: the answer is
+ * hand (`stampedDimensionOf`, `./provenance.ts`). NOTHING HERE DEPENDS ON OBJECT IDENTITY: the answer is
  * reconciled with the report by the stable `id` every candidate carries
  * ({@link reconcileWithReport}), so a hook that answers with copies is answered for by the findings
  * they name, and a hook that answers with objects naming nothing is reported and can never block —
@@ -891,7 +846,7 @@ interface VerdictFold {
  * tier, so a wiki finding that declared `HIGH` tomorrow would be REPORTED and could not decide the
  * run; only the KG's `HIGH` refuses. Provenance travels with each finding from the run that
  * produced it ({@link DimensionFinding}) and is read off each surviving value
- * ({@link stampedDimensionOf}), so this gate never inspects a rule name, a prefix, an object's
+ * (`stampedDimensionOf`, `./provenance.ts`), so this gate never inspects a rule name, a prefix, an object's
  * identity or its position.
  *
  * ## Why the fold is not skipped for an empty report
@@ -1026,13 +981,24 @@ const stampClassifierFindings = (findings: readonly LintResult[]): readonly Dime
 /**
  * Turn a `review` verdict into the refusal, holding the write when a hook is supplied.
  *
- * Two shapes, and neither one commits:
+ * THREE shapes, and none of them commits:
  *
- *   - no hook: the prepared handles are discarded and the refusal is exactly what it was before
- *     the seam existed (no `pending` payload);
- *   - a hook: the hold is built, the hook is awaited so the record is durable BEFORE the throw
- *     (S4), the handles are discarded because the in-process resources must be released even
- *     though the serializable handle now lives in the record, and the refusal carries the token.
+ *   - a cause that is not a PERSISTED JUDGEMENT: the prepared handles are discarded and the refusal
+ *     is STRUCTURAL — no `pending` payload and no record, because there is nothing a token could
+ *     name. Answering such a finding means changing the document or the declaration, so a token
+ *     minted for it could never lift the block it was minted for (S1, S2, S6 of
+ *     `odd/tasks/wiki-hold-structural-refusal.md`);
+ *   - a holdable verdict and no hook: the prepared handles are discarded and the refusal is exactly
+ *     what it was before the seam existed (no `pending` payload, the default message);
+ *   - a holdable verdict and a hook: the hold is built, the hook is awaited so the record is durable
+ *     BEFORE the throw (S4), the handles are discarded because the in-process resources must be
+ *     released even though the serializable handle now lives in the record, and the refusal carries
+ *     the token.
+ *
+ * THE STRUCTURAL BRANCH IS THE ONLY FAIL-CLOSED ONE, and that is deliberate: `isHoldable` answers
+ * true for a written `provider-judgement` and for nothing else, so an absent provenance mints no
+ * token rather than guessing one. A refusal with no answer surface is recoverable by editing a
+ * document; a token naming a record nobody wrote is not.
  *
  * A hook that throws FAILS CLOSED: the hold never became durable, so nothing may commit and every
  * prepared handle is released before the hook's own error reaches the caller. That error is
@@ -1054,6 +1020,11 @@ async function blockOnVerdict(
   holdForReview: HoldForReview | undefined,
 ): Promise<never> {
   // @cite-anchor: block-on-verdict
+  if (!verdict.causes.every(isHoldable)) {
+    await discardPreparedWrites(runs);
+    const message = structuralRefusalMessageOf(verdict);
+    throw new IngestBlockedByThreat(verdict, runReportsOf(runs), undefined, message);
+  }
   if (holdForReview === undefined) {
     await discardPreparedWrites(runs);
     throw new IngestBlockedByThreat(verdict, runReportsOf(runs));

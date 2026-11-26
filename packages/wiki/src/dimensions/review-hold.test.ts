@@ -66,7 +66,12 @@ function highFinding(overrides: Partial<LintResult> = {}): LintResult {
     message: "the page asserts two incompatible things",
     threat: "HIGH",
     ...overrides,
-  };
+    // The provenance a HELD block requires (`odd/tasks/wiki-hold-structural-refusal.md` S1): this
+    // fixture is a semantic contradiction, the only kind of finding a resolution record can name.
+    // Cast because `LintResult` declares no `tier` — the wiki reads provenance per RULE — while a
+    // finding the KG reports carries one, and the hold's predicate reads it off the value.
+    tier: "provider-judgement",
+  } as LintResult;
 }
 
 /** The primary blocking finding, so the hold is keyed on it first. */

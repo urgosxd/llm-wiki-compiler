@@ -41,6 +41,16 @@
  * `packages/api/src/tier-vocabulary.test.ts` still pins the seam itself, so the mechanism is
  * exercised whether or not a run happens to produce one of those findings.
  *
+ * ## Why blocking is one question and HOLDING is two
+ *
+ * A `HIGH` refusing a run and a `HIGH` being recorded as a block a token answers are different
+ * outcomes, and a single door can offer both. Only a door that can ANSWER the block needs to tell
+ * them apart: a run refused in place has nothing to hold, because the write is rolled back and
+ * re-running the detector is the fix. So {@link isHoldable} asks its own, narrower question — is
+ * there a stored record a token can name — and answers it from the finding's provenance, which
+ * `blocks` deliberately ignores. The two together are what keeps a minted token from promising a
+ * record that does not exist (`odd/tasks/wiki-hold-structural-refusal.md` S1).
+ *
  * ## Why `causes` is a tuple, and why it is not a convention
  *
  * A blocked verdict that cannot name its cause is a refusal with no reason: a caller told "review"
@@ -135,6 +145,43 @@ export type LintVerdict<T> =
  * @returns True when the finding's threat is the blocking one.
  */
 const blocks = (finding: ThreatBearing): boolean => threatOf(finding) === "HIGH";
+
+/**
+ * The provenance a HELD block requires: a judgement a store can name.
+ *
+ * Deliberately not exported. A second spelling of this value would be a second definition of the
+ * only tier a resolution token may point at, and the two would be free to disagree the first time
+ * either moved.
+ */
+const PERSISTED_JUDGEMENT_TIER = "provider-judgement";
+
+/**
+ * Whether one blocking finding is a PERSISTED JUDGEMENT — the only thing a resolution token can name.
+ *
+ * THE QUESTION IS NOT {@link blocks}'s. `blocks` answers "must a human act before this run may
+ * proceed", and it deliberately ignores `tier` (see its own doc) because after the vocabulary was
+ * unified a `HIGH` already means "grave judgement, act before proceeding". This one answers the
+ * narrower question a HOLD asks: is there a STORED record a token could name, and a decision could
+ * later be recorded against?
+ *
+ * The distinction is not pedantry, it is what keeps a refusal honest. A token promises "something is
+ * stored and waiting", which is true of an interpretive judgement a model reached about two stored
+ * assertions — that record exists, and a human's answer to it is only reachable through the token.
+ * It is false of a violation a rule DERIVED from stored rows: re-deriving it is the only way to
+ * answer it, nothing is withheld, and a token minted for it can never lift the block it named.
+ *
+ * SO THIS PREDICATE READS `tier` WHERE `blocks` DOES NOT, because the two questions differ. `tier` is
+ * already declared on {@link ThreatBearing} — optional, and a plain `string` — so nothing has to be
+ * added to any finding shape and this package still names no dimension's tier union.
+ *
+ * FAIL-CLOSED, and deliberately: an ABSENT tier is not holdable. An unstated provenance is exactly
+ * the case where a token could name nothing, so only a written `provider-judgement` answers true.
+ *
+ * @param finding - One finding the verdict named as a cause.
+ * @returns True only when the finding blocks AND carries the persisted-judgement provenance.
+ */
+export const isHoldable = (finding: ThreatBearing): boolean =>
+  blocks(finding) && finding.tier === PERSISTED_JUDGEMENT_TIER;
 
 /**
  * Classify a run's findings into the verdict the ingest acts on — the ONE producer of a verdict.

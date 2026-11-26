@@ -64,7 +64,13 @@ afterEach(async () => {
 });
 
 /**
- * One `kg`-origin finding exactly as `portFindings` emits it: `threat` kept, `contradiction` absent.
+ * One `kg`-origin finding the fold may HOLD: the blocking threat plus the judgement provenance.
+ *
+ * `threat` is the field `portFindings` forwards (`packages/wiki/src/dimensions/kg/index.ts`), and
+ * `tier` is the one it drops and a held block requires — a token names a STORED record, so only a
+ * persisted judgement is holdable (`odd/tasks/wiki-hold-structural-refusal.md` S1). This suite is
+ * about the pending surface, so its finding is the kind that reaches it; a structural `HIGH` is
+ * refused tokenlessly and is proved in `wiki-hold-path-proof.test.ts`.
  *
  * @returns The blocking finding this suite's verdict is formed from.
  */
@@ -75,7 +81,8 @@ function kgHighFinding(): LintResult {
     file: "entity:Alpha",
     message: "the graph states a claim the Stack's declaration forbids",
     threat: "HIGH",
-  };
+    tier: "provider-judgement",
+  } as LintResult;
 }
 
 /** The prepared write the fake `wiki` dimension holds; the shape `commit` consumes. */

@@ -178,7 +178,12 @@ function blockingFinding(): LintResult {
     threat: "HIGH",
     file: "sources/held-doc.md",
     message: "alpha states one value while beta states another",
-  };
+    // The provenance a HELD block requires (`odd/tasks/wiki-hold-structural-refusal.md` S1): this
+    // fixture is a semantic contradiction, which is the only kind of finding a resolution record can
+    // name. Cast because `LintResult` declares no `tier` — the wiki reads provenance per RULE — while
+    // a finding the KG reports carries one, and the hold's predicate reads it off the value.
+    tier: "provider-judgement",
+  } as LintResult;
 }
 
 /** A yellow finding: it must still commit, because only `review` refuses (S1). */

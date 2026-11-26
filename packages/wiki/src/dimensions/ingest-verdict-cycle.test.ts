@@ -32,11 +32,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { LintResult } from "../linter/types.js";
-import {
-  INGEST_BLOCKED_BY_THREAT_MESSAGE,
-  IngestBlockedByThreat,
-  ingestDimensions,
-} from "./coordinator.js";
+import { IngestBlockedByThreat, ingestDimensions } from "./coordinator.js";
 import { STACK_ID, effectsOf, harness } from "./finding-provenance.fixtures.js";
 
 /** The rule this unit demotes: the shipped id, so the case reads as the rule it is about. */
@@ -124,7 +120,12 @@ describe("a cycle no longer refuses an ingest (S4)", () => {
     if (!(refusal instanceof IngestBlockedByThreat)) {
       throw new Error(`ingest did not refuse with an IngestBlockedByThreat: ${String(refusal)}`);
     }
-    expect(refusal.message).toBe(INGEST_BLOCKED_BY_THREAT_MESSAGE);
+    // The refusal is TOKENLESS and says why: this fixture carries no provenance, so nothing is
+    // stored for a token to name and the sentence names the structural exits instead
+    // (`odd/tasks/wiki-hold-structural-refusal.md` S1, S2). The HELD wording is pinned by
+    // `review-hold.test.ts` and `wiki-hold-path-proof.test.ts`, where the causes are judgements.
+    expect(refusal.message).toContain(UNCHANGED_HIGH_RULE);
+    expect(refusal.pending).toBeUndefined();
     expect(refusal.verdict.decision).toBe("review");
     expect(refusal.verdict.causes.map((cause) => cause.rule)).toEqual([UNCHANGED_HIGH_RULE]);
   });

@@ -76,6 +76,7 @@ const EXPECTED_ROOT_EXPORTS = [
   "STACK_ID_PATTERN",
   "contradictionKeyOfIdentities",
   "evidenceFingerprintOfIdentities",
+  "isHoldable",
   "isStackId",
   "lintVerdict",
   "missingActiveColumnCause",

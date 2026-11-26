@@ -254,7 +254,7 @@ A reject answers `200` with `"outcome": "rejected"`, the record's keys and findi
 
 | Route | Status | Meaning |
 | --- | --- | --- |
-| `POST /api/ingest` | `409` `ingest_blocked_by_threat` | a `HIGH` threat stopped the ingest; the body carries the token |
+| `POST /api/ingest` | `409` `ingest_blocked_by_threat` | a `HIGH` threat stopped the ingest. `pending` names a token when every blocking finding is a stored judgement (a semantic contradiction); a STRUCTURAL cause answers `"pending": null` — nothing is waiting, and the fix is the document or the Stack's ontology declaration |
 | `GET …/resolutions` | `400` `invalid_request` | missing or malformed `stackId` |
 | both `POST …/{justify,reject}` | `200` | the decision was taken |
 | both | `400` `resolution_refused` / `malformed-token` | the token cannot name a record |

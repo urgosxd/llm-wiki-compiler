@@ -21,7 +21,7 @@ does supply one — it defaults to the wiki dimension's own classifier
 (`packages/wiki/src/services/ingest/service.ts#coordinator-options`) — and a `HIGH` arriving from THAT seam
 could not block even if the classifier declared one: a classifier's findings are wiki-origin
 (`packages/wiki/src/dimensions/coordinator.ts#classifier-dimension`), and only a `kg`-origin finding forms a blocking verdict
-(`packages/wiki/src/dimensions/coordinator.ts#blocking-dimensions`, whose list is `["kg"]` at `:157`).
+(`packages/wiki/src/dimensions/blocking-eligibility.ts#blocking-dimensions`, whose list is `["kg"]` at `:157`).
 The cycle rule's finding IS `kg`-origin and travels this path with its `threat` passed through
 (`packages/wiki/src/dimensions/kg/index.ts:862-877`), but at `MEDIUM` it proceeds; a reader CANNOT
 meet the block in a normal run today. The gate side is unchanged and still proven: `lintKgStack`
@@ -47,7 +47,7 @@ return fold.lintRan ? { decision: verdict.decision, findings: reviewed.findings 
 ```
 
 Two things in that block ARE the rule. `reviewed.eligible` is the `kg`-origin part of the
-report (`mayFormBlockingVerdict`, `packages/wiki/src/dimensions/coordinator.ts#may-form-blocking-verdict`), so a `HIGH` the wiki side
+report (`mayFormBlockingVerdict`, `packages/wiki/src/dimensions/blocking-eligibility.ts#may-form-blocking-verdict`), so a `HIGH` the wiki side
 declares is reported in `reviewed.findings` and never decides a run — that is why a passing
 run can carry a `proceed` decision beside a non-empty findings list. And the throw happens
 INSIDE the transaction body: `judgeCompiledState` is what `commitOrReport` runs through
@@ -263,7 +263,7 @@ again (`packages/wiki/src/mcp/resolution-tools.ts#ingest-blocked-refusal`).
 
 1. **A `kg`-origin `HIGH` blocks.** `lintVerdict(reviewed.eligible).decision === "review"`
    (`packages/wiki/src/dimensions/coordinator.ts#judge-compiled-state`), and `eligible` is the `kg`-origin part of the report alone
-   (`packages/wiki/src/dimensions/coordinator.ts#blocking-dimensions`, `packages/wiki/src/dimensions/coordinator.ts#may-form-blocking-verdict`): a `HIGH` the wiki side declares is reported and
+   (`packages/wiki/src/dimensions/blocking-eligibility.ts#blocking-dimensions`, `packages/wiki/src/dimensions/blocking-eligibility.ts#may-form-blocking-verdict`): a `HIGH` the wiki side declares is reported and
    proceeds. A blockable `HIGH` is blocked whether or not it is a contradiction — the user
    is always asked.
 2. **Already-decided findings are removed first.** The suppression filter runs BEFORE the

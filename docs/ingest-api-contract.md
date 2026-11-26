@@ -669,7 +669,7 @@ export interface IngestJobAccepted {
 | `503` | `{"error":{"code":"stack_lookup_failed","message":"Could not verify Stack '<id>': <detail>"}}` | `respond.ts:103-110` | **Must branch** — retryable infrastructure failure | Nothing |
 | `500` | `{"error":{"code":"internal_error","message":"<error.message>"}}` | `respondToThrow`, `api-resolutions.ts:145-156` | Fatal (surface the message) | **Possibly yes** — this is the generic catch; a failure after `ingestSource` began may have written the source file. Ingest is `writeStatus`-idempotent (`created`/`updated`/`unchanged`), so a retry is safe |
 | `409` | `{"error":{"code":"busy","message":"another mutation holds the lock for <root>; retry"}}` | `api-resolutions.ts:146-149` | **Must branch** — retryable lock contention | Nothing |
-| `409` | `{"code":"ingest_blocked_by_threat","message":"ingest blocked: a high threat requires human review","pending":{…}\|null}` | `api-resolutions.ts:125-133` | **Must branch** — the block is answerable (§8) | **Nothing** — the coordinator discards prepared writes before throwing (`packages/wiki/src/dimensions/coordinator.ts:971-999`) |
+| `409` | `{"code":"ingest_blocked_by_threat","message":"<sentence>","pending":{…}\|null}` | `api-resolutions.ts:125-133` | **Must branch** — a non-null `pending` is answerable (§5.9.1, §8.4); `null` is the STRUCTURAL refusal and carries no token | **Nothing** — the coordinator discards prepared writes before throwing (`packages/wiki/src/dimensions/coordinator.ts#block-on-verdict`) |
 | `503` | `{"error":{"code":"jobs_unavailable","message":"this host does not track ingest jobs"}}` | `api.ts:212-218` | **Must branch** — only on `async:true`, when no job registry is mounted | Nothing |
 | `500` | `{"error":{"code":"internal_error","message":"<MissingDimensionsPortError message>"}}` | `api.ts:227-233` via `respondToThrow` | Fatal — a wiring defect | Nothing |
 
@@ -1049,8 +1049,13 @@ built:
   throw new IngestBlockedByThreat(verdict, runReportsOf(runs), pending);
 ```
 
-The message is the one constant at `packages/wiki/src/dimensions/coordinator.ts:394-395`
-(`"ingest blocked: a high threat requires human review"`).
+The message is one of TWO sentences, and which one a client receives is the answer to "can I answer
+this?". A HELD block carries the constant at
+`packages/wiki/src/dimensions/coordinator.ts#blocked-by-threat-message`
+(`"ingest blocked: a high threat requires human review"`); a STRUCTURAL block carries a sentence
+that names the findings and their exits instead, built by `structuralRefusalMessageOf`
+(`packages/wiki/src/dimensions/blocking-eligibility.ts`) — see §8.4. Neither sentence is a contract
+to parse: `code` and `pending` are.
 
 *Shape derived from code, values illustrative* — this is the whole body a client gets:
 
@@ -1085,7 +1090,9 @@ Reading it out, key by key:
   (`review-hold.ts:95-101`).
 - `pending` may be `null` — the block is real even when nothing was held
   (`api-resolutions.ts:129-131`). A client must handle `null` and show "blocked, not answerable by
-  API" rather than guessing a token.
+  API" rather than guessing a token. A STRUCTURAL finding is the case that produces it: there is no
+  record for a token to name, so the answer is `null` and the sentence names the exits instead
+  (§8.4).
 
 > Note the two error envelopes on the **same** endpoint: `ingest_blocked_by_threat` is a
 > top-level `{code, message, pending}`, while every other error on `/api` is
@@ -1387,7 +1394,7 @@ only by a producer that declares one (a mild or a grave semantic judgement).
 | --- | --- | --- |
 | `LOW` | `proceed` | Ingest completes; the finding is reported by the lint surface, not by this response |
 | `MEDIUM` | `proceed` | **Proceeds**, and the finding is reported (`lint-verdict.ts:104-109`: "a medium threat is a report") |
-| `HIGH` | `review` | **Only from a `kg`-origin finding.** The verdict is formed over the blockable subset alone (`coordinator.ts:156`, `:910`), so a wiki-origin `HIGH` is REPORTED and the ingest proceeds; a blockable one makes the coordinator **discard prepared writes and throw** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat` with the `pending` payload; **nothing is written**, and the caller may justify and retry (`packages/wiki/src/dimensions/coordinator.ts:971-999`, `api-resolutions.ts:125-133`) |
+| `HIGH` | `review` | **Only from a `kg`-origin finding.** The verdict is formed over the blockable subset alone (`packages/wiki/src/dimensions/blocking-eligibility.ts`), so a wiki-origin `HIGH` is REPORTED and the ingest proceeds; a blockable one makes the coordinator **discard prepared writes and throw** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat`; **nothing is written** (`packages/wiki/src/dimensions/coordinator.ts#block-on-verdict`, `api-resolutions.ts:125-133`). `pending` is non-null — and the caller may justify and retry — only when every blocking finding is a PERSISTED JUDGEMENT (`tier: "provider-judgement"`); a deterministic `HIGH` is refused with `pending: null` and no token (§8.4) |
 | (no findings) | `proceed` | The ordinary shape: the report holds nothing blockable, so the verdict is `proceed` and the run settles (`coordinator.ts:908-913`) |
 
 ### 8.4 The `409` refusal path HAS a producer: a Stack's own declared requirement
@@ -1417,20 +1424,31 @@ finding, and which one a caller sees depends on the door it came through:
    finding's `kgf:` id, its rule, `HIGH threat`, its subject and the rule's own message, and offers
    the one resolution this side has: `accept_finding` by id, or fix the graph. There is nothing to
    resolve about a violation of the declaration — the document or the declaration is what changes.
-2. **The wiki ingest refuses and HOLDS, and the hold names a `res_` token.**
+2. **The wiki ingest refuses the SAME finding on the same terms, and mints no token.**
    `POST /api/ingest` folds what each dimension's commit recorded, the finding is `kg`-origin, and
-   `BLOCKING_DIMENSIONS = ["kg"]` (`packages/wiki/src/dimensions/coordinator.ts:157`) ADMITS
+   `BLOCKING_DIMENSIONS = ["kg"]` (`packages/wiki/src/dimensions/blocking-eligibility.ts`) ADMITS
    KG-origin findings to the verdict while excluding wiki-origin ones. So the coordinator discards
    the prepared writes, throws `IngestBlockedByThreat`, and the host answers
-   `409 ingest_blocked_by_threat` with `pending` carrying a `res_` token
-   (`packages/api/src/host/api-resolutions.ts`, `holdForReview: holdPendingResolution(root)` in
-   `packages/wiki/src/services/ingest/service.ts`). Nothing is written on this side either — the
-   transaction is rolled back — so a caller reading "hold" as "the rows landed and wait" is wrong:
-   what the token buys is a recorded decision, not stored content.
+   `409 ingest_blocked_by_threat` with `pending: null`
+   (`packages/api/src/host/api-resolutions.ts`, whose `pending: error.pending ?? null` never omits the
+   key). Nothing is stored on this side either — the transaction is rolled back — and nothing is
+   HELD: a token requires a PERSISTED JUDGEMENT (`tier: "provider-judgement"`), the one provenance a
+   resolution record can name, and a violation a deterministic rule re-derives from stored rows has
+   no such record. The sentence names the rule, its subject and the exits it actually has: fix the
+   document, correct the declaration, or `accept_finding` by the finding's `kgf:` id.
 
-The difference between the two is therefore the TOKEN and not the rollback. A client written for one
-of them is incomplete: handle `{detail}` (tokenless, fix-and-recompile) on the compile route, and
-`{code, message, pending}` (resolvable) on the wiki ingest.
+The difference between the two doors is therefore the `pending` KEY and not the rollback: the compile
+route answers `{detail}` with no `code` at all, and the wiki ingest answers a `code` beside
+`pending: null`. Both refuse a structural violation, both roll the write back, and neither offers
+anything to resolve.
+
+**What DOES offer a token is a grave semantic judgement**, and it does so on either route. The compile
+route answers `409 {"code":"compile_withheld_by_contradiction","pending":{"tokens":["res_…"]}}`
+after committing the rows it judged (§6.2), because there is no transaction left to roll back. The
+wiki door retains the same `pending` payload for a blocking finding whose provenance is
+`provider-judgement`; no shipped producer on that door reaches it today, because the KG dimension
+reads its findings through `lintKgStack`, which does not compose stored contradictions — stated here
+rather than left for a reader to infer from a branch nobody exercises.
 
 **Scope, stated because it surprises operators:** validation runs over the WHOLE Stack's projection
 (`odd/tasks/ontology-cardinality-requirements.md` S3, scope A), so ONE unmet requirement refuses

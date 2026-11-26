@@ -247,9 +247,13 @@ export { threatOf } from "#lint-threat";
  * value is here rather than only behind that path because it is the ONE producer of a verdict: a
  * consumer that had to reach into this package's internals for it would be writing a second route
  * to the same decision, and a second route is how two spellings of one decision start.
+ *
+ * `isHoldable` travels beside it because it qualifies the same verdict: a door that can record a
+ * block has to tell a refusal it can answer from one it cannot, and that question is asked about the
+ * very `causes` this verdict carries.
  */
 export type { LintDecision, LintVerdict } from "#lint-verdict";
-export { lintVerdict } from "#lint-verdict";
+export { isHoldable, lintVerdict } from "#lint-verdict";
 
 /**
  * The dimensions seam. Declared in `dimensions-port.ts` with the reasoning that says

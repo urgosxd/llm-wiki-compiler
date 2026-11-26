@@ -210,7 +210,12 @@ function blockingFinding(overrides: Partial<LintResult> = {}): LintResult {
     file: "sources/beta.md",
     message: "two pages assert incompatible things about the release gate",
     ...overrides,
-  };
+    // The provenance a HELD block requires (`odd/tasks/wiki-hold-structural-refusal.md` S1): this
+    // fixture is a semantic contradiction, the record the hold exists for. Cast because `LintResult`
+    // declares no `tier` — the wiki reads provenance per RULE — while a finding the KG reports does
+    // carry one, and the hold's predicate reads it off the value.
+    tier: "provider-judgement",
+  } as LintResult;
 }
 
 /** The key one finding resolves by: its own stamped id (S1). */
@@ -226,7 +231,8 @@ function plainFinding(): LintResult {
     threat: "HIGH",
     file: "sources/plain.md",
     message: "the page says nothing",
-  };
+    tier: "provider-judgement",
+  } as LintResult;
 }
 
 /** One decision, as the store records it: the key and the evidence fingerprint it covers (S10). */

@@ -119,7 +119,12 @@ describe("a suppressor that COPIES its survivors cannot open the gate (regressio
       ingestDimensions(db, STACK_ID, input, dimensions, { suppressResolved: copyEverything }),
     );
 
-    expect(error.message).toBe(INGEST_BLOCKED_BY_THREAT_MESSAGE);
+    // The refusal is TOKENLESS, and the sentence says why: this fixture carries no provenance, so
+    // no stored record exists for a token to name (`odd/tasks/wiki-hold-structural-refusal.md` S1).
+    // The HELD wording belongs to a holdable cause and is pinned in `review-hold.test.ts`.
+    expect(error.message).toContain(KG_HIGH_RULE);
+    expect(error.pending).toBeUndefined();
+    expect(error.message).not.toBe(INGEST_BLOCKED_BY_THREAT_MESSAGE);
     expect(error.verdict.decision).toBe("review");
     expect(error.verdict.causes.map((cause) => cause.rule)).toEqual([KG_HIGH_RULE]);
     expect(error.dimensionRuns.map((run) => run.state)).toEqual(["declined", "declined"]);

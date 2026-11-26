@@ -47,11 +47,7 @@ import {
   type ProvisionedStack,
 } from "../../../../test/fixtures/stack-harness.js";
 import { stripComments } from "../../../../test/fixtures/strip-comments.js";
-import {
-  INGEST_BLOCKED_BY_THREAT_MESSAGE,
-  IngestBlockedByThreat,
-  ingestDimensions,
-} from "./coordinator.js";
+import { IngestBlockedByThreat, ingestDimensions } from "./coordinator.js";
 // The recording handle is the one the two provenance pins also build their ingests from: it was
 // spelled out here and in both of them, and `fallow:ci` counted the copies as a clone group (L14 of
 // `odd/tasks/wiki-medium-only.md`). That module declares no findings, so this file's `HIGH`
@@ -289,12 +285,17 @@ function refusedIngest(stack: ProvisionedStack, root: string): Promise<unknown> 
  * Extracted because two cases assert the same three facts about a refusal - the class, the exact
  * message, and the causes - and a third copy is how one of them silently stops checking the message.
  *
+ * The message is the STRUCTURAL one because the fixture `HIGH` carries no provenance: a refusal
+ * whose causes are not persisted judgements mints no token and names the exits a token could not
+ * offer (`odd/tasks/wiki-hold-structural-refusal.md` S1, S2), so this helper reads the class and the
+ * block-free payload instead of the held wording it used to assert.
+ *
  * @param failure - The ingest's outcome, which must be a refusal.
  * @returns The refusal, for the case's own assertions.
  */
 async function refusalOf(failure: Promise<unknown>): Promise<IngestBlockedByThreat> {
   await expect(failure).rejects.toBeInstanceOf(IngestBlockedByThreat);
-  await expect(failure).rejects.toThrow(INGEST_BLOCKED_BY_THREAT_MESSAGE);
+  await expect(failure).rejects.toThrow(/^ingest blocked: refused by /);
   // Narrowed rather than asserted: `Promise<unknown>.catch` recovers the thrown value as `unknown`,
   // and an `as` here would let a payload of the wrong class reach the case's own assertions - the
   // two `expect`s above already fail the case, so this branch is a type guard, not a second check.
