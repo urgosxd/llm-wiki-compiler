@@ -1390,100 +1390,53 @@ only by a producer that declares one (a mild or a grave semantic judgement).
 | `HIGH` | `review` | **Only from a `kg`-origin finding.** The verdict is formed over the blockable subset alone (`coordinator.ts:156`, `:910`), so a wiki-origin `HIGH` is REPORTED and the ingest proceeds; a blockable one makes the coordinator **discard prepared writes and throw** `IngestBlockedByThreat` → the host answers `409 ingest_blocked_by_threat` with the `pending` payload; **nothing is written**, and the caller may justify and retry (`packages/wiki/src/dimensions/coordinator.ts:971-999`, `api-resolutions.ts:125-133`) |
 | (no findings) | `proceed` | The ordinary shape: the report holds nothing blockable, so the verdict is `proceed` and the run settles (`coordinator.ts:908-913`) |
 
-### 8.4 ⚠ CAVEAT — the `409` refusal path has NO producer in production today
+### 8.4 The `409` refusal path HAS a producer: a Stack's own declared requirement
 
-**No shipped lint rule feeds a `HIGH` threat into a verdict, so the `409 ingest_blocked_by_threat`
-path CANNOT fire: the deterministic rule that reports cycles, `kg.relationship-cycle`, is `MEDIUM`
-(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:123`), so a Stack whose stored relationships
-close a relationship type its ontology declares acyclic gets the cycle reported at `MEDIUM` and its
-ingest proceeds — no `409`, and no `pending` token. A client must still handle the `409`, because
-the path is wired and a future rule that declares `HIGH` reaches it (hypothetically: any KG rule
-whose finding carries `threat: "HIGH"`); what a client must NOT assume today is that a cycle is
-what produces one.**
+`kg.relationship-required-missing` (`packages/llmwiki-kg/ts/src/core/rdf/rules.ts`) declares
+`threat: "HIGH"` for an entity that does not carry a relationship count its Stack's ontology states
+(`odd/tasks/ontology-cardinality-requirements.md` S1, S2), and it is a DETERMINISTIC rule over
+stored rows. Both `409` paths below therefore fire in production, and they fire for that one rule:
+`kg.relationship-cycle` is still `MEDIUM`
+(`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:123`), so a cycle is reported and never
+refuses anything, and `kg.semantic-contradiction` (`provider-judgement`) supplies its `HIGH` after
+the commit, outside the verdict.
 
-The one shipped rule that DOES write `threat: "HIGH"` is `kg.semantic-contradiction`
-(`packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts:139`), and it is a
-`provider-judgement` rule: its findings are a vendor's assessment, not a deterministic reading of
-stored rows. It cannot produce a `409`, and the reason is structural rather than a matter of tier —
-the assessment runs AFTER the ingest commits (§6.2), so its findings are persisted and reported and
-never composed into the deterministic verdict, which means they never reach `lintVerdict` at all.
+Nothing about the tier changed to make this reachable: `threatForSeverity` still reads `LOW` at every
+severity (§8.2), so `HIGH` arrives only from a rule that WRITES it, and exactly one shipped
+deterministic rule does.
 
-Two independent facts decide it: whether any producer FEEDS the tier into the verdict, and the rule
-that a wiki-origin finding cannot block — which is why the classifier this path now DOES run by
-default is not a candidate even if it declared a `HIGH`.
+**Two consequences a client author must not conflate.** They are different answers to the same
+finding, and which one a caller sees depends on the door it came through:
 
-1. **No `HIGH` producer in the deterministic verdict, and derivation is never it.**
-   `threatForSeverity` reads `LOW` at every severity and never `HIGH` (§8.2), with `threatOf`
-   filling only what a rule left absent, so no severity reaches the tier, and the sole rule that DECLARES it
-   (`kg.semantic-contradiction`) is assessed outside the verdict rather than read by it. The
-   classifier the ingest service supplies by default is `threatClassifierOf`'s fallback —
-   `runOptions.classifyThreats ?? classifyDocumentThreats`
-   (`packages/wiki/src/services/ingest/service.ts:671-673`), applied into the coordinator's options
-   at `:656` and imported at `:71` — and it declares none; its findings are wiki-origin (2).
-2. **A wiki-origin `HIGH` could not block even if one existed.** The verdict is formed from the
-   `kg`-origin findings alone, and a classifier's findings are wiki-origin, so they are reported
-   and never decide a run.
+1. **The KG compile route refuses structurally, and it cannot be resolved.**
+   `POST /stacks/:stackId/documents/:doc_id/compile` answers
+   `409 {"detail": "<sentence>"}` — no `code`, no `pending`, no token
+   (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:593` sends it, and the gate's throw happens
+   INSIDE the write transaction — `refuseUnlessClear` in
+   `packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts` — so the whole write is rolled back). The sentence names the
+   finding's `kgf:` id, its rule, `HIGH threat`, its subject and the rule's own message, and offers
+   the one resolution this side has: `accept_finding` by id, or fix the graph. There is nothing to
+   resolve about a violation of the declaration — the document or the declaration is what changes.
+2. **The wiki ingest refuses and HOLDS, and the hold names a `res_` token.**
+   `POST /api/ingest` folds what each dimension's commit recorded, the finding is `kg`-origin, and
+   `BLOCKING_DIMENSIONS = ["kg"]` (`packages/wiki/src/dimensions/coordinator.ts:157`) ADMITS
+   KG-origin findings to the verdict while excluding wiki-origin ones. So the coordinator discards
+   the prepared writes, throws `IngestBlockedByThreat`, and the host answers
+   `409 ingest_blocked_by_threat` with `pending` carrying a `res_` token
+   (`packages/api/src/host/api-resolutions.ts`, `holdForReview: holdPendingResolution(root)` in
+   `packages/wiki/src/services/ingest/service.ts`). Nothing is written on this side either — the
+   transaction is rolled back — so a caller reading "hold" as "the rows landed and wait" is wrong:
+   what the token buys is a recorded decision, not stored content.
 
-The code that says (2), verbatim (`packages/wiki/src/dimensions/coordinator.ts:156`, `:167`,
-`:180-182`; three separate declarations, quoted in source order):
+The difference between the two is therefore the TOKEN and not the rollback. A client written for one
+of them is incomplete: handle `{detail}` (tokenless, fix-and-recompile) on the compile route, and
+`{code, message, pending}` (resolvable) on the wiki ingest.
 
-```ts
-const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
-
-const CLASSIFIER_DIMENSION: DimensionName = "wiki";
-
-function mayFormBlockingVerdict(dimension: DimensionName | undefined): boolean {
-  return dimension !== undefined && BLOCKING_DIMENSIONS.includes(dimension);
-}
-```
-
-The grep behind (1):
-
-```
-$ grep -rn "classifyThreats" --include=*.ts packages | grep -v '\.test\.'
-packages/wiki/src/dimensions/coordinator.ts:261:  readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
-packages/wiki/src/dimensions/coordinator.ts:938:    return (options.classifyThreats?.(input) ?? []).map((finding) => ({
-packages/wiki/src/services/ingest/service.ts:98:  readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
-packages/wiki/src/services/ingest/service.ts:610:    classifyThreats: runOptions.classifyThreats ?? classifyDocumentThreats,
-… plus doc comments and two forwards (`jobs/run.ts:101`, `:532`)
-```
-
-Every production supplier of that option is a DEFAULT and never a rule that declares a threat, and
-the two entry points into the coordinator pass no `runOptions` of their own:
-
-```
-$ grep -rn "ingestSourceWithDimensions(" --include=*.ts packages | grep -v '\.test\.'
-packages/wiki/src/services/ingest/jobs/run.ts:522:    const ingested = await ingestSourceWithDimensions(
-packages/wiki/src/services/ingest/service.ts:739:export async function ingestSourceWithDimensions(
-packages/wiki/src/services/ingest/service.ts:812:  const { result } = await ingestSourceWithDimensions(root, source, observer, env, stack, port);
-```
-
-`service.ts:812` is the `ingestSource` used by `POST /api/ingest` and `run.ts:522` is the async job
-runner; both omit the `runOptions` argument, so what runs is the wiki dimension's own classifier.
-
-**Two consequences a client author must not conflate:**
-
-1. The **hold seam is wired** in production — `holdForReview: holdPendingResolution(root)`
-   — so when a `HIGH` arrives from the KG, the `409` **will** carry `pending` with a token. Nothing
-   feeds one today: the cycle finding that used to is now `MEDIUM`
-   (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:123`), and the sole rule that declares
-   `HIGH` (`kg.semantic-contradiction`) supplies it after the commit, outside the verdict. What a
-   client must not infer from the wiring is a second block: the classifier and the hold are not it.
-2. The **KG compile's** own block (`IngestBlockedByVerdict` → `409 {"detail": …}`) is fed by the
-   same seam, and it does not depend on the host path at all: `lintKgStack` composes the verdict by
-   calling `lintVerdict`
-   (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158` is the call site, not the read site),
-   whose `threatOf(finding) === "HIGH"` filter (`packages/foundation/src/lint-verdict.ts:117`)
-   returns `review`; `refuseUnlessClear`
-   (`packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts#refuse-unless-clear`) turns that into
-   the `409` (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`). `lint-stack.ts:104-111`,
-   the comment on that field, marks it `UNREACHABLE TODAY` for the same reason — `kg.relationship-cycle`
-   reports its cycle at `MEDIUM`, and the sole rule that declares `HIGH`
-   (`kg.semantic-contradiction`) is assessed after the commit and never composed into this verdict —
-   so nothing feeds the `HIGH` filter, and no severity yields the tier
-   (`packages/foundation/src/lint-threat.ts:91-99`).
-
-Write the client for both blocks; do not ship a UX that depends on seeing one.
+**Scope, stated because it surprises operators:** validation runs over the WHOLE Stack's projection
+(`odd/tasks/ontology-cardinality-requirements.md` S3, scope A), so ONE unmet requirement refuses
+every compile of that Stack — including a compile that touches none of the offending entities — and
+every wiki ingest of that Stack as well. The default ontology declares no requirement (S4), so this
+begins the moment a human adds one to a Stack's declaration.
 
 ---
 
