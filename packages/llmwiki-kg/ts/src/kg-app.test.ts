@@ -4,14 +4,17 @@
  *
  * ## Why `list_stacks` is CALLED and not merely enumerated
  *
- * Four of the ten tools are HTTP clients of the KG API (`handlers.ts` fetches
+ * Four of the twelve tools are HTTP clients of the KG API (`handlers.ts` fetches
  * `${baseUrl}/stacks`, `/aks/v1/context`, `/aks/v1/traverse`, `/aks/v1/entities`);
  * `lint_kg` and `accept_finding` are the exceptions, reading the Stack's stored rows
  * directly — the detector and the repair path that receives only the id it reports.
  * `list_findings`, `graph_health` and `kg_maintenance` are the other exceptions and
  * read those same stored rows directly too: the bare list of the detector's findings,
  * the health measured over the graph they were measured on, and the three maintenance
- * operations. None of the five takes anything but a `stackId` from the caller.
+ * operations. `list_contradictions` and `resolve_contradiction` are exceptions by the same
+ * mechanism: the pair reads and writes `kg_contradiction_findings` through the package's own
+ * handle, and neither requests a provider. None of the five takes anything but a `stackId`
+ * from the caller.
  * A mount that enumerates but forwards to a `baseUrl` nobody listens on is
  * enumerable AND dead, so enumeration alone would have passed a criterion the
  * feature does not meet. `list_stacks` is the call under test because it reads
@@ -53,6 +56,7 @@ const EXPECTED_TOOLS = [
   "list_link_candidates",
   "list_stacks",
   "query_stack",
+  "resolve_contradiction",
   "traverse_stack",
 ];
 
@@ -60,7 +64,7 @@ const EXPECTED_TOOLS = [
 const HEALTH_BODY = { status: "ok", service: "aks-reference-server", version: "0.2.0" };
 
 describe("MCP over HTTP on the composed KG app", () => {
-  it("enumerates exactly the eleven tools through the wire", async () => {
+  it("enumerates exactly the twelve tools through the wire", async () => {
     await withApp(async (app) => {
       const client = await connect(app.origin);
       const { tools } = await client.listTools();
