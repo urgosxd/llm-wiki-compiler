@@ -67,31 +67,33 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 27 tools, and `list_stacks` answered by the wiki
+## The union: 28 tools, and `list_stacks` answered by the wiki
 
 The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's twelve (`MCP_TOOLS`,
-`packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose contradiction pair is declared in
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's thirteen (`MCP_TOOLS`,
+`packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose three contradiction tools are declared in
 `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`), minus the name both
-declare: **27 names**, with `list_stacks` advertised **once**. Four of the twelve graph tools are
-HTTP clients of the graph API; the other eight work on the Stack's stored rows instead — `lint_kg`,
-`list_findings` and `list_contradictions` read them, `graph_health` measures them,
-`list_link_candidates` proposes from them, `accept_finding` records one decision in them,
-`resolve_contradiction` records one verdict in them, and `kg_maintenance` runs the three
+declare: **28 names**, with `list_stacks` advertised **once**. Four of the thirteen graph tools are
+HTTP clients of the graph API; the other nine work on the Stack's stored rows instead — `lint_kg`,
+`list_findings`, `list_contradictions` and `list_contradiction_verdicts` read them, `graph_health`
+measures them, `list_link_candidates` proposes from them, `accept_finding` records one decision in
+them, `resolve_contradiction` records one verdict in them, and `kg_maintenance` runs the three
 maintenance operations the HTTP routes own. The three flow-parity tools are
 [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
 their own sections ([lint_kg](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire),
 [accept_finding](#accept_finding-the-repair-surface-that-records-a-decision)), and the
-contradiction pair has its own two
-([below](#list_contradictions-the-stored-contradictions-in-both-shapes) and
+contradiction surface has its own three
+([below](#list_contradictions-the-stored-contradictions-in-both-shapes),
+[below](#list_contradiction_verdicts-what-the-engine-was-billed-for) and
 [below](#resolve_contradiction-the-verdict-a-human-records)).
 
 The collision is resolved by name, not by ordering. `UNION_YIELDS_TO_WIKI` is the single
 literal `"list_stacks"` (`packages/llmwiki-kg/ts/src/mcp/union.ts:53`), and the graph's
 contribution is `MCP_TOOLS` filtered on it (`packages/llmwiki-kg/ts/src/mcp/union.ts:62-63`),
 so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg`, `accept_finding`, `list_findings`,
-`graph_health`, `kg_maintenance`, `list_link_candidates`, `list_contradictions` and
-`resolve_contradiction` join the surface while the graph's `list_stacks` does not.
+`graph_health`, `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
+`list_contradiction_verdicts` and `resolve_contradiction` join the surface while the graph's
+`list_stacks` does not.
 The **wiki** implementation answers, for three reasons:
 
 1. The 16 existing tools must not change behaviour, and the client that already talks to
@@ -113,7 +115,7 @@ A graph row carries an `ontology_verdict` (`accepted` or `rejected`, the `CHECK`
 `packages/llmwiki-kg/db/schema.sql:479-482` and `:507-509`), both classes are returned by
 default, and every tool states its position on that distinction. Silence is the defect
 this section closes: the three tools that return graph content carry `accepted_only`, and
-the eight that do not say why.
+the nine that do not say why.
 
 | Tool | `accepted_only` in the advertised `inputSchema` | Forwarded as | Position |
 | --- | --- | --- | --- |
@@ -127,6 +129,7 @@ the eight that do not say why.
 | `graph_health` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:444-453` is its whole schema) | — | excluded on purpose: a parameter that could hide one class would remove the only observability the report provides ([above](#the-health-report-measured-wide-and-served-on-both-transports)) |
 | `kg_maintenance` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:458-484` is its whole schema) | — | takes a Stack, a mode and an optional `confirm`, never a class: its three modes operate on stored rows, and none of them selects by verdict |
 | `list_contradictions` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/tools.ts`) | — | reads the contradiction rows, not graph rows: an entity finding and a relationship finding are both `kg_contradiction_findings` rows, and the table carries no verdict to narrow |
+| `list_contradiction_verdicts` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the contradiction EVALUATIONS, not graph rows: one row per candidate the engine was billed for, a withheld one included, and `kg_contradiction_verdicts` carries no graph verdict to narrow |
 | `resolve_contradiction` | absent (its whole schema is `stackId`, `findingId` and `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the contradiction rows, not graph rows: it records a status and an instant on one `kg_contradiction_findings` row and returns no rows to narrow |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
@@ -679,10 +682,13 @@ maintenance — has to be reachable over MCP as well as over HTTP (S2), so the r
 names. Each states what it is NOT as plainly as what it is, because every one of them sits beside a
 sibling a client could mistake it for.
 
-Two more — `list_contradictions` and `resolve_contradiction` — arrived with the contradiction
-engine rather than with the flow-parity work, and they are documented in this section for the same
-reason: the reader sits beside `list_findings` and answers a different population, so a client that
-mistook one for the other would read lint findings where it asked for stored contradictions, and
+Three more — `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` —
+arrived with the contradiction engine rather than with the flow-parity work, and they are
+documented in this section for the same reason: `list_contradictions` sits beside `list_findings`
+and answers a different population, so a client that mistook one for the other would read lint
+findings where it asked for stored contradictions; `list_contradiction_verdicts` sits beside
+`list_contradictions` and answers the EVALUATIONS rather than the findings, so a client that
+mistook one for the other would read a withheld judgement as a contradiction it has to resolve; and
 the resolver sits beside `accept_finding` and records a verdict about a row the lint does not
 derive, so a client that mistook one for the other would believe a contradiction had been repaired.
 
@@ -756,6 +762,56 @@ resolver's own sentence instead, because `[]` for a Stack that does not exist wo
 contradiction-free Stack that is not there. Over HTTP that refusal is the sibling routes' `404`, and
 an id that is not a UUID is the router's `422`. No LLM call is made on either transport and nothing
 is written.
+
+#### `list_contradiction_verdicts`: what the engine was billed for
+
+`list_contradiction_verdicts` answers the contradiction **evaluations** one Stack has stored, as a
+JSON array and nothing else (`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts` is its registry
+entry, the handler at `packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.ts`, the dispatch arm at
+`packages/llmwiki-kg/ts/src/mcp/dispatch.ts`). Its HTTP twin is
+`GET /stacks/:stackId/contradiction-verdicts`
+(`packages/llmwiki-kg/ts/src/routes/stacks-contradiction-verdicts.ts`), which serves the same payload
+unwrapped. Both read through ONE function, `readContradictionVerdicts`
+(`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`), and neither composes
+anything: the rows are that read's own `StoredContradictionVerdict` values, serialised.
+
+**A different table, because an evaluation is not a finding.** `kg_contradiction_findings` holds
+conclusions. A candidate the severity gate rejected produced none: the model answered, the answer was
+paid for, and the gate declined to report it. Recording it in the findings table would have needed a
+column saying "this row is not really a finding", and every reader that already treats those rows as
+findings — this page's `list_contradictions`, the flow's `contradiction_cases` operation,
+`accept_finding` — would have had to ask. `kg_contradiction_verdicts`
+(`migration_contradiction_verdicts.sql`, mirrored into GROUP 15 of `db/schema.sql`) holds ONE ROW PER
+BILLED EVALUATION, whether or not it became one, and `(stack_id, candidate_key)` is its idempotency
+mechanism for the findings table's reason: the candidate key is stable and order-independent, so a
+re-evaluation upserts, moves `last_seen_at` and increments `runs`.
+
+**What a rejected candidate used to be.** The assessment's counters — `withheld` (the severity gate
+dropped it) and `suppressed` (a multi-valued declaration settled it without a request) — say HOW MANY
+were filtered and never WHICH pair, with what classification, band, confidence or explanation, or
+whether it became a finding. Those counters are still on the outcome, and this table is the audit
+trail they could not give: `becameFinding` and `findingId` are what separate a rejected judgement
+from a confirmed contradiction.
+
+**What is deliberately ABSENT: a candidate that was never asked about.** The heuristics that run
+before a request — an undeclared class, a multi-valued predicate, an empty change set, the pair
+ceilings — bill nothing, so no model judged those candidates and none of them has a row here. "We
+paid and this is what came back" and "we never asked" are different facts, and a reader that
+conflated them would read a never-billed skip as a judgement.
+
+**Every column the row holds is served**, in the store's own order: `stackId`, `candidateKey`,
+`kind`, `rule`, `classification`, `severityBand`, `confidence`, `sufficiency`, `explanation`,
+`becameFinding`, `findingId`, `runs`, `firstSeenAt`, `lastSeenAt`. `kind` is which pass produced the
+evaluation — `edge-pair`, `node-node` or `node-ontology` — and `rule` is the finding rule that pass
+raises (`kg.semantic-contradiction`, `kg.semantic-node-conflict`, `kg.semantic-type-mismatch`), so a
+client reads a verdict in the same vocabulary it reads a finding. The five judgement columns are
+nullable with no default, because absence is honest and a zero would read as an answer nobody gave.
+
+**The answers, told apart.** An empty array means this Stack's compiles billed nothing, which is a
+successful answer; a Stack id that names NO row is refused with the resolver's own sentence instead,
+because `[]` for a Stack that does not exist would report a Stack that never paid for a judgement.
+Over HTTP that refusal is the sibling routes' `404`, and an id that is not a UUID is the router's
+`422`. No LLM call is made on either transport and nothing is written.
 
 #### `resolve_contradiction`: the verdict a human records
 

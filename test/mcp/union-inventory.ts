@@ -6,7 +6,7 @@
  *
  * Two suites assert the same inventory for different reasons: `one-image-both-mcp-surfaces`
  * because the union's CONTENT is the feature (S3), and `mcp-auth-policy` because an authenticated
- * request must reach that same surface rather than a reduced one (S5). Two copies of a 27-name
+ * request must reach that same surface rather than a reduced one (S5). Two copies of a 28-name
  * array drift the moment a tool is added, and the copy that drifts silently weakens whoever kept
  * it — so the literal lives here and both suites import it.
  *
@@ -16,12 +16,13 @@
 
 /**
  * The union the one image must advertise, sorted: the 16 wiki tools this server registers plus the
- * twelve KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 27 names and not 28. The three KG
+ * thirteen KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
+ * implementation is the one that answers, so the union is 28 names and not 29. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`;
- * `list_contradictions` and `resolve_contradiction` came later, with the contradiction engine —
- * the reader and the resolver of the rows it persists — and are here for the same reason: both are
- * served by this image, so an inventory that omitted either would be a lie about the surface.
+ * `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` came later, with
+ * the contradiction engine — the reader, the reader of the evaluations it was billed for, and the
+ * resolver of the rows it persists — and are here for the same reason: all three are served by this
+ * image, so an inventory that omitted any of them would be a lie about the surface.
  *
  * SORTED IS LOAD-BEARING, not cosmetic. The union advertises in registration order (wiki tools
  * first, then this package's registry order, which puts `lint_kg` before `accept_finding` and both
@@ -46,6 +47,10 @@ export const EXPECTED_UNION_TOOLS: readonly string[] = [
   "kg_maintenance",
   "lint_kg",
   "lint_wiki",
+  // The STORED contradiction evaluations: one row per candidate the engine was BILLED for, the ones
+  // the confidence gate withheld included, so the answer it paid for is readable instead of merely
+  // counted (`mcp/contradiction-verdicts.ts`).
+  "list_contradiction_verdicts",
   // The STORED contradiction findings: the one reader of `kg_contradiction_findings`, served over
   // both transports (see `mcp/contradictions.ts`), so the table stops being write-only.
   "list_contradictions",

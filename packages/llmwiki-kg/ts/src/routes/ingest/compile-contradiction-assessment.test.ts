@@ -271,6 +271,8 @@ describe.skipIf(skipReason !== false)("a diff with no colliding pair is assessed
       // Nothing was withheld and nothing was settled by a declaration: the diff was judged clean.
       withheld: 0,
       suppressed: 0,
+      // And nothing was BILLED, so the audit trail is empty too: a clean graph costs no verdict row.
+      verdicts: [],
     });
     // Retrieval found no pair, so nothing was billed: "clean" costs nothing.
     expect(urls).toEqual([]);

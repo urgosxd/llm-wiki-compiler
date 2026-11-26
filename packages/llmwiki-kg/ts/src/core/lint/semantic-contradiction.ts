@@ -57,6 +57,8 @@ import {
 } from "../contradiction/neighbourhood-on-transaction.js";
 import { runContradictionEngine } from "../contradiction/evaluate.js";
 import type {
+  BilledEvaluation,
+  BilledEvaluationKind,
   CandidateAssessment,
   CandidateTruncation,
   NodeCandidateAssessment,
@@ -70,6 +72,7 @@ import { stampFindingIds } from "./finding-id.js";
 import { compareText } from "./findings.js";
 import type { KgFinding, KgIdentifiedFinding } from "./findings.js";
 import { judgedThreat } from "./semantic-judgement.js";
+import type { ContradictionVerdictInput } from "./contradiction-verdict-store.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { SeverityGateRecord } from "../contradiction/severity.js";
 
@@ -251,6 +254,91 @@ function nodeFindingOf(row: NodeCandidateAssessment): KgFinding {
 }
 
 /**
+ * The rule one pass's candidates would raise a finding under.
+ *
+ * Three passes, three rules, and the mapping is stated here because this module already owns the
+ * three rule ids: a verdict row reads in the same vocabulary a finding does, so a client that has
+ * read one surface can name the other without a second table of names.
+ *
+ * @param kind - Which pass produced the evaluation.
+ * @returns The rule id that pass raises its findings under.
+ */
+function ruleOf(kind: BilledEvaluationKind): string {
+  switch (kind) {
+    case "edge-pair":
+      return KG_SEMANTIC_CONTRADICTION_RULE;
+    case "node-node":
+      return KG_SEMANTIC_NODE_CONFLICT_RULE;
+    case "node-ontology":
+      return KG_SEMANTIC_TYPE_MISMATCH_RULE;
+  }
+}
+
+/**
+ * Projects one billed evaluation into the row the verdict store records (S3).
+ *
+ * Everything but the four identity and decision fields is the model's verbatim answer, and every
+ * absent one becomes `null` rather than a zero: a verdict whose answer carried no band was never
+ * asked the question, and `0` would read as an answer nobody gave.
+ *
+ * @param row - The candidate the classifier was asked about, with the gate's decision.
+ * @param finding - The stored finding, when the gate kept the evaluation.
+ * @returns The verdict row.
+ */
+function verdictOf(
+  row: BilledEvaluation,
+  finding: KgIdentifiedFinding | undefined,
+): ContradictionVerdictInput {
+  return {
+    candidateKey: row.candidate.key,
+    kind: row.kind,
+    rule: ruleOf(row.kind),
+    classification: row.assessment.classification,
+    severityBand: row.assessment.severityBand ?? null,
+    confidence: row.assessment.confidence,
+    sufficiency: row.assessment.sufficiency ?? null,
+    explanation: row.assessment.explanation ?? null,
+    becameFinding: finding !== undefined,
+    findingId: finding?.id ?? null,
+  };
+}
+
+/**
+ * The findings the severity gate kept and one verdict row per BILLED evaluation (S3).
+ *
+ * One pass over one list, so the finding a reader gets and the verdict the audit trail keeps can
+ * never disagree about which candidate fell on which side of the gate: the kept findings are the
+ * `reported` subset of the same list, in the same order, and the id each one carries is written onto
+ * its verdict rather than re-derived there.
+ *
+ * A candidate a heuristic or a ceiling removed before the request is not in the list at all — hence
+ * no verdict row: nothing was paid for it and no model judged it.
+ *
+ * @param stackId - The Stack the change set belongs to, which the ids are stamped with.
+ * @param evaluations - Every candidate the classifier was asked about, in pass order.
+ * @returns The identified findings, and the verdict rows for every evaluation.
+ */
+function findingsAndVerdicts(
+  stackId: string,
+  evaluations: readonly BilledEvaluation[],
+): {
+  readonly findings: readonly KgIdentifiedFinding[];
+  readonly verdicts: readonly ContradictionVerdictInput[];
+} {
+  const kept = evaluations
+    .filter((row) => row.reported)
+    .map((row) => (row.kind === "edge-pair" ? findingOf(row) : nodeFindingOf(row)));
+  const findings = stampFindingIds(stackId, kept);
+  let cursor = 0;
+  const verdicts = evaluations.map((row) => {
+    const finding = row.reported ? findings[cursor] : undefined;
+    if (row.reported) cursor += 1;
+    return verdictOf(row, finding);
+  });
+  return { findings, verdicts };
+}
+
+/**
  * The reason an unconfigured engine reports instead of findings (S4).
  *
  * A constant rather than a literal at each site, because it travels: the compile's report, its
@@ -284,6 +372,8 @@ type SemanticContradictionOutcome =
       readonly severity: SeverityGateRecord;
       /** Candidates a caller's multi-valued declaration settled without a request. */
       readonly suppressedCandidates: number;
+      /** One row per BILLED evaluation, kept or withheld, for the caller's transaction (S3). */
+      readonly verdicts: readonly ContradictionVerdictInput[];
     }
   | {
       /** The engine never ran, and this is the one reason this module can answer for it. */
@@ -333,16 +423,13 @@ async function assessSemanticContradictions(
         : { multiValuedPredicates: deps.multiValuedPredicates }),
     },
   );
-  // One stamping pass over both rules' findings, so an id is derived from the report's own order
-  // and no rule mints its own identity. The node findings are NOT a second store: they travel in
-  // the same assessment and reach `kg_contradiction_findings` through the same writer.
-  const findings = [
-    ...result.assessments.map(findingOf),
-    ...result.nodeAssessments.map(nodeFindingOf),
-  ];
+  // One stamping pass over the billed evaluations: the findings are the gate's kept subset of that
+  // same list, so the report and the audit trail cannot disagree about a candidate.
+  const { findings, verdicts } = findingsAndVerdicts(change.stackId, result.evaluations);
   return {
     kind: "assessed",
-    findings: stampFindingIds(change.stackId, findings),
+    findings,
+    verdicts,
     truncation: result.truncation,
     nodeTruncation: result.nodeTruncation,
     severity: result.severity,
@@ -401,6 +488,13 @@ export interface ContradictionAssessedFindings {
   readonly withheld: number;
   /** Candidate pairs a caller's multi-valued declaration settled without a request (S15). */
   readonly suppressed: number;
+  /**
+   * One row per BILLED evaluation, kept or withheld (S3).
+   *
+   * The findings above are the kept subset of this list, so a candidate the severity gate rejected
+   * is still here — which is the whole difference between "paid for and refused" and "never asked".
+   */
+  readonly verdicts: readonly ContradictionVerdictInput[];
 }
 
 /** An assessment that did not run, or did not run to a result, and why. */
@@ -499,6 +593,7 @@ export async function assessCommittedContradictions(
       truncated: dropped,
       withheld: assessed.severity.droppedFindings,
       suppressed: assessed.suppressedCandidates,
+      verdicts: assessed.verdicts,
     };
   } catch (error) {
     // Every failure on this stage is REPORTED: never rethrown, and never read as zero findings.

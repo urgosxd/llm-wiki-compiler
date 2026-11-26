@@ -359,6 +359,10 @@ export async function assessSemanticConflict(
     claimBId: input.claimB.id,
     classification,
     confidence: classificationAnswer.confidence,
+    // The vendor's own sufficiency answer, carried beside the confidence for the reason the band
+    // below is carried: it was paid for, it decides the recommendation, and a stored verdict that
+    // dropped it could not tell a weak judgement from an under-specified pair.
+    sufficiency,
     // The band the Score question answered, carried as a value rather than only inside the
     // explanation below: a finding's severity is derived from it (`core/lint/semantic-judgement.ts`).
     severityBand,

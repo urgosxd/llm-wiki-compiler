@@ -117,6 +117,12 @@ readonly SCHEMA_FILES=(
   # is what a fresh volume actually executes. Nullable on purpose: the columns describe a judgement,
   # and a deterministic producer has none.
   "packages/llmwiki-kg/db/migration_contradiction_judgement.sql"
+  # The contradiction VERDICTS: one row per billed evaluation, whether or not it became a finding.
+  # A sibling table and not a flag on the findings table, because a verdict is not a conclusion.
+  # Registered HERE, immediately after the three files that shape its sibling, because an operator
+  # file the runner never applies is a deployment that silently misses the table -- and it is ALSO
+  # mirrored into `schema.sql`, which is what a fresh volume actually executes.
+  "packages/llmwiki-kg/db/migration_contradiction_verdicts.sql"
   "packages/llmwiki-kg/db/migration_stack_ontology.sql"
   "packages/llmwiki-kg/db/migration_synthesize_descriptions.sql"
   # The inactivation flag for `stacks` (decision 1.3: deactivation is a flag, never a
@@ -189,6 +195,10 @@ readonly REQUIRED_TENANT_TABLES=(
   # could never fail on them: the policy was written, mirrored, and never verified.
   "public.kg_classification_log"
   "public.kg_contradiction_findings"
+  # The evaluations the engine was BILLED for, including the ones the severity gate rejected. Rows
+  # are one Stack's own candidate judgements, so a missing policy is a cross-tenant read of another
+  # Stack's spend. Absent from this list, `--check` could never fail on it.
+  "public.kg_contradiction_verdicts"
   "public.kg_evidence"
   "public.kg_finding_acceptances"
   "public.ontology_entities"

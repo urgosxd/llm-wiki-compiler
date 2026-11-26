@@ -42,12 +42,14 @@ type Assert<T extends true> = T;
  * Compile-time on purpose: the previous `Object.keys` pin enumerated a test-built literal, so it
  * could not see an added OPTIONAL field.
  *
- * It pins a LIST and not a closed door, and it has been widened once, deliberately: `severityBand`
+ * It pins a LIST and not a closed door, and it has been widened twice, deliberately: `severityBand`
  * was added by the engine-honesty unit (S3), because a finding's severity is now DERIVED from the
  * band the model answered (`core/lint/semantic-judgement.ts`) and the band survived only inside
- * `explanation`, as prose no consumer may key on. Every other S2 field is unchanged, and adding a
- * field still stops this file compiling until someone edits this line — which is the whole point of
- * writing the list out.
+ * `explanation`, as prose no consumer may key on; `sufficiency` was added by the same unit's third
+ * clause, because the vendor's own sufficiency answer was paid for, decided the recommendation, and
+ * reached no stored row — the sibling verdict table now writes it. Every other S2 field is
+ * unchanged, and adding a field still stops this file compiling until someone edits this line —
+ * which is the whole point of writing the list out.
  */
 export type _AssessmentKeysAreExact = Assert<
   Exact<
@@ -60,6 +62,7 @@ export type _AssessmentKeysAreExact = Assert<
     | "explanation"
     | "recommendation"
     | "severityBand"
+    | "sufficiency"
   >
 >;
 

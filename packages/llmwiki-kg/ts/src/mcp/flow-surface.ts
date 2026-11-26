@@ -464,13 +464,19 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         routes: [
           { method: "GET", path: "/stacks/:stackId/contradictions" },
           { method: "POST", path: "/stacks/:stackId/contradictions/:findingId/resolve" },
+          // The evaluations the findings were concluded from, on both transports. A route of its
+          // own rather than a field on the reader: a verdict is not a finding.
+          { method: "GET", path: "/stacks/:stackId/contradiction-verdicts" },
         ],
       },
       // BOTH directions of one operation, on ONE transport: the reader and the resolver. Written
       // here as two tools because that is what they are, and because the alternative — parking the
       // writer in `outOfFlow` — made the register say a flow operation's write half was not a flow
       // tool. The routes below are the same pair over HTTP.
-      mcp: { kind: "present", tools: ["list_contradictions", "resolve_contradiction"] },
+      mcp: {
+        kind: "present",
+        tools: ["list_contradictions", "list_contradiction_verdicts", "resolve_contradiction"],
+      },
     },
     {
       // SERVED on both transports. The MCP side is a real tool and NOT a declared twin of `lint_kg`:

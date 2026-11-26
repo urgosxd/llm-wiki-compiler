@@ -133,6 +133,15 @@ export interface SemanticConflictAssessment {
   /** How confident the classifier is in that classification; not correctness. */
   confidence: number;
   /**
+   * The sufficiency answer, P(the state carries enough context to decide), verbatim.
+   *
+   * Optional for the same reason {@link SemanticConflictAssessment.severityBand} is: the registry's
+   * assessment cache replays verdicts stored before this answer travelled. A producer that asked
+   * the question sets it, and it is what a stored verdict records beside the confidence so a later
+   * reader can tell a weak judgement from an under-specified pair.
+   */
+  sufficiency?: number;
+  /**
    * The severity band the Score question answered, on the ordered scale of
    * `SEVERITY_BANDS` (`questions.ts`).
    *

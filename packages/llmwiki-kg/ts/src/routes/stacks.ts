@@ -31,6 +31,7 @@ import {
 } from "./stack-request.js";
 import type { StackIdParse } from "./stack-request.js";
 import { listStackContradictions, resolveStackContradiction } from "./stacks-contradictions.js";
+import { listStackContradictionVerdicts } from "./stacks-contradiction-verdicts.js";
 import { toolPayload } from "./tool-payload.js";
 
 /**
@@ -683,6 +684,10 @@ export function createStacksRouter(
     "/:stackId/contradictions/:findingId/resolve",
     deps.wrap(resolveStackContradiction),
   );
+  // The EVALUATIONS those findings were concluded from: one row per candidate the engine was billed
+  // for, the withheld ones included. A route of its own rather than a field on the reader above, so
+  // a client cannot mistake a rejected judgement for a contradiction it has to resolve.
+  router.get("/:stackId/contradiction-verdicts", deps.wrap(listStackContradictionVerdicts));
 
   // Last, so it sees what any route above threw. See {@link handleMissingMigration} for
   // why the missing-migration refusal is answered here and nowhere else.

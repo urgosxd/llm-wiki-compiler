@@ -7,6 +7,7 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { acceptFinding } from "./accept-finding.js";
 import { listContradictions } from "./contradictions.js";
+import { listContradictionVerdicts } from "./contradiction-verdicts.js";
 import { resolveContradiction } from "./resolve-contradiction.js";
 import { graphHealth } from "./graph-health.js";
 import { kgMaintenance } from "./kg-maintenance.js";
@@ -81,6 +82,11 @@ export async function callTool(
       // The one production caller the contradiction table has, and the only route to a finding the
       // compile judged after its transaction had already committed.
       return listContradictions(args, dependencies);
+    case "list_contradiction_verdicts":
+      // What the engine was BILLED for, INCLUDING the candidates the severity gate withheld. A
+      // sibling reader and not a field on the one above: a finding is a conclusion, an evaluation is
+      // an answer, and folding them together would serve a rejected judgement as a contradiction.
+      return listContradictionVerdicts(args, dependencies);
     case "resolve_contradiction":
       // The verdict a human recorded about one of those rows. It writes `status` and `resolved_at`
       // through one store function and touches nothing else — no entity, no relationship, no

@@ -1,0 +1,206 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/mcp/contradiction-verdicts.test.ts
+ * @description S3 clause three, the READER: `list_contradiction_verdicts` serves what the engine
+ * PAID for, including the evaluations that became no finding.
+ *
+ * ## Why a sibling reader and never `list_contradictions`
+ *
+ * A finding and an evaluation are different things: one is a conclusion the store kept, the other
+ * is an answer that was billed whether or not it concluded anything. Folding them into one payload
+ * would make a client read a withheld candidate as a finding, which is exactly the confusion the
+ * counters `withheld` and `suppressed` could not resolve.
+ *
+ * ## Why the compile is DRIVEN, and nothing is inserted by hand
+ *
+ * The rows under test are the ones the product wrote: a real ingest, a real compile and the real
+ * engine door. A hand-inserted row would prove the reader can read what the test wrote.
+ *
+ * ## Why a connected client instead of a direct `callTool`
+ *
+ * A tool missing from `tools/list` would still answer a direct call, so the client asks the way an
+ * agent asks: one call proves the registry entry, the dispatch arm and the payload together.
+ */
+import { randomUUID } from "node:crypto";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+// FIRST import, and it must stay first: the provider layer reads `process.env` once.
+import "../core/extraction-provider-env.js";
+
+import request from "supertest";
+
+import {
+  citaPairNoNodeCandidates,
+  contradictionAnswer,
+} from "../core/contradiction/contradiction-test-fixtures.js";
+import {
+  disableEngine,
+  enableEngineTransport,
+} from "../core/contradiction/contradiction-transport-fixtures.js";
+import type { SystemOneAnswer } from "../core/contradiction/contradiction-transport-fixtures.js";
+import {
+  installFetchStub,
+  setToolResponse,
+  uninstallFetchStub,
+} from "../core/extraction-harness.js";
+import { connectMcpClient, payloadOf } from "../mcp-harness.js";
+import { buildApp } from "../routes/ingest/compile-verdict-refusal-fixtures.js";
+import {
+  compileUrl,
+  createDocument,
+  createStack,
+  database,
+  deleteFixtureRows,
+  ingestUrl,
+  skipReason,
+  useDomainPrefix,
+} from "../routes/ingest-harness.js";
+
+useDomainPrefix("contradiction-verdict-reader");
+
+/** The prose of the document every case ingests; the rows come from the answer, not from this. */
+const BODY = "El manual cita la política de retención y también la política de borrado.";
+
+/** The tool under test, spelled once so a rename cannot leave a case asking a dead name. */
+const TOOL = "list_contradiction_verdicts";
+
+/** A confidence the reporting gate withholds, so the row under test became no finding. */
+const WITHHELD_CONFIDENCE = 0.4;
+
+/**
+ * Every key one served verdict carries. A LIST, not a set: a column dropped on the way out is a
+ * fact nobody can reach, which is the defect this reader exists to close.
+ */
+const VERDICT_KEYS = [
+  "stackId",
+  "candidateKey",
+  "kind",
+  "rule",
+  "classification",
+  "severityBand",
+  "confidence",
+  "sufficiency",
+  "explanation",
+  "becameFinding",
+  "findingId",
+  "runs",
+  "firstSeenAt",
+  "lastSeenAt",
+];
+
+/** The engine's own answer, carrying the vendor confidence a case needs. */
+function systemOne(confidence: number): SystemOneAnswer {
+  return () =>
+    Promise.resolve(
+      new Response(JSON.stringify(contradictionAnswer(confidence)), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+}
+
+/**
+ * Ingest and compile one document with the engine on, so the table holds the compile's own rows.
+ *
+ * @param confidence - What the vendor answers, so a case can choose a reported or a withheld one.
+ * @returns The Stack the rows landed on.
+ */
+async function compiledStack(confidence = 0.9): Promise<string> {
+  const app = buildApp();
+  const extraction = citaPairNoNodeCandidates();
+  const stackId = await createStack();
+  const documentId = await createDocument(stackId, BODY);
+  setToolResponse([extraction]);
+  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+  enableEngineTransport(systemOne(confidence));
+  setToolResponse([extraction]);
+  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  return stackId;
+}
+
+/**
+ * Ask the reader, over the real MCP transport, what one Stack holds.
+ *
+ * @param stackId - The Stack the call names.
+ * @returns The served rows, as a client reads them.
+ */
+async function rowsOverMcp(stackId: string): Promise<ReadonlyArray<Record<string, unknown>>> {
+  const mcp = await connectMcpClient({ database: database() }, "contradiction-verdict-reader");
+  try {
+    const answer = await mcp.client.callTool({ name: TOOL, arguments: { stackId } });
+    expect(answer.isError).toBeUndefined();
+    return payloadOf(answer) as ReadonlyArray<Record<string, unknown>>;
+  } finally {
+    await mcp.close();
+  }
+}
+
+beforeEach(async () => {
+  await deleteFixtureRows();
+  installFetchStub();
+});
+
+afterEach(async () => {
+  disableEngine();
+  uninstallFetchStub();
+  await deleteFixtureRows();
+});
+
+describe.skipIf(skipReason !== false)("the verdict reader serves every column a row holds", () => {
+  it("serves every key one billed evaluation carries, in the store's own order", async () => {
+    const stackId = await compiledStack();
+    const rows = await rowsOverMcp(stackId);
+
+    expect(rows).toHaveLength(1);
+    expect(Object.keys(rows[0] ?? {})).toEqual(VERDICT_KEYS);
+    expect(rows[0]?.["stackId"]).toBe(stackId);
+  });
+
+  it("serves an evaluation that became a finding with the id the store kept", async () => {
+    const stackId = await compiledStack();
+    const [verdict] = await rowsOverMcp(stackId);
+
+    expect(verdict?.["kind"]).toBe("edge-pair");
+    expect(verdict?.["rule"]).toBe("kg.semantic-contradiction");
+    expect(verdict?.["becameFinding"]).toBe(true);
+    expect(verdict?.["sufficiency"]).toBe(0.9);
+    expect(String(verdict?.["findingId"])).toMatch(/^kgf:/);
+  });
+});
+
+describe.skipIf(skipReason !== false)("the verdict reader's Stack boundary", () => {
+  it("serves the judgement of a candidate that became no finding, which had no audit trail", async () => {
+    const stackId = await compiledStack(WITHHELD_CONFIDENCE);
+    const [verdict] = await rowsOverMcp(stackId);
+
+    expect(verdict?.["becameFinding"]).toBe(false);
+    expect(verdict?.["findingId"]).toBeNull();
+    expect(verdict?.["classification"]).toBe("direct_contradiction");
+    expect(verdict?.["severityBand"]).toBe("severe");
+    expect(verdict?.["confidence"]).toBe(WITHHELD_CONFIDENCE);
+  });
+
+  it("never serves one Stack's evaluations to another", async () => {
+    const populated = await compiledStack();
+    const quiet = await createStack();
+
+    expect((await rowsOverMcp(populated)).length).toBe(1);
+    expect(await rowsOverMcp(quiet)).toEqual([]);
+  });
+
+  it("answers an empty list, and no error, for a Stack with no stored evaluation", async () => {
+    const stackId = await createStack();
+
+    expect(await rowsOverMcp(stackId)).toEqual([]);
+  });
+
+  it("refuses an id no Stack carries, instead of reporting a Stack that judged nothing", async () => {
+    const mcp = await connectMcpClient({ database: database() }, "contradiction-verdict-absent");
+    try {
+      const answer = await mcp.client.callTool({ name: TOOL, arguments: { stackId: randomUUID() } });
+      expect(answer.isError).toBe(true);
+    } finally {
+      await mcp.close();
+    }
+  });
+});

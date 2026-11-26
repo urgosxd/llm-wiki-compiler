@@ -1,14 +1,18 @@
 /**
  * @file test/schema/kg-contradiction-findings-mirror.test.ts
- * @description Pin the one table that is declared in more than one place:
- * `public.kg_contradiction_findings`
- * exists in `packages/llmwiki-kg/db/schema.sql` (GROUP 14, the container's init script, which is
- * all a fresh volume ever gets) and in `packages/llmwiki-kg/db/migration_contradiction_findings.sql`
- * (the upgrade an existing database runs), with its later columns arriving through
- * `packages/llmwiki-kg/db/migration_contradiction_resolution.sql` and
- * `packages/llmwiki-kg/db/migration_contradiction_judgement.sql` — files of their own because a
- * migration an operator already ran is never rewritten. Nothing failed if the copies drifted, so
- * the drift would be discovered as "the upgraded deployment is missing the column" months later.
+ * @description Pin the tables that are declared in more than one place:
+ * `public.kg_contradiction_findings` and `public.kg_contradiction_verdicts`
+ * exist in `packages/llmwiki-kg/db/schema.sql` (GROUPs 14 and 15, the container's init script,
+ * which is all a fresh volume ever gets) and in the `migration_contradiction_*.sql` files (the
+ * upgrades an existing database runs), with the findings table's later columns arriving through
+ * `migration_contradiction_resolution.sql` and `migration_contradiction_judgement.sql` — files of
+ * their own because a migration an operator already ran is never rewritten. Nothing failed if the
+ * copies drifted, so the drift would be discovered as "the upgraded deployment is missing the
+ * column" months later.
+ *
+ * A second table is a STRUCTURAL contract and not a content pin: the verdict table is declared by a
+ * migration and mirrored by the init script, so the same catalogue comparison that guards the
+ * findings table guards it, and the case list is derived from {@link TABLES} rather than repeated.
  *
  * ## Why the comparison is a CATALOG, never the file text
  *
@@ -22,14 +26,15 @@
  * ## How two independent catalogs are obtained
  *
  * Both databases start as the same complete schema (`createSuiteDatabase`), so everything except
- * the one table is identical by construction. In the first, the table is dropped and re-created by
- * `schema.sql` alone -- the mirror copy. In the second it is dropped and re-created by the
- * migration file alone. Any divergence in the snapshot therefore belongs to the two copies and to
- * nothing else, and neither snapshot can be contaminated by the other copy.
+ * the compared tables is identical by construction. In the first, the tables are dropped and
+ * re-created by `schema.sql` alone -- the mirror copy. In the second they are dropped and
+ * re-created by the migration files alone. Any divergence in a snapshot therefore belongs to the
+ * two copies and to nothing else, and no snapshot can be contaminated by the other copy. Both
+ * relations live in ONE database per copy, so a second table costs no second provision.
  *
  * ## What keeps it from passing vacuously, and from being a text test in disguise
  *
- * The first case fails if either copy stops creating the table at all (two absent tables compare
+ * The first case fails if either copy stops creating a table at all (two absent tables compare
  * equal). The last case applies a REFORMATTED migration -- same statements, extra comments and
  * indentation -- and demands the identical catalog, which is what a text comparison could not do.
  * Sensitivity is the mirror image and was measured by mutation rather than shipped: changing
@@ -78,21 +83,46 @@ const RESOLUTION = "packages/llmwiki-kg/db/migration_contradiction_resolution.sq
 const JUDGEMENT = "packages/llmwiki-kg/db/migration_contradiction_judgement.sql";
 
 /**
+ * The LAST registered migration, which declares the sibling VERDICT table. Applied last, in the
+ * order `scripts/apply-schemas.sh` registers the four files, because that order is what an operator
+ * executes.
+ */
+const VERDICTS = "packages/llmwiki-kg/db/migration_contradiction_verdicts.sql";
+
+/**
  * Everything the upgrade path applies to reach today's shape, in registration order.
  *
  * Concatenated rather than compared file by file: the catalog a database ends up with is the
  * property under test, and which file contributed which column is the migration list's business
- * (`scripts/apply-schemas.sh` names both, in this order).
+ * (`scripts/apply-schemas.sh` names all four, in this order).
  */
 async function upgradeCopy(): Promise<string> {
-  return `${await sqlText(MIGRATION)}\n${await sqlText(RESOLUTION)}\n${await sqlText(JUDGEMENT)}`;
+  const files = [MIGRATION, RESOLUTION, JUDGEMENT, VERDICTS];
+  const texts = await Promise.all(files.map((file) => sqlText(file)));
+  return texts.join("\n");
 }
 
-/** The relation both copies declare. */
-const TABLE = "kg_contradiction_findings";
+/**
+ * The relations this file compares, each declared twice (or, for the findings table, once plus the
+ * migrations that later added its columns).
+ *
+ * Two entries and not one: a table declared in both a migration and the init script is a structural
+ * contract, so the verdict table earns the same catalogue comparison the findings table has.
+ */
+const TABLES = ["kg_contradiction_findings", "kg_contradiction_verdicts"] as const;
 
-/** The relation, schema-qualified, so every compared line names its object. */
-const TABLE_ID = `public.${TABLE}`;
+/** One compared relation. */
+type Table = (typeof TABLES)[number];
+
+/**
+ * The relation, schema-qualified, so every compared line names its object.
+ *
+ * @param table - The relation's name.
+ * @returns `public.<table>`.
+ */
+function tableId(table: Table): string {
+  return `public.${table}`;
+}
 
 /** The dimensions compared, in reporting order. Each one is a sorted list of lines. */
 const DIMENSIONS = [
@@ -130,7 +160,7 @@ async function sqlText(file: string): Promise<string> {
 }
 
 /** `table.column | type | nullability | default`, the line compared for a column. */
-async function columnLines(client: Sql): Promise<string[]> {
+async function columnLines(client: Sql, table: Table): Promise<string[]> {
   const rows = await client<
     { name: string; type: string; is_not_null: boolean; def: string | null }[]
   >`
@@ -142,19 +172,19 @@ async function columnLines(client: Sql): Promise<string[]> {
     join pg_class c on c.oid = a.attrelid
     join pg_namespace n on n.oid = c.relnamespace
     left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
-    where n.nspname = 'public' and c.relname = ${TABLE}
+    where n.nspname = 'public' and c.relname = ${table}
       and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
   `;
   return rows
     .map((row) => {
       const nullability = row.is_not_null ? "not null" : "nullable";
-      return `${TABLE_ID}.${row.name} | ${row.type} | ${nullability} | default ${row.def ?? "-"}`;
+      return `${tableId(table)}.${row.name} | ${row.type} | ${nullability} | default ${row.def ?? "-"}`;
     })
     .sort();
 }
 
 /** The primary key's columns, in key order, so `(stack_id, finding_id)` is not read as a set. */
-async function primaryKeyOf(client: Sql): Promise<string[]> {
+async function primaryKeyOf(client: Sql, table: Table): Promise<string[]> {
   const rows = await client<{ columns: string | null }[]>`
     select string_agg(a.attname, ',' order by k.ord) as columns
     from pg_constraint con
@@ -162,15 +192,15 @@ async function primaryKeyOf(client: Sql): Promise<string[]> {
     join pg_namespace n on n.oid = c.relnamespace
     join unnest(con.conkey) with ordinality as k(attnum, ord) on true
     join pg_attribute a on a.attrelid = con.conrelid and a.attnum = k.attnum
-    where n.nspname = 'public' and c.relname = ${TABLE} and con.contype = 'p'
+    where n.nspname = 'public' and c.relname = ${table} and con.contype = 'p'
   `;
   const columns = rows[0]?.columns;
-  if (columns === null || columns === undefined) return [`${TABLE_ID} | no primary key`];
-  return [`${TABLE_ID} | primary key (${columns})`];
+  if (columns === null || columns === undefined) return [`${tableId(table)} | no primary key`];
+  return [`${tableId(table)} | primary key (${columns})`];
 }
 
 /** Every foreign key as `constraint | (columns) -> target(columns) on delete <action>`. */
-async function foreignKeyLines(client: Sql): Promise<string[]> {
+async function foreignKeyLines(client: Sql, table: Table): Promise<string[]> {
   const rows = await client<
     { name: string; columns: string | null; target: string; keys: string | null; action: string }[]
   >`
@@ -188,109 +218,120 @@ async function foreignKeyLines(client: Sql): Promise<string[]> {
     join pg_namespace n on n.oid = c.relnamespace
     join pg_class rc on rc.oid = con.confrelid
     join pg_namespace rn on rn.oid = rc.relnamespace
-    where n.nspname = 'public' and c.relname = ${TABLE} and con.contype = 'f'
+    where n.nspname = 'public' and c.relname = ${table} and con.contype = 'f'
   `;
   return rows
     .map(
       (row) =>
-        `${TABLE_ID}.${row.name} | (${row.columns ?? ""}) -> ${row.target}(${row.keys ?? ""}) ` +
+        `${tableId(table)}.${row.name} | (${row.columns ?? ""}) -> ${row.target}(${row.keys ?? ""}) ` +
         `on delete ${ON_DELETE[row.action] ?? row.action}`,
     )
     .sort();
 }
 
 /** Every unique or check constraint on the table, as Postgres deparses it. */
-async function constraintLines(client: Sql): Promise<string[]> {
+async function constraintLines(client: Sql, table: Table): Promise<string[]> {
   const rows = await client<{ name: string; def: string }[]>`
     select con.conname as name, pg_get_constraintdef(con.oid) as def
     from pg_constraint con
     join pg_class c on c.oid = con.conrelid
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = ${TABLE} and con.contype in ('u', 'c', 'x')
+    where n.nspname = 'public' and c.relname = ${table} and con.contype in ('u', 'c', 'x')
   `;
-  return rows.map((row) => `${TABLE_ID}.${row.name} | ${row.def}`).sort();
+  return rows.map((row) => `${tableId(table)}.${row.name} | ${row.def}`).sort();
 }
 
 /** Every index on the table, so a copy that adds or drops one is a failure too. */
-async function indexLines(client: Sql): Promise<string[]> {
+async function indexLines(client: Sql, table: Table): Promise<string[]> {
   const rows = await client<{ name: string; def: string }[]>`
     select indexname as name, indexdef as def
     from pg_indexes
-    where schemaname = 'public' and tablename = ${TABLE}
+    where schemaname = 'public' and tablename = ${table}
   `;
-  return rows.map((row) => `${TABLE_ID}.${row.name} | ${row.def}`).sort();
+  return rows.map((row) => `${tableId(table)}.${row.name} | ${row.def}`).sort();
 }
 
 /** The row-level-security state: enabled, and forced onto the table OWNER. */
-async function securityLine(client: Sql): Promise<string[]> {
+async function securityLine(client: Sql, table: Table): Promise<string[]> {
   const rows = await client<{ rls: boolean; forced: boolean }[]>`
     select c.relrowsecurity as rls, c.relforcerowsecurity as forced
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = ${TABLE} and c.relkind = 'r'
+    where n.nspname = 'public' and c.relname = ${table} and c.relkind = 'r'
   `;
   const row = rows[0];
-  if (row === undefined) return [`${TABLE_ID} | row security: no table`];
-  return [`${TABLE_ID} | row security: rls=${row.rls} force=${row.forced}`];
+  if (row === undefined) return [`${tableId(table)} | row security: no table`];
+  return [`${tableId(table)} | row security: rls=${row.rls} force=${row.forced}`];
 }
 
 /** Every policy on the table: its command, roles, `using` predicate and `with check` clause. */
-async function policyLines(client: Sql): Promise<string[]> {
+async function policyLines(client: Sql, table: Table): Promise<string[]> {
   const rows = await client<
     { name: string; cmd: string; roles: string; qual: string | null; check: string | null }[]
   >`
     select policyname as name, cmd, roles::text as roles, qual, with_check as check
     from pg_policies
-    where schemaname = 'public' and tablename = ${TABLE}
+    where schemaname = 'public' and tablename = ${table}
   `;
   return rows
     .map(
       (row) =>
-        `${TABLE_ID}.${row.name} | ${row.cmd} | roles=${row.roles} | ` +
+        `${tableId(table)}.${row.name} | ${row.cmd} | roles=${row.roles} | ` +
         `using=${row.qual ?? "-"} | check=${row.check ?? "-"}`,
     )
     .sort();
 }
 
-/** One database's whole catalog for {@link TABLE_ID}. */
-async function catalogOf(client: Sql): Promise<TableCatalog> {
+/** One database's whole catalog, for every relation in {@link TABLES}. */
+type Catalog = { readonly [T in Table]: TableCatalog };
+
+/**
+ * One database's whole catalog for ONE relation.
+ *
+ * @param client - The connection to the suite database.
+ * @param table - The relation to describe.
+ * @returns The catalogue.
+ */
+async function catalogOf(client: Sql, table: Table): Promise<TableCatalog> {
   const present = await client<{ name: string }[]>`
     select c.relname as name
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'public' and c.relname = ${TABLE} and c.relkind = 'r'
+    where n.nspname = 'public' and c.relname = ${table} and c.relkind = 'r'
   `;
   return {
-    table: [`${TABLE_ID} is ${present.length === 0 ? "ABSENT" : "present"}`],
-    columns: await columnLines(client),
-    primaryKey: await primaryKeyOf(client),
-    foreignKeys: await foreignKeyLines(client),
-    constraints: await constraintLines(client),
-    indexes: await indexLines(client),
-    rowSecurity: await securityLine(client),
-    policies: await policyLines(client),
+    table: [`${tableId(table)} is ${present.length === 0 ? "ABSENT" : "present"}`],
+    columns: await columnLines(client, table),
+    primaryKey: await primaryKeyOf(client, table),
+    foreignKeys: await foreignKeyLines(client, table),
+    constraints: await constraintLines(client, table),
+    indexes: await indexLines(client, table),
+    rowSecurity: await securityLine(client, table),
+    policies: await policyLines(client, table),
   };
 }
 
 /**
- * Catalog the table after ONE copy created it.
+ * Catalog every compared relation after ONE copy created it.
  *
- * The suite database is built from the complete schema, the table is dropped, and `copy` -- the
- * mirror file, the migration file, or a reformatted migration -- is the only thing that re-creates
- * it. Everything else in the two databases is identical by construction.
+ * The suite database is built from the complete schema, every compared relation is dropped, and
+ * `copy` -- the mirror file, the upgrade path, or a reformatted upgrade -- is the only thing that
+ * re-creates them. Everything else in the two databases is identical by construction, and one
+ * database answers every relation, so a second table costs no second provision.
  *
  * @param label - Suite-database label, for the failure text if provisioning fails.
  * @param copy - SQL to apply after the drop.
- * @returns The table's catalog.
+ * @returns Each relation's catalog.
  */
-async function catalogFromCopy(label: string, copy: string): Promise<TableCatalog> {
+async function catalogFromCopy(label: string, copy: string): Promise<Catalog> {
   const suite = await createSuiteDatabase(label);
   suites.push(suite);
   const client = postgres(suite.url, { max: 1, onnotice: () => undefined });
   try {
-    await client.unsafe(`drop table ${TABLE} cascade`);
+    for (const table of TABLES) await client.unsafe(`drop table if exists ${table} cascade`);
     await client.unsafe(copy);
-    return await catalogOf(client);
+    const catalogs = await Promise.all(TABLES.map((table) => catalogOf(client, table)));
+    return Object.fromEntries(TABLES.map((table, index) => [table, catalogs[index]])) as Catalog;
   } finally {
     await client.end({ timeout: 10 });
   }
@@ -322,12 +363,12 @@ function expectSameCatalog(actual: TableCatalog, expected: TableCatalog, sides: 
   expect({ sides, divergences }).toEqual({ sides, divergences: [] });
 }
 
-let mirror: TableCatalog;
-let migrated: TableCatalog;
-let reformattedCatalog: TableCatalog;
+let mirror: Catalog;
+let migrated: Catalog;
+let reformattedCatalog: Catalog;
 
 beforeAll(async () => {
-  const base = testDatabaseUrl();
+  testDatabaseUrl();
   mirror = await catalogFromCopy("kg-findings-mirror", await sqlText(SCHEMA));
   const upgrade = await upgradeCopy();
   migrated = await catalogFromCopy("kg-findings-migration", upgrade);
@@ -338,19 +379,23 @@ afterAll(async () => {
   for (const suite of suites) await suite.drop();
 }, 60_000);
 
-describe("kg_contradiction_findings, declared in schema.sql and in its migration", () => {
+describe.each(TABLES)("%s, declared in schema.sql and in its migration", (table: Table) => {
   it("is created by each copy alone, so the comparison cannot pass on two absent tables", () => {
-    expect(mirror.table).toEqual([`${TABLE_ID} is present`]);
-    expect(migrated.table).toEqual([`${TABLE_ID} is present`]);
-    expect(mirror.columns.length).toBeGreaterThan(0);
-    expect(migrated.columns.length).toBeGreaterThan(0);
+    expect(mirror[table].table).toEqual([`${tableId(table)} is present`]);
+    expect(migrated[table].table).toEqual([`${tableId(table)} is present`]);
+    expect(mirror[table].columns.length).toBeGreaterThan(0);
+    expect(migrated[table].columns.length).toBeGreaterThan(0);
   });
 
   it("has the same catalog objects whichever copy created it", () => {
-    expectSameCatalog(migrated, mirror, "the migration copy vs the schema mirror");
+    expectSameCatalog(migrated[table], mirror[table], "the migration copy vs the schema mirror");
   });
 
   it("is compared structurally: reformatting the migration changes no catalog object", () => {
-    expectSameCatalog(reformattedCatalog, mirror, "a reformatted migration vs the schema mirror");
+    expectSameCatalog(
+      reformattedCatalog[table],
+      mirror[table],
+      "a reformatted migration vs the schema mirror",
+    );
   });
 });

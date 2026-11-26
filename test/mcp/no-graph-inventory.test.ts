@@ -23,6 +23,10 @@
  * cannot advertise it either. It is named here for exactly the reason `lint_kg` is: the derived
  * expectation must not demand a tool the shipped artifact withholds.
  *
+ * `list_contradiction_verdicts` joins beside its sibling reader: it reads
+ * `kg_contradiction_verdicts` through the graph package's own handle, so a graph-free deployment
+ * withholds it exactly as it withholds `list_contradictions`.
+ *
  * `list_findings`, `graph_health` and `kg_maintenance` join for the same reason as the three above
  * and the same mechanism: they are members of the graph package's own registry
  * (`packages/llmwiki-kg/ts/src/mcp/tools.ts`), reached only through `registerKgToolsOn`, so
@@ -51,13 +55,14 @@ import { testDotenvEnv } from "../fixtures/test-dotenv.js";
 import { EXPECTED_UNION_TOOLS } from "./union-inventory.js";
 import { postMcpRpc } from "./mcp-http-probe.js";
 
-/** The eleven tools whose only implementation is the graph MCP surface. */
+/** The twelve tools whose only implementation is the graph MCP surface. */
 const GRAPH_ONLY_TOOLS: readonly string[] = [
   "accept_finding",
   "get_entities",
   "graph_health",
   "kg_maintenance",
   "lint_kg",
+  "list_contradiction_verdicts",
   "list_contradictions",
   "list_findings",
   "list_link_candidates",
@@ -116,7 +121,7 @@ async function readNoGraphInventory(projectRoot: string): Promise<{ names: strin
 describe("host --no-graph advertises no graph tool", () => {
   const root = useMcpRoot("no-graph-");
 
-  it("lists exactly the wiki tools, with the eleven graph tools absent", async () => {
+  it("lists exactly the wiki tools, with the twelve graph tools absent", async () => {
     const { names, stderr } = await readNoGraphInventory(root.value);
     expect(names, `--no-graph inventory; stderr: ${stderr}`).toEqual(EXPECTED_NO_GRAPH_TOOLS);
     expect(names).toHaveLength(EXPECTED_NO_GRAPH_TOOLS.length);

@@ -1001,3 +1001,56 @@ alter table kg_contradiction_findings force row level security;
 drop policy if exists tenant_isolation on kg_contradiction_findings;
 create policy tenant_isolation on kg_contradiction_findings
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ============================================================
+-- GROUP 15: Contradiction verdicts
+-- ============================================================
+-- MIRRORED FROM `migration_contradiction_verdicts.sql`, in the same idempotent form and with the
+-- same effect. That file is the upgrade an existing database runs; this one is the container's init
+-- script, which is all a fresh volume gets. The column meanings and the two decisions that are easy
+-- to "simplify" into a defect are documented in full in the migration file:
+--
+--   one row per BILLED evaluation, whether or not it became a finding
+--       the findings table holds CONCLUSIONS. A candidate the severity gate rejected produced no
+--       conclusion, so a boolean column on that table would push "this row is not really a finding"
+--       into every reader that already treats it as one -- `list_contradictions`, the flow's
+--       `contradiction_cases` operation and `accept_finding` -- and the first reader that forgot
+--       would answer a withheld candidate as a contradiction somebody has to resolve.
+--
+--   a candidate SKIPPED before the spend has no row here
+--       the heuristics that run before a request (undeclared class, multi-valued predicate, empty
+--       change set, the pair ceilings) never billed anything, so no model judged those candidates.
+--       "We paid and this is what came back" and "we never asked" are different facts.
+--
+-- The five judgement columns are NULLABLE with no default, for the reason the findings mirror gives
+-- one group up: absence is honest and a zero reads as an answer nobody gave. No CHECK constraints,
+-- exactly as the sibling table carries none.
+create table if not exists kg_contradiction_verdicts (
+    stack_id uuid not null references stacks(id) on delete cascade,
+    candidate_key text not null,
+    kind text not null,
+    rule text not null,
+    classification text,
+    severity_band text,
+    confidence real,
+    sufficiency real,
+    explanation text,
+    became_finding boolean not null default false,
+    finding_id text,
+    runs integer not null default 1,
+    first_seen_at timestamptz not null default now(),
+    last_seen_at timestamptz not null default now(),
+    primary key (stack_id, candidate_key));
+
+-- Tenancy for the table above, in the same uniform id-only form every tenant relation uses, and for
+-- the reason the findings mirror states: the runner's tenant registration checks derive their
+-- population from the catalog, so an ungoverned tenant table is a failure there rather than a
+-- smaller loop. FORCE matters because the application connects as the table OWNER in some
+-- deployments, and a missing binding fails CLOSED, so the store binds `app.stack_id` before it
+-- writes or reads (`packages/llmwiki-kg/ts/src/core/lint/contradiction-verdict-store.ts`).
+alter table kg_contradiction_verdicts enable row level security;
+alter table kg_contradiction_verdicts force row level security;
+
+drop policy if exists tenant_isolation on kg_contradiction_verdicts;
+create policy tenant_isolation on kg_contradiction_verdicts
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);

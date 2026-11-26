@@ -164,6 +164,48 @@ export interface NodeCandidateAssessment {
 }
 
 /**
+ * Which pass a billed evaluation came from (S3).
+ *
+ * The three are closed because a verdict row names one of them: `edge-pair` is the relationship
+ * pass, and the two node kinds are the node projection's own, so a stored verdict's `kind` column
+ * reads as the same vocabulary this engine uses rather than a second one invented at the store.
+ */
+export type BilledEvaluationKind = "edge-pair" | NodeCandidate["kind"];
+
+/**
+ * One candidate the classifier was ASKED about, with the answer and the gate's decision (S3).
+ *
+ * This is the audit trail the counters could not be: `severity.droppedFindings` says how many
+ * assessments were withheld and this says WHICH candidate, with what classification, band and
+ * confidence, and whether it became a finding. It exists only for candidates that reached
+ * `assessSemanticConflict` — a candidate a heuristic or a ceiling removed before the request never
+ * appears here, because nothing was paid for it and no model judged it.
+ *
+ * The candidate itself travels rather than its key alone, so the caller that builds a finding from
+ * one of these rows uses the SAME projection the report uses instead of re-deriving it; `reported`
+ * is the severity gate's answer, recorded here so one list answers both questions.
+ */
+export type BilledEvaluation = {
+  /** The relationship pass. */
+  readonly kind: "edge-pair";
+  /** The pair as retrieval produced it. */
+  readonly candidate: ContradictionCandidate;
+  /** What the classifier answered. */
+  readonly assessment: SemanticConflictAssessment;
+  /** Whether the severity gate kept it as a finding. */
+  readonly reported: boolean;
+} | {
+  /** One of the two node passes. */
+  readonly kind: NodeCandidate["kind"];
+  /** The pair as the node projection produced it. */
+  readonly candidate: NodeCandidate;
+  /** What the classifier answered. */
+  readonly assessment: SemanticConflictAssessment;
+  /** Whether the severity gate kept it as a finding. */
+  readonly reported: boolean;
+};
+
+/**
  * How the pair budget treated one change set's candidates (S16).
  *
  * A record rather than a count because the four numbers are read together: the cap
@@ -207,10 +249,31 @@ export interface EngineRunResult {
   readonly truncation: CandidateTruncation;
   /** What the NODE pair budget admitted and what it removed (S2). */
   readonly nodeTruncation: CandidateTruncation;
+  /**
+   * Every candidate the classifier was asked about, in pass order, kept or withheld (S3).
+   *
+   * The two finding lists above are the KEPT subset of this one, so a caller that records what the
+   * run paid for reads it here and a candidate a heuristic skipped before the request is absent by
+   * construction rather than by a filter somebody has to remember.
+   */
+  readonly evaluations: readonly BilledEvaluation[];
   /** Candidates a cardinality declaration settled without a request (S15). */
   readonly suppressedCandidates: number;
   /** What the severity gate kept and what it withheld (S17). */
   readonly severity: SeverityGateRecord;
+}
+
+/**
+ * One assessment and the gate's decision about it.
+ *
+ * `row` rather than a flattened copy, so the caller that projects a finding from a kept assessment
+ * and the caller that records the verdict about a withheld one read the SAME value.
+ */
+interface GateDecision<T> {
+  /** The assessment the classifier produced. */
+  readonly row: T;
+  /** Whether the severity gate kept it as a finding. */
+  readonly reported: boolean;
 }
 
 /**
@@ -220,17 +283,30 @@ export interface EngineRunResult {
  * change what a run costs — only what it says. Keeping that separation is what lets the
  * gate's default stay permissive without making the spend depend on a threshold.
  *
+ * `decisions` is the ONE reading of the gate: the kept list is its `reported` subset and the
+ * billed-evaluation list is every member, so a count and a row can never disagree about which
+ * side a candidate fell on.
+ *
  * @param assessments - The assessments the classifier produced, in candidate order.
  * @param minConfidence - The floor a reported finding must reach.
- * @returns The findings the gate kept, plus the counts that reconcile them.
+ * @returns The findings the gate kept, every decision, and the counts that reconcile them.
  */
 function gateBySeverity<T extends { readonly assessment: SemanticConflictAssessment }>(
   assessments: readonly T[],
   minConfidence: number,
-): { readonly findings: readonly T[]; readonly record: SeverityGateRecord } {
-  const findings = assessments.filter((row) => keepsFinding(row.assessment, minConfidence));
+): {
+  readonly findings: readonly T[];
+  readonly record: SeverityGateRecord;
+  readonly decisions: readonly GateDecision<T>[];
+} {
+  const decisions = assessments.map((row) => ({
+    row,
+    reported: keepsFinding(row.assessment, minConfidence),
+  }));
+  const findings = decisions.filter((decision) => decision.reported).map((decision) => decision.row);
   return {
     findings,
+    decisions,
     record: {
       minConfidence,
       assessedFindings: assessments.length,
@@ -265,6 +341,7 @@ function nothingAssessed(maxPairs: number, minConfidence: number): EngineRunResu
   return {
     assessments: [],
     nodeAssessments: [],
+    evaluations: [],
     truncation: nothingTruncated(maxPairs),
     nodeTruncation: nothingTruncated(DEFAULT_MAX_NODE_PAIRS),
     suppressedCandidates: 0,
@@ -468,6 +545,7 @@ export async function runContradictionEngine(
   return {
     assessments: gate.findings,
     nodeAssessments: nodeGate.findings,
+    evaluations: billedEvaluations(gate.decisions, nodeGate.decisions),
     truncation: truncationOf(selection),
     nodeTruncation: truncationOf(nodes.selection),
     suppressedCandidates: evaluation.suppressedCandidates,
@@ -559,6 +637,37 @@ async function runNodePass(
     evidenceIds,
   );
   return { assessments, selection };
+}
+
+/**
+ * The billed evaluations of one run, in pass order, each carrying the gate's decision (S3).
+ *
+ * Two compositions and not one merged list, because the report's order is edge pass then node pass
+ * and the two passes produce different candidate shapes; what they share is the assessment, which
+ * is what the verdict store records.
+ *
+ * @param edges - The edge pass's assessments, gated.
+ * @param nodes - The node pass's assessments, gated.
+ * @returns One row per candidate the classifier was asked about.
+ */
+function billedEvaluations(
+  edges: readonly GateDecision<CandidateAssessment>[],
+  nodes: readonly GateDecision<NodeCandidateAssessment>[],
+): readonly BilledEvaluation[] {
+  return [
+    ...edges.map(({ row, reported }) => ({
+      kind: "edge-pair" as const,
+      candidate: row.candidate,
+      assessment: row.assessment,
+      reported,
+    })),
+    ...nodes.map(({ row, reported }) => ({
+      kind: row.candidate.kind,
+      candidate: row.candidate,
+      assessment: row.assessment,
+      reported,
+    })),
+  ];
 }
 
 /**

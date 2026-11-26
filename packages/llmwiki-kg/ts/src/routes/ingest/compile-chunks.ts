@@ -112,6 +112,7 @@ import { contradictionEvidenceFingerprint } from "../../core/lint/contradiction-
 import { contradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import { persistContradictionFindings } from "../../core/lint/contradiction-store.js";
+import { persistContradictionVerdicts } from "../../core/lint/contradiction-verdict-store.js";
 import { assessCommittedContradictions } from "../../core/lint/semantic-contradiction.js";
 import type {
   CommittedAssessmentDeps,
@@ -424,8 +425,11 @@ export async function compileChunks<TCommitted>(
     );
     // An empty list writes nothing and touches no row: what "not assessed" and "assessed, clean"
     // both have to look like on this table.
-    const findings = assessment.kind === "assessed" ? assessment.findings : [];
-    persisted = await persistContradictionFindings(tx, params.stackId, findings, contradictionEvidenceFingerprint(change));
+    const assessed = assessment.kind === "assessed" ? assessment : undefined;
+    persisted = await persistContradictionFindings(tx, params.stackId, assessed?.findings ?? [], contradictionEvidenceFingerprint(change));
+    // Every BILLED evaluation gets its row in THIS transaction, a withheld one included, so a
+    // rollback loses the audit trail with the findings it describes and the two cannot disagree.
+    await persistContradictionVerdicts(tx, params.stackId, assessed?.verdicts ?? []);
     return commitWith(tx, prepared, report);
   });
   const contradictions: ContradictionOutcome = assessment.kind === "assessed" ? { ...assessment, persisted } : assessment;

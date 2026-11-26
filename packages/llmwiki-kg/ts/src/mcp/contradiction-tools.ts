@@ -64,6 +64,23 @@ const RESOLVE_CONTRADICTION_DESCRIPTION =
   REQUIRED_STACK_DESCRIPTION;
 
 /**
+ * The `list_contradiction_verdicts` description: what the engine was BILLED for, refusals included.
+ *
+ * The field list is spelled out because it is the whole reason the tool exists: `withheld` and
+ * `suppressed` said how many candidates the severity gate dropped and never which pair, with what
+ * judgement. `becameFinding` and `findingId` are named because they are the one thing that
+ * separates a rejected judgement from a confirmed contradiction — and the sentence that an
+ * unjudged candidate is ABSENT, because a heuristic can settle a pair before any request and
+ * "never asked" must not be read as "asked and cleared".
+ */
+const LIST_CONTRADICTION_VERDICTS_DESCRIPTION =
+  "List the contradiction evaluations one AKS Knowledge Stack has STORED, as a JSON array of rows: candidateKey, kind, rule, classification, severityBand, confidence, sufficiency, explanation, becameFinding, findingId, runs, firstSeenAt and lastSeenAt." +
+  " One row per evaluation the semantic engine was BILLED for, whether or not it became a finding: a candidate the confidence gate withheld is here with becameFinding false and its judgement intact, which is the audit trail the assessment's counters could not give." +
+  " Only what was PAID for appears: a candidate a heuristic or a pair ceiling removed before the request is absent, because no model ever judged it." +
+  " An empty array means this Stack's compiles billed nothing, which is a successful answer. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
  * The two contradiction entries, spliced into the registry by `./tools.ts`.
  *
  * Declared here rather than inlined there so the pair stays readable and the registry file stays
@@ -73,6 +90,15 @@ export const CONTRADICTION_TOOLS: readonly Tool[] = [
   {
     name: "list_contradictions",
     description: LIST_CONTRADICTIONS_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: { stackId: { type: "string", description: REQUIRED_STACK_DESCRIPTION } },
+      required: ["stackId"],
+    },
+  },
+  {
+    name: "list_contradiction_verdicts",
+    description: LIST_CONTRADICTION_VERDICTS_DESCRIPTION,
     inputSchema: {
       type: "object",
       properties: { stackId: { type: "string", description: REQUIRED_STACK_DESCRIPTION } },
