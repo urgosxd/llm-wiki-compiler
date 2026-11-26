@@ -20,8 +20,8 @@ fixture does, or a caller-supplied
 does supply one — it defaults to the wiki dimension's own classifier
 (`packages/wiki/src/services/ingest/service.ts#coordinator-options`) — and a `HIGH` arriving from THAT seam
 could not block even if the classifier declared one: a classifier's findings are wiki-origin
-(`packages/wiki/src/dimensions/coordinator.ts#classifier-dimension`), and only a `kg`-origin finding forms a blocking verdict
-(`packages/wiki/src/dimensions/blocking-eligibility.ts#blocking-dimensions`, whose list is `["kg"]` at `:157`).
+(`packages/wiki/src/dimensions/blocking-eligibility.ts#classifier-dimension`), and only a `kg`-origin finding forms a blocking verdict
+(`packages/wiki/src/dimensions/blocking-eligibility.ts#blocking-dimensions`, whose list is `["kg"]` at `:40`).
 The cycle rule's finding IS `kg`-origin and travels this path with its `threat` passed through
 (`packages/wiki/src/dimensions/kg/index.ts:862-877`), but at `MEDIUM` it proceeds; a reader CANNOT
 meet the block in a normal run today. The gate side is unchanged and still proven: `lintKgStack`
@@ -315,7 +315,7 @@ sha256 over the two sides' identities **sorted** (`contradictionKeyOfIdentities`
 `packages/foundation/src/contradiction-key.ts#contradiction-key-of-identities`). This sentence used to cite the wiki
 linter's own `contradiction-key.ts` at the lines it then held, and that was accurate for the
 code it then described: the derivation moved to `@repo/foundation` so the KG registry could
-mint the same key, and the wiki file is now the face of it (`packages/wiki/src/linter/contradiction-key.ts#wiki-contradiction-key`
+mint the same key, and the wiki file is now the face of it (`packages/wiki/src/linter/contradiction-key.ts:29`
 delegates). A contradiction is reported by whichever source arrived second, and "second" is
 not a property of the disagreement: ingesting A-then-B and B-then-A yield the same key.
 
@@ -335,11 +335,11 @@ plain code-unit comparison, not `localeCompare`, so two hosts cannot disagree ab
 The key deliberately does NOT cover evidence. Evidence is the population that grows as
 sources accumulate, and a key that moved with it would make every new source a new
 disagreement — the opposite of what suppression is for. Its CHANGE is what staleness
-means, so it gets its own derivation: `evidenceFingerprint` (`packages/wiki/src/linter/contradiction-key.ts#wiki-evidence-fingerprint`)
+means, so it gets its own derivation: `evidenceFingerprintOfIdentities` (`packages/foundation/src/contradiction-key.ts:112`)
 hashes the sorted, deduped union of both sides' evidence identities.
 
 A `HIGH` with no contradiction resolves on its `wf:` finding id instead
-(`resolutionKey`, `packages/wiki/src/linter/contradiction-key.ts#wiki-resolution-key`): the user is always asked, and a
+(`deriveLintFindingId`, `packages/wiki/src/linter/finding-id.ts:136`): the user is always asked, and a
 non-contradiction must not become an unresolvable dead end. The two families are told apart
 by prefix — `cck:` never equals a `wf:` id.
 
