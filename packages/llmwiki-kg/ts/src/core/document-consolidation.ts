@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database } from "../db.js";
 import { bindCallerStack } from "./stack_resolver.js";
+import { retireGraphRowsOnlySupportedBy } from "./source-forget.js";
 import { extractionModel } from "./llm/endpoints.js";
 import type { ExtractedEntity, ExtractedRelationship } from "./extraction.js";
 import type { OntologyClassification } from "./ontology.js";
@@ -920,9 +921,16 @@ export async function registerDocumentRow(
  * must retire every one of them, not only the newest, or the graph keeps serving
  * text the source no longer has.
  *
- * Chunk and `entity_source_documents` rows cascade from `stack_documents`, so this
- * single delete retires the whole trace. Deleting nothing is not an error: the
- * desired end state for an unknown or already-forgotten source already holds.
+ * Chunk and `entity_source_documents` rows cascade from `stack_documents`, so the delete
+ * retires the source's text and its contribution records. Deleting nothing is not an error:
+ * the desired end state for an unknown or already-forgotten source already holds.
+ *
+ * RETIRES THE COMPILED ROWS THE SOURCE ALONE SUPPORTED, FIRST. The compiled graph carries no
+ * document column, so the cascade cannot reach it: `ontology_entities` and
+ * `ontology_relationships` would keep being served after their only source was retracted.
+ * {@link retireGraphRowsOnlySupportedBy} removes the entities nothing else supports — and
+ * their edges, by cascade — and it has to run BEFORE the delete below, because the support it
+ * reads from `entity_source_documents` cascades away with the document rows.
  *
  * @param tx - Transaction carrying the deletion.
  * @param stackId - Stack the source belongs to; scoping prevents a cross-stack delete.
@@ -933,6 +941,7 @@ export async function forgetDocumentRows(
   stackId: string,
   source: string,
 ): Promise<void> {
+  await retireGraphRowsOnlySupportedBy(tx, stackId, source);
   await tx.execute(sql`
     delete from stack_documents
     where stack_id = ${stackId} and storage_path = ${source}

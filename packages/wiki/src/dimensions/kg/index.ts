@@ -577,13 +577,23 @@ async function writeGraphRows(
  * string to its rows, and it is what `forget` can match on.
  *
  * WHY A DELETE RATHER THAN A TOMBSTONE: chunk and
- * `entity_source_documents` rows cascade from `stack_documents`, so one delete
- * retires the whole trace. Soft delete would require every one of the six readers
- * of `stack_documents` to learn a new filter, and those readers are measured
- * against the Python oracle, which has no such concept — the fidelity guarantee
- * would stop holding for deleted documents. The crash this would have protected
- * against is already covered: the source file is still on disk, and the outbox
- * retains `document` and `body`, so a re-ingest reconstructs the graph.
+ * `entity_source_documents` rows cascade from `stack_documents`, and the compiled rows this
+ * source ALONE supported are retired by `forgetDocumentRows` itself, so a delete retires the
+ * source's trace rather than only its text. Soft delete would require every one of the six readers
+ * of `stack_documents` to learn a new filter, and those readers are measured against the Python
+ * oracle, which has no such concept — the fidelity guarantee would stop holding for deleted
+ * documents. The crash this would have protected against is already covered: the source file is
+ * still on disk, and the outbox retains `document` and `body`, so a re-ingest reconstructs the
+ * graph.
+ *
+ * WHAT ONE DELETE DOES NOT RETIRE, stated here because this comment used to claim it retired
+ * everything: an entity this source alone supported is deleted, and its edges leave with it through
+ * the `on delete cascade` on `ontology_relationships`. A relationship between two entities that
+ * both SURVIVE is kept even when this source was its only witness, because
+ * `kg_evidence.candidate_ref` for a relationship is a run-scoped TEXT key
+ * (`relationship:<documentId>:<from>|<predicate>|<to>`) and never the row's UUID, so no edge row
+ * can be attributed to the documents that stated it. The predicate and that limit are
+ * `core/source-forget.ts`'s, which `forgetDocumentRows` composes.
  *
  * Deleting by source removes EVERY generation of that source, which is what
  * retirement means: a source whose content changed is a different `source_hash`
