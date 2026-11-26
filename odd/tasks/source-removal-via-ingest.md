@@ -13,10 +13,12 @@ A Stack can retract an already-ingested source through the SAME ingest endpoint,
 
 ## Tasks
 
-- T1 — The retraction record: a source marked retracted is not a source for the compile's change detector (S2, S4). Route: delegated worker.
-- T2 — `forget` retires the graph rows a source alone supported (S3). Route: delegated worker.
-- T3 — The endpoint: request field, handler, status codes, docs (S1, S4, S5, S6). Route: delegated worker.
-- T4 — OPEN (awaiting a decision): S3's edge clause is unmet — an edge between two entities the other sources still support survives a retraction, because `kg_evidence.candidate_ref` for a relationship is a run-scoped text key and not the row's UUID. Reported in L8, deliberately NOT worked around (S2 forbids a second deletion routine).
+- T1 — The retraction record: a source marked retracted is not a source for the compile's change detector (S2, S4). Route: delegated worker. Commit: 8e81a7f6.
+- T2 — `forget` retires the graph rows a source alone supported (S3). Route: delegated worker. Commit: ce0afdd2.
+- T3 — The endpoint: request field, handler, status codes, docs (S1, S4, S5, S6). Route: delegated worker. Commit: e770fc64.
+- T4 — OPEN (awaiting a decision): S3's edge clause is unmet — an edge between two entities the other sources still support survives a retraction, because `kg_evidence.candidate_ref` for a relationship is a run-scoped text key and not the row's UUID. Reported in L8, deliberately NOT worked around (S2 forbids a second deletion routine). Commit: none — nothing holds it, which is what OPEN means.
+
+This document itself was opened by `ec5b08f5`, before the four tasks above had a commit to name.
 
 ## Log
 
