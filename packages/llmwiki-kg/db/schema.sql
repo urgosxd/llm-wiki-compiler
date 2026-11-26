@@ -1054,3 +1054,90 @@ alter table kg_contradiction_verdicts force row level security;
 drop policy if exists tenant_isolation on kg_contradiction_verdicts;
 create policy tenant_isolation on kg_contradiction_verdicts
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ============================================================
+-- GROUP 16: Contradiction quarantine
+-- ============================================================
+-- MIRRORED FROM `migration_contradiction_quarantine.sql`, in the same idempotent form and with the
+-- same effect. That file is the upgrade an existing database runs; this one is the container's init
+-- script, which is all a fresh volume gets. The column meanings and the four decisions that are easy
+-- to "simplify" into a defect are documented in full in the migration file:
+--
+--   the provenance is NULLABLE, and `on delete set null`
+--       a finding is a conclusion about GRAPH ROWS, and those rows can be written by paths that hold
+--       no document at all (a backfeed, a consolidation, a repair). NULL is then the honest answer,
+--       never a default and never an invented foreign id. Deleting the document that first stated a
+--       contradiction does not make the contradiction true again, so the finding survives and its
+--       provenance becomes unknown.
+--
+--   the affected rows are a TABLE, never an array
+--       `evidence_fingerprint` is a hash of the change set, so nothing that reads a finding could
+--       tell which rows produced it. The quarantine question is asked PER ROW, and an array column
+--       cannot answer it without an index over elements nothing can join to. The table is
+--       many-to-many where it matters: two findings naming one row are two rows here, so answering
+--       one block never silently unblocks the other.
+--
+--   a block is a table of its own
+--       a finding says what the graph disagrees about; a block says that acting on it has been
+--       suspended and how that ended, with the `res_` token a resolver submits. Folding them
+--       together would make "this claim is disputed" and "this write is waiting" one word.
+--
+--   no CHECK constraints
+--       exactly as the two sibling contradiction tables carry none: the closed vocabularies live in
+--       TypeScript (`core/lint/contradiction-quarantine-store.ts`) and a constraint over live rows
+--       is a migration failure waiting for the first unexpected value an older derivation left.
+alter table kg_contradiction_findings add column if not exists document_id uuid;
+
+alter table kg_contradiction_findings
+    drop constraint if exists kg_contradiction_findings_document_id_fkey;
+alter table kg_contradiction_findings
+    add constraint kg_contradiction_findings_document_id_fkey
+    foreign key (document_id) references stack_documents(id) on delete set null;
+
+create table if not exists kg_contradiction_affected_rows (
+    stack_id uuid not null references stacks(id) on delete cascade,
+    finding_id text not null,
+    row_kind text not null,
+    row_id uuid not null,
+    primary key (stack_id, finding_id, row_kind, row_id),
+    constraint kg_contradiction_affected_rows_finding_fkey
+        foreign key (stack_id, finding_id)
+        references kg_contradiction_findings (stack_id, finding_id) on delete cascade);
+
+-- The index the quarantine filter needs: a row id and a Stack, with no finding id in hand.
+create index if not exists idx_kg_contradiction_affected_rows_row
+    on kg_contradiction_affected_rows (stack_id, row_kind, row_id);
+
+create table if not exists kg_contradiction_blocks (
+    stack_id uuid not null references stacks(id) on delete cascade,
+    block_id text not null,
+    finding_id text not null,
+    status text not null default 'open',
+    note text,
+    created_at timestamptz not null default now(),
+    resolved_at timestamptz,
+    primary key (stack_id, block_id),
+    -- ONE block per finding: the writer's conflict target, which is what makes the token single.
+    constraint kg_contradiction_blocks_finding_key unique (stack_id, finding_id),
+    constraint kg_contradiction_blocks_finding_fkey
+        foreign key (stack_id, finding_id)
+        references kg_contradiction_findings (stack_id, finding_id) on delete cascade);
+
+-- Tenancy for the two tables created above, in the same uniform id-only form every tenant relation
+-- uses, and for the reason the findings mirror states: the runner's tenant registration checks
+-- derive their population from the catalog, so an ungoverned tenant table is a failure there rather
+-- than a smaller loop. FORCE matters because the application connects as the table OWNER in some
+-- deployments, and a missing binding fails CLOSED, so the store binds `app.stack_id` before it
+-- writes (`core/lint/contradiction-quarantine-store.ts`).
+alter table kg_contradiction_affected_rows enable row level security;
+alter table kg_contradiction_affected_rows force row level security;
+alter table kg_contradiction_blocks enable row level security;
+alter table kg_contradiction_blocks force row level security;
+
+drop policy if exists tenant_isolation on kg_contradiction_affected_rows;
+create policy tenant_isolation on kg_contradiction_affected_rows
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+drop policy if exists tenant_isolation on kg_contradiction_blocks;
+create policy tenant_isolation on kg_contradiction_blocks
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);

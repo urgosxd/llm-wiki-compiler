@@ -51,6 +51,8 @@
  */
 import type { GraphChange, RelationshipEdge } from "../contradiction/types.js";
 import type { RelationshipEdgeSource } from "../contradiction/neighbourhood.js";
+import { affectedRowsOfNodePair, affectedRowsOfPair } from "../contradiction/affected-rows.js";
+import type { AffectedRowInput } from "../contradiction/affected-rows.js";
 import {
   entityNodesOnTransaction,
   relationshipEdgesOnTransaction,
@@ -304,6 +306,46 @@ function verdictOf(
 }
 
 /**
+ * The rows one billed evaluation affects, projected off the candidate the classifier judged (S3).
+ *
+ * The ids are the ones the candidate already carried — a stored relationship row, a stored entity
+ * row — so nothing re-reads the graph and nothing parses the change set's fingerprint, which is a
+ * hash and could not answer this question anyway.
+ *
+ * @param evaluation - The candidate the classifier was asked about.
+ * @returns The relationship ids of an edge pair, the entity ids of a node pair.
+ */
+function affectedRowsOf(evaluation: BilledEvaluation): readonly AffectedRowInput[] {
+  return evaluation.kind === "edge-pair"
+    ? affectedRowsOfPair(evaluation.candidate)
+    : affectedRowsOfNodePair(evaluation.candidate);
+}
+
+/**
+ * Pairs every identified finding with the rows its own evaluation affects.
+ *
+ * Positional because `stampFindingIds` preserves the order it was handed, and that order is the
+ * `reported` subset of the evaluation list: a finding that came back without its evaluation would
+ * mean the two lists disagreed, which is a defect to state rather than a case to paper over.
+ *
+ * @param identified - The stamped findings, in the order the evaluations produced them.
+ * @param kept - The evaluations the gate kept, in that same order.
+ * @returns The findings, each carrying the rows it affects.
+ */
+function withAffectedRows(
+  identified: readonly KgIdentifiedFinding[],
+  kept: readonly BilledEvaluation[],
+): readonly ContradictionFindingRecord[] {
+  return identified.map((finding, index) => {
+    const evaluation = kept[index];
+    if (evaluation === undefined) {
+      throw new Error(`finding ${finding.id} was identified without the evaluation that made it`);
+    }
+    return { ...finding, affectedRows: affectedRowsOf(evaluation) };
+  });
+}
+
+/**
  * The findings the severity gate kept and one verdict row per BILLED evaluation (S3).
  *
  * One pass over one list, so the finding a reader gets and the verdict the audit trail keeps can
@@ -322,13 +364,15 @@ function findingsAndVerdicts(
   stackId: string,
   evaluations: readonly BilledEvaluation[],
 ): {
-  readonly findings: readonly KgIdentifiedFinding[];
+  readonly findings: readonly ContradictionFindingRecord[];
   readonly verdicts: readonly ContradictionVerdictInput[];
 } {
-  const kept = evaluations
-    .filter((row) => row.reported)
-    .map((row) => (row.kind === "edge-pair" ? findingOf(row) : nodeFindingOf(row)));
-  const findings = stampFindingIds(stackId, kept);
+  const kept = evaluations.filter((row) => row.reported);
+  const identified = stampFindingIds(
+    stackId,
+    kept.map((row) => (row.kind === "edge-pair" ? findingOf(row) : nodeFindingOf(row))),
+  );
+  const findings = withAffectedRows(identified, kept);
   let cursor = 0;
   const verdicts = evaluations.map((row) => {
     const finding = row.reported ? findings[cursor] : undefined;
@@ -358,7 +402,7 @@ type SemanticContradictionOutcome =
   | {
       /** The engine ran: these are the findings the severity gate kept, and what the budget did. */
       readonly kind: "assessed";
-      readonly findings: readonly KgIdentifiedFinding[];
+      readonly findings: readonly ContradictionFindingRecord[];
       readonly truncation: CandidateTruncation;
       /** What the NODE pair budget removed, reported beside the edge budget (S2, S3). */
       readonly nodeTruncation: CandidateTruncation;
@@ -470,12 +514,24 @@ export type ContradictionNotAssessedReason =
   | "assessment-failed"
   | "budget-exhausted";
 
+/** One finding the contradiction engine kept, with the rows the candidate it came from affects. */
+export interface ContradictionFindingRecord extends KgIdentifiedFinding {
+  /**
+   * The stored rows this finding affects, off the candidate the classifier judged (S3).
+   *
+   * Carried ON the finding rather than beside it, because a caller that stores the finding and a
+   * caller that would quarantine its rows must be reading one value: two lists could disagree about
+   * which candidate produced which finding, and that disagreement would quarantine the wrong rows.
+   */
+  readonly affectedRows: readonly AffectedRowInput[];
+}
+
 /** An assessment that ran: these are its findings, and how much of the diff the ceiling dropped. */
 export interface ContradictionAssessedFindings {
   /** The findings the severity gate kept, each already carrying its stable `kgf:` id. */
   readonly kind: "assessed";
   /** The findings themselves. An empty list means judged and CLEAR, never "not looked at". */
-  readonly findings: readonly KgIdentifiedFinding[];
+  readonly findings: readonly ContradictionFindingRecord[];
   /** Candidate pairs the ceiling removed before they were judged: a PARTIAL assessment says so. */
   readonly truncated: number;
   /**

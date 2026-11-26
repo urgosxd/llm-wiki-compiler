@@ -85,14 +85,25 @@ const JUDGEMENT_SQL = await readFile(
   "utf-8",
 );
 
-/** The two files an operator's database applies, in registration order, to reach this shape. */
-const UPGRADE_SQL = `${MIGRATION_SQL}\n${RESOLUTION_SQL}\n${JUDGEMENT_SQL}`;
+/**
+ * The LAST registered file, which adds the finding's provenance and the two quarantine tables the
+ * store now writes. Applied after the three above, because it alters the table they shape and its
+ * own tables reference it.
+ */
+const QUARANTINE_SQL = await readFile(
+  new URL("../../../../db/migration_contradiction_quarantine.sql", import.meta.url),
+  "utf-8",
+);
+
+/** Every file an operator's database applies, in registration order, to reach this shape. */
+const UPGRADE_SQL = `${MIGRATION_SQL}\n${RESOLUTION_SQL}\n${JUDGEMENT_SQL}\n${QUARANTINE_SQL}`;
 
 /** The columns the table must carry, in the order `information_schema` lists them. */
 const EXACT_COLUMNS = [
   "class",
   "classification",
   "confidence",
+  "document_id",
   "evidence_fingerprint",
   "explanation",
   "finding_id",
@@ -344,7 +355,9 @@ describe("the migration that creates the findings table", () => {
       // The upgrade scenario: a database created BEFORE this table existed. The per-run database
       // already has it from the `schema.sql` mirror, so the table is dropped to reach the shape an
       // operator's database actually has, and this suite's own database is the only one affected.
-      await client.unsafe("drop table if exists kg_contradiction_findings");
+      // `cascade` because the quarantine tables reference `(stack_id, finding_id)`: the upgrade below
+      // recreates them, which is exactly the path an operator takes.
+      await client.unsafe("drop table if exists kg_contradiction_findings cascade");
     });
 
     const rowsBefore = await entityRows(stackId);

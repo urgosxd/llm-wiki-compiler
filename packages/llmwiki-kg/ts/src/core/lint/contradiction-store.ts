@@ -44,6 +44,19 @@
  * the model's own word rather than a number, so the ordered scale in `core/semantic/questions.ts`
  * stays the only table.
  *
+ * ## Why the row now names its rows, its document and its block (S3)
+ *
+ * `evidence_fingerprint` is a HASH of the change set, so nothing downstream could tell which entity
+ * or relationship rows a finding was about; `affected_rows` (`contradiction-quarantine-store.ts`)
+ * records the ids the judged candidate already carried. `document_id` is the compile request's own
+ * document and is NULLABLE, because rows are written by paths that hold no document and an absent
+ * provenance is the honest answer — never a default and never a foreign id invented to fill it.
+ *
+ * A finding whose blocking class is `HIGH` also opens a BLOCK, in the same transaction and one row
+ * per finding, so a grave judgement always has somewhere to be answered from (S4). Nothing here
+ * enforces the block: the recording lands before the tier vocabulary starts blocking (S5), because
+ * a refusal nobody can answer is a deadlock.
+ *
  * ## A recorded decision, never an applied one
  *
  * {@link resolveContradictionFinding} is the only writer of `status` and `resolved_at`, and those
@@ -84,8 +97,13 @@ import { sql } from "drizzle-orm";
 import { threatOf } from "@repo/foundation";
 import type { Threat } from "@repo/foundation";
 
+import type { AffectedRowInput } from "../contradiction/affected-rows.js";
 import type { Database } from "../../db.js";
 import { bindTenant } from "../stack_resolver.js";
+import {
+  persistAffectedRows,
+  recordContradictionBlock,
+} from "./contradiction-quarantine-store.js";
 import { compareText } from "./findings.js";
 import type { KgFindingClass, KgSeverity, KgTier } from "./findings.js";
 
@@ -170,6 +188,14 @@ export interface ContradictionFindingInput {
   readonly severityBand?: string | undefined;
   /** The assessor's deterministic sentence about why, when the rule is a judgement (S3). */
   readonly explanation?: string | undefined;
+  /**
+   * The stored rows the judged candidate named, when the caller projected them (S3).
+   *
+   * Absent for a producer that has no candidate — a deterministic rule's finding is about a
+   * condition, not about two elements — and then no affected row is recorded, which states exactly
+   * that. Present for every finding the contradiction engine kept.
+   */
+  readonly affectedRows?: readonly AffectedRowInput[] | undefined;
 }
 
 /** One finding as it came back out of the table. */
@@ -321,6 +347,8 @@ function storedThreat(finding: ContradictionFindingInput): Threat {
  * @param stackId - The Stack the finding belongs to.
  * @param finding - The finding to store.
  * @param evidenceFingerprint - The `ev1:` fingerprint of the change set it was judged against.
+ * @param documentId - The `stack_documents` row the write came from, or `undefined` when the path
+ *   holds no document; absent provenance is stored as NULL and never as an invented id (S3).
  * @returns One, because an upsert either inserts or updates exactly one row.
  */
 async function upsertFinding(
@@ -328,15 +356,17 @@ async function upsertFinding(
   stackId: string,
   finding: ContradictionFindingInput,
   evidenceFingerprint: string,
+  documentId: string | undefined,
 ): Promise<number> {
   const rows = await tx.execute<{ finding_id: string }>(sql`
     insert into kg_contradiction_findings
       (stack_id, finding_id, rule, threat, tier, class, subject, message, evidence_fingerprint,
-       confidence, classification, severity_band, explanation)
+       confidence, classification, severity_band, explanation, document_id)
     values (${stackId}, ${finding.id}, ${finding.rule}, ${storedThreat(finding)}, ${finding.tier},
             ${finding.class}, ${finding.subject}, ${finding.message}, ${evidenceFingerprint},
             ${finding.confidence ?? null}, ${finding.classification ?? null},
-            ${finding.severityBand ?? null}, ${finding.explanation ?? null})
+            ${finding.severityBand ?? null}, ${finding.explanation ?? null},
+            ${documentId ?? null})
     on conflict (stack_id, finding_id) do update set
       threat = excluded.threat,
       tier = excluded.tier,
@@ -348,6 +378,9 @@ async function upsertFinding(
       classification = excluded.classification,
       severity_band = excluded.severity_band,
       explanation = excluded.explanation,
+      -- The latest provenance WINS, and an assessment that carried none keeps the one on the row:
+      -- a null here is a write path holding no document, not evidence that the document vanished.
+      document_id = coalesce(excluded.document_id, kg_contradiction_findings.document_id),
       last_seen_at = now(),
       runs = kg_contradiction_findings.runs + 1
     returning finding_id
@@ -367,6 +400,9 @@ async function upsertFinding(
  * @param stackId - The Stack whose graph was assessed.
  * @param findings - The findings the assessment produced; an empty list writes nothing.
  * @param evidenceFingerprint - The `ev1:` fingerprint of the change set they were judged against.
+ * @param documentId - The document the whole assessment came from, when the caller holds one (S3).
+ *   One value per CALL rather than one per finding: a write path that has a document has it for
+ *   every finding it produced, and a producer that has none passes nothing at all.
  * @returns How many rows this call wrote, which is one per finding.
  */
 export async function persistContradictionFindings(
@@ -374,12 +410,19 @@ export async function persistContradictionFindings(
   stackId: string,
   findings: readonly ContradictionFindingInput[],
   evidenceFingerprint: string,
+  documentId?: string,
 ): Promise<number> {
   if (findings.length === 0) return 0;
   await bindTenant(tx, stackId, null);
   let written = 0;
   for (const finding of findings) {
-    written += await upsertFinding(tx, stackId, finding, evidenceFingerprint);
+    written += await upsertFinding(tx, stackId, finding, evidenceFingerprint, documentId);
+    // The rows the judged candidate named, and — for the blocking class — the block that makes the
+    // judgement answerable. Same transaction, so either every part of the finding is stored or none.
+    await persistAffectedRows(tx, stackId, finding.id, finding.affectedRows ?? []);
+    if (storedThreat(finding) === "HIGH") {
+      await recordContradictionBlock(tx, stackId, finding.id);
+    }
   }
   return written;
 }

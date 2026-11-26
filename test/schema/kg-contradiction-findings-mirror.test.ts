@@ -1,14 +1,15 @@
 /**
  * @file test/schema/kg-contradiction-findings-mirror.test.ts
  * @description Pin the tables that are declared in more than one place:
- * `public.kg_contradiction_findings` and `public.kg_contradiction_verdicts`
- * exist in `packages/llmwiki-kg/db/schema.sql` (GROUPs 14 and 15, the container's init script,
+ * `public.kg_contradiction_findings` and `public.kg_contradiction_verdicts`, and the two tables a
+ * quarantine needs, `public.kg_contradiction_affected_rows` and `public.kg_contradiction_blocks`,
+ * exist in `packages/llmwiki-kg/db/schema.sql` (GROUPs 14 to 16, the container's init script,
  * which is all a fresh volume ever gets) and in the `migration_contradiction_*.sql` files (the
  * upgrades an existing database runs), with the findings table's later columns arriving through
- * `migration_contradiction_resolution.sql` and `migration_contradiction_judgement.sql` — files of
- * their own because a migration an operator already ran is never rewritten. Nothing failed if the
- * copies drifted, so the drift would be discovered as "the upgraded deployment is missing the
- * column" months later.
+ * `migration_contradiction_resolution.sql`, `migration_contradiction_judgement.sql` and
+ * `migration_contradiction_quarantine.sql` — files of their own because a migration an operator
+ * already ran is never rewritten. Nothing failed if the copies drifted, so the drift would be
+ * discovered as "the upgraded deployment is missing the column" months later.
  *
  * A second table is a STRUCTURAL contract and not a content pin: the verdict table is declared by a
  * migration and mirrored by the init script, so the same catalogue comparison that guards the
@@ -90,14 +91,22 @@ const JUDGEMENT = "packages/llmwiki-kg/db/migration_contradiction_judgement.sql"
 const VERDICTS = "packages/llmwiki-kg/db/migration_contradiction_verdicts.sql";
 
 /**
+ * The QUARANTINE migration: the findings table's nullable provenance column, and the two tables a
+ * block is recorded in. Applied after every file that shapes the findings table, in the order
+ * `scripts/apply-schemas.sh` registers them, because each of its statements either alters that table
+ * or references it.
+ */
+const QUARANTINE = "packages/llmwiki-kg/db/migration_contradiction_quarantine.sql";
+
+/**
  * Everything the upgrade path applies to reach today's shape, in registration order.
  *
  * Concatenated rather than compared file by file: the catalog a database ends up with is the
  * property under test, and which file contributed which column is the migration list's business
- * (`scripts/apply-schemas.sh` names all four, in this order).
+ * (`scripts/apply-schemas.sh` names all five, in this order).
  */
 async function upgradeCopy(): Promise<string> {
-  const files = [MIGRATION, RESOLUTION, JUDGEMENT, VERDICTS];
+  const files = [MIGRATION, RESOLUTION, JUDGEMENT, VERDICTS, QUARANTINE];
   const texts = await Promise.all(files.map((file) => sqlText(file)));
   return texts.join("\n");
 }
@@ -107,9 +116,17 @@ async function upgradeCopy(): Promise<string> {
  * migrations that later added its columns).
  *
  * Two entries and not one: a table declared in both a migration and the init script is a structural
- * contract, so the verdict table earns the same catalogue comparison the findings table has.
+ * contract, so the verdict table earns the same catalogue comparison the findings table has. The
+ * quarantine's two tables earn it for the same reason, and they are what makes the comparison cover
+ * a FOREIGN KEY into a compared table: the affected-rows and block rows hang off
+ * `(stack_id, finding_id)`, so a copy that renamed either column would show up here.
  */
-const TABLES = ["kg_contradiction_findings", "kg_contradiction_verdicts"] as const;
+const TABLES = [
+  "kg_contradiction_findings",
+  "kg_contradiction_verdicts",
+  "kg_contradiction_affected_rows",
+  "kg_contradiction_blocks",
+] as const;
 
 /** One compared relation. */
 type Table = (typeof TABLES)[number];

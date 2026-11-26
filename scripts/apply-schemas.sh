@@ -123,6 +123,13 @@ readonly SCHEMA_FILES=(
   # file the runner never applies is a deployment that silently misses the table -- and it is ALSO
   # mirrored into `schema.sql`, which is what a fresh volume actually executes.
   "packages/llmwiki-kg/db/migration_contradiction_verdicts.sql"
+  # The QUARANTINE: the rows a finding affects, the document it came from, and the block a grave
+  # judgement is answered through. It ALTERS the findings table and creates two tables that reference
+  # it, so it must follow every file that shapes that sibling -- and it is ALSO mirrored into
+  # `schema.sql`, which is what a fresh volume actually executes. Registered rather than
+  # mirrored-only because an operator file the runner never applies is a deployment that silently
+  # misses the table.
+  "packages/llmwiki-kg/db/migration_contradiction_quarantine.sql"
   "packages/llmwiki-kg/db/migration_stack_ontology.sql"
   "packages/llmwiki-kg/db/migration_synthesize_descriptions.sql"
   # The inactivation flag for `stacks` (decision 1.3: deactivation is a flag, never a
@@ -195,6 +202,14 @@ readonly REQUIRED_TENANT_TABLES=(
   # could never fail on them: the policy was written, mirrored, and never verified.
   "public.kg_classification_log"
   "public.kg_contradiction_findings"
+  # What a persisted contradiction quarantines: one row per (finding, affected row), so a missing
+  # policy is a cross-tenant read of another Stack's quarantine -- and, worse, a cross-tenant ANSWER:
+  # a session that could write this table unbound could unblock rows it was never bound to.
+  "public.kg_contradiction_affected_rows"
+  # The blocks a grave judgement opens. Rows are one Stack's own holds, with the `res_` tokens its
+  # resolvers answer, so a missing policy here is a cross-tenant read of another Stack's open
+  # decisions. Absent from this list, `--check` could never fail on them.
+  "public.kg_contradiction_blocks"
   # The evaluations the engine was BILLED for, including the ones the severity gate rejected. Rows
   # are one Stack's own candidate judgements, so a missing policy is a cross-tenant read of another
   # Stack's spend. Absent from this list, `--check` could never fail on it.
