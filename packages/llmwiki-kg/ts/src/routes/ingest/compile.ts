@@ -93,6 +93,18 @@
  * ingest. An unconfigured engine answers `not-assessed` / `engine-unconfigured` explicitly, so a
  * deployment that runs no engine can tell that apart from a graph that was judged and cleared.
  *
+ * ## What a GRAVE contradiction does now (S4)
+ *
+ * A `HIGH` provider judgement is the one thing whose refusal is NOT a rollback, and the difference
+ * is the whole point of this route's second `409`. The verdict gate above judges rows inside the
+ * transaction that wrote them, so its throw undoes them; the semantic assessment runs after that
+ * transaction committed, so the rows it reports are already stored and cannot be taken back without
+ * a second destructive write nobody asked for. The route therefore answers `409
+ * compile_withheld_by_contradiction` carrying one `res_` token per open block — the same shape the
+ * API host answers a blocked ingest with — and states in the body that the content WAS written and
+ * is withheld pending resolution (see `./compile-block-refusal.ts`). Every other judgement answers
+ * `200` with the four assessment fields, unchanged.
+ *
  * ## The spend brake (S1, S2)
  *
  * Extraction sends one chat request per chunk, so the planned request count is already in
@@ -149,6 +161,7 @@ import { apiError, toFastApiValidationError } from "../../errors.js";
 import type { ValidationFailure } from "../../errors.js";
 import { writeIngestAudit } from "./audit.js";
 import type { ClassificationAudit } from "./audit.js";
+import { WITHHELD_STATUS, withheldCompileRefusal } from "./compile-block-refusal.js";
 import { classificationRuntime } from "./classify-stage.js";
 import type { ClassificationRuntime } from "./classify-stage.js";
 import { compileChunks } from "./compile-chunks.js";
@@ -623,7 +636,14 @@ async function compileDocument(
   });
   // A refusal already answered for itself and wrote nothing.
   if (compiled === undefined) return;
-  // The COMMIT above has landed, so no client can see pre-commit state after it.
+  // The COMMIT above has landed, so no client can see pre-commit state after it. A grave judgement
+  // is answered HERE and not inside the seam, because the seam's transaction has already committed:
+  // this refusal withholds the run and leaves every row of it stored, which its body says out loud.
+  const withheld = withheldCompileRefusal(request.params.stackId, compiled.contradictions);
+  if (withheld !== undefined) {
+    res.status(WITHHELD_STATUS).json(withheld);
+    return;
+  }
   res.status(200).json(compileResponse(compiled));
 }
 

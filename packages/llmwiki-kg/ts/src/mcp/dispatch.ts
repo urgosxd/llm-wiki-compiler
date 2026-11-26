@@ -7,6 +7,10 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { acceptFinding } from "./accept-finding.js";
 import { listContradictions } from "./contradictions.js";
+import {
+  listContradictionBlocks,
+  resolveContradictionBlockTool,
+} from "./contradiction-blocks.js";
 import { listContradictionVerdicts } from "./contradiction-verdicts.js";
 import { resolveContradiction } from "./resolve-contradiction.js";
 import { graphHealth } from "./graph-health.js";
@@ -44,6 +48,10 @@ export async function callTool(
 ): Promise<CallToolResult> {
   const deps = resolveDependencies(dependencies);
   const args = asArguments(rawArguments);
+  // The contradiction population is routed by its own function: five names, one population, and a
+  // switch long enough that adding them here would put this one over the size the house rule allows.
+  const contradiction = contradictionTool(name, args, dependencies);
+  if (contradiction !== undefined) return contradiction;
 
   switch (name) {
     case "query_stack":
@@ -77,23 +85,45 @@ export async function callTool(
       // The route's own detect function, read through the caller's handle for the same reason
       // `lint_kg` is — it answers from stored rows rather than from a request. Nothing is written.
       return listLinkCandidates(args, dependencies);
-    case "list_contradictions":
-      // The STORED findings, read back through `readContradictionFindings` on the caller's handle.
-      // The one production caller the contradiction table has, and the only route to a finding the
-      // compile judged after its transaction had already committed.
-      return listContradictions(args, dependencies);
-    case "list_contradiction_verdicts":
-      // What the engine was BILLED for, INCLUDING the candidates the severity gate withheld. A
-      // sibling reader and not a field on the one above: a finding is a conclusion, an evaluation is
-      // an answer, and folding them together would serve a rejected judgement as a contradiction.
-      return listContradictionVerdicts(args, dependencies);
-    case "resolve_contradiction":
-      // The verdict a human recorded about one of those rows. It writes `status` and `resolved_at`
-      // through one store function and touches nothing else — no entity, no relationship, no
-      // model — so it takes the caller's handle for the same reason its reader sibling does.
-      return resolveContradiction(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
+  }
+}
+
+/**
+ * The five contradiction tools, routed by name, or `undefined` for a call this population does not
+ * serve.
+ *
+ * They are together because they are one population read and written: the stored findings, the
+ * evaluations they were concluded from, the verdict about one finding, and the quarantine block a
+ * grave judgement opened plus the one-way transition that closes it. All five take the RAW
+ * dependencies rather than the resolved ones — they read and write stored rows through the caller's
+ * own handle instead of sending a request — which is the one thing every arm here shares and the
+ * reason a single router cannot drift from itself.
+ *
+ * @param name - The tool name the call carried.
+ * @param args - The arguments, already normalised.
+ * @param dependencies - The caller's handle, unresolved on purpose.
+ * @returns The tool's answer, or `undefined` when the name is not one of the five.
+ */
+function contradictionTool(
+  name: string,
+  args: Record<string, unknown>,
+  dependencies: McpDependencies,
+): Promise<CallToolResult> | undefined {
+  switch (name) {
+    case "list_contradictions":
+      return listContradictions(args, dependencies);
+    case "list_contradiction_verdicts":
+      return listContradictionVerdicts(args, dependencies);
+    case "resolve_contradiction":
+      return resolveContradiction(args, dependencies);
+    case "list_contradiction_blocks":
+      return listContradictionBlocks(args, dependencies);
+    case "resolve_contradiction_block":
+      return resolveContradictionBlockTool(args, dependencies);
+    default:
+      return undefined;
   }
 }
 

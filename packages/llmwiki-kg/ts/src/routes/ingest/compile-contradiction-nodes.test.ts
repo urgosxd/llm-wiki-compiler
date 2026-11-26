@@ -40,7 +40,7 @@ import "../../core/extraction-provider-env.js";
 import request from "supertest";
 import type { Express } from "express";
 
-import { citaPairNoNodeCandidates } from "../../core/contradiction/contradiction-test-fixtures.js";
+import { classified, citaPairNoNodeCandidates } from "../../core/contradiction/contradiction-test-fixtures.js";
 import type {
   FixtureExtraction,
   FixtureTriplet,
@@ -129,18 +129,35 @@ async function ingested(app: Express, extraction: FixtureExtraction): Promise<Wo
   return { stackId, documentId };
 }
 
-/** Compiles one document through the route with the engine on, and reads the URLs it billed. */
+/** The same direct contradiction at the band the model calls tolerable, so the run is not withheld. */
+function mildAnswer(): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(classified("direct_contradiction", 0.9, "moderate")), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+}
+
+/**
+ * Compiles one document through the route with the engine on, and reads the URLs it billed.
+ *
+ * Both statuses are accepted: a GRAVE judgement answers `409 compile_withheld_by_contradiction` and
+ * every row of it is still stored (`compile-contradiction-block.test.ts` pins that), while a
+ * tolerable one answers `200`. The cases below are about which ROWS the pass wrote, so they read the
+ * table either way and refuse anything that is neither answer.
+ */
 async function compiled(
   app: Express,
   world: World,
   extraction: FixtureExtraction,
-): Promise<{ readonly body: Record<string, unknown>; readonly urls: readonly string[] }> {
-  const urls = enableEngineTransport();
+  answer?: () => Promise<Response>,
+): Promise<{ readonly status: number; readonly body: Record<string, unknown>; readonly urls: readonly string[] }> {
+  const urls = answer === undefined ? enableEngineTransport() : enableEngineTransport(answer);
   setToolResponse([extraction]);
-  const response = await request(app)
-    .post(compileUrl(world.stackId, world.documentId))
-    .expect(200);
-  return { body: response.body as Record<string, unknown>, urls };
+  const response = await request(app).post(compileUrl(world.stackId, world.documentId));
+  expect([200, 409]).toContain(response.status);
+  return { status: response.status, body: response.body as Record<string, unknown>, urls };
 }
 
 /** The Stack's stored contradiction findings, read through the store's own reader. */
@@ -186,7 +203,9 @@ describe.skipIf(skipReason !== false)("the compile judges the entity rows of its
   it("reports a findings count that includes the node finding", async () => {
     const app = buildApp();
     const world = await ingested(app, collidingAnswer());
-    const { body } = await compiled(app, world, collidingAnswer());
+    // A tolerable band, so the count the CLIENT reads is still served: the count contract is what
+    // this case is about, and a grave judgement refuses before a body carries one.
+    const { body } = await compiled(app, world, collidingAnswer(), mildAnswer);
 
     const rows = await storedFindings(world.stackId);
     expect(body["contradiction_assessment"]).toBe("assessed");
@@ -201,7 +220,7 @@ describe.skipIf(skipReason !== false)("a node no pair can judge costs nothing", 
   it("bills no node call when no two nodes share a class, and keeps the edge finding", async () => {
     const app = buildApp();
     const world = await ingested(app, citaPairNoNodeCandidates());
-    const { body, urls } = await compiled(app, world, citaPairNoNodeCandidates());
+    const { body, urls } = await compiled(app, world, citaPairNoNodeCandidates(), mildAnswer);
 
     // Exactly one candidate existed — the colliding edge pair — so the node pass spent nothing.
     expect(urls).toHaveLength(1);

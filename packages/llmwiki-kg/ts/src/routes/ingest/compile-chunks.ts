@@ -112,6 +112,7 @@ import { contradictionEvidenceFingerprint } from "../../core/lint/contradiction-
 import { contradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import { persistContradictionFindings } from "../../core/lint/contradiction-store.js";
+import type { PersistedContradictionFindings } from "../../core/lint/contradiction-store.js";
 import { persistContradictionVerdicts } from "../../core/lint/contradiction-verdict-store.js";
 import { assessCommittedContradictions } from "../../core/lint/semantic-contradiction.js";
 import type {
@@ -202,9 +203,13 @@ const PENDING_STATE = "pending";
  * cleared), `assessed` with findings (they were persisted in tx2, `persisted` says how many), and
  * `not-assessed` with a reason. A failed assessment is NEVER an empty `assessed`: the failure is
  * reported as itself, no finding is invented and no row is written for it.
+ *
+ * `openBlocks` is the ANSWER surface, and it travels with the count for the reason this type exists:
+ * a compile that persisted a grave judgement has to refuse with the handles that answer it, and a
+ * caller reading only `persisted` would know a block was opened and not which one.
  */
 export type ContradictionOutcome =
-  | (ContradictionAssessedFindings & { readonly persisted: number })
+  | (ContradictionAssessedFindings & PersistedContradictionFindings)
   | ContradictionNotAssessed;
 
 /**
@@ -409,7 +414,7 @@ export async function compileChunks<TCommitted>(
   // stored is carried out through the enclosing scope rather than widening the return value: the two
   // are different facts, and `core/lint/lint-verdict.test.ts` pins the position of this committing
   // stage relative to the refusal above.
-  let persisted = 0;
+  let stored: PersistedContradictionFindings = { persisted: 0, openBlocks: [] };
   const committed = await run(async (tx) => {
     await persistClassification(
       tx,
@@ -426,13 +431,13 @@ export async function compileChunks<TCommitted>(
     // An empty list writes nothing and touches no row: what "not assessed" and "assessed, clean"
     // both have to look like on this table.
     const assessed = assessment.kind === "assessed" ? assessment : undefined;
-    persisted = await persistContradictionFindings(tx, params.stackId, assessed?.findings ?? [], contradictionEvidenceFingerprint(change), params.docId);
+    stored = await persistContradictionFindings(tx, params.stackId, assessed?.findings ?? [], contradictionEvidenceFingerprint(change), params.docId);
     // Every BILLED evaluation gets its row in THIS transaction, a withheld one included, so a
     // rollback loses the audit trail with the findings it describes and the two cannot disagree.
     await persistContradictionVerdicts(tx, params.stackId, assessed?.verdicts ?? []);
     return commitWith(tx, prepared, report);
   });
-  const contradictions: ContradictionOutcome = assessment.kind === "assessed" ? { ...assessment, persisted } : assessment;
+  const contradictions: ContradictionOutcome = assessment.kind === "assessed" ? { ...assessment, ...stored } : assessment;
   return { prepared, classification: report, committed, verdict, contradictions };
 }
 

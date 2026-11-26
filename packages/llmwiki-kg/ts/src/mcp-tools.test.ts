@@ -184,28 +184,30 @@ describe("listTools", () => {
       "list_contradictions",
       "list_contradiction_verdicts",
       "resolve_contradiction",
+      "list_contradiction_blocks",
+      "resolve_contradiction_block",
     ]);
   });
 
-  it("advertises thirteen tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers and the contradiction resolver", () => {
-    // Guards the exact staleness documented in the module header: four of the thirteen
+  it("advertises fifteen tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the four row readers, the contradiction resolver and the quarantine pair", () => {
+    // Guards the exact staleness documented in the module header: four of the fifteen
     // are `Tool(...)` literals in the Python source, where the prose says three; the
     // rest — `lint_kg`, `accept_finding`, `list_findings`, `graph_health`,
     // `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
-    // `list_contradiction_verdicts` and `resolve_contradiction` — have no Python
-    // counterpart at all. The contradiction READER, its VERDICTS reader and its
-    // RESOLVER are the last three, and the reason is the one this pin is for: the
-    // contradiction table was write-only until the reader existed, its `status` column
-    // had no writer until the resolver did, and the evaluations the engine paid for were
-    // unreadable until the verdicts reader existed. Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(13);
+    // `list_contradiction_verdicts`, `resolve_contradiction`, `list_contradiction_blocks`
+    // and `resolve_contradiction_block` — have no Python counterpart at all. The
+    // contradiction READER, its VERDICTS reader and its RESOLVER are the last three of
+    // those, and the quarantine PAIR comes last because a block is not a finding: the
+    // queue that answers a grave judgement and the one-way transition that closes it
+    // were the surfaces the table lacked. Do not align these by editing the code.
+    expect(MCP_TOOLS).toHaveLength(15);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(13);
+    expect(listTools()).toHaveLength(15);
   });
 
   it("requires stackId on all three graph tools", () => {

@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 27 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 30 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,33 +67,37 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 28 tools, and `list_stacks` answered by the wiki
+## The union: 30 tools, and `list_stacks` answered by the wiki
 
 The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's thirteen (`MCP_TOOLS`,
-`packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose three contradiction tools are declared in
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's fifteen (`MCP_TOOLS`,
+`packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose five contradiction tools are declared in
 `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`), minus the name both
-declare: **28 names**, with `list_stacks` advertised **once**. Four of the thirteen graph tools are
-HTTP clients of the graph API; the other nine work on the Stack's stored rows instead — `lint_kg`,
+declare: **30 names**, with `list_stacks` advertised **once**. Four of the fifteen graph tools are
+HTTP clients of the graph API; the other eleven work on the Stack's stored rows instead — `lint_kg`,
 `list_findings`, `list_contradictions` and `list_contradiction_verdicts` read them, `graph_health`
 measures them, `list_link_candidates` proposes from them, `accept_finding` records one decision in
-them, `resolve_contradiction` records one verdict in them, and `kg_maintenance` runs the three
-maintenance operations the HTTP routes own. The three flow-parity tools are
+them, `resolve_contradiction` records one verdict in them, `list_contradiction_blocks` reads the
+quarantine their grave judgements opened, `resolve_contradiction_block` closes one of those blocks,
+and `kg_maintenance` runs the three maintenance operations the HTTP routes own. The three
+flow-parity tools are
 [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
 their own sections ([lint_kg](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire),
 [accept_finding](#accept_finding-the-repair-surface-that-records-a-decision)), and the
 contradiction surface has its own three
 ([below](#list_contradictions-the-stored-contradictions-in-both-shapes),
 [below](#list_contradiction_verdicts-what-the-engine-was-billed-for) and
-[below](#resolve_contradiction-the-verdict-a-human-records)).
+[below](#resolve_contradiction-the-verdict-a-human-records)), and the quarantine it opens has its
+own pair ([below](#list_contradiction_blocks-the-queue-a-grave-judgement-opened) and
+[below](#resolve_contradiction_block-the-one-way-transition-that-closes-a-block)).
 
 The collision is resolved by name, not by ordering. `UNION_YIELDS_TO_WIKI` is the single
 literal `"list_stacks"` (`packages/llmwiki-kg/ts/src/mcp/union.ts:53`), and the graph's
 contribution is `MCP_TOOLS` filtered on it (`packages/llmwiki-kg/ts/src/mcp/union.ts:62-63`),
 so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg`, `accept_finding`, `list_findings`,
 `graph_health`, `kg_maintenance`, `list_link_candidates`, `list_contradictions`,
-`list_contradiction_verdicts` and `resolve_contradiction` join the surface while the graph's
-`list_stacks` does not.
+`list_contradiction_verdicts`, `resolve_contradiction`, `list_contradiction_blocks` and
+`resolve_contradiction_block` join the surface while the graph's `list_stacks` does not.
 The **wiki** implementation answers, for three reasons:
 
 1. The 16 existing tools must not change behaviour, and the client that already talks to
@@ -131,6 +135,8 @@ the nine that do not say why.
 | `list_contradictions` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/tools.ts`) | — | reads the contradiction rows, not graph rows: an entity finding and a relationship finding are both `kg_contradiction_findings` rows, and the table carries no verdict to narrow |
 | `list_contradiction_verdicts` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the contradiction EVALUATIONS, not graph rows: one row per candidate the engine was billed for, a withheld one included, and `kg_contradiction_verdicts` carries no graph verdict to narrow |
 | `resolve_contradiction` | absent (its whole schema is `stackId`, `findingId` and `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the contradiction rows, not graph rows: it records a status and an instant on one `kg_contradiction_findings` row and returns no rows to narrow |
+| `list_contradiction_blocks` | absent (its whole schema is `stackId` and an optional `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | reads the QUARANTINE rows, not graph rows: a block records that acting on a judgement was suspended, and `kg_contradiction_blocks` carries no graph verdict to narrow |
+| `resolve_contradiction_block` | absent (its whole schema is `stackId`, `token`, `resolution` and an optional `note`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the quarantine rows, not graph rows: it records a verdict, a note and an instant on one `kg_contradiction_blocks` row and returns no rows to narrow |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -692,6 +698,12 @@ mistook one for the other would read a withheld judgement as a contradiction it 
 the resolver sits beside `accept_finding` and records a verdict about a row the lint does not
 derive, so a client that mistook one for the other would believe a contradiction had been repaired.
 
+Two more arrived with the quarantine, and they are the answer surface rather than a fourth
+population: `list_contradiction_blocks` sits beside `list_contradictions` and answers the BLOCKS a
+grave judgement opened — not the judgements — and `resolve_contradiction_block` sits beside
+`resolve_contradiction` and closes one of those blocks, so a client that mistook the finding
+resolver for the block resolver would record a verdict that leaves the run withheld.
+
 #### `list_findings`: the bare list beside the report
 
 `list_findings` answers one Stack's current lint findings as a JSON array and nothing else
@@ -859,6 +871,73 @@ deterministic, non-LLM function that RECOMMENDS a status from the row's `runs`: 
 sightings recommend `human_review`, exactly one recommends `request_more_evidence`, and anything
 else recommends `mark_disputed`. It writes nothing and this surface never calls it — a machine does
 not close a disagreement between people — which is also why nothing here is wired to it yet.
+
+#### `list_contradiction_blocks`: the queue a grave judgement opened
+
+`list_contradiction_blocks` answers the QUARANTINE blocks one Stack holds, as a JSON array of rows:
+`stackId`, `token`, `findingId`, `status`, `note`, `createdAt` and `resolvedAt`
+(`packages/llmwiki-kg/ts/src/mcp/contradiction-blocks.ts` is the handler,
+`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts` its registry entry, and
+`packages/llmwiki-kg/ts/src/mcp/dispatch.ts` its dispatch arm). Its HTTP twin is
+`GET /stacks/:stackId/contradiction-blocks`, and both go through ONE reader,
+`readContradictionBlocks`
+(`packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-store.ts`).
+
+**A block is not a finding.** A finding says what the graph disagrees about; a block says that acting
+on that disagreement was suspended until a human answers, and its lifecycle is its own: it is opened
+by the judgement, it carries a `res_` token minted once, and it ends when someone justifies or
+rejects it. So they are two tables, two readers and two tools, and folding one into the other would
+make "this claim is disputed" and "this write is still waiting for an answer" the same word.
+
+**`status` is an argument, and the default is `open`.** The two questions are different ones: the
+queue a human works from is the OPEN blocks, and the record of what was decided is the answered
+ones. An unfiltered list would answer neither, so the default is the queue and `open | justified |
+rejected` selects the other. A block that disappears from the queue is still readable by asking for
+the state it became, which is what makes a decision auditable rather than invisible.
+
+**The answers, told apart.** An empty array means this Stack holds no block in that state, which is a
+successful answer; a Stack id that names NO row is refused with the resolver's own sentence instead,
+because `[]` for a Stack that does not exist would report a quarantine-free Stack. Over HTTP that
+refusal is the sibling routes' `404`, an id that is not a UUID is the router's `422`, and a `status`
+outside the three is a `422` on `["query", "status"]`. No LLM call is made on either transport and
+nothing is written.
+
+**Nothing is filtered from retrieval yet, and this page does not claim it is.** The rows are
+recorded and answerable; excluding a held row from what the graph serves is a later unit, so a
+client must not read a block as "this content is already hidden".
+
+#### `resolve_contradiction_block`: the one-way transition that closes a block
+
+`resolve_contradiction_block` records a human's answer to ONE open block: a `resolution`, an optional
+`note` and the instant
+(`packages/llmwiki-kg/ts/src/mcp/contradiction-blocks.ts` is the handler, the registry entry and the
+dispatch arm as above). Its HTTP twin is
+`POST /stacks/:stackId/contradiction-blocks/:token/resolve`
+(`packages/llmwiki-kg/ts/src/routes/stacks-contradiction-blocks.ts`), and both go through ONE writer,
+`resolveContradictionBlock` (the same store file).
+
+**Two verdicts, ONE tool.** `justified` records that both claims stand; `rejected` records that the
+pair is a real conflict. They are one question with two answers, which is the shape
+`resolve_pending_resolution` already gives justify and reject, so a second tool per verb would
+double the registry for no capability and would make a client choose a tool name instead of passing
+the answer it reached. `open` is deliberately not a member: it is the state BEFORE an answer, so
+resolving a block back to it would be a reset dressed as a decision.
+
+**Only an OPEN block may be answered, and a second answer is refused.** The transition rule lives in
+the `UPDATE`'s own predicate (`and status = 'open'`), so two concurrent calls cannot both win; the
+loser updates no row and reads back the verdict that got there first, answering `already_resolved`
+with the standing status, note and instant. A token no block of the Stack carries answers
+`block_not_found`; both refusals are payloads with `isError` unset over MCP, and over HTTP they are
+`409` and `404` carrying the tool's own sentence in `detail`. A recorded verdict answers `200` with
+the payload itself.
+
+**The note survives on both verdicts.** A justification and a rejection are equally answerable, and
+the note is the only explanation the block will ever carry: the row has one `note` column, written by
+this transition and by nothing else.
+
+**It records a decision; it applies nothing.** No entity, no relationship and no finding status is
+touched: closing a block says a human has answered the question the judgement raised, and a client
+that read `rejected` as "delete the row" would believe the graph had been repaired.
 
 #### `graph_health`: the report the route serves, reachable over MCP
 

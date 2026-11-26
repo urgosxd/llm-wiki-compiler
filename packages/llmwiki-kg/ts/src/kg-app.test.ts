@@ -4,17 +4,18 @@
  *
  * ## Why `list_stacks` is CALLED and not merely enumerated
  *
- * Four of the thirteen tools are HTTP clients of the KG API (`handlers.ts` fetches
+ * Four of the fifteen tools are HTTP clients of the KG API (`handlers.ts` fetches
  * `${baseUrl}/stacks`, `/aks/v1/context`, `/aks/v1/traverse`, `/aks/v1/entities`);
  * `lint_kg` and `accept_finding` are the exceptions, reading the Stack's stored rows
  * directly — the detector and the repair path that receives only the id it reports.
  * `list_findings`, `graph_health` and `kg_maintenance` are the other exceptions and
  * read those same stored rows directly too: the bare list of the detector's findings,
  * the health measured over the graph they were measured on, and the three maintenance
- * operations. `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` are
- * exceptions by the same mechanism: the three read and write the contradiction tables through the
- * package's own handle, and none requests a provider. None of the six takes anything but a `stackId`
- * from the caller.
+ * operations. `list_contradictions`, `list_contradiction_verdicts`, `resolve_contradiction`,
+ * `list_contradiction_blocks` and `resolve_contradiction_block` are exceptions by the same
+ * mechanism: they read and write the contradiction tables through the package's own handle, and
+ * none requests a provider. None of them takes anything but a `stackId` and its own subject from
+ * the caller.
  * A mount that enumerates but forwards to a `baseUrl` nobody listens on is
  * enumerable AND dead, so enumeration alone would have passed a criterion the
  * feature does not meet. `list_stacks` is the call under test because it reads
@@ -51,6 +52,7 @@ const EXPECTED_TOOLS = [
   "graph_health",
   "kg_maintenance",
   "lint_kg",
+  "list_contradiction_blocks",
   "list_contradiction_verdicts",
   "list_contradictions",
   "list_findings",
@@ -58,6 +60,7 @@ const EXPECTED_TOOLS = [
   "list_stacks",
   "query_stack",
   "resolve_contradiction",
+  "resolve_contradiction_block",
   "traverse_stack",
 ];
 
@@ -65,7 +68,7 @@ const EXPECTED_TOOLS = [
 const HEALTH_BODY = { status: "ok", service: "aks-reference-server", version: "0.2.0" };
 
 describe("MCP over HTTP on the composed KG app", () => {
-  it("enumerates exactly the thirteen tools through the wire", async () => {
+  it("enumerates exactly the fifteen tools through the wire", async () => {
     await withApp(async (app) => {
       const client = await connect(app.origin);
       const { tools } = await client.listTools();

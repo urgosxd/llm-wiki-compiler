@@ -267,6 +267,8 @@ describe.skipIf(skipReason !== false)("a diff with no colliding pair is assessed
       kind: "assessed",
       findings: [],
       persisted: 0,
+      // Nothing was grave, so nothing is waiting for a human answer either.
+      openBlocks: [],
       truncated: 0,
       // Nothing was withheld and nothing was settled by a declaration: the diff was judged clean.
       withheld: 0,
@@ -292,6 +294,9 @@ it("reports the contradiction as a HIGH finding and persists it in the second tr
     expect(contradiction.findings).toHaveLength(1);
     expect(contradiction.persisted).toBe(1);
     expect(contradiction.findings[0]?.threat).toBe("HIGH");
+    // A grave judgement leaves the seam carrying the ONE handle that answers it (S4): the compile
+    // route refuses on it, and `compile-contradiction-block.test.ts` pins that refusal end to end.
+    expect(contradiction.openBlocks).toHaveLength(1);
     // The document LANDED: a contradiction no longer refuses an ingest.
     expect(compiled.verdict).toMatchObject({
       kind: "evaluated",

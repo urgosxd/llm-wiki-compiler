@@ -52,7 +52,10 @@ import type { RelationshipEdge } from "../contradiction/types.js";
 import type { ContradictionCandidate } from "../contradiction/types.js";
 import { contradictionEvidenceFingerprint } from "./contradiction-evidence.js";
 import { persistContradictionFindings } from "./contradiction-store.js";
-import type { ContradictionFindingInput } from "./contradiction-store.js";
+import type {
+  ContradictionFindingInput,
+  PersistedContradictionFindings,
+} from "./contradiction-store.js";
 import { assessCommittedContradictions } from "./semantic-contradiction.js";
 
 /** This process's database, and the gate for every case below. */
@@ -193,7 +196,7 @@ async function persist(
   stackId: string,
   findings: readonly ContradictionFindingInput[],
   documentId?: string,
-): Promise<number> {
+): Promise<PersistedContradictionFindings> {
   return await inTransaction((tx) =>
     persistContradictionFindings(
       tx,

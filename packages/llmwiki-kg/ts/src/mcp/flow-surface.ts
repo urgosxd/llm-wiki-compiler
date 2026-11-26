@@ -467,6 +467,11 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
           // The evaluations the findings were concluded from, on both transports. A route of its
           // own rather than a field on the reader: a verdict is not a finding.
           { method: "GET", path: "/stacks/:stackId/contradiction-verdicts" },
+          // The QUARANTINE half: the queue a grave judgement opened and the one-way transition that
+          // answers one block. Two routes because the read and the write are two directions, exactly
+          // as the findings pair above is.
+          { method: "GET", path: "/stacks/:stackId/contradiction-blocks" },
+          { method: "POST", path: "/stacks/:stackId/contradiction-blocks/:token/resolve" },
         ],
       },
       // BOTH directions of one operation, on ONE transport: the reader and the resolver. Written
@@ -475,7 +480,13 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       // tool. The routes below are the same pair over HTTP.
       mcp: {
         kind: "present",
-        tools: ["list_contradictions", "list_contradiction_verdicts", "resolve_contradiction"],
+        tools: [
+          "list_contradictions",
+          "list_contradiction_verdicts",
+          "resolve_contradiction",
+          "list_contradiction_blocks",
+          "resolve_contradiction_block",
+        ],
       },
     },
     {

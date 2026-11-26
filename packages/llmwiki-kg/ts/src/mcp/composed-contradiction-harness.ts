@@ -24,6 +24,7 @@
  * scripted, so what a case observes is what an operator's deployment would produce.
  */
 import request from "supertest";
+import { expect } from "vitest";
 
 import { enableEngineTransport } from "../core/contradiction/contradiction-transport-fixtures.js";
 import type { FixtureExtraction } from "../core/contradiction/contradiction-test-fixtures.js";
@@ -95,7 +96,10 @@ export async function compiledStack(): Promise<CompiledStack> {
   await request(app).post(ingestUrl(stackId, documentId)).expect(200);
   const engineCalls = enableEngineTransport();
   setToolResponse([extraction]);
-  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  // The compile REFUSES a grave judgement (`409 compile_withheld_by_contradiction`) and stores
+  // every row of it, so the rows below exist either way; what this helper needs is the rows.
+  const compiled = await request(app).post(compileUrl(stackId, documentId));
+  expect([200, 409]).toContain(compiled.status);
   return { stackId, engineCalls };
 }
 

@@ -114,7 +114,10 @@ async function compiledStack(confidence = 0.9): Promise<string> {
   await request(app).post(ingestUrl(stackId, documentId)).expect(200);
   enableEngineTransport(systemOne(confidence));
   setToolResponse([extraction]);
-  await request(app).post(compileUrl(stackId, documentId)).expect(200);
+  // The compile REFUSES a grave judgement (`409 compile_withheld_by_contradiction`) and stores
+  // every row of it, so the rows below exist either way; what this helper needs is the rows.
+  const compiled = await request(app).post(compileUrl(stackId, documentId));
+  expect([200, 409]).toContain(compiled.status);
   return stackId;
 }
 

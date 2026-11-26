@@ -1268,9 +1268,15 @@ produced no judgement at all. Two rules follow, and a client must not get either
    server changed its response shape" cannot read the same. Omitting a key is a contract violation,
    not an optimisation.
 
-A contradiction no longer refuses an ingest: the document lands (this route answers `200`, not `409`)
-and the finding is persisted and reported afterwards. `409` remains for the deterministic lint
-verdict (see §8) and for the two non-verdict refusals.
+A contradiction no longer refuses the WRITE: the document lands, and the finding is persisted and
+reported afterwards. A **grave** one — a `HIGH` `provider-judgement` finding — withholds the RUN
+instead: the route answers `409 compile_withheld_by_contradiction` carrying one `res_` token per open
+quarantine block, and its body states that the rows WERE written and are withheld pending
+resolution, because the judgement happens after the write transaction committed. Every other
+judgement answers `200` with the twelve fields above. `409` therefore has three shapes on this
+route — the deterministic lint verdict (see §8), the two non-verdict refusals, and this withheld
+write — and the body's `code` is what separates the third: the verdict gate rolled its rows back,
+this one left them stored.
 
 **Success `200` (`?dry_run=true`):** `CompilePlan` (`models.ts:220-226`), never refused for cost —
 the plan is answered before the cap is asserted (`sendPlanOrRefusal`, `compile.ts:474-506`):
@@ -1293,6 +1299,7 @@ is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extrac
 | `500` | `{"detail":"<cap problem>"}` | `compile.ts:178` (`INVALID_CAP_STATUS`), sent at `:480-482` | Fatal (deployment defect) | Nothing |
 | `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:170` (`OVER_CAP_STATUS`), sent at `:503` inside the try/catch at `:496-505` | **Must branch** — raise the cap or ingest less | Nothing |
 | `409` | `{"detail":"Refused to compile document <id> in Stack <id>: the Stack's lint verdict is review, …"}` | `compile.ts:191`, `:560-564`; message built by `verdictRefusalDetail` at `verdict-gate.ts:294-313` | **Must branch** — but see §8: unreachable in production today | **Nothing** — the graph write is rolled back, the extraction is paid ("Nothing was written — the rows this compile produced were rolled back — but the compile's extraction had already run, so this refusal is not free", `verdict-gate.ts:307-309`): the verdict is read inside the transaction that wrote the graph, so it judges the compiled rows and the rollback is what makes the promise true |
+| `409` | `{"code":"compile_withheld_by_contradiction","message":"…","pending":{"tokens":["res_…"],"findingIds":["kgf:…"],"nextStep":"…"}}` | `compile-block-refusal.ts` (`withheldCompileRefusal`), sent at `compile.ts:641` | **Must branch** — answer each token, or re-ingest nothing: the write already landed | **Everything** — the graph rows, the findings, the affected rows and the blocks are stored: the judgement runs after the commit, so there is nothing to roll back. Resolve a block with `resolve_contradiction_block` (MCP) or `POST /stacks/:stackId/contradiction-blocks/:token/resolve` (HTTP) |
 | `401` | as §6.1 | `auth.ts:62-64` | **Must branch** | Nothing |
 | `500` | `text/plain` `Internal Server Error` | `handleError`, `server.ts:277-292`, branch at `:285-288` | Fatal | Possibly |
 

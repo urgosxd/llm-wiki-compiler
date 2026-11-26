@@ -31,6 +31,10 @@ import {
 } from "./stack-request.js";
 import type { StackIdParse } from "./stack-request.js";
 import { listStackContradictions, resolveStackContradiction } from "./stacks-contradictions.js";
+import {
+  listStackContradictionBlocks,
+  resolveStackContradictionBlock,
+} from "./stacks-contradiction-blocks.js";
 import { listStackContradictionVerdicts } from "./stacks-contradiction-verdicts.js";
 import { toolPayload } from "./tool-payload.js";
 
@@ -688,6 +692,15 @@ export function createStacksRouter(
   // for, the withheld ones included. A route of its own rather than a field on the reader above, so
   // a client cannot mistake a rejected judgement for a contradiction it has to resolve.
   router.get("/:stackId/contradiction-verdicts", deps.wrap(listStackContradictionVerdicts));
+  // The QUARANTINE blocks those findings open: one route lists them and one performs the one-way
+  // transition that answers a block. A block is not a finding — a finding says what the graph
+  // disagrees about, a block says acting on it was suspended — so they are two routes, and both
+  // serve the MCP tool's own payload so the transports cannot disagree.
+  router.get("/:stackId/contradiction-blocks", deps.wrap(listStackContradictionBlocks));
+  router.post(
+    "/:stackId/contradiction-blocks/:token/resolve",
+    deps.wrap(resolveStackContradictionBlock),
+  );
 
   // Last, so it sees what any route above threw. See {@link handleMissingMigration} for
   // why the missing-migration refusal is answered here and nowhere else.

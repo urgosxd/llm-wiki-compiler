@@ -1,8 +1,13 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-contradiction-response.test.ts
  * @description What the HTTP compile reports about the semantic assessment, and the status a
- * contradicting ingest earns: `200` with the finding reported and stored, not the `409` it used to
+ * tolerable judgement earns: `200` with the finding reported and stored, not the `409` it used to
  * earn when the contradiction was folded into the verdict.
+ *
+ * A GRAVE judgement is a different answer and it has its own suite: a `HIGH` provider judgement is
+ * refused `409 compile_withheld_by_contradiction` with the block tokens, and every row of it is
+ * still stored (`compile-contradiction-block.test.ts`). Everything here is the `200` half — the four
+ * assessment fields, the three reasons, and the runs that must not refuse.
  *
  * ## Why the route and not the seam
  *
@@ -62,6 +67,7 @@ import type { Express } from "express";
 
 import { citaPair } from "../../core/contradiction/contradiction-test-fixtures.js";
 import {
+  classified,
   citaPairNoNodeCandidates,
   citaSingleNoNodeCandidates,
   FIXTURE_BODY,
@@ -125,6 +131,26 @@ const MEDIUM_FINDING: KgIdentifiedFinding = {
   assumption: "closed-world",
 };
 
+/** The engine's default answer: a direct contradiction at the band that makes it grave. */
+function severeSystemOne(): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(classified("direct_contradiction", 0.9, "severe")), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+}
+
+/** The same contradiction at a band the model calls tolerable, so the run is not withheld. */
+function mildSystemOne(): Promise<Response> {
+  return Promise.resolve(
+    new Response(JSON.stringify(classified("direct_contradiction", 0.9, "moderate")), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  );
+}
+
 /** Ingests one document through the route, leaving the stored chunks a compile reads back. */
 async function ingested(app: Express, answer: unknown): Promise<{ stackId: string; documentId: string }> {
   const stackId = await createStack();
@@ -164,7 +190,7 @@ async function compileRoute(
   answer: unknown,
   engine?: () => Promise<Response>,
 ): Promise<Compiled> {
-  const urls = enableEngineTransport(engine);
+  const urls = enableEngineTransport(engine ?? severeSystemOne);
   setToolResponse([answer]);
   const response = await request(app)
     .post(compileUrl(world.stackId, world.documentId))
@@ -280,11 +306,13 @@ describe("every assessment key is required: `null` says not applicable, never ab
   });
 });
 
-describe.skipIf(skipReason !== false)("a contradiction answers 200 and is reported and stored", () => {
-  it("compiles the document, reports one finding and persists it (the old path refused 409)", async () => {
+describe.skipIf(skipReason !== false)("a tolerable judgement answers 200 and is reported and stored", () => {
+  it("compiles the document, reports one finding and persists it", async () => {
     const app = buildApp();
     const world = await ingested(app, citaPairNoNodeCandidates());
-    const { body, urls } = await compileRoute(app, world, citaPairNoNodeCandidates());
+    // The SAME contradiction at the band the model calls tolerable: the finding is still a finding,
+    // it is simply not a question a human owes an answer for, so the run is not withheld.
+    const { body, urls } = await compileRoute(app, world, citaPairNoNodeCandidates(), mildSystemOne);
 
     expect(body["contradiction_assessment"]).toBe("assessed");
     expect(body["contradiction_findings"]).toBe(1);
@@ -292,7 +320,7 @@ describe.skipIf(skipReason !== false)("a contradiction answers 200 and is report
     expect(body["contradiction_detail"]).toBeNull();
     expect(body["chunks_read"]).toBeGreaterThan(0);
     expect(urls).toHaveLength(1);
-    expect(await storedFindingRules(world.stackId)).toEqual(["kg.semantic-contradiction:HIGH"]);
+    expect(await storedFindingRules(world.stackId)).toEqual(["kg.semantic-contradiction:MEDIUM"]);
   });
 
   it("reports an unconfigured engine as not-assessed, with the reason on the wire", async () => {

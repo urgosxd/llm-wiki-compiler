@@ -65,8 +65,26 @@ export type StackIdParse =
   | { readonly ok: true; readonly stackId: string }
   | { readonly ok: false; readonly failure: ValidationFailure };
 
+/**
+ * Path-parameter validator for `:token` on the contradiction-block resolve route.
+ *
+ * The same constraint `:findingId` carries and for the same reason: a present-but-blank segment is
+ * the argument error a URL can actually carry (an absent one cannot match the path, and a
+ * non-string cannot arrive through a URL), so it is refused as Pydantic's
+ * `string_pattern_mismatch` on `["path", "token"]`. Whether the token NAMES a block stays with the
+ * store, which answers `block_not_found` — a domain refusal, not a malformed request.
+ */
+const BlockTokenParams = z.object({
+  token: pydanticString({ pattern: { regex: /\S/, source: "\\S" } }),
+});
+
 /** Result of validating `:findingId`, before the domain is consulted. */
 type FindingIdParse =
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly failure: ValidationFailure };
+
+/** Result of validating `:token`, before the domain is consulted. */
+type BlockTokenParse =
   | { readonly ok: true; readonly value: string }
   | { readonly ok: false; readonly failure: ValidationFailure };
 
@@ -106,6 +124,23 @@ export function parseFindingId(raw: unknown): FindingIdParse {
     };
   }
   return { ok: true, value: parsed.data.findingId };
+}
+
+/**
+ * Validates `:token` the way the contradiction block's resolve route needs it.
+ *
+ * @param raw - The path parameter as Express decoded it.
+ * @returns The token, or the 422 body to answer with.
+ */
+export function parseBlockToken(raw: unknown): BlockTokenParse {
+  const parsed = BlockTokenParams.safeParse({ token: raw });
+  if (!parsed.success) {
+    return {
+      ok: false,
+      failure: toFastApiValidationError(parsed.error, "path", { token: raw }),
+    };
+  }
+  return { ok: true, value: parsed.data.token };
 }
 
 /** Sends an `HTTPException`-shaped body: `{"detail": "<message>"}`. */

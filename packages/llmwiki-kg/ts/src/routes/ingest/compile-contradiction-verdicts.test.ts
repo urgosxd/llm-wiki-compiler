@@ -28,7 +28,7 @@ import "../../core/extraction-provider-env.js";
 import request from "supertest";
 import type { Express } from "express";
 
-import { citaPair, citaPairNoNodeCandidates, contradictionAnswer } from "../../core/contradiction/contradiction-test-fixtures.js";
+import { citaPair, citaPairNoNodeCandidates, classified, contradictionAnswer } from "../../core/contradiction/contradiction-test-fixtures.js";
 import type {
   FixtureExtraction,
   FixtureTriplet,
@@ -119,19 +119,35 @@ async function ingested(app: Express, extraction: FixtureExtraction): Promise<Wo
   return { stackId, documentId };
 }
 
-/** Compiles one document through the route with the engine on, and reads the URLs it billed. */
+/**
+ * Compiles one document through the route with the engine on, and reads the URLs it billed.
+ *
+ * Both statuses are accepted, for the reason `compile-contradiction-nodes.test.ts` states: a GRAVE
+ * judgement answers `409` with every row still stored, a tolerable one answers `200`, and these
+ * cases are about which VERDICT rows the billed calls wrote.
+ */
 async function compiled(
   app: Express,
   world: World,
   extraction: FixtureExtraction,
   answer?: SystemOneAnswer,
-): Promise<{ readonly body: Record<string, unknown>; readonly urls: readonly string[] }> {
+): Promise<{ readonly status: number; readonly body: Record<string, unknown>; readonly urls: readonly string[] }> {
   const urls = answer === undefined ? enableEngineTransport() : enableEngineTransport(answer);
   setToolResponse([extraction]);
-  const response = await request(app)
-    .post(compileUrl(world.stackId, world.documentId))
-    .expect(200);
-  return { body: response.body as Record<string, unknown>, urls };
+  const response = await request(app).post(compileUrl(world.stackId, world.documentId));
+  expect([200, 409]).toContain(response.status);
+  return { status: response.status, body: response.body as Record<string, unknown>, urls };
+}
+
+/** The same judgement at a band the model calls tolerable, so the run is not withheld. */
+function mildAnswer(): SystemOneAnswer {
+  return () =>
+    Promise.resolve(
+      new Response(JSON.stringify(classified("direct_contradiction", 0.9, "moderate")), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
 }
 
 /** The Stack's stored verdict rows, read through the store's own reader. */
@@ -230,7 +246,9 @@ describe.skipIf(skipReason !== false)("the rows follow the findings table's disc
   it("holds one row per billed call, so the counter and the table agree", async () => {
     const app = buildApp();
     const world = await ingested(app, citaPair());
-    const { body, urls } = await compiled(app, world, citaPair());
+    // The count on the WIRE is what this case compares with the table, so the judgement is made
+    // tolerable; a grave one refuses before a body carries a count.
+    const { body, urls } = await compiled(app, world, citaPair(), mildAnswer());
     const verdicts = await storedVerdicts(world.stackId);
 
     expect(urls.length).toBeGreaterThan(1);

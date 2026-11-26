@@ -104,6 +104,7 @@ import {
   persistAffectedRows,
   recordContradictionBlock,
 } from "./contradiction-quarantine-store.js";
+import type { RecordedContradictionBlock } from "./contradiction-quarantine-store.js";
 import { compareText } from "./findings.js";
 import type { KgFindingClass, KgSeverity, KgTier } from "./findings.js";
 
@@ -389,12 +390,44 @@ async function upsertFinding(
 }
 
 /**
+ * One grave finding and the block that makes it answerable, as the compile's refusal reports them.
+ *
+ * Both halves travel together because a refusal that named a finding without its handle would tell
+ * a caller WHICH judgement withheld the run and not how to answer it — an unanswerable refusal.
+ */
+export interface OpenContradictionBlock {
+  /** The `res_` token a resolver submits. */
+  readonly token: string;
+  /** The `kgf:` finding the block holds. */
+  readonly findingId: string;
+}
+
+/**
+ * What one write of an assessment's findings landed, and what it left to be answered.
+ *
+ * `persisted` counts every row the call wrote, which is what the compile result has always reported;
+ * `openBlocks` names the blocks of the GRAVE provider judgements that are still waiting for a human,
+ * in the order the findings were handed over. An answered block is deliberately absent from it: a
+ * refusal naming a decision a human already made would be a refusal nobody can answer.
+ */
+export interface PersistedContradictionFindings {
+  /** How many finding rows this call wrote, which is one per finding. */
+  readonly persisted: number;
+  /** The open blocks of the grave judgements in this batch; empty when nothing is waiting. */
+  readonly openBlocks: readonly OpenContradictionBlock[];
+}
+
+/**
  * Store the findings of one assessment, idempotently.
  *
  * One statement per finding: an assessment yields a handful of findings, and a hand-built multi-row
  * `values` list would be a second, unread version of the same upsert for no measurable gain. The
  * whole call rides the caller's transaction, so either every finding of the assessment is stored or
  * none is.
+ *
+ * The blocks are COLLECTED rather than re-read: `recordContradictionBlock` already returned each
+ * finding's handle and its state in the same statement that stored the judgement, so asking the
+ * table again would be a second answer to a question the write already answered.
  *
  * @param tx - The caller's transaction; the tenant is bound here, so a forced policy is satisfied.
  * @param stackId - The Stack whose graph was assessed.
@@ -403,7 +436,7 @@ async function upsertFinding(
  * @param documentId - The document the whole assessment came from, when the caller holds one (S3).
  *   One value per CALL rather than one per finding: a write path that has a document has it for
  *   every finding it produced, and a producer that has none passes nothing at all.
- * @returns How many rows this call wrote, which is one per finding.
+ * @returns How many rows this call wrote, and the open blocks of its grave judgements.
  */
 export async function persistContradictionFindings(
   tx: Database,
@@ -411,20 +444,26 @@ export async function persistContradictionFindings(
   findings: readonly ContradictionFindingInput[],
   evidenceFingerprint: string,
   documentId?: string,
-): Promise<number> {
-  if (findings.length === 0) return 0;
+): Promise<PersistedContradictionFindings> {
+  if (findings.length === 0) return { persisted: 0, openBlocks: [] };
   await bindTenant(tx, stackId, null);
   let written = 0;
+  const openBlocks: OpenContradictionBlock[] = [];
   for (const finding of findings) {
     written += await upsertFinding(tx, stackId, finding, evidenceFingerprint, documentId);
     // The rows the judged candidate named, and — for the blocking class — the block that makes the
     // judgement answerable. Same transaction, so either every part of the finding is stored or none.
     await persistAffectedRows(tx, stackId, finding.id, finding.affectedRows ?? []);
     if (storedThreat(finding) === "HIGH") {
-      await recordContradictionBlock(tx, stackId, finding.id);
+      const block: RecordedContradictionBlock = await recordContradictionBlock(tx, stackId, finding.id);
+      // A grave PROVIDER JUDGEMENT is the class this dimension has to answer (S4): a deterministic
+      // rule that ever declares HIGH blocks nothing here, and no shipped one does.
+      if (block.status === "open" && finding.tier === "provider-judgement") {
+        openBlocks.push({ token: block.token, findingId: finding.id });
+      }
     }
   }
-  return written;
+  return { persisted: written, openBlocks };
 }
 
 /**

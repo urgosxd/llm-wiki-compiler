@@ -50,7 +50,11 @@ import {
   persistContradictionFindings,
   readContradictionFindings,
 } from "./contradiction-store.js";
-import type { ContradictionFindingInput, StoredContradictionFinding } from "./contradiction-store.js";
+import type {
+  ContradictionFindingInput,
+  PersistedContradictionFindings,
+  StoredContradictionFinding,
+} from "./contradiction-store.js";
 
 /** This process's database, and the gate for every case below. */
 const probe = await suiteDatabase("The contradiction findings store needs a Postgres database.");
@@ -192,12 +196,18 @@ async function freshStack(label: string): Promise<string> {
   return await onDatabase((client) => newStack(client, `${label}-${randomUUID().slice(0, 8)}`));
 }
 
-/** One persist call, in its own transaction and therefore at its own `now()`. */
+/**
+ * One persist call, in its own transaction and therefore at its own `now()`.
+ *
+ * The whole result is returned, not the bare count: the write also reports the blocks a grave
+ * judgement opened, and a helper that dropped half of an answer would make this suite blind to the
+ * half the compile route refuses on.
+ */
 async function persist(
   stackId: string,
   findings: readonly ContradictionFindingInput[],
   evidenceFingerprint: string,
-): Promise<number> {
+): Promise<PersistedContradictionFindings> {
   return await inTransaction((tx) =>
     persistContradictionFindings(tx, stackId, findings, evidenceFingerprint),
   );
@@ -245,10 +255,10 @@ async function storedColumns(): Promise<string[]> {
 async function assessTwice(
   stackId: string,
 ): Promise<{ first: StoredContradictionFinding; second: StoredContradictionFinding }> {
-  expect(await persist(stackId, [FINDING], FINGERPRINT_ONE)).toBe(1);
+  expect((await persist(stackId, [FINDING], FINGERPRINT_ONE)).persisted).toBe(1);
   const first = only(await stored(stackId));
   await onDatabase((client) => client`select pg_sleep(0.01)`);
-  expect(await persist(stackId, [JUDGED_AGAIN], FINGERPRINT_TWO)).toBe(1);
+  expect((await persist(stackId, [JUDGED_AGAIN], FINGERPRINT_TWO)).persisted).toBe(1);
   return { first, second: only(await stored(stackId)) };
 }
 
@@ -274,7 +284,7 @@ describe("what a re-assessment preserves", () => {
   it("writes every finding of one assessment, answering how many it wrote", async () => {
     const stackId = await freshStack("findings-batch");
 
-    expect(await persist(stackId, [FINDING, OTHER_FINDING], FINGERPRINT_ONE)).toBe(2);
+    expect((await persist(stackId, [FINDING, OTHER_FINDING], FINGERPRINT_ONE)).persisted).toBe(2);
     // The read is ordered by finding id in code units, so the same rows keep the same order on
     // every host rather than following the server's collation.
     expect((await stored(stackId)).map((row) => row.findingId)).toEqual([

@@ -24,6 +24,10 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { RESOLUTION_STATUSES } from "../core/lint/contradiction-store.js";
+import {
+  BLOCK_RESOLUTIONS,
+  BLOCK_STATUSES,
+} from "../core/lint/contradiction-quarantine-store.js";
 import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
 
 /**
@@ -81,6 +85,47 @@ const LIST_CONTRADICTION_VERDICTS_DESCRIPTION =
   REQUIRED_STACK_DESCRIPTION;
 
 /**
+ * The `list_contradiction_blocks` description: the QUARANTINE queue, and what it is not.
+ *
+ * The distinction from `list_contradictions` is the whole contract, so it is stated first: a finding
+ * says what the graph disagrees about, a block says that acting on it was suspended until a human
+ * answers. `status` is named as the argument it is, because a client that expected one unfiltered
+ * list would read the closed queue as "no blocks" and never find the decision that closed one.
+ */
+const LIST_CONTRADICTION_BLOCKS_DESCRIPTION =
+  "List the contradiction quarantine blocks one AKS Knowledge Stack holds, as a JSON array of rows:" +
+  " stackId, token, findingId, status, note, createdAt and resolvedAt." +
+  " A block is opened by a grave (HIGH) semantic judgement and means the write it judged is held" +
+  " pending a human answer; it is NOT the finding itself, which list_contradictions serves." +
+  " status takes open, justified or rejected and defaults to open, so the default answer is the" +
+  " queue still waiting for someone; a block that disappears from it is still readable by asking" +
+  " for the state it became." +
+  " An empty array means this Stack has no block in that state, which is a successful answer." +
+  " No LLM call, and nothing is written. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
+ * The `resolve_contradiction_block` description: one transition, two verdicts, and the refusal.
+ *
+ * The one-way rule and the note's two verdicts are what a client must read before calling, and the
+ * last sentences say the three things it would otherwise assume the other way: only an open block
+ * may be answered, a second answer is refused rather than applied, and no graph row changes.
+ */
+const RESOLVE_CONTRADICTION_BLOCK_DESCRIPTION =
+  "Record a human's answer to one open contradiction quarantine block: resolution is " +
+  BLOCK_RESOLUTIONS.join(", ") +
+  ", with an optional note recording why." +
+  " justified records that both claims stand; rejected records that the pair is a real conflict." +
+  " It writes the status, the note and the instant it was recorded, and it changes nothing about" +
+  " the graph: no entity, no relationship and no finding status is touched." +
+  " Only an OPEN block may be answered. A second resolution of the same token is refused with" +
+  " already_resolved and the first verdict survives; a token no block of the Stack carries is" +
+  " refused with block_not_found. Both answers carry the row's own status, note and resolvedAt," +
+  " so a client reads what the table holds rather than what it asked for." +
+  " No LLM call is made. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
  * The two contradiction entries, spliced into the registry by `./tools.ts`.
  *
  * Declared here rather than inlined there so the pair stays readable and the registry file stays
@@ -128,6 +173,52 @@ export const CONTRADICTION_TOOLS: readonly Tool[] = [
         },
       },
       required: ["stackId", "findingId", "status"],
+    },
+  },
+  {
+    name: "list_contradiction_blocks",
+    description: LIST_CONTRADICTION_BLOCKS_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: { type: "string", description: REQUIRED_STACK_DESCRIPTION },
+        status: {
+          type: "string",
+          description:
+            `The one state to list. One of ${BLOCK_STATUSES.join(", ")}, and open when` +
+            " omitted: the default answer is the queue still waiting for an answer.",
+          enum: [...BLOCK_STATUSES],
+        },
+      },
+      required: ["stackId"],
+    },
+  },
+  {
+    name: "resolve_contradiction_block",
+    description: RESOLVE_CONTRADICTION_BLOCK_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: { type: "string", description: REQUIRED_STACK_DESCRIPTION },
+        token: {
+          type: "string",
+          description:
+            "The `res_` token one `list_contradiction_blocks` row carried. Required: it names" +
+            " the STORED block, and only an open one may be answered.",
+        },
+        resolution: {
+          type: "string",
+          description: `The verdict to record. One of ${BLOCK_RESOLUTIONS.join(", ")}.`,
+          enum: [...BLOCK_RESOLUTIONS],
+        },
+        note: {
+          type: "string",
+          description:
+            "Optional words recording why this verdict was reached. Written beside the status" +
+            " and kept as the only explanation the block will ever carry.",
+        },
+      },
+      required: ["stackId", "token", "resolution"],
     },
   },
 ];

@@ -40,6 +40,15 @@ export const CONTRADICTION_SURFACE =
   " POST /stacks/:stackId/contradictions/:findingId/resolve over HTTP, through the store's ONE" +
   " writer resolveContradictionFinding (same file); it writes the status and the instant and" +
   " applies nothing to the graph." +
+  " The QUARANTINE the grave ones open is answerable on both transports too: list_contradiction_blocks" +
+  " (packages/llmwiki-kg/ts/src/mcp/contradiction-blocks.ts) reads the blocks a HIGH judgement" +
+  " opened through readContradictionBlocks" +
+  " (packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-store.ts), and" +
+  " resolve_contradiction_block records the one-way justified/rejected verdict through the same" +
+  " file's resolveContradictionBlock; their HTTP twins are GET /stacks/:stackId/contradiction-blocks" +
+  " and POST /stacks/:stackId/contradiction-blocks/:token/resolve" +
+  " (packages/llmwiki-kg/ts/src/routes/stacks-contradiction-blocks.ts). A block is recorded and" +
+  " answerable; nothing is filtered from retrieval yet." +
   " Both shapes come from the same table: kg.semantic-contradiction writes a relationship pair and" +
   " kg.semantic-node-conflict / kg.semantic-type-mismatch write an entity. A Stack whose assessment" +
   " has stored nothing answers an empty array, and nothing is re-judged on the read path.";

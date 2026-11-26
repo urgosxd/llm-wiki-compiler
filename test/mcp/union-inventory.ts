@@ -16,8 +16,8 @@
 
 /**
  * The union the one image must advertise, sorted: the 16 wiki tools this server registers plus the
- * thirteen KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 28 names and not 29. The three KG
+ * fifteen KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
+ * implementation is the one that answers, so the union is 30 names and not 31. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`;
  * `list_contradictions`, `list_contradiction_verdicts` and `resolve_contradiction` came later, with
  * the contradiction engine — the reader, the reader of the evaluations it was billed for, and the
@@ -50,6 +50,9 @@ export const EXPECTED_UNION_TOOLS: readonly string[] = [
   // The STORED contradiction evaluations: one row per candidate the engine was BILLED for, the ones
   // the confidence gate withheld included, so the answer it paid for is readable instead of merely
   // counted (`mcp/contradiction-verdicts.ts`).
+  // The QUARANTINE queue a grave judgement opens: the blocks table's reader, whose default answer
+  // is the OPEN blocks a human still owes a decision for (`mcp/contradiction-blocks.ts`).
+  "list_contradiction_blocks",
   "list_contradiction_verdicts",
   // The STORED contradiction findings: the one reader of `kg_contradiction_findings`, served over
   // both transports (see `mcp/contradictions.ts`), so the table stops being write-only.
@@ -67,6 +70,9 @@ export const EXPECTED_UNION_TOOLS: readonly string[] = [
   // this records a human's verdict about one of them (`mcp/resolve-contradiction.ts`), on both
   // transports. It applies nothing to the graph.
   "resolve_contradiction",
+  // The one-way transition that answers a block, with justified and rejected as ONE argument the way
+  // `resolve_pending_resolution` takes justify and reject.
+  "resolve_contradiction_block",
   "resolve_pending_resolution",
   "run_eval",
   "search_pages",
