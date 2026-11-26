@@ -1,7 +1,8 @@
 /**
  * @file packages/llmwiki-kg/ts/vendor/jev-engine-contract.vendor.ts
  * @description The one suite in this repository that asks the REAL TypeSafe AI
- * System One vendor (`https://api.typesafe.ai`) a question.
+ * System One vendor (`https://api.typesafe.ai`) a question, through the SAME path the
+ * semantic contradiction engine takes.
  *
  * ## Why this file is named `*.vendor.ts` and lives outside `src/core`
  *
@@ -21,8 +22,33 @@
  * copy of the contract, and it cannot notice the moment the contract itself moves at
  * `api.typesafe.ai`, because both sides of that comparison live here. This file is
  * the only one that closes the gap, so it is also the only test here that reaches the
- * network and can spend money. It is deliberately tiny: ONE request carrying both
- * answer shapes, no loop, and the client's own retry policy as the only retry.
+ * network and can spend money.
+ *
+ * ## THE CALL BUDGET: one logical request, at most three HTTP requests, 120 s
+ *
+ * This file makes ONE logical JEV request per run — the engine's own, described below —
+ * and never a second one. The adapter's retry policy is the only retry: `TRANSIENT_ATTEMPTS`
+ * is `3` (`src/core/llm/retry.ts:45`) with a backoff base of 200 ms (`:48`), and it retries
+ * only `429`, `5xx` and a missing status, so a refused credential or an off-schema body
+ * costs exactly one attempt. The worst case is therefore **3 billed HTTP requests** per run,
+ * which is what makes the per-test timeout arithmetic work: 3 attempts x the client's 30 s
+ * per-request timeout plus two short backoff waits is ~91 s, and {@link VENDOR_TEST_TIMEOUT_MS}
+ * is set to 120 s to leave room for that without letting a stuck socket outlive the run.
+ *
+ * The arithmetic is explicit so nobody has to derive it: the assertions below never call the
+ * vendor a second time. The recording wrapper memoizes the ONE response, and the test that
+ * proves the budget re-calls the wrapper to show the counter stays at 1.
+ *
+ * ## Why this suite runs in its OWN process
+ *
+ * `packages/llmwiki-kg/ts/src/core/extraction-provider-env.ts` DELETES `TYPESAFE_API_KEY`
+ * (`:54`) and `LLMWIKI_CONTRADICTION_ENGINE` (`:55`) as `delete process.env[...]` statements,
+ * which is correct for the forty-five suites that import it for their `??=` defaults and
+ * fatal here: the deletion happens in the worker before this module's body reads the key, so
+ * the real call would go out with no credential and fail with an auth error that looks like a
+ * bad key. `vitest.vendor.config.ts` therefore runs this file alone, and neither this file nor
+ * anything in its import graph may import that module — `scripts/vendor-preflight.ts` fails
+ * the command if a vendor suite file grows that import.
  *
  * ## How it behaves without a credential
  *
@@ -43,11 +69,11 @@
  * deterministic, so each one asserts only a property every correct response must have.
  *
  * The concrete `model` id is OBSERVED PER RUN, NOT ASSERTED. A keyed run logs the id the
- * vendor answered with, the `usage` object it carried and the sum of the probability
- * values, because `jev-latest` is an alias that MOVES and the code persists whatever id
- * the response echoes. That is also the structural limit to keep in mind: the assertions
- * here are property-based, and a property-only check cannot detect the alias moving to a
- * new version — only a recorded id, compared across runs, can.
+ * vendor answered with, the `usage` object it carried, the sum of the probability values and
+ * the shape of the assessment, because `jev-latest` is an alias that MOVES and the code
+ * persists whatever id the response echoes. That is also the structural limit to keep in
+ * mind: the assertions here are property-based, and a property-only check cannot detect the
+ * alias moving to a new version — only a recorded id, compared across runs, can.
  *
  * There is no System One RESPONSE specification inside this checkout to derive them
  * from. `models.md`, `api/system-one.md` and `primitives-choice.md` are not present,
@@ -56,11 +82,42 @@
  * unverified against any in-repo spec text — which is precisely why a run without a
  * key is reported as unverified rather than as a pass.
  *
+ * ## The request is the ENGINE's, and the assertions are the CONSUMER's
+ *
+ * The call is not a hand-built probe payload: it is `assessSemanticConflict`, the entry
+ * point of the semantic contradiction engine, given a synthetic claim pair. The request
+ * therefore carries the three questions `buildSemanticConflictRequest` asks
+ * (`src/core/semantic/questions.ts:249`) — classification, severity and sufficiency — and
+ * the response is judged by what the consumer actually reads off it
+ * (`src/core/semantic/assess.ts:351`): a `choice` answer under each choice question, a
+ * `noul` answer under the sufficiency question, and an assessment whose fields a caller can
+ * consume. Everything downstream of that (guards, policy, recommendation) is the engine's
+ * business and deliberately not asserted except as a closed-vocabulary membership check.
+ *
+ * ## The synthetic pair, and why the guards do not decide it
+ *
+ * The two claims below name DIFFERENT `subjectId`s. That is the whole of the argument:
+ * `evaluateSemanticGuards` (`src/core/semantic/guards.ts`) rules on shared context, a shared
+ * validity window, two objects under one subject and predicate, and opposed or declared
+ * compatible modality, and every one of those rules requires a shared subject or predicate.
+ * With neither shared, no rule matches and the guard verdict is `open` with an EMPTY
+ * `excluded` list, so `reconcile` returns the model's own classification unchanged. The
+ * assertions then observe the VENDOR, not a structural rule this suite supplied.
+ *
  * ## The credential never leaves this file
  *
  * The key is read as presence-or-absence only. Nothing here prints it, logs it, copies
  * it, measures a prefix of it or asserts on its format or length; the only read is
- * `hasApiKey`.
+ * `hasApiKey`, and the classifier's own redaction (below) is what scrubs it out of a failure
+ * message before that message is printed by the runner.
+ *
+ * ## Every failure names the integration and the class
+ *
+ * A failed call is rethrown through `classifyVendorFailure`, so the runner reports
+ * "TypeSafe System One (JEV) call failed: class=auth|quota|network|malformed|other" instead
+ * of an unlabelled stack. The classification itself is covered offline and in the default
+ * tier by `src/core/jev/vendor-failure-classification.test.ts`, because this file is skipped
+ * without a key and would otherwise be its only — and unrun — guard.
  *
  * The two offline credential-redaction arms that used to live here MOVED to
  * `src/core/jev/client-redaction-scrub.test.ts` (recorded as D8 in
@@ -75,16 +132,24 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { classifyVendorFailure } from "../src/core/jev/classify-vendor-failure.js";
 import { asRecord } from "../src/core/llm/json.js";
-import { createJevHttpClient } from "../src/core/jev/client.js";
-import { DEFAULT_JEV_BASE_URL, DEFAULT_JEV_MODEL } from "../src/core/jev/config.js";
+import { createJevHttpClientFromEnv } from "../src/core/jev/client.js";
+import { parseJevConfig } from "../src/core/jev/config.js";
+import { envSecrets } from "../src/core/jev/redact.js";
 import type {
   JevAnswer,
   JevChoiceAnswer,
+  JevDecisionClient,
   JevDecisionRequest,
   JevDecisionResponse,
   JevNoulAnswer,
 } from "../src/core/jev/types.js";
+import { assessSemanticConflict } from "../src/core/semantic/assess.js";
+import type { SemanticConflictAssessmentInput } from "../src/core/semantic/assess.js";
+import { SEVERITY_BANDS, SEMANTIC_CONFLICT_QUESTION_IDS } from "../src/core/semantic/questions.js";
+import type { SemanticClaim, SemanticConflictAssessment } from "../src/core/semantic/types.js";
+import type { SemanticRecommendation } from "../src/core/semantic/policy.js";
 
 /** The credential. Only its absence or presence is ever read; see the file header. */
 const apiKey = process.env["TYPESAFE_API_KEY"];
@@ -96,7 +161,7 @@ const SKIP_REASON = "SKIPPED: TYPESAFE_API_KEY absent — the vendor contract is
 if (!hasApiKey) {
   // Loud on purpose. A skip that only shows up as a grey dot in a verbose report is
   // read as a pass by everyone who only counts failures.
-  console.warn(`[jev-vendor-contract] ${SKIP_REASON}`);
+  console.warn(`[jev-engine-contract] ${SKIP_REASON}`);
 }
 
 /**
@@ -107,60 +172,74 @@ if (!hasApiKey) {
  * executing this file locally does not by itself confirm them for anybody else.
  */
 const SUITE_TITLE = hasApiKey
-  ? "real TypeSafe System One vendor contract (TYPESAFE_API_KEY present — invariants remain SPEC-DERIVED)"
-  : `real TypeSafe System One vendor contract (${SKIP_REASON})`;
-
-/** The per-request timeout handed to the client: one decision is quick or it is an outage. */
-const REQUEST_TIMEOUT_MS = 30_000;
+  ? "real TypeSafe System One vendor contract through the semantic engine (TYPESAFE_API_KEY present — invariants remain SPEC-DERIVED)"
+  : `real TypeSafe System One vendor contract through the semantic engine (${SKIP_REASON})`;
 
 /**
- * The budget for anything that waits on a socket.
+ * The budget for anything that waits on a socket, and the call budget's own arithmetic.
  *
- * The client's own retry policy spends up to three attempts of {@link REQUEST_TIMEOUT_MS}
- * plus two backoff waits of a few hundred milliseconds, so anything under three and a
- * half minutes would abort the test before the policy could report its own verdict.
+ * `TRANSIENT_ATTEMPTS` is 3 and the client's per-request timeout is 30 s, so the worst case
+ * one logical call can cost is ~91 s including the two backoff waits. 120 s leaves that room
+ * and still refuses to wait on a socket nobody is accounting for. Stated on the hook AND on
+ * every test, because a suite whose tests inherit a global default tells a reader nothing.
  */
-const NETWORK_TEST_TIMEOUT_MS = 210_000;
+const VENDOR_TEST_TIMEOUT_MS = 120_000;
 
-/** Id of the `choice` question, echoed back as a key of `answers`. */
-const CHOICE_QUESTION_ID = "contract-colour-choice";
+/** Id of the `choice` question the classification is read from. */
+const CLASSIFICATION_QUESTION_ID = SEMANTIC_CONFLICT_QUESTION_IDS.classification;
 
-/** Id of the `noul` companion, echoed back as a key of `answers`. */
-const NOUL_QUESTION_ID = "contract-colour-fits";
+/** Id of the `choice` question the severity band is read from. */
+const SEVERITY_QUESTION_ID = SEMANTIC_CONFLICT_QUESTION_IDS.severity;
+
+/** Id of the `noul` question the sufficiency probability is read from. */
+const SUFFICIENCY_QUESTION_ID = SEMANTIC_CONFLICT_QUESTION_IDS.sufficiency;
 
 /**
- * The smallest request the documented grammar carries.
+ * The five recommendations, as a lookup the compiler keeps complete.
  *
- * One `state`, one `choice` over two options, and its `noul` companion, which is the
- * shape `questions.ts` builds: the vendor answers every question of one request in one
- * response, so a single call covers both answer variants and the happy path stays at
- * one request.
+ * Written as a `Record<SemanticRecommendation, true>` rather than a list for the reason the
+ * engine's own tables are: adding an arm to the union stops this file compiling until the
+ * arm is declared here too, so this cannot drift into a stale copy of the vocabulary.
  */
-const REQUEST: JevDecisionRequest = {
-  model: DEFAULT_JEV_MODEL,
-  state: [
-    "The line below is the only observation the questions are about.",
-    "The maintenance runbook is printed on blue paper and is reviewed every Tuesday.",
-  ].join("\n"),
-  questions: {
-    [CHOICE_QUESTION_ID]: {
-      type: "choice",
-      instructions:
-        "Which colour does the observation in the state mention? Pick the single best option, and pick only an option that is listed.",
-      criteria: {
-        blue: "The observation mentions the colour blue.",
-        red: "The observation mentions the colour red.",
-      },
-    },
-    [NOUL_QUESTION_ID]: {
-      type: "noul",
-      instructions: "Does the observation in the state mention any colour at all?",
-      criteria: {
-        true: "The observation names a colour.",
-        false: "The observation names no colour.",
-      },
-    },
-  },
+const RECOMMENDATION_ARMS: Readonly<Record<SemanticRecommendation, true>> = Object.freeze({
+  no_action: true,
+  preserve_both: true,
+  investigate: true,
+  propose_supersession: true,
+  human_review: true,
+});
+
+/** One synthetic claim of the pair. Both name different subjects; see the file header. */
+const CLAIM_A: SemanticClaim = {
+  id: "vendor-contract-claim-a",
+  subjectId: "vendor-contract-subject-a",
+  predicate: "vendor_contract_predicate",
+  objectId: "vendor-contract-object-a",
+  statement: "The first synthetic claim relates its own subject to its own object.",
+  polarity: "positive",
+  modality: "asserted",
+  context: { domainId: "vendor-contract-domain" },
+  provenance: { sourceId: "vendor-contract-synthetic-source" },
+};
+
+/** The other synthetic claim of the pair, under a different subject. */
+const CLAIM_B: SemanticClaim = {
+  id: "vendor-contract-claim-b",
+  subjectId: "vendor-contract-subject-b",
+  predicate: "vendor_contract_predicate",
+  objectId: "vendor-contract-object-b",
+  statement: "The second synthetic claim relates a different subject to a different object.",
+  polarity: "positive",
+  modality: "asserted",
+  context: { domainId: "vendor-contract-domain" },
+  provenance: { sourceId: "vendor-contract-synthetic-source" },
+};
+
+/** The synthetic input: a claim pair and one evidence id the caller already validated. */
+const ASSESSMENT_INPUT: SemanticConflictAssessmentInput = {
+  claimA: CLAIM_A,
+  claimB: CLAIM_B,
+  evidenceIds: ["vendor-contract-evidence-1"],
 };
 
 /**
@@ -168,22 +247,104 @@ const REQUEST: JevDecisionRequest = {
  *
  * A distribution normalized in the vendor's own arithmetic reaches us as shortest
  * round-trip JSON decimals, and summing a handful of doubles accumulates on the order
- * of one unit in the last place per term: ~1e-16 to 1e-15 for a two-option question.
- * This tolerance is set nine orders above that rounding floor on purpose. It still
- * rejects a distribution that was never normalized — logits, percentages, or a dropped
- * option — which is the failure worth catching, while not pretending a JSON body can
- * carry an exact decimal `1`. A bare `toBeCloseTo` default would pin a precision nobody
- * here reasoned about, so the number is named and used explicitly.
+ * of one unit in the last place per term: ~1e-16 to 1e-15 for the classification
+ * question's seven options. This tolerance is set nine orders above that rounding floor
+ * on purpose. It still rejects a distribution that was never normalized — logits,
+ * percentages, or a dropped option — which is the failure worth catching, while not
+ * pretending a JSON body can carry an exact decimal `1`. A bare `toBeCloseTo` default
+ * would pin a precision nobody here reasoned about, so the number is named and used
+ * explicitly.
  */
 const PROBABILITY_SUM_TOLERANCE = 1e-6;
 
 /** The response one answered request produced, shared by the invariant tests below. */
 let response: JevDecisionResponse;
 
+/** The assessment the engine derived from that same response. */
+let assessment: SemanticConflictAssessment;
+
+/** The wrapper that made the one call, kept so a test can prove the count. */
+let recorder: OneShotRecorder;
+
+/**
+ * A client that delegates to the real one at most once and remembers what it did.
+ *
+ * Two facts are needed afterwards and neither is observable from outside a call: which
+ * logical calls reached the network, and which request produced the response under
+ * assertion. The memo is also the mechanism that keeps the budget at one: a second
+ * `decide()` — which this file makes on purpose, to prove the memo — returns the stored
+ * response instead of spending another billed request.
+ */
+interface OneShotRecorder {
+  /** The client to hand to the engine's dependencies. */
+  readonly client: JevDecisionClient;
+  /** Logical calls that reached the real client. HTTP attempts inside them are the adapter's. */
+  readonly realCalls: () => number;
+  /** The response the one real call produced, or `undefined` when none was made. */
+  readonly recordedResponse: () => JevDecisionResponse | undefined;
+  /** The request that produced it, which is the engine's own. */
+  readonly recordedRequest: () => JevDecisionRequest | undefined;
+}
+
+/**
+ * Wraps a client so the first call delegates and every later call answers from the memo.
+ *
+ * @param real - The real adapter, built from the environment by the caller.
+ * @returns The wrapper, its counter, and the recorded request and response.
+ */
+function createOneShotRecorder(real: JevDecisionClient): OneShotRecorder {
+  let realCalls = 0;
+  let recorded: JevDecisionResponse | undefined;
+  let asked: JevDecisionRequest | undefined;
+  const client: JevDecisionClient = {
+    decide: async (request: JevDecisionRequest): Promise<JevDecisionResponse> => {
+      if (recorded !== undefined) return recorded;
+      realCalls += 1;
+      asked = request;
+      recorded = await real.decide(request);
+      return recorded;
+    },
+  };
+  return {
+    client,
+    realCalls: () => realCalls,
+    recordedResponse: () => recorded,
+    recordedRequest: () => asked,
+  };
+}
+
+/**
+ * Assesses the synthetic pair through the engine, with any failure classified first.
+ *
+ * The model id comes from the same configuration the engine's runtime reads
+ * (`src/core/lint/contradiction-runtime.ts:68`: `parseJevConfig(env).model`), and the client
+ * is the same factory that runtime builds (`:67`). That path really is under `core/lint/` and
+ * is not a typo for anything else: it is where the contradiction engine's lint rule obtains its
+ * decision client (`contradiction-runtime.ts:1-18`), so no other module builds one for it. This
+ * suite does NOT import that module — it calls the same two functions directly, from
+ * `client.ts:237` and `config.ts:240` — because `contradictionRuntime` returns `undefined` unless
+ * `LLMWIKI_CONTRADICTION_ENGINE` is enabled, which would add a second required variable and a
+ * silent-skip path that S2 forbids.
+ *
+ * @param wrapped - The recording wrapper around the real client.
+ * @returns The assessment the engine produced.
+ * @throws {Error} Namely, a message naming the integration and the failure class.
+ */
+async function assessThroughVendor(wrapped: OneShotRecorder): Promise<SemanticConflictAssessment> {
+  const model = parseJevConfig(process.env).model;
+  try {
+    return await assessSemanticConflict(ASSESSMENT_INPUT, { client: wrapped.client, model });
+  } catch (error) {
+    // Rethrown through the classifier so the runner names WHICH integration failed and WHAT
+    // class of problem it was, with the credential scrubbed out of the cause text.
+    throw new Error(classifyVendorFailure(error, envSecrets(process.env)).message);
+  }
+}
+
 /**
  * The answer to one question, or a named failure when the vendor skipped it.
  *
- * @param questionId - The question id this file asked.
+ * @param questionId - The question id the engine asked.
  * @returns The answer the response carried for it.
  */
 function answerFor(questionId: string): JevAnswer {
@@ -195,29 +356,31 @@ function answerFor(questionId: string): JevAnswer {
 }
 
 /**
- * The `choice` answer, or a named failure when the other variant came back.
+ * The `choice` answer to one question, or a named failure when the other variant came back.
  *
+ * @param questionId - The `choice` question id the engine asked.
  * @returns The `choice` answer.
  */
-function choiceAnswer(): JevChoiceAnswer {
-  const answer = answerFor(CHOICE_QUESTION_ID);
-  if (answer.type !== "choice") throw new Error(`${CHOICE_QUESTION_ID} came back as ${answer.type}`);
+function choiceAnswerFor(questionId: string): JevChoiceAnswer {
+  const answer = answerFor(questionId);
+  if (answer.type !== "choice") throw new Error(`${questionId} came back as ${answer.type}`);
   return answer;
 }
 
 /**
- * The `noul` answer, or a named failure when the other variant came back.
+ * The `noul` answer to one question, or a named failure when the other variant came back.
  *
+ * @param questionId - The `noul` question id the engine asked.
  * @returns The `noul` answer.
  */
-function noulAnswer(): JevNoulAnswer {
-  const answer = answerFor(NOUL_QUESTION_ID);
-  if (answer.type !== "noul") throw new Error(`${NOUL_QUESTION_ID} came back as ${answer.type}`);
+function noulAnswerFor(questionId: string): JevNoulAnswer {
+  const answer = answerFor(questionId);
+  if (answer.type !== "noul") throw new Error(`${questionId} came back as ${answer.type}`);
   return answer;
 }
 
 /**
- * Registers the two invariants that read the live `choice` answer.
+ * Registers the two invariants that read the live `choice` answers.
  *
  * A registered function rather than an inline arrow because the house lint counts the
  * whole body of a callback, nested tests included, against a 40-line limit.
@@ -225,23 +388,31 @@ function noulAnswer(): JevNoulAnswer {
  * @returns Nothing; the tests are registered as a side effect.
  */
 function registerChoiceInvariants(): void {
-  it("names the option its own distribution gives the highest probability", () => {
-    const answer = choiceAnswer();
-    const probabilities = Object.values(answer.probabilities);
-    expect(probabilities.length).toBeGreaterThan(1);
-    // Compared as VALUES, never as an index: a tie between two options is a correct
-    // answer, and an index comparison would flake on one while asserting nothing more.
-    // This is the dependency that matters most — `interpret.ts` labels
-    // `probabilities[choice]` as `jev_top_probability` and gates on it.
-    const maximum = Math.max(...probabilities);
-    expect(answer.probabilities[answer.choice]).toBe(maximum);
-  });
+  it(
+    "names the option its own distribution gives the highest probability",
+    () => {
+      const answer = choiceAnswerFor(CLASSIFICATION_QUESTION_ID);
+      const probabilities = Object.values(answer.probabilities);
+      expect(probabilities.length).toBeGreaterThan(1);
+      // Compared as VALUES, never as an index: a tie between two options is a correct
+      // answer, and an index comparison would flake on one while asserting nothing more.
+      // This is the dependency that matters most — `interpret.ts` labels
+      // `probabilities[choice]` as `jev_top_probability` and gates on it.
+      const maximum = Math.max(...probabilities);
+      expect(answer.probabilities[answer.choice]).toBe(maximum);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
 
-  it("sends probabilities that sum to 1 within the stated tolerance", () => {
-    const answer = choiceAnswer();
-    const total = Object.values(answer.probabilities).reduce((sum, probability) => sum + probability, 0);
-    expect(Math.abs(total - 1)).toBeLessThanOrEqual(PROBABILITY_SUM_TOLERANCE);
-  });
+  it(
+    "sends probabilities that sum to 1 within the stated tolerance",
+    () => {
+      const answer = choiceAnswerFor(CLASSIFICATION_QUESTION_ID);
+      const total = Object.values(answer.probabilities).reduce((sum, probability) => sum + probability, 0);
+      expect(Math.abs(total - 1)).toBeLessThanOrEqual(PROBABILITY_SUM_TOLERANCE);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
 }
 
 /**
@@ -250,35 +421,131 @@ function registerChoiceInvariants(): void {
  * @returns Nothing; the tests are registered as a side effect.
  */
 function registerEnvelopeInvariants(): void {
-  it("reports integer token counts inside a present `usage` object", () => {
-    // `types.ts` declares `usage?: unknown`: the shape is vendor-owned, this adapter
-    // discards it, and `payload.ts` surfaces it verbatim when one arrives. The spec
-    // marks both counts required, which is exactly what a discarded field cannot
-    // report — so presence is asserted first, then the counts, after one narrowing.
-    const usage = asRecord(response.usage);
-    expect(usage).toBeDefined();
-    expect(Number.isInteger(usage?.["input_tokens"])).toBe(true);
-    expect(Number.isInteger(usage?.["output_tokens"])).toBe(true);
-  });
+  it(
+    "reports integer token counts inside a present `usage` object",
+    () => {
+      // `types.ts` declares `usage?: unknown`: the shape is vendor-owned, this adapter
+      // discards it, and `payload.ts` surfaces it verbatim when one arrives. The spec
+      // marks both counts required, which is exactly what a discarded field cannot
+      // report — so presence is asserted first, then the counts, after one narrowing.
+      const usage = asRecord(response.usage);
+      expect(usage).toBeDefined();
+      expect(Number.isInteger(usage?.["input_tokens"])).toBe(true);
+      expect(Number.isInteger(usage?.["output_tokens"])).toBe(true);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
 
-  it("echoes a non-empty model id that is not the alias the request sent", () => {
-    // No documented versioned-id SHAPE exists in this checkout — `models.md`,
-    // `api/system-one.md` and `primitives-choice.md` are absent, and
-    // `docs/configuration/kg-classification.mdx` documents the request body only — so
-    // no regex is invented here. What the aliasing itself requires is asserted: the
-    // alias moves under us, so an echoed alias would make a stored decision
-    // unattributable after the fact.
-    expect(typeof response.model).toBe("string");
-    expect(response.model.length).toBeGreaterThan(0);
-    expect(response.model).not.toBe(REQUEST.model);
-  });
+  it(
+    "echoes a non-empty model id that is not the alias the request sent",
+    () => {
+      // No documented versioned-id SHAPE exists in this checkout — `models.md`,
+      // `api/system-one.md` and `primitives-choice.md` are absent, and
+      // `docs/configuration/kg-classification.mdx` documents the request body only — so
+      // no regex is invented here. What the aliasing itself requires is asserted: the
+      // alias moves under us, so an echoed alias would make a stored decision
+      // unattributable after the fact.
+      const asked = recorder.recordedRequest();
+      expect(typeof response.model).toBe("string");
+      expect(response.model.length).toBeGreaterThan(0);
+      expect(typeof asked?.model).toBe("string");
+      expect(response.model).not.toBe(asked?.model);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
 
-  it("answers `noul` with a probability inside [0, 1]", () => {
-    const answer = noulAnswer();
-    expect(typeof answer.noul).toBe("number");
-    expect(answer.noul).toBeGreaterThanOrEqual(0);
-    expect(answer.noul).toBeLessThanOrEqual(1);
-  });
+  it(
+    "answers `noul` with a probability inside [0, 1]",
+    () => {
+      const answer = noulAnswerFor(SUFFICIENCY_QUESTION_ID);
+      expect(typeof answer.noul).toBe("number");
+      expect(answer.noul).toBeGreaterThanOrEqual(0);
+      expect(answer.noul).toBeLessThanOrEqual(1);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
+}
+
+/**
+ * Registers the invariants over the answers the ENGINE asked for, as shapes only.
+ *
+ * @returns Nothing; the tests are registered as a side effect.
+ */
+function registerRequestInvariants(): void {
+  it(
+    "answers both choice questions with a distribution and a label, and the noul with a probability",
+    () => {
+      // Structure only: no label, score, token count or generated text is pinned. A
+      // `probabilities` record that is empty, holds a non-finite number, or comes back as
+      // the other primitive is a contract divergence, and that is the whole claim.
+      expect(typeof response.answers).toBe("object");
+      for (const questionId of [CLASSIFICATION_QUESTION_ID, SEVERITY_QUESTION_ID]) {
+        const answer = choiceAnswerFor(questionId);
+        expect(typeof answer.choice).toBe("string");
+        const probabilities = Object.values(answer.probabilities);
+        expect(probabilities.length).toBeGreaterThan(0);
+        for (const probability of probabilities) expect(Number.isFinite(probability)).toBe(true);
+      }
+      const sufficiency = noulAnswerFor(SUFFICIENCY_QUESTION_ID);
+      expect(Number.isFinite(sufficiency.noul)).toBe(true);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "made exactly one real call, and answers a second from the memo",
+    async () => {
+      expect(recorder.realCalls()).toBe(1);
+      const recordedRequest = recorder.recordedRequest();
+      if (recordedRequest === undefined) throw new Error("the engine's request was not recorded");
+      // The request is the engine's, so it carries the three questions the engine asks —
+      // which is the observable difference between this suite and a hand-built probe.
+      expect(recordedRequest.state.length).toBeGreaterThan(0);
+      expect(Object.keys(recordedRequest.questions)).toHaveLength(3);
+      // A memo hit must not reach the network: the counter is the whole proof, since a
+      // refused credential or a retried attempt would be invisible in the response alone.
+      const again = await recorder.client.decide(recordedRequest);
+      expect(again).toBe(response);
+      expect(recorder.realCalls()).toBe(1);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
+}
+
+/**
+ * Registers the invariants over the ASSESSMENT the engine returned.
+ *
+ * @returns Nothing; the tests are registered as a side effect.
+ */
+function registerAssessmentInvariants(): void {
+  it(
+    "returns an assessment every consumer field of which is present and in range",
+    () => {
+      expect(assessment.claimAId).toBe(CLAIM_A.id);
+      expect(assessment.claimBId).toBe(CLAIM_B.id);
+      // Membership is not re-validated here: the engine refuses a label outside the seven
+      // arms before it returns, so a returned classification IS one of them.
+      expect(typeof assessment.classification).toBe("string");
+      expect(assessment.classification.length).toBeGreaterThan(0);
+      expect(Number.isFinite(assessment.confidence)).toBe(true);
+      expect(assessment.confidence).toBeGreaterThanOrEqual(0);
+      expect(assessment.confidence).toBeLessThanOrEqual(1);
+      expect(Array.isArray(assessment.evidenceIds)).toBe(true);
+      expect(Object.hasOwn(RECOMMENDATION_ARMS, assessment.recommendation)).toBe(true);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "carries the sufficiency answer and the severity band it paid for",
+    () => {
+      expect(assessment.sufficiency).toBeDefined();
+      expect(assessment.sufficiency).toBeGreaterThanOrEqual(0);
+      expect(assessment.sufficiency).toBeLessThanOrEqual(1);
+      expect(SEVERITY_BANDS).toContain(assessment.severityBand);
+    },
+    VENDOR_TEST_TIMEOUT_MS,
+  );
 }
 
 /**
@@ -286,35 +553,42 @@ function registerEnvelopeInvariants(): void {
  *
  * The `beforeAll` lives inside this nested suite and nowhere above it, so a `-t`
  * selection of one invariant group still owes the single request those groups share, and
- * a run that names no test at all makes no request rather than a skipped one.
+ * a run that names no test at all makes no request rather than a skipped one. The request
+ * is made BY THE ENGINE, through the recording wrapper, and the response the other groups
+ * read is the one that call recorded.
  *
- * @returns Nothing; the hook and the two invariant groups are registered as a side effect.
+ * @returns Nothing; the hook and the invariant groups are registered as a side effect.
  */
 function registerLiveResponseSuite(): void {
   beforeAll(async () => {
-    const client = createJevHttpClient({
-      baseUrl: DEFAULT_JEV_BASE_URL,
-      apiKey: apiKey ?? "",
-      timeoutMs: REQUEST_TIMEOUT_MS,
-    });
-    // ONE call, through the real client's public method. The scripted double is
+    // The real adapter, from the same environment and factory the contradiction runtime
+    // uses; `vitest.vendor.config.ts` is why no module has deleted the key by now.
+    recorder = createOneShotRecorder(createJevHttpClientFromEnv(process.env));
+    // ONE logical call, made by the engine and not by this file. The scripted double is
     // deliberately not used: it is the thing this file exists to check against.
-    response = await client.decide(REQUEST);
+    assessment = await assessThroughVendor(recorder);
+    const recorded = recorder.recordedResponse();
+    if (recorded === undefined) throw new Error("the assessment recorded no vendor response");
+    response = recorded;
     // The record a keyed run leaves behind, and the only place the concrete vendor id
     // becomes visible: observed here, asserted nowhere. Read defensively so a malformed
     // answer costs its own invariant test rather than this report.
-    const observed = response.answers[CHOICE_QUESTION_ID];
+    const observed = response.answers[CLASSIFICATION_QUESTION_ID];
     const probabilitySum =
       observed?.type === "choice"
         ? Object.values(observed.probabilities).reduce((sum, probability) => sum + probability, 0)
         : Number.NaN;
     console.log(
-      `[jev-vendor-contract] model=${response.model} usage=${JSON.stringify(response.usage)} probabilitySum=${probabilitySum}`,
+      `[jev-engine-contract] model=${response.model} usage=${JSON.stringify(response.usage)} probabilitySum=${probabilitySum} ` +
+        `classification=${assessment.classification} band=${String(assessment.severityBand)} ` +
+        `recommendation=${assessment.recommendation} sufficiency=${String(assessment.sufficiency)}`,
     );
-  }, NETWORK_TEST_TIMEOUT_MS);
+  }, VENDOR_TEST_TIMEOUT_MS);
 
-  describe("the choice answer of that one live response", registerChoiceInvariants);
+  describe("the choice answers of that one live response", registerChoiceInvariants);
   describe("the envelope of that same live response", registerEnvelopeInvariants);
+  describe("the answers the engine asked for", registerRequestInvariants);
+  describe("the assessment the engine returned", registerAssessmentInvariants);
 }
 
 // The key-gated half, and the whole of this file: the credential-redaction arms that
