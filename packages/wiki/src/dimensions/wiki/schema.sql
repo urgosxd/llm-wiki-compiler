@@ -302,6 +302,16 @@ create table if not exists wiki.source_documents (
     changed_at timestamptz not null default now(),
     created_at timestamptz not null default now(),
 
+    -- When this source STOPPED being a source of this Stack. `null` means it still
+    -- is, which is every row that existed before retraction was expressible, so
+    -- nothing needed a backfill. A RETRACTED row is deliberately kept rather than
+    -- deleted: it is the only evidence left that can tell "already removed" from
+    -- "never ingested", and the removal endpoint has to answer those two
+    -- differently. The compile treats a retracted identity as a deleted source
+    -- because `listSourceDocuments` stops listing it, so no second deletion path
+    -- exists. Mirrors `migration_wiki_sources_retraction.sql`.
+    retracted_at timestamptz,
+
     primary key (stack_id, source_identity)
 );
 
@@ -315,6 +325,12 @@ create index if not exists idx_source_documents_scan
 -- exist under another identity?".
 create index if not exists idx_source_documents_hash
     on wiki.source_documents (stack_id, content_hash);
+
+-- No index carries `retracted_at`: every read of it filters by the primary key
+-- (`stack_id, source_identity`) or lists a Stack's corpus, which
+-- `idx_source_documents_scan` already serves. A partial index over
+-- `retracted_at is null` would be maintained on every ingest for a predicate the
+-- primary key answers.
 
 -- ============================================================
 -- The compile state that used to be `.llmwiki/state.json`

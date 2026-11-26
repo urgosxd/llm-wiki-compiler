@@ -1,0 +1,57 @@
+-- ============================================================
+-- Migration: give `wiki.source_documents` a retraction marker
+-- ============================================================
+-- Run once to upgrade an existing database without losing data:
+--
+--   docker compose exec db psql -U aks -d aks -f /path/to/this/file
+--
+-- Or apply the column directly:
+--
+--   docker compose exec db psql -U aks -d aks -c \
+--     "alter table wiki.source_documents add column if not exists retracted_at timestamptz;"
+--
+-- The same column is declared in `create table wiki.source_documents` in
+-- `schema.sql`, because that file is a clean install's only script. This is the
+-- shape `migration_wiki_sources.sql` established for the table itself: there is no
+-- migration runner, so `schema.sql` must be self-sufficient for a fresh volume while
+-- a live database needs this statement applied by hand. Both statements are
+-- idempotent, so the order between them never matters.
+--
+-- ## Why a marker on the existing row, and not a DELETE
+--
+-- Retracting a source is how a Stack says "this is no longer one of my sources" while
+-- the compile applies the deletion. Deleting the row would express the same thing, and
+-- it is the wrong expression for one measured reason: after a successful retraction the
+-- per-source traces are gone (`stack_documents` cascades its chunks,
+-- `entity_source_documents`, `kg_evidence`), so a second retraction of the same source
+-- could no longer be told apart from a retraction of a source that never existed. The
+-- endpoint has to answer one of those "already removed" and the other "never ingested",
+-- and a deleted row carries no evidence for either.
+--
+-- So the row STAYS and records WHEN it stopped being a source. A retracted source is
+-- still a row this Stack holds, which is exactly the state a second call reports.
+--
+-- ## Why `null` means "a source" and not "not retracted yet"
+--
+-- `null` is the state of every row that exists today, so this migration needs no
+-- backfill and changes nothing about how a current corpus compiles. A timestamp says
+-- when it happened, which is a fact worth keeping for the same reason `changed_at` is:
+-- a later reader can tell a source retired last week from one retired a year ago.
+--
+-- ## Why an index is NOT added
+--
+-- The one query that reads this column filters by `(stack_id, source_identity)` -- the
+-- primary key -- or lists a Stack's corpus, which `idx_source_documents_scan` already
+-- serves. A partial index over `retracted_at is null` would be maintained on every
+-- ingest to serve a predicate the primary key already answers.
+--
+-- ## What this deliberately does NOT touch
+--
+-- No existing column, constraint, default, foreign key, policy or grant changes, and no
+-- row is rewritten. Retraction is applied by the ORDINARY compile, which reaches the
+-- deletion through the reconcile path that already exists; nothing new decides that a
+-- source is gone, so nothing new is stored to decide it either.
+
+-- Idempotent: a re-run of this file must not fail.
+alter table wiki.source_documents
+    add column if not exists retracted_at timestamptz;

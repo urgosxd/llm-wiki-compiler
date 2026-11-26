@@ -26,7 +26,13 @@
  *    free: two identities are two rows, whatever their slugs.
  *  - **`unchanged` is a real answer.** Re-ingesting identical bytes (ignoring the
  *    volatile `ingestedAt`) must report `unchanged` and write nothing, because the
- *    coordinator treats that as a no-op dimension.
+ *    coordinator treats that as a no-op dimension. The one exception is a row whose
+ *    retraction mark is still set: that is an UPDATE, because the source is coming back.
+ *
+ *  - **A retraction is a mark, not a delete** ({@link markSourceRetracted}). It keeps the
+ *    row so "already removed" and "never ingested" stay distinguishable, and it hides
+ *    the row from the listing the compile's change detector reads, which is what applies
+ *    the deletion.
  *
  * ## What is deliberately NOT carried
  *
@@ -55,6 +61,18 @@ export interface StoredSourceDocument {
   readonly contentHash: string;
   readonly sizeBytes: number;
 }
+
+/**
+ * Whether a Stack currently holds a given source, as the retraction path asks it.
+ *
+ * Three answers because there are three facts, and collapsing any two of them lies to
+ * whoever asked: `ingested` means the source is live, `retracted` means this Stack HAS
+ * held it and has since retired it, and `absent` means it never held it at all. A
+ * caller that only knew "present or not" could not tell a second removal of the same
+ * source from a removal of something that never arrived, and one of those must not be
+ * an error.
+ */
+export type SourceRetractionState = "ingested" | "retracted" | "absent";
 
 /** A row shape as the driver returns it. */
 interface SourceDocumentRow extends Record<string, unknown> {
@@ -178,6 +196,44 @@ async function uniqueFilename(
 }
 
 /**
+ * What the stored row says before a write decides whether there is any work to do.
+ *
+ * Two answers in one value because the write needs them TOGETHER: a row that is still
+ * marked retracted must be written even when its bytes are identical, so the mark can
+ * never be judged against a hash read at a different instant.
+ */
+interface StoredSourceState {
+  /** Stored content hash, or undefined when this Stack holds no row for the source. */
+  readonly priorHash: string | undefined;
+  /** True when the row still carries its retraction mark, which makes any write an update. */
+  readonly retracted: boolean;
+}
+
+/**
+ * Read one source's stored hash and retraction mark, on the caller's transaction.
+ *
+ * The caller is responsible for the tenant binding; this helper issues statements on the
+ * transaction it is handed for the reason {@link bindStack} documents.
+ *
+ * @param tx - Stack-bound transaction.
+ * @param stackId - Stack that owns the source.
+ * @param source - Source identity the ingest used.
+ * @returns The stored hash and whether the row is retracted.
+ */
+async function readStoredSourceState(
+  tx: DatabaseHandle,
+  stackId: string,
+  source: string,
+): Promise<StoredSourceState> {
+  const rows = await tx.execute<{ content_hash: string; live: boolean }>(
+    sql`select content_hash, retracted_at is null as live from wiki.source_documents
+        where stack_id = ${stackId} and source_identity = ${source}`,
+  );
+  const row = rows[0];
+  return { priorHash: row?.content_hash, retracted: row?.live === false };
+}
+
+/**
  * Write one wiki document, creating or updating by source identity.
  *
  * Runs inside a transaction so the "did it change" read and the write cannot be
@@ -209,18 +265,15 @@ export async function saveSourceDocument(
 
   return runInScope(db, callerTx, async (tx) => {
     await bindStack(tx, stackId);
-    const existing = await tx.execute<{ content_hash: string }>(
-      sql`select content_hash from wiki.source_documents
-          where stack_id = ${stackId} and source_identity = ${document.source}`,
-    );
-    const prior = existing[0]?.content_hash;
+    const stored = await readStoredSourceState(tx, stackId, document.source);
     const filename = await uniqueFilename(tx, stackId, baseFilename, document.source);
 
     // Identical bytes: report it and write nothing, so the coordinator sees a
     // no-op rather than work that did not happen. `changed_at` therefore only
     // moves when the content really changed, which is what lets `detectChanges`
-    // trust it as the needs-recompiling signal.
-    if (prior === contentHash) {
+    // trust it as the needs-recompiling signal. A row still carrying its retraction
+    // mark is the exception: it is not a no-op, the source is coming back.
+    if (stored.priorHash === contentHash && !stored.retracted) {
       return { filename, writeStatus: "unchanged" as const };
     }
 
@@ -235,22 +288,110 @@ export async function saveSourceDocument(
         content = excluded.content,
         content_hash = excluded.content_hash,
         size_bytes = excluded.size_bytes,
-        changed_at = now()
+        changed_at = now(),
+        -- Re-ingesting a source makes it a source again. Without this a Stack could
+        -- retract a document and never get it back: the row would keep the retraction
+        -- mark, the compile's detector would keep treating it as deleted, and every
+        -- later ingest of the same origin would report a write that nothing compiles.
+        retracted_at = null
     `);
-    return { filename, writeStatus: prior === undefined ? ("created" as const) : ("updated" as const) };
+    return { filename, writeStatus: stored.priorHash === undefined ? ("created" as const) : ("updated" as const) };
   });
 }
 
 /**
- * Read every document in a Stack, ordered so a compile is reproducible.
+ * Mark one source as retracted from a Stack, and report how many rows that changed.
  *
- * This is the replacement for `readdir` over `sources/`: same set, same order, but
- * the answer comes from rows.
+ * ## What the mark means
+ *
+ * A retracted source is still a row this Stack holds, and is no longer one of its
+ * sources. That distinction is the whole reason the mark exists instead of a delete: the
+ * compile's change detector lists this table, so an identity the listing no longer
+ * returns counts as a DELETED source, and the existing reconcile path orphans the pages
+ * that source alone owned and retires the graph rows it alone supported. Nothing else in
+ * the system has to learn a second notion of "gone" (S2).
+ *
+ * ## Why the update is conditional and the count is returned
+ *
+ * `retracted_at is null` makes the statement idempotent: retracting an already retracted
+ * source changes no row, so a caller can tell a first removal from a second one without a
+ * read-then-write race, and the timestamp keeps recording the FIRST retraction instead of
+ * being rewritten by every later click. The count is therefore 0 or 1 --
+ * `(stack_id, source_identity)` is this table's primary key -- and `0` is also the answer
+ * for a source the Stack never held, which the caller tells apart by asking
+ * {@link sourceRetractionState} rather than by guessing from the count.
+ *
+ * ## Why it runs where it does
+ *
+ * Same rule as every other write in this module: `bindStack` sets a transaction-LOCAL
+ * GUC and the table carries forced row-level security, so the binding and the statement
+ * must share one transaction -- {@link runInScope} is the module's helper for that. A
+ * fresh connection would be an unbound one and would update nothing under a policied
+ * role.
  *
  * @param db - The database handle.
- * @param stackId - Stack whose corpus to read.
- * @returns Documents ordered by filename.
+ * @param stackId - Stack that owns the source.
+ * @param source - Source identity the ingest used, which is this table's key.
+ * @returns `1` when this call retracted a live source, `0` otherwise.
  */
+export async function markSourceRetracted(
+  db: DatabaseHandle,
+  stackId: string,
+  source: string,
+): Promise<number> {
+  return runInScope(db, undefined, async (tx) => {
+    await bindStack(tx, stackId);
+    const rows = await tx.execute<{ source_identity: string }>(
+      sql`update wiki.source_documents
+          set retracted_at = now()
+          where stack_id = ${stackId} and source_identity = ${source}
+            and retracted_at is null
+          returning source_identity`,
+    );
+    return rows.length;
+  });
+}
+
+/**
+ * Answer what a Stack currently holds for one source: live, retracted, or never had.
+ *
+ * Three answers rather than a boolean, because a removal request has three outcomes and
+ * two of them must NOT fail: removing a source twice is a "nothing more to do" answer,
+ * while removing a source that was never ingested is a refusal (S4). After the removal
+ * compiles, the per-source traces are gone -- `stack_documents` cascades its chunks,
+ * `entity_source_documents`, `kg_evidence` -- so this row's presence and its
+ * `retracted_at` are the only evidence that can still tell those two apart.
+ *
+ * Reads the row's existence and its marker in ONE statement, so the answer never comes
+ * from a snapshot stitched out of two: a concurrent re-ingest clears `retracted_at`, and
+ * two statements could otherwise report "a row exists" and "retracted" from different
+ * instants.
+ *
+ * The binding rule of {@link markSourceRetracted} applies unchanged -- forced row-level
+ * security, transaction-local GUC, so the read runs on a bound transaction.
+ *
+ * @param db - The database handle.
+ * @param stackId - Stack to ask about.
+ * @param source - Source identity the ingest used.
+ * @returns `ingested` for a live row, `retracted` for a marked one, `absent` for none.
+ */
+export async function sourceRetractionState(
+  db: DatabaseHandle,
+  stackId: string,
+  source: string,
+): Promise<SourceRetractionState> {
+  const rows = await runInScope(db, undefined, async (tx) => {
+    await bindStack(tx, stackId);
+    return tx.execute<{ live: boolean }>(
+      sql`select retracted_at is null as live from wiki.source_documents
+          where stack_id = ${stackId} and source_identity = ${source}`,
+    );
+  });
+  const row = rows[0];
+  if (row === undefined) return "absent";
+  return row.live ? "ingested" : "retracted";
+}
+
 /**
  * Read one document by its identity.
  *
@@ -293,6 +434,26 @@ async function readSourceDocument(
   };
 }
 
+/**
+ * Read every live document in a Stack, ordered so a compile is reproducible.
+ *
+ * This is the replacement for `readdir` over `sources/`: same set, same order, but the
+ * answer comes from rows.
+ *
+ * ## Why a retracted row is not listed
+ *
+ * This listing IS the compile's change detector (`sourceDocumentsChangeSource`), and
+ * that detector treats an identity missing from the list as a DELETED source. So
+ * excluding a retracted row is not a display preference -- it is the entire mechanism
+ * by which a retraction is applied: the identity disappears from this answer, the
+ * compiler reconciles, orphans the pages the source alone owned and retires the graph
+ * rows it alone supported. A retracted source listed here would compile as a live
+ * source forever and the removal would do nothing at all.
+ *
+ * @param db - The database handle.
+ * @param stackId - Stack whose corpus to read.
+ * @returns Live documents ordered by filename.
+ */
 export async function listSourceDocuments(db: DatabaseHandle, stackId: string): Promise<StoredSourceDocument[]> {
   // Both the binding and an explicit predicate: under a superuser owner the policy
   // is inert, so a query relying on it alone would return every Stack's corpus.
@@ -302,7 +463,7 @@ export async function listSourceDocuments(db: DatabaseHandle, stackId: string): 
     return tx.execute<SourceDocumentRow>(
       sql`select source_identity, title, filename, content, content_hash, size_bytes
           from wiki.source_documents
-          where stack_id = ${stackId}
+          where stack_id = ${stackId} and retracted_at is null
           order by filename asc`,
     );
   });

@@ -150,6 +150,10 @@ readonly SCHEMA_FILES=(
   "packages/llmwiki-kg/db/migration_rls_tenancy.sql"
   "packages/wiki/src/dimensions/wiki/schema.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_sources.sql"
+  # Alters `wiki.source_documents`, so it must follow the file above that creates the
+  # table. Registered because an operator file the runner never applies is a deployment
+  # that silently misses the column, and the retraction path reads it.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_sources_retraction.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_compile_config.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_graph.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_candidates.sql"
