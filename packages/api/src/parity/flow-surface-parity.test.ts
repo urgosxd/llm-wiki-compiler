@@ -153,7 +153,7 @@ interface RouteLike {
 }
 
 type TransportLike =
-  | { readonly kind: "present"; readonly routes?: readonly RouteLike[]; readonly tool?: string }
+  | { readonly kind: "present"; readonly routes?: readonly RouteLike[]; readonly tools?: readonly string[] }
   | { readonly kind: "absent"; readonly reason: string };
 
 interface DeclarationLike {
@@ -219,6 +219,11 @@ function concretePath(pattern: string): string {
 /** The routes one declaration's present transport names; plural because one operation may have four. */
 function declaredRoutes(transport: TransportLike): readonly RouteLike[] {
   return transport.kind === "present" ? (transport.routes ?? []) : [];
+}
+
+/** The tools one declaration's present transport names; plural because one operation may have two. */
+function declaredTools(transport: TransportLike): readonly string[] {
+  return transport.kind === "present" ? (transport.tools ?? []) : [];
 }
 
 /** An id declared zero or twice on a register, or an id S1 does not name at all. */
@@ -341,10 +346,10 @@ function unreachedProblems(side: Side): string[] {
 function unservedToolProblems(): string[] {
   const problems: string[] = [];
   for (const row of rows()) {
-    const mcp = transportOf(row, "mcp");
-    if (mcp.kind !== "present" || mcp.tool === undefined) continue;
-    if (!(REGISTRY[row.dimension] ?? []).includes(mcp.tool)) {
-      problems.push(`${label(row)}:mcp names "${mcp.tool}", which the registry does not serve`);
+    for (const tool of declaredTools(transportOf(row, "mcp"))) {
+      if (!(REGISTRY[row.dimension] ?? []).includes(tool)) {
+        problems.push(`${label(row)}:mcp names "${tool}", which the registry does not serve`);
+      }
     }
   }
   return problems;
@@ -354,9 +359,7 @@ function unservedToolProblems(): string[] {
 function undeclaredToolProblems(): string[] {
   const problems: string[] = [];
   for (const register of REGISTERS) {
-    const declared = register.ops.flatMap((declaration) =>
-      declaration.mcp.kind === "present" && declaration.mcp.tool !== undefined ? [declaration.mcp.tool] : [],
-    );
+    const declared = register.ops.flatMap((declaration) => declaredTools(declaration.mcp));
     for (const entry of register.outOfFlow) declared.push(entry.tool);
     for (const tool of REGISTRY[register.dimension] ?? []) {
       if (!declared.includes(tool)) {
@@ -390,6 +393,16 @@ function presentWithoutRouteProblems(): string[] {
       return http.kind === "present" && declaredRoutes(http).length === 0;
     })
     .map((row) => `${label(row)}:http is declared present but names no route`);
+}
+
+/** A `present` MCP side that names no tool at all: the same unverifiable presence, one side over. */
+function presentWithoutToolProblems(): string[] {
+  return rows()
+    .filter((row) => {
+      const mcp = transportOf(row, "mcp");
+      return mcp.kind === "present" && declaredTools(mcp).length === 0;
+    })
+    .map((row) => `${label(row)}:mcp is declared present but names no tool`);
 }
 
 /** A declared wiki route the real host listener answers 404 — i.e. no handler is mounted. */
@@ -479,6 +492,10 @@ describe("the declared surface matches the real one", () => {
 
   it("names at least one route on every transport it calls present", () => {
     expect(presentWithoutRouteProblems()).toEqual([]);
+  });
+
+  it("names at least one tool on every MCP transport it calls present", () => {
+    expect(presentWithoutToolProblems()).toEqual([]);
   });
 
   it("resolves every declared graph route against the real Express stack", () => {

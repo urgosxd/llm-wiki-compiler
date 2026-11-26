@@ -112,8 +112,16 @@ export type FlowTransport =
        * one route, and a `present` HTTP side naming no route fails the parity test.
        */
       readonly routes?: readonly FlowRoute[];
-      /** The registry name this transport serves, on the MCP side. */
-      readonly tool?: string;
+      /**
+       * The registry names this transport serves, on the MCP side.
+       *
+       * Plural for the same reason {@link routes} is: one operation can be served by more than one
+       * tool, and a singular field is what made the graph register park a flow operation's write
+       * half in a list of tools it declared outside the flow. This dimension happens to declare one
+       * tool per operation today; the SHAPE is shared, so the two registers cannot disagree about
+       * how a presence is said.
+       */
+      readonly tools?: readonly string[];
     }
   | {
       readonly kind: "absent";
@@ -319,13 +327,17 @@ const THE_HIGH_BLOCK_AND_ITS_HOLD =
   " (packages/wiki/src/mcp/resolution-tools.ts) but were NOT driven by that case, so they are a declared exclusion rather than a verified surface. Nothing here claims the KG compile path" +
   " keeps a record: it keeps none, which is what NO_GRAPH_RESOLUTION_STORE states for the absent transports beside these operations.";
 
+/** Freeze one declared list and its elements, whichever transport declared it. */
+function frozenList<T>(items: readonly T[]): void {
+  for (const item of items) Object.freeze(item);
+  Object.freeze(items);
+}
+
 /** Freeze every part of each declaration, so a consumer cannot mutate the inventory. */
 function frozenOps(ops: readonly FlowDeclaration[]): readonly FlowDeclaration[] {
   for (const op of ops) {
-    if (op.http.kind === "present" && op.http.routes !== undefined) {
-      for (const route of op.http.routes) Object.freeze(route);
-      Object.freeze(op.http.routes);
-    }
+    if (op.http.kind === "present" && op.http.routes !== undefined) frozenList(op.http.routes);
+    if (op.mcp.kind === "present" && op.mcp.tools !== undefined) frozenList(op.mcp.tools);
     Object.freeze(op.http);
     Object.freeze(op.mcp);
     Object.freeze(op);
@@ -359,7 +371,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
         "POST /api/ingest is dispatched at packages/api/src/host/api.ts:880, and ingest_source is" +
         " registered at packages/wiki/src/mcp/tool-names.ts:46.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/ingest" }] },
-      mcp: { kind: "present", tool: "ingest_source" },
+      mcp: { kind: "present", tools: ["ingest_source"] },
     },
     {
       id: "compile",
@@ -369,7 +381,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
         "POST /api/compile is dispatched at packages/api/src/host/api.ts:885, and compile_wiki is" +
         " registered at packages/wiki/src/mcp/tool-names.ts:40.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/compile" }] },
-      mcp: { kind: "present", tool: "compile_wiki" },
+      mcp: { kind: "present", tools: ["compile_wiki"] },
     },
     {
       // SERVED on both transports: S0's "el linter también vía api" is this dimension's HTTP twin
@@ -382,7 +394,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
         " today; its HTTP twin is POST /api/lint, claimed and answered at" +
         " packages/api/src/host/api.ts:586.",
       http: { kind: "present", routes: [{ method: "POST", path: "/api/lint" }] },
-      mcp: { kind: "present", tool: "lint_wiki" },
+      mcp: { kind: "present", tools: ["lint_wiki"] },
     },
     {
       // DECLARED ABSENT on MCP: the list is the graph's, served there by `list_findings`. MEDIUM on
@@ -422,7 +434,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       reachableToday: true,
       evidence: THE_HIGH_BLOCK_AND_ITS_HOLD,
       http: { kind: "present", routes: [{ method: "GET", path: "/api/ingest/resolutions" }] },
-      mcp: { kind: "present", tool: "list_pending_resolutions" },
+      mcp: { kind: "present", tools: ["list_pending_resolutions"] },
     },
     {
       // DRIVEN, not inferred: the same case justifies this token over HTTP and observes the SAME
@@ -435,7 +447,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
         kind: "present",
         routes: [{ method: "POST", path: "/api/ingest/resolutions/:token/justify" }],
       },
-      mcp: { kind: "present", tool: "resolve_pending_resolution" },
+      mcp: { kind: "present", tools: ["resolve_pending_resolution"] },
     },
     {
       // DRIVEN, not inferred, and NOT on the strength of justify sharing a handler: the same case
@@ -449,7 +461,7 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
         kind: "present",
         routes: [{ method: "POST", path: "/api/ingest/resolutions/:token/reject" }],
       },
-      mcp: { kind: "present", tool: "resolve_pending_resolution" },
+      mcp: { kind: "present", tools: ["resolve_pending_resolution"] },
     },
     {
       id: "contradiction_cases",

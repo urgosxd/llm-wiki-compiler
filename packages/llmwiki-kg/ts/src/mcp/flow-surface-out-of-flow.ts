@@ -45,24 +45,12 @@ export const CONTRADICTION_SURFACE =
   " has stored nothing answers an empty array, and nothing is re-judged on the read path.";
 
 /**
- * The contradiction resolver, declared out of flow for a reason that is NOT "it is not a step".
- *
- * `resolve_contradiction` is the WRITE half of `contradiction_cases` - its route is declared on that
- * operation's own `http.routes` - so the flow's one id owns it. `FlowTransport.mcp.tool` names ONE
- * registry entry per operation, and `contradiction_cases` names the reader, so the resolver has no
- * declaration of its own to sit in, and the parity guard (every registered tool must be a flow tool
- * or an out-of-flow tool) needs an accounting home for it. A second flow id would break the
- * twelve-id parity the wiki register also pins (`odd/tasks/node-contradiction-engine.md` L13).
- */
-const CONTRADICTION_RESOLVER_OUT_OF_FLOW = {
-  tool: "resolve_contradiction",
-  reason:
-    "The write half of contradiction_cases, declared here because the flow's MCP field names" +
-    " one tool per operation rather than because it is outside the flow.",
-} as const;
-
-/**
  * Every registered tool the flow does not drive.
+ *
+ * `resolve_contradiction` is NOT here: it is the write half of `contradiction_cases`, and an
+ * operation's MCP side declares a LIST of tools, so the resolver lives on the operation it belongs
+ * to. It used to sit in this list, with a reason that admitted it was not outside the flow at all —
+ * which was the register apologising for a singular field instead of naming the tools it served.
  *
  * Frozen by the register when it is spliced in, not here: one place freezes, so a reader can see
  * that the whole register is immutable at the point the register is built.
@@ -97,5 +85,4 @@ export const KG_OUT_OF_FLOW_TOOLS: readonly { readonly tool: string; readonly re
     reason:
       "Proposes page links from the Stack's stored evidence: a read path over the rows the flow already produced, not a step.",
   },
-  CONTRADICTION_RESOLVER_OUT_OF_FLOW,
 ];

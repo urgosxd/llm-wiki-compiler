@@ -115,8 +115,19 @@ export type FlowTransport =
        * so the list cannot be dropped to mean "present, somewhere".
        */
       readonly routes?: readonly FlowRoute[];
-      /** The registry name this transport serves, on the MCP side. */
-      readonly tool?: string;
+      /**
+       * The registry names this transport serves, on the MCP side.
+       *
+       * Plural for the same reason {@link routes} is, one side over: ONE operation can be served
+       * by several tools. `contradiction_cases` is two — `list_contradictions` reads the stored
+       * findings and `resolve_contradiction` records a human's verdict about one — and while this
+       * field was SINGULAR the writer had no declaration of its own to sit in, so it was parked in
+       * `outOfFlow`: a list of the tools outside the flow, holding the write half of an operation
+       * that is inside it. There is exactly ONE way to say "served over MCP" and it is this field;
+       * a `present` MCP side naming no tool fails the parity test, so the list cannot be dropped to
+       * mean "present, somewhere".
+       */
+      readonly tools?: readonly string[];
     }
   | {
       readonly kind: "absent";
@@ -292,13 +303,17 @@ const THE_HIGH_BLOCK_AND_ITS_HOLD =
   " (packages/wiki/src/mcp/resolution-tools.ts) but were NOT driven by that case, so they are a declared exclusion rather than a verified surface. Nothing here claims the KG compile path" +
   " keeps a record: it keeps none, which is what NO_GRAPH_RESOLUTION_STORE states for the absent transports beside these operations.";
 
+/** Freeze one declared list and its elements, whichever transport declared it. */
+function frozenList<T>(items: readonly T[]): void {
+  for (const item of items) Object.freeze(item);
+  Object.freeze(items);
+}
+
 /** Freeze every part of each declaration, so a consumer cannot mutate the inventory. */
 function frozenOps(ops: readonly FlowDeclaration[]): readonly FlowDeclaration[] {
   for (const op of ops) {
-    if (op.http.kind === "present" && op.http.routes !== undefined) {
-      for (const route of op.http.routes) Object.freeze(route);
-      Object.freeze(op.http.routes);
-    }
+    if (op.http.kind === "present" && op.http.routes !== undefined) frozenList(op.http.routes);
+    if (op.mcp.kind === "present" && op.mcp.tools !== undefined) frozenList(op.mcp.tools);
     Object.freeze(op.http);
     Object.freeze(op.mcp);
     Object.freeze(op);
@@ -372,7 +387,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " MCP today; its HTTP twin is POST /stacks/:stackId/lint" +
         " (packages/llmwiki-kg/ts/src/routes/stacks.ts:827).",
       http: { kind: "present", routes: [{ method: "POST", path: "/stacks/:stackId/lint" }] },
-      mcp: { kind: "present", tool: "lint_kg" },
+      mcp: { kind: "present", tools: ["lint_kg"] },
     },
     {
       // MEDIUM: reported over MCP only by the product decision, and now SERVED there by
@@ -385,7 +400,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         " lint's own findings as a list over MCP today, through lintKgStack" +
         " (packages/llmwiki-kg/ts/src/mcp/list-findings.ts).",
       http: { kind: "absent", reason: MEDIUM_IS_MCP_ONLY },
-      mcp: { kind: "present", tool: "list_findings" },
+      mcp: { kind: "present", tools: ["list_findings"] },
     },
     {
       // SERVED on both transports, and NOT tier-gated: no threat test exists in the acceptance
@@ -404,7 +419,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         kind: "present",
         routes: [{ method: "POST", path: "/stacks/:stackId/findings/:findingId/accept" }],
       },
-      mcp: { kind: "present", tool: "accept_finding" },
+      mcp: { kind: "present", tools: ["accept_finding"] },
     },
     {
       // DECLARED REACHABLE here while THIS dimension's transports stay `absent` and remain so: the
@@ -451,7 +466,11 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
           { method: "POST", path: "/stacks/:stackId/contradictions/:findingId/resolve" },
         ],
       },
-      mcp: { kind: "present", tool: "list_contradictions" },
+      // BOTH directions of one operation, on ONE transport: the reader and the resolver. Written
+      // here as two tools because that is what they are, and because the alternative — parking the
+      // writer in `outOfFlow` — made the register say a flow operation's write half was not a flow
+      // tool. The routes below are the same pair over HTTP.
+      mcp: { kind: "present", tools: ["list_contradictions", "resolve_contradiction"] },
     },
     {
       // SERVED on both transports. The MCP side is a real tool and NOT a declared twin of `lint_kg`:
@@ -472,7 +491,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
         kind: "present",
         routes: [{ method: "GET", path: "/domain/kg/stacks/:stackId/graph/health" }],
       },
-      mcp: { kind: "present", tool: "graph_health" },
+      mcp: { kind: "present", tools: ["graph_health"] },
     },
     {
       // SERVED on both transports, and the ONLY operation with more than one route: the four
@@ -515,7 +534,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
           { method: "POST", path: "/aks/v1/entities/:name/synthesize-description" },
         ],
       },
-      mcp: { kind: "present", tool: "kg_maintenance" },
+      mcp: { kind: "present", tools: ["kg_maintenance"] },
     },
     {
       id: "page_override",

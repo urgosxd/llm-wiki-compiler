@@ -8,8 +8,8 @@
  * grounds that the persisted rows had "no route and no tool". That was true when it was written and
  * became a lie the moment the reader landed: a register that keeps asserting absence after the
  * transport exists tells every consumer the surface is missing. So this case pins PRESENCE — the
- * route, the tool, and that the tool it names is really a registry entry — rather than pinning the
- * absence it used to.
+ * routes, the TOOLS, and that every tool it names is really a registry entry — rather than pinning
+ * the absence it used to.
  */
 import { describe, expect, it } from "vitest";
 
@@ -31,9 +31,9 @@ function declarationOf(): FlowDeclaration {
 }
 
 describe("the contradiction surface is declared reachable, not absent", () => {
-  it("names both routes and the tool that serve it", () => {
+  it("names both routes and both tools that serve it", () => {
     const op = declarationOf();
-    // The HIGH tier the operation always carried is unchanged: this unit made it reachable.
+    // The HIGH tier the operation always carried is unchanged: T4/T5 made it reachable.
     expect(op.tier).toBe("HIGH");
     expect(op.reachableToday).toBe(true);
     // TWO routes, because the operation has two directions: the reader and the resolver. A
@@ -45,14 +45,21 @@ describe("the contradiction surface is declared reachable, not absent", () => {
         { method: "POST", path: "/stacks/:stackId/contradictions/:findingId/resolve" },
       ],
     });
-    expect(op.mcp).toEqual({ kind: "present", tool: "list_contradictions" });
-    // A declaration naming a tool nobody registered is the same lie in a new shape.
-    expect(MCP_TOOLS.map((tool) => tool.name)).toContain("list_contradictions");
-    // The resolver is a registry name too, and it has no operation of its own to sit in: the flow's
-    // MCP field is singular, so it lives in `outOfFlow` with a reason saying which operation it
-    // belongs to. Asserted HERE so the pair cannot drift apart silently.
-    expect(MCP_TOOLS.map((tool) => tool.name)).toContain("resolve_contradiction");
-    expect(KG_FLOW_SURFACE.outOfFlow.map((entry) => entry.tool)).toContain("resolve_contradiction");
+    // TWO tools for the same two directions. The field is PLURAL because one operation really is
+    // served by two registry entries, and the singular one it used to be forced the resolver out
+    // of the flow it belongs to and into a list of tools named "out of flow".
+    expect(op.mcp).toEqual({
+      kind: "present",
+      tools: ["list_contradictions", "resolve_contradiction"],
+    });
+    // A declaration naming a tool nobody registered is the same lie in a new shape, and the plural
+    // field must not weaken that: BOTH names are registry entries.
+    expect(MCP_TOOLS.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["list_contradictions", "resolve_contradiction"]),
+    );
+    // The resolver USED to be listed here, with a reason that said it was NOT outside the flow.
+    // That entry is gone: it is the write half of this operation, declared on the operation.
+    expect(KG_FLOW_SURFACE.outOfFlow.map((entry) => entry.tool)).not.toContain("resolve_contradiction");
     expect(op.evidence).toContain("contradictions.ts");
     expect(op.evidence).toContain("resolve-contradiction.ts");
   });
