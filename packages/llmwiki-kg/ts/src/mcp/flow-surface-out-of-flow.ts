@@ -48,7 +48,11 @@ export const CONTRADICTION_SURFACE =
   " file's resolveContradictionBlock; their HTTP twins are GET /stacks/:stackId/contradiction-blocks" +
   " and POST /stacks/:stackId/contradiction-blocks/:token/resolve" +
   " (packages/llmwiki-kg/ts/src/routes/stacks-contradiction-blocks.ts). A block is recorded and" +
-  " answerable; nothing is filtered from retrieval yet." +
+  " answerable, and it is ENFORCED: while it stands unjustified the entity and relationship rows it" +
+  " names stop being served by query_stack, traverse_stack, get_entities, GET" +
+  " /domain/kg/stacks/:stackId/graph and POST /aks/v1/context, through ONE predicate" +
+  " (packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-filter.ts); justifying it serves" +
+  " them again, and rejecting it keeps them hidden." +
   " Both shapes come from the same table: kg.semantic-contradiction writes a relationship pair and" +
   " kg.semantic-node-conflict / kg.semantic-type-mismatch write an entity. A Stack whose assessment" +
   " has stored nothing answers an empty array, and nothing is re-judged on the read path.";

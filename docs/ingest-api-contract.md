@@ -1272,7 +1272,14 @@ A contradiction no longer refuses the WRITE: the document lands, and the finding
 reported afterwards. A **grave** one — a `HIGH` `provider-judgement` finding — withholds the RUN
 instead: the route answers `409 compile_withheld_by_contradiction` carrying one `res_` token per open
 quarantine block, and its body states that the rows WERE written and are withheld pending
-resolution, because the judgement happens after the write transaction committed. Every other
+resolution, because the judgement happens after the write transaction committed. "Withheld" is not
+only a status: from that moment the entity and relationship rows the finding judges stop being
+served by `POST /aks/v1/context`, `GET /aks/v1/traverse`, `GET /aks/v1/entities`,
+`GET /aks/v1/entities/:name` and `GET /domain/kg/stacks/:stackId/graph`, until a human justifies the
+block (`POST /stacks/:stackId/contradiction-blocks/:token/resolve`); a rejection leaves them hidden
+because the contradiction still stands. `GET /aks/v1/export` and the rendered pages stay wide, and
+`GET /aks/v1/export` is the archival copy rather than a retrieval answer.
+Every other
 judgement answers `200` with the twelve fields above. `409` therefore has three shapes on this
 route — the deterministic lint verdict (see §8), the two non-verdict refusals, and this withheld
 write — and the body's `code` is what separates the third: the verdict gate rolled its rows back,

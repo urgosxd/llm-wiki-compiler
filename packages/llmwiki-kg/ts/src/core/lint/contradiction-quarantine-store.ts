@@ -43,16 +43,19 @@
  * many-to-many in the direction that matters: two candidates that name one row are two rows here,
  * one per finding, so answering one block never silently unblocks the other.
  *
- * ## What this module does, and what it still does NOT do
+ * ## What this module does, and what it does NOT do
  *
  * It records a block, lists one Stack's blocks, and performs the ONE-WAY transition that answers
  * one of them. That is the whole answer surface (S4): a block that cannot be listed cannot be
  * answered, and a refusal nobody can answer is a deadlock (S5), so the record and the answer landed
- * BEFORE anything starts blocking.
+ * BEFORE anything started blocking.
  *
- * NOTHING is enforced: no retrieval filter excludes a held row, and the tier vocabulary is
- * untouched. A block is recorded and answerable; nothing is hidden yet — what remains is the
- * filter that reads these rows, and that is a later unit.
+ * The ENFORCEMENT is not here either, and it is one predicate rather than a rule in this file: every
+ * read path that serves the graph splices `quarantineClause`
+ * (`core/lint/contradiction-quarantine-filter.ts`), which asks these two tables whether the row in
+ * front of it is held. So a block recorded here changes what `query_stack`, `traverse_stack`,
+ * `get_entities`, the render payload and `POST /aks/v1/context` answer — and a block answered here
+ * is what changes it back.
  *
  * ## Why the transition is one-way, and why a second answer is a refusal
  *

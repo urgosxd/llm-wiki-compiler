@@ -904,9 +904,22 @@ refusal is the sibling routes' `404`, an id that is not a UUID is the router's `
 outside the three is a `422` on `["query", "status"]`. No LLM call is made on either transport and
 nothing is written.
 
-**Nothing is filtered from retrieval yet, and this page does not claim it is.** The rows are
-recorded and answerable; excluding a held row from what the graph serves is a later unit, so a
-client must not read a block as "this content is already hidden".
+**A held row is no longer served, and this is where that is stated.** Every read path that serves
+the graph now splices ONE predicate
+(`packages/llmwiki-kg/ts/src/core/lint/contradiction-quarantine-filter.ts`): a row is held while
+`kg_contradiction_affected_rows` names it for a finding whose block has not been JUSTIFIED. A
+justification lifts the hold; a rejection keeps it, because rejecting a contradiction means the
+disagreement stands. The surfaces that honour it are the five an agent reasons with — `query_stack`,
+`traverse_stack`, `get_entities`, `GET /domain/kg/stacks/:stackId/graph` (nodes, edges and the
+`truncated` count) and `POST /aks/v1/context` (the catalog the model chooses from, the entities it
+chose and the edges between them) — plus `GET /aks/v1/entities/:name`, which is the lookup
+`traverse_stack` anchors itself with. A Stack holding no open block answers exactly what it answered
+before the filter existed.
+
+**Two doors stay open, deliberately.** `GET /aks/v1/export` is the archival contract: a bundle that
+silently omitted rows would not be a copy of the Stack. The rendered pages are a synthesis of what
+the documents said, which a quarantined edge does not un-say. A client that needs to know what is
+held reads `list_contradiction_blocks`, which is the answer surface for exactly that question.
 
 #### `resolve_contradiction_block`: the one-way transition that closes a block
 

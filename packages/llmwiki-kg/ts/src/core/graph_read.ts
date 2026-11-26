@@ -81,6 +81,7 @@ import {
 } from "./aks_serializers.js";
 import type { OntologyClassColumns } from "./aks_serializers.js";
 import type { AKSEntityDto } from "../dto.js";
+import { quarantineClause } from "./lint/contradiction-quarantine-filter.js";
 import { resolveStackAuthority } from "./stack-authority.js";
 import type { StackResolution } from "./stack_resolver.js";
 
@@ -491,6 +492,7 @@ export async function pickEntityIdByName(
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${name})
       ${verdictClause(acceptedOnly, ACCEPTED_ENTITY_CLAUSE)}
+      ${quarantineClause(stackId, "entity")}
     order by
       case when classification_state = 'classified' then 0 else 1 end,
       confidence desc,
@@ -557,6 +559,7 @@ function walkStatement(
         and w.depth < ${maxDepth}
         ${verdict}
         ${typeClause}
+        ${quarantineClause(stackId, "relationship", "r")}
     )
     select
       w.from_id, w.rel_type, w.to_id, w.depth, w.confidence,
@@ -650,6 +653,7 @@ export async function readEntities(
       ${typeClause}
       ${stateClause}
       ${verdict}
+      ${quarantineClause(stack.stack.id, "entity")}
     order by confidence desc, name
     limit ${query.limit}
   `);

@@ -31,6 +31,7 @@ import {
   withClassificationState,
   type ClassificationColumns,
 } from "../../core/graph_read.js";
+import { quarantineClause } from "../../core/lint/contradiction-quarantine-filter.js";
 import { toFastApiValidationError } from "../../errors.js";
 import { sendApiError, sendValidationError } from "./response.js";
 
@@ -359,6 +360,7 @@ async function loadCatalog(
     from ontology_entities
     where stack_id = ${stackId}
       ${verdictClause(acceptedOnly)}
+      ${quarantineClause(stackId, "entity")}
     order by confidence desc, name, id
     limit ${CONTEXT_CATALOG_LIMIT}
   `);
@@ -389,6 +391,7 @@ async function loadSelectedEntities(
         entityNames.map((name) => name.toLowerCase()),
       )}::text[])
       ${verdictClause(acceptedOnly)}
+      ${quarantineClause(stackId, "entity")}
     order by name, id
   `);
 }
@@ -413,6 +416,7 @@ async function loadInternalRelationships(
       and from_entity_id = any(${toPostgresArrayLiteral(entityIds)}::uuid[])
       and to_entity_id = any(${toPostgresArrayLiteral(entityIds)}::uuid[])
       ${verdictClause(acceptedOnly)}
+      ${quarantineClause(stackId, "relationship")}
     order by type, from_entity_id, to_entity_id
   `);
   return rows.map(rowToRelationship);
