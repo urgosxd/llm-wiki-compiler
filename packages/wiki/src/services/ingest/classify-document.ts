@@ -36,9 +36,10 @@
  * its call path. The corpus-walking siblings of this rule family cannot be substituted — they
  * answer about a project, and this seam may only answer about one document.
  *
- * The findings carry no `threat` field on purpose. `threatForSeverity` (`@repo/foundation`) maps
- * `error` to `MEDIUM`, so an absent field is the correct spelling of "this finding cannot block",
- * and declaring `HIGH` here would invent a refusal no wiki rule is entitled to demand.
+ * The findings carry no `threat` field on purpose. `threatForSeverity` (`@repo/foundation`) reads
+ * `LOW` at every severity — the deterministic tier, where nobody has to act — so an absent field is
+ * the correct spelling of "this finding cannot block", and declaring `HIGH` here would invent a
+ * refusal no wiki rule is entitled to demand.
  */
 
 import type { DimensionInput } from "../../dimensions/types.js";

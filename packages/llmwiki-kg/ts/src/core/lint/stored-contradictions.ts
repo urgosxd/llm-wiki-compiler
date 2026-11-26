@@ -50,11 +50,14 @@
  *
  * Because a report whose `findings` and whose `verdict` were produced from different lists is a
  * report that can name a refusal it does not hold. `lintVerdict` is imported rather than
- * re-implemented, and today the composition cannot move the decision at all: a `HIGH` whose tier is
- * `provider-judgement` is reported and never blocks (`packages/foundation/src/lint-verdict.ts`), so
- * the composed verdict equals the rules' verdict by construction. That equality is a consequence,
- * not an assumption — a row whose stored tier were `deterministic` would block, and this module
- * would be the one place that noticed.
+ * re-implemented, and the composition DOES move the decision now: a stored `HIGH` is a grave
+ * judgement a human still owes an answer to, and `blocks` is the threat test alone
+ * (`packages/foundation/src/lint-verdict.ts`), so a Stack holding one serves `review` here. That is
+ * the same decision the compile route already answers as a withheld run with a resolvable block
+ * (`routes/ingest/compile-block-refusal.ts`), which is what keeps the report and the route saying
+ * one thing: before this, `lint_kg` said `proceed` about a Stack whose compile had just been
+ * refused. What the composition still cannot do is refuse the compile that made the finding — this
+ * is a read, and the ingest gate folds `lintKgStack`'s deterministic findings, never these rows.
  *
  * ## Why the read opens a transaction
  *

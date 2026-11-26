@@ -17,23 +17,28 @@
  * vocabularies start disagreeing, so {@link LintDecision} is exactly those three words and no
  * fourth spelling is introduced.
  *
- * ## Why a blocking finding also has to be reproducible
+ * ## Why a `HIGH` blocks, whatever its provenance
  *
  * A `HIGH` threat used to be enough to refuse an ingest, because the only way to reach it was a
- * rule writing it by hand about a row the linter had just read. The KG's semantic engine broke that
- * premise: its findings record what a MODEL answered about two stored assertions, so a `HIGH` there
- * is a judgement a second run may not reproduce. Refusing a compile over one would make an answer
- * that was paid for once, and can never be re-run for free, into a structural refusal of the very
- * compile that paid for it.
+ * rule writing it by hand about a row the linter had just read. The KG's semantic engine then
+ * broke that premise — its findings record what a MODEL answered about two stored assertions, so a
+ * `HIGH` there is a judgement a second run may not reproduce — and this module answered with a
+ * second question: only a `deterministic` finding could refuse, and a judgement was REPORTED.
  *
- * So the decision asks two questions instead of one: the threat (`threatOf`) says how much the
- * finding menaces an ingest, and the provenance `tier` says whether the rows reproduce it. Only
- * `deterministic` — the tier that means "this follows from stored rows alone" — may block. A
- * `provider-judgement` is REPORTED: it reaches the caller in `findings`, it is weighed by a human,
- * and it does not decide. That is not a weakening of "a HIGH requires human review"; it is what
- * keeps that promise true, because a review of an irreproducible opinion is not a gate, it is a
- * coin toss with a large invoice attached. The `tier` field is read structurally and optionally
- * (`#lint-threat`), because the wiki declares its tier per rule and its findings carry none.
+ * That bridge is gone, because the vocabulary under it now means something different
+ * (`#lint-threat`): a deterministic finding is `LOW`, so `error` no longer says anything about who
+ * must act, and `HIGH` can only mean "grave semantic judgement, act before proceeding". Two
+ * meanings for one word were what the tier test needed. With one meaning, asking about provenance
+ * again would be a second answer to a question the threat already answered — and it would switch
+ * the block off for the one producer supposed to raise it, since a judgement's tier is
+ * `provider-judgement` by definition and could never satisfy a `deterministic` test.
+ *
+ * So {@link blocks} is the threat test and nothing else, and the consequence is stated rather than
+ * left to be discovered: no shipped deterministic rule produces a `HIGH`, so the structural
+ * refusal this verdict drives has NO production producer on the compile it gates. The mechanism is
+ * kept — a grave judgement is exactly the case it exists for — and
+ * `packages/api/src/tier-vocabulary.test.ts` pins it still working through its own seam while no
+ * production path drives it.
  *
  * ## Why `causes` is a tuple, and why it is not a convention
  *
@@ -118,44 +123,26 @@ export type LintVerdict<T> =
     };
 
 /**
- * The provenance a `HIGH` threat must name for the finding to decide an ingest.
- *
- * Quoted from the KG's tier union (`packages/llmwiki-kg/ts/src/core/lint/findings.ts`) and stated
- * as the one literal this package compares against, because the package may not name that union.
- * `deterministic` is the tier that means "reproducible from stored rows alone", and reproducibility
- * is the property a refusal needs: a compile may not be refused over an answer nothing can re-run.
- */
-const BLOCKING_TIER = "deterministic";
-
-/**
  * Whether one finding's threat decides an ingest.
  *
- * Two questions, both required. The threat says how much the finding menaces an ingest; the tier
- * says whether it can be reproduced. A `HIGH` judgement is a MODEL's opinion about the rows, so it
- * is reported and never refuses.
- *
- * An ABSENT tier keeps blocking, and that is not an oversight. The wiki declares its tier per rule
- * and its findings carry none (`packages/wiki/src/linter/index.ts`), so absence here means "this
- * dimension answers the provenance question elsewhere", not "unknown provenance"; no shipped wiki
- * rule declares a `HIGH` at all, and the rules that are `provider-judgement` there declare none.
- * A dimension that states its tier per finding — the KG — is asked exactly the question this
- * function states, because its `tier` is required.
+ * One question, because the axis has one meaning: `HIGH` says a human must act before this run may
+ * proceed, and it says that about a grave judgement and about nothing else. Provenance is not
+ * asked — see the file header for what the second question used to buy and why the unified
+ * vocabulary made it a contradiction rather than a refinement.
  *
  * @param finding - A finding of either dimension.
- * @returns True when the finding's `HIGH` is one an ingest may be refused for.
+ * @returns True when the finding's threat is the blocking one.
  */
-const blocks = (finding: ThreatBearing): boolean =>
-  threatOf(finding) === "HIGH" && (finding.tier === undefined || finding.tier === BLOCKING_TIER);
+const blocks = (finding: ThreatBearing): boolean => threatOf(finding) === "HIGH";
 
 /**
  * Classify a run's findings into the verdict the ingest acts on — the ONE producer of a verdict.
  *
- * Any finding whose threat is `HIGH` AND whose provenance is reproducible blocks: the verdict is
- * `review` and `causes` holds exactly those findings, in input order. Everything else — a finding
- * whose threat is `MEDIUM`, and a `HIGH` that records what a model asserted — proceeds with an
- * empty `causes`. That asymmetry is the requirement, not an accident: a medium threat is a report,
- * and a JUDGEMENT is a report even when it is loud, which is what lets a paid answer be served
- * without turning it into a structural refusal of the compile that paid for it.
+ * Any finding whose threat is `HIGH` blocks: the verdict is `review` and `causes` holds exactly
+ * those findings, in input order. Everything else — every `MEDIUM`, every `LOW`, which is every
+ * deterministic finding — proceeds with an empty `causes`. That asymmetry is the requirement, not
+ * an accident: a medium threat is a report, and only the blocking class asks a human to act before
+ * the run may finish.
  *
  * `dismiss` is never returned; see the file header for why it is declared anyway.
  *

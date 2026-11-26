@@ -115,10 +115,10 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
 
     // The tier, by value: this rule declares `warning` and NO `threat`, so its class is DERIVED.
     // `threatOf` is the one place that derivation is filled — the call the ingest gate makes — so a
-    // table where `warning` stopped saying MEDIUM fails here, beside the severity assertion above
+    // table where a `warning` stopped reading LOW fails here, beside the severity assertion above
     // rather than in place of it.
     expect(fixture.findings.filter((f) => f.rule === "kg.type-undeclared").map(threatOf)).toEqual([
-      "MEDIUM",
+      "LOW",
     ]);
   });
 });

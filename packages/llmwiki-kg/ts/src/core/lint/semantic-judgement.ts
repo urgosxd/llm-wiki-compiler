@@ -34,11 +34,12 @@
  *
  * ## Why `LOW` is unreachable here, and `MEDIUM` is the floor
  *
- * `LOW` is `threatForSeverity`'s answer for an `info` finding, and it means "this cannot matter".
- * A judged CONTRADICTION is never that: the classification already says the two claims cannot both
- * hold, so the weakest reading this axis may give one is `MEDIUM` — reported, not blocking. That is
- * also why the bottom bands map to `info` severity: the report should not shout about them, but
- * nothing here may quietly decide they cannot matter.
+ * `LOW` is `threatForSeverity`'s answer for every deterministic finding, and it means "nobody has
+ * to be consulted". A judged CONTRADICTION is never that: it is a question about meaning that a
+ * stored row cannot re-answer, so the weakest reading this axis may give one is `MEDIUM` — reported,
+ * not blocking — and the top of it is `HIGH`. That is also why the bottom bands map to `info`
+ * severity: the report should not shout about them, but nothing here may quietly decide they cannot
+ * matter.
  *
  * ## Why an unstated band can never manufacture a block
  *

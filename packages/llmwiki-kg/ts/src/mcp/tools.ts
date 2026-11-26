@@ -123,8 +123,9 @@ const LINT_KG_DESCRIPTION =
   " The verdict is proceed, or review when a finding carries a HIGH threat; it is computed and" +
   " not enforced in this dimension, so a lint_kg call blocks nothing and no ingest reads it." +
   " A finding's threat is an optional classification its rule declares - HIGH, MEDIUM or LOW -" +
-  " and a finding whose rule declares none takes the default its severity implies (info is LOW;" +
-  " warning and error are MEDIUM). No rule produces HIGH today: kg.relationship-cycle," +
+  " and a finding whose rule declares none reads LOW: the threat says who must act, and a rule" +
+  " that decided from stored rows has already been answered. No rule produces HIGH today:" +
+  " kg.relationship-cycle," +
   " which classifies a cycle over a relationship type the Stack's ontology declares acyclic," +
   " reports it at MEDIUM because nothing in this tree assumes that declared acyclicity; the" +
   " contradiction engine is the rule being wired to become the sole producer of that tier." +

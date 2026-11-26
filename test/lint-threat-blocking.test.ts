@@ -25,18 +25,20 @@
  *
  * ## Why the same fixture is PROVEN not to block when the wiki reports it
  *
- * The human's rule is that the wiki dimension has no blocking tier: its findings are `MEDIUM` or
- * `LOW`, and only the KG can report a `HIGH`. So the fixture is driven through BOTH dimensions -
+ * The human's rule is that the wiki dimension has no blocking tier: its findings are `LOW` unless a
+ * fixture declares otherwise, and only the KG can report a `HIGH`. So the fixture is driven through BOTH dimensions -
  * a `wiki` run that reports it must still commit, and a `kg` run that reports it must still refuse -
  * because a blocking branch that fires on the wiki side is the defect, and a test that only ever
  * asks one dimension cannot tell the two apart.
  *
- * ## Why the MEDIUM cases are here rather than in a rule's own suite
+ * ## Why the non-blocking cases are here rather than in a rule's own suite
  *
- * The yellow tier is the human's requirement, not an implementation detail: a medium threat still
- * completes the ingest and still commits. Both spellings of "medium" are pinned - a rule that
+ * Not blocking is the human's requirement, not an implementation detail: a `MEDIUM` threat still
+ * completes the ingest and still commits. Both spellings of "non-blocking" are pinned - a rule that
  * declares `threat: "MEDIUM"`, and an `error` finding that declares nothing and takes the default
- * (`@repo/foundation`'s `threatOf`) - because the second is what every shipped rule produces.
+ * (`@repo/foundation`'s `threatOf`, `LOW` at every severity since
+ * `odd/tasks/high-blocks-and-quarantine.md` S1) - because the second is what every shipped rule
+ * produces.
  */
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -342,7 +344,7 @@ async function completedIngest(
   };
 }
 
-describe("a MEDIUM threat does not block (the yellow tier)", () => {
+describe("a non-blocking threat does not block", () => {
   it("completes and commits for a finding that declares MEDIUM", async () => {
     const run = await completedIngest(() => [fixtureFinding(FIXTURE_MEDIUM_THREAT, "MEDIUM")]);
 
@@ -356,7 +358,7 @@ describe("a MEDIUM threat does not block (the yellow tier)", () => {
   });
 
   it("completes and commits for an error-severity finding left at its default", async () => {
-    // No `threat` field at all: the default for `error` is MEDIUM, and every shipped rule looks
+    // No `threat` field at all: the default is LOW at every severity, and every shipped rule looks
     // like this, so a default that blocked would refuse every ingest in production.
     const run = await completedIngest(() => [fixtureFinding(FIXTURE_MEDIUM_THREAT)]);
 

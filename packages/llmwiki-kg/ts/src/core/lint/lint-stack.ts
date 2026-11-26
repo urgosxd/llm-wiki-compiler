@@ -98,10 +98,11 @@ export interface KgLintResult {
    * that wrote the graph, after that write. What lets a refusal keep its promise is the rollback
    * rather than an early exit — the write is undone; the extraction that produced it was paid.
    *
-   * ONLY A REPRODUCIBLE `HIGH` REFUSES. A finding whose threat is `MEDIUM` is consumed over MCP and
-   * never blocks an ingest, and since a judgement can now reach a verdict, `lintVerdict` reviews on
-   * a `HIGH` threat whose tier is `deterministic` alone (`packages/foundation/src/lint-verdict.ts`):
-   * a `HIGH` that records what a model asserted is reported and never refuses.
+   * ONLY A `HIGH` REFUSES, AND NO SHIPPED DETERMINISTIC RULE PRODUCES ONE. A finding whose threat
+   * is `MEDIUM` or `LOW` is consumed over MCP and never blocks an ingest — every deterministic
+   * finding is `LOW` since `odd/tasks/high-blocks-and-quarantine.md` S1 — and `lintVerdict` reviews
+   * on the threat alone (`packages/foundation/src/lint-verdict.ts`), whatever the finding's
+   * provenance: a grave judgement blocks, because that is what `HIGH` now means.
    *
    * UNREACHABLE TODAY, and that is a fact about the rules rather than about this field: no shipped
    * KG rule FEEDS a `HIGH` threat into this stack's verdict — `kg.relationship-cycle` in

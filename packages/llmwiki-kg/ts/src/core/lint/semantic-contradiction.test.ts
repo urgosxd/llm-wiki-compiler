@@ -6,9 +6,9 @@
  *
  * ## Why the assertions are the finding's own fields, not "a list is non-empty"
  *
- * The threat is the whole point of this unit: `threatForSeverity` maps `error` to `MEDIUM`, so a
- * finding that reached `HIGH` by severity inference would be indistinguishable in a report from one
- * that declared it. The cases therefore pin `threat`, `tier`, `engine`, `class` and `severity` one
+ * The threat is the whole point of this unit: `threatForSeverity` reads `LOW` at every severity, so
+ * a finding that reached `HIGH` by severity inference would be indistinguishable in a report from
+ * one that declared it. The cases therefore pin `threat`, `tier`, `engine`, `class` and `severity` one
  * by one, and the id equality across two runs is asserted rather than the id's presence — a
  * timestamp or a map-iteration order smuggled into the subject would keep the shape and lose the
  * identity.

@@ -21,29 +21,41 @@
  * ## Why the value is STORED instead of derived
  *
  * The tempting design is a pure `severity -> threat` function, with no field at all. It fails on
- * one requirement: when this unit landed it had to carry a blocking class no shipped rule produced
- * yet, and an `error` derivation would have produced it immediately. So the value is stored on the
- * finding, an absent value means "the default for my severity", and {@link threatOf} is the ONE
- * place that default is filled; a second copy of the table in the wiki linter and a third in the KG
- * linter would be three tables free to disagree about one document. The census moved:
- * `kg.relationship-cycle` in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts` reports `MEDIUM`
- * since nothing assumes acyclicity; the contradiction engine is being wired as the sole `HIGH` producer.
+ * one requirement: a producer that knows better than its severity does has to be able to say so.
+ * So the value is stored on the finding, an absent value means "the default for my severity", and
+ * {@link threatOf} is the ONE place that default is filled; a second copy of the table in the wiki
+ * linter and a third in the KG linter would be three tables free to disagree about one document.
  *
- * ## Why `error` defaults to `MEDIUM`, and why `HIGH` is reachable ONLY by declaration
+ * ## Who must act: the default is `LOW`, and loudness implies no threat at all
  *
- * The mapping is `info -> LOW`, `warning -> MEDIUM`, `error -> MEDIUM`. The last one is the whole
- * ruling this module encodes, and it is measured rather than stylistic: deriving `HIGH` from
- * `error` would make every shipped wiki `error` rule blocking on the day this axis lands — broken
- * wikilink and duplicate concept (`packages/wiki/src/linter/rules.ts`), broken citation
- * (`packages/wiki/src/linter/rules-citations.ts`), and the event-store integrity rules
- * (`packages/wiki/src/linter/rules-events.ts`). A foundation that changes four shipped rules'
- * behaviour on arrival is not bases; it is a product decision smuggled into a shared layer, and a
- * blocking tier nobody asked for is discovered in production, not in review.
+ * The mapping is `info -> LOW`, `warning -> LOW`, `error -> LOW`. One answer for three severities
+ * is not an oversight — it is this axis's definition. The axis no longer answers "how loud is
+ * this" (that is `severity`, and it still says `error` about a broken wikilink) but WHO must act
+ * before a run may proceed, and a finding a rule decided from stored rows has already been
+ * answered by the deterministic engine: nobody has to be consulted. `MEDIUM` and `HIGH` are left
+ * to the producers that must ask a human — a semantic judgement (`MEDIUM` when the model called
+ * the loss mild, `HIGH` when it called it grave and was confident about it,
+ * `packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts`) and any later rule that knows
+ * better than its severity does.
  *
- * So `HIGH` is stated by a rule, never inferred from a severity: a finding reaches the blocking
- * class only when a rule wrote `threat` explicitly. On the day this module lands nothing new
- * blocks, and the first production producer of `HIGH` is a deliberate, reviewable change rather
- * than a consequence of an existing severity.
+ * The user's model, verbatim, and the reason one table serves both dimensions: "deteriministico =
+ * low , semantico leve = medium, semantico grave = high = bloquea".
+ *
+ * ## What this inverted, and what it kept
+ *
+ * The table used to answer `error -> MEDIUM`, and the reason is recorded rather than deleted: with
+ * `HIGH` reachable from `error`, four shipped wiki `error` rules would have become blocking on the
+ * day the axis landed — broken wikilink and duplicate concept (`packages/wiki/src/linter/rules.ts`),
+ * broken citation (`packages/wiki/src/linter/rules-citations.ts`), and the event-store integrity
+ * rules (`packages/wiki/src/linter/rules-events.ts`). A foundation that changes four shipped
+ * rules' behaviour on arrival is a product decision smuggled into a shared layer.
+ *
+ * That consideration still holds, and holds harder: the default moved DOWN, so no shipped rule can
+ * block by inheriting a severity. What survives intact is the other half of the old ruling — `HIGH`
+ * is never inferred from a severity, at all. A finding reaches the blocking class only when
+ * something WROTE `threat`, and the one producer that can write it today is a grave semantic
+ * judgement. That is why {@link threatOf} resolves a declaration first and consults this table only
+ * for what a producer left absent.
  *
  * ## Why this file imports nothing
  *
@@ -74,12 +86,14 @@ export type Threat = "HIGH" | "MEDIUM" | "LOW";
 export type Severity = "info" | "warning" | "error";
 
 /**
- * The default threat for a finding that declares none: `info -> LOW`, `warning -> MEDIUM`,
- * `error -> MEDIUM`.
+ * The default threat for a finding that declares none: `LOW`, at every one of the three severities.
  *
- * Read this as the counterpart of the ruling in the file header, not as a severity ranking.
- * `error` deliberately does NOT map to `HIGH`: the shipped `error` rules report real defects, and
- * reporting a defect is not the same decision as refusing an ingest until a human rules on it.
+ * Read this as the counterpart of the ruling in the file header, not as a severity ranking — the
+ * three arms below are grouped because they give ONE answer, and they are still written out as a
+ * switch so a fourth severity is a compile error here rather than a value nobody decided.
+ *
+ * Nothing about this table can reach `HIGH`: the blocking class is a judgement about meaning, and a
+ * rule that decided from stored rows is not making one.
  *
  * Deliberately NOT published: {@link threatOf} is the one door to this axis, and a second export of
  * the table would be a second way to read a threat while skipping the stored override a rule
@@ -92,32 +106,32 @@ function threatForSeverity(severity: Severity): Threat {
   // @cite-anchor: threat-for-severity
   switch (severity) {
     case "info":
-      return "LOW";
     case "warning":
     case "error":
-      return "MEDIUM";
+      return "LOW";
   }
 }
 
 /**
  * Anything both lint findings already are: a severity, an optional declared threat, and — when the
- * shape states it on the finding — the provenance `tier` that decides whether a `HIGH` may refuse.
+ * shape states it on the finding — the provenance `tier`.
  *
  * Structural and readonly, so a finding shape opts in by adding `threat?: Threat` and this
  * package never has to name it. Both `LintResult` and `KgFinding` satisfy it as declared.
  *
  * ## Why `tier` is here, optional, and a plain `string`
  *
- * The verdict asks a second question once a judgement can reach it: not only "is this loud" but
- * "can the rows reproduce it". `lint-verdict.ts` reads this field to answer that, and it cannot
- * name either dimension's tier union — this package may not name a `@repo/wiki` or `@repo/kg`
- * type — so the contract is structural and the value is a string the verdict compares against one
- * literal.
+ * It is part of what both finding shapes carry, and it is NOT part of the DECISION. One unit
+ * divided a `HIGH` by provenance — only a `deterministic` finding could refuse, while a judgement
+ * could also be loud — and the unified vocabulary removed that division: `blocks` is the threat
+ * test alone, because `HIGH` can only mean "grave judgement, act before proceeding".
+ * `packages/foundation/src/lint-verdict.ts` states the ruling and what it cost.
  *
- * OPTIONAL, because the wiki declares its tier per RULE (`packages/wiki/src/linter/index.ts`'s
- * registry) rather than on each finding, so its `LintResult` carries none. An absent field is not
- * "unknown provenance" there; it is the shape of a dimension that answers the question elsewhere,
- * and `lint-verdict.ts` states what it does with it.
+ * The field stays declared so a consumer that REPORTS provenance has one structural place to read
+ * it, and stays OPTIONAL and a plain string for the reason it was optional while the verdict did
+ * read it: the wiki declares its tier per RULE (`packages/wiki/src/linter/index.ts`'s registry)
+ * rather than on each finding, so its `LintResult` carries none, and this package may not name
+ * either dimension's tier union.
  */
 export type ThreatBearing = {
   readonly severity: Severity;

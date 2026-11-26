@@ -1,16 +1,18 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest/compile-verdict-refusal-passthrough.test.ts
  * @description S1's other half, kept in the family it was written in: everything the gate must still
- * let through. An ordinary compile succeeds, a graph carrying REAL `MEDIUM` findings blocks nothing,
- * and the two decisions that are not `review` — a human's `dismiss` and an unevaluated Stack — do
- * not stop a run either.
+ * let through. An ordinary compile succeeds, a graph carrying REAL deterministic findings blocks
+ * nothing, and the two decisions that are not `review` — a human's `dismiss` and an unevaluated
+ * Stack — do not stop a run either.
  *
  * WHY THESE CASES SIT TOGETHER AND APART. They were written beside the refusal cases and they are
  * the counterpart of every one of them: the refusal suite proves the gate fires on `HIGH`, and this
  * one proves it is the ONLY thing it fires on. They are also the cases the worst regression in this
- * area would break — a gate that blocked `MEDIUM` would block every document in every deployment
- * whose graph carries any finding at all — so they are kept as one readable set rather than spread
- * across the blocking suites, where a reader looking for "what still passes" would not find them.
+ * area would break — a gate that blocked anything a rule could produce would block every document in
+ * every deployment whose graph carries any finding at all, and since
+ * `odd/tasks/high-blocks-and-quarantine.md` S1 inverted the default the whole deterministic tier is
+ * `LOW` — so they are kept as one readable set rather than spread across the blocking suites, where
+ * a reader looking for "what still passes" would not find them.
  *
  * The world builder they share lives in `compile-verdict-refusal-fixtures.ts`; nothing here touches
  * the cycle the other two files judge.
@@ -144,8 +146,8 @@ describe.skipIf(skipReason !== false)("an ordinary compile still succeeds (S1)",
   });
 });
 
-describe.skipIf(skipReason !== false)("only a HIGH threat blocks: MEDIUM findings ingest (S1)", () => {
-  it("writes every row of a document compiled over a graph carrying real MEDIUM findings", async () => {
+describe.skipIf(skipReason !== false)("only a HIGH threat blocks: deterministic findings ingest (S1)", () => {
+  it("writes every row of a document compiled over a graph carrying real LOW findings", async () => {
     // NO injected reader: this case is the production path end to end, which is the path the worst
     // regression in this area would break — if a gate blocked `MEDIUM` it would block every document
     // in every deployment whose graph carries any finding at all.
@@ -160,11 +162,11 @@ describe.skipIf(skipReason !== false)("only a HIGH threat blocks: MEDIUM finding
     await compiled(app, stackId, first, ANSWER).then((seeded) => expect(seeded.status).toBe(200));
 
     // The graph now carries REAL findings from REAL rules — A8's `warning` direction over stored
-    // types the declaration never names. None is `HIGH`, and at least one is `MEDIUM`, so the case
-    // below cannot pass by having nothing to block on.
+    // types the declaration never names. None is `HIGH`, and every one is `LOW`, so the case below
+    // cannot pass by having nothing to block on.
     const findings = await realFindings(stackId);
     expect(findings.length).toBeGreaterThan(0);
-    expect(findings.map((finding) => threatOf(finding))).toContain("MEDIUM");
+    expect(findings.map((finding) => threatOf(finding))).toContain("LOW");
     expect(findings.filter((finding) => threatOf(finding) === "HIGH")).toEqual([]);
 
     // A second document, whose entity names share none with the first, compiled over THAT graph: the
@@ -175,7 +177,7 @@ describe.skipIf(skipReason !== false)("only a HIGH threat blocks: MEDIUM finding
     const admitted = await compiled(app, stackId, second, SECOND_ANSWER);
     expect(admitted.status).toBe(200);
 
-    // The fingerprint moves in the SUCCESS direction, which is what makes this a proof that `MEDIUM`
+    // The fingerprint moves in the SUCCESS direction, which is what makes this a proof that `LOW`
     // did not block rather than a proof that nothing happened.
     const after = await stackFingerprint(stackId);
     expect(admitted.body.entities_extracted).toBe(3);

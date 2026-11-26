@@ -267,7 +267,7 @@ async function advisoryLockCount(client: Sql): Promise<number> {
 /**
  * One orphan finding as a fixture can spell it, with a threat its own rule does not declare.
  *
- * `severity: "error"` implies the yellow `MEDIUM` threat through the foundation's default table,
+ * `severity: "error"` reads the non-blocking `LOW` threat through the foundation's default table,
  * so only an explicit `"HIGH"` reaches the blocking tier — and the fixture reaches it precisely
  * because `kg.orphan-entity` declares no threat of its own and NO shipped rule declares `HIGH`
  * since `kg.relationship-cycle` was demoted to `MEDIUM` (`odd/tasks/kg-cycle-tier.md`, S3). The

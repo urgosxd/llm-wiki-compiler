@@ -287,8 +287,10 @@ instead of deriving it — `kg.relationship-cycle`, whose finding writes `threat
 (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`), because nothing in this tree consumes
 the declared acyclicity — so a cycle is reported and does not refuse. No severity can derive the
 tier either, because
-`threatOf` only falls back to `threatForSeverity` (`packages/foundation/src/lint-threat.ts:124-125`),
-whose table is `info -> LOW` and `warning`/`error -> MEDIUM` (`:94-98`). `lintKgStack` folds its
+`threatOf` only falls back to `threatForSeverity`
+(`packages/foundation/src/lint-threat.ts#threat-for-severity`), whose table reads `LOW` at every
+severity: the axis says who must act, and a rule that decided from stored rows has already been
+answered. `lintKgStack` folds its
 findings into the verdict (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158`), a `HIGH` among
 them would come out `review` (`packages/foundation/src/lint-verdict.ts:117`), and on the compile
 route that verdict is the 409 the gate answers (`refuseUnlessClear`,

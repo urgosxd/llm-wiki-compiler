@@ -133,7 +133,7 @@ describe.skipIf(skipReason !== false)("the lint surfaces compose what the compil
     expect(composed?.confidence).toBe(0.9);
   });
 
-  it("serves it through lint_kg too, and the verdict still proceeds", async () => {
+  it("serves it through lint_kg too, where the decided verdict is review", async () => {
     const { stackId } = await compiledStack();
 
     const report = await servedPayload<Report>("lint_kg", stackId);
@@ -143,8 +143,12 @@ describe.skipIf(skipReason !== false)("the lint surfaces compose what the compil
 
     expect(composed?.tier).toBe("provider-judgement");
     expect(composed?.threat).toBe("HIGH");
-    // The report is a REPORT: a judgement is loud and never refuses the compile that made it.
-    expect(report.verdict.decision).toBe("proceed");
+    // The verdict is the DECISION the report's own findings reach, and since
+    // `odd/tasks/high-blocks-and-quarantine.md` S1 a `HIGH` blocks whatever its provenance: a grave
+    // judgement a human still has to answer reads `review` here. What it does not do is refuse the
+    // compile that made it — that 409 is the gate's, over the deterministic findings alone, and the
+    // compile above committed its rows.
+    expect(report.verdict.decision).toBe("review");
   });
 });
 

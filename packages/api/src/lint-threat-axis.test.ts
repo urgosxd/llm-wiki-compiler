@@ -25,19 +25,21 @@
  * must hold across all three — that a finding of each severity gets the SAME threat in the wiki
  * and in the KG — is only expressible where both shapes are importable. That is here.
  *
- * ## What the axis is, and why `error` is not `HIGH` (S3)
+ * ## What the axis is, and why no severity implies a threat (S3, S1 of the next feature)
  *
  * The values are the AKS oracle's, quoted from
  * `packages/llmwiki-kg/ts/oracle/aks-specification-v0.1.0/SCHEMA.json:393-400`: `HIGH`, `MEDIUM`,
  * `LOW`. The field is named `threat`, never `class`, because `KgFinding` already carries `class`
  * meaning entity-versus-relationship (`packages/llmwiki-kg/ts/src/core/lint/findings.ts`).
  *
- * `threat` is STORED beside `severity` and one constructor fills the default: `info` -> `LOW`,
- * `warning` -> `MEDIUM`, `error` -> `MEDIUM`. Deriving `HIGH` from `error` was rejected because it
- * would promote four shipped wiki `error` rules — broken wikilink, broken citation, duplicate
- * concept and the event-store integrity rules — to blocking on the day the mechanism lands. So
- * `HIGH` is reachable ONLY by a rule that declares it, which is why the enumeration below is the
- * whole population rather than a sample.
+ * `threat` is STORED beside `severity` and one constructor fills the default, which is `LOW` at
+ * every severity: the axis answers WHO must act, and a finding a rule decided from stored rows has
+ * already been answered by the deterministic engine. So `MEDIUM` and `HIGH` are reachable ONLY by a
+ * producer that declares one, which is why the enumeration below is the whole population rather
+ * than a sample. Deriving `HIGH` from `error` was rejected for the reason that still holds — it
+ * would promote four shipped wiki `error` rules (broken wikilink, broken citation, duplicate
+ * concept and the event-store integrity rules) to blocking on the day the mechanism landed — and
+ * the default moved DOWN rather than up, so no shipped rule blocks by inheritance either.
  *
  * ## What that enumeration names today, and why it is written out
  *
@@ -46,11 +48,12 @@
  * `odd/tasks/kg-cycle-tier.md` S3: nothing consumes the declared acyclicity, so a cycle is a report
  * and must not refuse an ingest).
  *
- * Exactly ONE shipped rule declares `HIGH` today: `kg.semantic-contradiction`
- * (`packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.ts:139`), on the findings of the
- * package's first `provider-judgement` rule — assessed AFTER the ingest commits, so its findings are
- * persisted and reported rather than composed into a deterministic verdict. No rule in the wiki tree
- * declares it, and the `severity` a KG rule states is not what blocks: `error` is still `MEDIUM`.
+ * Exactly ONE shipped module declares `HIGH` today, and it is the judgement DECIDER rather than a
+ * rule: `packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts`, whose `judgedThreat` answers
+ * `HIGH` when — and only when — the model's band reads as an `error` and its confidence clears the
+ * reported-confidence threshold. `kg.semantic-contradiction` (the package's first
+ * `provider-judgement` rule, assessed AFTER the ingest commits) applies that result and spells no
+ * literal of its own. No module in the wiki tree declares it.
  *
  * The scan matches source TEXT, so it also matches the doc comment on the stack's `verdict` field
  * (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:109`), which quotes the literal while
@@ -160,16 +163,16 @@ const KG_FINDING: KgFinding = {
   assumption: "closed-world",
 };
 
-describe("the default table is one table, and its worst entry is not HIGH", () => {
-  it("maps info to LOW, warning to MEDIUM and error to MEDIUM", () => {
+describe("the default table is one table, and nothing in it is a threat to an ingest", () => {
+  it("maps every severity to LOW, because provenance and not loudness decides", () => {
     expect(threatOf({ ...WIKI_FINDING, severity: "info" })).toBe("LOW");
-    expect(threatOf({ ...WIKI_FINDING, severity: "warning" })).toBe("MEDIUM");
-    expect(threatOf({ ...WIKI_FINDING, severity: "error" })).toBe("MEDIUM");
+    expect(threatOf({ ...WIKI_FINDING, severity: "warning" })).toBe("LOW");
+    expect(threatOf({ ...WIKI_FINDING, severity: "error" })).toBe("LOW");
   });
 
   it("never promotes error to HIGH, which is the ruling this unit rests on", () => {
     // Asserted twice on purpose: once as the positive value above, once as the explicit refusal,
-    // because `error -> HIGH` is the one default that would make this unit a product change.
+    // because `error -> HIGH` is the one default that would make a shipped rule blocking.
     expect(threatOf({ ...WIKI_FINDING, severity: "error" })).not.toBe("HIGH");
     for (const severity of SEVERITIES) {
       expect(threatOf({ ...WIKI_FINDING, severity })).not.toBe("HIGH");
@@ -178,9 +181,9 @@ describe("the default table is one table, and its worst entry is not HIGH", () =
 });
 
 describe("the wiki result takes the default, and an explicit declaration overrides it", () => {
-  it("yields MEDIUM for a finding that declares no threat", () => {
+  it("yields LOW for a finding that declares no threat", () => {
     expect(Object.hasOwn(WIKI_FINDING, "threat")).toBe(false);
-    expect(threatOf(WIKI_FINDING)).toBe("MEDIUM");
+    expect(threatOf(WIKI_FINDING)).toBe("LOW");
   });
 
   it("yields HIGH for the same finding once a rule declares it", () => {
@@ -194,9 +197,9 @@ describe("the wiki result takes the default, and an explicit declaration overrid
 });
 
 describe("the KG finding behaves identically, through the same constructor", () => {
-  it("yields MEDIUM for a finding that declares no threat", () => {
+  it("yields LOW for a finding that declares no threat", () => {
     expect(Object.hasOwn(KG_FINDING, "threat")).toBe(false);
-    expect(threatOf(KG_FINDING)).toBe("MEDIUM");
+    expect(threatOf(KG_FINDING)).toBe("LOW");
   });
 
   it("yields HIGH for the same finding once a rule declares it", () => {
@@ -214,8 +217,8 @@ describe("one severity is one threat, in both dimensions (S10)", () => {
 
     expect(rows).toEqual([
       { severity: "info", wiki: "LOW", kg: "LOW" },
-      { severity: "warning", wiki: "MEDIUM", kg: "MEDIUM" },
-      { severity: "error", wiki: "MEDIUM", kg: "MEDIUM" },
+      { severity: "warning", wiki: "LOW", kg: "LOW" },
+      { severity: "error", wiki: "LOW", kg: "LOW" },
     ]);
   });
 

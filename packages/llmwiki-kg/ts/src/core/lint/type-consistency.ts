@@ -112,7 +112,7 @@ export const KG_TYPE_UNDECLARED_SEVERITY: KgSeverity = "warning";
 export const KG_TYPE_UNDECLARED_TIER: KgTier = "deterministic";
 
 /**
- * The threat the undeclared direction writes, which is NONE: `warning` derives `MEDIUM`.
+ * The threat the undeclared direction writes, which is NONE: `warning` derives `LOW`.
  *
  * Typed `Threat | undefined` rather than omitted so the census reads the decision, and consumed by
  * the builder through a spread of the empty object — see A9's constant for why not `undefined`.

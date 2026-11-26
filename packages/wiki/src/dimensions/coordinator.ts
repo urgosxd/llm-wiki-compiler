@@ -267,8 +267,9 @@ export interface IngestDimensionsOptions {
    * therefore reaches the fold, is counted in the observation the run carries out
    * ({@link IngestLintObservation}), and the run still commits.
    *
-   * No production wiki rule declares `HIGH` today (the threat axis defaults `error` to the yellow
-   * `MEDIUM`), so what the default classifier returns proceeds; the fixtures in
+   * No production wiki rule declares `HIGH` today (the threat axis reads `LOW` at every severity,
+   * because a deterministic finding asks nobody), so what the default classifier returns proceeds;
+   * the fixtures in
    * `test/lint-threat-blocking.test.ts` are the suppliers that declare one, which is how the
    * report-only rule is observable at all. An absent field means `[]`, and an empty report adds
    * nothing to the fold.

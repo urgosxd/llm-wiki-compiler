@@ -73,7 +73,7 @@ export const KG_RELATIONSHIP_DOMAIN_RANGE_SEVERITY: KgSeverity = "warning";
 export const KG_RELATIONSHIP_DOMAIN_RANGE_TIER: KgTier = "deterministic";
 
 /**
- * The threat A9 writes, which is NONE: `warning` derives `MEDIUM` through `threatForSeverity`.
+ * The threat A9 writes, which is NONE: `warning` derives `LOW` through `threatForSeverity`.
  *
  * Typed `Threat | undefined` rather than omitted so the census can read the decision instead of
  * guessing it, and consumed by the builder below through a spread of the empty object — writing
@@ -152,7 +152,7 @@ export const KG_RELATIONSHIP_UNATTRIBUTED_SEVERITY: KgSeverity = "warning";
 export const KG_RELATIONSHIP_UNATTRIBUTED_TIER: KgTier = "deterministic";
 
 /**
- * The threat this rule writes, which is NONE: `warning` derives `MEDIUM` via `threatForSeverity`.
+ * The threat this rule writes, which is NONE: `warning` derives `LOW` via `threatForSeverity`.
  *
  * Same shape and same reason as A9's: the census reads the decision, and the builder spreads it.
  */

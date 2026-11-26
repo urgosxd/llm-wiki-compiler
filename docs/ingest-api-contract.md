@@ -1369,8 +1369,10 @@ export const lintVerdict = <T extends ThreatBearing>(findings: readonly T[]): Li
 
 The **lint severity** union is a third, separate thing —
 `export type Severity = "info" | "warning" | "error";` (`lint-threat.ts:72`) — and its default
-mapping is `info -> LOW`, `warning -> MEDIUM`, `error -> MEDIUM` (`lint-threat.ts:74-80`). `error`
-deliberately does **not** map to `HIGH`.
+mapping reads `LOW` at every one of the three severity values
+(`lint-threat.ts#threat-for-severity`). The axis says WHO must act, not how loud a finding is, so no
+severity maps to `HIGH` and a deterministic finding asks nobody: `MEDIUM` and `HIGH` are reachable
+only by a producer that declares one (a mild or a grave semantic judgement).
 
 ### 8.3 What the ingest path does for each value
 
@@ -1404,9 +1406,8 @@ that a wiki-origin finding cannot block — which is why the classifier this pat
 default is not a candidate even if it declared a `HIGH`.
 
 1. **No `HIGH` producer in the deterministic verdict, and derivation is never it.**
-   `threatForSeverity` maps `error` to `MEDIUM` and never to `HIGH` (§8.2) — `info -> LOW`
-   (`:94-95`), `warning` and `error -> MEDIUM` (`:96-98`), with `threatOf` (`:124-125`) filling only
-   what a rule left absent — so no severity reaches the tier, and the sole rule that DECLARES it
+   `threatForSeverity` reads `LOW` at every severity and never `HIGH` (§8.2), with `threatOf`
+   filling only what a rule left absent, so no severity reaches the tier, and the sole rule that DECLARES it
    (`kg.semantic-contradiction`) is assessed outside the verdict rather than read by it. The
    classifier the ingest service supplies by default is `threatClassifierOf`'s fallback —
    `runOptions.classifyThreats ?? classifyDocumentThreats`

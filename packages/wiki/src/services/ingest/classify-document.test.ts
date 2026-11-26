@@ -23,7 +23,8 @@
  *
  * There is no test that a `HIGH` blocks, because no wiki rule produces one (S4) and this unit does
  * not invent one to make a green test. The absence is pinned instead: across every fixture the
- * declared `threat` stays `undefined` and `threatOf` never answers `HIGH`, and the MEDIUM-only set
+ * declared `threat` stays `undefined` and `threatOf` never answers `HIGH`, and the resulting set —
+ * every finding `LOW`, since `odd/tasks/high-blocks-and-quarantine.md` S1 made provenance the axis —
  * is pinned to PROCEED (S3) rather than merely "not blocked".
  */
 import { describe, expect, it } from "vitest";
@@ -54,14 +55,14 @@ const CLEAN = inputOf("Prose. ^[source.md]\n");
 const FIXTURES: readonly DimensionInput[] = [MALFORMED, CLEAN];
 
 describe("classifyDocumentThreats", () => {
-  it("reports one MEDIUM malformed-claim-citation finding naming the source", () => {
+  it("reports one LOW malformed-claim-citation finding naming the source", () => {
     const findings = classifyDocumentThreats(MALFORMED);
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.rule).toBe(MALFORMED_RULE);
     expect(findings[0]?.severity).toBe("error");
     expect(findings[0]?.file).toBe(MALFORMED.source);
-    expect(threatOf(findings[0]!)).toBe("MEDIUM");
+    expect(threatOf(findings[0]!)).toBe("LOW");
   });
 
   it("reports nothing for a clean document", () => {
@@ -77,7 +78,7 @@ describe("classifyDocumentThreats", () => {
     }
   });
 
-  it("lets a MEDIUM-only finding set proceed", () => {
+  it("lets the finding set proceed", () => {
     expect(lintVerdict(classifyDocumentThreats(MALFORMED)).decision).toBe("proceed");
   });
 

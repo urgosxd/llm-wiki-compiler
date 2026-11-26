@@ -10,11 +10,11 @@
  *
  * The two halves answer different questions. `lintVerdict`'s cases pin what a decision MEANS: a
  * run with no `HIGH` threat proceeds with an empty `causes` — even when its findings include
- * `severity: "error"`, which the default table (`@repo/foundation`) makes yellow, because a medium
- * threat is a report and only a high one is a refusal — and a run holding one `HIGH` names exactly
- * that finding, because a verdict that only knew it was blocked would be a refusal with no reason.
- * A fixture HIGH keeps those cases independent of any shipped rule's message and class: a production
- * KG rule DOES declare one today (`kg.relationship-cycle`), and inventing a rule is what S11 forbids.
+ * `severity: "error"`, which the default table (`@repo/foundation`) reads as `LOW` — and a run
+ * holding one `HIGH` names exactly that finding, because a verdict that only knew it was blocked
+ * would be a refusal with no reason. A fixture HIGH keeps those cases independent of any shipped
+ * rule's message and class: no deterministic KG rule produces one, and inventing a rule is what S11
+ * forbids.
  *
  * The real run answers the question the fixture cannot: is the field COMPUTED? A hardcoded
  * `{ decision: "proceed", causes: [] }` passes every fixture case above, because those cases call
@@ -127,12 +127,12 @@ async function lintOneOrphanStack(slug: string): Promise<KgLintResult> {
 }
 
 describe("the verdict a KG lint run computes", () => {
-  it("proceeds with no cause over findings that include an error, because error is yellow", () => {
+  it("proceeds with no cause over findings that include an error, because no severity blocks", () => {
     const findings = [
       finding("info", "Ledger"),
       finding("warning", "Invoice"),
-      // The case that matters: an `error` finding carries the MEDIUM threat, so the yellow tier
-      // reports and does not block. A verdict that blocked on severity would fail here.
+      // The case that matters: an `error` finding carries the LOW threat — the deterministic tier,
+      // where nobody has to act — so nothing blocks. A verdict that blocked on severity would fail.
       finding("error", "Customer"),
     ];
 
@@ -178,11 +178,13 @@ describe("the verdict a KG lint run computes", () => {
   });
 });
 
-describe("a HIGH is decided by its provenance too, once a judgement can reach the verdict", () => {
-  it("proceeds over a HIGH provider judgement, and reviews a HIGH the rows reproduce", () => {
-    // The engine's HIGH is a MODEL's opinion about two stored assertions. Now that its findings
-    // reach this function through the linter, a verdict that blocked on the tier alone would
-    // refuse a compile for an answer nothing can reproduce.
+describe("a HIGH blocks on its threat alone, whatever its provenance says", () => {
+  it("reviews a HIGH provider judgement, the tier the verdict used to exempt", () => {
+    // `odd/tasks/high-blocks-and-quarantine.md` S1 unifies the vocabulary: a deterministic finding
+    // is LOW, a judgement is MEDIUM when the model called the loss mild and HIGH when it called it
+    // grave, and HIGH blocks. The earlier unit divided a HIGH by provenance for exactly one unit,
+    // while a judgement could also reach a verdict; asking the tier again would switch the block
+    // off for the only producer supposed to raise it.
     const judged: KgFinding = {
       ...finding("error", "Customer", "HIGH"),
       tier: "provider-judgement",
@@ -190,8 +192,9 @@ describe("a HIGH is decided by its provenance too, once a judgement can reach th
       assumption: "open-world",
     };
 
-    expect(lintVerdict([judged]).decision).toBe("proceed");
-    // The other side of the rule is unchanged: a HIGH the stored rows DO reproduce still refuses.
+    expect(lintVerdict([judged])).toEqual({ decision: "review", causes: [judged] });
+    // The other side of the same rule: a HIGH the rows reproduce still refuses, so the removal of
+    // the tier test did not make the block depend on being a judgement.
     expect(lintVerdict([finding("error", "Customer", "HIGH")]).decision).toBe("review");
   });
 });

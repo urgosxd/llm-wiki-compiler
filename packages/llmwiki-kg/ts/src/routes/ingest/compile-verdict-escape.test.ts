@@ -223,6 +223,10 @@ async function compiled(
  * Stack carrying REAL `kg.type-undeclared` findings. The second document is ingested but not yet
  * compiled, so it is a document the gate can refuse.
  *
+ * The finding this promotes is ANY real one whose threat is not already the blocking class: every
+ * deterministic finding reads `LOW` since `odd/tasks/high-blocks-and-quarantine.md` S1, so a filter
+ * for `MEDIUM` here would find nothing and the promotion would silently do nothing.
+ *
  * @param app - The app under test.
  * @returns The Stack, the uncompiled document, and the promotion to fill in.
  */
@@ -234,11 +238,11 @@ async function graphWithFindings(
   await declareOntology(stackId);
   await compiled(app, stackId, seed, ANSWER);
   const lint = await withFixtureTenant(database(), { stackId }, (tx) => lintKgStack(tx, stackId));
-  const blocking = lint.findings.filter((finding) => threatOf(finding) === "MEDIUM");
-  expect(blocking.length).toBeGreaterThan(0);
+  const promotable = lint.findings.filter((finding) => threatOf(finding) !== "HIGH");
+  expect(promotable.length).toBeGreaterThan(0);
   expect(lint.findings.filter((finding) => threatOf(finding) === "HIGH")).toEqual([]);
   const documentId = await ingested(app, stackId, SECOND_BODY);
-  return { stackId, documentId, promotion: { id: blocking[0]?.id } };
+  return { stackId, documentId, promotion: { id: promotable[0]?.id } };
 }
 
 /**

@@ -10,8 +10,8 @@
  * therefore drives `ingestSourceWithDimensions` with no `runOptions` at all and reads the outcome,
  * which is the same door the host callers use.
  *
- * S2 is about a PASSING run becoming observable, so the case supplies a MEDIUM-only classifier and
- * asserts a `proceed` decision arrives WITH its findings. Before this task that verdict was
+ * S2 is about a PASSING run becoming observable, so the case supplies a classifier whose findings
+ * are all non-blocking and asserts a `proceed` decision arrives WITH its findings. Before this task that verdict was
  * computed and discarded, which is why a passing run was indistinguishable from no lint at all.
  *
  * ## Why the absent case goes through the coordinator
@@ -63,8 +63,8 @@ async function runService(
   );
 }
 
-/** A yellow finding: `threatForSeverity` answers `MEDIUM` for `error`, so this cannot block. */
-function mediumFinding(): LintResult {
+/** A non-blocking finding: `threatForSeverity` answers `LOW` at every severity. */
+function nonBlockingFinding(): LintResult {
   return {
     rule: "fixture-medium",
     severity: "error",
@@ -77,7 +77,7 @@ describe("the observation a proceeding run carries (S2)", () => {
   it("reports the decision and the findings a supplied classifier produced", async () => {
     const { root, source } = await makeProject(BODY);
 
-    const outcome = await runService(root, source, { classifyThreats: () => [mediumFinding()] });
+    const outcome = await runService(root, source, { classifyThreats: () => [nonBlockingFinding()] });
 
     expect(outcome.lint?.decision).toBe("proceed");
     expect(outcome.lint?.findings.map((finding) => finding.rule)).toEqual(["fixture-medium"]);

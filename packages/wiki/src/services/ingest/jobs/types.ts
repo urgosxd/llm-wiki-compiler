@@ -291,9 +291,9 @@ export interface JobLintState {
    * shipped `error` finding threatless. That default has exactly one home and this record goes
    * through it.
    *
-   * Typed over the WHOLE `Threat` vocabulary because the observed set is not narrowed to one level:
-   * the shipped wiki classifier produces `MEDIUM` (`threatForSeverity` maps `error` to it), and
-   * only the KG may declare a `HIGH`.
+   * Typed over the WHOLE `Threat` vocabulary because the observed set is not narrowed to one
+   * level: the shipped wiki classifier produces `LOW` (`threatForSeverity` reads every severity as
+   * `LOW`, since provenance and not loudness decides), and only the KG may declare a `HIGH`.
    */
   readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
   /**

@@ -27,21 +27,22 @@
  * `Extends` idiom `kg-lint-shape-compatibility.test.ts` already uses: the distributing form would
  * widen a drifted union to `boolean` and pass over exactly the drift it exists to catch.
  *
- * ## Why the yellow tier is the case that matters most (S3, S5)
+ * ## Why the LOW tier is the case that matters most (S3, S5)
  *
  * `proceed` means "no `HIGH` threat among the findings", never "no findings". An `error`-severity
- * finding carries `MEDIUM` under foundation's default table — the human's yellow tier — and the
- * ingest still completes. That case is asserted with an `error` severity on purpose, because
- * `error -> HIGH` is the derivation this unit rejected: it would have made four shipped wiki rules
- * blocking on arrival.
+ * finding carries `LOW` under foundation's default table — the deterministic tier, where nobody has
+ * to act — and the ingest still completes. That case is asserted with an `error` severity on
+ * purpose, because `error -> HIGH` is the derivation this unit rejected: it would have made four
+ * shipped wiki rules blocking on arrival.
  *
  * ## Why `dismiss` is declared here and produced nowhere (S5)
  *
- * `dismiss` belongs with the human-review store, deferred and outside this unit. `HIGH` is unproduced
- * today — `kg.relationship-cycle`, in `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`,
- * reports `MEDIUM` via `lintKgStack`, and only a written `threat` reaches the tier,
- * never a `severity` inference. This unit produces the other two decisions, proved over a matrix,
- * beside a source scan of the real files rather than a `grep` absence claim in a comment.
+ * `dismiss` belongs with the human-review store, deferred and outside this unit. No deterministic
+ * rule produces a `HIGH` — `kg.relationship-cycle`, in
+ * `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts`, reports `MEDIUM` via `lintKgStack`, and
+ * only a written `threat` reaches the blocking tier, never a `severity` inference. This unit
+ * produces the other two decisions, proved over a matrix, beside a source scan of the real files
+ * rather than a `grep` absence claim in a comment.
  *
  * ## Why every case goes through the public door
  *
@@ -107,12 +108,12 @@ const A_PASS_CANNOT_CARRY_A_CAUSE: Extends<
 const THE_VERDICT_IS_PARAMETERISED: Extends<LintVerdict<KgFinding>, LintVerdict<LintResult>> = false;
 
 /**
- * A wiki finding with NO declared threat and an `error` severity: the human's yellow tier.
+ * A wiki finding with NO declared threat and an `error` severity: the tier nothing refuses on.
  *
  * Its severity is the loudest one either dimension has, and it still must not block — which is why
  * this literal, not a `warning`, is the case every pass assertion below is built on.
  */
-const WIKI_YELLOW: LintResult = {
+const WIKI_LOW: LintResult = {
   rule: "A4-broken-wikilink",
   severity: "error",
   file: "concepts/widget.md",
@@ -121,22 +122,22 @@ const WIKI_YELLOW: LintResult = {
 };
 
 /** The same finding once a rule declares the blocking class — the only route to `HIGH`. */
-const WIKI_RED: LintResult = {
-  ...WIKI_YELLOW,
+const WIKI_HIGH: LintResult = {
+  ...WIKI_LOW,
   rule: "A9-contradiction",
   message: 'contradicts "concepts/gadget.md": the same property is stated twice, incompatibly',
   threat: "HIGH",
 };
 
 /** An informational finding, so a mixed set is never only its loudest member. */
-const WIKI_BLUE: LintResult = {
-  ...WIKI_YELLOW,
+const WIKI_INFO: LintResult = {
+  ...WIKI_LOW,
   rule: "A6-orphan-concept",
   severity: "info",
 };
 
-/** The KG counterpart of {@link WIKI_YELLOW}: same severity, no declared threat. */
-const KG_YELLOW: KgFinding = {
+/** The KG counterpart of {@link WIKI_LOW}: same severity, no declared threat. */
+const KG_LOW: KgFinding = {
   rule: "kg.type-undeclared",
   severity: "error",
   tier: "deterministic",
@@ -147,17 +148,17 @@ const KG_YELLOW: KgFinding = {
   assumption: "closed-world",
 };
 
-/** The KG counterpart of {@link WIKI_RED}: the blocking class, declared by the rule. */
-const KG_RED: KgFinding = {
-  ...KG_YELLOW,
+/** The KG counterpart of {@link WIKI_HIGH}: the blocking class, declared by the rule. */
+const KG_HIGH: KgFinding = {
+  ...KG_LOW,
   rule: "kg.contradiction",
   message: 'contradicts "Gadget": the same property is stated twice, incompatibly',
   threat: "HIGH",
 };
 
-/** The KG counterpart of {@link WIKI_BLUE}. */
-const KG_BLUE: KgFinding = {
-  ...KG_YELLOW,
+/** The KG counterpart of {@link WIKI_INFO}. */
+const KG_INFO: KgFinding = {
+  ...KG_LOW,
   rule: "kg.type-shadowed",
   severity: "info",
 };
@@ -181,12 +182,13 @@ function reviewCauses<T extends ThreatBearing>(verdict: LintVerdict<T>): readonl
 
 describe("a finding set with no HIGH proceeds, whatever its severity says", () => {
   it("yields proceed with an EMPTY causes over an error-severity finding", () => {
-    const verdict = lintVerdict([WIKI_BLUE, WIKI_YELLOW]);
+    const verdict = lintVerdict([WIKI_INFO, WIKI_LOW]);
 
-    // The fixture is the human's yellow tier, measured rather than assumed: an `error` severity
-    // carries MEDIUM, and MEDIUM does not block. If this ever reads HIGH, the case below is dead.
-    expect(WIKI_YELLOW.severity).toBe("error");
-    expect(threatOf(WIKI_YELLOW)).toBe("MEDIUM");
+    // The fixture is the deterministic tier, measured rather than assumed: an `error` severity
+    // carries LOW, because provenance and not loudness decides who must act. If this ever reads
+    // HIGH, the case below is dead.
+    expect(WIKI_LOW.severity).toBe("error");
+    expect(threatOf(WIKI_LOW)).toBe("LOW");
     expect(verdict.decision).toBe("proceed");
     expect(verdict.causes).toEqual([]);
   });
@@ -201,18 +203,18 @@ describe("a finding set with no HIGH proceeds, whatever its severity says", () =
 
 describe("a HIGH finding is refused, and the verdict names exactly what caused it", () => {
   it("yields review whose causes hold the HIGH findings and not the MEDIUM ones", () => {
-    const verdict = lintVerdict([WIKI_YELLOW, WIKI_RED, WIKI_BLUE]);
+    const verdict = lintVerdict([WIKI_LOW, WIKI_HIGH, WIKI_INFO]);
 
     expect(verdict.decision).toBe("review");
-    expect(reviewCauses(verdict)).toEqual([WIKI_RED]);
-    expect(reviewCauses(verdict)).not.toContain(WIKI_YELLOW);
-    expect(reviewCauses(verdict)).not.toContain(WIKI_BLUE);
+    expect(reviewCauses(verdict)).toEqual([WIKI_HIGH]);
+    expect(reviewCauses(verdict)).not.toContain(WIKI_LOW);
+    expect(reviewCauses(verdict)).not.toContain(WIKI_INFO);
   });
 
   it("yields one cause per HIGH finding, in input order", () => {
-    const first: LintResult = { ...WIKI_RED, rule: "A9-contradiction-first" };
-    const second: LintResult = { ...WIKI_RED, rule: "A9-contradiction-second" };
-    const verdict = lintVerdict([second, WIKI_YELLOW, first]);
+    const first: LintResult = { ...WIKI_HIGH, rule: "A9-contradiction-first" };
+    const second: LintResult = { ...WIKI_HIGH, rule: "A9-contradiction-second" };
+    const verdict = lintVerdict([second, WIKI_LOW, first]);
 
     expect(reviewCauses(verdict)).toHaveLength(2);
     expect(reviewCauses(verdict).map((finding) => finding.rule)).toEqual([
@@ -271,11 +273,11 @@ async function scannedSources(): Promise<string[]> {
 /** Every finding set the "never dismiss" matrix reads, including the blocking ones. */
 const DISMISS_MATRIX: readonly (readonly LintResult[])[] = [
   [],
-  [WIKI_BLUE],
-  [WIKI_YELLOW],
-  [WIKI_RED],
-  [WIKI_YELLOW, WIKI_RED],
-  [WIKI_RED, WIKI_RED, WIKI_BLUE],
+  [WIKI_INFO],
+  [WIKI_LOW],
+  [WIKI_HIGH],
+  [WIKI_LOW, WIKI_HIGH],
+  [WIKI_HIGH, WIKI_HIGH, WIKI_INFO],
 ];
 
 describe("dismiss is declared and never produced (S5)", () => {
@@ -322,8 +324,8 @@ describe("dismiss is declared and never produced (S5)", () => {
 
 describe("one verdict type serves both dimensions (S10)", () => {
   it("yields the same decision and the same causes over a wiki set and a KG set", () => {
-    const wiki = lintVerdict([WIKI_YELLOW, WIKI_RED, WIKI_BLUE]);
-    const kg = lintVerdict([KG_YELLOW, KG_RED, KG_BLUE]);
+    const wiki = lintVerdict([WIKI_LOW, WIKI_HIGH, WIKI_INFO]);
+    const kg = lintVerdict([KG_LOW, KG_HIGH, KG_INFO]);
 
     expect(wiki.decision).toBe("review");
     expect(kg.decision).toBe(wiki.decision);
@@ -332,9 +334,9 @@ describe("one verdict type serves both dimensions (S10)", () => {
     expect(reviewCauses(wiki)).toHaveLength(reviewCauses(kg).length);
   });
 
-  it("yields the same pass over the two dimensions' yellow findings", () => {
-    const wiki = lintVerdict([WIKI_YELLOW]);
-    const kg = lintVerdict([KG_YELLOW]);
+  it("yields the same pass over the two dimensions' non-blocking findings", () => {
+    const wiki = lintVerdict([WIKI_LOW]);
+    const kg = lintVerdict([KG_LOW]);
 
     expect(wiki.decision).toBe("proceed");
     expect(kg.decision).toBe(wiki.decision);

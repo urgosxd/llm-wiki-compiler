@@ -15,13 +15,15 @@
  *
  * ## Why the threat is the axis worth pinning
  *
- * `threatForSeverity` (`packages/foundation/src/lint-threat.ts:96-107`) maps `info` to `LOW` and both
- * `warning` and `error` to `MEDIUM`, and it has NO `HIGH` arm — so `HIGH` is reachable only by a
- * rule that WRITES it. Widening that table would promote every `warning` rule at once, silently, and
- * no single-rule case would notice: the promotion is a change about the CLASS of findings, which is
- * why the class is what this file pins. Each row therefore states the EFFECTIVE threat — the written
- * one when the rule writes one, `threatOf`'s default when it does not — so a rule that stops writing
- * `HIGH`, or starts, moves a count here.
+ * `threatForSeverity` (`packages/foundation/src/lint-threat.ts#threat-for-severity`) answers `LOW`
+ * at every severity and has no `HIGH` arm — so `MEDIUM` and `HIGH` are reachable only by a producer
+ * that WRITES one. The default used to answer `MEDIUM` for `warning` and `error`, and
+ * `odd/tasks/high-blocks-and-quarantine.md` S1 inverted it: the axis states WHO must act, and a
+ * rule that decided from stored rows has already been answered. That move is the one a census
+ * exists for — it rewrote the class of eight rows at once, which no single-rule case would notice.
+ * Each row therefore states the EFFECTIVE threat — the written one when the rule writes one,
+ * `threatOf`'s default when it does not — so a rule that stops writing a threat, or starts, moves a
+ * count here.
  *
  * ## Why it is observed as well as declared
  *
@@ -286,11 +288,12 @@ describe("the KG rule census — nine rules, each row read from the code that em
       Object.values(rows).filter(
         (row) => row.severity === value || row.tier === value || row.threat === value,
       ).length;
-    // The merged truth of the census, one column at a time. `main` demoted `kg.relationship-cycle`
-    // from HIGH to MEDIUM (`graph-cycles.ts`, `KG_RELATIONSHIP_CYCLE_THREAT`), so the blocking class
-    // lost one row and the MEDIUM class gained it: HIGH 2 -> 1, MEDIUM 3 -> 4, LOW unchanged. The
-    // row itself still comes from the rule's own constant; only the count it lands in moved.
-    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([1, 4, 4]);
+    // The merged truth of the census, one column at a time. S1 of `high-blocks-and-quarantine`
+    // inverted the default: a finding whose rule writes no threat now reads LOW, so the MEDIUM class
+    // holds only the ONE rule that writes it (`kg.relationship-cycle`) and HIGH only the judgement
+    // decider's row. The counts read `[HIGH 1, MEDIUM 1, LOW 7]` where the old table gave
+    // `[1, 4, 4]`: seven rows moved DOWN, and not one moved up.
+    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([1, 1, 7]);
     expect([count("error"), count("warning"), count("info")]).toEqual([1, 4, 4]);
     expect([count("deterministic"), count("provider-judgement"), count("derived-view")]).toEqual([
       8, 1, 0,
@@ -312,12 +315,13 @@ describe("the KG rule census — nine rules, each row read from the code that em
   it("derives no HIGH from any severity, so a rule cannot reach the blocking class by accident", async () => {
     const rows = await censusRows();
     for (const [rule, row] of Object.entries(rows)) {
-      // The shared default table is the thing this unit may not widen (S3): `error` stays MEDIUM.
-      expect(threatOf({ severity: row.severity }), rule).not.toBe("HIGH");
+      // The shared default table is the thing S1 inverted and still may not widen: no severity
+      // reaches the blocking class, and none reaches MEDIUM either.
+      expect(threatOf({ severity: row.severity }), rule).toBe("LOW");
     }
     expect(threatOf({ severity: "info" })).toBe("LOW");
-    expect(threatOf({ severity: "warning" })).toBe("MEDIUM");
-    expect(threatOf({ severity: "error" })).toBe("MEDIUM");
+    expect(threatOf({ severity: "warning" })).toBe("LOW");
+    expect(threatOf({ severity: "error" })).toBe("LOW");
   });
 });
 

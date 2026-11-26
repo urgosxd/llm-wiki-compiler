@@ -10,10 +10,10 @@ shipped lint rule declares the blocking tier today: `kg.relationship-cycle`, the
 now writes `threat: "MEDIUM"` (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`) because
 nothing in this tree consumes the acyclicity it reports — so a cycle on its own no longer produces a
 pending-review verdict and no longer blocks an ingest with `409`. Derivation cannot
-produce `HIGH` either: `threatForSeverity` (`packages/foundation/src/lint-threat.ts#threat-for-severity`) maps
-`info -> LOW` (`:94-95`) and both `warning` and `error -> MEDIUM` (`:96-98`), and deliberately says
-so — "`error` deliberately does NOT map to `HIGH`" (that function's own doc comment) — while
-`threatOf` (`:124-125`) is the one place a declared value wins over that default. So a `HIGH`
+produce `HIGH` either: `threatForSeverity` (`packages/foundation/src/lint-threat.ts#threat-for-severity`)
+reads `LOW` at every severity — the axis says who must act, not how loud the finding is — and says so
+— "nothing about this table can reach `HIGH`" (that function's own doc comment) — while
+`threatOf` is the one place a declared value wins over that default. So a `HIGH`
 reaches the gate only from a finding that declares it, and no shipped rule supplies one today: a
 fixture does, or a caller-supplied
 `classifyThreats` (`packages/wiki/src/dimensions/coordinator.ts#classify-threats-option`, used at `packages/wiki/src/dimensions/coordinator.ts#classify-threats-hook`). The ingest service
@@ -403,9 +403,9 @@ The enforcement is LIVE, and NO shipped rule supplies the `HIGH` it reads: the p
 exactly one rule that DECLARED the tier instead of deriving it, and that rule now writes
 `threat: "MEDIUM"` literally (`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129`), so a
 cycle is reported and does not refuse. Derivation cannot reach `HIGH` either —
-`threatOf` (`packages/foundation/src/lint-threat.ts:124-125`) defers to `threatForSeverity`
-(`packages/foundation/src/lint-threat.ts:94-98`), whose table is `info -> LOW` and both
-`warning` and `error -> MEDIUM` — so every finding shipped today is `MEDIUM` and blocks
+`threatOf` defers to `threatForSeverity`
+(`packages/foundation/src/lint-threat.ts#threat-for-severity`), whose table reads `LOW` at every
+severity — so every deterministic finding shipped today is `LOW` and blocks
 nothing. `lintKgStack` composes the verdict by calling `lintVerdict`
 (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts#kg-lint-result-verdict`; the call site is
 `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:158`), and `lintVerdict` is where the tier is

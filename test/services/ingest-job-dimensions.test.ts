@@ -363,7 +363,7 @@ describe("the report of a failed transaction", () => {
 /** The rule name of the refusing fixture. It exists in this file and nowhere else. */
 const FIXTURE_HIGH_THREAT = "fixture-high-threat";
 
-/** A shipped-looking finding that takes the default threat for its severity (`MEDIUM`). */
+/** A shipped-looking finding, whose default threat is `LOW` since provenance decides. */
 const FIXTURE_MEDIUM_THREAT = "fixture-medium-threat";
 
 /**
@@ -387,9 +387,9 @@ function fixtureFinding(rule: string, threat?: Threat): LintResult {
  * Run one job whose classifier reports exactly one fixture finding, and answer the settlement.
  *
  * The three cases below that differ only in the CLASS a finding declares - an explicit `MEDIUM`, the
- * same `MEDIUM` through the default, and a wiki-origin `HIGH` - differ in nothing else: same pair of
- * dimension doubles, same one-finding classifier, same record read. So the run is written once and
- * each case states its own threat and its own consequences.
+ * default a rule that declares nothing now reads (`LOW`), and a wiki-origin `HIGH` - differ in
+ * nothing else: same pair of dimension doubles, same one-finding classifier, same record read. So
+ * the run is written once and each case states its own threat and its own consequences.
  *
  * `classified` is RETURNED rather than asserted here: whether the runner called the classifier is a
  * case's non-vacuity fact, not a property of the harness.
@@ -505,19 +505,20 @@ describe("a job whose only findings are MEDIUM succeeds (S3)", () => {
     expectReportedRun(await runJobClassified(FIXTURE_MEDIUM_THREAT, "MEDIUM"), "MEDIUM");
   }, 30_000);
 
-  it("takes the default threat for an error-severity finding, which is also MEDIUM", async () => {
+  it("takes the default threat for an error-severity finding, which is LOW", async () => {
     // No `threat` field at all: every shipped wiki rule looks like this, so a default that
-    // blocked would refuse every ingest in production.
+    // blocked would refuse every ingest in production. Since
+    // `odd/tasks/high-blocks-and-quarantine.md` S1 the default is `LOW` at every severity, because
+    // the axis says who must act and a deterministic finding asks nobody.
     const { settled, commits } = await runJobClassified(FIXTURE_MEDIUM_THREAT);
 
     expect(settled?.ingest.status).toBe("succeeded");
     expect(commits).toEqual(["wiki", "kg"]);
-    // The same observable as the explicit-MEDIUM case, through the DEFAULT this time: the level
-    // the record carries is the level `threatOf` answered, not `LintResult.threat`, which every
-    // shipped wiki rule leaves absent.
+    // The level the record carries is the level `threatOf` answered, not `LintResult.threat`, which
+    // every shipped wiki rule leaves absent.
     expect(settled?.lint?.verdict).toBe("proceed");
     expect(settled?.lint?.blocked).toBe(false);
-    expect(settled?.lint?.findingsByThreat).toEqual({ MEDIUM: 1 });
+    expect(settled?.lint?.findingsByThreat).toEqual({ LOW: 1 });
   }, 30_000);
 });
 
