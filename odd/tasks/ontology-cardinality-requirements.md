@@ -20,7 +20,7 @@ S7 — The refusal is structural: the write is rolled back, nothing lands, and t
 
 ## Tasks
 
-- T1 — The ontology model carries requirements: type, parse, validate, and the default ontology stays empty of them (S1, S4). Route: inline parent. Commit: pending.
+- T1 — The ontology model carries requirements: type, parse, validate, and the default ontology stays empty of them (S1, S4). Route: inline parent. Commit: 0fa60162.
 - T2 — `buildShapes` emits `sh:targetClass` + `sh:property [ sh:path … ; sh:minCount … ]` from the declaration, purely (S1, S5). Route: inline parent. Commit: pending.
 - T3 — The rule `kg.relationship-required-missing` maps the SHACL report into a HIGH finding with an entity subject (S2). Route: inline parent. Commit: pending.
 - T4 — A compile over a non-compliant Stack refuses with the structural 409 and rolls the write back, with no token (S2, S3, S7). Route: inline parent. Commit: pending.
