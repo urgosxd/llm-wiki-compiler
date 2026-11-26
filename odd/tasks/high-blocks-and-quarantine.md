@@ -16,7 +16,7 @@ S5 — A block must never be a deadlock: blocking is only legitimate once the bl
 
 ## Tasks
 
-- T1 — Quarantine data: which rows a finding affects, which document it came from, and the block record itself (S3). Route: inline parent. Commit: pending.
+- T1 — Quarantine data: which rows a finding affects, which document it came from, and the block record itself (S3). Route: inline parent. Commit: 242451ed.
 - T2 — Block creation and its answer surface: token, 409, list/justify/reject (S4). Route: inline parent. Commit: pending.
 - T3 — The tier vocabulary unified across both dimensions, with `blocks()` reduced to a threat test (S1, S2). Route: inline parent. Commit: pending.
 - T4 — The retrieval filter: an unresolved grave block's rows stop being served (S3). Route: inline parent. Commit: pending.
