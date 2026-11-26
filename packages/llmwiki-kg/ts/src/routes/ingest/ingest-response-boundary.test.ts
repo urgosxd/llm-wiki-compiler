@@ -62,18 +62,9 @@
  * never asked.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../core/extraction-provider-env.js";
 
-/** Provider configuration, hoisted above every import — see `ingest-formation.test.ts`. */
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-});
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import request from "supertest";
 import express from "express";

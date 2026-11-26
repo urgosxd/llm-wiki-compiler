@@ -24,30 +24,9 @@
  * place: what matters is what got WRITTEN, not what got counted.
  */
 
-import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import "../core/extraction-provider-env.js";
 
-/**
- * Provider configuration, hoisted above every import.
- *
- * `config` parses `process.env` once at module load, and the pipeline reaches it
- * through `../config.js` — so these values must be in place BEFORE that module
- * is imported. `vi.hoisted` runs above all imports, which is what makes this
- * possible without a setup file.
- *
- * It has to live here and not in `ingest-harness.ts`: a helper module is imported
- * too late, and the symptom is not an error but a silent success against the real
- * `api.openai.com` and `api.anthropic.com` — measured while writing this file,
- * which is why `installFetchStub` would record no chat call at all.
- */
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-});
+import { beforeEach, afterEach, describe, expect, it } from "vitest";
 
 import request from "supertest";
 import express from "express";

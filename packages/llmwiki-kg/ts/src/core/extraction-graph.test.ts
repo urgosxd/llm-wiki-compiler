@@ -3,25 +3,9 @@
  * @description Triplet parsing, graph extraction and the extraction prompt.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../core/extraction-provider-env.js";
 
-/**
- * Provider configuration, hoisted above the `./extraction.js` import.
- *
- * `config` parses `process.env` once at module load, so the environment must be
- * in place before that module is imported. Vitest hoists `vi.hoisted` above
- * imports, which is what makes this possible without a setup file. It has to
- * live in each test file: a helper module is imported too late.
- */
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-});
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { extractGraphFromChunks, parseTriplets } from "./extraction.js";
 import { chunk, lastToolPrompt, restoreToolCall, setToolFailure, setToolResponse, stubToolCall, toolCalls } from "./extraction-harness.js";

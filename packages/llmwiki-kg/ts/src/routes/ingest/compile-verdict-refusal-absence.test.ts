@@ -12,18 +12,9 @@
  * record. An absence that the lint converted into a block — or into a cycle finding — would fail
  * this case, and so would a graph that stopped holding the edges.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../core/extraction-provider-env.js";
 
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-  delete process.env["TYPESAFE_API_KEY"];
-});
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { threatOf } from "@repo/foundation";
 import {

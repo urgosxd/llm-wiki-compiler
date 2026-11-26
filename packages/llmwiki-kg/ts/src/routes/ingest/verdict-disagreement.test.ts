@@ -35,6 +35,8 @@
  * could not notice the constant's value drifting away from what a consumer reads.
  */
 
+import "../../core/extraction-provider-env.js";
+
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -43,23 +45,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { sql } from "drizzle-orm";
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-// First, and it must stay first: the vendored `config` reads `process.env` once, at import
-// time, so this has to run before any import below reaches the provider layer.
-vi.hoisted(() => {
-  const FAKE_GATEWAY: Record<string, string> = {
-    EXTRACTION_PROVIDER: "gateway",
-    EMBEDDING_PROVIDER: "gateway",
-    GATEWAY_URL: "https://gateway.invalid/v1",
-    GATEWAY_API_KEY: "test-key-not-a-credential",
-    EMBEDDING_MODEL: "hf:nomic-ai/nomic-embed-text-v1.5",
-    EMBEDDING_DIM: "768",
-    EXTRACTION_MODEL: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
-  };
-  for (const [name, value] of Object.entries(FAKE_GATEWAY)) process.env[name] = value;
-  delete process.env["TYPESAFE_API_KEY"];
-});
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createRequireApiKey } from "../../auth.js";
 import { parseConfig } from "../../config.js";

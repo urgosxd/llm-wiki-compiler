@@ -109,7 +109,6 @@
     "packages/llmwiki-kg/ts/src/routes/reclassify/persist.ts max-lines-per-function": 1,
     "packages/llmwiki-kg/ts/src/routes/reclassify/plan.test.ts max-lines-per-function": 1,
     "packages/llmwiki-kg/ts/src/routes/reclassify/reclassify-wiring.test.ts max-lines-per-function": 1,
-    "packages/llmwiki-kg/ts/src/routes/reclassify/reclassify.test.ts max-lines": 1,
     "packages/llmwiki-kg/ts/src/routes/reclassify/reclassify.test.ts max-lines-per-function": 2,
     "packages/llmwiki-kg/ts/src/routes/reclassify/refusal-dedup.test.ts max-lines-per-function": 1,
     "packages/llmwiki-kg/ts/src/routes/reclassify/run.ts max-lines-per-function": 1,

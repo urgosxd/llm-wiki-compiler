@@ -26,7 +26,9 @@
  * `ALIEN_CONSTRUCT` and `ACQUIRED` fixtures below pin end to end.
  */
 
-import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
+import "../core/extraction-provider-env.js";
+
+import { beforeEach, afterEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import express from "express";
 import type { Express } from "express";
@@ -48,22 +50,6 @@ import {
   skipReason,
   useDomainPrefix,
 } from "./ingest-harness.js";
-
-/**
- * Provider configuration, hoisted above every import: `config` parses
- * `process.env` once at module load and the pipeline reaches it through
- * `../config.js`. In the harness it would run too late, and the symptom is not an
- * error but a silent success against the real provider APIs.
- */
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-});
 
 useDomainPrefix("e2e");
 
