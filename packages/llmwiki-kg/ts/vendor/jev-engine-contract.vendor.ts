@@ -1,7 +1,17 @@
 /**
- * @file packages/llmwiki-kg/ts/src/core/jev/vendor-contract.test.ts
- * @description The one test in this repository that asks the REAL TypeSafe AI
+ * @file packages/llmwiki-kg/ts/vendor/jev-engine-contract.vendor.ts
+ * @description The one suite in this repository that asks the REAL TypeSafe AI
  * System One vendor (`https://api.typesafe.ai`) a question.
+ *
+ * ## Why this file is named `*.vendor.ts` and lives outside `src/core`
+ *
+ * It must not join the default run. The default selectors are not configuration this file
+ * hopes stays put: `vitest run` collects the `*.{test,spec}` file-name patterns and
+ * `scripts/test-partition.ts` enumerates `*.test.ts` only, so an extension that is neither
+ * is outside BOTH by construction — a config `exclude` entry would be a promise somebody
+ * can delete in a refactor without noticing, while this name cannot be collected at all.
+ * `pnpm test:vendor` runs `scripts/vendor-preflight.ts` and then
+ * `vitest.vendor.config.ts`, whose `include` names this glob and nothing else.
  *
  * ## Why this file exists beside nine suites that already cover the adapter
  *
@@ -49,26 +59,32 @@
  * ## The credential never leaves this file
  *
  * The key is read as presence-or-absence only. Nothing here prints it, logs it, copies
- * it, measures a prefix of it or asserts on its format or length; the only reads are
- * `hasApiKey` and the two `message.includes(key)` booleans in the credential tests. Those
- * tests inject a `fetchImpl`, so they cannot ask the vendor at all: the credential is
- * quoted into the synthetic text the injected transport hands back, which is the only way
- * to observe whether the client's own redaction removes it.
+ * it, measures a prefix of it or asserts on its format or length; the only read is
+ * `hasApiKey`.
+ *
+ * The two offline credential-redaction arms that used to live here MOVED to
+ * `src/core/jev/client-redaction-scrub.test.ts` (recorded as D8 in
+ * `odd/tasks/vendor-integration-suite.md`), and were not copied. Excluding a file
+ * wholesale from the default run silently drops everything in it, and those two arms
+ * never needed a credential or a socket: they inject a `fetchImpl` and quote a key into
+ * the synthetic text it hands back. Leaving them here would have hidden the only
+ * regression they guard — a credential written into `kg_classification_log.reason` —
+ * behind an opt-in command, while the file that already proves the same property offline
+ * stays in the unit tier.
  */
 
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { asRecord } from "../llm/json.js";
-import { createJevHttpClient } from "./client.js";
-import { DEFAULT_JEV_BASE_URL, DEFAULT_JEV_MODEL } from "./config.js";
+import { asRecord } from "../src/core/llm/json.js";
+import { createJevHttpClient } from "../src/core/jev/client.js";
+import { DEFAULT_JEV_BASE_URL, DEFAULT_JEV_MODEL } from "../src/core/jev/config.js";
 import type {
   JevAnswer,
   JevChoiceAnswer,
-  JevDecisionClient,
   JevDecisionRequest,
   JevDecisionResponse,
   JevNoulAnswer,
-} from "./types.js";
+} from "../src/core/jev/types.js";
 
 /** The credential. Only its absence or presence is ever read; see the file header. */
 const apiKey = process.env["TYPESAFE_API_KEY"];
@@ -105,18 +121,6 @@ const REQUEST_TIMEOUT_MS = 30_000;
  * half minutes would abort the test before the policy could report its own verdict.
  */
 const NETWORK_TEST_TIMEOUT_MS = 210_000;
-
-/** A port nothing listens on: the transport fails deterministically and costs the vendor nothing. */
-const UNREACHABLE_BASE_URL = "http://127.0.0.1:1";
-
-/**
- * The budget for the credential tests, which open no socket at all.
- *
- * Their transport is injected, so the only work left is the client's own retry
- * bookkeeping. A verdict that takes longer than this means something reached the
- * network, which is the one thing these tests must never do.
- */
-const OFFLINE_TEST_TIMEOUT_MS = 5_000;
 
 /** Id of the `choice` question, echoed back as a key of `answers`. */
 const CHOICE_QUESTION_ID = "contract-colour-choice";
@@ -278,101 +282,11 @@ function registerEnvelopeInvariants(): void {
 }
 
 /**
- * The credential as a value, for the tests that must inject it.
- *
- * The suite gate above already skipped this file when the variable is absent, so
- * reaching the throw means the gate and the fixture disagreed — a failure worth seeing,
- * never a silently empty needle that would match everywhere.
- *
- * @returns The credential configured for this run.
- */
-function liveCredential(): string {
-  if (apiKey === undefined || apiKey === "") {
-    throw new Error("TYPESAFE_API_KEY is absent, so the credential tests must have been skipped");
-  }
-  return apiKey;
-}
-
-/**
- * The message a client failed with, or a named failure when it did not fail.
- *
- * A resolved call is reported by name rather than as a passing test: a failure path
- * that never fires would let every credential assertion below pass without observing
- * anything.
- *
- * @param client - The client under test.
- * @returns The message it threw.
- */
-async function thrownMessage(client: JevDecisionClient): Promise<string> {
-  try {
-    await client.decide(REQUEST);
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
-  throw new Error(
-    "the client resolved, so the failure path is UNPROVEN: " +
-      "a resolved failure is a credential leak waiting for the next vendor error body",
-  );
-}
-
-/**
- * Registers the two credential invariants, which need no vendor at all.
- *
- * They replace a real `fetch` against a closed local port, whose genuine error text is
- * `… request failed: fetch failed` and never quotes the credential: an assertion that
- * such a message excludes the key cannot fail, so it proved nothing about `redact.ts`.
- * Here the credential is quoted INTO the synthetic failure, and each test first asserts
- * that its own fixture carries it — that fixture assertion is what makes the assertion
- * about the client's message able to fail. `fetchImpl` and `sleep` are both injected, so
- * no socket is opened and the vendor is not billed.
- *
- * @returns Nothing; the tests are registered as a side effect.
- */
-function registerCredentialRedaction(): void {
-  it("removes the credential a transport failure quotes back", async () => {
-    const key = liveCredential();
-    const syntheticText = `connect ECONNREFUSED 127.0.0.1:1 with authorization: Bearer ${key}`;
-    // Self-proving: if this fixture stopped carrying the key, the assertions below
-    // would be vacuous, so that condition is a failure here instead.
-    expect(syntheticText.includes(key)).toBe(true);
-    const failTransport = (): Promise<Response> => Promise.reject(new Error(syntheticText));
-    const client = createJevHttpClient({
-      baseUrl: UNREACHABLE_BASE_URL,
-      apiKey: key,
-      timeoutMs: REQUEST_TIMEOUT_MS,
-      sleep: async () => undefined,
-      fetchImpl: failTransport,
-    });
-    const message = await thrownMessage(client);
-    expect(message.length).toBeGreaterThan(0);
-    expect(message.includes(key)).toBe(false);
-    expect(/bearer\s+\S+/i.test(message)).toBe(false);
-  }, OFFLINE_TEST_TIMEOUT_MS);
-
-  it("removes the credential a refused request quotes in its body", async () => {
-    const key = liveCredential();
-    const syntheticBody = JSON.stringify({ error: `bad key ${key}` });
-    // Self-proving: the same fixture assertion as above, for the body path.
-    expect(syntheticBody.includes(key)).toBe(true);
-    const refuseWithBody = (): Promise<Response> => Promise.resolve(new Response(syntheticBody, { status: 401 }));
-    const client = createJevHttpClient({
-      baseUrl: UNREACHABLE_BASE_URL,
-      apiKey: key,
-      timeoutMs: REQUEST_TIMEOUT_MS,
-      fetchImpl: refuseWithBody,
-    });
-    const message = await thrownMessage(client);
-    expect(message).toContain("401");
-    expect(message.includes(key)).toBe(false);
-  }, OFFLINE_TEST_TIMEOUT_MS);
-}
-
-/**
  * Registers the live half: one request first, then the invariants it feeds.
  *
  * The `beforeAll` lives inside this nested suite and nowhere above it, so a `-t`
- * selection of the credential tests leaves it unrun: a run that asks nothing of the
- * vendor must make no request at all, not a skipped request.
+ * selection of one invariant group still owes the single request those groups share, and
+ * a run that names no test at all makes no request rather than a skipped one.
  *
  * @returns Nothing; the hook and the two invariant groups are registered as a side effect.
  */
@@ -403,18 +317,8 @@ function registerLiveResponseSuite(): void {
   describe("the envelope of that same live response", registerEnvelopeInvariants);
 }
 
-/**
- * Registers the whole key-gated suite, as two nested suites that share no hook.
- *
- * The split is what makes the credential half selectable on its own: a `beforeAll` at
- * this level would ask the vendor for a test that needs nothing from it, and the two
- * halves must be able to report independently.
- *
- * @returns Nothing; the suites are registered as a side effect.
- */
-function registerVendorContractCheck(): void {
-  describe("the one live response", registerLiveResponseSuite);
-  describe("the failure path never reports the credential", registerCredentialRedaction);
-}
-
-describe.skipIf(!hasApiKey)(SUITE_TITLE, registerVendorContractCheck);
+// The key-gated half, and the whole of this file: the credential-redaction arms that
+// shared this gate moved to `src/core/jev/client-redaction-scrub.test.ts` (D8), so nothing
+// offline is excluded here — and the `beforeAll` below stays where it is, because a run
+// that asks nothing of the vendor must not leave a request owed.
+describe.skipIf(!hasApiKey)(SUITE_TITLE, registerLiveResponseSuite);

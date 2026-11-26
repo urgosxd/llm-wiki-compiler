@@ -10,11 +10,15 @@
  * `kg_classification_log.reason` and into the document's audit blob. So a
  * regression that stops `scrub()` from redacting does not fail a test — it writes a
  * credential into the database, where it is discoverable only after the fact, by
- * whoever reads that table or calls that endpoint. The credential assertions in
- * `vendor-contract.test.ts` are gated on `TYPESAFE_API_KEY` and are therefore
- * SKIPPED in every CI run, which leaves exactly that regression invisible to CI.
- * This file closes the gap: a synthetic key, an injected `fetchImpl`, no environment
- * dependency, no network, no vendor spend.
+ * whoever reads that table or calls that endpoint. The credential assertions used to
+ * live in `vendor-contract.test.ts`, gated on `TYPESAFE_API_KEY` and therefore SKIPPED
+ * in every CI run; that file is now `vendor/jev-engine-contract.vendor.ts`, outside the
+ * default collection entirely. Leaving those assertions there would have kept exactly
+ * that regression invisible to CI, so they MOVED here (D8 in
+ * `odd/tasks/vendor-integration-suite.md`), which is why this file also carries their
+ * two self-proving fixture checks and their `401` status check. Nothing here reaches the
+ * vendor: a synthetic key, an injected `fetchImpl`, no environment dependency, no
+ * network, no vendor spend.
  *
  * ## Both arms, and why neither alone is sufficient
  *
@@ -102,20 +106,24 @@ const OFFLINE = {
   sleep: async (): Promise<void> => undefined,
 } as const;
 
+/**
+ * The text a transport error carries: it quotes the request headers it failed to send.
+ *
+ * Named rather than inlined because the moved D8 arm asserts this fixture really carries
+ * the key — a redaction assertion over text that never held one cannot fail.
+ */
+const BEARER_FAILURE_TEXT = `socket hang up with authorization: Bearer ${SYNTHETIC_KEY}`;
+
 /** Why: a transport error that quotes the request headers it failed to send. */
-const bearerFailure: JevFetch = () =>
-  Promise.reject(new Error(`socket hang up with authorization: Bearer ${SYNTHETIC_KEY}`));
+const bearerFailure: JevFetch = () => Promise.reject(new Error(BEARER_FAILURE_TEXT));
+
+/** The 401 body, in the vendor's real envelope shape, quoting the refused credential. */
+const UNAUTHORIZED_BODY_TEXT = JSON.stringify({
+  detail: { error_type: "authentication_error", message: `invalid credential ${SYNTHETIC_KEY}` },
+});
 
 /** A 401 in the vendor's real envelope shape, quoting the refused credential. */
-const unauthorizedBody: JevFetch = () =>
-  Promise.resolve(
-    new Response(
-      JSON.stringify({
-        detail: { error_type: "authentication_error", message: `invalid credential ${SYNTHETIC_KEY}` },
-      }),
-      { status: 401 },
-    ),
-  );
+const unauthorizedBody: JevFetch = () => Promise.resolve(new Response(UNAUTHORIZED_BODY_TEXT, { status: 401 }));
 
 /** The message a caller would persist into `kg_classification_log.reason`. */
 async function persistedReason(client: JevDecisionClient): Promise<string> {
@@ -173,6 +181,9 @@ async function clientWithoutScrub(fetchImpl: JevFetch): Promise<JevDecisionClien
 
 describe("Arm A — the real client never reports the credential", () => {
   it("scrubs a credential quoted by a transport failure", async () => {
+    // Self-proving, moved from `vendor-contract.test.ts` (D8): if this fixture stopped
+    // carrying the key, both assertions below would be vacuous, so that is a failure here.
+    expect(BEARER_FAILURE_TEXT.includes(SYNTHETIC_KEY)).toBe(true);
     const reason = await persistedReason(createJevHttpClient({ ...OFFLINE, apiKey: SYNTHETIC_KEY, fetchImpl: bearerFailure }));
     expect(reason).not.toBe("");
     expect(reason.includes(SYNTHETIC_KEY)).toBe(false);
@@ -180,10 +191,13 @@ describe("Arm A — the real client never reports the credential", () => {
   });
 
   it("scrubs a credential quoted by a 401 body", async () => {
+    // The same self-proving fixture check and the status assertion, both moved here (D8).
+    expect(UNAUTHORIZED_BODY_TEXT.includes(SYNTHETIC_KEY)).toBe(true);
     const reason = await persistedReason(
       createJevHttpClient({ ...OFFLINE, apiKey: SYNTHETIC_KEY, fetchImpl: unauthorizedBody }),
     );
     expect(reason).not.toBe("");
+    expect(reason).toContain("401");
     expect(reason.includes(SYNTHETIC_KEY)).toBe(false);
     expect(reason).not.toMatch(/bearer\s+\S+/i);
   });

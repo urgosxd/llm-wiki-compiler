@@ -1,5 +1,13 @@
 {
   "$schema": "https://fallow.tools/schema.json",
   "extends": ["../../../.fallowrc.json"],
-  "ignoreDependencies": ["@repo/foundation"]
+  "ignoreDependencies": ["@repo/foundation"],
+  "framework": [
+    {
+      "name": "vitest-vendor-suite",
+      "enablers": ["vitest"],
+      "entryPoints": ["vendor/**/*.vendor.ts"],
+      "entryPointRole": "test"
+    }
+  ]
 }

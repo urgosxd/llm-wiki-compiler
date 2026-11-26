@@ -45,7 +45,8 @@
     "fallow:kg": "./node_modules/.bin/fallow --root packages/llmwiki-kg/ts -c packages/llmwiki-kg/ts/.fallowrc.json audit --format json --gate new-only --dead-code-baseline baselines/dead-code-baseline.json --health-baseline baselines/health-baseline.json --dupes-baseline baselines/dupes-baseline.json -q",
     "prepublishOnly": "pnpm run release:check-docs:current && pnpm run build && npm pack --dry-run --ignore-scripts",
     "prepare": "node scripts/hooks-wiring.ts",
-    "test:pack": "vitest run --config test/sdk/vitest.packaging.config.ts"
+    "test:pack": "vitest run --config test/sdk/vitest.packaging.config.ts",
+    "test:vendor": "node scripts/vendor-preflight.ts && vitest run --config vitest.vendor.config.ts"
   },
   "keywords": [
     "knowledge",
