@@ -84,6 +84,8 @@ const ROW_KEYS = [
   "message",
   "evidenceFingerprint",
   "status",
+  // When a human's verdict was recorded; `null` while the row is still only `reported`.
+  "resolvedAt",
   "runs",
   "firstSeenAt",
   "lastSeenAt",

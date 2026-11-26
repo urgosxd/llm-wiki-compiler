@@ -104,6 +104,12 @@ readonly SCHEMA_FILES=(
   # travels with its DDL (see the file) because the tenancy migration lists the tables that existed
   # when it was written.
   "packages/llmwiki-kg/db/migration_contradiction_findings.sql"
+  # The resolution timestamp for those findings: one nullable `add column if not exists`, so a
+  # database that already ran the file above gains it and a fresh one gets it from `schema.sql`.
+  # It is registered HERE, immediately after the table it alters, because an operator file the
+  # runner never applies is a deployment that silently misses the column -- and it is ALSO mirrored
+  # into `schema.sql`, which is what a fresh volume actually executes.
+  "packages/llmwiki-kg/db/migration_contradiction_resolution.sql"
   "packages/llmwiki-kg/db/migration_stack_ontology.sql"
   "packages/llmwiki-kg/db/migration_synthesize_descriptions.sql"
   # The inactivation flag for `stacks` (decision 1.3: deactivation is a flag, never a

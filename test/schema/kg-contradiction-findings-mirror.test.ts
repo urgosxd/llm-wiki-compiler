@@ -1,10 +1,13 @@
 /**
  * @file test/schema/kg-contradiction-findings-mirror.test.ts
- * @description Pin the one table that is declared TWICE: `public.kg_contradiction_findings`
+ * @description Pin the one table that is declared in more than one place:
+ * `public.kg_contradiction_findings`
  * exists in `packages/llmwiki-kg/db/schema.sql` (GROUP 14, the container's init script, which is
  * all a fresh volume ever gets) and in `packages/llmwiki-kg/db/migration_contradiction_findings.sql`
- * (the upgrade an existing database runs). Nothing failed if the two drifted, so the drift would
- * be discovered as "the upgraded deployment is missing the column" months later.
+ * (the upgrade an existing database runs), with its later columns arriving through
+ * `packages/llmwiki-kg/db/migration_contradiction_resolution.sql` — a file of its own because a
+ * migration an operator already ran is never rewritten. Nothing failed if the copies drifted, so
+ * the drift would be discovered as "the upgraded deployment is missing the column" months later.
  *
  * ## Why the comparison is a CATALOG, never the file text
  *
@@ -57,6 +60,24 @@ const SCHEMA = "packages/llmwiki-kg/db/schema.sql";
 
 /** The operator migration: the other copy of the same table. */
 const MIGRATION = "packages/llmwiki-kg/db/migration_contradiction_findings.sql";
+
+/**
+ * The LATER registered migration, which adds what the table gained after the file above ran
+ * everywhere: today the resolution timestamp. Applied after {@link MIGRATION}, in the order
+ * `scripts/apply-schemas.sh` registers the two, because that order is what an operator executes.
+ */
+const RESOLUTION = "packages/llmwiki-kg/db/migration_contradiction_resolution.sql";
+
+/**
+ * Everything the upgrade path applies to reach today's shape, in registration order.
+ *
+ * Concatenated rather than compared file by file: the catalog a database ends up with is the
+ * property under test, and which file contributed which column is the migration list's business
+ * (`scripts/apply-schemas.sh` names both, in this order).
+ */
+async function upgradeCopy(): Promise<string> {
+  return `${await sqlText(MIGRATION)}\n${await sqlText(RESOLUTION)}`;
+}
 
 /** The relation both copies declare. */
 const TABLE = "kg_contradiction_findings";
@@ -299,11 +320,9 @@ let reformattedCatalog: TableCatalog;
 beforeAll(async () => {
   const base = testDatabaseUrl();
   mirror = await catalogFromCopy("kg-findings-mirror", await sqlText(SCHEMA));
-  migrated = await catalogFromCopy("kg-findings-migration", await sqlText(MIGRATION));
-  reformattedCatalog = await catalogFromCopy(
-    "kg-findings-reformatted",
-    reformatted(await sqlText(MIGRATION)),
-  );
+  const upgrade = await upgradeCopy();
+  migrated = await catalogFromCopy("kg-findings-migration", upgrade);
+  reformattedCatalog = await catalogFromCopy("kg-findings-reformatted", reformatted(upgrade));
 }, 180_000);
 
 afterAll(async () => {

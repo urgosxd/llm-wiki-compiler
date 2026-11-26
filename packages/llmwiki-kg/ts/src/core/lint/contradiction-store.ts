@@ -28,9 +28,25 @@
  * The update is deliberately narrow — it moves `threat`, `tier`, `class`, `subject`, `message`,
  * `evidence_fingerprint` and `last_seen_at`, and increments `runs`. It does NOT touch
  * `first_seen_at`, because when the graph first disagreed is history, and it does NOT touch
- * `status`, because a human's decision about a finding must not be erased by the next compile
- * re-observing it. `runs` is what keeps the reminder: the row is one, but the fact that the graph
- * KEEPS disagreeing is counted rather than hidden.
+ * `status` or `resolved_at`, because a human's decision about a finding must not be erased by the
+ * next compile re-observing it. `runs` is what keeps the reminder: the row is one, but the fact that
+ * the graph KEEPS disagreeing is counted rather than hidden.
+ *
+ * ## A recorded decision, never an applied one
+ *
+ * {@link resolveContradictionFinding} is the only writer of `status` and `resolved_at`, and those
+ * two columns are the ONLY things a resolution writes. The statuses `supersede` and `reject_claim`
+ * are names for a verdict a human reached — this unit does not delete, rewrite or re-version a
+ * single entity or relationship. That is said here, in the module that writes the column, because a
+ * status called `supersede` that changes nothing about the graph is exactly the kind of name that
+ * lies later.
+ *
+ * The vocabulary is a CLOSED TypeScript union and NOT a check constraint: the table carries none
+ * today, and a new constraint over live rows is a migration failure waiting for the first
+ * unexpected value an operator or an older derivation left behind. So the type system and the
+ * boundary that parses a caller's input enforce it ({@link resolutionStatusOf}), and the read path
+ * deliberately does not: `status` stays `string` on a stored row, because narrowing on read would
+ * refuse to serve a row a hand-edit already wrote, which is worse than serving its text.
  *
  * The Stack is part of the key and part of every statement, for the reason
  * `finding-acceptances.ts` states: two Stacks holding the same finding id hold two findings, and one
@@ -73,8 +89,40 @@ const STORED_CLASSES: readonly KgFindingClass[] = ["entity", "relationship"];
 /** The columns one stored finding carries, for the read below. */
 const STORED_COLUMNS = sql.raw(
   "stack_id, finding_id, rule, threat, tier, class, subject, message," +
-    " evidence_fingerprint, status, runs, first_seen_at, last_seen_at",
+    " evidence_fingerprint, status, resolved_at, runs, first_seen_at, last_seen_at",
 );
+
+/**
+ * The state every row starts in: no human has decided, so a re-assessment may still refresh it.
+ *
+ * It is also the ONLY state a resolution may move a row out of, which is what makes a second
+ * resolution a refusal instead of a silent overwrite of the first one (D4).
+ */
+const REPORTED_STATUS = "reported";
+
+/**
+ * The six verdicts a resolution may record, in the order a client should read them.
+ *
+ * `reported` is deliberately NOT a member: it names the state before any human decided, not a
+ * verdict, so resolving a row back to it is refused rather than recorded. The COLUMN holds it as
+ * well — a stored row's `status` stays `string` for the reason the module comment gives — so the
+ * vocabulary below is what a resolution may WRITE, not everything the column may contain.
+ *
+ * A tuple rather than a `readonly string[]`, so the union below is derived from the same list the
+ * boundary parses and the two cannot disagree about a member.
+ */
+export const RESOLUTION_STATUSES = [
+  "keep_both",
+  "mark_disputed",
+  "supersede",
+  "reject_claim",
+  "request_more_evidence",
+  "human_review",
+] as const;
+
+/** One verdict a resolution records. */
+export type ContradictionResolutionStatus = (typeof RESOLUTION_STATUSES)[number];
+
 
 /**
  * One finding as the contradiction rule hands it over.
@@ -126,6 +174,8 @@ export interface StoredContradictionFinding {
   readonly evidenceFingerprint: string;
   /** The row's lifecycle state; `reported` until a human decides otherwise. */
   readonly status: string;
+  /** When a human's verdict was recorded, or `null` while the row is still only `reported`. */
+  readonly resolvedAt: string | null;
   /** How many assessments have seen this finding, including the first. */
   readonly runs: number;
   /** When the graph first disagreed; never moved by a re-assessment. */
@@ -152,6 +202,7 @@ type StoredFindingRow = {
   readonly message: string;
   readonly evidence_fingerprint: string;
   readonly status: string;
+  readonly resolved_at: string | null;
   readonly runs: number;
   readonly first_seen_at: string;
   readonly last_seen_at: string;
@@ -196,6 +247,7 @@ function asStoredFinding(row: StoredFindingRow): StoredContradictionFinding {
     message: row.message,
     evidenceFingerprint: row.evidence_fingerprint,
     status: row.status,
+    resolvedAt: row.resolved_at,
     runs: row.runs,
     firstSeenAt: row.first_seen_at,
     lastSeenAt: row.last_seen_at,
@@ -307,4 +359,86 @@ export async function readContradictionFindings(
   return rows
     .map(asStoredFinding)
     .sort((left, right) => compareText(left.findingId, right.findingId));
+}
+
+/**
+ * What one resolution attempt did to the row it named.
+ *
+ * A tagged union instead of `StoredContradictionFinding | undefined`, because the two refusals are
+ * DIFFERENT answers and one of them still has a row to report: a caller that folds them together
+ * cannot tell an id nothing carries from a verdict a human already reached, and the two surfaces
+ * above answer them with different statuses.
+ */
+export type ResolutionOutcome =
+  | { readonly kind: "resolved"; readonly finding: StoredContradictionFinding }
+  | { readonly kind: "already_resolved"; readonly finding: StoredContradictionFinding }
+  | { readonly kind: "absent" };
+
+/**
+ * Record one human verdict about one stored finding: the status and the instant, and nothing else.
+ *
+ * ## The transition rule, and why a second resolution is refused
+ *
+ * Only a row whose `status` is still {@link REPORTED_STATUS} may be resolved. The `and status =
+ * 'reported'` in the predicate is what enforces it in ONE statement, so two concurrent resolutions
+ * cannot both win: the loser updates no row and falls through to the read below, which reports the
+ * verdict that got there first.
+ *
+ * The second resolution is a REFUSAL and not an overwrite, because a status is a verdict a human
+ * reached: silently replacing it would erase a decision nobody can reconstruct, and the row keeps
+ * no history of which verdict it used to hold. A human who changes their mind is a different
+ * operation with its own record, and this unit does not ship one.
+ *
+ * An absent row is a refusal too, never a silent no-op: an update that matched nothing and reported
+ * success would tell a caller it recorded a verdict about a finding that does not exist.
+ *
+ * @param tx - The caller's transaction; the tenant is bound here, so a forced policy is satisfied.
+ * @param stackId - The Stack the finding belongs to.
+ * @param findingId - The `kgf:` id the call named.
+ * @param status - The verdict, already narrowed to the closed vocabulary at the boundary.
+ * @returns The row as the resolution left it, the row that was already resolved, or `absent`.
+ */
+export async function resolveContradictionFinding(
+  tx: Database,
+  stackId: string,
+  findingId: string,
+  status: ContradictionResolutionStatus,
+): Promise<ResolutionOutcome> {
+  await bindTenant(tx, stackId, null);
+  const updated = await tx.execute<StoredFindingRow>(sql`
+    update kg_contradiction_findings
+    set status = ${status}, resolved_at = now()
+    where stack_id = ${stackId} and finding_id = ${findingId} and status = ${REPORTED_STATUS}
+    returning ${STORED_COLUMNS}
+  `);
+  const [written] = updated;
+  if (written !== undefined) return { kind: "resolved", finding: asStoredFinding(written) };
+
+  // Nothing moved: either no row carries the id or a verdict is already recorded. Asked instead of
+  // guessed, because the two refusals are different answers and only one of them has a row.
+  const existing = await tx.execute<StoredFindingRow>(sql`
+    select ${STORED_COLUMNS} from kg_contradiction_findings
+    where stack_id = ${stackId} and finding_id = ${findingId}
+  `);
+  const [found] = existing;
+  return found === undefined
+    ? { kind: "absent" }
+    : { kind: "already_resolved", finding: asStoredFinding(found) };
+}
+
+/**
+ * Narrow one caller-supplied status onto the closed vocabulary, or refuse it.
+ *
+ * The boundary the union above cannot cover: a value arriving from a JSON body or an MCP argument
+ * is `unknown` whatever TypeScript says, so the membership test is the one place the vocabulary is
+ * ENFORCED at runtime. `undefined` answers `undefined`, which is how an absent argument and a
+ * malformed one become the same refusal.
+ *
+ * @param value - Whatever the caller sent.
+ * @returns The verdict, or `undefined` when it is not one.
+ */
+export function resolutionStatusOf(value: unknown): ContradictionResolutionStatus | undefined {
+  return (RESOLUTION_STATUSES as readonly unknown[]).includes(value)
+    ? (value as ContradictionResolutionStatus)
+    : undefined;
 }

@@ -7,6 +7,7 @@ import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { acceptFinding } from "./accept-finding.js";
 import { listContradictions } from "./contradictions.js";
+import { resolveContradiction } from "./resolve-contradiction.js";
 import { graphHealth } from "./graph-health.js";
 import { kgMaintenance } from "./kg-maintenance.js";
 import { lintKg } from "./lint-kg.js";
@@ -80,6 +81,11 @@ export async function callTool(
       // The one production caller the contradiction table has, and the only route to a finding the
       // compile judged after its transaction had already committed.
       return listContradictions(args, dependencies);
+    case "resolve_contradiction":
+      // The verdict a human recorded about one of those rows. It writes `status` and `resolved_at`
+      // through one store function and touches nothing else — no entity, no relationship, no
+      // model — so it takes the caller's handle for the same reason its reader sibling does.
+      return resolveContradiction(args, dependencies);
     default:
       return textResult(`Unknown tool: ${name}`);
   }

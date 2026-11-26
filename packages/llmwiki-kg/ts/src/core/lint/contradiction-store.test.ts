@@ -61,6 +61,21 @@ const MIGRATION_SQL = await readFile(
   "utf-8",
 );
 
+/**
+ * The LATER registered file that adds the resolution columns this store writes.
+ *
+ * Read from its own file, and applied after the one above, because that is the order
+ * `scripts/apply-schemas.sh` registers them in: a migration that already ran is never rewritten, so
+ * a column added after it arrives through a file of its own.
+ */
+const RESOLUTION_SQL = await readFile(
+  new URL("../../../../db/migration_contradiction_resolution.sql", import.meta.url),
+  "utf-8",
+);
+
+/** The two files an operator's database applies, in registration order, to reach this shape. */
+const UPGRADE_SQL = `${MIGRATION_SQL}\n${RESOLUTION_SQL}`;
+
 /** The columns the table must carry, in the order `information_schema` lists them. */
 const EXACT_COLUMNS = [
   "class",
@@ -69,6 +84,7 @@ const EXACT_COLUMNS = [
   "first_seen_at",
   "last_seen_at",
   "message",
+  "resolved_at",
   "rule",
   "runs",
   "stack_id",
@@ -302,12 +318,13 @@ describe("the migration that creates the findings table", () => {
     });
 
     const rowsBefore = await entityRows(stackId);
-    await onDatabase((client) => client.unsafe(MIGRATION_SQL));
+    await onDatabase((client) => client.unsafe(UPGRADE_SQL));
     expect(await storedColumns()).toEqual(EXACT_COLUMNS);
     expect(await entityRows(stackId)).toEqual(rowsBefore);
 
     // A second application is a no-op: every statement is `if not exists` or `drop ... if exists`.
-    await onDatabase((client) => client.unsafe(MIGRATION_SQL));
+    await onDatabase((client) => client.unsafe(UPGRADE_SQL));
+    expect(await storedColumns()).toEqual(EXACT_COLUMNS);
     expect(await entityRows(stackId)).toEqual(rowsBefore);
 
     // And the table the migration created is the one the store writes, so the whole path works.

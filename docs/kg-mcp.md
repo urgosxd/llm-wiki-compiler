@@ -20,7 +20,7 @@ lines, three stages — `FROM … AS build` at `:47`, `prod-deps` at `:113`, `ru
 
 | How it is started             | What runs                                                              | What is served                                    |
 | ----------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 25 tools    |
+| `docker run <tag>` (default)  | `node /app/dist/api.js serve` (`docker/entry.sh:104`)                   | MCP over **stdio** — the union of all 27 tools    |
 | `LLMWIKI_MODE=host`           | `node /app/dist/api.js host --port $LLMWIKI_PORT` (`:84`, `:86`)        | viewer + graph + MCP at `/mcp`, default `4173` (`:81`) |
 | an explicit command           | run verbatim (`docker/entry.sh:91-95`)                                  | whatever that command serves                      |
 
@@ -67,28 +67,31 @@ composition for tests, not a deliverable. The section
 [The second recipe](#the-second-recipe-a-reference-build-that-ships-nowhere) below says
 what that means precisely.
 
-## The union: 25 tools, and `list_stacks` answered by the wiki
+## The union: 27 tools, and `list_stacks` answered by the wiki
 
 The surface is the union of the wiki's 16 tools (`WIKI_MCP_TOOL_NAMES`,
-`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's ten (`MCP_TOOLS`,
-`packages/llmwiki-kg/ts/src/mcp/tools.ts`), minus the name both
-declare: **25 names**, with `list_stacks` advertised **once**. Four of the ten graph tools are
-HTTP clients of the graph API; the other six work on the Stack's stored rows instead — `lint_kg`
-and `list_findings` read them, `graph_health` measures them, `accept_finding` records one decision
-in them, `kg_maintenance` runs the three maintenance operations the HTTP routes own, and
-`list_contradictions` reads the contradiction rows the semantic engine persists. The last
-three are [below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
+`packages/wiki/src/mcp/tool-names.ts:39-56`) and the graph's twelve (`MCP_TOOLS`,
+`packages/llmwiki-kg/ts/src/mcp/tools.ts`, whose contradiction pair is declared in
+`packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`), minus the name both
+declare: **27 names**, with `list_stacks` advertised **once**. Four of the twelve graph tools are
+HTTP clients of the graph API; the other eight work on the Stack's stored rows instead — `lint_kg`,
+`list_findings` and `list_contradictions` read them, `graph_health` measures them,
+`list_link_candidates` proposes from them, `accept_finding` records one decision in them,
+`resolve_contradiction` records one verdict in them, and `kg_maintenance` runs the three
+maintenance operations the HTTP routes own. The three flow-parity tools are
+[below](#the-three-tools-the-flow-parity-work-added); the lint and its repair path have
 their own sections ([lint_kg](#lint_kg-the-report-only-lint-and-the-rules-it-can-fire),
-[accept_finding](#accept_finding-the-repair-surface-that-records-a-decision)), and
-`list_contradictions` has its own
-([below](#list_contradictions-the-stored-contradictions-in-both-shapes)).
+[accept_finding](#accept_finding-the-repair-surface-that-records-a-decision)), and the
+contradiction pair has its own two
+([below](#list_contradictions-the-stored-contradictions-in-both-shapes) and
+[below](#resolve_contradiction-the-verdict-a-human-records)).
 
 The collision is resolved by name, not by ordering. `UNION_YIELDS_TO_WIKI` is the single
 literal `"list_stacks"` (`packages/llmwiki-kg/ts/src/mcp/union.ts:53`), and the graph's
 contribution is `MCP_TOOLS` filtered on it (`packages/llmwiki-kg/ts/src/mcp/union.ts:62-63`),
 so `query_stack`, `traverse_stack`, `get_entities`, `lint_kg`, `accept_finding`, `list_findings`,
-`graph_health`, `kg_maintenance` and `list_contradictions` join the surface while the graph's
-`list_stacks` does not.
+`graph_health`, `kg_maintenance`, `list_link_candidates`, `list_contradictions` and
+`resolve_contradiction` join the surface while the graph's `list_stacks` does not.
 The **wiki** implementation answers, for three reasons:
 
 1. The 16 existing tools must not change behaviour, and the client that already talks to
@@ -110,7 +113,7 @@ A graph row carries an `ontology_verdict` (`accepted` or `rejected`, the `CHECK`
 `packages/llmwiki-kg/db/schema.sql:479-482` and `:507-509`), both classes are returned by
 default, and every tool states its position on that distinction. Silence is the defect
 this section closes: the three tools that return graph content carry `accepted_only`, and
-the six that do not say why.
+the eight that do not say why.
 
 | Tool | `accepted_only` in the advertised `inputSchema` | Forwarded as | Position |
 | --- | --- | --- | --- |
@@ -124,6 +127,7 @@ the six that do not say why.
 | `graph_health` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:444-453` is its whole schema) | — | excluded on purpose: a parameter that could hide one class would remove the only observability the report provides ([above](#the-health-report-measured-wide-and-served-on-both-transports)) |
 | `kg_maintenance` | absent (`packages/llmwiki-kg/ts/src/mcp/tools.ts:458-484` is its whole schema) | — | takes a Stack, a mode and an optional `confirm`, never a class: its three modes operate on stored rows, and none of them selects by verdict |
 | `list_contradictions` | absent (its whole schema is `stackId`, `packages/llmwiki-kg/ts/src/mcp/tools.ts`) | — | reads the contradiction rows, not graph rows: an entity finding and a relationship finding are both `kg_contradiction_findings` rows, and the table carries no verdict to narrow |
+| `resolve_contradiction` | absent (its whole schema is `stackId`, `findingId` and `status`, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts`) | — | writes the contradiction rows, not graph rows: it records a status and an instant on one `kg_contradiction_findings` row and returns no rows to narrow |
 
 All three descriptions are one string, `ACCEPTED_ONLY_DESCRIPTION`
 (`packages/llmwiki-kg/ts/src/mcp/tools.ts:61-64`), so the wording cannot drift between
@@ -675,10 +679,12 @@ maintenance — has to be reachable over MCP as well as over HTTP (S2), so the r
 names. Each states what it is NOT as plainly as what it is, because every one of them sits beside a
 sibling a client could mistake it for.
 
-A fourth — `list_contradictions` — arrived with the contradiction engine rather than with the
-flow-parity work, and it is documented in this section for the same reason: it sits beside
-`list_findings` and answers a different population, so a client that mistook one for the other
-would read lint findings where it asked for stored contradictions.
+Two more — `list_contradictions` and `resolve_contradiction` — arrived with the contradiction
+engine rather than with the flow-parity work, and they are documented in this section for the same
+reason: the reader sits beside `list_findings` and answers a different population, so a client that
+mistook one for the other would read lint findings where it asked for stored contradictions, and
+the resolver sits beside `accept_finding` and records a verdict about a row the lint does not
+derive, so a client that mistook one for the other would believe a contradiction had been repaired.
 
 #### `list_findings`: the bare list beside the report
 
@@ -732,9 +738,13 @@ the same table written by the same store, so a client filters on `class` and `ru
 choosing a tool.
 
 **Every column the row holds is served**, in the store's own order: `stackId`, `findingId`, `rule`,
-`threat`, `tier`, `class`, `subject`, `message`, `evidenceFingerprint`, `status`, `runs`,
-`firstSeenAt`, `lastSeenAt`. Nothing is invented: the model's confidence, its explanation and its
-raw answer are dropped BEFORE persistence, so a field for them would be a value no row holds.
+`threat`, `tier`, `class`, `subject`, `message`, `evidenceFingerprint`, `status`, `resolvedAt`,
+`runs`, `firstSeenAt`, `lastSeenAt`. Nothing is invented: the model's confidence, its explanation
+and its raw answer are dropped BEFORE persistence, so a field for them would be a value no row
+holds, and `resolvedAt` is the row's own `resolved_at` — `null` while the finding is still only
+`reported`, and the instant a human's verdict was recorded afterwards. It is NOT `lastSeenAt`
+under another name: that column moves on every re-assessment, which answers "when did the graph
+last disagree" rather than "when did a person settle it".
 
 **The answers, told apart.** An empty array means this Stack's assessment has stored no
 contradiction, which is a successful answer; a Stack id that names NO row is refused with the
@@ -742,6 +752,53 @@ resolver's own sentence instead, because `[]` for a Stack that does not exist wo
 contradiction-free Stack that is not there. Over HTTP that refusal is the sibling routes' `404`, and
 an id that is not a UUID is the router's `422`. No LLM call is made on either transport and nothing
 is written.
+
+#### `resolve_contradiction`: the verdict a human records
+
+`resolve_contradiction` records a human's decision about **one stored contradiction finding**: a
+`status` and the instant, and nothing else (`packages/llmwiki-kg/ts/src/mcp/resolve-contradiction.ts`
+is the handler, `packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts` its registry entry, and
+`packages/llmwiki-kg/ts/src/mcp/dispatch.ts` its dispatch arm). Its HTTP twin is
+`POST /stacks/:stackId/contradictions/:findingId/resolve`
+(`packages/llmwiki-kg/ts/src/routes/stacks-contradictions.ts`), and both go through ONE writer,
+`resolveContradictionFinding` (`packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts`).
+
+**The statuses are a closed union, not a database constraint.**
+`reported | keep_both | mark_disputed | supersede | reject_claim | request_more_evidence |
+human_review` is the column's vocabulary (`ContradictionFindingStatus`), and only the SIX verdicts
+are accepted as a resolution: `reported` names the state before any human decided, so resolving a
+row back to it is refused. The table carries no `check` constraint on purpose — a new one over live
+rows is a migration failure waiting for the first value an older derivation left behind — so the
+union is enforced by the type system and by the two boundaries that parse a caller's input: an MCP
+`status` outside the six is an argument error, and an HTTP body naming one is a `422` on
+`["body", "status"]`.
+
+**It records a decision; it never applies one.** No entity, no relationship and no version is
+deleted, rewritten or re-versioned by this call: `supersede` and `reject_claim` are names for what a
+human decided, and the graph is untouched. A client that read `supersede` as "apply the
+supersession" would report a repair that never happened.
+
+**A second resolution is refused, and the first verdict stands.** Only a row still in `reported`
+can be resolved — the transition rule lives in the `UPDATE`'s own predicate
+(`and status = 'reported'`), so two concurrent calls cannot both win — and a second call answers
+`already_resolved`, naming the verdict that is recorded, rather than overwriting a decision nobody
+can reconstruct. An id no row carries answers `finding_not_found`; both refusals are payloads with
+`isError` unset over MCP, and over HTTP they are `409` and `404` carrying the tool's own sentence in
+`detail`. A recorded verdict answers `200` with the payload itself, exactly as the two transports
+serve it.
+
+**No `resolved_by`, and the absence is a decision.** Nothing on either transport authenticates an
+ACTOR: the HTTP surface checks a shared API key (`packages/llmwiki-kg/ts/src/auth.ts`), which names
+no person, and MCP carries no caller identity at all. A `text` column filled from the request would
+hold whatever a client typed and would read later as evidence of who decided, which these surfaces
+cannot establish. The column arrives when actor identity does.
+
+**The policy is not consulted here, and it never will be by itself.**
+`proposeResolution` (`packages/llmwiki-kg/ts/src/core/lint/contradiction-policy.ts`) is a pure,
+deterministic, non-LLM function that RECOMMENDS a status from the row's `runs`: three or more
+sightings recommend `human_review`, exactly one recommends `request_more_evidence`, and anything
+else recommends `mark_disputed`. It writes nothing and this surface never calls it — a machine does
+not close a disagreement between people — which is also why nothing here is wired to it yet.
 
 #### `graph_health`: the report the route serves, reachable over MCP
 

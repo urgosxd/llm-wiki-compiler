@@ -1,0 +1,107 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/mcp/contradiction-tools.ts
+ * @description The contradiction pair of the registry: `list_contradictions` reads the stored rows
+ * and `resolve_contradiction` records a human's verdict about one of them.
+ *
+ * ## Why these two are one slice and not two entries in `tools.ts`
+ *
+ * They are one population read and written, and the registry file had no room left for a twelfth
+ * entry: `tools.ts` is one file under the same size budget as everything else, so the slice that
+ * was about to double in size moved out whole rather than having its prose squeezed. Nothing here
+ * composes a payload or touches a database — a description and an input schema are the whole
+ * contract a client reads, and the handlers live in `./contradictions.ts` and
+ * `./resolve-contradiction.ts`.
+ *
+ * ## Why the two descriptions say what they are NOT
+ *
+ * `list_contradictions` must not be mistaken for `list_findings` (derived, re-computable lint
+ * findings) and `resolve_contradiction` must not be mistaken for `accept_finding` (a decision about
+ * a finding the lint derives) NOR for a repair: it records a status and an instant and changes
+ * nothing about the graph. A client that read `supersede` as "apply the supersession" would report
+ * a graph change that never happened, so the field list and the sentence about what is not touched
+ * are the contract, in the description, before the first call.
+ */
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+
+import { RESOLUTION_STATUSES } from "../core/lint/contradiction-store.js";
+import { REQUIRED_STACK_DESCRIPTION } from "./tool-description.js";
+
+/**
+ * The `list_contradictions` description: the STORED contradictions, in both shapes, and nothing new.
+ *
+ * The field list is spelled out because it is the whole reason the tool exists: the table was
+ * write-only, so a client could not name a single one of these columns. "Both shapes" is stated
+ * because the two rules write the same table — an edge pair as `relationship`, a node as `entity` —
+ * and a client that expected one tool per shape would look for a transport that does not exist.
+ * The last sentence separates the empty answer from a refusal, as `list_findings` does.
+ */
+const LIST_CONTRADICTIONS_DESCRIPTION =
+  "List the contradiction findings one AKS Knowledge Stack has STORED, as a JSON array of rows: findingId, rule, threat, tier, class, subject, message, evidenceFingerprint, status, resolvedAt, runs, firstSeenAt and lastSeenAt." +
+  " Both shapes come from one table - an edge pair as class relationship and a node as class entity - and nothing is re-judged: no LLM call is made and nothing is written." +
+  " An empty array means no assessment stored a contradiction for this Stack, which is a successful answer. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
+ * The `resolve_contradiction` description: a recorded verdict, the three refusals, and no repair.
+ *
+ * The statuses are listed because they are the argument's whole vocabulary and the union that holds
+ * them lives in a source file a client cannot read. `reported` is absent from that list for the
+ * reason the resolver's own module comment gives: it is the state before a verdict, not one.
+ *
+ * The last two sentences are the ones a client must read before it calls: this records and does not
+ * apply, and it never overwrites a verdict a human already reached.
+ */
+const RESOLVE_CONTRADICTION_DESCRIPTION =
+  "Record a human's verdict about one contradiction finding a Stack has STORED: status is one of " +
+  RESOLUTION_STATUSES.join(", ") +
+  "." +
+  " It writes only that status and the instant it was recorded, and it records a decision rather than" +
+  " applying one: no entity, no relationship and no version is deleted, rewritten or re-versioned," +
+  " so supersede and reject_claim name what a human decided and change nothing by themselves." +
+  " A finding that no row of the Stack carries is refused, and so is one a human already resolved" +
+  " - the first verdict stands, because a recorded decision is not overwritten by a later call." +
+  " No LLM call is made. " +
+  REQUIRED_STACK_DESCRIPTION;
+
+/**
+ * The two contradiction entries, spliced into the registry by `./tools.ts`.
+ *
+ * Declared here rather than inlined there so the pair stays readable and the registry file stays
+ * inside its own size budget; the ORDER inside the array is their registration order.
+ */
+export const CONTRADICTION_TOOLS: readonly Tool[] = [
+  {
+    name: "list_contradictions",
+    description: LIST_CONTRADICTIONS_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: { stackId: { type: "string", description: REQUIRED_STACK_DESCRIPTION } },
+      required: ["stackId"],
+    },
+  },
+  {
+    name: "resolve_contradiction",
+    description: RESOLVE_CONTRADICTION_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      properties: {
+        stackId: {
+          type: "string",
+          description: REQUIRED_STACK_DESCRIPTION,
+        },
+        findingId: {
+          type: "string",
+          description:
+            "The `kgf:` id one `list_contradictions` row carried. Required: it names the STORED" +
+            " row, which is the only source of truth about that contradiction.",
+        },
+        status: {
+          type: "string",
+          description: `The verdict to record. One of ${RESOLUTION_STATUSES.join(", ")}.`,
+          enum: [...RESOLUTION_STATUSES],
+        },
+      },
+      required: ["stackId", "findingId", "status"],
+    },
+  },
+];

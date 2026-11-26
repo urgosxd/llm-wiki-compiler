@@ -182,26 +182,28 @@ describe("listTools", () => {
       "kg_maintenance",
       "list_link_candidates",
       "list_contradictions",
+      "resolve_contradiction",
     ]);
   });
 
-  it("advertises eleven tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, list_link_candidates and list_contradictions", () => {
-    // Guards the exact staleness documented in the module header: four of the eleven
+  it("advertises twelve tools: four mirrored from Python, plus lint_kg, accept_finding, the three graph operations, the three row readers and the contradiction resolver", () => {
+    // Guards the exact staleness documented in the module header: four of the twelve
     // are `Tool(...)` literals in the Python source, where the prose says three; the
     // rest — `lint_kg`, `accept_finding`, `list_findings`, `graph_health`,
-    // `kg_maintenance`, `list_link_candidates` and `list_contradictions` — have no
-    // Python counterpart at all. `list_contradictions` is LAST, and the reason is the
-    // one this pin is for: the contradiction table was write-only until it existed, so
-    // the findings the engine stores after the compile commits had no reader.
-    // Do not align these by editing the code.
-    expect(MCP_TOOLS).toHaveLength(11);
+    // `kg_maintenance`, `list_link_candidates`, `list_contradictions` and
+    // `resolve_contradiction` — have no Python counterpart at all. The contradiction
+    // READER and RESOLVER are the last two, and the reason is the one this pin is for:
+    // the contradiction table was write-only until the reader existed, and its `status`
+    // column had no writer until the resolver did — so both halves of a finding's life
+    // are reachable over this surface. Do not align these by editing the code.
+    expect(MCP_TOOLS).toHaveLength(12);
     expect(MCP_TOOLS.filter((tool) => tool.name === "list_stacks")).toHaveLength(1);
   });
 
   it("returns a fresh array so a caller cannot mutate the registry", () => {
     const first = listTools();
     first.pop();
-    expect(listTools()).toHaveLength(11);
+    expect(listTools()).toHaveLength(12);
   });
 
   it("requires stackId on all three graph tools", () => {

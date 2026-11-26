@@ -38,7 +38,7 @@
  *
  * ## Why the expectation is derived from the union instead of written out
  *
- * The rule under test is "the union, minus the tools only the graph declares", not "these 14
+ * The rule under test is "the union, minus the tools only the graph declares", not "these 16
  * strings". Derived, the case keeps expressing that rule when a wiki tool is added; the count and
  * the explicit absence assertions below keep it from passing by accident. `list_stacks` stays,
  * because the union answers it from the wiki (see `UNION_YIELDS_TO_WIKI`).
@@ -51,7 +51,7 @@ import { testDotenvEnv } from "../fixtures/test-dotenv.js";
 import { EXPECTED_UNION_TOOLS } from "./union-inventory.js";
 import { postMcpRpc } from "./mcp-http-probe.js";
 
-/** The ten tools whose only implementation is the graph MCP surface. */
+/** The eleven tools whose only implementation is the graph MCP surface. */
 const GRAPH_ONLY_TOOLS: readonly string[] = [
   "accept_finding",
   "get_entities",
@@ -62,6 +62,9 @@ const GRAPH_ONLY_TOOLS: readonly string[] = [
   "list_findings",
   "list_link_candidates",
   "query_stack",
+  // The contradiction resolver: it writes `kg_contradiction_findings` through the graph package's
+  // own handle, so a graph-free deployment withholds it exactly as it withholds the reader.
+  "resolve_contradiction",
   "traverse_stack",
 ];
 
@@ -113,7 +116,7 @@ async function readNoGraphInventory(projectRoot: string): Promise<{ names: strin
 describe("host --no-graph advertises no graph tool", () => {
   const root = useMcpRoot("no-graph-");
 
-  it("lists exactly the wiki tools, with the ten graph tools absent", async () => {
+  it("lists exactly the wiki tools, with the eleven graph tools absent", async () => {
     const { names, stderr } = await readNoGraphInventory(root.value);
     expect(names, `--no-graph inventory; stderr: ${stderr}`).toEqual(EXPECTED_NO_GRAPH_TOOLS);
     expect(names).toHaveLength(EXPECTED_NO_GRAPH_TOOLS.length);

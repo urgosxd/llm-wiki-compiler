@@ -6,7 +6,7 @@
  *
  * Two suites assert the same inventory for different reasons: `one-image-both-mcp-surfaces`
  * because the union's CONTENT is the feature (S3), and `mcp-auth-policy` because an authenticated
- * request must reach that same surface rather than a reduced one (S5). Two copies of a 26-name
+ * request must reach that same surface rather than a reduced one (S5). Two copies of a 27-name
  * array drift the moment a tool is added, and the copy that drifts silently weakens whoever kept
  * it — so the literal lives here and both suites import it.
  *
@@ -16,12 +16,12 @@
 
 /**
  * The union the one image must advertise, sorted: the 16 wiki tools this server registers plus the
- * eleven KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
- * implementation is the one that answers, so the union is 26 names and not 27. The three KG
+ * twelve KG tools, minus the duplicate — `list_stacks` is a name collision, and the wiki
+ * implementation is the one that answers, so the union is 27 names and not 28. The three KG
  * additions the flow-parity work made are `list_findings`, `graph_health` and `kg_maintenance`;
- * `list_contradictions` came later, with the contradiction engine, and is here for the same
- * reason — it is served by this image, so an inventory that omitted it would be a lie about the
- * surface.
+ * `list_contradictions` and `resolve_contradiction` came later, with the contradiction engine —
+ * the reader and the resolver of the rows it persists — and are here for the same reason: both are
+ * served by this image, so an inventory that omitted either would be a lie about the surface.
  *
  * SORTED IS LOAD-BEARING, not cosmetic. The union advertises in registration order (wiki tools
  * first, then this package's registry order, which puts `lint_kg` before `accept_finding` and both
@@ -58,6 +58,10 @@ export const EXPECTED_UNION_TOOLS: readonly string[] = [
   "query_stack",
   "query_wiki",
   "read_page",
+  // The WRITE half of the contradiction surface: `list_contradictions` reads the stored rows and
+  // this records a human's verdict about one of them (`mcp/resolve-contradiction.ts`), on both
+  // transports. It applies nothing to the graph.
+  "resolve_contradiction",
   "resolve_pending_resolution",
   "run_eval",
   "search_pages",

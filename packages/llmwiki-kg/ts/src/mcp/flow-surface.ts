@@ -67,6 +67,7 @@
  */
 
 import type { Threat } from "@repo/foundation";
+import { CONTRADICTION_SURFACE, KG_OUT_OF_FLOW_TOOLS } from "./flow-surface-out-of-flow.js";
 
 /** The twelve flow operation ids of `odd/tasks/flow-surface-parity.md` S1, as this dimension spells them. */
 export type FlowOperationId =
@@ -199,9 +200,11 @@ const MEDIUM_IS_MCP_ONLY =
  * declared here so it is not mistaken for a missing tool.
  */
 const NO_MCP_INGEST_GATE =
-  "The graph dimension registers no MCP ingest tool: the ten names in MCP_TOOLS" +
-  " (packages/llmwiki-kg/ts/src/mcp/tools.ts) are query_stack, traverse_stack, get_entities," +
-  " list_stacks, lint_kg, accept_finding, list_findings, graph_health, kg_maintenance and list_link_candidates, and ingest" +
+  "The graph dimension registers no MCP ingest tool: every name in MCP_TOOLS" +
+  " (packages/llmwiki-kg/ts/src/mcp/tools.ts) is a query, inspection, lint, reader, resolver or" +
+  " maintenance tool (query_stack, traverse_stack, get_entities, list_stacks, lint_kg," +
+  " accept_finding, list_findings, graph_health, kg_maintenance, list_link_candidates," +
+  " list_contradictions and resolve_contradiction), and ingest" +
   " arrives over MCP through the wiki's ingest_source, which writes through the configured" +
   " dimensions port (packages/api/src/host/server.ts). The graph's ingest and compile routes" +
   " (packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185 and :189) are the indexer's own phases," +
@@ -239,25 +242,6 @@ const NO_GRAPH_RESOLUTION_STORE =
   " (packages/llmwiki-kg/ts/src/mcp/accept-finding.ts), or by fixing the graph. The store and its" +
   " list/justify/reject endpoints belong to the WIKI ingest's hold" +
   " (packages/api/src/host/api-resolutions.ts:299).";
-
-/**
- * What serves `contradiction_cases` in this dimension, now that the persisted rows have a reader.
- *
- * The word "cases" is the flow's; the ROWS are `kg_contradiction_findings`, the table the semantic
- * engine writes in a second transaction after the compile commits. Until this unit nothing read
- * that table back in production — `readContradictionFindings` had no caller and
- * `mcp/contradictions.ts` did not exist — so the operation was declared unreachable on both
- * transports, truthfully at the time and a lie the moment the reader landed. Both shapes arrive
- * through the one reader: an edge pair as `class: "relationship"` and a node as `class: "entity"`.
- */
-const CONTRADICTION_READER =
-  "Both transports serve the STORED contradiction findings of one Stack, through ONE reader:" +
-  " readContradictionFindings (packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts) behind" +
-  " list_contradictions (packages/llmwiki-kg/ts/src/mcp/contradictions.ts) and its HTTP twin" +
-  " GET /stacks/:stackId/contradictions (packages/llmwiki-kg/ts/src/routes/stacks-contradictions.ts)." +
-  " Both shapes come from the same table: kg.semantic-contradiction writes a relationship pair and" +
-  " kg.semantic-node-conflict / kg.semantic-type-mismatch write an entity. A Stack whose assessment" +
-  " has stored nothing answers an empty array, and nothing is re-judged on the read path.";
 
 /**
  * Why page overrides appear on neither transport of either dimension.
@@ -459,10 +443,13 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       id: "contradiction_cases",
       tier: "HIGH",
       reachableToday: true,
-      evidence: CONTRADICTION_READER,
+      evidence: CONTRADICTION_SURFACE,
       http: {
         kind: "present",
-        routes: [{ method: "GET", path: "/stacks/:stackId/contradictions" }],
+        routes: [
+          { method: "GET", path: "/stacks/:stackId/contradictions" },
+          { method: "POST", path: "/stacks/:stackId/contradictions/:findingId/resolve" },
+        ],
       },
       mcp: { kind: "present", tool: "list_contradictions" },
     },
@@ -541,37 +528,7 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       mcp: { kind: "absent", reason: NO_PAGE_OVERRIDE_STORE },
     },
   ]),
-  outOfFlow: frozenTools([
-    {
-      tool: "query_stack",
-      reason:
-        "Reads the graph the flow already produced (a query over entities and relationships); it" +
-        " inspects flow output and is not a step that produces, lints or decides anything.",
-    },
-    {
-      tool: "traverse_stack",
-      reason:
-        "Walks relationships from a starting entity; a read path over the stored graph, not a" +
-        " flow operation.",
-    },
-    {
-      tool: "get_entities",
-      reason:
-        "Looks entities up by name or filter; a read path over the stored graph, not a flow" +
-        " operation.",
-    },
-    {
-      tool: "list_stacks",
-      reason:
-        "Stack provisioning and discovery: stacks are created and listed so a flow can be run" +
-        " against one, which is setup rather than a step of the ingest to findings flow.",
-    },
-    {
-      tool: "list_link_candidates",
-      reason:
-        "Proposes page links from the Stack's stored evidence: a read path over the rows the flow already produced, not a step.",
-    },
-  ]),
+  outOfFlow: frozenTools(KG_OUT_OF_FLOW_TOOLS),
   outOfFlowRoutes: frozenRouteGroups([
     {
       routes: [

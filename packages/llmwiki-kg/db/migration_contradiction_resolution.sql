@@ -1,0 +1,43 @@
+-- ============================================================
+-- Migration: the contradiction resolution timestamp
+-- ============================================================
+-- Run once against an existing database, after `schema.sql` and after
+-- `migration_contradiction_findings.sql`, or -- which is what an operator actually does -- let
+-- `scripts/apply-schemas.sh` apply it in the order that file registers.
+--
+--   docker compose exec -T db psql -U aks -d aks -f /path/to/this/file
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, in the same idempotent form and with the same
+-- effect. `schema.sql` is the container's own init script, so a fresh volume gets this column from
+-- it and never runs this file; this file is the upgrade a database that already exists needs. Keep
+-- both in step, for the reason `migration_claim_supersession.sql` states.
+--
+-- ## Why a NEW file instead of an edit to `migration_contradiction_findings.sql`
+--
+-- That file has already run on every database that holds findings, so adding a column to its
+-- `create table` would change nothing there: the table exists, `create table if not exists` is a
+-- no-op, and the upgraded deployment would silently miss the column. A migration is a record of
+-- what ran, and the way to add to a table is a later statement, which is the same reasoning
+-- `migration_claim_supersession.sql` gives for `stack_documents.superseded_at`.
+--
+-- ## What the column means, and what it deliberately is not
+--
+-- `resolved_at` non-null is the instant a human's verdict about the finding was recorded; null means
+-- the row is still `reported` and nobody has decided. ONE timestamp rather than a second flag, so
+-- the state and the instant cannot disagree: `status` says WHAT was decided and this says WHEN.
+-- `last_seen_at` cannot stand in for it -- that column moves on every re-assessment, which answers
+-- "when did the graph last disagree", a different question about the same row.
+--
+-- `resolved_by` is deliberately ABSENT. A provenance column is only worth having when something
+-- authenticates the actor, and nothing here does: this package's HTTP surface checks a shared API key
+-- (`packages/llmwiki-kg/ts/src/auth.ts`), which names no person, and the MCP surface carries no
+-- caller identity at all. A `text` column filled from the request would hold whatever a client typed
+-- and would read, later, as evidence of who decided -- a claim the surface cannot make. When actor
+-- identity exists on these transports, that column arrives with it.
+--
+-- ## Non-destructive by construction
+--
+-- One `add column if not exists`, nullable, no default, no backfill, no UPDATE, no rewrite of any
+-- row and no change to any other table. Re-running this file on an up-to-date database is a no-op,
+-- which is what lets `scripts/apply-schemas.sh` keep it in the list unconditionally.
+alter table kg_contradiction_findings add column if not exists resolved_at timestamptz;

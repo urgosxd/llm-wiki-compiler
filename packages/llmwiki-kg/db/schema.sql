@@ -952,6 +952,19 @@ create table if not exists kg_contradiction_findings (
     last_seen_at timestamptz not null default now(),
     primary key (stack_id, finding_id));
 
+-- When a human's verdict about the finding was recorded, and null while nobody has decided.
+-- A STATUS ALONE WOULD NOT SAY WHEN, and `last_seen_at` cannot stand in for it: that column moves on
+-- every re-assessment, so it answers "when did the graph last disagree" and not "when did a person
+-- settle it". Nullable with NO default, so the column is a catalog-only change that rewrites no row:
+-- every row that exists when this runs is `reported` by definition, which is exactly what null means.
+-- `migration_contradiction_resolution.sql` is the operator's copy of this statement, and a NEW file
+-- rather than an edit to `migration_contradiction_findings.sql` because a migration an operator
+-- already ran is never rewritten -- the same reason `migration_claim_supersession.sql` exists.
+-- No `resolved_by`: nothing on either transport carries an authenticated ACTOR (the HTTP surface
+-- checks a shared API key, and MCP has no caller identity at all), so a text column here would hold
+-- whatever a caller typed and would read as a provenance the surface cannot establish.
+alter table kg_contradiction_findings add column if not exists resolved_at timestamptz;
+
 -- Tenancy for the table above, in the same uniform id-only form every tenant relation uses.
 -- `migration_rls_tenancy.sql` lists the tables that existed when it was written, so this one would
 -- otherwise be the only `stack_id`-keyed relation in the schema with no policy -- and the tenant

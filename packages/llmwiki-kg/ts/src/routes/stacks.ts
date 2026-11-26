@@ -1,7 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { Router } from "express";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { z } from "zod";
 
 import {
   MissingStackColumnError,
@@ -18,11 +17,20 @@ import {
 import { StackCreate, StackResponse, StackUpdate } from "../dto.js";
 import type { StackResponseDto } from "../dto.js";
 import { bindCallerStack, bindCreatingStackDomain } from "../core/stack_resolver.js";
-import { apiError, pydanticString, pydanticUuid, toFastApiValidationError } from "../errors.js";
+import { apiError, toFastApiValidationError } from "../errors.js";
 import type { ApiError, ValidationFailure } from "../errors.js";
 import { acceptFinding } from "../mcp/accept-finding.js";
 import { lintKg } from "../mcp/lint-kg.js";
-import { listContradictions } from "../mcp/contradictions.js";
+import {
+  boundStackId,
+  parseFindingId,
+  parseStackId,
+  sendApiError,
+  sendValidationError,
+  stackRowExists,
+} from "./stack-request.js";
+import type { StackIdParse } from "./stack-request.js";
+import { listStackContradictions, resolveStackContradiction } from "./stacks-contradictions.js";
 import { toolPayload } from "./tool-payload.js";
 
 /**
@@ -159,70 +167,6 @@ function ontologyLiteral(ontology: unknown): SQL | null {
   return ontology === undefined || ontology === null
     ? null
     : sql`${JSON.stringify(ontology)}::jsonb`;
-}
-
-/**
- * Path-parameter validator for `:stackId`.
- *
- * Deliberately an object with the parameter's own name as its key, not the bare
- * {@link pydanticUuid} primitive. FastAPI reports a path parameter failure as
- * `loc: ["path", "stackId"]`, and `toFastApiValidationError` derives the tail
- * of `loc` from the Zod issue path. Parsing a bare primitive at the root would
- * leave that path empty and produce `loc: ["path"]`, so the value is wrapped in
- * a one-key object whose key *is* the parameter name.
- *
- * The wrapper also makes `input` come out right for free: the mapper reads it
- * from the same path, so it reports the raw `"not-a-uuid"` text rather than a
- * container.
- */
-const StackIdParams = z.object({ stackId: pydanticUuid() });
-
-/**
- * Path-parameter validator for `:findingId` on the acceptance route.
- *
- * A PRESENT-BUT-BLANK id is the argument error this route can actually receive over HTTP: an
- * absent segment cannot match the path at all, and a non-string cannot arrive through a URL. So
- * the constraint is "at least one non-space character", refused as Pydantic's
- * `string_pattern_mismatch` with `loc: ["path", "findingId"]`, and the finding-for-shape check
- * stays where the store keeps it — `malformed_finding_id:<value>` is a DOMAIN refusal (a
- * well-formed request about an id no report carries), answered 200 by the tool and by this route
- * alike (S4 of `odd/tasks/flow-surface-parity.md`).
- */
-const FindingIdParams = z.object({
-  findingId: pydanticString({ pattern: { regex: /\S/, source: "\\S" } }),
-});
-
-/** Result of validating the path parameter, before any SQL runs. */
-type StackIdParse =
-  | { readonly ok: true; readonly stackId: string }
-  | { readonly ok: false; readonly failure: ValidationFailure };
-
-/**
- * Validates `:stackId` the way FastAPI's `UUID` path parameter does.
- *
- * Resolves to the canonical lowercase hyphenated UUID, which is what Pydantic
- * serializes — so the 404 detail always carries the normalized form even when
- * the client sent the simple, braced, `urn:uuid:` or uppercase variant.
- */
-function parseStackId(raw: unknown): StackIdParse {
-  const parsed = StackIdParams.safeParse({ stackId: raw });
-  if (!parsed.success) {
-    return {
-      ok: false,
-      failure: toFastApiValidationError(parsed.error, "path", { stackId: raw }),
-    };
-  }
-  return { ok: true, stackId: parsed.data.stackId };
-}
-
-/** Sends an `HTTPException`-shaped body: `{"detail": "<message>"}`. */
-function sendApiError(res: Response, error: ApiError): void {
-  res.status(error.status).json(error.body);
-}
-
-/** Sends a `RequestValidationError`-shaped body: `{"detail": [...]}`. */
-function sendValidationError(res: Response, failure: ValidationFailure): void {
-  res.status(failure.status).json(failure.body);
 }
 
 /**
@@ -418,54 +362,6 @@ async function listStacks(
 }
 
 /**
- * Validates `:stackId` and binds it as the caller's own reference, in that order.
- *
- * Every handler whose route carries a path id does both, so both happen here once.
- * The order is the contract: validating first keeps a malformed id a 422 instead of
- * the unbound 404 a lookup would answer, and binding before the query is what lets
- * the `stacks` read policy see the row at all — it matches only the bound tenant, so
- * an unbound lookup answers 404 for a Stack that exists. `:stackId` is the caller's
- * own reference and the query's own filter, so binding it grants nothing extra.
- *
- * @param req - The request, for its `:stackId` path parameter.
- * @param res - The response a validation failure is written to.
- * @param tx - The transaction the request runs in; the binding is per transaction.
- * @returns The canonical id, or `undefined` when this call already answered 422.
- */
-async function boundStackId(
-  req: Request,
-  res: Response,
-  tx: Database,
-): Promise<string | undefined> {
-  const stackId = parseStackId(req.params["stackId"]);
-  if (!stackId.ok) {
-    sendValidationError(res, stackId.failure);
-    return undefined;
-  }
-  await bindCallerStack(tx, stackId.stackId, null);
-  return stackId.stackId;
-}
-
-/**
- * Validates `:findingId` the way the acceptance route needs it.
- *
- * @param raw - The path parameter as Express decoded it.
- * @returns The id, or the 422 body to answer with.
- */
-function parseFindingId(raw: unknown): FindingIdParse {
-  const parsed = FindingIdParams.safeParse({ findingId: raw });
-  if (!parsed.success) {
-    return { ok: false, failure: toFastApiValidationError(parsed.error, "path", { findingId: raw }) };
-  }
-  return { ok: true, value: parsed.data.findingId };
-}
-
-/** Result of validating `:findingId`, before the domain is consulted. */
-type FindingIdParse =
-  | { readonly ok: true; readonly value: string }
-  | { readonly ok: false; readonly failure: ValidationFailure };
-
-/**
  * `POST /stacks/:stackId/lint` — the graph lint, report-only, as the `lint_kg` tool computes it.
  *
  * The lint itself is NOT here: `lintKg` is imported and its payload served, so the two transports
@@ -509,36 +405,6 @@ async function acceptStackFinding(req: Request, res: Response, tx: Database): Pr
     return;
   }
   res.json(toolPayload(await acceptFinding({ stackId, findingId: findingId.value }, { database: tx })));
-}
-
-/**
- * `GET /stacks/:stackId/contradictions` — the HTTP twin of `list_contradictions`.
- *
- * The read is not re-implemented here: `listContradictions` is imported and its payload served, the
- * way the lint route above serves `lint_kg`. Two surfaces, one reader — which is the whole contract
- * of this route, because a second query would be a second interpretation of
- * `kg_contradiction_findings`, free to disagree about a column, an order or a Stack's tenancy.
- *
- * The body IS the payload (`[{...}]`, or `[]`), not a `{content: [{type: "text"}]}` envelope: MCP
- * needs the envelope, HTTP does not, and a client that has read one transport already knows how to
- * read the other.
- *
- * A Stack no row carries is the sibling routes' own 404, worded exactly as `GET /stacks/:stackId`
- * words it. `[]` is a real answer — "this Stack's assessment stored nothing" — and returning it for
- * an id nothing holds would tell a caller its Stack has no contradictions when the Stack does not
- * exist. The check runs BEFORE the tool so the refusal arrives as a status, not as the tool's
- * `isError` text, which `toolPayload` rightly refuses to treat as a body.
- */
-async function listStackContradictions(req: Request, res: Response, tx: Database): Promise<void> {
-  const stackId = await boundStackId(req, res, tx);
-  if (stackId === undefined) {
-    return;
-  }
-  if (!(await stackRowExists(tx, stackId))) {
-    sendApiError(res, apiError(404, `Stack '${stackId}' not found`));
-    return;
-  }
-  res.json(toolPayload(await listContradictions({ stackId }, { database: tx })));
 }
 
 /** `GET /stacks/:stackId` — one Stack, or 404. */
@@ -715,24 +581,6 @@ async function updateStack(
 }
 
 /**
- * Does a row carry this id?
- *
- * Asked only after an inactivation matched nothing, which is the one moment "already
- * inactive" and "absent" look the same from the UPDATE's side. A `false` here is the 404;
- * a `true` is the idempotent no-op.
- *
- * @param tx - Transaction the request is running in.
- * @param stackId - A validated Stack id.
- * @returns True when a `stacks` row carries that id, whatever its `active` flag says.
- */
-async function stackRowExists(tx: Database, stackId: string): Promise<boolean> {
-  const rows = await tx.execute<{ id: string }>(
-    sql`select id from stacks where id = ${stackId}`,
-  );
-  return rows.length > 0;
-}
-
-/**
  * `DELETE /stacks/:stackId` — 204 with a genuinely empty body. The Stack is INACTIVATED.
  *
  * ## Why this is not a `delete`
@@ -827,9 +675,14 @@ export function createStacksRouter(
   // it is the twin of. Same router-level auth, same request transaction as their siblings.
   router.post("/:stackId/lint", deps.wrap(lintStack));
   router.post("/:stackId/findings/:findingId/accept", deps.wrap(acceptStackFinding));
-  // The persisted contradiction findings, served by the MCP reader's own payload
-  // (`routes/stacks-contradictions.ts`), so the two transports cannot disagree.
+  // The persisted contradiction findings and the verdict a human records about one: two handlers in
+  // one module (`routes/stacks-contradictions.ts`), each serving the MCP tool's own payload, so the
+  // two transports cannot disagree about a row, a column or a refusal.
   router.get("/:stackId/contradictions", deps.wrap(listStackContradictions));
+  router.post(
+    "/:stackId/contradictions/:findingId/resolve",
+    deps.wrap(resolveStackContradiction),
+  );
 
   // Last, so it sees what any route above threw. See {@link handleMissingMigration} for
   // why the missing-migration refusal is answered here and nowhere else.
