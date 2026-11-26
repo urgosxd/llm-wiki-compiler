@@ -47,7 +47,7 @@
  * No sixth site exists: `core/lint/duplicate-entity-axis.ts` and
  * `core/lint/type-composition-axis.ts` declare no rule id at all, and the one remaining rule
  * filter in the package (`routes/ingest/compile-verdict-refusal-fixtures.ts:263`) builds a
- * fixture, not an axis. The two rules left over are the absences below.
+ * fixture, not an axis. The three rules left over are the absences below.
  *
  * Read-only data: no statement, no handle, nothing that can differ between two runs.
  */
@@ -65,6 +65,7 @@ import {
 import { TYPE_UNDECLARED_AXIS, TYPE_UNUSED_AXIS } from "../core/lint/type-consistency-axis.js";
 import {
   KG_RELATIONSHIP_CYCLE_RULE,
+  KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
 import { KG_SEMANTIC_CONTRADICTION_RULE } from "../core/lint/semantic-contradiction.js";
@@ -107,7 +108,7 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * `Record<RuleId, …>` rather than a `Partial`, so a new rule id is a compile error here until its
  * axis or its absence is declared.
  *
- * The five absences carry the reasons S2 requires, and each is grounded in the emitting code:
+ * The six absences carry the reasons S2 requires, and each is grounded in the emitting code:
  *
  * `kg.relationship-unattributed-result` is emitted by the shapes adapter over a result it could
  * not resolve — the builder is `core/rdf/rules.ts:132` and the results are folded into
@@ -115,6 +116,16 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * this projection does not hold. The prose justification is `core/rdf/rules.ts:16-29`, which says
  * the same thing in the module that owns the id: it is "a diagnostic about coverage, never a
  * verdict about a declaration, so it names no axis of its own".
+ *
+ * `kg.relationship-required-missing` is the third shapes-engine rule
+ * (`core/rdf/rules.ts`, emitted from `core/rdf/validate.ts` for a result whose constraint component
+ * is min-count or max-count). No axis in this report measures a DECLARED CARDINALITY: every record
+ * the report composes counts a population of stored rows beside a fixed question (`A5` connectivity,
+ * `A6` co-occurrence without an edge, `A8` the declaration's own types, `A9` the pairs a type
+ * admits, `A10` the paths a type may close), while this rule asks whether one Stack meets a count
+ * ITS OWN ontology states. A denominator for it would have to be "entities of a declared type",
+ * which no shipped record measures, and inventing an axis whose population nothing else reads would
+ * put a number in an operator's report that answers a question the report never asked.
  *
  * `kg.ontology-acyclicity-undeclared` is declared at `core/lint/type-consistency.ts:92` and
  * emitted at `:241` by `acyclicityFindings` (`:265`), which fires only while the declaration names
@@ -145,6 +156,16 @@ export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
   [KG_TYPE_UNDECLARED_RULE]: { kind: "axis", axis: TYPE_UNDECLARED_AXIS },
   [KG_TYPE_UNUSED_RULE]: { kind: "axis", axis: TYPE_UNUSED_AXIS },
   [KG_RELATIONSHIP_CYCLE_RULE]: { kind: "axis", axis: GRAPH_CYCLES_AXIS },
+  [KG_RELATIONSHIP_REQUIRED_MISSING_RULE]: {
+    kind: "absence",
+    reason:
+      "it states that one Stack's stored graph does not meet a count its own ontology declares " +
+      "(core/rdf/rules.ts, attributed at core/rdf/validate.ts from a min-count or max-count " +
+      "component), and no shipped axis measures a declared cardinality: A5 counts connectivity, " +
+      "A6 co-occurrence, A8 the declaration's own types, A9 the pairs a type admits and A10 the " +
+      "paths it may close, so the only denominator this rule could be counted beside is a " +
+      "population of entities of one declared type that no record measures",
+  },
   [KG_RELATIONSHIP_UNATTRIBUTED_RULE]: {
     kind: "absence",
     reason:

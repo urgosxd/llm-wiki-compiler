@@ -517,10 +517,21 @@ describe("the declared surface matches the real one", () => {
  * it stays green while both copies say the same false thing. So the words are pinned, and then the
  * words are held to the declaration the shipped sources actually carry.
  */
-const RULE_TREES = ["packages/wiki/src/linter", "packages/llmwiki-kg/ts/src/core/lint"] as const;
+const RULE_TREES = [
+  "packages/wiki/src/linter",
+  "packages/llmwiki-kg/ts/src/core/lint",
+  "packages/llmwiki-kg/ts/src/core/rdf",
+] as const;
 
-/** A `threat` field set to the blocking value, however the quotes are spelled. */
-const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']/;
+/**
+ * The blocking value, however a rule declares it: as a `threat` field, or as the typed constant a
+ * rule exports for its own finding to read.
+ *
+ * The second alternation is not a convenience: the rule that declares the tier today writes it as a
+ * constant (`KG_RELATIONSHIP_REQUIRED_MISSING_THREAT`), so a pattern matching only the inline field
+ * would report one declaring module while a second shipped one sat in the tree beside it.
+ */
+const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']|THREAT\s*(?::\s*Threat\s*)?=\s*["']HIGH["']/;
 
 /**
  * The live control: a tier DECLARED as tolerable, in the constant shape the demoted rule writes it
@@ -584,19 +595,22 @@ describe("the declarations state the blocking tier the code now has", () => {
     expect(sentence).toMatch(/human review/);
   });
 
-  it("agrees with the census: exactly one shipped module spells the blocking value", async () => {
+  it("agrees with the census: exactly two shipped modules spell the blocking value", async () => {
     const high = await scanRuleTrees(DECLARED_HIGH);
     // The file list, not a match count: a rule that promotes itself fails naming its path, and the
     // false claim above is what makes this census worth taking. Written out rather than derived from
     // `high.matching`, so a module that takes the tier must be added here in that same commit.
     expect(high.matching).toEqual([
-      // The DECIDER, and the only file that spells the value any more. The engine-honesty unit (S3)
-      // made the blocking tier a DERIVED value rather than a literal on a rule's findings:
-      // `judgedThreat` returns it for an `error` the model was confident about, and
-      // `kg.semantic-contradiction` spreads that result onto its findings without naming the tier
-      // itself. ONE place can decide a block, which is what this list is here to keep true while the
-      // register sentence above is deferred (S2).
+      // The DECIDER. The engine-honesty unit (S3) made the blocking tier a DERIVED value rather
+      // than a literal on a rule's findings: `judgedThreat` returns it for an `error` the model was
+      // confident about, and `kg.semantic-contradiction` spreads that result onto its findings
+      // without naming the tier itself.
       "packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts",
+      // And the RULE that DECLARES it, which is the second kind of producer: a deterministic rule
+      // whose declaration states it as a typed constant (`KG_RELATIONSHIP_REQUIRED_MISSING_THREAT`
+      // on `kg.relationship-required-missing`). The sentence pinned above is deferred and still says
+      // no shipped rule declares the tier; this list is where the code's answer is measured.
+      "packages/llmwiki-kg/ts/src/core/rdf/rules.ts",
     ]);
     // NON-VACUITY over the same population: the rule the sentence names declares the tolerable value
     // in a real file, so the list above is a statement about the TIER and not about a reader that

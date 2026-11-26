@@ -33,11 +33,27 @@
  * the absence arm and the grounded reason beside every rule an axis does measure. The claim and the
  * code that makes it testable sit one import apart, so a reader who doubts the sentence can run the
  * suite that pins it instead of trusting the prose.
+ *
+ * ## Why a missing declared requirement is a third rule here, and not an A9 verdict either
+ *
+ * A9 says a pair is forbidden; `kg.relationship-unattributed-result` says this projection could not
+ * resolve a result. A missing requirement says something neither can: the Stack DECLARED that an
+ * entity of this type must carry N relationships of that type, and this entity carries fewer. Its
+ * subject is an ENTITY rather than a pair or a node, so folding it into either neighbour would
+ * serve a sentence under a rule id that does not describe it — a consumer filtering on A9's id
+ * would receive entity findings under a relationship verdict.
+ *
+ * The rule DECLARES `HIGH` rather than inheriting it
+ * (`odd/tasks/ontology-cardinality-requirements.md` S2): `threatForSeverity` fills only what a rule
+ * left absent, so a declared value wins, and the judgement is that a requirement a human wrote and
+ * the graph does not meet is grave AND reproducible rather than semantic. The tier stays
+ * `deterministic`: shapes generated from the declaration over stored rows, no model, no entailment.
  */
 import type { Threat } from "@repo/foundation";
 
 import type { KgFinding, KgSeverity, KgTier } from "../lint/findings.js";
 import type { RelationshipConstraint } from "../ontology.js";
+import type { RelationshipRequirement } from "../ontology-requirements.js";
 
 /** S4's rule id: a pair the ontology does not permit for that relationship type. */
 export const KG_RELATIONSHIP_DOMAIN_RANGE_RULE = "kg.relationship-domain-range";
@@ -157,6 +173,108 @@ export const KG_RELATIONSHIP_UNATTRIBUTED_TIER: KgTier = "deterministic";
  * Same shape and same reason as A9's: the census reads the decision, and the builder spreads it.
  */
 export const KG_RELATIONSHIP_UNATTRIBUTED_THREAT: Threat | undefined = undefined;
+
+/** The rule id for an entity that does not carry the relationship count its ontology requires. */
+export const KG_RELATIONSHIP_REQUIRED_MISSING_RULE = "kg.relationship-required-missing";
+
+/**
+ * The severity that rule speaks at: the wiki's vocabulary for "bad if true".
+ *
+ * `error` rather than `warning` because the finding is not a defect in coverage or a debatable
+ * pair — the Stack stated a requirement in its own declaration, and the stored graph does not meet
+ * it. It is the same severity every `error` in this package carries, and the tier is what makes it
+ * reproducible rather than judged.
+ */
+export const KG_RELATIONSHIP_REQUIRED_MISSING_SEVERITY: KgSeverity = "error";
+
+/** The rule's provenance tier: shapes generated from the declaration, so it reproduces. */
+export const KG_RELATIONSHIP_REQUIRED_MISSING_TIER: KgTier = "deterministic";
+
+/**
+ * The threat the rule DECLARES, which is `HIGH` — the blocking class, written rather than derived.
+ *
+ * S2 of `odd/tasks/ontology-cardinality-requirements.md` chose this over the `LOW` its severity
+ * would otherwise derive: an unmet declared requirement refuses every compile of the Stack, and a
+ * threat nobody acts on would leave the compile reporting a graph as cleared while the declaration
+ * says it is not. Typed `Threat` rather than `Threat | undefined` so the declaration cannot be
+ * mistaken for the omission beside it, and consumed through an object property the census reads.
+ */
+export const KG_RELATIONSHIP_REQUIRED_MISSING_THREAT: Threat = "HIGH";
+
+/** One entity that does not carry what the declaration requires of it, and what it carries. */
+export interface RequirementViolation {
+  /** The entity's stored name, which is the finding's subject. */
+  readonly entityName: string;
+  /** The entity's own declared type, which may be a SUBTYPE of the requirement's type. */
+  readonly entityType: string;
+  /** The requirement the entity does not meet, as the declaration states it. */
+  readonly requirement: RelationshipRequirement;
+  /** How many distinct targets the entity's edges of that type reach today. */
+  readonly observed: number;
+}
+
+/**
+ * The noun for the edge count, so a count of one does not read as "1 relationships".
+ *
+ * @param observed - How many targets the entity reaches.
+ * @returns The singular or the plural.
+ */
+function edgeNoun(observed: number): string {
+  return observed === 1 ? "relationship" : "relationships";
+}
+
+/**
+ * The sentence one requirement violation states, naming both counts and both remedies.
+ *
+ * The two actions are named because a reader has to be able to tell them apart from the sentence
+ * alone: the document may be missing an edge the requirement asked for, or the declaration may
+ * state a count this graph was never meant to meet. Which bound was crossed is read from the
+ * OBSERVED count, so the sentence cannot claim a minimum the rule did not test.
+ *
+ * @param violation - The entity, its count, and the requirement.
+ * @returns The finding's message.
+ */
+function requirementSentence(violation: RequirementViolation): string {
+  const { requirement, observed } = violation;
+  const below = observed < requirement.minCount;
+  const bound = below ? requirement.minCount : (requirement.maxCount ?? requirement.minCount);
+  const crossed = below ? "below the minimum of" : "above the maximum of";
+  const remedy = below ? "add the missing relationship" : "remove a relationship";
+  const field = below ? "minCount" : "maxCount";
+  return (
+    `entity "${violation.entityName}" of type ${violation.entityType} carries ${observed} ` +
+    `${edgeNoun(observed)} of type "${requirement.relationshipType}", ${crossed} ${bound} the ` +
+    `ontology declares for ${requirement.entityType}: ${remedy}, or correct the declared "${field}"`
+  );
+}
+
+/**
+ * The finding for an entity that does not carry the relationship count its ontology requires.
+ *
+ * The subject is the ENTITY's stored name, because that is what a reader acts on: the declaration
+ * is not the defect here — the stored graph is — and naming the type instead would send a reviewer
+ * to the ontology when the document is what is missing an edge. The message names both types, so a
+ * requirement declared on a supertype still tells a reader which declaration it came from.
+ *
+ * @param violation - The entity, its count, and the requirement.
+ * @returns An `error` in the entity class, subject the entity's name, threat `HIGH` by declaration.
+ */
+export function requiredRelationshipMissingFinding(violation: RequirementViolation): KgFinding {
+  return {
+    rule: KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
+    severity: KG_RELATIONSHIP_REQUIRED_MISSING_SEVERITY,
+    tier: KG_RELATIONSHIP_REQUIRED_MISSING_TIER,
+    class: "entity",
+    subject: violation.entityName,
+    message: requirementSentence(violation),
+    // A shape states what the graph requires and did not find: absence is evidence of absence
+    // here, never an entailment about a value that may exist elsewhere. The declaration decides
+    // this finding, so the engine is the deterministic one.
+    engine: "deterministic",
+    assumption: "closed-world",
+    threat: KG_RELATIONSHIP_REQUIRED_MISSING_THREAT,
+  };
+}
 
 /**
  * The finding for a shapes result the projection cannot resolve to a forbidden pair.

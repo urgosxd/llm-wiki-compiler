@@ -33,12 +33,13 @@
  * the block off for the one producer supposed to raise it, since a judgement's tier is
  * `provider-judgement` by definition and could never satisfy a `deterministic` test.
  *
- * So {@link blocks} is the threat test and nothing else, and the consequence is stated rather than
- * left to be discovered: no shipped deterministic rule produces a `HIGH`, so the structural
- * refusal this verdict drives has NO production producer on the compile it gates. The mechanism is
- * kept — a grave judgement is exactly the case it exists for — and
- * `packages/api/src/tier-vocabulary.test.ts` pins it still working through its own seam while no
- * production path drives it.
+ * So {@link blocks} is the threat test and nothing else. What reaches it is a WRITTEN `HIGH`:
+ * `kg.relationship-required-missing` declares one for an entity that does not carry the
+ * relationship count its Stack's ontology states (`odd/tasks/ontology-cardinality-requirements.md`
+ * S2), so the structural refusal this verdict drives has a deterministic producer on the compile it
+ * gates, beside the grave semantic judgement the mechanism was built for.
+ * `packages/api/src/tier-vocabulary.test.ts` still pins the seam itself, so the mechanism is
+ * exercised whether or not a run happens to produce one of those findings.
  *
  * ## Why `causes` is a tuple, and why it is not a convention
  *

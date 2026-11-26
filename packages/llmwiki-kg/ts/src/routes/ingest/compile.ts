@@ -88,9 +88,11 @@
  * document lands, the response says `contradiction_assessment: "assessed"` with
  * `contradiction_findings` — and a HIGH finding waits in `kg_contradiction_findings` for a human or
  * an agent to resolve. `409` therefore remains reachable only through the DETERMINISTIC lint above,
- * which is what `kg.relationship-cycle` (now MEDIUM) and every other rule answer; with
- * `kg.semantic-contradiction` the sole HIGH producer, no lint finding it reports can block an
- * ingest. An unconfigured engine answers `not-assessed` / `engine-unconfigured` explicitly, so a
+ * and the rule that reaches it is `kg.relationship-required-missing`, which DECLARES `HIGH`
+ * (`odd/tasks/ontology-cardinality-requirements.md` S2) when a Stack does not meet a relationship
+ * count its own ontology states. `kg.relationship-cycle` is `MEDIUM` and every other deterministic
+ * rule derives `LOW`, and `kg.semantic-contradiction` is assessed after the commit, so no semantic
+ * finding this route reports can block an ingest. An unconfigured engine answers `not-assessed` / `engine-unconfigured` explicitly, so a
  * deployment that runs no engine can tell that apart from a graph that was judged and cleared.
  *
  * ## What a GRAVE contradiction does now (S4)

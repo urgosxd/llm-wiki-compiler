@@ -48,12 +48,16 @@
  * `odd/tasks/kg-cycle-tier.md` S3: nothing consumes the declared acyclicity, so a cycle is a report
  * and must not refuse an ingest).
  *
- * Exactly ONE shipped module declares `HIGH` today, and it is the judgement DECIDER rather than a
- * rule: `packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts`, whose `judgedThreat` answers
- * `HIGH` when — and only when — the model's band reads as an `error` and its confidence clears the
- * reported-confidence threshold. `kg.semantic-contradiction` (the package's first
- * `provider-judgement` rule, assessed AFTER the ingest commits) applies that result and spells no
- * literal of its own. No module in the wiki tree declares it.
+ * TWO shipped modules spell `HIGH` today, and they are two different kinds of producer. The one is
+ * the judgement DECIDER, `packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts`, whose
+ * `judgedThreat` answers `HIGH` when — and only when — the model's band reads as an `error` and its
+ * confidence clears the reported-confidence threshold; `kg.semantic-contradiction` (the package's
+ * first `provider-judgement` rule, assessed AFTER the ingest commits) applies that result and spells
+ * no literal of its own. The other is a RULE that declares the tier as a typed constant beside its
+ * finding: `packages/llmwiki-kg/ts/src/core/rdf/rules.ts`, `KG_RELATIONSHIP_REQUIRED_MISSING_THREAT`
+ * (`kg.relationship-required-missing`, S2 of `ontology-cardinality-requirements`) — a declared value
+ * that beats the default its `error` severity would otherwise derive. No module in the wiki tree
+ * declares it.
  *
  * The scan matches source TEXT, so it also matches the doc comment on the stack's `verdict` field
  * (`packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:109`), which quotes the literal while
@@ -241,15 +245,31 @@ describe("one severity is one threat, in both dimensions (S10)", () => {
 });
 
 /**
- * The two trees a production rule lives in: the whole population the `HIGH` enumeration censuses.
+ * The three trees a production rule lives in: the whole population the `HIGH` enumeration censuses.
+ *
+ * The third is where the shapes adapter's rules live, and it joined on the day a rule there began
+ * DECLARING the blocking tier: a census over two of the three trees a rule can be written in would
+ * answer "one module spells it" while a second sat one directory away.
  */
-const RULE_TREES = ["packages/wiki/src/linter", "packages/llmwiki-kg/ts/src/core/lint"] as const;
+const RULE_TREES = [
+  "packages/wiki/src/linter",
+  "packages/llmwiki-kg/ts/src/core/lint",
+  "packages/llmwiki-kg/ts/src/core/rdf",
+] as const;
 
 /** One test file is not a production rule: its fixture may declare anything a test needs. */
 const TEST_FILE = /\.test\.ts$/;
 
-/** A `threat` field set to the blocking value, however the quotes are spelled. */
-const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']/;
+/**
+ * The blocking value, however a rule declares it: as a `threat` field, or — the house style for a
+ * rule that DECLARES a tier — as the typed constant its own finding reads.
+ *
+ * The second alternation was added when a shipped rule began declaring the tier that way: the field
+ * form is what a producer writes inline, and the constant form is what a rule exports for the
+ * census in `core/lint/rule-tier-census.test.ts` to read. Matching only the first would have left
+ * this enumeration answering about a shape no declaring rule uses any more.
+ */
+const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']|THREAT\s*(?::\s*Threat\s*)?=\s*["']HIGH["']/;
 
 /**
  * The live control: a tier DECLARED as tolerable.
@@ -308,20 +328,23 @@ async function scanTrees(trees: readonly string[], pattern: RegExp): Promise<Tre
   return { scanned, matching };
 }
 
-describe("the production producers of HIGH: one shipped rule, declared (S1)", () => {
-  it("names the one declaring rule in either tree, with a live control proving the scan reads", async () => {
+describe("the production producers of HIGH: two shipped modules, declared (S1)", () => {
+  it("names both declaring modules in the three trees, with a live control proving the scan reads", async () => {
     const high = await scanTrees(RULE_TREES, DECLARED_HIGH);
 
     // The file list, not a match count: every file that spells the blocking value is named here, so
     // a rule promoting itself fails naming its path and an unexpected file fails by its own name.
     // Written out rather than derived from `high.matching`, which would agree with itself.
     expect(high.matching).toEqual([
-      // The DECIDER, and the only file that names the value any more: `judgedThreat` returns `HIGH`
-      // when — and only when — the model's band reads as an `error` and its confidence clears the
-      // reported-confidence threshold (S3). `kg.semantic-contradiction` applies that result to its
-      // findings and spells no literal of its own, which is the shape this census wants: ONE place
-      // that can decide a block.
+      // The DECIDER: `judgedThreat` returns `HIGH` when — and only when — the model's band reads as
+      // an `error` and its confidence clears the reported-confidence threshold (S3), and
+      // `kg.semantic-contradiction` applies that result to its findings without spelling the literal.
       "packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts",
+      // And the RULE that declares it for itself, as a typed constant:
+      // `KG_RELATIONSHIP_REQUIRED_MISSING_THREAT` on `kg.relationship-required-missing`. A declared
+      // value beats the default, so this file is a producer no severity could have inferred — the
+      // second entry this list exists to name.
+      "packages/llmwiki-kg/ts/src/core/rdf/rules.ts",
     ]);
 
     // NON-VACUITY, over the SAME files: the rule that used to take the blocking value declares the

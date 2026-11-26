@@ -35,10 +35,12 @@ import {
 import {
   RDFS_NS,
   RELATIONSHIP_SHAPE_IRI_PREFIX,
+  REQUIREMENT_SHAPE_IRI_PREFIX,
   SHACL_NS,
   SHAPES_TURTLE_PREFIXES,
   buildShapes,
   relationshipShapeIri,
+  requirementShapeIri,
   shapesTurtle,
   subtypeQuads,
 } from "./shapes.js";
@@ -291,5 +293,83 @@ describe("S4 — the generated rules are readable without the generator", () => 
   it("declares the prefixes the pinned text uses", () => {
     expect(SHAPES_TURTLE_PREFIXES["sh"]).toBe(SHACL_NS);
     expect(SHAPES_TURTLE_PREFIXES["ex"]).toBe(KG_NAMESPACE);
+  });
+});
+
+/** The declaration the requirement pin is read from: one requirement beside one domain constraint. */
+const REQUIREMENT_ONTOLOGY = {
+  entityTypes: ["USE_CASE", "BUSINESS_RULE"],
+  relationshipTypes: ["REQUIRES"],
+  relationships: [{ type: "REQUIRES", domains: ["USE_CASE"], ranges: ["BUSINESS_RULE"] }],
+  requirements: [{ entityType: "USE_CASE", relationshipType: "REQUIRES", minCount: 1 }],
+};
+
+describe("S1 — a declared requirement becomes a shape, beside the rules it shares a type with", () => {
+  it("targets the entity type with a property shape carrying the path and the declared count", () => {
+    const shapes = buildShapes(validateOntology(REQUIREMENT_ONTOLOGY));
+    const shape = requirementShapeIri("USE_CASE", "REQUIRES").value;
+    const count = `${shape}/count`;
+
+    expect(statedObjects(shapes.quads, shape, `${SHACL_NS}targetClass`)).toEqual([
+      `${ENTITY_TYPE_IRI_PREFIX}USE_CASE`,
+    ]);
+    expect(statedObjects(shapes.quads, shape, `${SHACL_NS}property`)).toEqual([count]);
+    expect(statedObjects(shapes.quads, count, `${SHACL_NS}path`)).toEqual([
+      `${RELATIONSHIP_TYPE_IRI_PREFIX}REQUIRES`,
+    ]);
+    expect(statedObjects(shapes.quads, count, `${SHACL_NS}minCount`)).toEqual(["1"]);
+    // A maximum is stated only when the declaration states one, never as a default.
+    expect(statedObjects(shapes.quads, count, `${SHACL_NS}maxCount`)).toEqual([]);
+    // No invariant is lost: the constraint shape the same declaration generates is still emitted,
+    // with both of its endpoint property shapes, and the requirement is a second NodeShape.
+    const constraint = relationshipShapeIri("REQUIRES").value;
+    expect(statedObjects(shapes.quads, constraint, `${SHACL_NS}property`)).toEqual([
+      `${constraint}/from`,
+      `${constraint}/to`,
+    ]);
+    expect(shapes.constrainedTypes).toEqual(["REQUIRES"]);
+  });
+});
+
+describe("S1 — the requirement shape serialises beside the constraint it shares a type with", () => {
+  it("pins the Turtle one requirement and one domain constraint produce", () => {
+    const turtle = shapesTurtle(buildShapes(validateOntology(REQUIREMENT_ONTOLOGY)).quads);
+
+    // The existing pin above stays exactly as it is; this one adds the requirement beside it, so a
+    // reviewer can read both rules and see that one did not replace the other. The requirement's
+    // shape names BOTH declared types in its IRI, which is how the adapter resolves a result back
+    // to the declaration it came from.
+    expect(turtle).toBe(
+      `@prefix ex: <${KG_NAMESPACE}>.\n` +
+        `@prefix sh: <${SHACL_NS}>.\n` +
+        `@prefix rdfs: <${RDFS_NS}>.\n` +
+        `@prefix rdf: <${RDF_TYPE.replace("#type", "#")}>.\n` +
+        `@prefix etype: <${ENTITY_TYPE_IRI_PREFIX}>.\n` +
+        `@prefix rtype: <${RELATIONSHIP_TYPE_IRI_PREFIX}>.\n` +
+        `@prefix shape: <${RELATIONSHIP_SHAPE_IRI_PREFIX}>.\n` +
+        `\n` +
+        `shape:REQUIRES a sh:NodeShape;\n` +
+        `    sh:targetClass rtype:REQUIRES;\n` +
+        `    sh:property ${shapeIri("REQUIRES/from")}, ${shapeIri("REQUIRES/to")}.\n` +
+        `${shapeIri("REQUIRES/from")} sh:path ex:from;\n` +
+        `    sh:nodeKind sh:IRI;\n` +
+        `    sh:node ${shapeIri("REQUIRES/from/allowed")}.\n` +
+        `${shapeIri("REQUIRES/from/allowed")} sh:or _:or2.\n` +
+        `_:or2 rdf:first _:or1.\n` +
+        `_:or1 sh:class etype:USE_CASE.\n` +
+        `_:or2 rdf:rest rdf:nil.\n` +
+        `${shapeIri("REQUIRES/to")} sh:path ex:to;\n` +
+        `    sh:nodeKind sh:IRI;\n` +
+        `    sh:node ${shapeIri("REQUIRES/to/allowed")}.\n` +
+        `${shapeIri("REQUIRES/to/allowed")} sh:or _:or4.\n` +
+        `_:or4 rdf:first _:or3.\n` +
+        `_:or3 sh:class etype:BUSINESS_RULE.\n` +
+        `_:or4 rdf:rest rdf:nil.\n` +
+        `<${REQUIREMENT_SHAPE_IRI_PREFIX}USE_CASE/REQUIRES> a sh:NodeShape;\n` +
+        `    sh:targetClass etype:USE_CASE;\n` +
+        `    sh:property <${REQUIREMENT_SHAPE_IRI_PREFIX}USE_CASE/REQUIRES/count>.\n` +
+        `<${REQUIREMENT_SHAPE_IRI_PREFIX}USE_CASE/REQUIRES/count> sh:path rtype:REQUIRES;\n` +
+        `    sh:minCount 1.\n`,
+    );
   });
 });

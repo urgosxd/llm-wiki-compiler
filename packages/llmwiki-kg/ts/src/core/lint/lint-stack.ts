@@ -98,26 +98,27 @@ export interface KgLintResult {
    * that wrote the graph, after that write. What lets a refusal keep its promise is the rollback
    * rather than an early exit — the write is undone; the extraction that produced it was paid.
    *
-   * ONLY A `HIGH` REFUSES, AND NO SHIPPED DETERMINISTIC RULE PRODUCES ONE. A finding whose threat
-   * is `MEDIUM` or `LOW` is consumed over MCP and never blocks an ingest — every deterministic
-   * finding is `LOW` since `odd/tasks/high-blocks-and-quarantine.md` S1 — and `lintVerdict` reviews
-   * on the threat alone (`packages/foundation/src/lint-verdict.ts`), whatever the finding's
-   * provenance: a grave judgement blocks, because that is what `HIGH` now means.
+   * ONLY A `HIGH` REFUSES, AND ONE SHIPPED DETERMINISTIC RULE NOW DECLARES IT. A finding whose
+   * threat is `MEDIUM` or `LOW` is consumed over MCP and never blocks an ingest — a deterministic
+   * finding that declares no threat derives `LOW` since `odd/tasks/high-blocks-and-quarantine.md`
+   * S1 — and `lintVerdict` reviews on the threat alone (`packages/foundation/src/lint-verdict.ts`),
+   * whatever the finding's provenance: a grave judgement blocks, because that is what `HIGH` means.
    *
-   * UNREACHABLE TODAY, and that is a fact about the rules rather than about this field: no shipped
-   * KG rule FEEDS a `HIGH` threat into this stack's verdict — `kg.relationship-cycle` in
-   * `./graph-cycles.ts`, which {@link lintKgStack} runs below, reports its cycle at `MEDIUM` because
-   * nothing consumes the declared acyclicity — so a `review` verdict is reachable only from the
-   * fixture-annotated finding in `lint-verdict.test.ts`. The one shipped rule that DOES produce a
-   * blocking tier is `kg.semantic-contradiction` (`./semantic-contradiction.ts`, whose findings take
-   * the tier `./semantic-judgement.ts` computes), and it never reaches this function at all: it is a
-   * `provider-judgement` rule, assessed AFTER the ingest
-   * commits, so its findings are persisted and reported rather than composed into the deterministic
-   * verdict here — which is also why these parameters stay `[Database, string]`, with no runtime to
-   * hand it and no transaction for it to judge. What that does NOT license is inventing a rule to
-   * make a tier reachable (S11): a producer has to arrive as a detector for a defect an operator can
-   * see, and that bar is what the contradiction engine has to clear — it clears it in the channel
-   * just described, never by being added to this stack.
+   * THE PRODUCER is `kg.relationship-required-missing` (`../rdf/rules.ts`, emitted by the shapes
+   * adapter), which DECLARES `HIGH` under S2 of `odd/tasks/ontology-cardinality-requirements.md`:
+   * an entity that does not carry the relationship count its own Stack's ontology states is grave
+   * and reproducible, so it arrives here through `detectRelationshipConsistency` and a Stack with
+   * requirements it does not meet is answered `review`. That is a DECLARED value, not a derived one:
+   * no severity reaches the blocking tier, and `kg.relationship-cycle` in `./graph-cycles.ts` still
+   * reports its cycle at `MEDIUM` because nothing consumes the declared acyclicity. The other
+   * blocking producer, `kg.semantic-contradiction` (`./semantic-contradiction.ts`, whose findings
+   * take the tier `./semantic-judgement.ts` computes), never reaches this function at all: it is a
+   * `provider-judgement` rule assessed AFTER the ingest commits, so its findings are persisted and
+   * reported rather than composed into the deterministic verdict here — which is also why these
+   * parameters stay `[Database, string]`, with no runtime to hand it and no transaction for it to
+   * judge. What none of that licenses is inventing a rule to make a tier reachable (S11): a producer
+   * has to arrive as a detector for a defect an operator can see, which is the bar both producers
+   * clear.
    *
    * What the lint test pins is confinement and order, not absence: it scans every non-test file
    * under `routes/` and under the wiki's `dimensions/kg/` and fails, naming the file, if a module

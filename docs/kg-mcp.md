@@ -450,11 +450,13 @@ the **wide** graph — every ontology verdict class — and every label says so
 `packages/llmwiki-kg/ts/src/core/lint/type-consistency-axis.ts:68-70`), which is the same
 position the health report takes.
 
-**The seven rules, with the severity and the engine each ships.** None of these seven ships
-`error`: the three `warning`s describe a graph the declaration cannot describe, and the four
-`info`s are observations an agent can act on without a defect to name. The package's one `error`
-rule is `kg.semantic-contradiction` — tier `provider-judgement`, the contradiction engine's — and
-it is not one of these seven; the rule-registry paragraph below names it.
+**The eight rules, with the severity and the engine each ships.** One of these eight ships
+`error`: `kg.relationship-required-missing`, which DECLARES its threat as `HIGH` because a Stack that
+does not meet a count its own declaration states refuses every compile until it does. The other
+seven are read-only: the three `warning`s describe a graph the declaration cannot describe, and the
+four `info`s are observations an agent can act on without a defect to name. The package's other
+`error` rule is `kg.semantic-contradiction` — tier `provider-judgement`, the contradiction engine's —
+and it is not one of these eight; the rule-registry paragraph below names it.
 
 | Rule id | Severity | Engine | Class | Fires when | Declared at |
 | --- | --- | --- | --- | --- | --- |
@@ -463,6 +465,7 @@ it is not one of these seven; the rule-registry paragraph below names it.
 | `kg.type-undeclared` | `warning` | `deterministic` | the class of the value | a stored `type` is not declared in the index ontology | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:75`, `:191-200` |
 | `kg.type-unused` | `info` | `deterministic` | the class of the declaration | a declared type has no row using it | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:78`, `:210-219` |
 | `kg.relationship-domain-range` | `warning` | `deterministic` | `relationship` | a relationship joins a `(from, to)` pair outside the domains and ranges declared for its type | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:35`, `:67-88` |
+| `kg.relationship-required-missing` | `error` | `deterministic` | `entity` | an entity of a type the Stack's ontology states a `requirements` count for carries fewer edges of the named relationship type than `minCount` (or more than `maxCount`); threat `HIGH`, declared by the rule | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts`, `packages/llmwiki-kg/ts/src/core/rdf/validate.ts` |
 | `kg.ontology-acyclicity-undeclared` | `info` | `deterministic` | `relationship` | once per Stack, while the ontology declares no acyclic relationship type: the record `A10` measures is a refusal, which is what makes the silence the only thing to report | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:92`, `:239-249` |
 | `kg.relationship-cycle` | `warning` | `deterministic` | `relationship` | the stored edges of a relationship type the ontology declares acyclic form a cycle: one finding per strongly connected component, naming the type and the full ordered path | `packages/llmwiki-kg/ts/src/core/rdf/rules.ts:98`, `packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:111-129` |
 
@@ -497,6 +500,24 @@ graphs, no second statement of the hierarchy, and no second validator to disagre
 pairwise TypeScript comparison it replaced was deleted in the commit that wired it
 (`packages/llmwiki-kg/ts/src/core/lint/relationship-consistency.ts:112`).
 
+**A `requirements` entry becomes a shape over the ENTITY, and a count is what states it.** Where a
+`relationships` entry says what an edge may connect, a `requirements` entry says how many edges an
+entity of one type must carry
+(`packages/llmwiki-kg/ts/src/core/ontology-requirements.ts`), so `buildShapes` emits a second kind
+of `sh:NodeShape`: its `sh:targetClass` is the declared ENTITY type and its property shape carries
+`sh:path` set to the relationship TYPE, `sh:minCount` always and `sh:maxCount` only when the
+declaration bounds the count (`packages/llmwiki-kg/ts/src/core/rdf/shapes.ts`). Only the OUTGOING
+direction is expressible this way — counting edges that point AT an entity needs `sh:inversePath`
+and a different projection, which this version excludes. The projection states no forward triple
+from an entity to its own edges (an edge states `ex:from` and `ex:to` on the RELATIONSHIP node), so
+`validate.ts` derives `<entity> <type/relationship/R> <target>` for exactly the types a requirement
+counts and adds those quads to the DATA graph, the same way it carries the subtype hierarchy there.
+A result is attributed by its constraint COMPONENT rather than by the pair logic: a min-count or
+max-count result becomes `kg.relationship-required-missing`, subject the entity's stored NAME, and
+every other result keeps the attribution it had — a cardinality result can never arrive as
+`kg.relationship-unattributed-result` (the focus node is an entity this projection holds) and never
+as A9's pair verdict, and a domain-and-range result never arrives as the new rule.
+
 **What the shapes do not do is part of the contract, stated as plainly as what they do.**
 
 - **Nothing declared, no shape (S4).** An entity or relationship type that declares nothing gets
@@ -529,8 +550,9 @@ vanished into a counter would be the dropped-row failure this projection exists 
 That id is deliberately not A9's: a caller filtering on `kg.relationship-domain-range` must be
 able to see that a coverage diagnostic is not a verdict about its declaration. It is a served
 finding like any other, so `accept_finding` records a decision about it: the rule registry
-classifies all nine rules the lint can fire — this diagnostic, `kg.relationship-cycle` and the
-`kg.semantic-contradiction` the contradiction engine reports included — and the acceptance is keyed
+classifies all twelve rules the lint can fire — this diagnostic, `kg.relationship-cycle`, the
+declared-requirement rule and the `kg.semantic-contradiction` the contradiction engine reports
+included — and the acceptance is keyed
 by finding id, so a rule whose subject names no stored row
 is still acceptable (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:210`). A rule id the
 registry does not classify is answered by name through the one helper that spells that refusal

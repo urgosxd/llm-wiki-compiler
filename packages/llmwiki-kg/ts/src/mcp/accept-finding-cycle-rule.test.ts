@@ -50,7 +50,10 @@ import { countAcceptances } from "../core/lint/finding-acceptances.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
 import { KG_SEMANTIC_TYPE_MISMATCH_RULE } from "../core/lint/semantic-contradiction.js";
 import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
-import { KG_RELATIONSHIP_CYCLE_RULE } from "../core/rdf/rules.js";
+import {
+  KG_RELATIONSHIP_CYCLE_RULE,
+  KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
+} from "../core/rdf/rules.js";
 import { payloadOf } from "../mcp-harness.js";
 import {
   SERVICE_ROWS,
@@ -207,10 +210,15 @@ describe("RULE_ANCHORS — totality against every rule the lint exports", () => 
       expect(entry?.why, `${rule} states no reason`).not.toBe("");
     }
     const rowAnchored = exported.filter((rule) => anchorOf(rule)?.rowAnchored === true);
-    // Two rules, and no third: the orphan rule's subject is an entity name, and the type-mismatch
-    // rule's subject is one too — both are display names several rows of a Stack may carry. Every
-    // other subject is a pair, a type value, a path or the declaration itself.
-    expect(rowAnchored).toEqual([KG_ORPHAN_ENTITY_RULE, KG_SEMANTIC_TYPE_MISMATCH_RULE]);
+    // Three rules, and no fourth: the orphan rule's subject is an entity name, the type-mismatch
+    // rule's subject is one too, and so is the required-relationship rule's — all three are display
+    // names several rows of a Stack may carry. Every other subject is a pair, a type value, a path
+    // or the declaration itself.
+    expect(rowAnchored).toEqual([
+      KG_ORPHAN_ENTITY_RULE,
+      KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
+      KG_SEMANTIC_TYPE_MISMATCH_RULE,
+    ]);
   });
 });
 

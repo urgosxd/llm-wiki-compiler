@@ -42,6 +42,18 @@
  * Saying so in the shape is what makes the engine report it if the projection ever stops holding
  * that invariant, and it costs one triple per endpoint.
  *
+ * ## Why a declared REQUIREMENT is a second kind of NodeShape
+ *
+ * A {@link RelationshipConstraint} says what an edge may connect, so its shape targets the
+ * relationship. A requirement says how many edges an entity must carry
+ * (`core/ontology-requirements.ts`), so its shape targets the ENTITY type and counts values at a
+ * path whose predicate is the relationship TYPE: `<entity> <type/relationship/R> <target>`. That
+ * forward triple is not part of the projection's vocabulary — the projection states an edge from
+ * the relationship to its endpoints — so `validate.ts` derives it for the data graph, exactly as it
+ * carries the hierarchy there, and this module states the shape that reads it. Only the OUTGOING
+ * direction is expressible this way: counting edges that POINT AT an entity needs `sh:inversePath`
+ * and a different projection, which S6 excludes.
+ *
  * ## Why nothing here declares an OWL axiom
  *
  * S5 forbids it: `dependsOn` is not transitive in this domain, and an axiom is a claim about every
@@ -52,6 +64,7 @@ import { DataFactory, Writer } from "n3";
 import type { BlankNode, NamedNode, Quad } from "n3";
 
 import type { Ontology, RelationshipConstraint } from "../ontology.js";
+import type { RelationshipRequirement } from "../ontology-requirements.js";
 import {
   EX_FROM,
   EX_TO,
@@ -61,7 +74,7 @@ import {
   relationshipTypeIri,
 } from "./projection.js";
 
-const { blankNode, namedNode, quad } = DataFactory;
+const { blankNode, literal, namedNode, quad } = DataFactory;
 
 /** The SHACL namespace: `https://www.w3.org/ns/shacl#` as `http://www.w3.org/ns/shacl#`. */
 export const SHACL_NS = "http://www.w3.org/ns/shacl#";
@@ -77,6 +90,9 @@ const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 /** IRI prefix of the shape for one relationship type; the suffix is the type's encoding. */
 export const RELATIONSHIP_SHAPE_IRI_PREFIX = "https://llmwiki.dev/kg/shape/relationship/";
+
+/** IRI prefix of the shape one cardinality requirement generates; the suffix names both types. */
+export const REQUIREMENT_SHAPE_IRI_PREFIX = "https://llmwiki.dev/kg/shape/requirement/";
 
 /**
  * The prefixes the pinned Turtle and any other serialisation of these shapes uses.
@@ -111,6 +127,44 @@ export interface GeneratedShapes {
  */
 export function relationshipShapeIri(type: string): NamedNode {
   return namedNode(`${RELATIONSHIP_SHAPE_IRI_PREFIX}${encodeURIComponent(type)}`);
+}
+
+/**
+ * The IRI naming the NodeShape one requirement generates.
+ *
+ * Both declared types travel in the IRI because both are what the finding must name: the entity
+ * type the requirement binds and the relationship type it counts. A reader of the shapes graph can
+ * then tell which declaration produced a result without opening this module, and the adapter
+ * resolves a result to its requirement by the same IRI rather than by re-deriving a subtype walk.
+ *
+ * @param entityType - The entity type the requirement binds, as stored, e.g. `USE_CASE`.
+ * @param relationshipType - The relationship type it counts, as stored, e.g. `REQUIRES`.
+ * @returns The shape's IRI; percent-encoding so a type carrying a space still lands inside it.
+ */
+export function requirementShapeIri(entityType: string, relationshipType: string): NamedNode {
+  return namedNode(
+    `${REQUIREMENT_SHAPE_IRI_PREFIX}${encodeURIComponent(entityType)}/` +
+      encodeURIComponent(relationshipType),
+  );
+}
+
+/**
+ * The IRI naming the property shape one requirement generates, which is where its count lives.
+ *
+ * Exported because the adapter attributes a min-count or max-count result by the SHAPE the engine
+ * reports, and the engine reports the property shape that carried the constraint — not the node
+ * shape that targets the class. One helper, so the writer and the reader cannot disagree about how
+ * that IRI is spelled.
+ *
+ * @param entityType - The entity type the requirement binds, as stored.
+ * @param relationshipType - The relationship type it counts, as stored.
+ * @returns The property shape's IRI, `<requirement shape>/count`.
+ */
+export function requirementCountShapeIri(
+  entityType: string,
+  relationshipType: string,
+): NamedNode {
+  return namedNode(`${requirementShapeIri(entityType, relationshipType).value}/count`);
 }
 
 /** Mints one blank node per call, from a counter the caller owns so two runs label identically. */
@@ -201,6 +255,51 @@ function constraintQuads(
 }
 
 /**
+ * The NodeShape one cardinality requirement states: the entity type, its path, its counts.
+ *
+ * `sh:minCount` is always stated, because the declaration always states one (`zero` is legal and
+ * requires nothing); `sh:maxCount` only when the declaration bounds the count, since an unstated
+ * maximum is not a maximum of infinity a reader could act on.
+ *
+ * @param requirement - One `requirements` entry of the declaration.
+ * @returns The shape quads, in a fixed order so two runs produce the same document.
+ */
+function requirementQuads(requirement: RelationshipRequirement): readonly Quad[] {
+  const shape = requirementShapeIri(requirement.entityType, requirement.relationshipType);
+  const count = requirementCountShapeIri(requirement.entityType, requirement.relationshipType);
+  const quads: Quad[] = [
+    quad(shape, namedNode(RDF_TYPE), namedNode(`${SHACL_NS}NodeShape`)),
+    quad(shape, namedNode(`${SHACL_NS}targetClass`), entityTypeIri(requirement.entityType)),
+    quad(shape, namedNode(`${SHACL_NS}property`), count),
+    quad(count, namedNode(`${SHACL_NS}path`), relationshipTypeIri(requirement.relationshipType)),
+    quad(count, namedNode(`${SHACL_NS}minCount`), literal(requirement.minCount)),
+  ];
+  if (requirement.maxCount !== undefined) {
+    quads.push(quad(count, namedNode(`${SHACL_NS}maxCount`), literal(requirement.maxCount)));
+  }
+  return quads;
+}
+
+/**
+ * The declared requirements as NodeShapes, ordered by entity type then relationship type.
+ *
+ * Sorted rather than left in declaration order for the reason the constraint shapes are: the shape
+ * set is compared as text, and a declaration reordered by hand must not read as a rule change.
+ *
+ * @param ontology - The Stack's validated declaration.
+ * @returns One shape's quads per requirement, in that order.
+ */
+function requirementShapeQuads(ontology: Ontology): readonly Quad[] {
+  const ordered = [...ontology.requirements].sort((left, right) =>
+    `${left.entityType}\u0000${left.relationshipType}` <
+    `${right.entityType}\u0000${right.relationshipType}`
+      ? -1
+      : 1,
+  );
+  return ordered.flatMap((requirement) => [...requirementQuads(requirement)]);
+}
+
+/**
  * The declared subtype hierarchy as `rdfs:subClassOf` edges between entity type classes.
  *
  * Both graphs need these. The shapes graph states them because that is where the shape rules live
@@ -221,9 +320,11 @@ export function subtypeQuads(ontology: Ontology): readonly Quad[] {
 /**
  * Generate the shapes graph for one Stack's declaration.
  *
- * Only relationship types that declare a domain or a range get a shape, because a constraint with
- * both sides empty says nothing: A9 emits no finding for it, and a shape that required anything of
- * such a type would be a constraint the Stack never declared.
+ * Only relationship types that declare a domain or a range get a constraint shape, because a
+ * constraint with both sides empty says nothing: A9 emits no finding for it, and a shape that
+ * required anything of such a type would be a constraint the Stack never declared. A declared
+ * requirement is a different statement and always gets its own shape, whether or not the type it
+ * counts also carries a domain or a range. The subtype hierarchy is appended LAST, after both.
  *
  * @param ontology - The Stack's validated declaration.
  * @returns The shapes graph and the types it shaped, both ordered by type.
@@ -236,6 +337,7 @@ export function buildShapes(ontology: Ontology): GeneratedShapes {
   const label: LabelFactory = () => blankNode(`or${String(++counter)}`);
   const quads: Quad[] = [];
   for (const constraint of constrained) quads.push(...constraintQuads(constraint, label));
+  quads.push(...requirementShapeQuads(ontology));
   quads.push(...subtypeQuads(ontology));
   return { quads, constrainedTypes: constrained.map((entry) => entry.type) };
 }

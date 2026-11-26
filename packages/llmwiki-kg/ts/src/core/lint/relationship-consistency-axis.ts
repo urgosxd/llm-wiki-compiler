@@ -72,8 +72,9 @@ export const RELATIONSHIP_CONSISTENCY_POPULATION_LABEL =
  * The named items this rule produced: the subject a reader recognizes, and the sentence explaining
  * it.
  *
- * Filtered by rule even though the detector emits only this one: a caller passing a whole lint's
- * findings to several measurements must not have another rule's findings counted here.
+ * Filtered by rule because the detector emits more than this one — the unattributed-result
+ * diagnostic and the declared-requirement rule travel beside A9's findings — so a caller passing a
+ * whole lint's findings to several measurements must not have another rule's counted here.
  *
  * @param findings - Every finding the run produced, whichever rule spoke.
  * @returns One item per finding of this rule, in the order the findings arrived.

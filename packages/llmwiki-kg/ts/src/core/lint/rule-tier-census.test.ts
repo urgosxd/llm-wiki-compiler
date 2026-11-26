@@ -28,12 +28,12 @@
  * ## Why it is observed as well as declared
  *
  * A constant can still drift from an emitted finding if a builder stops consuming it, so each of the
- * nine rows is ALSO compared against a real finding: the pure builders A9 and the shapes adapter
- * publish, A6's builder over a pair that needs no store to name, the four rules a stored fixture
- * provokes, and the contradiction rule's own finding from a scripted engine. Eight of the nine rows
- * are declared by their own module; the ninth is the rule this unit adds, whose module is outside
- * this change's surface, and its row is read from its own finding — pinned literally in
- * `semantic-contradiction.test.ts` and asserted here beside the eight.
+ * ten rows is ALSO compared against a real finding: the pure builders A9, the shapes adapter and the
+ * cardinality rule publish, A6's builder over a pair that needs no store to name, the four rules a
+ * stored fixture provokes, and the contradiction rule's own finding from a scripted engine. Nine of
+ * the ten rows are declared by their own module; the tenth is the contradiction rule, whose module
+ * is outside this change's surface, and its row is read from its own finding — pinned literally in
+ * `semantic-contradiction.test.ts` and asserted here beside the nine.
  */
 import { threatOf } from "@repo/foundation";
 import type { Threat } from "@repo/foundation";
@@ -54,11 +54,16 @@ import {
   KG_RELATIONSHIP_DOMAIN_RANGE_SEVERITY,
   KG_RELATIONSHIP_DOMAIN_RANGE_THREAT,
   KG_RELATIONSHIP_DOMAIN_RANGE_TIER,
+  KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
+  KG_RELATIONSHIP_REQUIRED_MISSING_SEVERITY,
+  KG_RELATIONSHIP_REQUIRED_MISSING_THREAT,
+  KG_RELATIONSHIP_REQUIRED_MISSING_TIER,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_SEVERITY,
   KG_RELATIONSHIP_UNATTRIBUTED_THREAT,
   KG_RELATIONSHIP_UNATTRIBUTED_TIER,
   relationshipDomainRangeFinding,
+  requiredRelationshipMissingFinding,
   unattributedResultFinding,
 } from "../rdf/rules.js";
 import { SERVICE_ROWS, serviceCycle, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
@@ -119,13 +124,14 @@ const DECLARATION = {
   acyclicRelationshipTypes: [TYPE],
 };
 
-/** The nine rules the census covers, each id named by the constant its own module exports. */
+/** The ten rules the census covers, each id named by the constant its own module exports. */
 const ALL_RULES: readonly string[] = [
   KG_MISSING_RELATION_RULE,
   KG_ONTOLOGY_ACYCLICITY_RULE,
   KG_ORPHAN_ENTITY_RULE,
   KG_RELATIONSHIP_CYCLE_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
+  KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
   KG_SEMANTIC_CONTRADICTION_RULE,
   KG_TYPE_UNDECLARED_RULE,
@@ -154,7 +160,7 @@ function declared(severity: KgSeverity, tier: KgTier, threat: Threat | undefined
 }
 
 /**
- * The eight rules that shipped before this unit, each row read from that rule's own module.
+ * Nine rules, each row read from that rule's own module, plus the contradiction rule read below.
  *
  * Nothing here is typed twice: the key is the rule-id constant and the values are the severity,
  * tier and threat constants the finding builder spreads, so a rule whose builder changed one of
@@ -185,6 +191,11 @@ const CENSUS: Readonly<Record<string, CensusEntry>> = {
     KG_RELATIONSHIP_DOMAIN_RANGE_SEVERITY,
     KG_RELATIONSHIP_DOMAIN_RANGE_TIER,
     KG_RELATIONSHIP_DOMAIN_RANGE_THREAT,
+  ),
+  [KG_RELATIONSHIP_REQUIRED_MISSING_RULE]: declared(
+    KG_RELATIONSHIP_REQUIRED_MISSING_SEVERITY,
+    KG_RELATIONSHIP_REQUIRED_MISSING_TIER,
+    KG_RELATIONSHIP_REQUIRED_MISSING_THREAT,
   ),
   [KG_RELATIONSHIP_UNATTRIBUTED_RULE]: declared(
     KG_RELATIONSHIP_UNATTRIBUTED_SEVERITY,
@@ -233,13 +244,13 @@ async function contradictionFinding(): Promise<KgFinding> {
 }
 
 /**
- * The whole table: the eight declared rows, plus the row read from the rule this unit adds.
+ * The whole table: the nine declared rows, plus the row read from the contradiction rule.
  *
  * The added rule's row is read from its own finding rather than from a constant because that
  * module is outside this change's surface. It is not a literal either: the row in this table is
  * what the rule emitted, and the expectation about it is asserted beside the eight.
  *
- * @returns The nine rows, keyed by rule id.
+ * @returns The ten rows, keyed by rule id.
  */
 async function censusRows(): Promise<Readonly<Record<string, CensusEntry>>> {
   const added = await contradictionFinding();
@@ -262,6 +273,21 @@ function missingPairFinding(): KgFinding {
 }
 
 /**
+ * The cardinality rule's finding over one unmet minimum, built from literals: the requirement needs
+ * no store to name, so it is stated here rather than provoked out of a fixture.
+ *
+ * @returns The rule's finding for one entity carrying none of what its declaration requires.
+ */
+function requiredPairFinding(): KgFinding {
+  return requiredRelationshipMissingFinding({
+    entityName: "service a",
+    entityType: "SERVICE",
+    requirement: { entityType: "SERVICE", relationshipType: TYPE, minCount: 1 },
+    observed: 0,
+  });
+}
+
+/**
  * Lint one Stack holding an orphan, an undeclared type, an unused declared type and a cycle.
  *
  * @returns Every finding the composed lint reported over those rows.
@@ -275,8 +301,8 @@ async function lintCensusStack(): Promise<readonly KgFinding[]> {
   });
 }
 
-describe("the KG rule census — nine rules, each row read from the code that emits it", () => {
-  it("covers exactly the nine rules, and pins every column of the table", async () => {
+describe("the KG rule census — ten rules, each row read from the code that emits it", () => {
+  it("covers exactly the ten rules, and pins every column of the table", async () => {
     const rows = await censusRows();
     expect(Object.keys(rows).sort()).toEqual([...ALL_RULES].sort());
     // The table stated as counts, one column at a time: a SEVERITY, TIER or THREAT that moved in ANY
@@ -289,26 +315,33 @@ describe("the KG rule census — nine rules, each row read from the code that em
         (row) => row.severity === value || row.tier === value || row.threat === value,
       ).length;
     // The merged truth of the census, one column at a time. S1 of `high-blocks-and-quarantine`
-    // inverted the default: a finding whose rule writes no threat now reads LOW, so the MEDIUM class
-    // holds only the ONE rule that writes it (`kg.relationship-cycle`) and HIGH only the judgement
-    // decider's row. The counts read `[HIGH 1, MEDIUM 1, LOW 7]` where the old table gave
-    // `[1, 4, 4]`: seven rows moved DOWN, and not one moved up.
-    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([1, 1, 7]);
-    expect([count("error"), count("warning"), count("info")]).toEqual([1, 4, 4]);
+    // inverted the default: a finding whose rule writes no threat reads LOW, so MEDIUM holds only
+    // the ONE rule that writes it (`kg.relationship-cycle`) and HIGH holds the two producers that
+    // declare it. `kg.relationship-required-missing` (S2 of
+    // `ontology-cardinality-requirements`) is the second of them, which is what moved the counts
+    // from `[HIGH 1, MEDIUM 1, LOW 7]` to `[2, 1, 7]`, the severities from `[1, 4, 4]` to
+    // `[2, 4, 4]` and the tiers from `[8, 1, 0]` to `[9, 1, 0]`: one deterministic `error` row
+    // joined the table, and no warning, info or judged row moved.
+    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([2, 1, 7]);
+    expect([count("error"), count("warning"), count("info")]).toEqual([2, 4, 4]);
     expect([count("deterministic"), count("provider-judgement"), count("derived-view")]).toEqual([
-      8, 1, 0,
+      9, 1, 0,
     ]);
-    // S3: the blocking class is reachable only where a rule WROTE it, and after the merge only ONE
-    // rule writes it. This is the assertion that must not pass by accident: it names the survivors
-    // rather than counting them, so a second HIGH producer reappearing fails here by NAME even when
-    // the counts above still add up. The cycle rule was the other one until `main` demoted it to
-    // MEDIUM; it is listed here as the negative case it now is.
+  });
+
+  it("names every producer of the blocking class, and no other", async () => {
+    const rows = await censusRows();
+    // S3: the blocking class is reachable only where a rule WROTE it, and after the merge TWO rules
+    // write it. This is the assertion that must not pass by accident: it names the producers rather
+    // than counting them, so a third HIGH producer reappearing fails here by NAME even when the
+    // counts above still add up. The cycle rule was another one until `main` demoted it to MEDIUM;
+    // it is listed beside the counts as the negative case it now is.
     expect(
       Object.entries(rows)
         .filter(([, row]) => row.threat === "HIGH")
         .map(([rule]) => rule)
         .sort(),
-    ).toEqual([KG_SEMANTIC_CONTRADICTION_RULE]);
+    ).toEqual([KG_RELATIONSHIP_REQUIRED_MISSING_RULE, KG_SEMANTIC_CONTRADICTION_RULE]);
     expect(CENSUS[KG_RELATIONSHIP_CYCLE_RULE]?.threat).toBe("MEDIUM");
   });
 
@@ -326,7 +359,8 @@ describe("the KG rule census — nine rules, each row read from the code that em
 });
 
 describe("the census as observed — every builder and a real lint agree with their own rows", () => {
-  it("reports the four builders' rows unchanged, including the pair A6 states without a store", () => {
+  it("reports the five builders' rows unchanged, including the pair A6 states without a store", () => {
+    expect(entryOf(requiredPairFinding())).toEqual(CENSUS[KG_RELATIONSHIP_REQUIRED_MISSING_RULE]);
     expect(entryOf(cycleFinding(TYPE, ["a", "b", "a"]))).toEqual(CENSUS[KG_RELATIONSHIP_CYCLE_RULE]);
     expect(
       entryOf(
