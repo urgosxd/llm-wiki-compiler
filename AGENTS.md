@@ -160,6 +160,15 @@ model's answer today cannot be a gate — which is exactly what the "no external
 services" rule above protects. The unverified skip is the correct and cheapest
 outcome, not a gap to close by exporting the credential.
 
+**The opt-in vendor run is `pnpm test:vendor`, and CI never runs it.** It is not a tier of the
+suite: it runs `node scripts/vendor-preflight.ts` and then
+`vitest run --config vitest.vendor.config.ts` over `packages/llmwiki-kg/ts/vendor/**/*.vendor.ts`,
+which no default selector collects. The preflight refuses with exit `2` naming every missing
+variable instead of skipping, because somebody who typed that command already asked for the
+contract to be verified. The operator reference — the command, the required and optional variable
+NAMES and their defaults' home, the call budget and the deliberate non-coverage — is
+`docs/vendor-integration-tests.md`.
+
 **The build in `test/global-setup.ts` is cached.** A content hash of the `src/`,
 `packages/` and `scripts/` trees plus `tsup.config.ts`, `tsconfig.json` and
 `package.json` is recorded in `.llmwiki/build-stamp.json`, so when nothing feeds

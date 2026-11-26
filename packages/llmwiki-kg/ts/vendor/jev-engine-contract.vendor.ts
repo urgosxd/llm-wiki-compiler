@@ -50,12 +50,28 @@
  * anything in its import graph may import that module — `scripts/vendor-preflight.ts` fails
  * the command if a vendor suite file grows that import.
  *
- * ## How it behaves without a credential
+ * ## The wiring is the ENGINE's, not a copy of it
  *
- * With no `TYPESAFE_API_KEY` the whole suite is SKIPPED, loudly and twice over: the
- * `describe` title states the consequence, and a module-scope warning repeats it. A
- * run that never asked the vendor must read as UNVERIFIED, never as passed. CI has no
- * such key on purpose, so a CI report says SKIPPED — see `AGENTS.md`.
+ * `contradictionRuntime` (`src/core/lint/contradiction-runtime.ts:57`) is the one module
+ * that builds the engine's decision client and model for the lint rule, and this suite
+ * CONSUMES what it returns instead of re-deriving the two lines inside it (`:67`
+ * `client: createJevHttpClientFromEnv(env, fetchImpl)`, `:68` `model: parseJevConfig(env).model`).
+ * It needs no database and opens no socket: it parses configuration and assembles a
+ * transport, whose first `fetchImpl` call happens inside `decide` (`src/core/jev/client.ts:179`).
+ * The cost of that fidelity is one more required variable — the runtime answers `undefined`
+ * unless `LLMWIKI_CONTRADICTION_ENGINE` is its enabling literal (`contradiction-runtime.ts:65`),
+ * so `scripts/vendor-preflight.ts` refuses to start without it rather than letting this
+ * suite quietly skip.
+ *
+ * ## How it behaves without the required environment
+ *
+ * With no `TYPESAFE_API_KEY` or no enabling `LLMWIKI_CONTRADICTION_ENGINE` the whole suite
+ * is SKIPPED, loudly and twice over: the `describe` title names the missing variable and
+ * states the consequence, and a module-scope warning repeats it. A run that never asked the
+ * vendor must read as UNVERIFIED, never as passed. `pnpm test:vendor` never reaches this
+ * state — its preflight refuses with exit `2` naming each missing variable — so the skip is
+ * only what a direct `vitest --config vitest.vendor.config.ts` can produce. CI has no such
+ * key on purpose, so a CI report says SKIPPED — see `AGENTS.md`.
  *
  * ## What these assertions are, and are not
  *
@@ -84,8 +100,10 @@
  *
  * ## The request is the ENGINE's, and the assertions are the CONSUMER's
  *
- * The call is not a hand-built probe payload: it is `assessSemanticConflict`, the entry
- * point of the semantic contradiction engine, given a synthetic claim pair. The request
+ * The call is not a hand-built probe payload, and the client is not one this file built:
+ * the client and the model come from `contradictionRuntime` (above), and the call is
+ * `assessSemanticConflict`, the entry point of the semantic contradiction engine, given a
+ * synthetic claim pair. The request
  * therefore carries the three questions `buildSemanticConflictRequest` asks
  * (`src/core/semantic/questions.ts:249`) — classification, severity and sufficiency — and
  * the response is judged by what the consumer actually reads off it
@@ -134,9 +152,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { classifyVendorFailure } from "../src/core/jev/classify-vendor-failure.js";
 import { asRecord } from "../src/core/llm/json.js";
-import { createJevHttpClientFromEnv } from "../src/core/jev/client.js";
-import { parseJevConfig } from "../src/core/jev/config.js";
 import { envSecrets } from "../src/core/jev/redact.js";
+import { contradictionRuntime } from "../src/core/lint/contradiction-runtime.js";
+import type { ContradictionRuntime } from "../src/core/lint/contradiction-runtime.js";
 import type {
   JevAnswer,
   JevChoiceAnswer,
@@ -155,10 +173,25 @@ import type { SemanticRecommendation } from "../src/core/semantic/policy.js";
 const apiKey = process.env["TYPESAFE_API_KEY"];
 const hasApiKey = typeof apiKey === "string" && apiKey.length > 0;
 
-/** The sentence that must appear in every report of a run that skipped. */
-const SKIP_REASON = "SKIPPED: TYPESAFE_API_KEY absent — the vendor contract is UNVERIFIED in this run";
+/** The engine's reachability switch, which the runtime requires before it returns anything. */
+const ENGINE_SWITCH_VAR = "LLMWIKI_CONTRADICTION_ENGINE";
 
-if (!hasApiKey) {
+/** The only value that switch treats as on; every other value leaves the engine off. */
+const ENGINE_ENABLED_VALUE = "1";
+
+/** True when the switch holds its enabling literal, which is the runtime's own test. */
+const engineEnabled = process.env[ENGINE_SWITCH_VAR]?.trim() === ENGINE_ENABLED_VALUE;
+
+/** The required names this environment is missing, named so no report can be vague about it. */
+const MISSING_VARS = [
+  ...(hasApiKey ? [] : ["TYPESAFE_API_KEY"]),
+  ...(engineEnabled ? [] : [ENGINE_SWITCH_VAR]),
+];
+
+/** The sentence that must appear in every report of a run that skipped. */
+const SKIP_REASON = `SKIPPED: ${MISSING_VARS.join(" and ")} absent — the vendor contract is UNVERIFIED in this run`;
+
+if (MISSING_VARS.length > 0) {
   // Loud on purpose. A skip that only shows up as a grey dot in a verbose report is
   // read as a pass by everyone who only counts failures.
   console.warn(`[jev-engine-contract] ${SKIP_REASON}`);
@@ -171,9 +204,10 @@ if (!hasApiKey) {
  * and the running arm still says the invariants are unobserved here, because
  * executing this file locally does not by itself confirm them for anybody else.
  */
-const SUITE_TITLE = hasApiKey
-  ? "real TypeSafe System One vendor contract through the semantic engine (TYPESAFE_API_KEY present — invariants remain SPEC-DERIVED)"
-  : `real TypeSafe System One vendor contract through the semantic engine (${SKIP_REASON})`;
+const SUITE_TITLE =
+  MISSING_VARS.length === 0
+    ? "real TypeSafe System One vendor contract through the semantic engine (credentials present — invariants remain SPEC-DERIVED)"
+    : `real TypeSafe System One vendor contract through the semantic engine (${SKIP_REASON})`;
 
 /**
  * The budget for anything that waits on a socket, and the call budget's own arithmetic.
@@ -314,24 +348,45 @@ function createOneShotRecorder(real: JevDecisionClient): OneShotRecorder {
 }
 
 /**
+ * The engine's real runtime, or a named failure when the environment cannot configure one.
+ *
+ * `contradictionRuntime` answers `undefined` for a blank credential or a switch that is not
+ * its enabling literal (`src/core/lint/contradiction-runtime.ts:65`), and it is the single
+ * place production wiring for the engine's client and model exists. Consuming it is the
+ * whole point: a change to how the lint rule wires the client reaches this suite, which a
+ * copy of those two lines beside it would silently miss.
+ *
+ * @param env - The environment to read.
+ * @returns The real runtime: its client, its model and the parsed engine configuration.
+ * @throws {Error} Naming the variable the environment is missing; no request is made.
+ */
+function engineRuntime(env: NodeJS.ProcessEnv): ContradictionRuntime {
+  const runtime = contradictionRuntime(env);
+  if (runtime === undefined) {
+    throw new Error(
+      `the contradiction engine runtime is unavailable: ${MISSING_VARS.join(", ")} must be set ` +
+        `(${ENGINE_SWITCH_VAR}=${ENGINE_ENABLED_VALUE}) — no request was made`,
+    );
+  }
+  return runtime;
+}
+
+/**
  * Assesses the synthetic pair through the engine, with any failure classified first.
  *
- * The model id comes from the same configuration the engine's runtime reads
- * (`src/core/lint/contradiction-runtime.ts:68`: `parseJevConfig(env).model`), and the client
- * is the same factory that runtime builds (`:67`). That path really is under `core/lint/` and
- * is not a typo for anything else: it is where the contradiction engine's lint rule obtains its
- * decision client (`contradiction-runtime.ts:1-18`), so no other module builds one for it. This
- * suite does NOT import that module — it calls the same two functions directly, from
- * `client.ts:237` and `config.ts:240` — because `contradictionRuntime` returns `undefined` unless
- * `LLMWIKI_CONTRADICTION_ENGINE` is enabled, which would add a second required variable and a
- * silent-skip path that S2 forbids.
+ * The model id and the client are both the runtime's (`src/core/lint/contradiction-runtime.ts`
+ * `:67-68`), passed in rather than rebuilt here, so this file never owns a second copy of
+ * the engine's wiring.
  *
  * @param wrapped - The recording wrapper around the real client.
+ * @param model - The model id the runtime read from the same configuration.
  * @returns The assessment the engine produced.
  * @throws {Error} Namely, a message naming the integration and the failure class.
  */
-async function assessThroughVendor(wrapped: OneShotRecorder): Promise<SemanticConflictAssessment> {
-  const model = parseJevConfig(process.env).model;
+async function assessThroughVendor(
+  wrapped: OneShotRecorder,
+  model: string,
+): Promise<SemanticConflictAssessment> {
   try {
     return await assessSemanticConflict(ASSESSMENT_INPUT, { client: wrapped.client, model });
   } catch (error) {
@@ -561,12 +616,13 @@ function registerAssessmentInvariants(): void {
  */
 function registerLiveResponseSuite(): void {
   beforeAll(async () => {
-    // The real adapter, from the same environment and factory the contradiction runtime
-    // uses; `vitest.vendor.config.ts` is why no module has deleted the key by now.
-    recorder = createOneShotRecorder(createJevHttpClientFromEnv(process.env));
+    // The runtime production builds, from the environment production reads;
+    // `vitest.vendor.config.ts` is why no module has deleted the key by now.
+    const runtime = engineRuntime(process.env);
+    recorder = createOneShotRecorder(runtime.client);
     // ONE logical call, made by the engine and not by this file. The scripted double is
     // deliberately not used: it is the thing this file exists to check against.
-    assessment = await assessThroughVendor(recorder);
+    assessment = await assessThroughVendor(recorder, runtime.model);
     const recorded = recorder.recordedResponse();
     if (recorded === undefined) throw new Error("the assessment recorded no vendor response");
     response = recorded;
@@ -595,4 +651,4 @@ function registerLiveResponseSuite(): void {
 // shared this gate moved to `src/core/jev/client-redaction-scrub.test.ts` (D8), so nothing
 // offline is excluded here — and the `beforeAll` below stays where it is, because a run
 // that asks nothing of the vendor must not leave a request owed.
-describe.skipIf(!hasApiKey)(SUITE_TITLE, registerLiveResponseSuite);
+describe.skipIf(MISSING_VARS.length > 0)(SUITE_TITLE, registerLiveResponseSuite);

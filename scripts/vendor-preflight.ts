@@ -18,7 +18,11 @@
  * Nothing here prints, logs or compares a credential VALUE. Presence is a boolean
  * (`trim() !== ""`), an optional variable is reported as "using default" rather than with
  * whatever it is set to, and no message quotes the environment. The single exception is
- * the variable NAME, which is not a secret and is the whole point of the message.
+ * the variable NAME, which is not a secret and is the whole point of the message. A SWITCH
+ * is the one thing compared against a value, and that value is its documented enabling
+ * literal, not anything an operator chose: `LLMWIKI_CONTRADICTION_ENGINE` is required
+ * because `contradictionRuntime` returns `undefined` for every value except `1`
+ * (`src/core/lint/contradiction-runtime.ts:65`), so anything else would let the suite skip.
  *
  * ## The one hazard worth asserting at runtime
  *
@@ -43,15 +47,45 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /**
+ * One variable the vendor suite cannot run without, and the integration it unlocks.
+ *
+ * `enabledValue` is present only for a SWITCH: the single value that makes it on. A
+ * credential has none, because any non-blank value is a credential and this file never
+ * looks at what it holds.
+ */
+interface RequiredVar {
+  /** The variable name, which is not a secret. */
+  readonly name: string;
+  /** What cannot run while this variable is absent or unusable. */
+  readonly integration: string;
+  /** The only value that satisfies a switch; absent for a credential. */
+  readonly enabledValue?: string;
+}
+
+/** The engine's reachability switch: `contradictionRuntime` needs its enabling literal. */
+const ENGINE_SWITCH_VAR = "LLMWIKI_CONTRADICTION_ENGINE";
+
+/** The only value that switch treats as on, quoted from `engine-config.ts` (`ENABLED_VALUE`). */
+const ENGINE_ENABLED_VALUE = "1";
+
+/**
  * Variables the vendor suite cannot run without, with the integration each one unlocks.
  *
- * `TYPESAFE_API_KEY` is the ONLY required one: `client.ts` refuses before any call when it
- * is absent or blank, naming the variable itself.
+ * `TYPESAFE_API_KEY` is the credential: `client.ts` refuses before any call when it is
+ * absent or blank, naming the variable itself. `LLMWIKI_CONTRADICTION_ENGINE` is required
+ * because the suite drives the engine's own runtime rather than rebuilding its wiring
+ * (`contradiction-runtime.ts:65-68`), and that runtime answers `undefined` unless the
+ * switch is on — a state this command turns into a refusal instead of a silent skip.
  */
-const REQUIRED_VARS: readonly { readonly name: string; readonly integration: string }[] = [
+const REQUIRED_VARS: readonly RequiredVar[] = [
   {
     name: "TYPESAFE_API_KEY",
     integration: "TypeSafe System One (JEV) decision calls",
+  },
+  {
+    name: ENGINE_SWITCH_VAR,
+    integration: "the contradiction engine's runtime, which the vendor suite calls through",
+    enabledValue: ENGINE_ENABLED_VALUE,
   },
 ];
 
@@ -72,8 +106,19 @@ const VENDOR_SUITE_DIR = "packages/llmwiki-kg/ts/vendor";
 /** The suite file extension, spelled once. */
 const VENDOR_SUITE_SUFFIX = ".vendor.ts";
 
-/** The module whose import would delete the key inside a worker (see the file header). */
-const PROVIDER_ENV_MODULE = /["'][^"']*extraction-provider-env[^"']*["']/;
+/**
+ * The import that would delete the key inside a worker (see the file header).
+ *
+ * Spelled as an IMPORT FORM plus a single-line specifier, not as "a quote somewhere before the
+ * module name": prose in the suite's own header once sat between two apostrophes and matched the
+ * looser shape, so a correctly configured run refused itself. `from`, `import`, `require` and
+ * `mock` are the forms that would actually load the module — the side-effect form
+ * (`import "path"`), which has no binding and is easy to forget, is one of them — and
+ * `[^"'\n]*` keeps a match inside one line, so ordinary prose can never reach across a
+ * sentence to satisfy it.
+ */
+const PROVIDER_ENV_MODULE =
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bmock\s*\(\s*)["'][^"'\n]*extraction-provider-env[^"'\n]*["']/;
 
 /** True when the variable holds a non-blank value. Never returns or logs the value. */
 function isSet(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -82,32 +127,60 @@ function isSet(env: NodeJS.ProcessEnv, name: string): boolean {
 }
 
 /**
- * The required variables that are absent or blank.
+ * True when the variable is present and, for a switch, holds its enabling literal.
+ *
+ * Never reads a credential's value into anything but this boolean.
  *
  * @param env - The environment to read.
- * @returns The names that are missing, in declaration order.
+ * @param entry - The required variable.
+ * @returns Whether the suite may rely on it.
  */
-function missingRequired(env: NodeJS.ProcessEnv): string[] {
-  return REQUIRED_VARS.filter((entry) => !isSet(env, entry.name)).map((entry) => entry.name);
+function isSatisfied(env: NodeJS.ProcessEnv, entry: RequiredVar): boolean {
+  if (!isSet(env, entry.name)) return false;
+  return entry.enabledValue === undefined || env[entry.name]?.trim() === entry.enabledValue;
 }
 
 /**
- * The message for a missing credential, naming each variable and the integration it blocks.
+ * The required variables that are absent, blank, or set to a value nothing accepts.
  *
- * @param missing - The names that are absent or blank.
+ * @param env - The environment to read.
+ * @returns The offending entries, in declaration order.
+ */
+function missingRequired(env: NodeJS.ProcessEnv): readonly RequiredVar[] {
+  return REQUIRED_VARS.filter((entry) => !isSatisfied(env, entry));
+}
+
+/**
+ * The line naming one offending variable, which is either absent or set to something unusable.
+ *
+ * @param env - The environment to read, for presence only.
+ * @param entry - The required variable.
+ * @returns One report line naming the exact variable.
+ */
+function missingLine(env: NodeJS.ProcessEnv, entry: RequiredVar): string {
+  return isSet(env, entry.name)
+    ? `  unusable: ${entry.name} (must be the literal ${String(entry.enabledValue)})`
+    : `  missing: ${entry.name}`;
+}
+
+/**
+ * The message for unusable required environment, naming each variable and the integration it blocks.
+ *
+ * @param missing - The offending entries.
+ * @param env - The environment to read, for presence only.
  * @returns The multi-line refusal written to stderr.
  */
-function missingMessage(missing: readonly string[]): string {
-  const integrations = REQUIRED_VARS.filter((entry) => missing.includes(entry.name)).map((entry) => entry.integration);
+function missingMessage(missing: readonly RequiredVar[], env: NodeJS.ProcessEnv): string {
   return [
     "vendor-preflight: REFUSING to start the vendor suite — required environment is missing.",
-    ...missing.map((name) => `  missing: ${name}`),
+    ...missing.map((entry) => missingLine(env, entry)),
     "",
-    `cannot run: ${integrations.join("; ")}`,
+    `cannot run: ${missing.map((entry) => entry.integration).join("; ")}`,
     "the vendor suite would otherwise SKIP these integrations and exit 0, which is exactly what",
     "this opt-in command exists to prevent: you asked for the contract to be verified.",
     "set the variable(s) named above in this shell and re-run `pnpm test:vendor`.",
-    "(no value was read, printed or compared by this check)",
+    "(no credential value was read, printed or compared by this check; a switch is compared",
+    "against its documented enabling literal, and an optional variable is never echoed)",
   ].join("\n");
 }
 
@@ -150,7 +223,7 @@ function providerEnvImporters(root: string): string[] {
 function preflight(root: string, env: NodeJS.ProcessEnv): number {
   const missing = missingRequired(env);
   if (missing.length > 0) {
-    process.stderr.write(`${missingMessage(missing)}\n`);
+    process.stderr.write(`${missingMessage(missing, env)}\n`);
     return EXIT_MISSING_CREDENTIAL;
   }
   const importers = providerEnvImporters(root);
@@ -191,7 +264,8 @@ function main(): void {
     return;
   }
   const lines = [
-    `vendor-preflight: OK — ${REQUIRED_VARS.map((entry) => entry.name).join(", ")} present (value not printed)`,
+    `vendor-preflight: OK — ${REQUIRED_VARS.map((entry) => entry.name).join(", ")} present and usable ` +
+      "(no value printed)",
     ...OPTIONAL_VARS.map((name) => optionalReport(process.env, name)),
     "vendor-preflight: starting the vendor suite (real calls are billed; maxWorkers 1, fileParallelism off).",
   ];
