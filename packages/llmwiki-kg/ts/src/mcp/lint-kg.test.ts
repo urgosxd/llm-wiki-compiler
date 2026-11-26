@@ -70,7 +70,6 @@ import { connectMcpClient, payloadOf, textOf } from "../mcp-harness.js";
 import { freshDatabaseUrl, newStack } from "../schema-open-classification-harness.js";
 import {
   SERVICE_ROWS,
-  idOf,
   serviceCycle,
   withKgAxisFixture,
 } from "../testing/kg-axis-suite.js";
@@ -171,6 +170,38 @@ async function stackWithTwoOrphans(client: Sql, slug: string): Promise<string> {
 /** The `lint_kg` report for one Stack, read through the surface an agent would use. */
 async function reportOf(client: Client, stackId: string): Promise<LintPayload> {
   return payloadOf(await client.callTool({ name: "lint_kg", arguments: { stackId } })) as LintPayload;
+}
+
+/**
+ * The `lint_kg` answer over the rows the cycle detector reads: a declaration that calls a type
+ * acyclic, and the edges that close a cycle in it.
+ *
+ * The rows are stored instead of a finding being hand-written because `threat` has to survive the
+ * whole composition — the detector's literal, the id stamp, the aggregate entry point and the
+ * tool's own serialisation — rather than a fixture. They go through the fixture's own `build`, the
+ * one operation that stores a declaration and its rows in the order the foreign keys require.
+ *
+ * @param name - The fixture Stack's name; unique per case.
+ * @returns The payload the tool served, narrowed to the fields these cases read.
+ */
+async function cycleThreatPayload(name: string): Promise<LintPayload> {
+  const answer = await withKgAxisFixture(name, async (fixture) => {
+    await fixture.build({
+      ontology: ACYCLIC_ONTOLOGY,
+      entities: SERVICE_ROWS,
+      relationships: serviceCycle(CYCLE_TYPE),
+    });
+    const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
+    try {
+      return await mcp.client.callTool({
+        name: "lint_kg",
+        arguments: { stackId: fixture.stackId },
+      });
+    } finally {
+      await mcp.close();
+    }
+  });
+  return payloadOf(answer) as LintPayload;
 }
 
 /** What one `accept_finding` answer says, narrowed to the fields these cases read. */
@@ -333,24 +364,8 @@ describe("lint_kg — the findings and axes it answers with", () => {
 
 describe("lint_kg — the tier a rule declares reaches the payload (S2)", () => {
   it("serves the MEDIUM threat of kg.relationship-cycle over real rows, and the decision it allows", async () => {
-    // The rows here are the ones the detector reads: a declaration that calls a type acyclic, and
-    // the edges that close a cycle in it. The point of building them instead of hand-writing a
-    // finding is that `threat` has to survive the whole composition — the detector's literal, the
-    // id stamp, the aggregate entry point and the tool's own serialisation — rather than a fixture.
-    const answer = await withKgAxisFixture("mcp-lint-kg-threat", async (fixture) => {
-      await fixture.ontology(ACYCLIC_ONTOLOGY);
-      const ids = await fixture.namedEntities(SERVICE_ROWS);
-      const path = [idOf(ids, "service a"), idOf(ids, "service b"), idOf(ids, "service c")];
-      await fixture.relationships(path, serviceCycle(CYCLE_TYPE));
-      const mcp = await connectMcpClient({ database: fixture.db }, CLIENT_NAME);
-      try {
-        return await mcp.client.callTool({ name: "lint_kg", arguments: { stackId: fixture.stackId } });
-      } finally {
-        await mcp.close();
-      }
-    });
+    const payload = await cycleThreatPayload("mcp-lint-kg-threat");
 
-    const payload = payloadOf(answer) as LintPayload;
     const cycle = payload.findings.find((finding) => finding.rule === KG_RELATIONSHIP_CYCLE_RULE);
     expect(cycle).toBeDefined();
     // The tier the payload serves IS the tier the rule wrote, not the default its severity implies.

@@ -21,11 +21,11 @@ import { describe, expect, it } from "vitest";
 import { lintVerdict } from "@repo/foundation";
 import {
   SERVICE_ROWS,
-  idOf,
   serviceCycle,
   withKgAxisFixture,
 } from "../../testing/kg-axis-suite.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../rdf/rules.js";
+import type { KgFinding } from "./findings.js";
 import { detectGraphCycles } from "./graph-cycles.js";
 
 /** The relationship type the declaring Stack calls acyclic; every edge of the case carries it. */
@@ -38,19 +38,34 @@ const ACYCLIC_ONTOLOGY = {
   acyclicRelationshipTypes: [TYPE],
 };
 
+/**
+ * Store the case's graph and answer what the detector reads off it: a declaration that calls
+ * `DEPENDS_ON` acyclic, the three services, and the edges that close `a→b→c→a`.
+ *
+ * The rows go through the fixture's own `build`, the one operation that stores a declaration and
+ * its rows in the order the foreign keys require, so a case cannot store its edges before the
+ * entities they point at. The three cases below differ only in the fixture's name and in what they
+ * assert about the answer, so the rows and the read are written once — while every `expect` stays
+ * in the case that names it, because a helper that asserted would make all three pass or fail
+ * together and prove nothing about the claim each one makes.
+ *
+ * @param name - The fixture Stack's name; unique per case.
+ * @returns The findings `detectGraphCycles` reads off those stored rows.
+ */
+async function storedServiceCycle(name: string): Promise<readonly KgFinding[]> {
+  return await withKgAxisFixture(name, async (fixture) => {
+    await fixture.build({
+      ontology: ACYCLIC_ONTOLOGY,
+      entities: SERVICE_ROWS,
+      relationships: serviceCycle(TYPE),
+    });
+    return await detectGraphCycles(fixture.db, fixture.stackId);
+  });
+}
+
 describe("detectGraphCycles — the threat the cycle rule declares", () => {
   it("keeps the finding a warning of the deterministic engine, whatever its tier (PRESERVE)", async () => {
-    const findings = await withKgAxisFixture("a10-threat-high", async (fixture) => {
-      await fixture.ontology(ACYCLIC_ONTOLOGY);
-      const ids = await fixture.namedEntities(SERVICE_ROWS);
-      const path = [
-        idOf(ids, "service a"),
-        idOf(ids, "service b"),
-        idOf(ids, "service c"),
-      ];
-      await fixture.relationships(path, serviceCycle(TYPE));
-      return await detectGraphCycles(fixture.db, fixture.stackId);
-    });
+    const findings = await storedServiceCycle("a10-threat-high");
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.rule).toBe(KG_RELATIONSHIP_CYCLE_RULE);
@@ -64,17 +79,7 @@ describe("detectGraphCycles — the threat the cycle rule declares", () => {
 
 describe("detectGraphCycles — a tolerant criterion reports and does not refuse (S3, S4)", () => {
   it("classifies a cycle it found over stored rows as MEDIUM", async () => {
-    const findings = await withKgAxisFixture("a10-threat-medium", async (fixture) => {
-      await fixture.ontology(ACYCLIC_ONTOLOGY);
-      const ids = await fixture.namedEntities(SERVICE_ROWS);
-      const path = [
-        idOf(ids, "service a"),
-        idOf(ids, "service b"),
-        idOf(ids, "service c"),
-      ];
-      await fixture.relationships(path, serviceCycle(TYPE));
-      return await detectGraphCycles(fixture.db, fixture.stackId);
-    });
+    const findings = await storedServiceCycle("a10-threat-medium");
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.rule).toBe(KG_RELATIONSHIP_CYCLE_RULE);
@@ -82,17 +87,7 @@ describe("detectGraphCycles — a tolerant criterion reports and does not refuse
   });
 
   it("does not turn a cycle-only finding set into a review verdict", async () => {
-    const findings = await withKgAxisFixture("a10-verdict-medium", async (fixture) => {
-      await fixture.ontology(ACYCLIC_ONTOLOGY);
-      const ids = await fixture.namedEntities(SERVICE_ROWS);
-      const path = [
-        idOf(ids, "service a"),
-        idOf(ids, "service b"),
-        idOf(ids, "service c"),
-      ];
-      await fixture.relationships(path, serviceCycle(TYPE));
-      return await detectGraphCycles(fixture.db, fixture.stackId);
-    });
+    const findings = await storedServiceCycle("a10-verdict-medium");
 
     // The finding exists, so `proceed` is the verdict over a real cycle and not over silence.
     expect(findings.map((finding) => finding.rule)).toEqual([KG_RELATIONSHIP_CYCLE_RULE]);
