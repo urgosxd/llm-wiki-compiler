@@ -44,28 +44,20 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-  delete process.env["TYPESAFE_API_KEY"];
-  delete process.env["LLMWIKI_CONTRADICTION_ENGINE"];
-});
+// FIRST import, and it must stay first: the provider layer reads `process.env` once, so this
+// module's side effect has to run before anything below reaches it. Measured, not assumed.
+import "../../core/extraction-provider-env.js";
 
 import request from "supertest";
-import express from "express";
-import type {
-  Express,
-  NextFunction,
-  Request as ExpressRequest,
-  Response as ExpressResponse,
-} from "express";
+import type { Express } from "express";
 
-import { contradictionAnswer } from "../../core/contradiction/contradiction-test-fixtures.js";
+import {
+  citaPair,
+  citaSingle,
+  contradictionAnswer,
+  FIXTURE_BODY,
+  FIXTURE_CREDENTIAL,
+} from "../../core/contradiction/contradiction-test-fixtures.js";
 import {
   installFetchStub,
   jsonResponse,
@@ -74,45 +66,23 @@ import {
 } from "../../core/extraction-harness.js";
 import { JEV_SYSTEM_ONE_PATH } from "../../core/jev/types.js";
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
-import type { FindingReader } from "../../core/lint/findings-on-transaction.js";
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import {
-  createRequestTransactionWrapper,
-  createTransactionRunner,
-} from "../../db.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
+import { createTransactionRunner } from "../../db.js";
 import { CompileResult } from "./models.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import { readContradictionFindings } from "../../core/lint/contradiction-store.js";
-import { database, deleteFixtureRows, ingestUrl, skipReason, useDomainPrefix } from "../ingest-harness.js";
-import { createDocument, createStack } from "../ingest-harness.js";
+import { buildApp } from "./compile-verdict-refusal-fixtures.js";
+import {
+  compileUrl,
+  createDocument,
+  createStack,
+  database,
+  deleteFixtureRows,
+  ingestUrl,
+  skipReason,
+  useDomainPrefix,
+} from "../ingest-harness.js";
 
 useDomainPrefix("contradiction-response");
-
-/** The prose of the document every case compiles. */
-const BODY = "El runbook cita la política de retención y también la política de borrado.";
-
-/** Two `cita` edges leaving one subject: the smallest real ingestion that can contradict. */
-const TWO_EDGES = {
-  triplets: [
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "cita" },
-      object: { type: "policy", name: "política de retención" },
-    },
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "cita" },
-      object: { type: "policy", name: "política de borrado" },
-    },
-  ],
-  entities: [],
-};
-
-/** One `cita` edge: no colliding pair, so the assessment is clean for free. */
-const ONE_EDGE = { triplets: [TWO_EDGES.triplets[0]], entities: [] };
 
 /** The eight fields the compile result carried before this unit, in their declared order. */
 const PREFIX_KEYS = [
@@ -125,9 +95,6 @@ const PREFIX_KEYS = [
   "relationships_in_stack",
   "descriptions_synthesized",
 ];
-
-/** A credential-shaped value that is not a credential. */
-const CREDENTIAL = "test-key-not-a-credential";
 
 /**
  * A finding at the tier a deterministic rule reports.
@@ -148,33 +115,10 @@ const MEDIUM_FINDING: KgIdentifiedFinding = {
   assumption: "closed-world",
 };
 
-/** Builds the app with the production transaction shape and no classifier. */
-function buildApp(findings?: FindingReader): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
-    run: createTransactionRunner(database()),
-    decisions: () => undefined,
-    ...(findings === undefined ? {} : { findings }),
-  };
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use(createIngestRouter(deps));
-  app.use((error: Error, _req: ExpressRequest, res: ExpressResponse, _next: NextFunction) => {
-    res.status(500).json({ name: error.name, message: error.message });
-  });
-  return app;
-}
-
-/** The compile route's URL for one document. */
-function compileUrl(stackId: string, documentId: string): string {
-  return `/stacks/${stackId}/documents/${documentId}/compile`;
-}
-
 /** Ingests one document through the route, leaving the stored chunks a compile reads back. */
 async function ingested(app: Express, answer: unknown): Promise<{ stackId: string; documentId: string }> {
   const stackId = await createStack();
-  const documentId = await createDocument(stackId, BODY);
+  const documentId = await createDocument(stackId, FIXTURE_BODY);
   setToolResponse([answer]);
   await request(app).post(ingestUrl(stackId, documentId)).expect(200);
   return { stackId, documentId };
@@ -205,7 +149,7 @@ function enableEngine(
     return answer();
   });
   process.env["LLMWIKI_CONTRADICTION_ENGINE"] = "1";
-  process.env["TYPESAFE_API_KEY"] = CREDENTIAL;
+  process.env["TYPESAFE_API_KEY"] = FIXTURE_CREDENTIAL;
   return urls;
 }
 
@@ -326,10 +270,10 @@ describe("every assessment key is required: `null` says not applicable, never ab
 describe.skipIf(skipReason !== false)("a contradiction answers 200 and is reported and stored", () => {
   it("compiles the document, reports one finding and persists it (the old path refused 409)", async () => {
     const app = buildApp();
-    const world = await ingested(app, TWO_EDGES);
+    const world = await ingested(app, citaPair());
     const urls = enableEngine();
 
-    setToolResponse([TWO_EDGES]);
+    setToolResponse([citaPair()]);
     const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
 
     expect(response.body.contradiction_assessment).toBe("assessed");
@@ -343,9 +287,9 @@ describe.skipIf(skipReason !== false)("a contradiction answers 200 and is report
 
   it("reports an unconfigured engine as not-assessed, with the reason on the wire", async () => {
     const app = buildApp();
-    const world = await ingested(app, TWO_EDGES);
+    const world = await ingested(app, citaPair());
 
-    setToolResponse([TWO_EDGES]);
+    setToolResponse([citaPair()]);
     const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
 
     expect(response.body.contradiction_assessment).toBe("not-assessed");
@@ -366,10 +310,10 @@ describe.skipIf(skipReason !== false)("a failing vendor is reported, never as a 
    */
   it("reports a failing vendor as assessment-failed, never as a clean graph", async () => {
     const app = buildApp();
-    const world = await ingested(app, TWO_EDGES);
+    const world = await ingested(app, citaPair());
     const urls = enableEngine(() => Promise.reject(new Error("vendor unreachable")));
 
-    setToolResponse([TWO_EDGES]);
+    setToolResponse([citaPair()]);
     const response = await request(app)
       .post(compileUrl(world.stackId, world.documentId))
       .expect(200);
@@ -393,10 +337,10 @@ describe.skipIf(skipReason !== false)("a failing vendor is reported, never as a 
 describe.skipIf(skipReason !== false)("the cases that answered 200 before still answer 200", () => {
   it("answers a clean graph with the same eight fields and an assessed, empty report", async () => {
     const app = buildApp();
-    const world = await ingested(app, ONE_EDGE);
+    const world = await ingested(app, citaSingle());
     const urls = enableEngine();
 
-    setToolResponse([ONE_EDGE]);
+    setToolResponse([citaSingle()]);
     const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
 
     expectPrefixUnchanged(response.body);
@@ -411,10 +355,10 @@ describe.skipIf(skipReason !== false)("the cases that answered 200 before still 
 
   it("answers a MEDIUM-only graph with the same eight fields and no refusal", async () => {
     const app = buildApp(() => Promise.resolve([MEDIUM_FINDING]));
-    const world = await ingested(app, ONE_EDGE);
+    const world = await ingested(app, citaSingle());
     const urls = enableEngine();
 
-    setToolResponse([ONE_EDGE]);
+    setToolResponse([citaSingle()]);
     const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
 
     expectPrefixUnchanged(response.body);

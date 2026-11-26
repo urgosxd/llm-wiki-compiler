@@ -1,7 +1,16 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/extraction-harness.ts
  * @description Shared fixture builders for the split `core/extraction-*` test files.
+ *
+ * The provider environment this harness's recording double stubs is installed by
+ * `./extraction-provider-env.js`, imported FIRST below: the layer reads `process.env` once at module
+ * load, so a suite that reaches this harness gets the same seven values from one home instead of a
+ * `vi.hoisted` copy here. The import has to stay the first one in the file — a suite that imports
+ * `config` before this harness is already past the point where either form could work, which is why
+ * every such suite imports the shared module itself, first.
  */
+import "./extraction-provider-env.js";
+
 import { afterEach, beforeEach, vi } from "vitest";
 
 import type { ChunkResult } from "./extraction.js";
@@ -401,16 +410,6 @@ Where a record is subject to a legal hold, the controller shall suspend destruct
 Photosynthesis converts light energy into chemical energy stored in carbohydrate molecules. In plants, the process occurs in chloroplasts, organelles that contain the pigment chlorophyll. Chlorophyll absorbs light most strongly in the blue and red portions of the visible spectrum, which is why leaves appear green: green wavelengths are reflected rather than absorbed.
 
 The migration ran for eleven hours and moved roughly four hundred million rows. Operators reported no data loss, but the read path slowed noticeably in the last two hours. The slowdown came from index maintenance: every inserted row touched three secondary indexes, and the write amplification pushed the page cache past its working set. Adding the indexes after the load finished cut the total time by about a third`;
-
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-});
 
 beforeEach(() => {
   installFetchStub();

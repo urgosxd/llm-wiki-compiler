@@ -2,8 +2,12 @@
  * @file packages/llmwiki-kg/ts/src/routes/ingest-harness.ts
  * @description Shared pool setup, fixtures and app builder for the split `routes/ingest-*` test files.
  *
- * The `vi.hoisted` provider configuration stays in each test file: it must run
- * before `../config.js` is imported, which a helper module cannot guarantee.
+ * The provider environment lives in `../core/extraction-provider-env.js`, and every `ingest-*` suite
+ * imports it FIRST: the layer reads `process.env` once, so the side effect has to run before
+ * `../config.js` is imported, and a side-effect import placed first is evaluated before the modules
+ * imported after it. The `vi.hoisted` block below is NOT a second copy of those values: it is the
+ * `??=` fallback behind the `AKS_TEST_GATEWAY` switch, which keeps an ambient value and lets a run
+ * point at a real gateway on purpose. `core/extraction-provider-env.test.ts` pins both facts.
  *
  * ## Why "no database" throws here
  *
@@ -24,6 +28,7 @@ import { vi } from "vitest";
 
 import { createRequireApiKey } from "../auth.js";
 import { parseConfig } from "../config.js";
+import { bindCallerStack } from "../core/stack_resolver.js";
 import {
   createClient,
   createDatabase,
@@ -35,6 +40,7 @@ import { noDatabase } from "../testing/no-database.js";
 import { perRunDatabase } from "../testing/per-run-database.js";
 import { createIngestRouter } from "./ingest.js";
 import type { IngestRouterDependencies } from "./ingest.js";
+import type { CompileChunk } from "./ingest/compile-chunks.js";
 import { withFixtureTenant } from "./fixture-tenant.js";
 
 /**
@@ -467,6 +473,47 @@ export function ingestUrl(stackId: string, documentId: string, query = ""): stri
  */
 export function compileUrl(stackId: string, documentId: string, query = ""): string {
   return `/stacks/${stackId}/documents/${documentId}/compile${query}`;
+}
+
+/**
+ * The document's stored chunks, in order, exactly as the compile route reads them back.
+ *
+ * A suite that drives `compileChunks` through the SEAM hands it the chunks the route would have
+ * read, and this is that read: the tenant is bound on the caller's transaction (the compile binds
+ * `app.stack_id` for the same reason — a bound transaction is what makes a FORCE-RLS read see the
+ * rows at all), the rows come back ordered by `chunk_index`, and each one becomes a
+ * {@link CompileChunk}. It lives here rather than in each contradiction suite because three of them
+ * need the identical read; a per-file copy is what made the analyzer charge the same block three
+ * times, and a copy that drifted would read a different document than the one under test.
+ *
+ * @param tx - The transaction the read runs in; the tenant is bound here.
+ * @param stackId - The Stack that owns the document.
+ * @param documentId - The document whose chunks are read.
+ * @returns One chunk per stored row, ordered by `chunk_index`.
+ */
+export async function storedChunks(
+  tx: Database,
+  stackId: string,
+  documentId: string,
+): Promise<readonly CompileChunk[]> {
+  await bindCallerStack(tx, stackId, null);
+  const rows = await tx.execute<{
+    document_id: string;
+    stack_id: string;
+    chunk_index: number;
+    content: string;
+  }>(sql`
+    select document_id, stack_id, chunk_index, content
+    from document_chunks
+    where document_id = ${documentId} and stack_id = ${stackId}
+    order by chunk_index
+  `);
+  return rows.map((row) => ({
+    documentId: row.document_id,
+    stackId: row.stack_id,
+    chunkIndex: row.chunk_index,
+    content: row.content,
+  }));
 }
 
 /** The skip decision, re-exported so each split file can gate on it. */

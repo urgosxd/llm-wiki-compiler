@@ -4,6 +4,9 @@
  * suite shares, so one fixture change is made once and drift between copies is
  * impossible.
  *
+ * The ingest suites also share the document prose they compile and the two extraction answers built
+ * over it, so their fixture values cannot drift either.
+ *
  * WHY THIS MODULE EXISTS. Five files need the same three things: a functional collision
  * (one subject, one predicate, two different objects), a change set that touches one of
  * its entities, and a scripted vendor answer to replay. Spelled out per file, a change
@@ -27,6 +30,21 @@ export const FIXTURE_STACK = "stack-1";
 
 /** The model id every fixture request carries; no test resolves it to anything. */
 export const FIXTURE_MODEL = "jev-test";
+
+/**
+ * The prose of the document every contradiction ingest fixture compiles.
+ *
+ * It names two retention-ish policies in one sentence so the extraction answer below has two
+ * `cita` objects to disagree about; nothing else in the suite reads it.
+ */
+export const FIXTURE_BODY =
+  "El runbook cita la política de retención y también la política de borrado.";
+
+/**
+ * A credential-shaped value that is not a credential: nothing in the suite spends it, it only
+ * satisfies the environment door that refuses to open on a missing key.
+ */
+export const FIXTURE_CREDENTIAL = "test-key-not-a-credential";
 
 /** The subject the collision fixtures are about. */
 const SUBJECT = "ent-ada";
@@ -83,6 +101,53 @@ export function fanOutEdges(count: number): readonly RelationshipEdge[] {
   return Array.from({ length: count }, (_, index) =>
     fixtureEdge(`e${String(index)}`, "uses", `obj-${String(index).padStart(3, "0")}`),
   );
+}
+
+/** One triplet the scripted extraction tool call carries. */
+export interface FixtureTriplet {
+  readonly subject: { readonly type: string; readonly name: string };
+  readonly relation: { readonly type: string };
+  readonly object: { readonly type: string; readonly name: string };
+}
+
+/** The `KGSchema` tool payload a scripted extraction answers with. */
+export interface FixtureExtraction {
+  readonly triplets: readonly FixtureTriplet[];
+  readonly entities: readonly unknown[];
+}
+
+/** One `cita` edge: the runbook cites the retention policy. */
+const CITA_RETENTION: FixtureTriplet = {
+  subject: { type: "document", name: "runbook" },
+  relation: { type: "cita" },
+  object: { type: "policy", name: "política de retención" },
+};
+
+/** The other `cita` edge: the same runbook cites the deletion policy. */
+const CITA_DELETION: FixtureTriplet = {
+  subject: { type: "document", name: "runbook" },
+  relation: { type: "cita" },
+  object: { type: "policy", name: "política de borrado" },
+};
+
+/**
+ * The extraction answer that CAN contradict: two `cita` edges leave the same subject, so
+ * retrieval has exactly one candidate pair to ask the vendor about.
+ *
+ * @returns The answer, with both edges in a fixed order.
+ */
+export function citaPair(): FixtureExtraction {
+  return { triplets: [CITA_RETENTION, CITA_DELETION], entities: [] };
+}
+
+/**
+ * The same answer with one edge removed: no colliding pair, so the engine has nothing to ask and
+ * spends nothing, which is a different fact from a clean assessment.
+ *
+ * @returns The answer carrying the single `cita` edge.
+ */
+export function citaSingle(): FixtureExtraction {
+  return { triplets: [CITA_RETENTION], entities: [] };
 }
 
 /** A relationship source over a fixed edge list that counts how often it was read. */

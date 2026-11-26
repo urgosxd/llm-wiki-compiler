@@ -38,25 +38,20 @@
  * control that the recorder is alive — and no entry is the System One endpoint. That is the no-spend
  * claim measured where it is claimed, on the compile path, instead of only at the rule's boundary.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-  delete process.env["TYPESAFE_API_KEY"];
-});
+// FIRST import, and it must stay first: the provider layer reads `process.env` once, so this
+// module's side effect has to run before anything below reaches it. Measured, not assumed.
+import "../../core/extraction-provider-env.js";
 
 import request from "supertest";
-import express from "express";
-import type { Express, NextFunction, Request, Response } from "express";
-import { sql } from "drizzle-orm";
 
-import { contradictionAnswer } from "../../core/contradiction/contradiction-test-fixtures.js";
+import {
+  citaPair,
+  contradictionAnswer,
+  FIXTURE_BODY,
+  FIXTURE_CREDENTIAL,
+} from "../../core/contradiction/contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "../../core/contradiction/engine-config.js";
 import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
 import {
@@ -66,103 +61,21 @@ import {
   uninstallFetchStub,
 } from "../../core/extraction-harness.js";
 import { JEV_SYSTEM_ONE_PATH } from "../../core/jev/types.js";
-import { bindCallerStack } from "../../core/stack_resolver.js";
 import { scriptedJevClient } from "../../core/jev/doubles.js";
 import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import { readStackFindings } from "../../core/lint/findings-on-transaction.js";
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
-import type { Database } from "../../db.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
+import { createTransactionRunner } from "../../db.js";
 import { compileChunks } from "./compile-chunks.js";
-import type { CompileChunk, CompiledChunks } from "./compile-chunks.js";
+import type { CompiledChunks } from "./compile-chunks.js";
+import { buildApp } from "./compile-verdict-refusal-fixtures.js";
 import { findDocument } from "./request.js";
 import type { IngestParams } from "./request.js";
-import { createDocument, createStack, database, deleteFixtureRows, ingestUrl, skipReason, useDomainPrefix } from "../ingest-harness.js";
+import { createDocument, createStack, database, deleteFixtureRows, ingestUrl, skipReason, storedChunks, useDomainPrefix } from "../ingest-harness.js";
 
 useDomainPrefix("contradiction-verdict");
 
-/** The prose of the document every case compiles. */
-const BODY = "El runbook cita la política de retención y también la política de borrado.";
-
-/** What the extraction model answers: two `cita` edges leaving the same subject. */
-const ANSWER = {
-  triplets: [
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "cita" },
-      object: { type: "policy", name: "política de retención" },
-    },
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "cita" },
-      object: { type: "policy", name: "política de borrado" },
-    },
-  ],
-  entities: [],
-};
-
 /** What one compile of the fixture document produced, or the refusal it raised. */
 type CompileOutcome = CompiledChunks<{ readonly done: true }> | Error;
-
-/**
- * Builds an app with the production transaction shape and no classifier.
- *
- * @returns The app whose ingest route stores the chunks a compile reads back.
- */
-function buildApp(): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
-    run: createTransactionRunner(database()),
-    decisions: () => undefined,
-  };
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
-    res.status(500).json({ name: error.name, message: error.message });
-  });
-  return app;
-}
-
-/**
- * The document's stored chunks, in order, exactly as the compile route reads them back.
- *
- * @param tx - The transaction the read runs in; the tenant is bound here.
- * @param stackId - The Stack that owns the document.
- * @param documentId - The document whose chunks are read.
- * @returns One chunk per stored row, ordered by `chunk_index`.
- */
-async function storedChunks(
-  tx: Database,
-  stackId: string,
-  documentId: string,
-): Promise<readonly CompileChunk[]> {
-  await bindCallerStack(tx, stackId, null);
-  const rows = await tx.execute<{
-    document_id: string;
-    stack_id: string;
-    chunk_index: number;
-    content: string;
-  }>(sql`
-    select document_id, stack_id, chunk_index, content
-    from document_chunks
-    where document_id = ${documentId} and stack_id = ${stackId}
-    order by chunk_index
-  `);
-  return rows.map((row) => ({
-    documentId: row.document_id,
-    stackId: row.stack_id,
-    chunkIndex: row.chunk_index,
-    content: row.content,
-  }));
-}
 
 /**
  * Ingests one document and compiles it through the seam, with the given engine runtime.
@@ -172,8 +85,8 @@ async function storedChunks(
  */
 async function compileFixture(runtime?: ContradictionRuntime): Promise<CompileOutcome> {
   const stackId = await createStack();
-  const documentId = await createDocument(stackId, BODY);
-  setToolResponse([ANSWER]);
+  const documentId = await createDocument(stackId, FIXTURE_BODY);
+  setToolResponse([citaPair()]);
   await request(buildApp()).post(ingestUrl(stackId, documentId)).expect(200);
   uninstallFetchStub();
   installFetchStub();
@@ -194,7 +107,7 @@ async function compileFixture(runtime?: ContradictionRuntime): Promise<CompileOu
       catalog: await loadStackCatalog(tx, stackId),
     };
   });
-  setToolResponse([ANSWER]);
+  setToolResponse([citaPair()]);
   return await compileChunks({
     chunks: read.chunks,
     input: { document: read.document, catalog: read.catalog, truncated: false },
@@ -279,7 +192,7 @@ describe.skipIf(skipReason !== false)("the two engine doors are independent on t
   });
 
   it("A1 — a credential alone buys no call, because the switch is the intent to bill", async () => {
-    const outcome = await compileWithEnv({ TYPESAFE_API_KEY: "test-key-not-a-credential" });
+    const outcome = await compileWithEnv({ TYPESAFE_API_KEY: FIXTURE_CREDENTIAL });
 
     expectCleanProceed(outcome);
   });

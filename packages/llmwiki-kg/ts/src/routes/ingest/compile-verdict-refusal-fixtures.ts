@@ -28,7 +28,7 @@
 
 import request from "supertest";
 import express from "express";
-import type { Express } from "express";
+import type { Express, NextFunction, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { expect } from "vitest";
 
@@ -137,6 +137,11 @@ export const FINDING_ID = /^kgf:[0-9a-f]{16}$/;
 /**
  * Builds an app with the production transaction shape and no classifier.
  *
+ * The app carries BOTH terminal handlers, in the order a request meets them: a 404 for a path no
+ * router claimed, and a 500 that answers the raised error as JSON. Every split suite that builds the
+ * production shape needs the same pair, and a copy per suite is what made the analyzer charge the
+ * same twelve lines once per file — so the two-handler app has one home here.
+ *
  * @param findings - The findings reader to inject, or absent for the production one.
  * @returns The app under test.
  */
@@ -154,6 +159,9 @@ export function buildApp(findings?: FindingReader): Express {
   app.use(createIngestRouter(deps));
   app.use((_req, res) => {
     res.status(404).json({ detail: "Not Found" });
+  });
+  app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
+    res.status(500).json({ name: error.name, message: error.message });
   });
   return app;
 }

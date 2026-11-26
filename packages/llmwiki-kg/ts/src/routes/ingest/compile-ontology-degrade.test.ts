@@ -24,43 +24,33 @@
  * this gate ENFORCES NOTHING, because it has no verdict to enforce. The compile's outcome is
  * whatever it was before the gate existed.
  *
- * ## Why the error handler
+ * ## Why the world and its app are the shared ones
  *
- * Express's default handler answers a 500 with an HTML body, which would make this file pin a
- * stack trace. The handler below records the thrown error's identity, so the assertion is about
- * WHICH failure each path produces rather than about how it was rendered.
+ * The app is `compile-verdict-refusal-fixtures.buildApp`, the same production transaction shape the
+ * refusal suites drive, both terminal handlers included: a 404 for a path no router claimed and a
+ * 500 that answers the raised error as JSON. Express's default handler answers a 500 with an HTML
+ * body, which would make this file pin a stack trace, so the shared JSON handler is what lets the
+ * assertion here be about WHICH failure each path produces rather than about how it was rendered.
+ *
+ * The stored chunks are `ingest-harness.storedChunks` for the same reason: the compile route reads
+ * the document's chunks back through exactly that query, and a private copy here would be a second
+ * reading of the same rows that could drift from the one under test.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../core/extraction-provider-env.js";
 
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-  delete process.env["TYPESAFE_API_KEY"];
-});
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import request from "supertest";
-import express from "express";
-import type { Express, NextFunction, Request, Response } from "express";
+import type { Express } from "express";
 import { sql } from "drizzle-orm";
 
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
 import { OntologyError } from "../../core/ontology.js";
-import { bindCallerStack } from "../../core/stack_resolver.js";
 import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
-import type { Database } from "../../db.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
+import { createTransactionRunner } from "../../db.js";
 import { compileChunks } from "./compile-chunks.js";
-import type { CompileChunk, CompiledChunks } from "./compile-chunks.js";
+import type { CompiledChunks } from "./compile-chunks.js";
 import { findDocument } from "./request.js";
 import type { IngestParams } from "./request.js";
 import {
@@ -76,9 +66,11 @@ import {
   deleteFixtureRows,
   ingestUrl,
   skipReason,
+  storedChunks,
   useDomainPrefix,
 } from "../ingest-harness.js";
 import { withFixtureTenant } from "../fixture-tenant.js";
+import { buildApp } from "./compile-verdict-refusal-fixtures.js";
 import { readBoundVerdict, readStackFindings } from "./verdict-gate.js";
 import type { FindingReader } from "./verdict-gate.js";
 
@@ -135,34 +127,8 @@ function unreadableFindings(): FindingReader {
 }
 
 /**
- * Builds an app with the production transaction shape, no classifier, and a recording handler.
- *
- * @param findings - The findings reader to inject, or absent for the production one.
- * @returns The app under test.
- */
-function buildApp(findings?: FindingReader): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
-    run: createTransactionRunner(database()),
-    decisions: () => undefined,
-    ...(findings === undefined ? {} : { findings }),
-  };
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use(createIngestRouter(deps));
-  app.use((_req, res) => {
-    res.status(404).json({ detail: "Not Found" });
-  });
-  app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
-    res.status(500).json({ name: error.name, message: error.message });
-  });
-  return app;
-}
-
-/**
  * Stores a declaration on one Stack, the way a legacy or out-of-band write could.
- *
+ * *
  * @param stackId - The Stack to declare an ontology for.
  * @param value - The JSON document to store.
  */
@@ -237,39 +203,6 @@ async function compileDirectly(
     readFindings,
     commitWith: () => Promise.resolve({ done: true } as const),
   });
-}
-
-/**
- * The document's stored chunks, in order, exactly as the compile route reads them back.
- *
- * @param tx - The transaction the read runs in; the tenant is bound here.
- * @param stackId - The Stack that owns the document.
- * @param documentId - The document whose chunks are read.
- * @returns One chunk per stored row, ordered by `chunk_index`.
- */
-async function storedChunks(
-  tx: Database,
-  stackId: string,
-  documentId: string,
-): Promise<readonly CompileChunk[]> {
-  await bindCallerStack(tx, stackId, null);
-  const rows = await tx.execute<{
-    document_id: string;
-    stack_id: string;
-    chunk_index: number;
-    content: string;
-  }>(sql`
-    select document_id, stack_id, chunk_index, content
-    from document_chunks
-    where document_id = ${documentId} and stack_id = ${stackId}
-    order by chunk_index
-  `);
-  return rows.map((row) => ({
-    documentId: row.document_id,
-    stackId: row.stack_id,
-    chunkIndex: row.chunk_index,
-    content: row.content,
-  }));
 }
 
 /**

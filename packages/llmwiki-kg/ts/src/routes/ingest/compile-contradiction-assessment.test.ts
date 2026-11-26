@@ -23,25 +23,22 @@
  * Only the socket is replaced, so "the call happened" and "the call happened outside a transaction"
  * are observations about production code rather than about a double.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-vi.hoisted(() => {
-  process.env["EXTRACTION_PROVIDER"] = "gateway";
-  process.env["EMBEDDING_PROVIDER"] = "gateway";
-  process.env["GATEWAY_URL"] = "https://gateway.invalid/v1";
-  process.env["GATEWAY_API_KEY"] = "test-key-not-a-credential";
-  process.env["EMBEDDING_MODEL"] = "hf:nomic-ai/nomic-embed-text-v1.5";
-  process.env["EMBEDDING_DIM"] = "768";
-  process.env["EXTRACTION_MODEL"] = "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017";
-  delete process.env["TYPESAFE_API_KEY"];
-});
+// FIRST import, and it must stay first: the provider layer reads `process.env` once, so this
+// module's side effect has to run before anything below reaches it. Measured, not assumed.
+import "../../core/extraction-provider-env.js";
 
 import request from "supertest";
-import express from "express";
-import type { Express, NextFunction, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 
-import { contradictionAnswer } from "../../core/contradiction/contradiction-test-fixtures.js";
+import {
+  citaPair,
+  citaSingle,
+  contradictionAnswer,
+  FIXTURE_BODY,
+  FIXTURE_CREDENTIAL,
+} from "../../core/contradiction/contradiction-test-fixtures.js";
 import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
 import {
   installFetchStub,
@@ -57,14 +54,10 @@ import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime
 import { readContradictionFindings } from "../../core/lint/contradiction-store.js";
 import type { StoredContradictionFinding } from "../../core/lint/contradiction-store.js";
 import { readStackFindings } from "../../core/lint/findings-on-transaction.js";
-import { createRequireApiKey } from "../../auth.js";
-import { parseConfig } from "../../config.js";
-import { createRequestTransactionWrapper, createTransactionRunner } from "../../db.js";
-import type { Database } from "../../db.js";
-import { createIngestRouter } from "../ingest.js";
-import type { IngestRouterDependencies } from "../ingest.js";
+import { createTransactionRunner } from "../../db.js";
 import { compileChunks } from "./compile-chunks.js";
-import type { CompileChunk, CompiledChunks, TransactionRunner } from "./compile-chunks.js";
+import type { CompiledChunks, TransactionRunner } from "./compile-chunks.js";
+import { buildApp } from "./compile-verdict-refusal-fixtures.js";
 import { findDocument } from "./request.js";
 import type { IngestParams } from "./request.js";
 import {
@@ -74,39 +67,14 @@ import {
   deleteFixtureRows,
   ingestUrl,
   skipReason,
+  storedChunks,
   useDomainPrefix,
 } from "../ingest-harness.js";
 
 useDomainPrefix("contradiction-assessment");
 
-/** The prose of the document every case compiles. */
-const BODY = "El runbook cita la política de retención y también la política de borrado.";
-
-/** What the extraction model answers: two `cita` edges leaving the same subject — one candidate. */
-const TWO_EDGES = {
-  triplets: [
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "cita" },
-      object: { type: "policy", name: "política de retención" },
-    },
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "cita" },
-      object: { type: "policy", name: "política de borrado" },
-    },
-  ],
-  entities: [],
-};
-
-/** One `cita` edge: a diff with no colliding pair, so the engine has nothing to ask about. */
-const ONE_EDGE = { triplets: [TWO_EDGES.triplets[0]], entities: [] };
-
 /** What one compile produced, or the error the seam raised. */
 type CompileOutcome = CompiledChunks<{ readonly done: true }> | Error;
-
-/** A credential-shaped value that is not a credential; nothing here spends it. */
-const CREDENTIAL = "test-key-not-a-credential";
 
 /** The document every case compiles, and the Stack it belongs to. */
 interface Seeded {
@@ -114,54 +82,11 @@ interface Seeded {
   readonly documentId: string;
 }
 
-/** Builds an app with the production transaction shape and no classifier. */
-function buildApp(): Express {
-  const deps: IngestRouterDependencies = {
-    wrap: createRequestTransactionWrapper(database()),
-    apiKey: createRequireApiKey(parseConfig({ AKS_API_KEY: "" })),
-    run: createTransactionRunner(database()),
-    decisions: () => undefined,
-  };
-  const app = express();
-  app.use(express.json({ strict: false }));
-  app.use(createIngestRouter(deps));
-  app.use((error: Error, _req: Request, res: Response, _next: NextFunction) => {
-    res.status(500).json({ name: error.name, message: error.message });
-  });
-  return app;
-}
-
-/** One document's stored chunks, exactly as the compile route reads them back. */
-async function storedChunks(
-  tx: Database,
-  stackId: string,
-  documentId: string,
-): Promise<readonly CompileChunk[]> {
-  await bindCallerStack(tx, stackId, null);
-  const rows = await tx.execute<{
-    document_id: string;
-    stack_id: string;
-    chunk_index: number;
-    content: string;
-  }>(sql`
-    select document_id, stack_id, chunk_index, content
-    from document_chunks
-    where document_id = ${documentId} and stack_id = ${stackId}
-    order by chunk_index
-  `);
-  return rows.map((row) => ({
-    documentId: row.document_id,
-    stackId: row.stack_id,
-    chunkIndex: row.chunk_index,
-    content: row.content,
-  }));
-}
-
 /** Ingests one document, leaving one Stack and one stored chunk set for the compiles below. */
 async function seed(): Promise<Seeded> {
   const stackId = await createStack();
-  const documentId = await createDocument(stackId, BODY);
-  setToolResponse([TWO_EDGES]);
+  const documentId = await createDocument(stackId, FIXTURE_BODY);
+  setToolResponse([citaPair()]);
   await request(buildApp()).post(ingestUrl(stackId, documentId)).expect(200);
   uninstallFetchStub();
   installFetchStub();
@@ -198,7 +123,7 @@ async function compileOnce(
   options: CompileOptions = {},
 ): Promise<CompileOutcome> {
   const runner = options.run ?? createTransactionRunner(database());
-  const answer = options.answer ?? TWO_EDGES;
+  const answer = options.answer ?? citaPair();
   const read = await runner(async (tx) => {
     const document = await findDocument(tx, seeded.stackId, seeded.documentId);
     if (document === undefined) throw new Error(`fixture document ${seeded.documentId} vanished`);
@@ -223,7 +148,7 @@ async function compileOnce(
 /** The engine's runtime as an enabled deployment builds it: both doors open, transport injected. */
 function engineRuntime(fetchImpl: JevFetch): ContradictionRuntime {
   const runtime = contradictionRuntime(
-    { LLMWIKI_CONTRADICTION_ENGINE: "1", TYPESAFE_API_KEY: CREDENTIAL },
+    { LLMWIKI_CONTRADICTION_ENGINE: "1", TYPESAFE_API_KEY: FIXTURE_CREDENTIAL },
     fetchImpl,
   );
   if (runtime === undefined) throw new Error("both engine doors are open in this fixture");
@@ -323,7 +248,7 @@ describe.skipIf(skipReason !== false)("a diff with no colliding pair is assessed
     const { urls, fetchImpl } = answeringSystemOne();
 
     const compiled = asCompiled(
-      await compileOnce(seeded, { runtime: engineRuntime(fetchImpl), answer: ONE_EDGE }),
+      await compileOnce(seeded, { runtime: engineRuntime(fetchImpl), answer: citaSingle() }),
     );
 
     expect(compiled.contradictions).toEqual({
