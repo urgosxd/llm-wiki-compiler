@@ -47,7 +47,10 @@
  */
 import type { GraphChange, RelationshipEdge } from "../contradiction/types.js";
 import type { RelationshipEdgeSource } from "../contradiction/neighbourhood.js";
-import { relationshipEdgesOnTransaction } from "../contradiction/neighbourhood-on-transaction.js";
+import {
+  entityNodesOnTransaction,
+  relationshipEdgesOnTransaction,
+} from "../contradiction/neighbourhood-on-transaction.js";
 import { runContradictionEngine } from "../contradiction/evaluate.js";
 import type {
   CandidateAssessment,
@@ -85,6 +88,15 @@ export interface SemanticContradictionDeps {
   readonly multiValuedPredicates?: readonly string[];
   /** The change set's entity rows, when the caller projected them; absent means no node rules (S1). */
   readonly nodes?: readonly GraphNode[];
+  /**
+   * Where the entity rows are READ when the caller holds no projection.
+   *
+   * The compile path cannot supply `nodes`: a name and a class live in a row, and the change set
+   * carries row ids. The read is deferred to here rather than performed by the caller so it runs
+   * AFTER the unconfigured guard — an engine that will not run must open no transaction — and on
+   * the same short read as the edges.
+   */
+  readonly readNodes?: (change: GraphChange) => Promise<readonly GraphNode[]>;
   /** The Stack's declared classes; absent means no `node-ontology` pair can be formed (S3). */
   readonly classVocabulary?: NodeClassVocabulary;
 }
@@ -264,11 +276,14 @@ async function assessSemanticContradictions(
   if (runtime === undefined || !runtime.config.enabled) {
     return { kind: "not-assessed", reason: CONTRADICTION_ENGINE_UNCONFIGURED };
   }
+  // The node projection: the caller's own list when it has one, the change set's rows otherwise.
+  // Deferred to this point so nothing is read for an engine that will not run.
+  const nodes = deps.readNodes === undefined ? deps.nodes : await deps.readNodes(change);
   const result = await runContradictionEngine(
     {
       change,
       source: deps.source,
-      ...(deps.nodes === undefined ? {} : { nodes: deps.nodes }),
+      ...(nodes === undefined ? {} : { nodes }),
       ...(deps.classVocabulary === undefined ? {} : { classVocabulary: deps.classVocabulary }),
     },
     {
@@ -358,12 +373,12 @@ export interface CommittedAssessmentDeps {
   /** How this deployment opens a short transaction; used for the neighbourhood read ONLY. */
   readonly run: TransactionRunner;
   /**
-   * The change set's entity rows, when the caller projected them (S1, S2).
+   * The change set's entity rows, when the caller already projected them (S1, S2).
    *
-   * Absent means the node rules are absent, exactly as on the engine itself: the change set
-   * carries entity row ids, so a caller that has not projected the rows supplies nothing rather
-   * than an empty graph. The compile path holds the resolved catalog already
-   * (`PreparedIngest.catalog`), which is what makes a `node-ontology` pair possible here.
+   * Absent is the COMPILE path, and it is not "no node rules": the assessment then reads the rows
+   * itself, on the same short transaction it reads the edges on, because the change set names row
+   * ids and a name and a class live in a row. A caller holding the projection (a suite, or a later
+   * caller that loaded them for another reason) passes `nodes` and no read happens.
    */
   readonly nodes?: readonly GraphNode[] | undefined;
   /** The Stack's declared classes; a `TypeCatalog` satisfies this as-is (S3). */
@@ -385,10 +400,13 @@ export interface CommittedAssessmentDeps {
  *
  * The engine retrieves before it evaluates: `runContradictionEngine` awaits `source.edgesFor(change)`
  * ONCE and only then asks the classifier per candidate (`evaluate.ts`). The source below therefore
- * opens its own short read transaction inside `edgesFor` and finishes it before returning, so no
- * lock and no connection is held across a network call (S44). The tenant is bound on that read
- * because a fresh transaction carries no `app.stack_id` and every detector query hits a FORCE-RLS
- * table: an unbound read would answer an empty neighbourhood and clear a graph it never inspected.
+ * opens its own short read transaction on its first read and finishes it before returning, so no
+ * lock and no connection is held across a network call (S44) — and the node read
+ * ({@link entityNodesOnTransaction}) is performed INSIDE that same transaction, because the entity
+ * rows and the edges are two projections of one committed diff and a second snapshot could answer
+ * them from two different states. The tenant is bound on that read because a fresh transaction
+ * carries no `app.stack_id` and every detector query hits a FORCE-RLS table: an unbound read would
+ * answer an empty neighbourhood and clear a graph it never inspected.
  *
  * This function writes nothing. The findings it returns are the caller's to persist, in whatever
  * transaction it already has open.
@@ -402,10 +420,13 @@ export async function assessCommittedContradictions(
   deps: CommittedAssessmentDeps,
 ): Promise<ContradictionAssessment> {
   try {
+    const neighbourhood = neighbourhoodInShortTransaction(deps.run);
     const assessed = await assessSemanticContradictions(change, {
-      source: edgesInShortTransaction(deps.run),
+      source: neighbourhood,
       ...(deps.runtime === undefined ? {} : { runtime: deps.runtime }),
-      ...(deps.nodes === undefined ? {} : { nodes: deps.nodes }),
+      // The compile path holds no projection, so the rows are read on the assessment's own
+      // transaction; a caller that already has them supplies the list and reads nothing.
+      ...(deps.nodes === undefined ? { readNodes: neighbourhood.nodesFor } : { nodes: deps.nodes }),
       ...(deps.classVocabulary === undefined ? {} : { classVocabulary: deps.classVocabulary }),
     });
     if (assessed.kind === "not-assessed") return assessed;
@@ -430,24 +451,60 @@ export async function assessCommittedContradictions(
 }
 
 /**
- * The engine's neighbourhood source, reading its edges in a transaction of its own.
+ * The engine's neighbourhood source: the edges and the entity rows, read in ONE short transaction.
  *
- * `edgesFor` is called once, before the first billed request, so the transaction opened here is
- * finished by the time the classifier is asked anything. A caller already inside a transaction
- * passes `relationshipEdgesOnTransaction(tx)` directly instead.
+ * The two reads are projections of one diff, so they share one transaction and one tenant binding,
+ * and the transaction is opened LAZILY — on the first read, which is the engine's `edgesFor`, or
+ * the deferred node read that precedes it. Opening it here rather than eagerly is what keeps an
+ * unconfigured engine free: the guard runs before either read is asked for, so no transaction and
+ * no statement exist for it. The second read hits the memo, so a run reads the graph once.
+ *
+ * A change set that touched nothing answers both reads empty WITHOUT a transaction, which is the
+ * discipline `neighbourhood-on-transaction.ts:74` already keeps inside the port: every candidate
+ * needs a touched endpoint, so the read could only be discarded.
  *
  * @param run - How this deployment opens a short transaction.
- * @returns The port, with the tenant bound for each read.
+ * @returns The port the engine reads edges through, plus the node read beside it.
  */
-function edgesInShortTransaction(run: TransactionRunner): RelationshipEdgeSource {
+function neighbourhoodInShortTransaction(run: TransactionRunner): AssessmentNeighbourhood {
+  let read: Promise<Neighbourhood> | undefined;
+  const reads = (change: GraphChange): Promise<Neighbourhood> => {
+    if (change.touchedEntityIds.length === 0) return Promise.resolve(NOTHING_TO_READ);
+    read ??= run(async (tx) => {
+      await bindCallerStack(tx, change.stackId, null);
+      return {
+        edges: await relationshipEdgesOnTransaction(tx).edgesFor(change),
+        nodes: await entityNodesOnTransaction(tx).nodesFor(change),
+      };
+    });
+    return read;
+  };
   return {
-    edgesFor: (change) =>
-      run(async (tx) => {
-        await bindCallerStack(tx, change.stackId, null);
-        return relationshipEdgesOnTransaction(tx).edgesFor(change);
-      }),
+    edgesFor: async (change) => (await reads(change)).edges,
+    nodesFor: async (change) => (await reads(change)).nodes,
   };
 }
+
+/**
+ * The engine's edge source, plus the node read that shares its transaction.
+ *
+ * The node read cannot travel on `RelationshipEdgeSource`: the engine takes its nodes as a value,
+ * because a node claim is a projection and not a retrieval. Both are answered here so the read
+ * exists once.
+ */
+interface AssessmentNeighbourhood extends RelationshipEdgeSource {
+  /** The change set's entity rows, read on the transaction `edgesFor` is read on. */
+  nodesFor(change: GraphChange): Promise<readonly GraphNode[]>;
+}
+
+/** What one short read answers: the edges the engine judges and the nodes it projects. */
+interface Neighbourhood {
+  readonly edges: readonly RelationshipEdge[];
+  readonly nodes: readonly GraphNode[];
+}
+
+/** A change set that touched nothing: both reads are empty, and no transaction is opened. */
+const NOTHING_TO_READ: Neighbourhood = { edges: [], nodes: [] };
 
 /**
  * The arithmetic behind a ceiling that admitted nothing, spelled once so the report and its test

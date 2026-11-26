@@ -18,6 +18,15 @@
  * result has always carried, in the same order, which is what makes the four appended fields an
  * additive change rather than a rename.
  *
+ * ## What is NOT here: the node rules' share of the count
+ *
+ * The compile projects the change set's entity ROWS into the engine too, so a touched entity of a
+ * class the Stack declares is a billed `node-ontology` candidate and one more finding. Every case
+ * here asserts an exact count and an exact URL list, so its fixture is written over classes the
+ * catalog does NOT declare (`citaPairNoNodeCandidates`, `citaSingleNoNodeCandidates`): the counts
+ * stay the edge pass's, which is what this file is about. A count that must INCLUDE a node finding
+ * is pinned in `compile-contradiction-nodes.test.ts`.
+ *
  * ## What is NOT here, and why: `budget-exhausted` through HTTP
  *
  * Two of the three reasons reach this file. `engine-unconfigured` and `assessment-failed` are decided
@@ -42,7 +51,7 @@
  * here would assert on a wiring production cannot be in, and the DTO mapping it would exercise is
  * already covered end to end by the `assessment-failed` case below.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 // FIRST import, and it must stay first: the provider layer reads `process.env` once, so this
 // module's side effect has to run before anything below reaches it. Measured, not assumed.
@@ -51,20 +60,21 @@ import "../../core/extraction-provider-env.js";
 import request from "supertest";
 import type { Express } from "express";
 
+import { citaPair } from "../../core/contradiction/contradiction-test-fixtures.js";
 import {
-  citaPair,
-  citaSingle,
-  contradictionAnswer,
+  citaPairNoNodeCandidates,
+  citaSingleNoNodeCandidates,
   FIXTURE_BODY,
-  FIXTURE_CREDENTIAL,
 } from "../../core/contradiction/contradiction-test-fixtures.js";
 import {
+  disableEngine,
+  enableEngineTransport,
+} from "../../core/contradiction/contradiction-transport-fixtures.js";
+import {
   installFetchStub,
-  jsonResponse,
   setToolResponse,
   uninstallFetchStub,
 } from "../../core/extraction-harness.js";
-import { JEV_SYSTEM_ONE_PATH } from "../../core/jev/types.js";
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
 import { createTransactionRunner } from "../../db.js";
 import { CompileResult } from "./models.js";
@@ -124,39 +134,42 @@ async function ingested(app: Express, answer: unknown): Promise<{ stackId: strin
   return { stackId, documentId };
 }
 
-/**
- * Turns the engine on for the duration of a run and answers its System One calls.
- *
- * The wrapper delegates everything that is not System One to the extraction stub, so the compile's
- * own provider calls keep working and the record of System One URLs is evidence rather than a stub
- * of the whole transport.
- *
- * @param answer - What one System One call resolves to; the default answers the severity fixture.
- *   A case that wants the vendor to FAIL passes a transport that rejects, which keeps the failure
- *   on the same path as a success: the engine is still enabled through both production doors.
- * @returns The System One URLs the run issued, in call order — a call that was attempted and
- *   rejected is recorded too, because it was still a call the deployment paid for.
- */
-function enableEngine(
-  answer: () => Promise<Response> = () => Promise.resolve(jsonResponse(contradictionAnswer())),
-): string[] {
-  const urls: string[] = [];
-  const inner = globalThis.fetch.bind(globalThis);
-  vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (!url.endsWith(JEV_SYSTEM_ONE_PATH)) return inner(input, init);
-    urls.push(url);
-    return answer();
-  });
-  process.env["LLMWIKI_CONTRADICTION_ENGINE"] = "1";
-  process.env["TYPESAFE_API_KEY"] = FIXTURE_CREDENTIAL;
-  return urls;
+/** The Stack and document one case ingested, which is all a compile is addressed by. */
+interface World {
+  readonly stackId: string;
+  readonly documentId: string;
 }
 
-/** Puts the two engine variables back where they were. */
-function disableEngine(): void {
-  delete process.env["LLMWIKI_CONTRADICTION_ENGINE"];
-  delete process.env["TYPESAFE_API_KEY"];
+/** One compile through the route, with the body a case reads and the URLs the engine billed. */
+interface Compiled {
+  readonly body: Record<string, unknown>;
+  readonly urls: readonly string[];
+}
+
+/**
+ * Opens both engine doors, replays one extraction answer, and compiles the document.
+ *
+ * Every case below differs only in what the engine ANSWERS and what the body must say, so the
+ * request they share lives here once.
+ *
+ * @param app - The app the case built.
+ * @param world - The ingested document to compile.
+ * @param answer - The extraction answer this compile replays.
+ * @param engine - How one System One call answers; absent answers a contradiction.
+ * @returns The response body and the System One URLs the run issued.
+ */
+async function compileRoute(
+  app: Express,
+  world: World,
+  answer: unknown,
+  engine?: () => Promise<Response>,
+): Promise<Compiled> {
+  const urls = enableEngineTransport(engine);
+  setToolResponse([answer]);
+  const response = await request(app)
+    .post(compileUrl(world.stackId, world.documentId))
+    .expect(200);
+  return { body: response.body as Record<string, unknown>, urls };
 }
 
 /** The Stack's stored contradiction findings, read through the store's own reader. */
@@ -270,26 +283,23 @@ describe("every assessment key is required: `null` says not applicable, never ab
 describe.skipIf(skipReason !== false)("a contradiction answers 200 and is reported and stored", () => {
   it("compiles the document, reports one finding and persists it (the old path refused 409)", async () => {
     const app = buildApp();
-    const world = await ingested(app, citaPair());
-    const urls = enableEngine();
+    const world = await ingested(app, citaPairNoNodeCandidates());
+    const { body, urls } = await compileRoute(app, world, citaPairNoNodeCandidates());
 
-    setToolResponse([citaPair()]);
-    const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
-
-    expect(response.body.contradiction_assessment).toBe("assessed");
-    expect(response.body.contradiction_findings).toBe(1);
-    expect(response.body.contradiction_reason).toBeNull();
-    expect(response.body.contradiction_detail).toBeNull();
-    expect(response.body.chunks_read).toBeGreaterThan(0);
+    expect(body["contradiction_assessment"]).toBe("assessed");
+    expect(body["contradiction_findings"]).toBe(1);
+    expect(body["contradiction_reason"]).toBeNull();
+    expect(body["contradiction_detail"]).toBeNull();
+    expect(body["chunks_read"]).toBeGreaterThan(0);
     expect(urls).toHaveLength(1);
     expect(await storedFindingRules(world.stackId)).toEqual(["kg.semantic-contradiction:HIGH"]);
   });
 
   it("reports an unconfigured engine as not-assessed, with the reason on the wire", async () => {
     const app = buildApp();
-    const world = await ingested(app, citaPair());
+    const world = await ingested(app, citaPairNoNodeCandidates());
 
-    setToolResponse([citaPair()]);
+    setToolResponse([citaPairNoNodeCandidates()]);
     const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
 
     expect(response.body.contradiction_assessment).toBe("not-assessed");
@@ -311,24 +321,21 @@ describe.skipIf(skipReason !== false)("a failing vendor is reported, never as a 
   it("reports a failing vendor as assessment-failed, never as a clean graph", async () => {
     const app = buildApp();
     const world = await ingested(app, citaPair());
-    const urls = enableEngine(() => Promise.reject(new Error("vendor unreachable")));
+    const { body, urls } = await compileRoute(app, world, citaPair(), () =>
+      Promise.reject(new Error("vendor unreachable")),
+    );
 
-    setToolResponse([citaPair()]);
-    const response = await request(app)
-      .post(compileUrl(world.stackId, world.documentId))
-      .expect(200);
-
-    expect(response.body.contradiction_assessment).toBe("not-assessed");
-    expect(response.body.contradiction_reason).toBe("assessment-failed");
+    expect(body["contradiction_assessment"]).toBe("not-assessed");
+    expect(body["contradiction_reason"]).toBe("assessment-failed");
     // Not the other, cheaper explanation: both doors were open, so the run really tried.
-    expect(response.body.contradiction_reason).not.toBe("engine-unconfigured");
-    expect(response.body.contradiction_findings).toBe(0);
-    expect(response.body.contradiction_detail).toContain("vendor unreachable");
+    expect(body["contradiction_reason"]).not.toBe("engine-unconfigured");
+    expect(body["contradiction_findings"]).toBe(0);
+    expect(body["contradiction_detail"]).toContain("vendor unreachable");
     // The vendor was actually asked, on the assessment's own path.
     expect(urls.length).toBeGreaterThanOrEqual(1);
     // And the document landed anyway: a vendor outage is not a failed compile of a stored document.
-    expect(response.body.chunks_read).toBeGreaterThan(0);
-    expect(response.body.relationships_written).toBe(2);
+    expect(body["chunks_read"]).toBeGreaterThan(0);
+    expect(body["relationships_written"]).toBe(2);
     // Nothing fabricated for a failure that produced no judgement.
     expect(await storedFindingRules(world.stackId)).toEqual([]);
   });
@@ -337,32 +344,26 @@ describe.skipIf(skipReason !== false)("a failing vendor is reported, never as a 
 describe.skipIf(skipReason !== false)("the cases that answered 200 before still answer 200", () => {
   it("answers a clean graph with the same eight fields and an assessed, empty report", async () => {
     const app = buildApp();
-    const world = await ingested(app, citaSingle());
-    const urls = enableEngine();
+    const world = await ingested(app, citaSingleNoNodeCandidates());
+    const { body, urls } = await compileRoute(app, world, citaSingleNoNodeCandidates());
 
-    setToolResponse([citaSingle()]);
-    const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
-
-    expectPrefixUnchanged(response.body);
-    expect(Object.keys(response.body)).toHaveLength(PREFIX_KEYS.length + 4);
-    expect(response.body.contradiction_assessment).toBe("assessed");
-    expect(response.body.contradiction_findings).toBe(0);
-    expect(response.body.contradiction_reason).toBeNull();
-    expect(response.body.relationships_written).toBe(1);
+    expectPrefixUnchanged(body);
+    expect(Object.keys(body)).toHaveLength(PREFIX_KEYS.length + 4);
+    expect(body["contradiction_assessment"]).toBe("assessed");
+    expect(body["contradiction_findings"]).toBe(0);
+    expect(body["contradiction_reason"]).toBeNull();
+    expect(body["relationships_written"]).toBe(1);
     // No colliding pair, so the engine retrieved and billed nothing.
     expect(urls).toEqual([]);
   });
 
   it("answers a MEDIUM-only graph with the same eight fields and no refusal", async () => {
     const app = buildApp(() => Promise.resolve([MEDIUM_FINDING]));
-    const world = await ingested(app, citaSingle());
-    const urls = enableEngine();
+    const world = await ingested(app, citaSingleNoNodeCandidates());
+    const { body, urls } = await compileRoute(app, world, citaSingleNoNodeCandidates());
 
-    setToolResponse([citaSingle()]);
-    const response = await request(app).post(compileUrl(world.stackId, world.documentId)).expect(200);
-
-    expectPrefixUnchanged(response.body);
-    expect(response.body.contradiction_assessment).toBe("assessed");
+    expectPrefixUnchanged(body);
+    expect(body["contradiction_assessment"]).toBe("assessed");
     expect(urls).toEqual([]);
     expect(await storedFindingRules(world.stackId)).toEqual([]);
   });

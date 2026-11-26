@@ -16,6 +16,15 @@
  *   row is written: a failed assessment must never present as zero findings.
  * - a repeated compile moves `runs` to 2 and leaves `first_seen_at` alone.
  *
+ * ## Why the fixtures carry no node candidate
+ *
+ * The compile now projects the change set's entity rows into the engine as well, so a touched
+ * entity of a class the Stack DECLARES is a billed `node-ontology` candidate. Every claim in this
+ * file is about a transaction boundary or an edge-pass outcome, so its fixtures assert over classes
+ * the catalog does not declare (`citaPairNoNodeCandidates`, `citaSingleNoNodeCandidates`): one
+ * request here is one edge candidate, and a count in this file means what it says. The node pass
+ * has its own end-to-end file, `compile-contradiction-nodes.test.ts`.
+ *
  * ## Why the runtime is built from the environment with an injected transport
  *
  * `contradictionRuntime(env, fetchImpl)` is the production door: it asks the environment both
@@ -33,8 +42,8 @@ import request from "supertest";
 import { sql } from "drizzle-orm";
 
 import {
-  citaPair,
-  citaSingle,
+  citaPairNoNodeCandidates,
+  citaSingleNoNodeCandidates,
   contradictionAnswer,
   FIXTURE_BODY,
   FIXTURE_CREDENTIAL,
@@ -83,10 +92,10 @@ interface Seeded {
 }
 
 /** Ingests one document, leaving one Stack and one stored chunk set for the compiles below. */
-async function seed(): Promise<Seeded> {
+async function seed(answer: unknown = citaPairNoNodeCandidates()): Promise<Seeded> {
   const stackId = await createStack();
   const documentId = await createDocument(stackId, FIXTURE_BODY);
-  setToolResponse([citaPair()]);
+  setToolResponse([answer]);
   await request(buildApp()).post(ingestUrl(stackId, documentId)).expect(200);
   uninstallFetchStub();
   installFetchStub();
@@ -123,7 +132,7 @@ async function compileOnce(
   options: CompileOptions = {},
 ): Promise<CompileOutcome> {
   const runner = options.run ?? createTransactionRunner(database());
-  const answer = options.answer ?? citaPair();
+  const answer = options.answer ?? citaPairNoNodeCandidates();
   const read = await runner(async (tx) => {
     const document = await findDocument(tx, seeded.stackId, seeded.documentId);
     if (document === undefined) throw new Error(`fixture document ${seeded.documentId} vanished`);
@@ -244,11 +253,14 @@ describe.skipIf(skipReason !== false)("the billed call happens with no transacti
 
 describe.skipIf(skipReason !== false)("a diff with no colliding pair is assessed and clears", () => {
   it("reports a diff with no colliding pair as assessed, with no finding and no row", async () => {
-    const seeded = await seed();
+    const seeded = await seed(citaSingleNoNodeCandidates());
     const { urls, fetchImpl } = answeringSystemOne();
 
     const compiled = asCompiled(
-      await compileOnce(seeded, { runtime: engineRuntime(fetchImpl), answer: citaSingle() }),
+      await compileOnce(seeded, {
+        runtime: engineRuntime(fetchImpl),
+        answer: citaSingleNoNodeCandidates(),
+      }),
     );
 
     expect(compiled.contradictions).toEqual({

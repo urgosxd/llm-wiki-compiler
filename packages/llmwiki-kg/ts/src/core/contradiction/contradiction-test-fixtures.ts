@@ -147,6 +147,31 @@ const CITA_DELETION: FixtureTriplet = {
 };
 
 /**
+ * The same assertion, written over a class the Stack's catalog does not declare.
+ *
+ * `servicio` is absent from the default catalog (`Document`, `Policy`, `Role`, `Process`, `System`),
+ * which is what keeps this edge out of the node pass entirely: no `node-ontology` pair can form
+ * against a class nobody declared, and no call is billed for it.
+ */
+const CITA_RETENTION_UNDECLARED: FixtureTriplet = {
+  subject: { type: "servicio", name: "runbook" },
+  relation: { type: "cita" },
+  object: { type: "norma", name: "política de retención" },
+};
+
+/**
+ * The second edge of {@link citaPairNoNodeCandidates}, with its own undeclared class.
+ *
+ * A DIFFERENT class from the first edge's object, so the two objects form no `node-node` pair
+ * either: this fixture's diff is exactly one edge candidate and nothing else.
+ */
+const CITA_DELETION_UNDECLARED: FixtureTriplet = {
+  subject: { type: "servicio", name: "runbook" },
+  relation: { type: "cita" },
+  object: { type: "aviso", name: "política de borrado" },
+};
+
+/**
  * The extraction answer that CAN contradict: two `cita` edges leave the same subject, so
  * retrieval has exactly one candidate pair to ask the vendor about.
  *
@@ -157,13 +182,32 @@ export function citaPair(): FixtureExtraction {
 }
 
 /**
- * The same answer with one edge removed: no colliding pair, so the engine has nothing to ask and
- * spends nothing, which is a different fact from a clean assessment.
+ * One edge and no colliding pair, over classes the catalog does not declare.
  *
- * @returns The answer carrying the single `cita` edge.
+ * The classes matter: the compile projects the change set's entity ROWS into the engine, so a
+ * touched entity of a DECLARED class is a billed `node-ontology` candidate, and a case whose claim
+ * is "one edge, no collision, nothing bought" needs a diff whose nodes have no declared class. That
+ * is the whole difference between this answer and one over `document`/`policy`: one billed request.
+ *
+ * @returns The answer carrying the single `cita` edge over undeclared classes.
  */
-export function citaSingle(): FixtureExtraction {
-  return { triplets: [CITA_RETENTION], entities: [] };
+export function citaSingleNoNodeCandidates(): FixtureExtraction {
+  return { triplets: [CITA_RETENTION_UNDECLARED], entities: [] };
+}
+
+/**
+ * {@link citaPair}'s collision again, over three classes the catalog does not declare.
+ *
+ * The two edges still assert the same thing about two different objects, so the EDGE pass retrieves
+ * exactly the pair it retrieves from `citaPair`: what disappears is the node pass. `servicio`,
+ * `norma` and `aviso` are undeclared, so no `node-ontology` pair forms, and the two objects carry
+ * different classes, so no `node-node` pair forms either. A suite that is about the edge half of
+ * the assessment uses this one and keeps billing exactly one request.
+ *
+ * @returns The answer, with both edges in a fixed order.
+ */
+export function citaPairNoNodeCandidates(): FixtureExtraction {
+  return { triplets: [CITA_RETENTION_UNDECLARED, CITA_DELETION_UNDECLARED], entities: [] };
 }
 
 /** A relationship source over a fixed edge list that counts how often it was read. */

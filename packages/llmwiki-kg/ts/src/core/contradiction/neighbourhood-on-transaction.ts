@@ -2,7 +2,8 @@
  * @file packages/llmwiki-kg/ts/src/core/contradiction/neighbourhood-on-transaction.ts
  * @description The DB-backed `RelationshipEdgeSource` the engine retrieves through: one indexed
  * read of `ontology_relationships` over the compile's own change set, projected by the pure helper
- * that already exists (S2, S9).
+ * that already exists — and the sibling read of `ontology_entities` its node pass is projected
+ * from (S2, S9).
  *
  * ## Why the port is satisfied here and not inside the engine
  *
@@ -31,7 +32,17 @@
  * `[]` here keeps that outcome free and keeps the rule "the query only runs when there is something
  * to ask about" in one place instead of in the caller.
  *
- * Read-only (S9): this module issues one `select` and writes nothing.
+ * ## Why the entity rows are read here, beside the edges
+ *
+ * The engine's node rules need a name and a class per touched entity, and the change set carries
+ * row IDS — so the projection is a READ, not an inference from `PreparedIngest.entityIds`, which
+ * is a folded name→id map with no class in it. It lives in this module because it is the same kind
+ * of read as {@link relationshipEdgesOnTransaction}: the same transaction, the same diff scope, and
+ * the same empty-change-set short circuit before any statement. A caller that holds an already
+ * projected node list (`selectNodeCandidates`) still passes it directly, and then no read happens
+ * here at all.
+ *
+ * Read-only (S9): this module issues `select`s and writes nothing.
  */
 import { sql } from "drizzle-orm";
 
@@ -39,6 +50,7 @@ import type { Database } from "../../db.js";
 import { toPostgresArrayLiteral } from "../aks_serializers.js";
 import { toRelationshipEdges } from "./neighbourhood.js";
 import type { RelationshipEdgeSource } from "./neighbourhood.js";
+import type { GraphNode } from "./node-candidates.js";
 import type { GraphChange, RelationshipEdge } from "./types.js";
 
 /**
@@ -56,6 +68,35 @@ type EdgeRow = {
   readonly from_name: string | null;
   readonly to_name: string | null;
 };
+
+/**
+ * One entity row as the database returns it, in the three columns a node claim needs.
+ *
+ * A `type` alias for the reason {@link EdgeRow} is one: `tx.execute` constrains its row type to
+ * `Record<string, unknown>`.
+ */
+type EntityRow = {
+  readonly id: string;
+  readonly stack_id: string;
+  readonly name: string;
+  readonly type: string;
+};
+
+/**
+ * Where the change set's entity rows are read from.
+ *
+ * A port and not a function so a caller can hand over an already projected list instead — the same
+ * substitution point `RelationshipEdgeSource` gives the edge pass.
+ */
+export interface EntityNodeSource {
+  /**
+   * Reads the entity rows the compile's change set names.
+   *
+   * @param change - The change set, whose stack and touched entities scope the read.
+   * @returns The nodes, ordered by row id; empty when the diff touched nothing.
+   */
+  nodesFor(change: GraphChange): Promise<readonly GraphNode[]>;
+}
 
 /**
  * Reads the edges incident to one compile's change set, on the caller's transaction.
@@ -91,6 +132,45 @@ export function relationshipEdgesOnTransaction(tx: Database): RelationshipEdgeSo
         order by relationship.id
       `);
       return toRelationshipEdges(rows, change.stackId);
+    },
+  };
+}
+
+/**
+ * The entity rows one compile's change set names, read on the caller's transaction.
+ *
+ * Shaped as a port and not as a bare function so a caller can drive {@link selectNodeCandidates}
+ * with a fixed list instead, exactly as the engine's edge source can: the same seam, the same
+ * substitution point.
+ *
+ * The scope mirrors the edge read: this Stack's rows, among the ids the compile touched, which is
+ * the diff and not the graph. The three columns are the ones `GraphNode` carries — no polarity, no
+ * modality, no description — because those are the only assertions an entity row makes.
+ *
+ * @param tx - The transaction the compile is writing in; the caller has bound its tenant.
+ * @returns The port the node projection is read through.
+ */
+export function entityNodesOnTransaction(tx: Database): EntityNodeSource {
+  return {
+    async nodesFor(change: GraphChange): Promise<readonly GraphNode[]> {
+      if (change.touchedEntityIds.length === 0) return [];
+      const touched = toPostgresArrayLiteral(change.touchedEntityIds);
+      const rows = await tx.execute<EntityRow>(sql`
+        select entity.id::text as id,
+               entity.stack_id::text as stack_id,
+               entity.name as name,
+               entity.type as type
+        from ontology_entities entity
+        where entity.stack_id = ${change.stackId}
+          and entity.id = any(${touched}::uuid[])
+        order by entity.id
+      `);
+      return rows.map((row) => ({
+        id: row.id,
+        stackId: row.stack_id,
+        name: row.name,
+        type: row.type,
+      }));
     },
   };
 }

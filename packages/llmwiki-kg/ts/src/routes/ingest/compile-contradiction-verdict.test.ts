@@ -22,6 +22,12 @@
  * hand, and the neighbourhood the engine reads is the compile's own output. A fixture that inserted
  * the rows itself would prove the reader works and nothing about the wiring.
  *
+ * The edges are written over classes the Stack's catalog does NOT declare, on purpose: once the
+ * compile projects the diff's entity rows too, a touched entity of a declared class is a billed
+ * `node-ontology` candidate, and this file is about the EDGE rule reaching the compile. The node
+ * rules are pinned end to end by `compile-contradiction-nodes.test.ts`, where one request is the
+ * difference the fixtures are built to make observable.
+ *
  * ## Why the second case asserts a `proceed` verdict rather than "no error"
  *
  * With no `TYPESAFE_API_KEY` in the environment the defaulted runtime resolves `undefined`, and the
@@ -47,7 +53,7 @@ import "../../core/extraction-provider-env.js";
 import request from "supertest";
 
 import {
-  citaPair,
+  citaPairNoNodeCandidates,
   contradictionAnswer,
   FIXTURE_BODY,
   FIXTURE_CREDENTIAL,
@@ -86,7 +92,7 @@ type CompileOutcome = CompiledChunks<{ readonly done: true }> | Error;
 async function compileFixture(runtime?: ContradictionRuntime): Promise<CompileOutcome> {
   const stackId = await createStack();
   const documentId = await createDocument(stackId, FIXTURE_BODY);
-  setToolResponse([citaPair()]);
+  setToolResponse([citaPairNoNodeCandidates()]);
   await request(buildApp()).post(ingestUrl(stackId, documentId)).expect(200);
   uninstallFetchStub();
   installFetchStub();
@@ -107,7 +113,7 @@ async function compileFixture(runtime?: ContradictionRuntime): Promise<CompileOu
       catalog: await loadStackCatalog(tx, stackId),
     };
   });
-  setToolResponse([citaPair()]);
+  setToolResponse([citaPairNoNodeCandidates()]);
   return await compileChunks({
     chunks: read.chunks,
     input: { document: read.document, catalog: read.catalog, truncated: false },

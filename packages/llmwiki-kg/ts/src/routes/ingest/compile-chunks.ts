@@ -69,9 +69,12 @@
  *
  *   tx1  writes the graph and evaluates the DETERMINISTIC verdict, then COMMITS
  *        ({@link compileChunks}, the first `run`).
- *   run  reads the neighbourhood in ONE short transaction and closes it — the billed calls happen
- *        on the committed change set with no transaction held
- *        (`assessCommittedContradictions`, `core/lint/semantic-contradiction.ts`).
+ *   run  reads the neighbourhood — the incident edges AND the entity rows the change set names — in
+ *        ONE short transaction and closes it; the billed calls happen on the committed change set
+ *        with no transaction held (`assessCommittedContradictions`,
+ *        `core/lint/semantic-contradiction.ts`). The nodes are a READ of the rows the diff names,
+ *        never an inference from `prepared.entityIds`, which is a folded name→id map with no class
+ *        in it — a node without a class cannot be paired with another node or with its own class.
  *   tx2  persists the classification and the findings the assessment reported, then COMMITS
  *        ({@link compileChunks}, the second `run`).
  *
@@ -111,6 +114,7 @@ import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime
 import { persistContradictionFindings } from "../../core/lint/contradiction-store.js";
 import { assessCommittedContradictions } from "../../core/lint/semantic-contradiction.js";
 import type {
+  CommittedAssessmentDeps,
   ContradictionAssessedFindings,
   ContradictionNotAssessed,
 } from "../../core/lint/semantic-contradiction.js";
@@ -393,8 +397,7 @@ export async function compileChunks<TCommitted>(
   // Assessment — tx1 has COMMITTED, so the change set names entity rows that exist, and the stage
   // below holds no transaction across the vendor call. Its outcome is reported either way.
   const change = graphChangeFromCompile(prepared, params.stackId);
-  const engineDeps = { run, ...(engine === undefined ? {} : { runtime: engine }) };
-  const assessment = await assessCommittedContradictions(change, engineDeps);
+  const assessment = await assessCommittedContradictions(change, assessmentDeps(prepared, run, engine));
   // Decision stage: the support questions, then the classification questions.
   const outcome = classification === undefined ? undefined : await classifyDocument(prepared, classification);
   const report = classificationReport(outcome, classification, prepared);
@@ -427,6 +430,32 @@ export async function compileChunks<TCommitted>(
   });
   const contradictions: ContradictionOutcome = assessment.kind === "assessed" ? { ...assessment, persisted } : assessment;
   return { prepared, classification: report, committed, verdict, contradictions };
+}
+
+/**
+ * What the committed assessment needs from this seam: the runner, the engine's runtime when the
+ * deployment configured one, and the Stack's own catalog as the node rules' ontology side.
+ *
+ * The catalog reaches the node pass AS-IS: `TypeCatalog` satisfies `NodeClassVocabulary`
+ * structurally, so no conversion, no second resolution and no widening of the port is needed — and
+ * `prepared.catalog` is the same vocabulary the decision stage is asked against, which is what
+ * makes a node and the class it is measured against the same Stack's declaration.
+ *
+ * @param prepared - What the candidate write produced; its `catalog` is the vocabulary.
+ * @param run - How this deployment opens a short transaction.
+ * @param engine - The contradiction runtime, or `undefined` when the deployment configured none.
+ * @returns The dependencies `assessCommittedContradictions` takes.
+ */
+function assessmentDeps(
+  prepared: PreparedIngest,
+  run: TransactionRunner,
+  engine: ContradictionRuntime | undefined,
+): CommittedAssessmentDeps {
+  return {
+    run,
+    classVocabulary: prepared.catalog,
+    ...(engine === undefined ? {} : { runtime: engine }),
+  };
 }
 
 /**
