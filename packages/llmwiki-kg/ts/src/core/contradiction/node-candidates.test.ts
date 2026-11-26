@@ -1,0 +1,189 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/contradiction/node-candidates.test.ts
+ * @description The graph nodes of a compile change set adapted into the engine's
+ * pairwise vocabulary: one node becomes a claim, two nodes become a `node-node`
+ * pair, and a node plus its declared class becomes a `node-ontology` pair (T1).
+ *
+ * WHY THIS FILE EXISTS. The engine is pairwise by construction — a contradiction is
+ * always between two elements — so accepting nodes is not a second evaluation path,
+ * it is an adaptation: `nodeClaimOf` projects one entity into the claim shape the
+ * classifier already reads, and `selectNodeCandidates` adapts nodes into the same
+ * comparable pairs `selectCandidatePairs` produces for edges. Both rules are silent
+ * when they are wrong in the two opposite directions: too narrow and a compile's own
+ * entities are never judged, too broad and every entity is billed against every
+ * other one.
+ *
+ * The cap is asserted as a property, never as a snapshot: `totalCandidates` must
+ * keep counting what the cap removed, because a bounded list that reports only its
+ * own length is indistinguishable from a change set that held nothing else. The
+ * pre-cap total is proven by comparing two different caps over the SAME input, so
+ * the assertion holds whatever ordering the nodes are visited in.
+ *
+ * Fixtures are shared with the edge suite (`changeFor`, `fixtureEdge`,
+ * `fixedEdgeSource`, `FIXTURE_STACK`, `FIXTURE_MODEL`), and every node is a plain
+ * in-memory value: this module is pure, so nothing here sleeps, reaches a vendor or
+ * opens a transaction.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import {
+  FIXTURE_MODEL,
+  FIXTURE_STACK,
+  changeFor,
+  fixtureEdge,
+  fixedEdgeSource,
+} from "./contradiction-test-fixtures.js";
+import { parseContradictionEngineConfig } from "./engine-config.js";
+import { runContradictionEngine } from "./evaluate.js";
+import { DEFAULT_MAX_NODE_PAIRS, nodeClaimOf, selectNodeCandidates } from "./node-candidates.js";
+import { validateOntology } from "../ontology.js";
+import { scriptedJevClient } from "../jev/doubles.js";
+
+/** One `ontology_entities` node as the compile change set hands it over. */
+interface FixtureNode {
+  readonly id: string;
+  readonly stackId: string;
+  readonly name: string;
+  readonly type: string;
+}
+
+/**
+ * One entity node of the fixture stack.
+ *
+ * @param id - The entity row id.
+ * @param name - The entity's stored name.
+ * @param type - The entity's declared type.
+ * @returns The node, on the fixture stack.
+ */
+function node(id: string, name: string, type: string): FixtureNode {
+  return { id, stackId: FIXTURE_STACK, name, type };
+}
+
+/** The one touched policy of the single-entity rules. */
+const RETENTION: FixtureNode = node("ent-retention", "retención", "Policy");
+
+/** Two entities of ONE declared type, so the only pair they can make is `node-node`. */
+const TWO_POLICIES: readonly FixtureNode[] = [
+  RETENTION,
+  node("ent-deletion", "borrado", "Policy"),
+];
+
+/** The Stack's declaration: `Policy` is one class of two, so the class is chosen per node. */
+const ONTOLOGY = validateOntology({
+  entityTypes: ["Policy", "Document"],
+  relationshipTypes: ["cites"],
+});
+
+/** The joined statements of one candidate, so no test depends on which side came first. */
+function statementsOf(candidate: {
+  readonly left: { readonly statement: string };
+  readonly right: { readonly statement: string };
+}): string {
+  return `${candidate.left.statement} ${candidate.right.statement}`;
+}
+
+/**
+ * `count` Policy nodes, named so their ids sort in the order they were made.
+ *
+ * @param count - How many nodes to build.
+ * @returns The nodes, all of one declared class.
+ */
+function manyPolicies(count: number): readonly FixtureNode[] {
+  return Array.from({ length: count }, (_, index) =>
+    node(`ent-${String(index).padStart(4, "0")}`, `p-${String(index)}`, "Policy"),
+  );
+}
+
+/**
+ * The selection over a population of Policy nodes, under one cap.
+ *
+ * @param nodes - The population.
+ * @param change - The change set that touched all of it.
+ * @param maxPairs - The cap to apply, or `undefined` for the default.
+ * @returns What the selection admitted and what the ordering produced.
+ */
+function selectionOf(
+  nodes: readonly FixtureNode[],
+  change: ReturnType<typeof changeFor>,
+  maxPairs?: number,
+): ReturnType<typeof selectNodeCandidates> {
+  return selectNodeCandidates(nodes, change, ONTOLOGY, maxPairs === undefined ? {} : { maxPairs });
+}
+
+describe("nodeClaimOf: one node becomes one claim (S1, S2)", () => {
+  it("states the entity's name and its declared type in the claim it projects", () => {
+    const claim = nodeClaimOf(RETENTION);
+
+    expect(claim.statement).toContain("retención");
+    expect(claim.statement).toContain("Policy");
+  });
+});
+
+describe("selectNodeCandidates: nodes adapted into comparable pairs (S2, S3)", () => {
+  it("pairs two touched entities of one declared type once, under a stable key", () => {
+    const change = changeFor(["ent-retention", "ent-deletion"]);
+    const first = selectNodeCandidates(TWO_POLICIES, change, ONTOLOGY).candidates.filter(
+      (candidate) => candidate.kind === "node-node",
+    );
+    const second = selectNodeCandidates(TWO_POLICIES, change, ONTOLOGY).candidates.filter(
+      (candidate) => candidate.kind === "node-node",
+    );
+
+    expect(first).toHaveLength(1);
+    const [candidate] = first;
+    expect(statementsOf(candidate!)).toContain("retención");
+    expect(second[0]?.key).toBe(candidate?.key);
+  });
+
+  it("pairs a touched entity against the ontology's statement for its own class", () => {
+    const selection = selectNodeCandidates([RETENTION], changeFor(["ent-retention"]), ONTOLOGY);
+    const nodeOntology = selection.candidates.filter(
+      (candidate) => candidate.kind === "node-ontology",
+    );
+
+    expect(nodeOntology).toHaveLength(1);
+    const text = statementsOf(nodeOntology[0]!);
+    expect(text).toContain("retención");
+    expect(text).toContain("Policy");
+  });
+});
+
+describe("selectNodeCandidates: the change set and the pair budget (S1, S2)", () => {
+  it("retrieves nothing, and opens no edge source, for a change set that touched nothing", async () => {
+    const selection = selectNodeCandidates(TWO_POLICIES, changeFor([]), ONTOLOGY);
+    const source = fixedEdgeSource([
+      fixtureEdge("e1", "uses", "obj-redis"),
+      fixtureEdge("e2", "uses", "obj-postgres"),
+    ]);
+    const result = await runContradictionEngine(
+      { change: changeFor([]), source },
+      {
+        config: parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1" }),
+        client: scriptedJevClient([]),
+        model: FIXTURE_MODEL,
+      },
+    );
+
+    expect(selection.candidates).toEqual([]);
+    expect(selection.totalCandidates).toBe(0);
+    expect(result.truncation.totalCandidates).toBe(0);
+    expect(source.calls).toBe(0);
+  });
+
+  it("bounds the candidates by DEFAULT_MAX_NODE_PAIRS and still reports the full total", () => {
+    const many = manyPolicies(DEFAULT_MAX_NODE_PAIRS + 1);
+    const change = changeFor(many.map((entity) => entity.id));
+
+    const byDefault = selectionOf(many, change);
+    const one = selectionOf(many, change, 1);
+    const two = selectionOf(many, change, 2);
+
+    expect(byDefault.maxPairs).toBe(DEFAULT_MAX_NODE_PAIRS);
+    expect(byDefault.candidates).toHaveLength(DEFAULT_MAX_NODE_PAIRS);
+    expect(byDefault.totalCandidates).toBeGreaterThan(DEFAULT_MAX_NODE_PAIRS);
+    expect(one.candidates).toHaveLength(1);
+    expect(two.candidates).toHaveLength(2);
+    expect(two.totalCandidates).toBe(byDefault.totalCandidates);
+  });
+});

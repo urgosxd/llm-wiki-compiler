@@ -16,6 +16,24 @@
  * lacks — a PAIR SOURCE (`assess.ts` says "there is no pair source"). Retrieval
  * supplies the pairs; the classifier judges them.
  *
+ * ## Nodes are ADAPTED into the same evaluation, never given a second one (S2, S3)
+ *
+ * A contradiction is always between two elements, so the compile's graph nodes are
+ * projected into claims and paired by `node-candidates.ts`, then judged by
+ * {@link assessNodeCandidates} — the SAME `assessSemanticConflict` call, the same
+ * evidence set, the same guards and the same severity gate. The node pass adds a
+ * second pair SOURCE and nothing else: no second request builder, no second billing
+ * site, no second finding type. Its results travel in
+ * {@link EngineRunResult.nodeAssessments} rather than being merged into
+ * {@link EngineRunResult.assessments}, because an edge pair and a node pair are
+ * different shapes and a caller that has to name one must be able to tell which it
+ * holds; what they share is the assessment, which is what the contract names.
+ *
+ * The node pass runs only when the caller projects the change set's entity rows. A
+ * caller that supplies none gets edge evaluation exactly as before, and the
+ * node-ontology pairs additionally need the Stack's declared classes, so a caller
+ * with no vocabulary gets `node-node` pairs only.
+ *
  * ## Nothing bills without a caller (S8)
  *
  * No client is constructed here and `TYPESAFE_API_KEY` is never read: the client is
@@ -82,6 +100,13 @@ import { isDeclaredMultiValued } from "../semantic/guards.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { JevDecisionClient } from "../jev/types.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS, selectCandidatePairs } from "./candidates.js";
+import { DEFAULT_MAX_NODE_PAIRS, selectNodeCandidates } from "./node-candidates.js";
+import type {
+  GraphNode,
+  NodeCandidate,
+  NodeCandidateSelection,
+  NodeClassVocabulary,
+} from "./node-candidates.js";
 import { DEFAULT_MIN_REPORTED_CONFIDENCE, keepsFinding } from "./severity.js";
 import type { SeverityGateRecord } from "./severity.js";
 import type { ContradictionEngineConfig } from "./engine-config.js";
@@ -130,6 +155,14 @@ export interface CandidateAssessment {
   readonly assessment: SemanticConflictAssessment;
 }
 
+/** One NODE candidate together with the classifier's opinion about it (S2, S3). */
+export interface NodeCandidateAssessment {
+  /** The pair as the node projection produced it. */
+  readonly candidate: NodeCandidate;
+  /** The classifier's assessment of the pair, carried through unchanged. */
+  readonly assessment: SemanticConflictAssessment;
+}
+
 /**
  * How the pair budget treated one change set's candidates (S16).
  *
@@ -161,8 +194,19 @@ export interface EngineRunResult {
    * candidate is ever dropped without a number saying so.
    */
   readonly assessments: readonly CandidateAssessment[];
+  /**
+   * The NODE rules' findings: one assessment per judged node candidate the gate kept.
+   *
+   * Separate from {@link EngineRunResult.assessments} because a node pair is a different value
+   * from an edge pair, and a caller reporting a finding has to say which it holds. The
+   * ASSESSMENT inside each row is the same type, produced by the same call, gated by the same
+   * gate — there is no second evaluation path.
+   */
+  readonly nodeAssessments: readonly NodeCandidateAssessment[];
   /** What the pair budget admitted and what it removed. */
   readonly truncation: CandidateTruncation;
+  /** What the NODE pair budget admitted and what it removed (S2). */
+  readonly nodeTruncation: CandidateTruncation;
   /** Candidates a cardinality declaration settled without a request (S15). */
   readonly suppressedCandidates: number;
   /** What the severity gate kept and what it withheld (S17). */
@@ -180,10 +224,10 @@ export interface EngineRunResult {
  * @param minConfidence - The floor a reported finding must reach.
  * @returns The findings the gate kept, plus the counts that reconcile them.
  */
-function gateBySeverity(
-  assessments: readonly CandidateAssessment[],
+function gateBySeverity<T extends { readonly assessment: SemanticConflictAssessment }>(
+  assessments: readonly T[],
   minConfidence: number,
-): { readonly findings: readonly CandidateAssessment[]; readonly record: SeverityGateRecord } {
+): { readonly findings: readonly T[]; readonly record: SeverityGateRecord } {
   const findings = assessments.filter((row) => keepsFinding(row.assessment, minConfidence));
   return {
     findings,
@@ -210,12 +254,40 @@ function nothingTruncated(maxPairs: number): CandidateTruncation {
   return { maxPairs, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 };
 }
 
+/**
+ * The result of a run that judged nothing, which still reports the ceiling it would have applied.
+ *
+ * @param maxPairs - The ceiling the configuration carries.
+ * @param minConfidence - The floor the run would have reported findings against.
+ * @returns The zeroed result.
+ */
+function nothingAssessed(maxPairs: number, minConfidence: number): EngineRunResult {
+  return {
+    assessments: [],
+    nodeAssessments: [],
+    truncation: nothingTruncated(maxPairs),
+    nodeTruncation: nothingTruncated(DEFAULT_MAX_NODE_PAIRS),
+    suppressedCandidates: 0,
+    severity: { minConfidence, assessedFindings: 0, keptFindings: 0, droppedFindings: 0 },
+  };
+}
+
 /** What one run of the engine evaluates (S1). */
 export interface RunContradictionEngineInput {
   /** The compile's change set: the only part of the graph this run may look at. */
   readonly change: GraphChange;
   /** Where the compile's neighbourhood is read from. */
   readonly source: RelationshipEdgeSource;
+  /**
+   * The change set's entity rows, when the caller projected them (S1, S2).
+   *
+   * Absent means the node rules are absent: the change set carries entity ROW IDS and nothing
+   * else, so this module cannot read a node's name or class without the caller's projection. An
+   * absent node list is therefore not an empty graph, it is a caller that did not supply one.
+   */
+  readonly nodes?: readonly GraphNode[];
+  /** The Stack's declared classes, when the caller has them; absent means no `node-ontology` pair. */
+  readonly classVocabulary?: NodeClassVocabulary;
 }
 
 /** What one run of the engine needs besides its input (S8, S10, S12). */
@@ -369,13 +441,13 @@ export async function runContradictionEngine(
   deps: RunContradictionEngineDeps,
 ): Promise<EngineRunResult> {
   const minConfidence = deps.minReportedConfidence ?? DEFAULT_MIN_REPORTED_CONFIDENCE;
-  if (!deps.config.enabled) {
-    return {
-      assessments: [],
-      truncation: nothingTruncated(deps.config.maxPairs),
-      suppressedCandidates: 0,
-      severity: { minConfidence, assessedFindings: 0, keptFindings: 0, droppedFindings: 0 },
-    };
+  // Two reasons to judge nothing, and one answer: the switch is off, or the compile touched no
+  // entity at all. Both must leave the neighbourhood UNOPENED — a diff with nothing touched makes
+  // every candidate impossible (retrieval drops every edge whose endpoints were not written), so
+  // the query would be a round-trip bought only to be discarded. Neither is a behaviour change for
+  // a diff that DID touch something: retrieval alone decides nothing about a pair.
+  if (!deps.config.enabled || input.change.touchedEntityIds.length === 0) {
+    return nothingAssessed(deps.config.maxPairs, minConfidence);
   }
   const edges = await input.source.edgesFor(input.change);
   const selection = selectCandidatePairs(edges, input.change, { maxPairs: deps.config.maxPairs });
@@ -388,16 +460,144 @@ export async function runContradictionEngine(
     exclusivePredicates: deps.config.exclusivePredicates,
     ...(deps.multiValuedPredicates === undefined ? {} : { multiValuedPredicates: deps.multiValuedPredicates }),
   });
+  // The node pass comes after the edge pass so the report's order is one composition of two
+  // deterministic lists rather than a function of which source answered first.
+  const nodes = await runNodePass(input, deps, deps.evidenceIds ?? []);
   const gate = gateBySeverity(evaluation.assessments, minConfidence);
+  const nodeGate = gateBySeverity(nodes.assessments, minConfidence);
   return {
     assessments: gate.findings,
-    truncation: {
-      maxPairs: selection.maxPairs,
-      totalCandidates: selection.totalCandidates,
-      keptCandidates: selection.candidates.length,
-      droppedCandidates: selection.totalCandidates - selection.candidates.length,
-    },
+    nodeAssessments: nodeGate.findings,
+    truncation: truncationOf(selection),
+    nodeTruncation: truncationOf(nodes.selection),
     suppressedCandidates: evaluation.suppressedCandidates,
-    severity: gate.record,
+    severity: mergeSeverity(gate.record, nodeGate.record),
+  };
+}
+
+/**
+ * Evaluates retrieved NODE candidates, one classifier request each (S2, S3).
+ *
+ * The request goes through `assessSemanticConflict` with the same dependencies the edge pass uses:
+ * a node claim is a claim, so the guards, the policy and the reconciliation apply unchanged, and
+ * the only thing this function decides is which two claims are asked about.
+ *
+ * Sequential for the reason the edge loop is: the count of requests must equal the count of
+ * candidates, and the report's order must be the retrieved order. `exclusivePredicates` and
+ * `multiValuedPredicates` are deliberately NOT forwarded — both are declarations about a
+ * relationship TYPE, and a node claim's predicate is its declared class, so passing them would
+ * answer a question about predicates nobody declared.
+ *
+ * @param candidates - The node candidates the ceiling admitted, in report order.
+ * @param deps - The classifier's dependencies, already built for this run.
+ * @param evidenceIds - The caller's already-validated evidence ids.
+ * @returns One assessment per candidate, in candidate order.
+ */
+async function assessNodeCandidates(
+  candidates: readonly NodeCandidate[],
+  deps: SemanticAssessmentDeps,
+  evidenceIds: readonly string[],
+): Promise<readonly NodeCandidateAssessment[]> {
+  const assessments: NodeCandidateAssessment[] = [];
+  for (const candidate of candidates) {
+    const assessment = await assessSemanticConflict(
+      { claimA: candidate.left, claimB: candidate.right, evidenceIds },
+      deps,
+    );
+    assessments.push({ candidate, assessment });
+  }
+  return assessments;
+}
+
+/**
+ * The classifier's dependencies of one whole run, shared by the edge and the node passes.
+ *
+ * @param deps - The run's dependencies.
+ * @returns The dependencies `assessSemanticConflict` expects.
+ */
+function runClassifierDeps(deps: RunContradictionEngineDeps): SemanticAssessmentDeps {
+  return {
+    client: deps.client,
+    model: deps.model,
+    ...(deps.selectEvidence === undefined ? {} : { selectEvidence: deps.selectEvidence }),
+  };
+}
+
+/** What the node pass produced: the assessments, and the selection the budget is read from. */
+interface NodePass {
+  /** One assessment per candidate the classifier was asked about, in candidate order. */
+  readonly assessments: readonly NodeCandidateAssessment[];
+  /** What retrieval selected, so the node budget can be reported beside the edge one. */
+  readonly selection: NodeCandidateSelection;
+}
+
+/**
+ * Retrieves and judges the change set's node candidates (S2, S3).
+ *
+ * The projection, the cap and the declared classes all come from `node-candidates.ts`; this
+ * function owns only the order — retrieve, then ask — which is the order the edge pass keeps and
+ * the reason a diff with no node candidate costs no request.
+ *
+ * @param input - The change set and the caller's projected nodes and vocabulary.
+ * @param deps - The run's dependencies, whose client and model every request carries.
+ * @param evidenceIds - The caller's already-validated evidence ids.
+ * @returns The assessments and the selection they came from.
+ */
+async function runNodePass(
+  input: RunContradictionEngineInput,
+  deps: RunContradictionEngineDeps,
+  evidenceIds: readonly string[],
+): Promise<NodePass> {
+  const selection = selectNodeCandidates(
+    input.nodes ?? [],
+    input.change,
+    input.classVocabulary,
+  );
+  const assessments = await assessNodeCandidates(
+    selection.candidates,
+    runClassifierDeps(deps),
+    evidenceIds,
+  );
+  return { assessments, selection };
+}
+
+/**
+ * Folds the two passes' gate records into the ONE record a run reports.
+ *
+ * The gate is the same gate applied to both pair sources, so the run's report is their sum: a
+ * caller told "three assessments, two reported" must not be reading the edge half alone.
+ *
+ * @param gate - The edge pass's record.
+ * @param nodeGate - The node pass's record.
+ * @returns The record for the whole run; identical to `gate` when no node candidate existed.
+ */
+function mergeSeverity(
+  gate: SeverityGateRecord,
+  nodeGate: SeverityGateRecord,
+): SeverityGateRecord {
+  return {
+    minConfidence: gate.minConfidence,
+    assessedFindings: gate.assessedFindings + nodeGate.assessedFindings,
+    keptFindings: gate.keptFindings + nodeGate.keptFindings,
+    droppedFindings: gate.droppedFindings + nodeGate.droppedFindings,
+  };
+}
+
+/**
+ * The budget record of one retrieval, from what the cap admitted and what it removed.
+ *
+ * @param selection - The candidates the ordering produced and the cap admitted.
+ * @returns The record, whose counts reconcile by construction.
+ */
+function truncationOf(selection: {
+  readonly candidates: readonly unknown[];
+  readonly totalCandidates: number;
+  readonly maxPairs: number;
+}): CandidateTruncation {
+  return {
+    maxPairs: selection.maxPairs,
+    totalCandidates: selection.totalCandidates,
+    keptCandidates: selection.candidates.length,
+    droppedCandidates: selection.totalCandidates - selection.candidates.length,
   };
 }

@@ -68,6 +68,10 @@ import {
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
 import { KG_SEMANTIC_CONTRADICTION_RULE } from "../core/lint/semantic-contradiction.js";
+import {
+  KG_SEMANTIC_NODE_CONFLICT_RULE,
+  KG_SEMANTIC_TYPE_MISMATCH_RULE,
+} from "../core/lint/semantic-contradiction.js";
 import type { RuleId } from "./accept-finding.js";
 
 /** A rule an axis MEASURES: the finding this rule fires is the axis record's numerator. */
@@ -103,7 +107,7 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * `Record<RuleId, …>` rather than a `Partial`, so a new rule id is a compile error here until its
  * axis or its absence is declared.
  *
- * The three absences carry the reasons S2 requires, and each is grounded in the emitting code:
+ * The five absences carry the reasons S2 requires, and each is grounded in the emitting code:
  *
  * `kg.relationship-unattributed-result` is emitted by the shapes adapter over a result it could
  * not resolve — the builder is `core/rdf/rules.ts:132` and the results are folded into
@@ -118,13 +122,21 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * (`core/lint/cycle-axis.ts:122-124`). An axis of its own would restate a refusal the report
  * already serves under a measured id, and its subject is the declaration rather than any row.
  *
- * `kg.semantic-contradiction` is this package's only `provider-judgement` rule
+ * `kg.semantic-contradiction` is this package's first `provider-judgement` rule
  * (`core/lint/semantic-contradiction.ts:130`), and it is assessed on the COMMITTED diff: the
  * ingest's first transaction closes before the assessment runs and no transaction is held across
  * it (`routes/ingest/compile-chunks.ts:393-397`), so every axis — each measured over the Stack's
  * stored rows — is composed before a judgement about those rows exists. Its subject is the PAIR key
  * of two stored assertions (`core/contradiction/candidates.ts:142`, used at `:168`), which no
  * single relationship row carries either.
+ *
+ * `kg.semantic-node-conflict` and `kg.semantic-type-mismatch` are the two node rules
+ * (`core/lint/semantic-contradiction.ts`), judged by the same `provider-judgement` assessment on
+ * the same committed diff, so the same reasoning applies unchanged: no axis is composed after a
+ * billed judgement exists. The first names a PAIR of entities, which no single entity row carries;
+ * the second names one entity, but the disagreement is with the catalog's definition of its class,
+ * so the row it names is the thing to RECLASSIFY rather than a population an axis counts beside a
+ * declaration.
  */
 export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
   [KG_ORPHAN_ENTITY_RULE]: { kind: "axis", axis: ORPHAN_ENTITY_AXIS },
@@ -153,11 +165,28 @@ export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
   [KG_SEMANTIC_CONTRADICTION_RULE]: {
     kind: "absence",
     reason:
-      "it is this package's only `provider-judgement` rule (core/lint/semantic-contradiction.ts:130) " +
+      "it is this package's first `provider-judgement` rule (core/lint/semantic-contradiction.ts:130) " +
       "and it runs on the COMMITTED diff, after the ingest's first transaction closes " +
       "(routes/ingest/compile-chunks.ts:393-397), so every axis the health report composes is " +
       "measured before a judgement about those rows exists; its subject is the PAIR key of two " +
       "stored assertions (core/contradiction/candidates.ts:142, used at :168), so no single row " +
       "carries it",
+  },
+  [KG_SEMANTIC_NODE_CONFLICT_RULE]: {
+    kind: "absence",
+    reason:
+      "it is the node-pair arm of the same `provider-judgement` assessment " +
+      "(core/lint/semantic-contradiction.ts), judged on the same committed diff after the ingest's " +
+      "first transaction closes (routes/ingest/compile-chunks.ts:393-397), so no axis exists after " +
+      "the judgement it would count; its subject names TWO entities " +
+      "(core/contradiction/node-candidates.ts), which no single entity row carries",
+  },
+  [KG_SEMANTIC_TYPE_MISMATCH_RULE]: {
+    kind: "absence",
+    reason:
+      "it is the node-against-class arm of that same assessment, so it is also judged on the " +
+      "committed diff and none of the axes — each measured over the Stack's stored rows — can be " +
+      "composed after it; its subject is one entity name, but what disagrees is the catalog's " +
+      "DEFINITION of that entity's class, which is a declaration and not a population of rows",
   },
 };

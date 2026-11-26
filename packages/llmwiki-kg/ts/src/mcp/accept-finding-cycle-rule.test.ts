@@ -48,6 +48,7 @@ import { describe, expect, it } from "vitest";
 
 import { countAcceptances } from "../core/lint/finding-acceptances.js";
 import { lintKgStack } from "../core/lint/lint-stack.js";
+import { KG_SEMANTIC_TYPE_MISMATCH_RULE } from "../core/lint/semantic-contradiction.js";
 import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../core/rdf/rules.js";
 import { payloadOf } from "../mcp-harness.js";
@@ -197,7 +198,7 @@ describe("RULE_ANCHORS — totality against every rule the lint exports", () => 
     expect(exported).toContain(KG_ORPHAN_ENTITY_RULE);
     expect(Object.keys(RULE_ANCHORS).sort()).toEqual(exported);
     // `anchor` and `why` are kept as the record of which row anchor a rule would have needed, and
-    // `rowAnchored` names the ONE rule whose subject resolves to a stored row. It no longer decides
+    // `rowAnchored` names the rules whose subject resolves to a stored row. It no longer decides
     // whether an acceptance is possible: that is the store's business, keyed by finding id.
     for (const rule of exported) {
       const entry = anchorOf(rule);
@@ -206,7 +207,10 @@ describe("RULE_ANCHORS — totality against every rule the lint exports", () => 
       expect(entry?.why, `${rule} states no reason`).not.toBe("");
     }
     const rowAnchored = exported.filter((rule) => anchorOf(rule)?.rowAnchored === true);
-    expect(rowAnchored).toEqual([KG_ORPHAN_ENTITY_RULE]);
+    // Two rules, and no third: the orphan rule's subject is an entity name, and the type-mismatch
+    // rule's subject is one too — both are display names several rows of a Stack may carry. Every
+    // other subject is a pair, a type value, a path or the declaration itself.
+    expect(rowAnchored).toEqual([KG_ORPHAN_ENTITY_RULE, KG_SEMANTIC_TYPE_MISMATCH_RULE]);
   });
 });
 

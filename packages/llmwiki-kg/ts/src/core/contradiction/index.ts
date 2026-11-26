@@ -7,8 +7,8 @@
  * The directory is one substitutable unit and mirrors `core/semantic/index.ts`: the
  * vocabulary (`types.ts`), the compile change set (`changeset.ts`), retrieval
  * (`neighbourhood.ts`), normalization (`normalize.ts`), free pair grouping
- * (`candidates.ts`), the switch (`engine-config.ts`) and the evaluation
- * (`evaluate.ts`) that ties them together.
+ * (`candidates.ts`), the compile's NODE pairs (`node-candidates.ts`), the switch
+ * (`engine-config.ts`) and the evaluation (`evaluate.ts`) that ties them together.
  *
  * Everything here is pure except two injected boundaries: no module constructs a JEV
  * client, reads `TYPESAFE_API_KEY` or performs embeddings work. The neighbourhood is a
@@ -31,6 +31,7 @@
 export * from "./types.js";
 export * from "./changeset.js";
 export * from "./candidates.js";
+export * from "./node-candidates.js";
 export * from "./normalize.js";
 export * from "./neighbourhood.js";
 export * from "./neighbourhood-on-transaction.js";

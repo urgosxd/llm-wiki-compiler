@@ -19,10 +19,14 @@
  * `ScriptedJevClient`.
  */
 
-import { choiceAnswer, noulAnswer, vendorResponse } from "../jev/doubles.js";
+import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../jev/doubles.js";
+import type { JevScriptStep } from "../jev/doubles.js";
 import type { JevDecisionResponse } from "../jev/types.js";
 import type { SemanticClassification } from "../semantic/types.js";
+import { parseContradictionEngineConfig } from "./engine-config.js";
+import type { ContradictionEngineConfig } from "./engine-config.js";
 import type { RelationshipEdgeSource } from "./neighbourhood.js";
+import type { GraphNode } from "./node-candidates.js";
 import type { GraphChange, RelationshipEdge } from "./types.js";
 
 /** The stack every fixture writes into, so two fixtures never cross stacks by accident. */
@@ -65,6 +69,18 @@ export function fixtureEdge(
   fromEntityId: string = SUBJECT,
 ): RelationshipEdge {
   return { id, stackId: FIXTURE_STACK, fromEntityId, toEntityId, type };
+}
+
+/**
+ * One entity node of the fixture stack, as the compile change set hands it over.
+ *
+ * @param id - The entity row id.
+ * @param name - The entity's stored name.
+ * @param type - The entity's declared class, verbatim.
+ * @returns The node, on the fixture stack.
+ */
+export function fixtureNode(id: string, name: string, type: string): GraphNode {
+  return { id, stackId: FIXTURE_STACK, name, type };
 }
 
 /**
@@ -196,6 +212,28 @@ export function classified(
     severity: choiceAnswer(severity, { [severity]: 0.8 }, 0.8),
     sufficiency: noulAnswer(0.9),
   });
+}
+
+/**
+ * An ENABLED engine runtime whose client is the scripted double, so the call count is observable.
+ *
+ * The double is returned beside the runtime because "one request per candidate" is only a fact if
+ * the caller can count the requests; a runtime alone hides them.
+ *
+ * @param steps - The payloads and errors the double replays, oldest first.
+ * @returns The runtime and the double it holds.
+ */
+export function enabledRuntime(steps: readonly JevScriptStep[]): {
+  readonly runtime: {
+    readonly client: ReturnType<typeof scriptedJevClient>;
+    readonly model: string;
+    readonly config: ContradictionEngineConfig;
+  };
+  readonly client: ReturnType<typeof scriptedJevClient>;
+} {
+  const client = scriptedJevClient(steps);
+  const config = parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1" });
+  return { runtime: { client, model: FIXTURE_MODEL, config }, client };
 }
 
 /**

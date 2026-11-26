@@ -49,7 +49,12 @@ import type { GraphChange, RelationshipEdge } from "../contradiction/types.js";
 import type { RelationshipEdgeSource } from "../contradiction/neighbourhood.js";
 import { relationshipEdgesOnTransaction } from "../contradiction/neighbourhood-on-transaction.js";
 import { runContradictionEngine } from "../contradiction/evaluate.js";
-import type { CandidateAssessment, CandidateTruncation } from "../contradiction/evaluate.js";
+import type {
+  CandidateAssessment,
+  CandidateTruncation,
+  NodeCandidateAssessment,
+} from "../contradiction/evaluate.js";
+import type { GraphNode, NodeCandidate, NodeClassVocabulary } from "../contradiction/node-candidates.js";
 import type { TransactionRunner } from "../../db.js";
 import { bindCallerStack } from "../stack_resolver.js";
 import type { ContradictionCandidate } from "../contradiction/types.js";
@@ -60,6 +65,12 @@ import type { KgFinding, KgIdentifiedFinding } from "./findings.js";
 
 /** The rule id a consumer filters on. */
 export const KG_SEMANTIC_CONTRADICTION_RULE = "kg.semantic-contradiction";
+
+/** The rule id of a contradiction between two graph nodes (S3). */
+export const KG_SEMANTIC_NODE_CONFLICT_RULE = "kg.semantic-node-conflict";
+
+/** The rule id of a contradiction between a node and its declared class (S3). */
+export const KG_SEMANTIC_TYPE_MISMATCH_RULE = "kg.semantic-type-mismatch";
 
 /** How two statements in one message are separated: a conjunction, never a comma list. */
 const STATEMENT_SEPARATOR = " and ";
@@ -72,6 +83,10 @@ export interface SemanticContradictionDeps {
   readonly runtime?: ContradictionRuntime | undefined;
   /** Predicates the caller declares multi-valued; absent means unknown cardinality (S15). */
   readonly multiValuedPredicates?: readonly string[];
+  /** The change set's entity rows, when the caller projected them; absent means no node rules (S1). */
+  readonly nodes?: readonly GraphNode[];
+  /** The Stack's declared classes; absent means no `node-ontology` pair can be formed (S3). */
+  readonly classVocabulary?: NodeClassVocabulary;
 }
 
 /**
@@ -141,6 +156,61 @@ function findingOf(row: CandidateAssessment): KgFinding {
 }
 
 /**
+ * The sentence one node pair reports, built from the two STORED claims only.
+ *
+ * Sorted by code unit like the edge message, so the same pair states the same sentence on every
+ * run: the finding's id is derived from this text, and a model's confidence never enters it.
+ *
+ * @param candidate - The pair the classifier judged contradictory.
+ * @returns The message.
+ */
+function nodeMessageOf(candidate: NodeCandidate): string {
+  const statements = [candidate.left.statement, candidate.right.statement].sort(compareText);
+  const subject =
+    candidate.kind === "node-node"
+      ? `entities "${candidate.leftName}" and "${candidate.rightName}", both declared ` +
+        `"${candidate.left.predicate}"`
+      : `entity "${candidate.leftName}" is declared "${candidate.left.predicate}", which its class ` +
+        `declaration contradicts`;
+  return (
+    `${subject}: the semantic classifier judged these statements a direct contradiction: ` +
+    statements.join(STATEMENT_SEPARATOR)
+  );
+}
+
+/**
+ * Projects one kept NODE assessment into the rule's finding (S3).
+ *
+ * Both node rules walk the entity table, so both carry `class: "entity"` — a count that mixes
+ * them with the relationship rule's findings would be a number whose unit is unknown. The two
+ * rules differ in their SUBJECT and in what they accuse: `node-node` names both entities, because
+ * either of the two declarations is the one a human may have to change, while `type-mismatch`
+ * names the single entity whose stored class its own declaration contradicts.
+ *
+ * @param row - The node pair and the classifier's assessment of it.
+ * @returns The finding, with the tier, the engine and the `HIGH` threat this rule declares.
+ */
+function nodeFindingOf(row: NodeCandidateAssessment): KgFinding {
+  const { candidate } = row;
+  const pair = candidate.kind === "node-node";
+  return {
+    rule: pair ? KG_SEMANTIC_NODE_CONFLICT_RULE : KG_SEMANTIC_TYPE_MISMATCH_RULE,
+    severity: "error",
+    tier: "provider-judgement",
+    class: "entity",
+    // The pair's own identity for `node-node`, the single entity for `type-mismatch`: a human acts
+    // on one entity in the second case, and naming two would send them looking for a peer.
+    subject: pair ? `'${candidate.leftName}' and '${candidate.rightName}'` : candidate.leftName,
+    message: nodeMessageOf(candidate),
+    engine: "semantic",
+    // A stored class is a declaration the graph made; nothing here reads an absent value as
+    // evidence of anything, so the reading is open-world.
+    assumption: "open-world",
+    threat: "HIGH",
+  };
+}
+
+/**
  * The reason an unconfigured engine reports instead of findings (S4).
  *
  * A constant rather than a literal at each site, because it travels: the compile's report, its
@@ -162,6 +232,8 @@ type SemanticContradictionOutcome =
       readonly kind: "assessed";
       readonly findings: readonly KgIdentifiedFinding[];
       readonly truncation: CandidateTruncation;
+      /** What the NODE pair budget removed, reported beside the edge budget (S2, S3). */
+      readonly nodeTruncation: CandidateTruncation;
     }
   | {
       /** The engine never ran, and this is the one reason this module can answer for it. */
@@ -193,7 +265,12 @@ async function assessSemanticContradictions(
     return { kind: "not-assessed", reason: CONTRADICTION_ENGINE_UNCONFIGURED };
   }
   const result = await runContradictionEngine(
-    { change, source: deps.source },
+    {
+      change,
+      source: deps.source,
+      ...(deps.nodes === undefined ? {} : { nodes: deps.nodes }),
+      ...(deps.classVocabulary === undefined ? {} : { classVocabulary: deps.classVocabulary }),
+    },
     {
       config: runtime.config,
       client: runtime.client,
@@ -203,10 +280,18 @@ async function assessSemanticContradictions(
         : { multiValuedPredicates: deps.multiValuedPredicates }),
     },
   );
+  // One stamping pass over both rules' findings, so an id is derived from the report's own order
+  // and no rule mints its own identity. The node findings are NOT a second store: they travel in
+  // the same assessment and reach `kg_contradiction_findings` through the same writer.
+  const findings = [
+    ...result.assessments.map(findingOf),
+    ...result.nodeAssessments.map(nodeFindingOf),
+  ];
   return {
     kind: "assessed",
-    findings: stampFindingIds(change.stackId, result.assessments.map(findingOf)),
+    findings: stampFindingIds(change.stackId, findings),
     truncation: result.truncation,
+    nodeTruncation: result.nodeTruncation,
   };
 }
 
@@ -272,6 +357,17 @@ export interface CommittedAssessmentDeps {
   readonly runtime?: ContradictionRuntime | undefined;
   /** How this deployment opens a short transaction; used for the neighbourhood read ONLY. */
   readonly run: TransactionRunner;
+  /**
+   * The change set's entity rows, when the caller projected them (S1, S2).
+   *
+   * Absent means the node rules are absent, exactly as on the engine itself: the change set
+   * carries entity row ids, so a caller that has not projected the rows supplies nothing rather
+   * than an empty graph. The compile path holds the resolved catalog already
+   * (`PreparedIngest.catalog`), which is what makes a `node-ontology` pair possible here.
+   */
+  readonly nodes?: readonly GraphNode[] | undefined;
+  /** The Stack's declared classes; a `TypeCatalog` satisfies this as-is (S3). */
+  readonly classVocabulary?: NodeClassVocabulary | undefined;
 }
 
 /**
@@ -309,15 +405,24 @@ export async function assessCommittedContradictions(
     const assessed = await assessSemanticContradictions(change, {
       source: edgesInShortTransaction(deps.run),
       ...(deps.runtime === undefined ? {} : { runtime: deps.runtime }),
+      ...(deps.nodes === undefined ? {} : { nodes: deps.nodes }),
+      ...(deps.classVocabulary === undefined ? {} : { classVocabulary: deps.classVocabulary }),
     });
     if (assessed.kind === "not-assessed") return assessed;
-    const { truncation } = assessed;
-    // The ceiling removed EVERY candidate: nothing was judged, and "assessed with no findings"
-    // would be a clear verdict over a diff the engine never looked at.
-    if (truncation.droppedCandidates > 0 && truncation.keptCandidates === 0) {
-      return { kind: "not-assessed", reason: "budget-exhausted", detail: budgetDetail(truncation) };
+    const { truncation, nodeTruncation } = assessed;
+    // The ceilings removed EVERY candidate: nothing was judged, and "assessed with no findings"
+    // would be a clear verdict over a diff the engine never looked at. Both pair sources count,
+    // because an unjudged node set is not one whit more assessed than an unjudged edge set.
+    const dropped = truncation.droppedCandidates + nodeTruncation.droppedCandidates;
+    const kept = truncation.keptCandidates + nodeTruncation.keptCandidates;
+    if (dropped > 0 && kept === 0) {
+      return {
+        kind: "not-assessed",
+        reason: "budget-exhausted",
+        detail: budgetDetail(truncation, nodeTruncation),
+      };
     }
-    return { kind: "assessed", findings: assessed.findings, truncated: truncation.droppedCandidates };
+    return { kind: "assessed", findings: assessed.findings, truncated: dropped };
   } catch (error) {
     // Every failure on this stage is REPORTED: never rethrown, and never read as zero findings.
     return { kind: "not-assessed", reason: "assessment-failed", detail: failureDetail(error) };
@@ -348,13 +453,25 @@ function edgesInShortTransaction(run: TransactionRunner): RelationshipEdgeSource
  * The arithmetic behind a ceiling that admitted nothing, spelled once so the report and its test
  * read the same sentence.
  *
- * @param truncation - What the budget admitted and what it removed.
+ * The node ceiling is named only when the diff actually had node candidates, so a run with no node
+ * pairs reads exactly as it did before the node rules existed: an operator is told about the
+ * ceilings that applied to THEIR diff, not about one that removed nothing.
+ *
+ * @param truncation - What the edge budget admitted and what it removed.
+ * @param nodeTruncation - What the node budget admitted and what it removed.
  * @returns The detail a `budget-exhausted` outcome carries.
  */
-function budgetDetail(truncation: CandidateTruncation): string {
+function budgetDetail(truncation: CandidateTruncation, nodeTruncation: CandidateTruncation): string {
+  const total = truncation.totalCandidates + nodeTruncation.totalCandidates;
+  if (nodeTruncation.totalCandidates === 0) {
+    return (
+      `the pair ceiling (maxPairs ${String(truncation.maxPairs)}) admitted none of this diff's ` +
+      `${String(total)} candidate pairs`
+    );
+  }
   return (
-    `the pair ceiling (maxPairs ${String(truncation.maxPairs)}) admitted none of this diff's ` +
-    `${String(truncation.totalCandidates)} candidate pairs`
+    `the pair ceilings (maxPairs ${String(truncation.maxPairs)}, node maxPairs ` +
+    `${String(nodeTruncation.maxPairs)}) admitted none of this diff's ${String(total)} candidate pairs`
   );
 }
 
