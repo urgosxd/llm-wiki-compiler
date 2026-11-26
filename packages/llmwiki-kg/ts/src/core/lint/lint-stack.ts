@@ -98,8 +98,10 @@ export interface KgLintResult {
    * that wrote the graph, after that write. What lets a refusal keep its promise is the rollback
    * rather than an early exit — the write is undone; the extraction that produced it was paid.
    *
-   * ONLY `HIGH` REFUSES. A finding whose threat is `MEDIUM` is consumed over MCP and never blocks an
-   * ingest; `lintVerdict` reviews on a `HIGH` threat alone.
+   * ONLY A REPRODUCIBLE `HIGH` REFUSES. A finding whose threat is `MEDIUM` is consumed over MCP and
+   * never blocks an ingest, and since a judgement can now reach a verdict, `lintVerdict` reviews on
+   * a `HIGH` threat whose tier is `deterministic` alone (`packages/foundation/src/lint-verdict.ts`):
+   * a `HIGH` that records what a model asserted is reported and never refuses.
    *
    * UNREACHABLE TODAY, and that is a fact about the rules rather than about this field: no shipped
    * KG rule FEEDS a `HIGH` threat into this stack's verdict — `kg.relationship-cycle` in
@@ -121,6 +123,17 @@ export interface KgLintResult {
    * other than `routes/ingest/verdict-gate.ts` names this vocabulary, or if the gate's call stops
    * FOLLOWING the graph write inside that transaction. That a refusal writes nothing is pinned by
    * the database fingerprint in `routes/ingest/compile-verdict-refusal.test.ts` — different evidence.
+   *
+   * ## What the surfaces that must SEE those findings do instead
+   *
+   * They take the report from `./stored-contradictions.ts`, which runs this function and then
+   * COMPOSES the rows the assessment persisted — one `select` and no model call
+   * (`lintKgStackWithContradictions`). Composing is not judging again: the engine bills once, at the
+   * assessment, and every reader after that reads what it wrote. These parameters stay
+   * `[Database, string]` because composition needs neither a runtime nor a change set to hand it,
+   * which is why the arity pin in `contradiction-wiki-path.test.ts` still holds — and this
+   * function's own `verdict` still reports the RULES' judgement, which is what the ingest gate
+   * folds, so no ingest read composes a stored contradiction into a refusal.
    */
   readonly verdict: LintVerdict<KgIdentifiedFinding>;
   /** The nine records, in the report's fixed order. */

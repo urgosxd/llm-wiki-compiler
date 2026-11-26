@@ -178,6 +178,24 @@ describe("the verdict a KG lint run computes", () => {
   });
 });
 
+describe("a HIGH is decided by its provenance too, once a judgement can reach the verdict", () => {
+  it("proceeds over a HIGH provider judgement, and reviews a HIGH the rows reproduce", () => {
+    // The engine's HIGH is a MODEL's opinion about two stored assertions. Now that its findings
+    // reach this function through the linter, a verdict that blocked on the tier alone would
+    // refuse a compile for an answer nothing can reproduce.
+    const judged: KgFinding = {
+      ...finding("error", "Customer", "HIGH"),
+      tier: "provider-judgement",
+      engine: "semantic",
+      assumption: "open-world",
+    };
+
+    expect(lintVerdict([judged]).decision).toBe("proceed");
+    // The other side of the rule is unchanged: a HIGH the stored rows DO reproduce still refuses.
+    expect(lintVerdict([finding("error", "Customer", "HIGH")]).decision).toBe("review");
+  });
+});
+
 /**
  * The two trees a KG ingest path lives in: the KG's own routes, and the wiki dimension that
  * ingests into the KG. Only the named allowance below may read the lint verdict (S1).

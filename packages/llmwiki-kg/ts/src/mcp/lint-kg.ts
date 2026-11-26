@@ -47,6 +47,14 @@
  *   that could write would not be report-only, and the store's writer is called by the acceptance
  *   surface alone.
  *
+ * ## Why the report comes from the composing entry point
+ *
+ * `lintKgStack` answers what the RULES found, and every ingest path that must not pay keeps
+ * calling it. A reporting surface has to show the engine's output too, so this tool asks
+ * `lintKgStackWithContradictions` (`core/lint/stored-contradictions.ts`): the same aggregate run,
+ * plus the contradictions the assessment already persisted, composed from their rows. Nothing is
+ * judged here and nothing is billed — one `select`, and the report says what the engine said.
+ *
  * ## Why the decision and the axes are recomputed from the FILTERED set
  *
  * A payload whose `findings` list and whose `verdict` disagree is worse than either half alone:
@@ -93,7 +101,7 @@ import { DUPLICATE_ENTITY_AXIS } from "../core/lint/axis-identity.js";
 import { measureGraphCycles } from "../core/lint/cycle-axis.js";
 import { loadAcceptedFindingIds } from "../core/lint/finding-acceptances.js";
 import type { KgIdentifiedFinding } from "../core/lint/findings.js";
-import { lintKgStack } from "../core/lint/lint-stack.js";
+import { lintKgStackWithContradictions } from "../core/lint/stored-contradictions.js";
 import { measureMissingRelations } from "../core/lint/missing-relation-axis.js";
 import { measureOrphanEntities } from "../core/lint/orphan-entity-axis.js";
 import { measureRelationshipConsistency } from "../core/lint/relationship-consistency-axis.js";
@@ -264,7 +272,7 @@ export async function lintKg(
   const resolved = await resolveStackAuthority(database, checked.request);
   if (!resolved.ok) return errorResult(`Error: ${resolved.error.body.detail}`);
   const { stackId } = checked.request;
-  const lint = await lintKgStack(database, stackId);
+  const lint = await lintKgStackWithContradictions(database, stackId);
   const accepted = await loadAcceptedFindingIds(database, stackId);
   const report = withoutAcceptedFindings(lint.findings, accepted);
   if (report.findings.length === lint.findings.length) {

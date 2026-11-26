@@ -16,9 +16,11 @@
  *
  * `findingId` is the ONLY value that crosses between the two surfaces (S3). This handler takes no
  * finding object, builds no intent from its arguments, and cannot be talked into judging one: it
- * runs `lintKgStack` over the same rows `lint_kg` read and looks the finding up by id. The
- * argument is two strings, and its input schema declares no third property, because a payload the
- * detector composed and the writer consumed would be exactly the shared shape the boundary forbids.
+ * runs the same report `lint_kg` serves over the same rows and looks the finding up by id — the
+ * rules' findings and the contradictions the engine already persisted, composed from their rows
+ * and never judged again. The argument is two strings, and its input schema declares no third
+ * property, because a payload the detector composed and the writer consumed would be exactly the
+ * shared shape the boundary forbids.
  *
  * ## Why a refusal is a DOMAIN OUTCOME and not an error envelope
  *
@@ -92,7 +94,7 @@ import {
   recordAcceptance,
 } from "../core/lint/finding-acceptances.js";
 import type { KgIdentifiedFinding } from "../core/lint/findings.js";
-import { lintKgStack } from "../core/lint/lint-stack.js";
+import { lintKgStackWithContradictions } from "../core/lint/stored-contradictions.js";
 import { KG_MISSING_RELATION_RULE } from "../core/lint/missing-relation.js";
 import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../core/lint/relationship-consistency.js";
@@ -400,16 +402,19 @@ function payloadResult(payload: AcceptancePayload): CallToolResult {
 /**
  * The report the call is about, recomputed exactly as `lint_kg` computes it.
  *
- * No finding object is received: the writer runs the same aggregate entry point over the same rows
- * and looks the id up in what comes back (S3, S5). The count is the report's own length, so a
- * caller can compare it against its own `lint_kg` answer without trusting this surface's opinion.
+ * No finding object is received: the writer runs the same entry point `lint_kg` serves and looks
+ * the id up in what comes back (S3, S5). That entry point composes the contradictions the engine
+ * already persisted and does not judge again, so the id of a judged finding — and of every rule's
+ * finding — is validated against the report a client actually holds, at no model cost. The count is
+ * the report's own length, so a caller can compare it against its own `lint_kg` answer without
+ * trusting this surface's opinion.
  *
  * @param database - Handle carrying the read.
  * @param stackId - The Stack whose report is recomputed, already validated.
  * @returns The findings, and how many there are.
  */
 async function recomputedReport(database: Database, stackId: string): Promise<RecomputedReport> {
-  const lint = await lintKgStack(database, stackId);
+  const lint = await lintKgStackWithContradictions(database, stackId);
   return { findings: lint.findings, findingCount: lint.findings.length };
 }
 

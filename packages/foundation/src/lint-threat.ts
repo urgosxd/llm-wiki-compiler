@@ -100,14 +100,30 @@ function threatForSeverity(severity: Severity): Threat {
 }
 
 /**
- * Anything both lint findings already are: a severity, plus an optional declared threat.
+ * Anything both lint findings already are: a severity, an optional declared threat, and — when the
+ * shape states it on the finding — the provenance `tier` that decides whether a `HIGH` may refuse.
  *
  * Structural and readonly, so a finding shape opts in by adding `threat?: Threat` and this
  * package never has to name it. Both `LintResult` and `KgFinding` satisfy it as declared.
+ *
+ * ## Why `tier` is here, optional, and a plain `string`
+ *
+ * The verdict asks a second question once a judgement can reach it: not only "is this loud" but
+ * "can the rows reproduce it". `lint-verdict.ts` reads this field to answer that, and it cannot
+ * name either dimension's tier union — this package may not name a `@repo/wiki` or `@repo/kg`
+ * type — so the contract is structural and the value is a string the verdict compares against one
+ * literal.
+ *
+ * OPTIONAL, because the wiki declares its tier per RULE (`packages/wiki/src/linter/index.ts`'s
+ * registry) rather than on each finding, so its `LintResult` carries none. An absent field is not
+ * "unknown provenance" there; it is the shape of a dimension that answers the question elsewhere,
+ * and `lint-verdict.ts` states what it does with it.
  */
 export type ThreatBearing = {
   readonly severity: Severity;
   readonly threat?: Threat;
+  /** Where the finding came from, on the shapes that state it per finding. */
+  readonly tier?: string;
 };
 
 /**

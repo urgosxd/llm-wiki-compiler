@@ -90,10 +90,15 @@ const UNSTATED_BAND_SEVERITY: KgSeverity = "warning";
 /**
  * The severity a band reads as, or the middle reading when no band was stated.
  *
+ * Exported because a finding reconstructed from a STORED row has to answer the same question the
+ * assessor answered when it wrote that row: `severity_band` is the column, and this is the one
+ * table that says what it reads as. A second table in the composer would be a second answer to one
+ * question, free to disagree with the one the row was written under.
+ *
  * @param band - The Score answer's band, when the producer asked the question.
  * @returns The severity the finding carries.
  */
-function severityForBand(band: SemanticSeverityBand | undefined): KgSeverity {
+export function judgedSeverity(band: SemanticSeverityBand | undefined): KgSeverity {
   return band === undefined ? UNSTATED_BAND_SEVERITY : SEVERITY_OF_BAND[band];
 }
 
@@ -121,7 +126,7 @@ export function judgedThreat(
   },
   minConfidence: number = DEFAULT_REPORTED_CONFIDENCE_THRESHOLD,
 ): JudgedThreat {
-  const severity = severityForBand(judgement.severityBand);
+  const severity = judgedSeverity(judgement.severityBand);
   const blocking = severity === "error" && judgement.confidence >= minConfidence;
   return { severity, threat: blocking ? "HIGH" : "MEDIUM" };
 }

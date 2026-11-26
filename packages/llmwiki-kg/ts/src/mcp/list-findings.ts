@@ -15,9 +15,12 @@
  *
  * ## Why it composes nothing, and why it does not apply the acceptances
  *
- * The findings are `lintKgStack`'s, serialised: a tool that ran the detectors itself would be the
- * second composer this campaign already removed once, and the two copies would then be free to
- * disagree about which rules a Stack was judged by.
+ * The findings are the composed report's, serialised: a tool that ran the detectors itself would be
+ * the second composer this campaign already removed once, and the two copies would then be free to
+ * disagree about which rules a Stack was judged by. The report comes from
+ * `lintKgStackWithContradictions`, the sibling entry point that runs the lint and composes the
+ * contradictions the engine already persisted (`core/lint/stored-contradictions.ts`) — composed,
+ * never judged again, so this listing places no model call.
  *
  * The acceptance filter is deliberately NOT applied here. It is report machinery in the strict
  * sense: `loadAcceptedFindingIds` + `withoutAcceptedFindings` narrow what a REPORTING surface asks
@@ -39,7 +42,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { db } from "../db.js";
 import type { Database } from "../db.js";
-import { lintKgStack } from "../core/lint/lint-stack.js";
+import { lintKgStackWithContradictions } from "../core/lint/stored-contradictions.js";
 import { resolveStackAuthority } from "../core/stack-authority.js";
 import type { McpDependencies } from "./handlers.js";
 import { errorResult, stackAuthorityRequest, textResult } from "./handlers.js";
@@ -79,6 +82,6 @@ export async function listFindings(
   if (!resolved.ok) {
     return errorResult(`Error: ${resolved.error.body.detail}`);
   }
-  const lint = await lintKgStack(database, checked.request.stackId);
+  const lint = await lintKgStackWithContradictions(database, checked.request.stackId);
   return textResult(JSON.stringify(lint.findings));
 }
