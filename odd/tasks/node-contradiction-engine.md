@@ -25,7 +25,7 @@ S7 — Everything lives inside `packages/llmwiki-kg`. No new workspace packages,
 - T3 — Node-against-ontology rule, JEV-judged (S3, S4). Route: inline parent. Commit: c43288b7.
 - T4 — Contradiction-cases reader: MCP tool plus HTTP route plus the flow-surface declaration (S5). Route: inline parent. Commit: pending.
 - T5 — Conflict resolver and policy engine: `status` writer, resolution timestamp, explicit non-LLM policy (S6). Route: inline parent. Commit: pending.
-- T6 — Integrated test over the compile change set (S4). Route: inline parent. Commit: PENDING_SHA.
+- T6 — Integrated test over the compile change set (S4). Route: inline parent. Commit: 6b8472e5.
 
 ## Log
 
