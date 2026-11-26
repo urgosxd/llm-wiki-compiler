@@ -40,6 +40,14 @@ import { readFile } from "node:fs/promises";
 
 import type { OntologyVerdict } from "../schema.js";
 import { parseTriplets, type StandaloneEntity, type Triplet } from "./graph-parse.js";
+import { OntologyError, asRecord, normalizeType, requireName } from "./ontology-declaration.js";
+import { readRequirements, type RelationshipRequirement } from "./ontology-requirements.js";
+
+// The error type and the one label rule are declared in `ontology-declaration.ts`, below both this
+// module and the module that reads one optional key of the declaration. They are re-exported here
+// because importing them from `./ontology.js` is what the rest of the package already does: a
+// re-export is compatibility, never a second definition.
+export { OntologyError, normalizeType };
 
 /** One `child IS_A parent` edge between two declared entity types. */
 export interface SubtypeEdge {
@@ -102,6 +110,18 @@ export interface Ontology {
    * treat an absent type as unknown, never as acyclic.
    */
   readonly acyclicRelationshipTypes: readonly string[];
+  /**
+   * Cardinality requirements the declaration states, in declaration order.
+   *
+   * A REQUIREMENT, so deliberately not a {@link RelationshipConstraint}: that type binds a
+   * relationship to the kinds of thing it may join, while this one says how many such edges an
+   * entity must carry and says nothing about what they connect.
+   *
+   * Empty means the declaration states none, which is the DEFAULT and not a tolerance to relax: a
+   * Stack that declares no requirement is enforced exactly as it was before this key existed, so
+   * nothing here can turn an existing Stack red without a human editing its declaration.
+   */
+  readonly requirements: readonly RelationshipRequirement[];
 }
 
 /** Why a triplet was turned away. */
@@ -199,57 +219,6 @@ export interface OntologyParseResult {
    * own classes.
    */
   readonly rejectedTriplets: readonly RejectedTripletDetail[];
-}
-
-/** Raised for every way an ontology declaration can be wrong. */
-export class OntologyError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "OntologyError";
-  }
-}
-
-/**
- * Normalises a type label exactly as `graph-parse.ts` normalises model output.
- *
- * Surrounding whitespace is dropped first, so a declaration written `" company "`
- * and a model emission of `" company"` both resolve to `COMPANY`. Without the
- * trim, each caller had to remember to trim first: the allowlists did, and
- * `readSubtypes` did not, so a `subtypes` entry written `" company"` normalised
- * to `_COMPANY` and the declaration was refused for referencing a type it plainly
- * names.
- *
- * Internal spaces are not collapsed: one space is one underscore, so
- * `"organic  organization"` keeps two of them. That spelling rule is shared with
- * the model-facing normaliser and is not changed here.
- *
- * Exported because `open-admission.ts` reads the SAME model output and must fold
- * a label identically: two implementations of "the one label rule" is how a
- * declaration and an emission stop matching. The enforcement below is unchanged.
- */
-export function normalizeType(raw: string): string {
-  return raw.trim().replaceAll(" ", "_").toUpperCase();
-}
-
-/**
- * Reads one declared name: a non-empty string, normalised, or the caller's error.
- *
- * Every list in the declaration refuses a bad entry the same way, so the rule lives here
- * once rather than in each reader. The message is a parameter because it is the part that
- * names the offending field, and that is what a hand-edited file needs to be told.
- */
-function requireName(entry: unknown, message: string): string {
-  if (typeof entry !== "string" || entry.trim() === "") {
-    throw new OntologyError(message);
-  }
-  return normalizeType(entry.trim());
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  return value as Record<string, unknown>;
 }
 
 /**
@@ -508,6 +477,7 @@ export function validateOntology(input: unknown): Ontology {
     parentsOf: buildParentIndex(subtypes),
     constraintsOf: buildConstraintIndex(constraints),
     acyclicRelationshipTypes: readAcyclicTypes(source, relationshipTypes),
+    requirements: readRequirements(source, entityTypes, relationshipTypes),
   };
 }
 

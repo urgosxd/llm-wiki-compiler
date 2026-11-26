@@ -92,6 +92,7 @@ const ONTOLOGY = {
   parentsOf: new Map(),
   constraintsOf: new Map(),
   acyclicRelationshipTypes: [],
+  requirements: [],
 };
 
 const INPUT = { source: "src/a.md", title: "A", body: "body" };
@@ -209,6 +210,7 @@ describe("kg dimension ontology wiring", () => {
       parentsOf: new Map(),
       constraintsOf: new Map(),
       acyclicRelationshipTypes: [],
+      requirements: [],
     };
 
     await createKgDimension({
