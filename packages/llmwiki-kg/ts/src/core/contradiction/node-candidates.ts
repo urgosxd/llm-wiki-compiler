@@ -49,8 +49,10 @@
  * Only nodes of the change set's own stack AND touched by the compile take part, because the
  * engine's input contract is the diff and not the stack. This function is pure: no database, no
  * client, no I/O and no billing, which is why the only cost the node rules can have is the one
- * request per candidate a caller later chooses to make. The cap is
- * {@link DEFAULT_MAX_NODE_PAIRS}, applied exactly as the edge cap is
+ * request per candidate a caller later chooses to make. The cap is the caller's when it gives one,
+ * and {@link DEFAULT_MAX_NODE_PAIRS} otherwise — the engine passes the configured
+ * `LLMWIKI_CONTRADICTION_MAX_PAIRS`, which is one ceiling for BOTH pair sources rather than an edge
+ * allowance — applied exactly as the edge cap is
  * (`Math.max(0, ...)`, so a non-positive ceiling retrieves nothing rather than falling back).
  *
  * ## Determinism
@@ -70,7 +72,9 @@ import type { GraphChange } from "./types.js";
  *
  * The same reasoning as `DEFAULT_MAX_CANDIDATE_PAIRS` (`./candidates.ts`) applied to nodes: a
  * compile touches a bounded number of entities, and a cap is what keeps a pathological diff from
- * turning one ingest into thousands of billed requests.
+ * turning one ingest into thousands of billed requests. It answers only when a caller gives no
+ * `maxPairs`; the engine always gives one, because `LLMWIKI_CONTRADICTION_MAX_PAIRS` bounds the node
+ * pass as well as the edge pass and an unset variable leaves the configuration at the same `200`.
  */
 export const DEFAULT_MAX_NODE_PAIRS = 200;
 

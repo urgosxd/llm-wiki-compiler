@@ -113,6 +113,13 @@ F2 — The node-cap gap in S3 is a potential COST DEFECT in production, independ
 Whether `LLMWIKI_CONTRADICTION_MAX_PAIRS` is meant to bound TOTAL spend is an open decision with the
 human. Recorded only: do not guess, and do not change product code on this branch.
 
+F2 — RESOLVED on branch `fix/node-pair-cap` (see L11). The human's ruling: the variable is named
+`MAX_PAIRS`, so its declared meaning is pairs, not edge pairs, and the edge-only enforcement was a
+bug against that meaning rather than a contract. `runNodePass` now passes the configured ceiling to
+`selectNodeCandidates`, so one knob has one meaning and a configured `1` costs at most one edge pair
+plus one node pair. Recorded here because this section is where the finding lives; the fix, its
+test-first evidence and its documentation belong to that branch.
+
 ## Tasks
 
 - T1 — create this feature document. Linked: S1-S5. Route: worker. Commit: 03889950eda621e274b9387980309512288df54a.
@@ -260,3 +267,39 @@ deliberately narrow: a broader glob would absorb future dead files and defeat th
 `// fallow-ignore-file` comment was added anywhere. Measured after the declaration: `fallow:kg`
 verdict pass with 0 dead-code, 0 complexity, 0 duplication and 0 STALE suppressions, `fallow:ci`
 pass, and `pnpm run gates:static` exit `0` with all six gates green.
+
+L11 — F2 DECIDED and FIXED, on branch `fix/node-pair-cap` (base `main` = `68b3948c36edf3f2945bbf046201cb1e2168511e`). The
+ruling, as relayed by the parent and not quoted from the human: the variable is named `MAX_PAIRS`, so its declared
+meaning is PAIRS — the implementation delivered EDGES only, which makes the gap a bug against the variable's own name
+rather than a change of contract. No second environment variable was added: one knob, one meaning.
+(a) The fix is one argument: `runNodePass` now passes `{ maxPairs: deps.config.maxPairs }` to `selectNodeCandidates`,
+the same ceiling `runContradictionEngine` already forwards to `selectCandidatePairs`. `selectCandidatePairs`, the
+`runNodePass` structure and every default constant are untouched. An unset variable leaves the configuration at
+`DEFAULT_MAX_CANDIDATE_PAIRS`, whose value is the same `200` as `DEFAULT_MAX_NODE_PAIRS`, so the default node
+behaviour is unchanged — the two defaults are equal by design and a change to either one moves that default.
+(b) Measured RED, before the fix, on three touched `Policy` entities with the cap at `1`:
+`nodeTruncation` read `{ maxPairs: 200, totalCandidates: 6, keptCandidates: 6, droppedCandidates: 0 }` — six node
+pairs and six billed `decide()` calls against a configured cap of one. After the fix the same case reads
+`{ maxPairs: 1, totalCandidates: 6, keptCandidates: 1, droppedCandidates: 5 }` with one `decide()` call, and the
+same corpus with the variable UNSET still reads `{ maxPairs: 200, totalCandidates: 6, keptCandidates: 6,
+droppedCandidates: 0 }` with six calls. Both sides are pinned in
+`packages/llmwiki-kg/ts/src/core/contradiction/pair-cap-both-passes.test.ts`; the unset case passed BOTH before and
+after the fix, which is the differential proof that the default path did not move.
+(c) The ceiling is therefore no longer a per-pass allowance: a configured `1` now permits at most one edge pair
+plus one node pair — two billed attempts, not 201 — and the documented ceilings become `N_edge + N_node` rather than
+`N_edge + 200`. The statement in S3 and in L6(b)/L8 that a configured `1` still permits `201` describes the DEFECT
+and is superseded by this entry; those entries stay as written because they are the measurements that motivated it.
+(d) Documentation updated in the same slice: the `maxPairs` field and header section of
+`core/contradiction/engine-config.ts`, the cap paragraphs of `core/contradiction/node-candidates.ts`, the
+`LLMWIKI_CONTRADICTION_MAX_PAIRS` paragraph of `docs/ingest-api-contract.md`, and the two comments that stated the
+edge-only reading (`engine-graph-pair-probe.test.ts`, `engine-graph-live.e2e.ts`) — comments only, no assertion or
+fixture changed.
+(e) Checks, all observed: `pnpm exec vitest related` over the three changed sources and the new test —
+`177 passed | 3 skipped` files, `1070 passed | 4 skipped` tests; `pnpm run gates:static` exit `0`, all six gates
+green (tsc 9.7 s, typecheck:kg 10.3 s, typecheck:tests 24.5 s, fallow:ci 3.6 s, fallow:kg 1.6 s, lint 17.7 s);
+`pnpm run build` exit `0`.
+(f) Two facts recorded rather than acted on, because neither is the defect this entry fixes. `nothingAssessed`
+(`core/contradiction/evaluate.ts`) still reports `nodeTruncation.maxPairs` as `DEFAULT_MAX_NODE_PAIRS` on a run that
+judged nothing, which now reads inconsistently against the single ceiling on a configured deployment — a reporting
+path with no candidates, left for its own decision. And the coupling in (a) means the two `200` literals must agree or
+a default-config deployment silently changes what the node pass costs.

@@ -1439,6 +1439,12 @@ environment-configured deployment cannot produce it, because a non-positive
 `LLMWIKI_CONTRADICTION_MAX_PAIRS` falls back to the default
 (`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:108-114`).
 
+`LLMWIKI_CONTRADICTION_MAX_PAIRS` is named for pairs, not for edge pairs, and it bounds
+**both** pair sources: the edge pass and the node pass each hand the classifier at most
+that many candidates, so a configured `1` costs at most one edge pair plus one node pair.
+The "pair-ceiling arithmetic" in `contradiction_detail` sums the two passes for that reason,
+and an unset variable leaves both passes at their house default of 200.
+
 The three **outcomes** are told apart by the first two fields, not by a third wire value:
 `assessed` + `0` is a graph judged and CLEAR, `assessed` + `n > 0` is a graph that contradicts itself
 (each finding is stored at threat `HIGH`, tier `provider-judgement`), and `not-assessed` is a run that

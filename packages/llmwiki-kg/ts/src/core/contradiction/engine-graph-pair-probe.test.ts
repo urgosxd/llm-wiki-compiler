@@ -273,10 +273,12 @@ interface NodeSpend {
 /**
  * Measure what the node pass WOULD hand to the classifier for three declared-class entities.
  *
- * `selectNodeCandidates` is called with three arguments and NO `options`, exactly as `runNodePass`
- * calls it (`evaluate.ts:629-633`), so the cap that answers is `DEFAULT_MAX_NODE_PAIRS` and not one
- * this case chose. The vocabulary is the Stack's own resolution, the same value `prepareIngest`
- * passes as `prepared.catalog` (`compile-chunks.ts:465`).
+ * `selectNodeCandidates` is called with three arguments and NO `options`, so the cap that answers is
+ * the module's own default `DEFAULT_MAX_NODE_PAIRS` and not one this case chose. That is no longer
+ * what `runNodePass` does — it passes the configured pair ceiling, which bounds BOTH passes — so
+ * this helper measures the module default, and the engine's wiring is pinned in
+ * `pair-cap-both-passes.test.ts`. The vocabulary is the Stack's own resolution, the same value
+ * `prepareIngest` passes as `prepared.catalog` (`compile-chunks.ts:465`).
  *
  * @param slug - The Stack's own slug.
  * @returns The pre-cap count, what the caps kept, and the measured decision count.
@@ -340,16 +342,17 @@ describe("engine graph pair probe — do seeded rows reach the classifier's pair
     // DEFAULT_MAX_NODE_PAIRS is 200, so the default cap does not bite at this size: all 6 are spendable.
     expect(spend.nodeKept).toBe(6);
     expect(spend.nodeMaxPairs).toBe(DEFAULT_MAX_NODE_PAIRS);
-    // `maxPairs: 1` simulates LLMWIKI_CONTRADICTION_MAX_PAIRS=1, which bounds EDGES only: one edge
-    // pair is kept while the NODE side still yields 6 — 7 potential billed attempts against a
-    // configured cap of 1.
+    // `maxPairs: 1` is what LLMWIKI_CONTRADICTION_MAX_PAIRS=1 hands the EDGE pass: one edge pair is
+    // kept. The node figures above are the module default and NOT what that configuration selects:
+    // the engine threads the same ceiling into the node pass, so production keeps ONE node pair
+    // under that setting (`pair-cap-both-passes.test.ts`).
     expect(spend.edgeMaxPairs).toBe(1);
     expect(spend.edgeKept).toBe(1);
     // The MECHANICAL reason the spend is zero, and it is NOT "the double ran out of scripted steps":
     // this probe stops at the pair list, so `runNodePass` is never entered, and
     // `selectNodeCandidates` is pure — computing the pre-cap count engages no client at all. In
-    // production those same 6 node candidates each become one `decide()` call: that is finding F2,
-    // recorded in the feature document and NOT fixed by this case.
+    // production those same 6 node candidates each become one `decide()` call under the default
+    // ceiling: that is finding F2, since FIXED — the configured cap now bounds the node pass too.
     expect(spend.decisions).toBe(0);
   });
 });

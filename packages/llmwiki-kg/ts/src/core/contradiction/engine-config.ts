@@ -28,6 +28,15 @@
  * default and keep the trim semantics (`readString` at `config.ts:146`,
  * `readPositiveInt` at `config.ts:68`, `parseJevConfig` at `config.ts:240`).
  *
+ * ## One ceiling, and it bounds BOTH pair sources
+ *
+ * `LLMWIKI_CONTRADICTION_MAX_PAIRS` is named for PAIRS, not for edge pairs, so the
+ * value read here is the ceiling on everything one run hands the classifier: the edge
+ * pass (`evaluate.ts`, forwarded to `selectCandidatePairs`) and the node pass
+ * (`runNodePass`, forwarded to `selectNodeCandidates`) receive the same number. It is
+ * a total per-run bound in the sense the operator reads — one knob, one meaning — and
+ * not a per-pass allowance that could multiply the bill by the number of passes.
+ *
  * ## Off by default is the whole point
  *
  * `enabled` defaults to `false`, so a deployment that configures nothing behaves
@@ -64,7 +73,13 @@ export { DEFAULT_MAX_CANDIDATE_PAIRS };
 export interface ContradictionEngineConfig {
   /** Whether the evaluation step runs at all. Reachability only, never a billing guard. */
   readonly enabled: boolean;
-  /** The ceiling on candidates handed to the classifier per change set. */
+  /**
+   * The ceiling on candidates handed to the classifier per change set (S16).
+   *
+   * One ceiling for BOTH pair sources: the edge pass and the node pass each select at most this
+   * many candidates, so a configured `1` costs at most one edge pair plus one node pair rather
+   * than one edge pair plus a full default node allowance.
+   */
   readonly maxPairs: number;
   /**
    * The predicates the caller declares single-valued, passed verbatim to the semantic

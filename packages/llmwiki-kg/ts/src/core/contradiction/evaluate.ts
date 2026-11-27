@@ -612,12 +612,20 @@ interface NodePass {
 /**
  * Retrieves and judges the change set's node candidates (S2, S3).
  *
- * The projection, the cap and the declared classes all come from `node-candidates.ts`; this
- * function owns only the order — retrieve, then ask — which is the order the edge pass keeps and
- * the reason a diff with no node candidate costs no request.
+ * The projection and the declared classes come from `node-candidates.ts`; this function owns only
+ * the order — retrieve, then ask — which is the order the edge pass keeps and the reason a diff
+ * with no node candidate costs no request.
+ *
+ * The cap is the ONE the configuration carries, the same value the edge pass is given, because
+ * `LLMWIKI_CONTRADICTION_MAX_PAIRS` names pairs and not edge pairs: a ceiling that bounded one pass
+ * would let a configured `1` buy an edge pair plus `DEFAULT_MAX_NODE_PAIRS` node pairs. An unset
+ * variable leaves the configuration at `DEFAULT_MAX_CANDIDATE_PAIRS`, whose value is the same `200`
+ * as `DEFAULT_MAX_NODE_PAIRS`, so the node pass behaves exactly as it did before the cap covered
+ * it: the two defaults are equal by design and a change to either one moves this default.
  *
  * @param input - The change set and the caller's projected nodes and vocabulary.
- * @param deps - The run's dependencies, whose client and model every request carries.
+ * @param deps - The run's dependencies, whose configuration carries the cap and whose client and
+ *   model every request carries.
  * @param evidenceIds - The caller's already-validated evidence ids.
  * @returns The assessments and the selection they came from.
  */
@@ -630,6 +638,7 @@ async function runNodePass(
     input.nodes ?? [],
     input.change,
     input.classVocabulary,
+    { maxPairs: deps.config.maxPairs },
   );
   const assessments = await assessNodeCandidates(
     selection.candidates,

@@ -45,8 +45,9 @@
  *
  * The corpus seeds three entities with three DISTINCT stored classes — `SERVICE`, `QUEUE`,
  * `BUCKET` — and the change set touches all three. `runNodePass` (`contradiction/evaluate.ts:624`)
- * calls `selectNodeCandidates(input.nodes, input.change, input.classVocabulary)` with no options,
- * so `DEFAULT_MAX_NODE_PAIRS` (200, `contradiction/node-candidates.ts:75`) is the cap, and the node
+ * calls `selectNodeCandidates(input.nodes, input.change, input.classVocabulary)` with the configured
+ * pair ceiling — which bounds BOTH passes — so `maxPairs` here is the runtime's ceiling, whose
+ * unset value is `DEFAULT_MAX_NODE_PAIRS` (200, `contradiction/node-candidates.ts:75`); the node
  * candidates come from two places: `nodeNodeCandidates`
  * (`node-candidates.ts:296`), which pairs nodes INSIDE one `groupsByType` group, and
  * `nodeOntologyCandidates` (`node-candidates.ts:325`), which asks whether a stored class is
@@ -537,7 +538,8 @@ describe("engine graph end-to-end — the committed seam against the real client
     expect(measured.nodes.totalCandidates).toBe(0);
     expect(measured.nodes.candidates).toEqual([]);
     // The cap that answered is the default one, never one this case chose (S3: the configured pair
-    // ceiling bounds EDGES only, so the node side is pinned at `DEFAULT_MAX_NODE_PAIRS`).
+    // ceiling bounds BOTH passes, so the number here is the runtime ceiling, which is the default
+    // `DEFAULT_MAX_NODE_PAIRS` for an unset variable).
     expect(measured.nodes.maxPairs).toBe(DEFAULT_MAX_NODE_PAIRS);
     expect(measured.edges.totalCandidates).toBe(EXPECTED_BILLED_PAIRS);
   });
