@@ -7,6 +7,13 @@
  * suite to `*.test.ts`, duplicated it, or moved it under a collected root, and the first
  * symptom would have been a billed call inside CI's default run.
  *
+ * THE GUARANTEE IS EXTENSION-INDEPENDENT. Filtering for the `.vendor.ts` suffix only pins
+ * the spelling of the name: a copy dropped in as `duplicate.test.ts` matches `*.test.ts`,
+ * joins the default run and spends money while every suffix assertion stays green. So the
+ * directory itself is asserted to be absent from both default tiers, whatever is in it —
+ * a name no selector matches is a property of the file, and this is the property that
+ * survives somebody else's copy-paste.
+ *
  * THE CLASSIFIER IS REUSED, NOT RE-DERIVED. `classifyTests` and `partition` from
  * `scripts/test-partition.ts` are what build `test:unit` and `test:integration`, so the
  * tiers asserted here are the tiers people actually run; a second enumeration in this file
@@ -37,6 +44,15 @@ describe("vendor suite collection", () => {
     // file", so the tiers must be shown to hold something before their silence counts.
     expect(unit.length, "unit tier size").toBeGreaterThan(0);
     expect(integration.length, "integration tier size").toBeGreaterThan(0);
+  });
+
+  it("collects no file under the vendor directory, whatever its extension", () => {
+    const { unit, integration } = partition(classifyTests(ROOT));
+    const collected = [...unit, ...integration].filter((file) => file.startsWith(`${VENDOR_DIR}/`));
+    // Extension-independent on purpose: the two assertions above filter for `.vendor.ts`,
+    // so a duplicate named `duplicate.test.ts` would join the default run unnoticed.
+    expect(collected, `leaked into a default tier: ${collected.join(", ")}`).toEqual([]);
+    expect(unit.length + integration.length, "default tier size").toBeGreaterThan(0);
   });
 
   it("matches no vendor suite file with vitest's own default include", () => {

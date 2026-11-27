@@ -25,6 +25,11 @@ one glob, `packages/llmwiki-kg/ts/vendor/**/*.vendor.ts`, with `maxWorkers: 1` a
 `fileParallelism: false` — one worker, because the stated call budget has to be an upper bound
 the run can actually keep.
 
+**Node 24 is required, not optional.** The first step is executed as
+`node scripts/vendor-preflight.ts` — a TypeScript file run directly, relying on Node's unflagged
+type stripping — and the workspace already requires that runtime: root `package.json` declares
+`"engines": { "node": "^24" }` and every CI job pins `node-version: 24`.
+
 ## Required environment, by name
 
 Never a value: this file names variables and what they enable, and nothing else. The preflight

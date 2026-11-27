@@ -107,22 +107,31 @@ const VENDOR_SUITE_DIR = "packages/llmwiki-kg/ts/vendor";
 const VENDOR_SUITE_SUFFIX = ".vendor.ts";
 
 /**
- * The import forms that would delete the key inside a worker (see the file header).
+ * The import forms that could delete the key inside a worker (see the file header).
  *
- * The form list is MIRRORED from `local/dimension-boundary`
- * (`scripts/eslint-rules/dimension-boundary.mjs`), which visits exactly these and no others:
- * a static `from "…"` declaration (including `import type` and `export … from`), the
- * side-effect `import "…"`, a dynamic `import()` — which is also the type-level
- * `typeof import()` — a `require()`, and the four Vitest factories `mock`, `doMock`,
- * `importActual` and `importMock`. The two gates now widen together instead of drifting:
- * the looser pattern this replaces matched `mock(` but MISSED `vi.doMock(`, and it missed
- * `vi.importActual(` entirely — the one that matters most, because it evaluates the module
- * body in the worker and deletes `TYPESAFE_API_KEY` AFTER this preflight has passed.
+ * This list is a UNION OF TWO LINT RULES PLUS TWO FORMS NEITHER OF THEM VISITS. An earlier
+ * version of this comment claimed the opposite — that it mirrored `local/dimension-boundary`
+ * (`scripts/eslint-rules/dimension-boundary.mjs`), which visits "exactly these and no
+ * others", including a static `from` and a `require()`. Measured against that rule, both
+ * halves of the claim are wrong: it visits `ImportExpression` (a dynamic `import()`),
+ * `TSImportType` (the type-level `typeof import()`) and `CallExpression` restricted to the
+ * four Vitest factories `mock`, `doMock`, `importActual` and `importMock`; a static
+ * `import`/`export … from` declaration belongs to `no-restricted-imports` instead, and
+ * `require()` is reported by neither rule.
+ *
+ * This guard covers the union for a reason of its own, not because the gates agree. The
+ * consequence here is not a dimension reach but a DELETED CREDENTIAL, so every channel that
+ * can name the module has to be read: static `import … from`, the side-effect `import "…"`,
+ * `export … from`, a dynamic `import()`, a type-level `typeof import()`, `require()`, and the
+ * four factories. Adding a form costs nothing — a form found is a refusal — while leaving
+ * one unread is the drift that lets the key die after this check has said OK.
  *
  * Anchored to FORM plus a single-line specifier, never to "a quote somewhere before the
  * module name": prose in the suite's own header once sat between two apostrophes and
  * matched that looser shape, so a correctly configured run refused itself. `[^"'\n]*` keeps
- * a match inside one line, so a sentence merely naming the module can never satisfy it.
+ * a match inside one line, so a sentence merely naming the module can never satisfy it. The
+ * source is folded first (see `foldLiterals`), because `"…provider-" + "env"` names the
+ * module while reading to a one-literal pattern as two unrelated strings.
  */
 const PROVIDER_ENV_MODULE = new RegExp(
   String.raw`(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\b(?:require|doMock|importActual|importMock|mock)\s*\(\s*)` +
@@ -139,6 +148,46 @@ const PROVIDER_ENV_MODULE = new RegExp(
  * too — a template is not a string literal, even without substitutions.
  */
 const COMPUTED_SPECIFIER_FORM = /\b(?:import|require|doMock|importActual|importMock|mock)\s*\(\s*[^"')\s]/;
+
+/**
+ * A specifier that STARTS as a literal and continues with a `+`, i.e. still assembled.
+ *
+ * `foldLiterals` resolves literal-plus-literal, so a `+` that survives the fold joins a
+ * literal to something this scan cannot read — and that tail is exactly what could spell the
+ * rest of the module name. It is refused for the same reason as a bare identifier: unread is
+ * unverified, and this guard's failure mode is a deleted credential, not a wrong label.
+ */
+const CONCATENATED_SPECIFIER_FORM = /\b(?:import|require|doMock|importActual|importMock|mock)\s*\(\s*["'][^"'\n]*["']\s*\+/;
+
+/** One string literal immediately joined to the next with `+`. */
+const LITERAL_PLUS_LITERAL = /(["'])([^"'\n]*)\1\s*\+\s*(["'])([^"'\n]*)\3/g;
+
+/**
+ * Resolves adjacent quoted runs joined by `+` into the single literal they spell.
+ *
+ * `vi.mock("../../src/core/extraction-provider-" + "env")` names the provider environment
+ * module, but as written it is two literals, so a pattern expecting one quoted run sees
+ * neither — the hole `test/vendor-preflight-forms.test.ts` measures. Folding is the
+ * shallowest resolution that closes it without evaluating code: only literal-plus-literal is
+ * folded, repeatedly, and nothing else is rewritten. What is still joined by a `+` after the
+ * fold is refused by `CONCATENATED_SPECIFIER_FORM` instead, so a partially assembled
+ * specifier cannot pass as a literal either.
+ *
+ * @param source - The file's text.
+ * @returns The text with each adjacent literal run folded into one double-quoted literal.
+ */
+function foldLiterals(source: string): string {
+  let folded = source;
+  let previous: string;
+  do {
+    previous = folded;
+    folded = folded.replace(
+      LITERAL_PLUS_LITERAL,
+      (_match: string, _open: string, head: string, _quote: string, tail: string) => `"${head}${tail}"`,
+    );
+  } while (folded !== previous);
+  return folded;
+}
 
 /** Why a file is refused when its import graph names the provider environment module. */
 const PROVIDER_ENV_REASON =
@@ -253,19 +302,22 @@ function vendorSuiteFiles(root: string): string[] {
 /**
  * The vendor suite files this preflight refuses, with the reason for each.
  *
- * Two guards, not one: a literal specifier naming the provider environment module is the
- * channel that would delete the key, and a non-literal specifier is a channel this script
- * cannot read at all. The second is reported as its own category instead of being assumed
- * safe — an unread specifier is an unverified one.
+ * Two categories over three patterns. A literal specifier naming the provider environment
+ * module is the channel that would delete the key; a non-literal one — an identifier, a
+ * template, or a literal still joined to something with `+` — is a channel this script cannot
+ * read at all, and is reported as its own category rather than assumed safe. Folding runs
+ * first, so the first category sees the literal a `+` assembled.
  *
  * @param root - Repository root.
  * @returns Offending files with their reasons, empty when the suite passes.
  */
 function guardFindings(root: string): GuardFinding[] {
   return vendorSuiteFiles(root).flatMap((file) => {
-    const source = readFileSync(path.join(root, file), "utf8");
+    const source = foldLiterals(readFileSync(path.join(root, file), "utf8"));
     if (PROVIDER_ENV_MODULE.test(source)) return [{ file, reason: PROVIDER_ENV_REASON }];
-    if (COMPUTED_SPECIFIER_FORM.test(source)) return [{ file, reason: COMPUTED_SPECIFIER_REASON }];
+    if (COMPUTED_SPECIFIER_FORM.test(source) || CONCATENATED_SPECIFIER_FORM.test(source)) {
+      return [{ file, reason: COMPUTED_SPECIFIER_REASON }];
+    }
     return [];
   });
 }
