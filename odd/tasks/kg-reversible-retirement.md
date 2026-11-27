@@ -24,6 +24,11 @@ never a guess about which:
 
 Where a file is cited with several numbers, each is one of the five above; L14 maps every such file explicitly.
 
+**A `schema.sql` figure is COMMIT-ANCHORED**, not a stable address: it is the line at the commit it was
+read on, so every migration shifts it and a reader must re-derive it rather than trust it — T1 added 33
+lines to that file, which already leaves every figure at or past the insert point 33 lines low (S7's
+`:1101` included).
+
 ## Specs
 
 ### S1 — ONE vocabulary: the mark is `retired_at`, and it is a new column
