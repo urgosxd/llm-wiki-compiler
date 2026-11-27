@@ -747,9 +747,25 @@ selects the ordinary ingest, unchanged in every field and every status. Any OTHE
 ```
 
 `compiled` is the `CompileResult` (§5.1) of the run that applied the removal, and it is the SAME
-compile `POST /api/compile` runs. The three counts are MEASURED from the database before and after
-that run — `stack_documents` rows whose `storage_path` is the source, `ontology_entities` and
-`ontology_relationships`, all scoped to the Stack — never from a return value.
+compile `POST /api/compile` runs. All three counts are MEASURED against the database, on one
+Stack-bound transaction (`countRows`, `packages/api/src/host/api-retraction.ts:324-340`), and never
+read off a return value — but they are not all the same KIND of number, and the difference is
+deliberate.
+
+`documentsRemoved` is a **difference**: `stack_documents` rows whose `storage_path` is the source,
+counted before and after the run. The document table is the one thing this route can count directly
+on both sides.
+
+`entitiesRemoved` and `relationshipsRemoved` are **EXACT predicate counts**: the number of rows this
+retirement WILL retire, read before the compile from the very predicates the deletion splices
+(`countEntitiesRetiredBy` / `countRelationshipsRetiredBy`, `core/source-forget.ts:182` and `:213`,
+both sharing one fragment per kind with `retireGraphRowsOnlySupportedBy` and
+`retireRelationshipsOnlySupportedBy`). They are not a Stack-wide before/after difference, and that is
+why: a compile that wrote rows of its own would move such a difference and hide the retirement behind
+the rows it added, while the predicate cannot see those rows at all. `relationshipsRemoved` counts
+both ways a retirement removes an edge — the edges this source alone stated, and the edges its
+solely-supported entities carried out through the `on delete cascade` — so the number is never less
+than what disappeared.
 
 **Success — `200`, `status: "already_retracted"`:**
 
@@ -782,10 +798,12 @@ retryable `409 busy`) leaves a marked row beside every `stack_documents`, `ontol
 `compiled: null` would confirm a removal that never happened, and this endpoint would never apply it.
 So the retry compiles too, and the removal the first attempt marked is applied. It stays idempotent
 in the only sense that matters: a retry AFTER the removal landed **moves no row** — the compile state
-no longer lists the identity and the reconcile finds nothing to forget, so the three deltas read `0`
-— while a retry after an attempt that marked and never compiled reports the rows it actually retired,
-because those deltas are measured and not assumed. Removing the same source twice is not an error
-(S4): the answer states which of the two removals this was.
+no longer lists the identity and the reconcile finds nothing to forget, so `documentsRemoved` reads
+`0` as a difference over an empty set and the two graph numbers read `0` from predicates that match
+no row — while a retry after an attempt that marked and never compiled reports the rows it actually
+retires, because the graph numbers are what the retirement's own predicate answers rather than a
+measurement the failed attempt never took. Removing the same source twice is not an error (S4): the
+answer states which of the two removals this was.
 
 **How the deletion is applied.** The request writes a RETRACTION MARK on the source's row in
 `wiki.source_documents`, removes the projected `sources/<slug>.md` when this project has one (an
@@ -795,10 +813,27 @@ retracted row, the identity therefore counts as a deleted source, and the reconc
 `packages/wiki/src/compiler/index.ts:1249-1258` and `:1598` orphans the pages the source alone owned
 and asks the `kg` dimension to `forget` it. No new deletion logic is reachable from this route.
 
-**What a removal does not remove.** One limitation, stated rather than implied, and it is the
-deletion rule's own: an entity nothing else supports is deleted and its edges leave with it, while a
-relationship between two entities the other sources still support is kept, because
-`kg_evidence.candidate_ref` for a relationship is a run-scoped text key and not the row's UUID.
+**What a removal retires.** Both graph kinds, each on its own attribution. An entity this source
+alone supports is deleted, and its edges leave with it through the `on delete cascade` on
+`ontology_relationships`. A relationship this source alone STATED is deleted too, whatever became of
+its endpoints: `relationship_source_documents` attributes each edge to the documents that stated it,
+written at the same seam as the edge itself (`recordRelationshipSupport`,
+`packages/llmwiki-kg/ts/src/core/graph-support.ts:110`, called from
+`consolidateRelationshipRowsDetailed`), and the retirement reads that attribution BEFORE the entity
+delete removes it. So an edge between two entities that BOTH SURVIVE is retired when this source was
+its only witness. What this paragraph said before — that such an edge is always kept because
+`kg_evidence.candidate_ref` for a relationship is a run-scoped text key and not the row's UUID — is no
+longer true, and the run-scoped key is no longer what bounds a removal.
+
+**The declared limitation: an edge with no attribution at all is UNKNOWN and is never retired.** That
+is the retirement rule, stated in its own right and not as a defect: absence of attribution is not
+ownership, and a rule that read it as ownership would delete the whole pre-existing graph on the first
+retraction. The consequence is explicit: edges that predate this change survive a retraction, because
+every edge written before `relationship_source_documents` existed carries no attribution row — and so
+does any edge a path holding no document wrote (a backfeed, a consolidation, a repair). Only an edge
+that HAS attribution and loses its last supporting document is retired. Coverage therefore starts at
+the first compile that writes an edge after the attribution table exists; nothing reconstructs it for
+older rows from `kg_evidence.candidate_ref`, which stays a run-scoped key for a different purpose.
 
 **Every status this branch can answer**
 

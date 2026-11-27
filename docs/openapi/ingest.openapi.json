@@ -1614,7 +1614,7 @@
           "retract": {
             "type": "boolean",
             "description": "Selects the REMOVAL branch of this same operation: the source is marked retracted, its projected `sources/<slug>.md` is removed, and the ordinary compile applies the deletion (retiring the graph rows that source alone supported). Only the boolean `true` is accepted — any other value answers 400 invalid_request rather than falling through to the ordinary ingest, which would revive the source — and `async` and `compile: false` are refused alongside it, because the compile IS the deletion. Retracting twice is a 200 that names which of the two removals it was. See docs/ingest-api-contract.md §5.1.1 for both 200 bodies and every status.",
-            "x-source": "packages/api/src/host/api-retraction.ts:182",
+            "x-source": "packages/api/src/host/api-retraction.ts:183",
             "x-source-anchor": "if (request.retract !== true) return retractTypeRefusal(request.retract);"
           }
         }

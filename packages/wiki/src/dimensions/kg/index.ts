@@ -586,14 +586,17 @@ async function writeGraphRows(
  * still on disk, and the outbox retains `document` and `body`, so a re-ingest reconstructs the
  * graph.
  *
- * WHAT ONE DELETE DOES NOT RETIRE, stated here because this comment used to claim it retired
- * everything: an entity this source alone supported is deleted, and its edges leave with it through
- * the `on delete cascade` on `ontology_relationships`. A relationship between two entities that
- * both SURVIVE is kept even when this source was its only witness, because
- * `kg_evidence.candidate_ref` for a relationship is a run-scoped TEXT key
- * (`relationship:<documentId>:<from>|<predicate>|<to>`) and never the row's UUID, so no edge row
- * can be attributed to the documents that stated it. The predicate and that limit are
- * `core/source-forget.ts`'s, which `forgetDocumentRows` composes.
+ * WHAT ONE DELETE DOES NOT RETIRE, stated here because this comment claimed twice that it could not
+ * reach an edge whose endpoints survived: an entity this source alone supported is deleted, and its
+ * edges leave with it through the `on delete cascade` on `ontology_relationships`. An edge this source
+ * alone STATED is deleted too, whatever became of its endpoints: `relationship_source_documents`
+ * attributes every edge row to the documents that stated it, written at the same seam as the edge, and
+ * `forgetDocumentRows` retires an edge this source alone supports BEFORE the entity delete — the order
+ * the support rows require, since the entity delete cascades them away. What a retraction cannot reach
+ * is an edge with NO attribution at all: every edge written before that table existed carries none,
+ * and so does any edge a path holding no document wrote. Absence of attribution is UNKNOWN, never
+ * ownership, so such an edge is NEVER retired. The rules are `core/source-forget.ts`'s, which
+ * `forgetDocumentRows` composes.
  *
  * Deleting by source removes EVERY generation of that source, which is what
  * retirement means: a source whose content changed is a different `source_hash`
