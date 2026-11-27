@@ -23,7 +23,10 @@
  * cascades its edges through `ontology_relationships.from_entity_id` / `to_entity_id ... on delete
  * cascade`, so the relationship statement only ever has to name edges nothing else supports.
  *
- * A row with NO support rows at all is NEVER retired — for either kind. That is the rule this
+ * An edge with NO support rows at all is never retired by the relationship statement above. An
+ * ENTITY that loses its last support row IS retired, and that cascade then takes its edges with it
+ * — including edges that had no support rows of their own. An entity with no attribution at all is
+ * never retired: absence of attribution is not ownership. That is the rule this
  * module exists to protect rather than a detail of it: every entity and every edge written before
  * `relationship_source_documents` existed has zero rows there, and so does every row a path that
  * holds no document wrote. Absence of attribution is UNKNOWN, never "this source owned it", and a

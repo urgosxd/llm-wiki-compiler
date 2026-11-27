@@ -358,6 +358,53 @@ async function insertUnattributedEntity(stackId: string, name: string): Promise<
   );
 }
 
+/** The ids of the two edges {@link seedUnsupportedEdges} wrote, named for what they connect. */
+type UnsupportedEdges = {
+  readonly onVictim: string;
+  readonly onBystanders: string;
+};
+
+/**
+ * Writes `Survivor` and `Bystander` with no support row, plus two edges carrying none either: one
+ * from the already-seeded `Victim`, one between the two bystanders.
+ *
+ * Written with raw SQL because no shipped writer produces an edge without a
+ * `relationship_source_documents` row — the shape every edge stored before that table existed has.
+ *
+ * @param stackId - Stack to write into; its `Victim` entity must already exist.
+ * @returns The id of each edge, so a case can name the one the cascade must take.
+ */
+async function seedUnsupportedEdges(stackId: string): Promise<UnsupportedEdges> {
+  return inTransaction(async (tx) => {
+    const bystanders = await tx.execute<{ id: string }>(sql`
+      insert into ontology_entities (stack_id, name, type)
+      values (${stackId}, 'Survivor', 'concept'), (${stackId}, 'Bystander', 'concept')
+      returning id
+    `);
+    const victim = await tx.execute<{ id: string }>(sql`
+      select id from ontology_entities where stack_id = ${stackId} and name = 'Victim'
+    `);
+    const edges = await tx.execute<{ id: string }>(sql`
+      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
+      values (${stackId}, ${idAt(victim, 0)}, ${idAt(bystanders, 0)}, 'RELATES_TO'),
+             (${stackId}, ${idAt(bystanders, 1)}, ${idAt(bystanders, 0)}, 'RELATES_TO')
+      returning id
+    `);
+    return { onVictim: idAt(edges, 0), onBystanders: idAt(edges, 1) };
+  });
+}
+
+/** How many `relationship_source_documents` rows this Stack holds for its edges. */
+async function edgeSupportRowCount(stackId: string): Promise<number> {
+  const rows = await withClient(probe.url, (client) =>
+    createDatabase(client).execute<{ n: number }>(sql`
+      select count(*)::int as n
+      from relationship_source_documents where stack_id = ${stackId}
+    `),
+  );
+  return rows[0]?.n ?? 0;
+}
+
 /** The ids of every relationship row this Stack still holds. */
 async function edgeIds(stackId: string): Promise<string[]> {
   const rows = await withClient(probe.url, (client) =>
@@ -457,6 +504,26 @@ describe.skipIf(probe.skipReason !== false)("counting what a retirement retires"
 
     expect(await entityNames(stackId)).toEqual(["Shared", "Unknown"]);
     expect(await inTransaction((tx) => countEntitiesRetiredBy(tx, stackId, forgotten))).toBe(0);
+  });
+});
+
+describe.skipIf(probe.skipReason !== false)("an entity retired while carrying an edge it never supported", () => {
+  it("takes that edge by cascade, never by the relationship statement", async () => {
+    const stackId = await newStack();
+    const forgotten = sourceOf();
+    await seed(stackId, forgotten, { entities: ["Victim"] });
+    const unsupported = await seedUnsupportedEdges(stackId);
+    // The premise as a fact: NEITHER edge carries a support row, so only the cascade can take one.
+    expect(await edgeSupportRowCount(stackId)).toBe(0);
+
+    await forget(stackId, forgotten);
+
+    // The bystander edge is the discriminator: same zero-support shape, no endpoint this retirement
+    // retires, so its survival is what proves the relationship statement retired nothing by itself.
+    expect(await edgeLabels(stackId)).toEqual(["Bystander->Survivor"]);
+    expect(await entityNames(stackId)).toEqual(["Bystander", "Survivor"]);
+    expect(await edgeIds(stackId)).toEqual([unsupported.onBystanders]);
+    expect(await edgeIds(stackId)).not.toContain(unsupported.onVictim);
   });
 });
 
