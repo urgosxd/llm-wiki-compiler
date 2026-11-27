@@ -1,19 +1,24 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/contradiction/pair-cap-per-pass-boundary.test.ts
- * @description The ONE case that tells the per-pass reading of
- * `LLMWIKI_CONTRADICTION_MAX_PAIRS` apart from a total-bound reading of it (S3).
+ * @description The cap-3 case that tells the per-pass reading of
+ * `LLMWIKI_CONTRADICTION_MAX_PAIRS` apart from a total-bound reading of it, at a cap and a
+ * node corpus the sibling suite does not use (S3).
  *
- * WHY THIS FILE EXISTS. `pair-cap-both-passes.test.ts` pins a cap of `1` over a corpus with
- * one edge pair and six node candidates, where the bill is `2`. That figure is consistent
- * with BOTH readings — each pass given `1`, and the whole run given `1` — so it cannot
- * discriminate between them, and a regression that reintroduced a total bound would keep it
- * green. The corpus here holds SIX edge candidates and 210 node candidates: with the cap at
- * `3`, the per-pass reading bills `6` (3 edge + 3 node) and a total reading bills `3`. The
- * assertion is therefore about the SHAPE of the bound, not about a number.
+ * WHY THIS FILE EXISTS. The two readings answer differently whenever BOTH passes hold
+ * candidates: at a cap of `1` the run bills `2` (one per pass) and a total reading bills
+ * `1`, which `pair-cap-both-passes.test.ts` already pins — so the cap-1 figure DOES tell
+ * the readings apart, and it is not this file that rescues it. What one cap value cannot
+ * rule out is a regression that multiplies per pass at some other value, or one that hides
+ * because the node corpus is too small for the ceiling to bite: that sibling case holds one
+ * edge pair and six node candidates. The corpus here holds SIX edge candidates and 210 node
+ * candidates, and the cross-pass case sets the cap at `3`, so the per-pass reading bills `6`
+ * (3 edge + 3 node) where a total reading bills `3`, and both passes really are truncated.
+ * The assertion is therefore about the SHAPE of the bound, at a second cap, not about a
+ * number.
  *
  * The other two cases bound the same claim from the other side: a cap above the whole diff
  * bills everything and drops nothing (`216`), and an unset variable resolves to the single
- * house default in BOTH places it can be read — the engine's report and an optionless
+ * house default in BOTH places THIS FILE reads it — the engine's report and an optionless
  * `selectNodeCandidates` call — which is the one home L12 established.
  *
  * Every request goes to `ScriptedJevClient`, so nothing here reaches a vendor, and the
