@@ -77,28 +77,34 @@
  *
  * ## What these assertions are, and are not
  *
- * They were SPEC-DERIVED, and they have since been OBSERVED ONCE against the live vendor,
- * on 2026-11-26. One observation is a SHAPE CHECK, not a stability guarantee: it says these
- * invariants held on one answer and says nothing about the next. They therefore stay
- * STRUCTURAL, and no assertion may be tightened to a value seen in that run — a label, a
- * band, a probability, a count or a model id observed once must never become an
- * expectation, because the model is not deterministic and an expectation hardened from one
- * answer fails for reasons nobody chose. This suite is still opt-in, and still the only
- * thing in this repository that would notice the vendor's contract moving.
+ * They were SPEC-DERIVED, and they have since been OBSERVED against the live vendor. Those
+ * observations are SHAPE CHECKS, not stability guarantees: each says these invariants held on
+ * the answers it read and says nothing about the next. They therefore stay STRUCTURAL, and no
+ * assertion may be tightened to a value seen in a run — a label, a band, a probability, a
+ * count or a model id observed there must never become an expectation, because the model is
+ * not deterministic and an expectation hardened from an answer fails for reasons nobody chose.
+ * This suite is still opt-in, and still the only thing in this repository that would notice
+ * the vendor's contract moving.
  *
- * The concrete `model` id is OBSERVED PER RUN, NOT ASSERTED — the run of 2026-11-26
- * included. A keyed run logs the id the vendor answered with, the `usage` object it carried,
- * the sum of the probability values and the shape of the assessment, because `jev-latest` is
- * an alias that MOVES and the code persists whatever id the response echoes. That is also the
- * structural limit to keep in mind: the assertions here are property-based, and a
- * property-only check cannot detect the alias moving to a new version — only a recorded id,
- * compared across runs, can.
+ * How many times it has run is deliberately NOT recorded here. A count in a normative
+ * sentence invalidates itself on the next run, so this header carries the RULE instead, and
+ * the record of a keyed run lives outside it: in the append-only log of the feature that
+ * built this suite (`odd/tasks/vendor-integration-suite.md`, `## Log`) and in the commit that
+ * recorded it — `28356fce` is the record of one such run.
+ *
+ * The concrete `model` id is OBSERVED PER RUN, NOT ASSERTED — on every keyed run recorded so
+ * far as much as on the next one. A keyed run logs the id the vendor answered with, the
+ * `usage` object it carried, the sum of the probability values and the shape of the
+ * assessment, because `jev-latest` is an alias that MOVES and the code persists whatever id
+ * the response echoes. That is also the structural limit to keep in mind: the assertions here
+ * are property-based, and a property-only check cannot detect the alias moving to a new
+ * version — only a recorded id, compared across runs, can.
  *
  * There is no System One RESPONSE specification inside this checkout to derive them
  * from. `models.md`, `api/system-one.md` and `primitives-choice.md` are not present,
  * and `docs/configuration/kg-classification.mdx` documents the request body only. The
  * invariants below therefore come from the parent brief for this file, are unverified
- * against any in-repo spec text, and the single live observation supplies no spec either —
+ * against any in-repo spec text, and a live observation supplies no spec either —
  * which is precisely why a run without a key is reported as unverified rather than as a pass.
  *
  * ## The request is the ENGINE's, and the assertions are the CONSUMER's
@@ -207,14 +213,17 @@ if (MISSING_VARS.length > 0) {
  * The suite title, which must not claim a skip it did not make.
  *
  * Both arms are explicit: the skipping arm states the variable and the consequence,
- * and the running arm says credentials are present and that the invariants are
- * STRUCTURAL and were observed once on 2026-11-26, which is what the file header says.
- * The title carries no observed value — a model id, label, band, probability or token
+ * and the running arm says credentials are present, that the invariants are STRUCTURAL and
+ * that the values are observed and never asserted, which is what the file header says. It
+ * carries no COUNT of live observations and no date, because a title promising a NUMBER of
+ * runs, or a pinned day, is falsified by the next run — the header carries the rule, the log
+ * the record.
+ * The title also carries no observed value — a model id, label, band, probability or token
  * count — because an expectation of that kind is exactly what this suite refuses to hold.
  */
 const SUITE_TITLE =
   MISSING_VARS.length === 0
-    ? "real TypeSafe System One vendor contract through the semantic engine (credentials present — invariants structural, observed once 2026-11-26)"
+    ? "real TypeSafe System One vendor contract through the semantic engine (credentials present — invariants structural, values observed, never asserted)"
     : `real TypeSafe System One vendor contract through the semantic engine (${SKIP_REASON})`;
 
 /**
