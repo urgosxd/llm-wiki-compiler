@@ -41,8 +41,8 @@
  * database work, which is measured in milliseconds at this size. `hookTimeout` is smaller on
  * purpose: this file has no hook that starts anything.
  *
- * THIS BUDGET HAS NEVER BEEN OBSERVED. The suite has not run on this branch — the two credential
- * variables are absent by design — so the numbers below are a budget, not a measurement.
+ * THE BUDGET BELOW WAS MET ONCE, on 2026-11-27 (both cases green, `decisions` 1, billed 503.4 ms):
+ * an OBSERVATION of one call, not a measurement — no constant below was tightened, and none may be.
  */
 import { defineConfig } from "vitest/config";
 

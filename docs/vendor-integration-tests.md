@@ -72,6 +72,21 @@ VENDOR_ENV_FILE=/path/of/your/choosing   # outside the repository, never inside 
 )
 ```
 
+> **Operator note, 2026-11-27 — an attributed exception, not a change to the rule.** The first live
+> run of `pnpm test:engine-e2e` sourced the PRIMARY worktree's project `.env` for the bearer
+> credential, on the human operator's explicit instruction, and supplied the switch separately by
+> exporting `LLMWIKI_CONTRADICTION_ENGINE=1` in the same subshell — because `.env` does not carry
+> that switch, and the preflight refused with exit `2` naming exactly that variable on the attempt
+> that lacked it. The file was only ever SOURCED, and the subshell contained the exports so the next
+> command inherited none. That sourcing was performed by an automated coding agent — a Pi worker
+> process — acting on the human operator's explicit instruction, inside a contained subshell,
+> without ever opening, reading, echoing or reporting its contents or any value from it. That is a
+> deviation made ONCE, under instruction, by the run that produced the observations in *Status*
+> below. **The rule above is unchanged and remains the guidance for everyone else**: the project
+> `.env` is not the mechanism for this suite, and the out-of-repository export file is. Whether that
+> rule should now change is the human's decision, and this note exists so the contradiction is
+> visible and attributed rather than silently resolved.
+
 The exact path is the operator's choice, and this document deliberately records none: no concrete
 path, file name or directory for that file appears here, and none must ever be added — the
 placeholder above is the whole of it. What matters is that the file lives OUTSIDE the repository.
@@ -460,20 +475,42 @@ environment first.
 
 ### Status
 
-**This suite has NEVER been executed against the live vendor.** It has been built, proven
-collectable by no default selector, and proven to refuse without credentials. It has not been run.
+**This suite has been executed against the live vendor exactly once, on 2026-11-27, and it passed.**
+It ran through `pnpm test:engine-e2e`, so the preflight gated it, under Node `v24.21.0`. It collected
+one file and both cases and reported `Test Files 1 passed (1)`, `Tests 2 passed (2)`, exit `0`, with
+`25.32 s` of wall time for the run and `607 ms` for the file. Every figure below is what ONE billed
+call did on ONE day; none of it is a target.
 
-Both files say so in their own headers:
+What the run OBSERVED — observations, never assertions, and nothing here may become an expectation,
+a range or a timeout:
 
-- `vitest.engine-e2e.config.ts:44-45`: "THIS BUDGET HAS NEVER BEEN OBSERVED. The suite has not run on
-  this branch — the two credential variables are absent by design — so the numbers below are a
-  budget, not a measurement."
-- `packages/llmwiki-kg/ts/src/core/lint/engine-graph-live.e2e.ts:7-13`: "## STATUS: BUILT, NOT
-  EXECUTED — this suite has never run", then "so every assertion below is UNVERIFIED and so is the
-  timeout budget in `vitest.engine-e2e.config.ts`. What HAS been proven about this file is that the
-  default collection cannot see it (`*.e2e.ts` matches no default `include`) and that its command
-  refuses by NAME before vitest starts (`scripts/vendor-preflight.ts`, exit `2`)."
+- **Assessment:** `assessed`. That is what the assessed case passing means; the suite asserts the
+  discriminant and never a classification label, severity, sufficiency, confidence or token count.
+- **Verdict count:** `1` — `verdicts.length`, which the case asserts equals the expected pair count.
+- **Billed decisions:** `1` — the wrapper's own counter, asserted to equal `EXPECTED_BILLED_PAIRS`,
+  so exactly one request reached the vendor and no second one was made.
+- **Phase timings, printed by the suite on one line:** adoption `15.8 ms`, schema `3.8 ms`, seed
+  `12.9 ms`, billed `503.4 ms`, total `536.0 ms`.
+- **Run wall time:** `25.32 s` end to end (transform `773 ms`, setup `26 ms`, collect `2.21 s`,
+  tests `607 ms`, prepare `117 ms`). Most of that is the pgvector container and its schema replay,
+  not the call.
+- **Model id:** NOT recorded, deliberately. Neither the suite nor the engine prints it and this file
+  reads no vendor value, so a real call left no value to report.
 
-Every figure in *The call budget* above is therefore derived from the configuration, the corpus and
-the code that spends the requests. None of it is a measurement, and a first real run is the first
-observation of all of them.
+What this run does NOT prove: that the vendor's answers are STABLE — one call is one sample, and two
+earlier live runs of the sibling suite differed on `sufficiency` (0.5 versus 0.52) with everything
+else identical — and it exercises NO node candidate, so a graph with node candidates stays
+unverified end to end. The second case asserts that zero; it does not spend against it.
+
+Both files carry the same correction in their own headers:
+
+- `vitest.engine-e2e.config.ts:44-45`: "THE BUDGET BELOW WAS MET ONCE, on 2026-11-27 (both cases
+  green, `decisions` 1, billed 503.4 ms): an OBSERVATION of one call, not a measurement — no constant
+  below was tightened, and none may be."
+- `packages/llmwiki-kg/ts/src/core/lint/engine-graph-live.e2e.ts:7-13`: "## STATUS: EXECUTED ONCE,
+  GREEN — 2026-11-27", then "OBSERVATIONS of one call, never expectations: not even the model id is
+  read or pinned here".
+
+Every figure in *The call budget* above remains DERIVED from the configuration, the corpus and the
+code that spends the requests. The single run above is one observation of that arithmetic, not a
+replacement for it: no timeout, ceiling or assertion was changed on the strength of one green day.

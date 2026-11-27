@@ -4,13 +4,13 @@
  * the change set PRODUCTION projects from them, the committed seam the ingest path calls, and the
  * REAL JEV client on the other end.
  *
- * ## STATUS: BUILT, NOT EXECUTED — this suite has never run
+ * ## STATUS: EXECUTED ONCE, GREEN — 2026-11-27
  *
- * `TYPESAFE_API_KEY` and `LLMWIKI_CONTRADICTION_ENGINE` are absent on this branch, so every
- * assertion below is UNVERIFIED and so is the timeout budget in
- * `vitest.engine-e2e.config.ts`. What HAS been proven about this file is that the default
- * collection cannot see it (`*.e2e.ts` matches no default `include`) and that its command refuses
- * by NAME before vitest starts (`scripts/vendor-preflight.ts`, exit `2`).
+ * It ran on 2026-11-27 under Node `v24.21.0` through `pnpm test:engine-e2e`, so the preflight gated
+ * it: both cases passed (`Tests 2 passed (2)`, exit `0`), the seam answered `assessed`, and
+ * `verdicts.length` and `decisions` were both `1` — ONE billed call. The one-line phase report read
+ * 15.8 / 3.8 / 12.9 / 503.4 ms (total 536.0). OBSERVATIONS of one call, never expectations: not even
+ * the model id is read or pinned here, and `docs/vendor-integration-tests.md` says what it proves.
  *
  * ## Why this file exists at all
  *
@@ -72,11 +72,11 @@
  * caller today (`core/jev/classify-vendor-failure.ts:144`); this suite is its first, and the API key
  * value is passed as a secret so it is redacted out of any cause text.
  *
- * ## Per-phase wall time is REPORTED, and has never been OBSERVED
+ * ## Per-phase wall time is REPORTED, and was OBSERVED once on 2026-11-27
  *
- * The four phases — database adoption, schema probe, seed, one billed call — are timed separately
- * with `performance.now()` and printed on ONE line, so a slow seed can never be read as a slow
- * vendor. These numbers are a budget on this branch and not a measurement: the suite has not run.
+ * The four phases — adoption, schema probe, seed, one billed call — are timed separately with
+ * `performance.now()` and printed on ONE line, so a slow seed can never be read as a slow vendor.
+ * That run printed 15.8 / 3.8 / 12.9 / 503.4 ms (total 536.0): one call's figures, not a budget.
  * The container itself starts in `globalSetup` before collection, so no Docker start is timed here.
  *
  * ## One environment hazard, kept closed by the import graph
