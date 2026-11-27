@@ -22,7 +22,7 @@
 import { choiceAnswer, noulAnswer, scriptedJevClient, vendorResponse } from "../jev/doubles.js";
 import type { JevScriptStep } from "../jev/doubles.js";
 import type { JevDecisionResponse } from "../jev/types.js";
-import type { SemanticClassification } from "../semantic/types.js";
+import type { SemanticClassification, SemanticConflictAssessment } from "../semantic/types.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import type { ContradictionEngineConfig } from "./engine-config.js";
 import type { RelationshipEdgeSource } from "./neighbourhood.js";
@@ -291,4 +291,33 @@ export function enabledRuntime(steps: readonly JevScriptStep[]): {
  */
 export function contradictionAnswer(confidence = 0.9): JevDecisionResponse {
   return classified("direct_contradiction", confidence, "severe");
+}
+
+/**
+ * The classifier's own assessment of one compared pair, as the finding builders receive one.
+ *
+ * {@link contradictionAnswer} is wire-shaped and only becomes this by travelling through the
+ * engine. A suite that pins what a RULE does with a judgement needs the judgement itself, so it
+ * can state the assessment here and read the finding the rule composes from it — no engine, no
+ * client and no store in the middle.
+ *
+ * @param confidence - How confident the classifier is; the severity gate's blocking arm reads it.
+ * @param classification - How the two claims relate; a direct contradiction by default.
+ * @returns The assessment a finding builder consumes.
+ */
+export function contradictionAssessment(
+  confidence = 0.9,
+  classification: SemanticClassification = "direct_contradiction",
+): SemanticConflictAssessment {
+  return {
+    claimAId: "claim-a",
+    claimBId: "claim-b",
+    classification,
+    confidence,
+    sufficiency: 0.9,
+    severityBand: "severe",
+    evidenceIds: [],
+    explanation: "the two assertions cannot both hold",
+    recommendation: "human_review",
+  };
 }

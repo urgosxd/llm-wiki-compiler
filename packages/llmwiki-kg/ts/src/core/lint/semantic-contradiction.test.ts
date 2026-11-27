@@ -1,82 +1,69 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/lint/semantic-contradiction.test.ts
- * @description S1, S2 and S5: the lint rule over the contradiction engine — one contradiction the
- * engine reports becomes exactly ONE finding carrying an explicit `HIGH` threat and a stable id,
- * and an unconfigured engine makes the rule ABSENT at zero cost.
+ * @description S1 and S6: the lint rule over the contradiction engine — a judgement the classifier
+ * reports becomes exactly ONE finding carrying an explicit `HIGH` threat and an id that belongs to
+ * the pair rather than to the answer the model gave about it.
+ *
+ * ## Why these cases call the rule's finding builder instead of an engine
+ *
+ * The finding is the unit: {@link findingOf} is what turns one judged pair into one `KgFinding`, and
+ * it is what production calls through `assessSemanticContradictions` for every pair the severity
+ * gate keeps. The engine run that used to sit in front of it in these cases was a convenience
+ * projection and never a production entry point, so the assertions below hand the builder the
+ * judgement directly and read the finding it composes. Everything the engine itself owns — the
+ * config gate, the zero-cost unconfigured arm, the per-candidate request budget — is covered where
+ * it lives, on the paths production actually takes (`routes/ingest/compile-contradiction-assessment.test.ts`,
+ * `core/contradiction/evaluate.test.ts`).
  *
  * ## Why the assertions are the finding's own fields, not "a list is non-empty"
  *
- * The threat is the whole point of this unit: `threatForSeverity` reads `LOW` at every severity, so
- * a finding that reached `HIGH` by severity inference would be indistinguishable in a report from
- * one that declared it. The cases therefore pin `threat`, `tier`, `engine`, `class` and `severity` one
- * by one, and the id equality across two runs is asserted rather than the id's presence — a
- * timestamp or a map-iteration order smuggled into the subject would keep the shape and lose the
- * identity.
- *
- * ## Why "costs nothing" is measured on the port and on the env door
- *
- * `fixedEdgeSource` counts its own reads, so "the engine did no work" is observable as a count of
- * zero instead of a claim about it, and the production runtime builder is asked with an
- * environment that carries no credential: a `TYPESAFE_API_KEY` that is blank must answer
- * `undefined` BEFORE `createJevHttpClientFromEnv` can throw, which is what the fetch recorder
- * proves — a URL reaching it would mean a client existed.
+ * `threatForSeverity` reads `LOW` at every severity, so a finding that reached `HIGH` by severity
+ * inference would be indistinguishable in a report from one that declared it. The cases therefore
+ * pin `threat`, `tier`, `engine`, `class` and `severity` one by one, and the id equality across two
+ * DIFFERENT confidences is asserted rather than the id's presence — a confidence smuggled into the
+ * subject would keep the shape and lose the identity (S6).
  */
 import { describe, expect, it } from "vitest";
 
+import { selectCandidatePairs } from "../contradiction/candidates.js";
 import {
-  FIXTURE_MODEL as MODEL,
   changeFor,
-  contradictionAnswer,
+  contradictionAssessment,
   fanOutEdges,
-  fixedEdgeSource,
 } from "../contradiction/contradiction-test-fixtures.js";
-import { parseContradictionEngineConfig } from "../contradiction/engine-config.js";
-import { scriptedJevClient } from "../jev/doubles.js";
-import { contradictionRuntime } from "./contradiction-runtime.js";
-import type { ContradictionRuntime } from "./contradiction-runtime.js";
-import { KG_SEMANTIC_CONTRADICTION_RULE, detectSemanticContradictions } from "./semantic-contradiction.js";
+import type { CandidateAssessment } from "../contradiction/evaluate.js";
+import type { ContradictionCandidate } from "../contradiction/types.js";
+import { stampFindingIds } from "./finding-id.js";
+import { KG_SEMANTIC_CONTRADICTION_RULE, findingOf } from "./semantic-contradiction.js";
 
 /** The compile's change set: Ada was touched, so her outgoing edges are the neighbourhood. */
 const CHANGE = changeFor(["ent-ada"]);
 
 /**
- * A runtime whose engine switch is on and whose client replays one contradictory answer.
+ * The one candidate the colliding pair retrieves, selected the way the engine selects it.
  *
- * @param confidence - The vendor confidence the scripted answer carries.
- * @returns The runtime, and the double it holds.
+ * @returns The candidate, or a failure naming the fixture that produced nothing.
  */
-function contradicting(confidence = 0.9): {
-  readonly runtime: ContradictionRuntime;
-  readonly client: ReturnType<typeof scriptedJevClient>;
-} {
-  const client = scriptedJevClient([contradictionAnswer(confidence)]);
-  return {
-    runtime: { client, model: MODEL, config: parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1" }) },
-    client,
-  };
+function candidate(): ContradictionCandidate {
+  const [only] = selectCandidatePairs(fanOutEdges(2), CHANGE).candidates;
+  if (only === undefined) throw new Error("the colliding pair produced no candidate");
+  return only;
 }
 
 /**
- * One run of the rule over the same two colliding edges.
+ * The engine's assessment of that pair, at the given classifier confidence.
  *
- * @param runtime - The runtime to run under.
- * @returns The findings the rule composed.
+ * @param confidence - How confident the classifier was; the blocking arm reads it.
+ * @returns The assessment a finding builder consumes.
  */
-async function run(runtime: ContradictionRuntime | undefined) {
-  const source = fixedEdgeSource(fanOutEdges(2));
-  return await detectSemanticContradictions(CHANGE, {
-    source,
-    ...(runtime === undefined ? {} : { runtime }),
-  });
+function assessed(confidence: number): CandidateAssessment {
+  return { candidate: candidate(), assessment: contradictionAssessment(confidence) };
 }
 
-describe("S1 — one reported contradiction is one finding, with an explicit HIGH threat", () => {
-  it("emits exactly one finding whose threat, tier and class the rule declares itself", async () => {
-    const findings = await run(contradicting().runtime);
-    const [finding] = findings;
+describe("S1 — a severe judgement becomes a finding under a written HIGH threat", () => {
+  it("states the rule, tier, class, engine and severity the rule writes for itself", () => {
+    const finding = findingOf(assessed(0.9));
 
-    expect(findings).toHaveLength(1);
-    if (finding === undefined) throw new Error("the colliding pair produced no finding");
     expect(finding.rule).toBe(KG_SEMANTIC_CONTRADICTION_RULE);
     // S1: the blocking tier arrives as a WRITTEN threat, the way `kg.relationship-cycle` writes it.
     expect(finding.threat).toBe("HIGH");
@@ -88,46 +75,16 @@ describe("S1 — one reported contradiction is one finding, with an explicit HIG
   });
 });
 
-describe("S6 — two runs over the same input carry the same finding id", () => {
-  it("derives the same kgf: id on the second run", async () => {
-    const [first] = await run(contradicting().runtime);
-    const [second] = await run(contradicting().runtime);
+describe("S6 — the finding id belongs to the pair, never to the answer", () => {
+  it("derives the same kgf: id from two judgements that disagree on confidence", () => {
+    // 0.91 blocks and 0.61 does not, so the two findings differ on `threat` and still name one pair.
+    const [first] = stampFindingIds(CHANGE.stackId, [findingOf(assessed(0.91))]);
+    const [second] = stampFindingIds(CHANGE.stackId, [findingOf(assessed(0.61))]);
 
+    expect(first?.threat).toBe("HIGH");
+    expect(second?.threat).toBe("MEDIUM");
     expect(first?.id).toMatch(/^kgf:[0-9a-f]{16}$/);
     expect(second?.id).toBe(first?.id);
     expect(second?.subject).toBe(first?.subject);
-  });
-});
-
-describe("S2 — an unconfigured engine makes the rule absent, at zero cost", () => {
-  it("answers no findings, reads no neighbourhood and builds no client", async () => {
-    const source = fixedEdgeSource(fanOutEdges(2));
-    const runtime = contradictionRuntime({});
-    const findings = await detectSemanticContradictions(CHANGE, { source });
-
-    expect(runtime).toBeUndefined();
-    expect(findings).toEqual([]);
-    expect(source.calls).toBe(0);
-  });
-
-  it("never constructs a client from a blank credential, and the run still resolves", async () => {
-    const urls: string[] = [];
-    const runtime = contradictionRuntime({ TYPESAFE_API_KEY: "   " }, (url) => {
-      urls.push(url);
-      throw new Error("no transport may exist on this path");
-    });
-
-    expect(runtime).toBeUndefined();
-    await expect(run(runtime)).resolves.toEqual([]);
-    expect(urls).toEqual([]);
-  });
-
-  it("stays absent when a credential is configured but the engine switch is not on", async () => {
-    const runtime = contradictionRuntime({ TYPESAFE_API_KEY: "test-key-not-a-credential" });
-    const source = fixedEdgeSource(fanOutEdges(2));
-
-    expect(runtime).toBeUndefined();
-    expect(await detectSemanticContradictions(CHANGE, { source })).toEqual([]);
-    expect(source.calls).toBe(0);
   });
 });

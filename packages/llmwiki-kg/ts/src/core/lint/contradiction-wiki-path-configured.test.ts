@@ -35,14 +35,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { contradictionAnswer } from "../contradiction/contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "../contradiction/engine-config.js";
-import { relationshipEdgesOnTransaction } from "../contradiction/neighbourhood-on-transaction.js";
 import type { GraphChange } from "../contradiction/types.js";
 import { scriptedJevClient } from "../jev/doubles.js";
+import type { TransactionRunner } from "../../db.js";
 import type { KgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { idOf, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
-import type { KgIdentifiedFinding } from "./findings.js";
 import { readFindingsOnTransaction } from "./findings-on-transaction.js";
-import { KG_SEMANTIC_CONTRADICTION_RULE, detectSemanticContradictions } from "./semantic-contradiction.js";
+import type { KgIdentifiedFinding } from "./findings.js";
+import { assessCommittedContradictions, KG_SEMANTIC_CONTRADICTION_RULE } from "./semantic-contradiction.js";
 
 /** The relationship type the subject asserts twice, about two different objects. */
 const TYPE = "MENTIONS";
@@ -131,23 +131,40 @@ function vendorRecorder(urls: string[]): (input: string | URL | Request) => Prom
   };
 }
 
+/**
+ * Judge the fixture's committed graph on the path PRODUCTION takes, and keep the edge findings.
+ *
+ * @param fixture - The fixture Stack, and the database the production runner opens on.
+ * @param ids - The entity ids the fixture stored.
+ * @param client - The scripted transport every candidate's request is answered from.
+ * @returns One finding per contradiction the severity gate kept, the node passes excluded.
+ */
+async function judgedOnCommittedPath(
+  fixture: KgAxisFixture,
+  ids: ReadonlyMap<string, string>,
+  client: ReturnType<typeof scriptedJevClient>,
+): Promise<readonly KgIdentifiedFinding[]> {
+  const run: TransactionRunner = (work) => fixture.db.transaction(work);
+  const assessment = await assessCommittedContradictions(changeOf(fixture.stackId, ids), {
+    runtime: { client, model: MODEL, config: parseContradictionEngineConfig(CONFIGURED_ENV) },
+    run,
+  });
+  if (assessment.kind !== "assessed") throw new Error(`not assessed: ${assessment.reason}`);
+  return assessment.findings.filter(
+    (finding) => finding.rule === KG_SEMANTIC_CONTRADICTION_RULE,
+  );
+}
+
 describe("S5 — the wiki's read stays silent even when the engine is configured", () => {
-  it("reports a HIGH contradiction when the engine itself is driven over this graph", async () => {
-    const findings: readonly KgIdentifiedFinding[] = await withCollidingStack(
-      "wiki-configured-engine",
-      async (fixture, ids) =>
-        await detectSemanticContradictions(changeOf(fixture.stackId, ids), {
-          source: relationshipEdgesOnTransaction(fixture.db),
-          runtime: {
-            client: scriptedJevClient([contradictionAnswer()]),
-            model: MODEL,
-            config: parseContradictionEngineConfig(CONFIGURED_ENV),
-          },
-        }),
+  it("reports a HIGH contradiction when the ingest path is driven over this graph", async () => {
+    // Every touched entity is a candidate for the node passes too, so the transport carries more
+    // answers than the one edge pair needs and the assertion is narrowed to the relationship rule.
+    const client = scriptedJevClient(Array.from({ length: 12 }, () => contradictionAnswer()));
+    const findings = await withCollidingStack("wiki-configured-engine", async (fixture, ids) =>
+      await judgedOnCommittedPath(fixture, ids, client),
     );
 
     expect(findings).toHaveLength(1);
-    expect(findings[0]?.rule).toBe(KG_SEMANTIC_CONTRADICTION_RULE);
     expect(findings[0]?.threat).toBe("HIGH");
   });
 

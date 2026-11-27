@@ -30,24 +30,22 @@
  * A constant can still drift from an emitted finding if a builder stops consuming it, so each of the
  * ten rows is ALSO compared against a real finding: the pure builders A9, the shapes adapter and the
  * cardinality rule publish, A6's builder over a pair that needs no store to name, the four rules a
- * stored fixture provokes, and the contradiction rule's own finding from a scripted engine. Nine of
- * the ten rows are declared by their own module; the tenth is the contradiction rule, whose module
- * is outside this change's surface, and its row is read from its own finding — pinned literally in
- * `semantic-contradiction.test.ts` and asserted here beside the nine.
+ * stored fixture provokes, and the contradiction rule's own finding. Nine of the ten rows are
+ * declared by their own constants; the tenth is the contradiction rule, whose severity and threat
+ * are DERIVED from the model's band and confidence rather than written down, so its row is read from
+ * the finding its own builder composes — `findingOf`, the same function production calls for every
+ * pair the gate keeps — and asserted here beside the nine.
  */
 import { threatOf } from "@repo/foundation";
 import type { Threat } from "@repo/foundation";
 import { describe, expect, it } from "vitest";
 
 import {
-  FIXTURE_MODEL as MODEL,
   changeFor,
-  contradictionAnswer,
+  contradictionAssessment,
   fanOutEdges,
-  fixedEdgeSource,
 } from "../contradiction/contradiction-test-fixtures.js";
-import { parseContradictionEngineConfig } from "../contradiction/engine-config.js";
-import { scriptedJevClient } from "../jev/doubles.js";
+import { selectCandidatePairs } from "../contradiction/candidates.js";
 import {
   KG_RELATIONSHIP_CYCLE_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
@@ -88,10 +86,7 @@ import {
   KG_ORPHAN_ENTITY_THREAT,
   KG_ORPHAN_ENTITY_TIER,
 } from "./orphan-entity.js";
-import {
-  detectSemanticContradictions,
-  KG_SEMANTIC_CONTRADICTION_RULE,
-} from "./semantic-contradiction.js";
+import { findingOf, KG_SEMANTIC_CONTRADICTION_RULE } from "./semantic-contradiction.js";
 import {
   KG_ONTOLOGY_ACYCLICITY_RULE,
   KG_ONTOLOGY_ACYCLICITY_SEVERITY,
@@ -225,35 +220,31 @@ function entryOf(finding: KgFinding): CensusEntry {
 }
 
 /**
- * The finding the contradiction rule emits for one colliding pair.
+ * The finding the contradiction rule emits for one judged colliding pair.
  *
- * @returns The one finding the scripted contradiction produces.
+ * The judgement is stated here instead of being asked of a scripted engine: the census measures what
+ * the rule WRITES on a finding, and `findingOf` is where it writes it.
+ *
+ * @returns The one finding a severe judgement produces.
  */
-async function contradictionFinding(): Promise<KgFinding> {
-  const findings = await detectSemanticContradictions(changeFor(["ent-ada"]), {
-    source: fixedEdgeSource(fanOutEdges(2)),
-    runtime: {
-      client: scriptedJevClient([contradictionAnswer()]),
-      model: MODEL,
-      config: parseContradictionEngineConfig({ LLMWIKI_CONTRADICTION_ENGINE: "1" }),
-    },
-  });
-  const [finding] = findings;
-  if (finding === undefined) throw new Error("the colliding pair produced no finding");
-  return finding;
+function contradictionFinding(): KgFinding {
+  const [candidate] = selectCandidatePairs(fanOutEdges(2), changeFor(["ent-ada"])).candidates;
+  if (candidate === undefined) throw new Error("the colliding pair produced no candidate");
+  return findingOf({ candidate, assessment: contradictionAssessment(0.9) });
 }
 
 /**
  * The whole table: the nine declared rows, plus the row read from the contradiction rule.
  *
- * The added rule's row is read from its own finding rather than from a constant because that
- * module is outside this change's surface. It is not a literal either: the row in this table is
- * what the rule emitted, and the expectation about it is asserted beside the eight.
+ * The added rule's row is read from the finding its builder composed rather than from a constant
+ * because the rule derives its severity and threat from the judgement it was handed. It is not a
+ * literal either: the row in this table is what the rule emitted, and the expectation about it is
+ * asserted beside the eight.
  *
  * @returns The ten rows, keyed by rule id.
  */
-async function censusRows(): Promise<Readonly<Record<string, CensusEntry>>> {
-  const added = await contradictionFinding();
+function censusRows(): Readonly<Record<string, CensusEntry>> {
+  const added = contradictionFinding();
   return { ...CENSUS, [added.rule]: entryOf(added) };
 }
 
@@ -303,7 +294,7 @@ async function lintCensusStack(): Promise<readonly KgFinding[]> {
 
 describe("the KG rule census — ten rules, each row read from the code that emits it", () => {
   it("covers exactly the ten rules, and pins every column of the table", async () => {
-    const rows = await censusRows();
+    const rows = censusRows();
     expect(Object.keys(rows).sort()).toEqual([...ALL_RULES].sort());
     // The table stated as counts, one column at a time: a SEVERITY, TIER or THREAT that moved in ANY
     // rule moves one of these counts. That is what a row-by-row case cannot give the two rules no
@@ -330,7 +321,7 @@ describe("the KG rule census — ten rules, each row read from the code that emi
   });
 
   it("names every producer of the blocking class, and no other", async () => {
-    const rows = await censusRows();
+    const rows = censusRows();
     // S3: the blocking class is reachable only where a rule WROTE it, and after the merge TWO rules
     // write it. This is the assertion that must not pass by accident: it names the producers rather
     // than counting them, so a third HIGH producer reappearing fails here by NAME even when the
@@ -346,7 +337,7 @@ describe("the KG rule census — ten rules, each row read from the code that emi
   });
 
   it("derives no HIGH from any severity, so a rule cannot reach the blocking class by accident", async () => {
-    const rows = await censusRows();
+    const rows = censusRows();
     for (const [rule, row] of Object.entries(rows)) {
       // The shared default table is the thing S1 inverted and still may not widen: no severity
       // reaches the blocking class, and none reaches MEDIUM either.
@@ -393,7 +384,7 @@ describe("the census as observed — every builder and a real lint agree with th
     // The one row whose module this change does not own, pinned here as well as in the rule's own
     // suite: `severity` is the wiki's vocabulary, the tier says a provider judged it, and the
     // blocking class is a WRITTEN threat rather than an inferred one (S3).
-    expect(entryOf(await contradictionFinding())).toEqual({
+    expect(entryOf(contradictionFinding())).toEqual({
       severity: "error",
       tier: "provider-judgement",
       threat: "HIGH",

@@ -45,7 +45,7 @@
  * The same guard is stated as an OUTCOME by {@link assessSemanticContradictions}, which is what a
  * caller that has to report WHY it has no findings reads: an unconfigured deployment is not the
  * same fact as a graph that was judged and cleared, and a caller holding only `[]` cannot tell them
- * apart. There is one guard and two projections of it, never two guards.
+ * apart. There is one guard and one projection of it, never two guards.
  *
  * Read-only (S1): the retrieval and the verdict are `select`s and one HTTP call; nothing is written.
  */
@@ -91,7 +91,7 @@ export const KG_SEMANTIC_TYPE_MISMATCH_RULE = "kg.semantic-type-mismatch";
 const STATEMENT_SEPARATOR = " and ";
 
 /** What one run of the rule needs besides the change set. */
-export interface SemanticContradictionDeps {
+interface SemanticContradictionDeps {
   /** Where the compile's neighbourhood is read from — the port, injected so this module opens none. */
   readonly source: RelationshipEdgeSource;
   /** The engine's client, model and switch, or `undefined` when JEV is unconfigured (S4). */
@@ -161,7 +161,7 @@ function messageOf(candidate: ContradictionCandidate): string {
  * @param row - The pair and the classifier's assessment of it.
  * @returns The finding, with the tier, the engine, and the severity and threat the judgement implies.
  */
-function findingOf(row: CandidateAssessment): KgFinding {
+export function findingOf(row: CandidateAssessment): KgFinding {
   return {
     rule: KG_SEMANTIC_CONTRADICTION_RULE,
     ...axesOf(row.assessment),
@@ -236,7 +236,7 @@ function nodeMessageOf(candidate: NodeCandidate): string {
  * @param row - The node pair and the classifier's assessment of it.
  * @returns The finding, with the tier, the engine, and the severity and threat the judgement implies.
  */
-function nodeFindingOf(row: NodeCandidateAssessment): KgFinding {
+export function nodeFindingOf(row: NodeCandidateAssessment): KgFinding {
   const { candidate } = row;
   const pair = candidate.kind === "node-node";
   return {
@@ -482,26 +482,6 @@ async function assessSemanticContradictions(
 }
 
 /**
- * The findings alone, for a caller that has nothing to report about the run itself.
- *
- * One body, two entry points: this is a projection of {@link assessSemanticContradictions}, never a
- * second copy of the unconfigured guard, so a caller reading `[]` and a caller reading
- * `not-assessed` can never disagree about whether the engine ran.
- *
- * @param change - The diff the compile produced; the engine's ONLY input (S2).
- * @param deps - The neighbourhood port and the engine's runtime, absent when unconfigured (S4).
- * @returns One finding per contradiction the severity gate kept, each carrying its own id; an empty
- *   list when the engine is unconfigured, switched off, or the neighbourhood holds no contradiction.
- */
-export async function detectSemanticContradictions(
-  change: GraphChange,
-  deps: SemanticContradictionDeps,
-): Promise<readonly KgIdentifiedFinding[]> {
-  const outcome = await assessSemanticContradictions(change, deps);
-  return outcome.kind === "assessed" ? outcome.findings : [];
-}
-
-/**
  * Why an ingest-path assessment was not produced.
  *
  * Three tags and not a prose sentence, because the three are answered differently: an unconfigured
@@ -588,13 +568,13 @@ export interface CommittedAssessmentDeps {
 /**
  * The ingress-path entry point: assess one COMMITTED change set with no transaction across a call.
  *
- * ## Why this is not `detectSemanticContradictions`
+ * ## Why this is not the rule's own composition
  *
- * The ingest path has two requirements the bare rule does not: the neighbourhood must be read from
- * a transaction the caller does not already hold (the compile's write transaction has closed by
- * then), and the failure of a BILLED call must be reported rather than thrown, because the document
- * is already committed and an exception would turn a vendor outage into a failed compile of a
- * stored document. Both are answered here, and the assessment itself is the same one.
+ * The ingest path has two requirements the assessment does not answer for itself: the neighbourhood
+ * must be read from a transaction the caller does not already hold (the compile's write transaction
+ * has closed by then), and the failure of a BILLED call must be reported rather than thrown, because
+ * the document is already committed and an exception would turn a vendor outage into a failed
+ * compile of a stored document. Both are answered here, and the assessment itself is the same one.
  *
  * ## How the read is separated from the billed calls
  *
