@@ -53,6 +53,55 @@ export LLMWIKI_CONTRADICTION_ENGINE=1
 pnpm test:vendor
 ```
 
+## How the variables reach the process
+
+The section above names the variables and the literal one of them needs. It does not say how they
+enter the process, and an operator facing the preflight's exit `2` has exactly two ways to clear
+it: the form below, which is the one actually used and verified, and the project `.env`, which is
+the one forbidden. The verified form is a subshell that sources an export file kept outside the
+repository:
+
+```bash
+(
+  set -a
+  . "$HOME/.config/kg/vendor-test.env" || exit 1
+  set +a
+  pnpm test:vendor
+)
+```
+
+The exact path is the operator's choice; what matters is that the file lives OUTSIDE the
+repository.
+
+Each line carries weight, and the reason for it is worth more than the snippet itself:
+
+- **`( … )`** opens a subshell, so the exports end with the command instead of surviving in the
+  interactive shell. The next thing run in that terminal inherits no credential.
+- **`set -a`** marks assignments for export. WITHOUT it, sourcing defines plain shell variables
+  that `pnpm` does not inherit, so the preflight reports both variables missing even though the
+  file was read correctly — a debugging dead end that costs an hour, because the symptom is
+  indistinguishable from a wrong path or a misspelled file name.
+- **`|| exit 1`** stops before the suite runs when the file is absent or unreadable, instead of
+  reaching the preflight and paying for its advice about variables.
+- **`set +a`** stops auto-exporting for anything else inside the subshell.
+
+**The two rules this runbook protects.** First, the credential file lives OUTSIDE the repository:
+it cannot be committed, CI cannot see it, and no `.env` loader touches it. The project's `.env` is
+NEVER the mechanism for this suite, and must not become one — adding a loader so the preflight will
+pass is precisely the change this rule forbids. Second, who may read that file: its owner, in their
+own shell, as the runbook shows. **NO agent may read, cat, grep, source, stat or otherwise open
+it, nor the project `.env`.** A credential file exists to be sourced by the human who owns it, and
+an agent doing it is not the same act: the human is spending their own money against their own
+vendor account, while the agent is opening material it was never handed and does not need.
+
+**What a run costs.** There has been one authorized live run, and only one: 2026-11-26, model
+`jev-1.14.0`, exactly 1 billed call, no retries. An operator running this pays the vendor per run,
+which is why the suite stays opt-in and must never be wired into CI.
+
+Typing `export TYPESAFE_API_KEY=… LLMWIKI_CONTRADICTION_ENGINE=1` directly in the shell also works,
+but leaves the variables in that shell until it closes, which is why the subshell form above is
+preferred.
+
 ## Optional environment, by name
 
 Each of these has a default in code, in `parseJevConfig`
