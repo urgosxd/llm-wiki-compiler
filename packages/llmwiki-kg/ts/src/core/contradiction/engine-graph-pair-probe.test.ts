@@ -4,6 +4,11 @@
  * candidate pair through PRODUCTION retrieval, after `selectCandidatePairs`'s `touchedEntityIds`
  * filter?
  *
+ * Two cases pin the two directions of that filter over the same seed: the change that touches the
+ * shared subject is ADMITTED (two edges, one pair), and the change that touches an entity no edge
+ * reaches is REJECTED (no edge, no pair). One direction alone would leave a filter that returns
+ * everything indistinguishable from one that returns what it should.
+ *
  * ## What this probe answers, and where it deliberately stops
  *
  * It stops at the PAIR LIST. Nothing here is billable and nothing here opens a socket: no JEV client
@@ -31,45 +36,113 @@
 import { describe, expect, it } from "vitest";
 
 import { freshDatabaseUrl } from "../../schema-open-classification-harness.js";
-import { SERVICE_ROWS, kgAxisStack } from "../../testing/kg-axis-suite.js";
+import {
+  SERVICE_ROWS,
+  kgAxisStack,
+  type EntityRow,
+  type KgAxisFixture,
+} from "../../testing/kg-axis-suite.js";
 import { withClient } from "../../testing/per-run-database.js";
 import { selectCandidatePairs } from "./candidates.js";
 import { graphChangeFromCompile } from "./changeset.js";
 import { relationshipEdgesOnTransaction } from "./neighbourhood-on-transaction.js";
+import type { GraphChange } from "./types.js";
+
+/**
+ * The four rows every case seeds: `SERVICE_ROWS` and the fourth service no edge reaches.
+ *
+ * The outsider is not padding. Without a stored entity that EXISTS and is touched while no row is
+ * incident to it, the rejecting direction of the filter cannot be measured at all.
+ */
+const PROBE_ROWS: readonly EntityRow[] = [...SERVICE_ROWS, { name: "service d", type: "SERVICE" }];
+
+/** What one case seeded and measured: the entity ids, the two rows, and the change set built from them. */
+interface ProbeSeed {
+  /** The four entity ids, in stored order: subject, two objects, then the outsider. */
+  readonly ids: readonly [string, string, string, string];
+  /** The ids of the two `DEPENDS_ON` rows. */
+  readonly written: readonly string[];
+  /** The change set `graphChangeFromCompile` projected from whichever entity `touched` names. */
+  readonly change: GraphChange;
+}
+
+/**
+ * Seed four services and the two rows that leave the first one, then project the change set.
+ *
+ * Both cases measure these same rows and differ ONLY in `touched`: `subject` names the entity both
+ * rows leave from, `outsider` names the fourth service neither row mentions. A short population is
+ * refused rather than defaulted, because an `undefined` id would make the rejecting case vacuous.
+ *
+ * @param stack - The Stack to seed.
+ * @param touched - Which stored entity the compile's change set names.
+ * @returns The ids, the row ids and the projected change set.
+ */
+async function seedProbeStack(
+  stack: KgAxisFixture,
+  touched: "subject" | "outsider",
+): Promise<ProbeSeed> {
+  const [subject, firstObject, secondObject, outsider] = await stack.entities(PROBE_ROWS);
+  if (
+    subject === undefined ||
+    firstObject === undefined ||
+    secondObject === undefined ||
+    outsider === undefined
+  ) {
+    throw new Error("the probe fixture stored fewer than four service entities");
+  }
+  const ids = [subject, firstObject, secondObject, outsider] as const;
+  const written = await stack.relationships(ids, [
+    ["DEPENDS_ON", 0, 1],
+    ["DEPENDS_ON", 0, 2],
+  ]);
+  const touchedId = touched === "subject" ? subject : outsider;
+  const change = graphChangeFromCompile(
+    { entityIds: new Map([["touched", touchedId]]), writtenRelationships: written.length },
+    stack.stackId,
+  );
+  return { ids, written, change };
+}
 
 describe("engine graph pair probe — do seeded rows reach the classifier's pair list?", () => {
   it("admits one candidate pair from two rows sharing a subject and a type", async () => {
     await withClient(freshDatabaseUrl(), async (client) => {
       const stack = await kgAxisStack(client, "engine-graph-pair-probe");
-      const ids = await stack.entities(SERVICE_ROWS);
-      const [subject, firstObject, secondObject] = [ids[0] ?? "", ids[1] ?? "", ids[2] ?? ""];
-      const written = await stack.relationships(ids, [
-        ["DEPENDS_ON", 0, 1],
-        ["DEPENDS_ON", 0, 2],
-      ]);
-      const change = graphChangeFromCompile(
-        { entityIds: new Map([["service a", subject]]), writtenRelationships: written.length },
-        stack.stackId,
-      );
-
-      const edges = await relationshipEdgesOnTransaction(stack.db).edgesFor(change);
-      const selection = selectCandidatePairs(edges, change);
+      const seed = await seedProbeStack(stack, "subject");
+      const edges = await relationshipEdgesOnTransaction(stack.db).edgesFor(seed.change);
+      const selection = selectCandidatePairs(edges, seed.change);
 
       // The change set names the shared subject alone, so both edges had to pass the filter.
-      expect(change.touchedEntityIds).toEqual([subject]);
-      expect(written.length).toBe(2);
+      expect(seed.change.touchedEntityIds).toEqual([seed.ids[0]]);
+      expect(seed.written.length).toBe(2);
       expect(edges.length).toBe(2);
       expect(selection.totalCandidates).toBe(1);
       expect(selection.candidates.length).toBe(1);
       const candidate = selection.candidates[0];
-      expect([candidate?.touchedEdge.id, candidate?.peerEdge.id].sort()).toEqual([...written].sort());
+      expect([candidate?.touchedEdge.id, candidate?.peerEdge.id].sort()).toEqual([...seed.written].sort());
       expect([candidate?.touchedEdge.toEntityId, candidate?.peerEdge.toEntityId].sort()).toEqual(
-        [firstObject, secondObject].sort(),
+        [seed.ids[1], seed.ids[2]].sort(),
       );
-      expect(candidate?.touchedEdge.fromEntityId).toBe(subject);
+      expect(candidate?.touchedEdge.fromEntityId).toBe(seed.ids[0]);
       expect(candidate?.key).toBe(
-        `${stack.stackId}|${subject}|DEPENDS_ON|${[firstObject, secondObject].sort().join("|")}`,
+        `${stack.stackId}|${seed.ids[0]}|DEPENDS_ON|${[seed.ids[1], seed.ids[2]].sort().join("|")}`,
       );
+    });
+  });
+
+  it("admits nothing when the change touches an entity no edge reaches (S1)", async () => {
+    await withClient(freshDatabaseUrl(), async (client) => {
+      const stack = await kgAxisStack(client, "engine-graph-pair-probe-negative");
+      const seed = await seedProbeStack(stack, "outsider");
+      const edges = await relationshipEdgesOnTransaction(stack.db).edgesFor(seed.change);
+      const selection = selectCandidatePairs(edges, seed.change);
+
+      // The two rows exist and carry the pairable shape, yet neither is incident to the touched
+      // entity, so retrieval's own scoping answers no edge and nothing can pair.
+      expect(seed.written.length).toBe(2);
+      expect(seed.change.touchedEntityIds).toEqual([seed.ids[3]]);
+      expect(edges.length).toBe(0);
+      expect(selection.totalCandidates).toBe(0);
+      expect(selection.candidates.length).toBe(0);
     });
   });
 });
