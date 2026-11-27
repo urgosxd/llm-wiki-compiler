@@ -41,32 +41,39 @@ That projection is the last production step before the seam, so the seam stays u
 
 ### S3 — Cost must be bounded AND asserted, not merely commented
 
-`LLMWIKI_CONTRADICTION_MAX_PAIRS` is read at
-`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:107` and caps EDGES only:
-`evaluate.ts:530` forwards it to `selectCandidatePairs`, which applies it at `candidates.ts:274`
-against `DEFAULT_MAX_CANDIDATE_PAIRS = 200` (`candidates.ts:84`).
+`LLMWIKI_CONTRADICTION_MAX_PAIRS` is ONE ceiling and it bounds BOTH pair sources. It is read at
+`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:122-126`, and the same resolved value is
+forwarded to both passes: the edge pass at `evaluate.ts:535` (`selectCandidatePairs(edges, change,
+{ maxPairs: deps.config.maxPairs })`, applied at `candidates.ts:274`), and the node pass at
+`evaluate.ts:642-647` — `runNodePass` (`evaluate.ts:637`) passes `{ maxPairs: deps.config.maxPairs }` to
+`selectNodeCandidates`, which applies it at `node-candidates.ts:366`.
 
-Node pairs are NOT covered by it. `runNodePass` (`evaluate.ts:624`) calls
-`selectNodeCandidates(input.nodes ?? [], input.change, input.classVocabulary)` at
-`evaluate.ts:629-633` with no options, so `DEFAULT_MAX_NODE_PAIRS = 200`
-(`packages/llmwiki-kg/ts/src/core/contradiction/node-candidates.ts:75`, applied at `:368`) applies
-regardless of the configured cap.
+It is EACH PASS's ceiling, not the run's total: each pass selects at most `maxPairs` candidates, so the
+bill one run can cause is the SUM across the two passes. Measured at one `decide()` call per admitted
+pair (`assess.ts:351`, looped per node candidate at `evaluate.ts:585`, one engine run per change — single
+production call site `compile-chunks.ts:406`): a configured `1` permits at most **2** billed attempts
+(1 edge pair + 1 node pair), and the defaults — 200 per pass, `DEFAULT_MAX_CANDIDATE_PAIRS` at
+`candidates.ts:84` — permit up to **400**.
 
-Consequence, as measured: one `decide()` call per admitted pair (`assess.ts:351`, looped per node
-candidate at `evaluate.ts:580-586`, one engine run per change — single production call site
-`semantic-contradiction.ts:454`). A cap of `1` therefore still permits **201** billed attempts
-(1 edge pair + 200 node pairs), and the defaults permit **400** (200 + 200). The cap reads as `1`
-while the bill is two orders of magnitude larger.
+Provenance, kept traceable rather than restated as current fact: this was finding **F2**. The version of
+this section written before the fix said the variable "caps EDGES only" and that a cap of `1` "still
+permits 201 billed attempts" (1 edge pair + 200 node pairs); that was true of the code at the time and is
+NOT true now. Resolved in L11 — one knob, one meaning, the ceiling reaches the node pass — and in L12,
+which removed `DEFAULT_MAX_NODE_PAIRS` so the default has exactly one home. Do not restore the pre-fix
+reading: it describes a defect, not the contract.
 
-Therefore the end-to-end test must: use a change with NO nodes, assert that ZERO node pairs were
-selected, and assert the real `decide()` call COUNT — never a comment, never a console print, never
-a hope.
+Therefore the end-to-end test must: use a change with NO node candidate — three stored classes the
+Stack's catalog does not declare, so the zero is EARNED rather than imposed by the cap — assert that ZERO
+node pairs were selected, and assert the real `decide()` call COUNT: never a comment, never a console
+print, never a hope.
 
-Implementation note (verified, decides nothing by itself): `runContradictionEngine` exposes the
-per-pass counts separately (`nodeTruncation`, `evaluate.ts:550`; `truncationOf` at `evaluate.ts:701-711`),
-while the committed seam reports only the SUM of both passes' dropped candidates
-(`semantic-contradiction.ts:637-638`). The node-pair assertion therefore has to be pinned where the
-count is observable, and the `decide()` call count is the assertion that holds at either entry.
+Implementation note (verified, decides nothing by itself): `runContradictionEngine` exposes the per-pass
+counts separately (`nodeTruncation`, `evaluate.ts:251`; `truncationOf` at `evaluate.ts:715`), while the
+committed seam reports only the SUM of both passes' dropped candidates (`semantic-contradiction.ts:637-638`).
+The node-pair assertion therefore has to be pinned where the count is observable, and the `decide()` call
+count is the assertion that holds at either entry. The per-pass reading is pinned separately by
+`pair-cap-per-pass-boundary.test.ts`: a cap of `3` over a corpus holding 6 edge candidates and 210 node
+candidates bills `6` (3 + 3), where a TOTAL reading of the same variable would bill `3`.
 
 ### S4 — A SECOND opt-in config, never an extension of the existing one
 

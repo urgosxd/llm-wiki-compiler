@@ -45,9 +45,10 @@
  *
  * The corpus seeds three entities with three DISTINCT stored classes — `SERVICE`, `QUEUE`,
  * `BUCKET` — and the change set touches all three. `runNodePass` (`contradiction/evaluate.ts:637`)
- * calls `selectNodeCandidates(input.nodes, input.change, input.classVocabulary)` with the configured
- * pair ceiling — which bounds BOTH passes — so `maxPairs` here is the runtime's ceiling, whose
- * unset value is `DEFAULT_MAX_CANDIDATE_PAIRS` (200, `contradiction/candidates.ts:84`); the node
+ * calls `selectNodeCandidates(input.nodes ?? [], input.change, input.classVocabulary, { maxPairs:
+ * deps.config.maxPairs })` (`evaluate.ts:642-647`) — the configured ceiling, which bounds BOTH passes —
+ * so `maxPairs` here is the runtime's ceiling, whose unset value is `DEFAULT_MAX_CANDIDATE_PAIRS`
+ * (200, `contradiction/candidates.ts:84`); the node
  * candidates come from two places: `nodeNodeCandidates`
  * (`node-candidates.ts:294`), which pairs nodes INSIDE one `groupsByType` group, and
  * `nodeOntologyCandidates` (`node-candidates.ts:323`), which asks whether a stored class is
