@@ -44,6 +44,15 @@ reads presence (and, for the switch, its documented literal) and prints no value
 than rebuilding it (see *Where the client comes from*). That is a deliberate trade: one more
 required variable, and no path on which the suite silently verifies less than it claims.
 
+**One of the two does not come from the project `.env`.** `LLMWIKI_CONTRADICTION_ENGINE` is not
+present in that file, so nothing that loads it can supply the switch — export it yourself, with its
+literal `1`, in the same shell that provides `TYPESAFE_API_KEY`:
+
+```bash
+export LLMWIKI_CONTRADICTION_ENGINE=1
+pnpm test:vendor
+```
+
 ## Optional environment, by name
 
 Each of these has a default in code, in `parseJevConfig`

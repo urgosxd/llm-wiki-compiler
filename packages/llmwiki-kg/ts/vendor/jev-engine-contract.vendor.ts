@@ -12,7 +12,9 @@
  * is outside BOTH by construction — a config `exclude` entry would be a promise somebody
  * can delete in a refactor without noticing, while this name cannot be collected at all.
  * `pnpm test:vendor` runs `scripts/vendor-preflight.ts` and then
- * `vitest.vendor.config.ts`, whose `include` names this glob and nothing else.
+ * `vitest.vendor.config.ts`, whose `include` names this glob and nothing else. The switch it
+ * needs does NOT come from the project `.env`: export `LLMWIKI_CONTRADICTION_ENGINE=1`
+ * alongside `TYPESAFE_API_KEY` in the shell that runs it.
  *
  * ## Why this file exists beside nine suites that already cover the adapter
  *
@@ -75,28 +77,29 @@
  *
  * ## What these assertions are, and are not
  *
- * They are SPEC-DERIVED AND NOT YET OBSERVED. No vendor ANSWER has ever reached this
- * file: every execution so far failed before a response body was parsed — a request made
- * with a dummy credential did reach `api.typesafe.ai` and was refused there, which is
- * evidence that the endpoint answers and no evidence at all about anything below. The
- * first run with a configured key is the moment we learn whether these invariants were
- * right, and a failure there is a vendor divergence to report, not a defect to paper over
- * here. No assertion pins an answer, a label or a probability: the model is not
- * deterministic, so each one asserts only a property every correct response must have.
+ * They were SPEC-DERIVED, and they have since been OBSERVED ONCE against the live vendor,
+ * on 2026-11-26. One observation is a SHAPE CHECK, not a stability guarantee: it says these
+ * invariants held on one answer and says nothing about the next. They therefore stay
+ * STRUCTURAL, and no assertion may be tightened to a value seen in that run — a label, a
+ * band, a probability, a count or a model id observed once must never become an
+ * expectation, because the model is not deterministic and an expectation hardened from one
+ * answer fails for reasons nobody chose. This suite is still opt-in, and still the only
+ * thing in this repository that would notice the vendor's contract moving.
  *
- * The concrete `model` id is OBSERVED PER RUN, NOT ASSERTED. A keyed run logs the id the
- * vendor answered with, the `usage` object it carried, the sum of the probability values and
- * the shape of the assessment, because `jev-latest` is an alias that MOVES and the code
- * persists whatever id the response echoes. That is also the structural limit to keep in
- * mind: the assertions here are property-based, and a property-only check cannot detect the
- * alias moving to a new version — only a recorded id, compared across runs, can.
+ * The concrete `model` id is OBSERVED PER RUN, NOT ASSERTED — the run of 2026-11-26
+ * included. A keyed run logs the id the vendor answered with, the `usage` object it carried,
+ * the sum of the probability values and the shape of the assessment, because `jev-latest` is
+ * an alias that MOVES and the code persists whatever id the response echoes. That is also the
+ * structural limit to keep in mind: the assertions here are property-based, and a
+ * property-only check cannot detect the alias moving to a new version — only a recorded id,
+ * compared across runs, can.
  *
  * There is no System One RESPONSE specification inside this checkout to derive them
  * from. `models.md`, `api/system-one.md` and `primitives-choice.md` are not present,
  * and `docs/configuration/kg-classification.mdx` documents the request body only. The
- * invariants below therefore come from the parent brief for this file and are
- * unverified against any in-repo spec text — which is precisely why a run without a
- * key is reported as unverified rather than as a pass.
+ * invariants below therefore come from the parent brief for this file, are unverified
+ * against any in-repo spec text, and the single live observation supplies no spec either —
+ * which is precisely why a run without a key is reported as unverified rather than as a pass.
  *
  * ## The request is the ENGINE's, and the assertions are the CONSUMER's
  *
