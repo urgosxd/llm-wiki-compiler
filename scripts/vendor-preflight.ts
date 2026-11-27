@@ -107,18 +107,48 @@ const VENDOR_SUITE_DIR = "packages/llmwiki-kg/ts/vendor";
 const VENDOR_SUITE_SUFFIX = ".vendor.ts";
 
 /**
- * The import that would delete the key inside a worker (see the file header).
+ * The import forms that would delete the key inside a worker (see the file header).
  *
- * Spelled as an IMPORT FORM plus a single-line specifier, not as "a quote somewhere before the
- * module name": prose in the suite's own header once sat between two apostrophes and matched the
- * looser shape, so a correctly configured run refused itself. `from`, `import`, `require` and
- * `mock` are the forms that would actually load the module — the side-effect form
- * (`import "path"`), which has no binding and is easy to forget, is one of them — and
- * `[^"'\n]*` keeps a match inside one line, so ordinary prose can never reach across a
- * sentence to satisfy it.
+ * The form list is MIRRORED from `local/dimension-boundary`
+ * (`scripts/eslint-rules/dimension-boundary.mjs`), which visits exactly these and no others:
+ * a static `from "…"` declaration (including `import type` and `export … from`), the
+ * side-effect `import "…"`, a dynamic `import()` — which is also the type-level
+ * `typeof import()` — a `require()`, and the four Vitest factories `mock`, `doMock`,
+ * `importActual` and `importMock`. The two gates now widen together instead of drifting:
+ * the looser pattern this replaces matched `mock(` but MISSED `vi.doMock(`, and it missed
+ * `vi.importActual(` entirely — the one that matters most, because it evaluates the module
+ * body in the worker and deletes `TYPESAFE_API_KEY` AFTER this preflight has passed.
+ *
+ * Anchored to FORM plus a single-line specifier, never to "a quote somewhere before the
+ * module name": prose in the suite's own header once sat between two apostrophes and
+ * matched that looser shape, so a correctly configured run refused itself. `[^"'\n]*` keeps
+ * a match inside one line, so a sentence merely naming the module can never satisfy it.
  */
-const PROVIDER_ENV_MODULE =
-  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bmock\s*\(\s*)["'][^"'\n]*extraction-provider-env[^"'\n]*["']/;
+const PROVIDER_ENV_MODULE = new RegExp(
+  String.raw`(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\b(?:require|doMock|importActual|importMock|mock)\s*\(\s*)` +
+    String.raw`["'][^"'\n]*extraction-provider-env[^"'\n]*["']`,
+);
+
+/**
+ * The same loader forms carrying a first argument that is NOT a string literal.
+ *
+ * `local/dimension-boundary` reports such a specifier as its own category rather than
+ * ignoring it, on the grounds that a gate cannot verify what it cannot read. This script
+ * can only refuse, so it refuses: a vendor suite file whose module is chosen at runtime is a
+ * file whose import graph this check did not see. A template literal is in this category
+ * too — a template is not a string literal, even without substitutions.
+ */
+const COMPUTED_SPECIFIER_FORM = /\b(?:import|require|doMock|importActual|importMock|mock)\s*\(\s*[^"')\s]/;
+
+/** Why a file is refused when its import graph names the provider environment module. */
+const PROVIDER_ENV_REASON =
+  "imports the provider environment module, which DELETES TYPESAFE_API_KEY inside the worker " +
+  "(extraction-provider-env.ts:54)";
+
+/** Why a file is refused when the module it loads cannot be read from its source. */
+const COMPUTED_SPECIFIER_REASON =
+  "loads a module through a non-literal specifier, so this check cannot verify which module " +
+  "it is; use a string literal specifier the guard can read";
 
 /** True when the variable holds a non-blank value. Never returns or logs the value. */
 function isSet(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -198,19 +228,59 @@ function optionalReport(env: NodeJS.ProcessEnv, name: string): string {
   return `  optional: ${name} ${isSet(env, name) ? "configured (value not printed)" : "using default"}`;
 }
 
+/** One refused vendor suite file, with the reason it was refused. */
+interface GuardFinding {
+  /** Repository-relative path. */
+  readonly file: string;
+  /** Which guard fired, in words an operator can act on. */
+  readonly reason: string;
+}
+
 /**
- * The vendor suite files that import the provider-env module, which would delete the key.
+ * Every collectable vendor suite file, in the form this script reports and reads.
  *
  * @param root - Repository root.
- * @returns Repository-relative paths of offending files, empty when none do.
+ * @returns Repository-relative POSIX paths of the `*.vendor.ts` files under the suite directory.
  */
-function providerEnvImporters(root: string): string[] {
+function vendorSuiteFiles(root: string): string[] {
   const directory = path.join(root, VENDOR_SUITE_DIR);
   return readdirSync(directory, { recursive: true, encoding: "utf8" })
     .map((entry) => entry.split(path.sep).join("/"))
     .filter((entry) => entry.endsWith(VENDOR_SUITE_SUFFIX))
-    .filter((entry) => PROVIDER_ENV_MODULE.test(readFileSync(path.join(directory, entry), "utf8")))
     .map((entry) => `${VENDOR_SUITE_DIR}/${entry}`);
+}
+
+/**
+ * The vendor suite files this preflight refuses, with the reason for each.
+ *
+ * Two guards, not one: a literal specifier naming the provider environment module is the
+ * channel that would delete the key, and a non-literal specifier is a channel this script
+ * cannot read at all. The second is reported as its own category instead of being assumed
+ * safe — an unread specifier is an unverified one.
+ *
+ * @param root - Repository root.
+ * @returns Offending files with their reasons, empty when the suite passes.
+ */
+function guardFindings(root: string): GuardFinding[] {
+  return vendorSuiteFiles(root).flatMap((file) => {
+    const source = readFileSync(path.join(root, file), "utf8");
+    if (PROVIDER_ENV_MODULE.test(source)) return [{ file, reason: PROVIDER_ENV_REASON }];
+    if (COMPUTED_SPECIFIER_FORM.test(source)) return [{ file, reason: COMPUTED_SPECIFIER_REASON }];
+    return [];
+  });
+}
+
+/**
+ * The refusal written when a vendor suite file's imports cannot be cleared.
+ *
+ * @param findings - The refused files and their reasons.
+ * @returns The multi-line refusal for stderr.
+ */
+function guardMessage(findings: readonly GuardFinding[]): string {
+  return [
+    "vendor-preflight: REFUSING to start — a vendor suite file's imports cannot be cleared:",
+    ...findings.map((finding) => `  ${finding.file} ${finding.reason}`),
+  ].join("\n");
 }
 
 /**
@@ -218,7 +288,8 @@ function providerEnvImporters(root: string): string[] {
  *
  * @param root - Repository root.
  * @param env - The environment to read.
- * @returns `0` when the suite may run, `2` on any missing credential or key-destroying import.
+ * @returns `0` when the suite may run, `2` on any missing credential or on any import the
+ * guard cannot clear (the key-destroying module, or a specifier that is not a literal).
  */
 function preflight(root: string, env: NodeJS.ProcessEnv): number {
   const missing = missingRequired(env);
@@ -226,13 +297,9 @@ function preflight(root: string, env: NodeJS.ProcessEnv): number {
     process.stderr.write(`${missingMessage(missing, env)}\n`);
     return EXIT_MISSING_CREDENTIAL;
   }
-  const importers = providerEnvImporters(root);
-  if (importers.length > 0) {
-    process.stderr.write(
-      "vendor-preflight: REFUSING to start — a vendor suite file imports the provider environment module,\n" +
-        "which DELETES TYPESAFE_API_KEY inside the worker (extraction-provider-env.ts:54): " +
-        `${importers.join(", ")}\n`,
-    );
+  const findings = guardFindings(root);
+  if (findings.length > 0) {
+    process.stderr.write(`${guardMessage(findings)}\n`);
     return EXIT_MISSING_CREDENTIAL;
   }
   return 0;

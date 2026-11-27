@@ -147,18 +147,19 @@ about them. It exists for local debugging: **CI must never set
 `LLMWIKI_TEST_ALLOW_NO_DATABASE=1`**, because a green run there would then
 prove nothing about the database-backed suites.
 
-**One test contacts an external service, and it is the single deliberate
-exception.** `packages/llmwiki-kg/ts/src/core/jev/vendor-contract.test.ts` is the
-only test in the suite that reaches a real vendor (`api.typesafe.ai`): every other
-JEV suite runs on the scripted double, so nothing else would notice the moment that
-API's contract moves. It skips loudly without `TYPESAFE_API_KEY`, naming the
-variable and stating that the vendor contract is UNVERIFIED in that run, which means
-**CI reports it SKIPPED — not passed, and not verified**. **CI must never be given
-that key.** A CI run holding a real credential would pay the vendor on every push
-and make the suite non-deterministic — an assertion whose result depends on a remote
-model's answer today cannot be a gate — which is exactly what the "no external
-services" rule above protects. The unverified skip is the correct and cheapest
-outcome, not a gap to close by exporting the credential.
+**One suite contacts an external service, and it is the single deliberate
+exception.** `packages/llmwiki-kg/ts/vendor/jev-engine-contract.vendor.ts` is the
+only suite that reaches a real vendor (`api.typesafe.ai`): every other JEV suite
+runs on the scripted double, so nothing else would notice the moment that API's
+contract moves. **No default selector collects it** — not `vitest run`, not
+`test:unit`, not `test:integration`, not the turbo `//#test` gate, and not CI — so
+the contract is UNVERIFIED in every run that does not invoke it by hand, and a run
+without its credentials is refused by the preflight rather than quietly skipped.
+**CI must never be given `TYPESAFE_API_KEY`.** A CI run holding a real credential
+would pay the vendor on every push and make the suite non-deterministic — an
+assertion whose result depends on a remote model's answer today cannot be a gate —
+which is exactly what the "no external services" rule above protects. The operator
+reference is `docs/vendor-integration-tests.md`.
 
 **The opt-in vendor run is `pnpm test:vendor`, and CI never runs it.** It is not a tier of the
 suite: it runs `node scripts/vendor-preflight.ts` and then

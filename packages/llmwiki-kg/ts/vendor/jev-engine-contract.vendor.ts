@@ -171,7 +171,10 @@ import type { SemanticRecommendation } from "../src/core/semantic/policy.js";
 
 /** The credential. Only its absence or presence is ever read; see the file header. */
 const apiKey = process.env["TYPESAFE_API_KEY"];
-const hasApiKey = typeof apiKey === "string" && apiKey.length > 0;
+// Trimmed, not merely measured: the preflight and `createJevHttpClientFromEnv` both treat
+// a blank value as absent, so `length > 0` let a whitespace-only key pass this gate and
+// fail later inside the engine runtime instead of at collection.
+const hasApiKey = typeof apiKey === "string" && apiKey.trim() !== "";
 
 /** The engine's reachability switch, which the runtime requires before it returns anything. */
 const ENGINE_SWITCH_VAR = "LLMWIKI_CONTRADICTION_ENGINE";
