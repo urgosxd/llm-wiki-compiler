@@ -68,6 +68,7 @@ import { sql } from "drizzle-orm";
 import type { Database } from "../../db.js";
 import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../rdf/rules.js";
 import { validateRelationshipsWithShapes } from "../rdf/validate.js";
+import { retirementClause } from "../retirement-filter.js";
 import type { KgFinding } from "./findings.js";
 
 export { KG_RELATIONSHIP_DOMAIN_RANGE_RULE };
@@ -85,6 +86,7 @@ export { KG_RELATIONSHIP_DOMAIN_RANGE_RULE };
 export async function readRelationshipRowCount(tx: Database, stackId: string): Promise<number> {
   const rows = await tx.execute<{ total: number }>(sql`
     select count(*)::int as total from ontology_relationships where stack_id = ${stackId}
+      ${retirementClause()}
   `);
   return rows[0]?.total ?? 0;
 }

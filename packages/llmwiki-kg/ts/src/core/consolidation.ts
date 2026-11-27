@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../db.js";
+import { retirementClause } from "./retirement-filter.js";
 import { bindCallerStack } from "./stack_resolver.js";
 import type {
   BackfeedEntityProposalDto,
@@ -94,6 +95,7 @@ async function findEntityIdByName(
     select id
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${name})
+      ${retirementClause()}
   `);
   return rows[0]?.id;
 }
@@ -113,6 +115,7 @@ async function findExistingEntity(
     select id, confidence, description
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${name})
+      ${retirementClause()}
   `);
   return rows[0];
 }

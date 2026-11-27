@@ -45,6 +45,7 @@ import {
 } from "./aks_serializers.js";
 import type { OntologyClassColumns } from "./aks_serializers.js";
 import { quarantineClause } from "./lint/contradiction-quarantine-filter.js";
+import { retirementClause } from "./retirement-filter.js";
 import { resolveStackAuthority } from "./stack-authority.js";
 import type { Database } from "../db.js";
 import { AKSClassification } from "../dto.js";
@@ -203,6 +204,7 @@ async function countNodes(
       and confidence >= ${minConfidence}
       ${verdictClause(acceptedOnly)}
       ${quarantineClause(stackId, "entity")}
+      ${retirementClause()}
   `);
   return rows[0]?.total ?? 0;
 }
@@ -233,6 +235,7 @@ async function loadNodes(
       and confidence >= ${minConfidence}
       ${verdictClause(acceptedOnly)}
       ${quarantineClause(stackId, "entity")}
+      ${retirementClause()}
     order by confidence desc, name, id
     limit ${limit}
   `);
@@ -273,6 +276,7 @@ async function loadEdges(
       and to_entity_id = any(${toPostgresArrayLiteral(nodeIds)}::uuid[])
       ${verdictClause(acceptedOnly)}
       ${quarantineClause(stackId, "relationship")}
+      ${retirementClause()}
     order by confidence desc, type, from_entity_id, to_entity_id
   `);
 }

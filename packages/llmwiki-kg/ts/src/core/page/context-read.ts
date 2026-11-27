@@ -12,6 +12,7 @@ import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
 import { complete } from "../llm_clients.js";
+import { retirementClause } from "../retirement-filter.js";
 import { PAGE_MAX_TOKENS, buildPagePrompt } from "./prompt.js";
 import type {
   EntityPageContext,
@@ -33,6 +34,7 @@ async function readEntity(tx: Database, entityId: string): Promise<PageEntityRow
            ontology_verdict, ontology_rejection_reason, ontology_offending_type
     from ontology_entities
     where id = ${entityId}
+      ${retirementClause()}
   `);
   return rows[0];
 }
@@ -62,6 +64,7 @@ async function readOutgoingRelationships(
            'outgoing' as direction
     from ontology_relationships r
     join ontology_entities e on e.id = r.to_entity_id
+      ${retirementClause("e")}
     where r.from_entity_id = ${entityId}
       ${verdictClause(acceptedOnly)}
     order by r.confidence desc
@@ -81,6 +84,7 @@ async function readIncomingRelationships(
            'incoming' as direction
     from ontology_relationships r
     join ontology_entities e on e.id = r.from_entity_id
+      ${retirementClause("e")}
     where r.to_entity_id = ${entityId}
       ${verdictClause(acceptedOnly)}
     order by r.confidence desc

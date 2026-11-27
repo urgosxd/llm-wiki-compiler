@@ -100,6 +100,7 @@ import { measuredAxis } from "@repo/foundation/health-report";
 import type { HealthAxisRecord, HealthNamedItem } from "@repo/foundation/health-report";
 
 import { normalizeCatalogName } from "../catalog/names.js";
+import { retirementClause } from "../retirement-filter.js";
 import type { Database } from "../../db.js";
 
 /** A1a's id: attribution that would need a column on the relationship row itself. */
@@ -290,8 +291,11 @@ async function relationshipRows(
            ) as to_sourced
     from ontology_relationships relationship
     join ontology_entities from_entity on from_entity.id = relationship.from_entity_id
+      ${retirementClause("from_entity")}
     join ontology_entities to_entity on to_entity.id = relationship.to_entity_id
+      ${retirementClause("to_entity")}
     where relationship.stack_id = ${stackId}
+      ${retirementClause("relationship")}
     order by relationship.id
   `);
 }

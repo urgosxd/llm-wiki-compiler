@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database } from "../db.js";
+import { retirementClause } from "./retirement-filter.js";
 import { bindCallerStack } from "./stack_resolver.js";
 import {
   retireGraphRowsOnlySupportedBy,
@@ -124,6 +125,7 @@ async function findExistingEntity(
       select id, confidence, description, ontology_verdict
       from ontology_entities
       where stack_id = ${stackId} and identity_key = ${entity.identityKey}
+        ${retirementClause()}
     `);
     return byKey[0];
   }
@@ -131,6 +133,7 @@ async function findExistingEntity(
     select id, confidence, description, ontology_verdict
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${entity.name})
+      ${retirementClause()}
   `);
   return rows[0];
 }
@@ -550,6 +553,7 @@ async function existingEdge(
       and from_entity_id = ${edge.fromId}
       and to_entity_id = ${edge.toId}
       and type = ${edge.type}
+      ${retirementClause()}
   `);
   return rows[0];
 }

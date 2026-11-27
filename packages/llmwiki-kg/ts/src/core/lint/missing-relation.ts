@@ -52,6 +52,7 @@ import type { Threat } from "@repo/foundation";
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
+import { retirementClause } from "../retirement-filter.js";
 import {
   compareText,
   sortFindingsByMessage,
@@ -159,6 +160,7 @@ async function coOccurrenceRows(
     join ontology_entities entity
       on entity.stack_id = e.stack_id
      and e.candidate_ref = 'entity:' || e.document_id::text || ':' || entity.identity_key
+      ${retirementClause("entity")}
     where e.stack_id = ${stackId}
       and e.candidate_kind = 'entity'
       and e.chunk_index is not null
@@ -248,6 +250,7 @@ async function linkedPairKeys(tx: Database, stackId: string): Promise<ReadonlySe
            relationship.to_entity_id::text as to_id
     from ontology_relationships relationship
     where relationship.stack_id = ${stackId}
+      ${retirementClause("relationship")}
   `);
   return new Set(rows.map((row) => pairKey(row.from_id, row.to_id)));
 }

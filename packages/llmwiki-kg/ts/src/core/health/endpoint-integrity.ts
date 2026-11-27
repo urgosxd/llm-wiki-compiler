@@ -53,6 +53,7 @@ import { measuredAxis } from "@repo/foundation/health-report";
 import type { HealthAxisRecord, HealthNamedItem } from "@repo/foundation/health-report";
 
 import type { Database } from "../../db.js";
+import { retirementClause } from "../retirement-filter.js";
 
 /** This axis's id in the report. One module per axis, so the id has exactly one home. */
 export const ENDPOINT_INTEGRITY_AXIS = "A3-endpoint-integrity";
@@ -113,6 +114,7 @@ async function countEndpoints(tx: Database, stackId: string): Promise<EndpointTo
     left join ontology_entities from_entity on from_entity.id = relationship.from_entity_id
     left join ontology_entities to_entity on to_entity.id = relationship.to_entity_id
     where relationship.stack_id = ${stackId}
+      ${retirementClause("relationship")}
   `);
   // count(*) returns exactly one row, so this fallback is a type guard and not a reachable
   // measurement path.
@@ -140,6 +142,7 @@ async function danglingItems(tx: Database, stackId: string): Promise<readonly He
     left join ontology_entities to_entity on to_entity.id = relationship.to_entity_id
     where relationship.stack_id = ${stackId}
       and (from_entity.id is null or to_entity.id is null)
+      ${retirementClause("relationship")}
     order by relationship.id
   `);
   return rows.map((row) => ({

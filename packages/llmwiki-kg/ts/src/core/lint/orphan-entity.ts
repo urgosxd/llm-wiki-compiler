@@ -55,6 +55,7 @@ import { sql } from "drizzle-orm";
 import type { Threat } from "@repo/foundation";
 
 import type { Database } from "../../db.js";
+import { retirementClause } from "../retirement-filter.js";
 import { sortFindings, type KgFinding, type KgSeverity, type KgTier } from "./findings.js";
 
 /** The rule's stable id: an entity row of this Stack that no relationship row names. */
@@ -96,6 +97,7 @@ async function readOrphanNames(tx: Database, stackId: string): Promise<readonly 
     select entity.name as name
     from ontology_entities entity
     where entity.stack_id = ${stackId}
+      ${retirementClause("entity")}
       and not exists (
         select 1
         from ontology_relationships relationship
@@ -125,6 +127,7 @@ async function readOrphanNames(tx: Database, stackId: string): Promise<readonly 
 export async function readEntityRowCount(tx: Database, stackId: string): Promise<number> {
   const rows = await tx.execute<{ total: number }>(sql`
     select count(*)::int as total from ontology_entities where stack_id = ${stackId}
+      ${retirementClause()}
   `);
   return rows[0]?.total ?? 0;
 }

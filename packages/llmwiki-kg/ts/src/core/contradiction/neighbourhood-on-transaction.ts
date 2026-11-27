@@ -48,6 +48,7 @@ import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
 import { toPostgresArrayLiteral } from "../aks_serializers.js";
+import { retirementClause } from "../retirement-filter.js";
 import { toRelationshipEdges } from "./neighbourhood.js";
 import type { RelationshipEdgeSource } from "./neighbourhood.js";
 import type { GraphNode } from "./node-candidates.js";
@@ -129,6 +130,7 @@ export function relationshipEdgesOnTransaction(tx: Database): RelationshipEdgeSo
             relationship.from_entity_id = any(${touched}::uuid[])
             or relationship.to_entity_id = any(${touched}::uuid[])
           )
+          ${retirementClause("relationship")}
         order by relationship.id
       `);
       return toRelationshipEdges(rows, change.stackId);
@@ -163,6 +165,7 @@ export function entityNodesOnTransaction(tx: Database): EntityNodeSource {
         from ontology_entities entity
         where entity.stack_id = ${change.stackId}
           and entity.id = any(${touched}::uuid[])
+          ${retirementClause("entity")}
         order by entity.id
       `);
       return rows.map((row) => ({

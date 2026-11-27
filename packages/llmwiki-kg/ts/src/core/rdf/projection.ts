@@ -68,6 +68,7 @@ import { DataFactory } from "n3";
 import type { NamedNode, Quad } from "n3";
 
 import type { Database } from "../../db.js";
+import { retirementClause } from "../retirement-filter.js";
 
 const { literal, namedNode, quad } = DataFactory;
 
@@ -256,6 +257,7 @@ async function readEntityRows(
     select id, name, type, description
     from ontology_entities
     where stack_id = ${stackId}
+      ${retirementClause()}
     order by id
   `);
 }
@@ -275,6 +277,7 @@ async function readRelationshipRows(
     select id, type, from_entity_id, to_entity_id, superseded_at
     from ontology_relationships
     where stack_id = ${stackId}
+      ${retirementClause()}
     order by id
   `);
 }

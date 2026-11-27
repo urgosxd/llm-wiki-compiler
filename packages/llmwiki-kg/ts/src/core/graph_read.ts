@@ -82,6 +82,7 @@ import {
 import type { OntologyClassColumns } from "./aks_serializers.js";
 import type { AKSEntityDto } from "../dto.js";
 import { quarantineClause } from "./lint/contradiction-quarantine-filter.js";
+import { retirementClause } from "./retirement-filter.js";
 import { resolveStackAuthority } from "./stack-authority.js";
 import type { StackResolution } from "./stack_resolver.js";
 
@@ -493,6 +494,7 @@ export async function pickEntityIdByName(
     where stack_id = ${stackId} and lower(name) = lower(${name})
       ${verdictClause(acceptedOnly, ACCEPTED_ENTITY_CLAUSE)}
       ${quarantineClause(stackId, "entity")}
+      ${retirementClause()}
     order by
       case when classification_state = 'classified' then 0 else 1 end,
       confidence desc,
@@ -554,6 +556,7 @@ function walkStatement(
       from walk w
       join ontology_relationships r
         on r.from_entity_id = w.current_entity_id
+        ${retirementClause("r")}
       where r.stack_id = ${stackId}
         and not r.to_entity_id = any(w.visited)
         and w.depth < ${maxDepth}
@@ -654,6 +657,7 @@ export async function readEntities(
       ${stateClause}
       ${verdict}
       ${quarantineClause(stack.stack.id, "entity")}
+      ${retirementClause()}
     order by confidence desc, name
     limit ${query.limit}
   `);
@@ -712,6 +716,7 @@ export async function readEntityByName(
     select ${sql.raw(ENTITY_COLUMNS)}
     from ontology_entities
     where id = ${pick.id}
+      ${retirementClause()}
   `);
   const row = rows[0];
   if (row === undefined) {

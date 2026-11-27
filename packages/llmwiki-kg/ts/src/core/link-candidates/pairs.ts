@@ -39,6 +39,7 @@ import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
 import { compareText } from "../lint/findings.js";
+import { retirementClause } from "../retirement-filter.js";
 
 /**
  * One resolved evidence mention, as the read returns it.
@@ -182,6 +183,7 @@ export async function readMentionRows(
     join ontology_entities entity
       on entity.stack_id = e.stack_id
      and e.candidate_ref = 'entity:' || e.document_id::text || ':' || entity.identity_key
+      ${retirementClause("entity")}
     left join entity_pages page
       on page.entity_id = entity.id
      and page.stack_id = e.stack_id
@@ -211,6 +213,7 @@ export async function readLinkedPairKeys(
            relationship.to_entity_id::text as to_id
     from ontology_relationships relationship
     where relationship.stack_id = ${stackId}
+      ${retirementClause("relationship")}
   `);
   return new Set(rows.map((row) => pairKey(row.from_id, row.to_id)));
 }

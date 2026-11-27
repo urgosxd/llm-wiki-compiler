@@ -49,6 +49,7 @@ import type { Threat } from "@repo/foundation";
 import { sql } from "drizzle-orm";
 
 import type { Database } from "../../db.js";
+import { retirementClause } from "../retirement-filter.js";
 import { canonicalizeCycle, cycleKey, findCycles } from "../rdf/cycle-detection.js";
 import { projectStack } from "../rdf/projection.js";
 import { KG_RELATIONSHIP_CYCLE_RULE } from "../rdf/rules.js";
@@ -86,6 +87,7 @@ export async function countAcyclicRelationships(
     where stack_id = ${stackId}
       and superseded_at is null
       and type in (${declared})
+      ${retirementClause()}
   `);
   return rows[0]?.total ?? 0;
 }
