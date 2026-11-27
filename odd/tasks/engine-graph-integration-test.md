@@ -104,7 +104,8 @@ The container is justified solely because the production source under test genui
 needs none — `packages/llmwiki-kg/ts/src/core/jev/client.ts` contains no `Database` reference at all
 (`grep -n Database` → zero matches), its factories are `client.ts:204`
 (`createJevHttpClient`) and `client.ts:237` (`createJevHttpClientFromEnv`), and the production wiring
-is `packages/llmwiki-kg/ts/src/core/lint/contradiction-runtime.ts:67`. So the container is a
+is `packages/llmwiki-kg/ts/src/core/lint/contradiction-runtime.ts:57` (`export function
+contradictionRuntime(`). So the container is a
 consequence of the source under test, not of the engine.
 
 ## Findings (recorded, not fixed)
