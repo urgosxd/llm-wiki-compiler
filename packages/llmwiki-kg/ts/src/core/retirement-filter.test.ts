@@ -37,7 +37,7 @@ const WIDE = { minConfidence: 0, limit: 50 } as const;
 /** The payload of one read, refusing the resolver's error instead of asserting around it. */
 async function readGraph(fixture: KgAxisFixture): Promise<StackGraphDto> {
   const result = await readStackGraph(fixture.db, { ...WIDE, stackId: fixture.stackId });
-  if (!result.ok) throw new Error(`readStackGraph refused the fixture Stack: ${result.error.code}`);
+  if (!result.ok) throw new Error(`readStackGraph refused the fixture Stack: ${result.error.body.detail}`);
   return result.value;
 }
 

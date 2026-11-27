@@ -664,10 +664,7 @@ export async function readEntities(
 
   if (rows.length === 0) return { ok: true, value: [] };
 
-  const contributing = await fetchContributingDocuments(
-    tx,
-    rows.map((row) => row.id),
-  );
+  const contributing = await fetchContributingDocuments(tx, rows.map((row) => row.id));
 
   return {
     ok: true,
@@ -708,9 +705,7 @@ export async function readEntityByName(
   if (!stack.ok) return { ok: false, error: readFailure(codeOf(stack.error), stack.error.body.detail) };
 
   const pick = await pickEntityIdByName(tx, stack.stack.id, name, acceptedOnly);
-  if (pick === null) {
-    return { ok: false, error: readFailure("not_found", `Entity '${name}' not found in Stack`) };
-  }
+  if (pick === null) return { ok: false, error: readFailure("not_found", `Entity '${name}' not found in Stack`) };
 
   const rows = await tx.execute<Parameters<typeof rowToEntity>[0]>(sql`
     select ${sql.raw(ENTITY_COLUMNS)}
@@ -719,9 +714,7 @@ export async function readEntityByName(
       ${retirementClause()}
   `);
   const row = rows[0];
-  if (row === undefined) {
-    return { ok: false, error: readFailure("not_found", `Entity '${name}' not found in Stack`) };
-  }
+  if (row === undefined) return { ok: false, error: readFailure("not_found", `Entity '${name}' not found in Stack`) };
 
   const contributing = await fetchContributingDocuments(tx, [row.id]);
   return {
