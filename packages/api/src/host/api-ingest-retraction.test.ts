@@ -475,3 +475,66 @@ describe("the ordinary ingest, which this change must not move", () => {
     );
   }, 120_000);
 });
+
+/** The concept the extraction double names, which the retracted source alone owns. */
+const CONCEPT_SLUG = "informe";
+
+/** One page as the host's per-Stack snapshot carries it: the slug and its raw frontmatter. */
+interface ServedPage {
+  readonly slug: string;
+  readonly frontmatter: Record<string, unknown>;
+}
+
+/**
+ * The pages `/api/pages` builds for one Stack, with the frontmatter its list row omits.
+ *
+ * The route serves `buildViewerSnapshot(root, env, { kind: "stack" })` and then projects each page
+ * through `pageListRow`, which keeps the slug and the summary but NOT the raw frontmatter; and the
+ * per-page route (`/api/page/:directory/:slug`, `handleApiPage`) serves the BOOT snapshot alone —
+ * it takes no `stackId` and that snapshot was frozen before this case's ingest, so it cannot see a
+ * page created afterwards. The existence half below is therefore read over HTTP exactly as a client
+ * reads it, and the frontmatter half is read from the same snapshot builder the route itself calls,
+ * one line inside it. Neither half invents a store.
+ *
+ * @param world - The world whose Stack to read.
+ * @returns The Stack's pages.
+ */
+async function servedPages(world: World): Promise<readonly ServedPage[]> {
+  const snapshot = await buildViewerSnapshot(world.root, process.env, {
+    kind: "stack",
+    stackId: world.stackId,
+  });
+  return snapshot.pages.map((page) => ({ slug: page.slug, frontmatter: page.frontmatter }));
+}
+
+/**
+ * GET the bootstrap envelope `/api/pages` serves for one Stack.
+ *
+ * @param world - The world whose Stack to read.
+ * @returns The parsed envelope.
+ */
+async function getPages(world: World): Promise<Record<string, unknown>> {
+  const res = await WIRE_FETCH(`${world.origin}/api/pages?stackId=${world.stackId}`);
+  return (await res.json()) as Record<string, unknown>;
+}
+
+describe("the wiki half of a retraction: a mark, never a deletion", () => {
+  it("keeps the page its source alone owned, and marks its frontmatter orphaned", async () => {
+    await withWorld(async (world) => {
+      // Non-vacuity on the same instrument: the page exists, UNMARKED, before the retraction.
+      const before = await servedPages(world);
+      expect(before.some((page) => page.slug === CONCEPT_SLUG)).toBe(true);
+      expect(before.find((page) => page.slug === CONCEPT_SLUG)?.frontmatter["orphaned"]).not.toBe(true);
+
+      expectRemoval(await retract(world, world.source), world.source);
+
+      // Mark, never delete: the page the retracted source alone owned is still served.
+      const served = ((await getPages(world))["pages"] ?? []) as readonly { slug: string }[];
+      expect(served.map((page) => page.slug)).toContain(CONCEPT_SLUG);
+
+      const marked = (await servedPages(world)).find((page) => page.slug === CONCEPT_SLUG);
+      if (marked === undefined) throw new Error("a retraction DELETED the page it must only mark");
+      expect(marked.frontmatter["orphaned"]).toBe(true);
+    });
+  });
+});
