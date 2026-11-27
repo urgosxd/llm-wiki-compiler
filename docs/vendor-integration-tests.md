@@ -34,12 +34,13 @@ type stripping — and the workspace already requires that runtime: root `packag
 ## Required environment, by name
 
 Never a value: this file names variables and what they enable, and nothing else. The preflight
-reads presence (and, for the switch, its documented literal) and prints no value.
+reads presence (and, for the switch, its trimmed value `1`, so surrounding whitespace does not
+prevent enabling it) and prints no value.
 
 | Variable | What it enables | Without it |
 | --- | --- | --- |
 | `TYPESAFE_API_KEY` | The JEV bearer credential. It is the only thing that authorises the decision call. | The preflight refuses with exit `2`, naming this variable; vitest never starts. Without the preflight (`vitest --config vitest.vendor.config.ts` directly) the suite SKIPs loudly and reports UNVERIFIED. |
-| `LLMWIKI_CONTRADICTION_ENGINE` | The contradiction engine's runtime. The suite consumes `contradictionRuntime`, which answers `undefined` for every value except its enabling literal `1`. | The preflight refuses with exit `2`, naming this variable and the literal it needs. |
+| `LLMWIKI_CONTRADICTION_ENGINE` | The contradiction engine's runtime. The suite consumes `contradictionRuntime`, which answers `undefined` for every value except the trimmed value `1`, so surrounding whitespace does not disable it. | The preflight refuses with exit `2`, naming this variable and the literal it needs. |
 
 `LLMWIKI_CONTRADICTION_ENGINE` is required because the suite drives the ENGINE's wiring rather
 than rebuilding it (see *Where the client comes from*). That is a deliberate trade: one more
@@ -56,7 +57,7 @@ pnpm test:vendor
 
 ## How the variables reach the process
 
-The section above names the variables and the literal one of them needs. It does not say how they
+The section above names the variables and the trimmed value one of them needs. It does not say how they
 enter the process, and an operator facing the preflight's exit `2` has exactly two ways to clear
 it: the form below, which is the one actually used and verified, and the project `.env`, which is
 the one forbidden. The verified form is a subshell that sources an export file kept outside the
@@ -312,9 +313,10 @@ vitest's default `*.{test,spec}` patterns still apply and match nothing here, an
 
 ### Required environment, by name
 
-The same two variables `test:vendor` requires, with the same meanings and the same literal for the
-switch: `TYPESAFE_API_KEY`, and `LLMWIKI_CONTRADICTION_ENGINE` holding `1`. Nothing this run needs
-is new, and nothing it needs is optional.
+The same two variables `test:vendor` requires, with the same meanings and the same requirement for
+the switch: `TYPESAFE_API_KEY`, and `LLMWIKI_CONTRADICTION_ENGINE` holding the trimmed value `1`, so
+surrounding whitespace does not prevent enabling it. Nothing this run needs is new, and nothing it
+needs is optional.
 
 **The preflight is REUSED, not duplicated.** The engine e2e script runs
 `node scripts/vendor-preflight.ts` (root `package.json`, `test:engine-e2e`), the same file, the same

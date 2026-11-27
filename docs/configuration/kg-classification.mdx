@@ -39,6 +39,15 @@ export TYPESAFE_API_KEY=...
 export LLMWIKI_JEV_MODEL=jev-latest
 ```
 
+**Obtaining the key is outside this repository.** `TYPESAFE_API_KEY` is a Bearer
+credential for a third-party vendor — JEV, System One at `https://api.typesafe.ai` — and
+getting one requires an account with that vendor. This repository records no supported
+location for such a credential — the key is expected to arrive from the operator's own
+environment — and says nothing about how an account is created. The vendor publishes API
+documentation, and the pages this repository's own task record names for it
+(`docs.typesafe.ai/api/system-one` and four siblings, `odd/tasks/algo-kg.md:546`) are
+recorded there rather than link-verified here.
+
 Every threshold must be a probability strictly between `0` and `1`, and the
 no-match band must sit **below** the uncertain band. A configuration that breaks
 either rule raises instead of falling back to a default: a silently substituted

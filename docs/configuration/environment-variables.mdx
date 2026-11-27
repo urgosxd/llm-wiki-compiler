@@ -371,6 +371,11 @@ ingest still succeeds and every new candidate stays `pending`.
 | `LLMWIKI_JEV_CLASSIFICATION_MIN_TOP_PROBABILITY` | `0.45` | P(the top catalog type) below which no type dominates |
 | `LLMWIKI_JEV_SUPPORT_UNCERTAIN_BELOW` | `0.6` | P(the top support answer) below which support is undecided |
 
+`TYPESAFE_API_KEY` is a Bearer credential for a third-party vendor, JEV (System One at
+`https://api.typesafe.ai`). Obtaining one requires an account with that vendor and is
+outside this repository, which records no supported location for such a credential and
+says nothing about how an account is created.
+
 The four thresholds are **corpus-dependent starting points, not calibrated values**:
 tune them with the evaluation harness before trusting an abstention rate. The rules,
 the endpoint contract and the tuning commands are in

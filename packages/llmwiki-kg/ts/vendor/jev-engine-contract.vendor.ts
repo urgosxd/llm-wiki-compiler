@@ -63,9 +63,9 @@
  * It needs no database and opens no socket: it parses configuration and assembles a
  * transport, whose first `fetchImpl` call happens inside `decide` (`src/core/jev/client.ts:179`).
  * The cost of that fidelity is one more required variable — the runtime answers `undefined`
- * unless `LLMWIKI_CONTRADICTION_ENGINE` is its enabling literal (`contradiction-runtime.ts:65`),
- * so `scripts/vendor-preflight.ts` refuses to start without it rather than letting this
- * suite quietly skip.
+ * unless `LLMWIKI_CONTRADICTION_ENGINE` holds its enabling value `1` once trimmed
+ * (`contradiction-runtime.ts:65`), so `scripts/vendor-preflight.ts` refuses to start without
+ * it rather than letting this suite quietly skip.
  *
  * ## How it behaves without the required environment
  *
@@ -193,7 +193,7 @@ const ENGINE_SWITCH_VAR = "LLMWIKI_CONTRADICTION_ENGINE";
 /** The only value that switch treats as on; every other value leaves the engine off. */
 const ENGINE_ENABLED_VALUE = "1";
 
-/** True when the switch holds its enabling literal, which is the runtime's own test. */
+/** True when the switch holds its enabling value `1` once trimmed, which is the runtime's own test. */
 const engineEnabled = process.env[ENGINE_SWITCH_VAR]?.trim() === ENGINE_ENABLED_VALUE;
 
 /** The required names this environment is missing, named so no report can be vague about it. */
@@ -370,8 +370,8 @@ function createOneShotRecorder(real: JevDecisionClient): OneShotRecorder {
  * The engine's real runtime, or a named failure when the environment cannot configure one.
  *
  * `contradictionRuntime` answers `undefined` for a blank credential or a switch that is not
- * its enabling literal (`src/core/lint/contradiction-runtime.ts:65`), and it is the single
- * place production wiring for the engine's client and model exists. Consuming it is the
+ * its enabling value `1` once trimmed (`src/core/lint/contradiction-runtime.ts:65`), and it is
+ * the single place production wiring for the engine's client and model exists. Consuming it is the
  * whole point: a change to how the lint rule wires the client reaches this suite, which a
  * copy of those two lines beside it would silently miss.
  *

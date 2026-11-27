@@ -206,7 +206,7 @@ function isSet(env: NodeJS.ProcessEnv, name: string): boolean {
 }
 
 /**
- * True when the variable is present and, for a switch, holds its enabling literal.
+ * True when the variable is present and, for a switch, holds its enabling value `1` after trimming.
  *
  * Never reads a credential's value into anything but this boolean.
  *

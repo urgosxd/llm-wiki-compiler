@@ -260,6 +260,11 @@ llmwiki calls an LLM during the compile and query phases. It does **not** requir
   </Tab>
 </Tabs>
 
+One optional credential belongs to no provider on this page: the `kg` dimension's
+classification stage can call TypeSafe System One (JEV) with `TYPESAFE_API_KEY`. It is not
+required to install or run anything here, and obtaining one is outside this repository -
+see [KG classification](/configuration/kg-classification) for the details.
+
 ### Different backends for chat and embeddings
 
 You can serve embeddings from a different provider than chat - for example, Claude Agent SDK for generation with a local vLLM instance serving vectors:

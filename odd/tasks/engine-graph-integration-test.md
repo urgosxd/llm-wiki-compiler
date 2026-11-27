@@ -87,7 +87,7 @@ with the narrow glob spelled once (`vitest.vendor.config.ts:54`).
 
 The new config must carry the same fail-fast refusal, naming the missing variable instead of skipping.
 The precedent is `scripts/vendor-preflight.ts:80-90` (the required list: `TYPESAFE_API_KEY` at `:82`,
-`LLMWIKI_CONTRADICTION_ENGINE` at `:86` via `:66`, whose only enabling value is the literal `1` at
+`LLMWIKI_CONTRADICTION_ENGINE` at `:86` via `:66`, whose only enabling value is the trimmed `1` at
 `:69`/`:88`), `:101` (`EXIT_MISSING_CREDENTIAL = 2`), and `:241-242` (the two message shapes,
 `  unusable: <NAME> (must be the literal 1)` and `  missing: <NAME>`).
 
