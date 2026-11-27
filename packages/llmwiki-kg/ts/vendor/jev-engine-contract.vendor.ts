@@ -13,8 +13,10 @@
  * can delete in a refactor without noticing, while this name cannot be collected at all.
  * `pnpm test:vendor` runs `scripts/vendor-preflight.ts` and then
  * `vitest.vendor.config.ts`, whose `include` names this glob and nothing else. The switch it
- * needs does NOT come from the project `.env`: export `LLMWIKI_CONTRADICTION_ENGINE=1`
- * alongside `TYPESAFE_API_KEY` in the shell that runs it.
+ * needs is NOT supplied by the project environment: export `LLMWIKI_CONTRADICTION_ENGINE=1`
+ * alongside `TYPESAFE_API_KEY`, which the operator supplies from their own environment,
+ * in the shell that runs it. Where either value lives is deliberately not recorded in this
+ * repository — this header names variables, never a location for a credential.
  *
  * ## Why this file exists beside nine suites that already cover the adapter
  *
