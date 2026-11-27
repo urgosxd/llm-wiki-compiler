@@ -6,17 +6,18 @@
  * WHY THIS FILE EXISTS. The variable is named MAX_PAIRS, not MAX_EDGE_PAIRS, and the
  * ceiling it promises is the ceiling on pair candidates one ingest hands the
  * classifier. It only ever reached the edge pass: `runNodePass` called
- * `selectNodeCandidates` without options, so `DEFAULT_MAX_NODE_PAIRS` answered
- * instead and a configured cap of `1` still permitted one edge pair plus up to two
- * hundred node pairs. The operator read `1` and bought `201` decisions.
+ * `selectNodeCandidates` without options, so the module default answered instead and a
+ * configured cap of `1` still permitted one edge pair plus up to two hundred node
+ * pairs. The operator read `1` and bought `201` decisions.
  *
  * WHY BOTH SIDES ARE ASSERTED, ALWAYS. A cap of `1` alone proves nothing: a node pass
  * that stopped assessing nodes altogether would keep zero and look stricter, and a cap
  * that had become a constant `1` would pass while destroying the default. So the same
  * three-entity corpus is run twice and the ONLY difference is whether the variable is
- * set: `1` keeps one node pair, and an unset variable keeps all six under
- * `DEFAULT_MAX_NODE_PAIRS`. The pre-cap total of six is asserted in both cases, so the
- * cap is visibly the thing that changed and is visibly not the default.
+ * set: `1` keeps one node pair, and an unset variable keeps all six under the single
+ * house default `DEFAULT_MAX_CANDIDATE_PAIRS`. The pre-cap total of six is asserted in
+ * both cases, so the cap is visibly the thing that changed and is visibly not the
+ * default.
  *
  * The figures, from the formulas rather than from a snapshot: three touched entities
  * of ONE declared class yield `N(N-1)/2 = 3` `node-node` pairs plus `N = 3`
@@ -24,6 +25,10 @@
  *
  * Every request goes to `ScriptedJevClient`, so nothing here reaches a vendor, and the
  * request list is the billed-attempt count rather than an inference from a result.
+ *
+ * The second describe covers the REPORT rather than the selection: a run that judged nothing
+ * still states the ceiling it would have applied, and that ceiling is the same resolved value
+ * — so a report can never print a number the code did not use.
  */
 
 import { describe, expect, it } from "vitest";
@@ -37,7 +42,7 @@ import {
 } from "./contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { runContradictionEngine } from "./evaluate.js";
-import { DEFAULT_MAX_NODE_PAIRS } from "./node-candidates.js";
+import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
 import { validateOntology } from "../ontology.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 
@@ -53,6 +58,9 @@ const THREE_POLICIES = [
 
 /** The change set the compile produced: all three entities touched, and no edge row. */
 const CHANGE = changeFor(THREE_POLICIES.map((node) => node.id));
+
+/** A change set that touched nothing, which is one of the two reasons a run judges nothing. */
+const NOTHING_TOUCHED = changeFor([]);
 
 /** `N(N-1)/2 + N` for `N = 3`: three `node-node` pairs and three `node-ontology` pairs. */
 const NODE_CANDIDATES = 6;
@@ -111,12 +119,60 @@ describe("the configured pair cap bounds the node pass too (S3, S16)", () => {
 
     // Bounded by the house default, not by the cap: the same corpus, six kept.
     expect(result.nodeTruncation).toEqual({
-      maxPairs: DEFAULT_MAX_NODE_PAIRS,
+      maxPairs: DEFAULT_MAX_CANDIDATE_PAIRS,
       totalCandidates: NODE_CANDIDATES,
       keptCandidates: NODE_CANDIDATES,
       droppedCandidates: 0,
     });
     expect(result.nodeAssessments).toHaveLength(NODE_CANDIDATES);
     expect(decisions).toBe(NODE_CANDIDATES);
+  });
+});
+
+/**
+ * One engine run that judges nothing, with what it cost.
+ *
+ * Both reasons a run judges nothing reach the same report — the switch is off, or the
+ * compile touched no entity — so the caller says which one applies and nothing else
+ * changes.
+ *
+ * @param reason - Which of the two reasons to reproduce.
+ * @param maxPairs - The cap to configure, or `undefined` to leave the variable unset.
+ * @returns The run result and the number of billed `decide()` calls it made.
+ */
+async function runJudgingNothing(reason: "switched-off" | "nothing-touched", maxPairs?: number) {
+  const client = scriptedJevClient([]);
+  const config = configWith(maxPairs);
+  const result = await runContradictionEngine(
+    { change: reason === "nothing-touched" ? NOTHING_TOUCHED : CHANGE, source: fixedEdgeSource([]) },
+    { config: reason === "switched-off" ? { ...config, enabled: false } : config, client, model: FIXTURE_MODEL },
+  );
+  return { result, decisions: client.requests.length };
+}
+
+describe("the ceiling a report states is the one the code resolved (S3, S16)", () => {
+  it("states the configured cap in both truncation records when the change touched nothing", async () => {
+    const { result, decisions } = await runJudgingNothing("nothing-touched", 1);
+
+    // A report reading 200 under a configured 1 is the same lie the selection path no
+    // longer tells: the node record must carry the resolved cap, not a second default.
+    expect(result.nodeTruncation).toEqual({
+      maxPairs: 1,
+      totalCandidates: 0,
+      keptCandidates: 0,
+      droppedCandidates: 0,
+    });
+    expect(result.truncation.maxPairs).toBe(1);
+    expect(decisions).toBe(0);
+  });
+
+  it("states the configured cap in both truncation records when the switch is off", async () => {
+    const { result, decisions } = await runJudgingNothing("switched-off", 1);
+
+    expect(result.truncation.maxPairs).toBe(1);
+    expect(result.nodeTruncation.maxPairs).toBe(1);
+    expect(result.assessments).toEqual([]);
+    expect(result.nodeAssessments).toEqual([]);
+    expect(decisions).toBe(0);
   });
 });

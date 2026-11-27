@@ -1443,7 +1443,10 @@ environment-configured deployment cannot produce it, because a non-positive
 **both** pair sources: the edge pass and the node pass each hand the classifier at most
 that many candidates, so a configured `1` costs at most one edge pair plus one node pair.
 The "pair-ceiling arithmetic" in `contradiction_detail` sums the two passes for that reason,
-and an unset variable leaves both passes at their house default of 200.
+and an unset variable leaves both passes at the single house default
+(`DEFAULT_MAX_CANDIDATE_PAIRS`, 200) — the same constant that answers an optionless
+`selectNodeCandidates` call and a run that judged nothing, so no report can state a ceiling
+the code did not use.
 
 The three **outcomes** are told apart by the first two fields, not by a third wire value:
 `assessed` + `0` is a graph judged and CLEAR, `assessed` + `n > 0` is a graph that contradicts itself

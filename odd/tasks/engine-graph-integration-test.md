@@ -303,3 +303,37 @@ green (tsc 9.7 s, typecheck:kg 10.3 s, typecheck:tests 24.5 s, fallow:ci 3.6 s, 
 judged nothing, which now reads inconsistently against the single ceiling on a configured deployment — a reporting
 path with no candidates, left for its own decision. And the coupling in (a) means the two `200` literals must agree or
 a default-config deployment silently changes what the node pass costs.
+
+L12 — The two residuals L11(f) recorded are CLOSED, in a second commit on `fix/node-pair-cap` (8b42bd67 is not
+amended). Both were the same defect class as F2, and the first was created by L11's own change, so neither was
+correctly filed as "left for later".
+(a) `nothingAssessed` (`core/contradiction/evaluate.ts`) stated `nodeTruncation.maxPairs` as
+`DEFAULT_MAX_NODE_PAIRS` while the selection path had just been taught to use the configured cap: an operator who
+configured `1` and whose diff touched nothing was told the node side ran at `200`. Measured RED first — against the
+fixed 8b42bd67 tree, with the cap at `1`, both entry conditions reported `maxPairs: 200` in `nodeTruncation`
+(`{ maxPairs: 200, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 }` and `expected 200 to be 1` for the
+switched-off run). After the fix both records carry the resolved cap: the same run reads `maxPairs: 1` in
+`truncation` AND in `nodeTruncation`, with `0` billed decisions. Both reasons a run judges nothing reach that one
+report, so both are pinned in `pair-cap-both-passes.test.ts`.
+(b) The default coupling is RESOLVED by deletion, not documented. `DEFAULT_MAX_NODE_PAIRS` was a second literal for
+the same number with no production consumer left: after (a) and after the L11 fix, its only code consumers were
+`selectNodeCandidates`'s own `options.maxPairs ?? DEFAULT_MAX_NODE_PAIRS` fallback — which production never takes,
+because `runNodePass` always passes the resolved ceiling — plus test and e2e files that import the name to assert it.
+The complete consumer list, by `path:line`: `core/contradiction/evaluate.ts:346` (the reporting path just fixed),
+`core/contradiction/node-candidates.ts:372` (the optionless fallback), `core/contradiction/engine-graph-pair-probe.test.ts:344`,
+`core/lint/engine-graph-live.e2e.ts:543`, `core/contradiction/node-candidates.test.ts:182-184`,
+`core/contradiction/pair-cap-both-passes.test.ts:114` (the unset-cap assertion), and the barrel
+`core/contradiction/index.ts:34` re-exporting it to zero importers (nothing in the repository imports that barrel, and
+it is not in `@repo/kg`'s `exports` map). The choice was (a) of the two offered: the remaining consumer is a
+reporting/default path rather than a caller relying on a distinct node default, and the house convention already
+states that the number must have ONE home — `core/contradiction/engine-config.ts` re-exports
+`DEFAULT_MAX_CANDIDATE_PAIRS` from `candidates.ts` for exactly this reason ("two literals named the same thing
+drift, and the number that bounds the classifier's work has exactly one home"). So the constant was removed and
+`selectNodeCandidates` now falls back to `DEFAULT_MAX_CANDIDATE_PAIRS`, the pass-neutral name that governs the edge
+pass, the parsed configuration and an optionless node selection alike. There is no longer a pair of defaults that
+must stay equal: one constant governs all four sites, and a change to it moves them together instead of silently
+moving one.
+(c) Verified after both fixes: the cap file's 4 tests and `node-candidates.test.ts`'s 5 pass; `grep -rn
+DEFAULT_MAX_NODE_PAIRS` across `packages/`, `test/` and `scripts/` returns nothing; `pnpm exec vitest related`,
+`pnpm run gates:static` (exit `0`, six green) and `pnpm run build` (exit `0`) were run and are recorded in the
+commit report.

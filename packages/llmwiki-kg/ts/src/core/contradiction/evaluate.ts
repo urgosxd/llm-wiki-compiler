@@ -100,7 +100,7 @@ import { isDeclaredMultiValued } from "../semantic/guards.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { JevDecisionClient } from "../jev/types.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS, selectCandidatePairs } from "./candidates.js";
-import { DEFAULT_MAX_NODE_PAIRS, selectNodeCandidates } from "./node-candidates.js";
+import { selectNodeCandidates } from "./node-candidates.js";
 import type {
   GraphNode,
   NodeCandidate,
@@ -333,6 +333,11 @@ function nothingTruncated(maxPairs: number): CandidateTruncation {
 /**
  * The result of a run that judged nothing, which still reports the ceiling it would have applied.
  *
+ * Both truncation records carry the ONE resolved ceiling, the same value the selection path would
+ * have been given. A report that stated a second default here would tell an operator who
+ * configured `1` that the node side ran at `200` — a number the code never used, which is the
+ * reading this run exists to avoid rather than a separate cosmetic problem.
+ *
  * @param maxPairs - The ceiling the configuration carries.
  * @param minConfidence - The floor the run would have reported findings against.
  * @returns The zeroed result.
@@ -343,7 +348,7 @@ function nothingAssessed(maxPairs: number, minConfidence: number): EngineRunResu
     nodeAssessments: [],
     evaluations: [],
     truncation: nothingTruncated(maxPairs),
-    nodeTruncation: nothingTruncated(DEFAULT_MAX_NODE_PAIRS),
+    nodeTruncation: nothingTruncated(maxPairs),
     suppressedCandidates: 0,
     severity: { minConfidence, assessedFindings: 0, keptFindings: 0, droppedFindings: 0 },
   };
@@ -618,10 +623,10 @@ interface NodePass {
  *
  * The cap is the ONE the configuration carries, the same value the edge pass is given, because
  * `LLMWIKI_CONTRADICTION_MAX_PAIRS` names pairs and not edge pairs: a ceiling that bounded one pass
- * would let a configured `1` buy an edge pair plus `DEFAULT_MAX_NODE_PAIRS` node pairs. An unset
- * variable leaves the configuration at `DEFAULT_MAX_CANDIDATE_PAIRS`, whose value is the same `200`
- * as `DEFAULT_MAX_NODE_PAIRS`, so the node pass behaves exactly as it did before the cap covered
- * it: the two defaults are equal by design and a change to either one moves this default.
+ * would let a configured `1` buy an edge pair plus a full default node allowance. An unset variable
+ * leaves the configuration at `DEFAULT_MAX_CANDIDATE_PAIRS`, which is also the default
+ * `node-candidates.ts` applies to an optionless call, so the engine and a direct caller resolve one
+ * number and there is no second default that could drift away from it.
  *
  * @param input - The change set and the caller's projected nodes and vocabulary.
  * @param deps - The run's dependencies, whose configuration carries the cap and whose client and

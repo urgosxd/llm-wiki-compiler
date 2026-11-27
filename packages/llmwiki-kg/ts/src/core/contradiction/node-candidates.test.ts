@@ -36,7 +36,8 @@ import {
 } from "./contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "./engine-config.js";
 import { runContradictionEngine } from "./evaluate.js";
-import { DEFAULT_MAX_NODE_PAIRS, nodeClaimOf, selectNodeCandidates } from "./node-candidates.js";
+import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
+import { nodeClaimOf, selectNodeCandidates } from "./node-candidates.js";
 import { validateOntology } from "../ontology.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 
@@ -171,17 +172,17 @@ describe("selectNodeCandidates: the change set and the pair budget (S1, S2)", ()
     expect(source.calls).toBe(0);
   });
 
-  it("bounds the candidates by DEFAULT_MAX_NODE_PAIRS and still reports the full total", () => {
-    const many = manyPolicies(DEFAULT_MAX_NODE_PAIRS + 1);
+  it("bounds the candidates by DEFAULT_MAX_CANDIDATE_PAIRS and still reports the full total", () => {
+    const many = manyPolicies(DEFAULT_MAX_CANDIDATE_PAIRS + 1);
     const change = changeFor(many.map((entity) => entity.id));
 
     const byDefault = selectionOf(many, change);
     const one = selectionOf(many, change, 1);
     const two = selectionOf(many, change, 2);
 
-    expect(byDefault.maxPairs).toBe(DEFAULT_MAX_NODE_PAIRS);
-    expect(byDefault.candidates).toHaveLength(DEFAULT_MAX_NODE_PAIRS);
-    expect(byDefault.totalCandidates).toBeGreaterThan(DEFAULT_MAX_NODE_PAIRS);
+    expect(byDefault.maxPairs).toBe(DEFAULT_MAX_CANDIDATE_PAIRS);
+    expect(byDefault.candidates).toHaveLength(DEFAULT_MAX_CANDIDATE_PAIRS);
+    expect(byDefault.totalCandidates).toBeGreaterThan(DEFAULT_MAX_CANDIDATE_PAIRS);
     expect(one.candidates).toHaveLength(1);
     expect(two.candidates).toHaveLength(2);
     expect(two.totalCandidates).toBe(byDefault.totalCandidates);

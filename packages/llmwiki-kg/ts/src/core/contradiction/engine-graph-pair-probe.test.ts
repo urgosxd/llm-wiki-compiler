@@ -49,7 +49,8 @@ import type { JevDecisionClient } from "../jev/types.js";
 import { selectCandidatePairs, type CandidateSelection } from "./candidates.js";
 import { graphChangeFromCompile } from "./changeset.js";
 import { relationshipEdgesOnTransaction } from "./neighbourhood-on-transaction.js";
-import { DEFAULT_MAX_NODE_PAIRS, selectNodeCandidates, type GraphNode } from "./node-candidates.js";
+import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
+import { selectNodeCandidates, type GraphNode } from "./node-candidates.js";
 import type { GraphChange, RelationshipEdge } from "./types.js";
 
 /**
@@ -274,9 +275,9 @@ interface NodeSpend {
  * Measure what the node pass WOULD hand to the classifier for three declared-class entities.
  *
  * `selectNodeCandidates` is called with three arguments and NO `options`, so the cap that answers is
- * the module's own default `DEFAULT_MAX_NODE_PAIRS` and not one this case chose. That is no longer
- * what `runNodePass` does — it passes the configured pair ceiling, which bounds BOTH passes — so
- * this helper measures the module default, and the engine's wiring is pinned in
+ * the module's own default `DEFAULT_MAX_CANDIDATE_PAIRS` and not one this case chose. That is no
+ * longer what `runNodePass` does — it passes the configured pair ceiling, which bounds BOTH
+ * passes — so this helper measures the module default, and the engine's wiring is pinned in
  * `pair-cap-both-passes.test.ts`. The vocabulary is the Stack's own resolution, the same value
  * `prepareIngest` passes as `prepared.catalog` (`compile-chunks.ts:465`).
  *
@@ -339,9 +340,10 @@ describe("engine graph pair probe — do seeded rows reach the classifier's pair
     // 3 node-node pairs (three same-class nodes: 3·2/2) + 3 node-ontology pairs (one per node whose
     // class the catalog declares) = 6, counted BEFORE the cap.
     expect(spend.nodePreCap).toBe(6);
-    // DEFAULT_MAX_NODE_PAIRS is 200, so the default cap does not bite at this size: all 6 are spendable.
+    // DEFAULT_MAX_CANDIDATE_PAIRS is 200, so the default cap does not bite at this size: all 6 are
+    // spendable.
     expect(spend.nodeKept).toBe(6);
-    expect(spend.nodeMaxPairs).toBe(DEFAULT_MAX_NODE_PAIRS);
+    expect(spend.nodeMaxPairs).toBe(DEFAULT_MAX_CANDIDATE_PAIRS);
     // `maxPairs: 1` is what LLMWIKI_CONTRADICTION_MAX_PAIRS=1 hands the EDGE pass: one edge pair is
     // kept. The node figures above are the module default and NOT what that configuration selects:
     // the engine threads the same ceiling into the node pass, so production keeps ONE node pair

@@ -50,10 +50,14 @@
  * engine's input contract is the diff and not the stack. This function is pure: no database, no
  * client, no I/O and no billing, which is why the only cost the node rules can have is the one
  * request per candidate a caller later chooses to make. The cap is the caller's when it gives one,
- * and {@link DEFAULT_MAX_NODE_PAIRS} otherwise — the engine passes the configured
- * `LLMWIKI_CONTRADICTION_MAX_PAIRS`, which is one ceiling for BOTH pair sources rather than an edge
+ * and `DEFAULT_MAX_CANDIDATE_PAIRS` otherwise — the engine always gives one, because
+ * `LLMWIKI_CONTRADICTION_MAX_PAIRS` is a single ceiling for BOTH pair sources rather than an edge
  * allowance — applied exactly as the edge cap is
  * (`Math.max(0, ...)`, so a non-positive ceiling retrieves nothing rather than falling back).
+ *
+ * That default is the SAME constant the edge pass and the parsed configuration use, imported rather
+ * than restated: a second literal for the same number would be a knob nothing governs, and it would
+ * drift the moment one of the two moved.
  *
  * ## Determinism
  *
@@ -65,18 +69,8 @@
 
 import { normalizeType } from "../ontology.js";
 import type { SemanticClaim } from "../semantic/types.js";
+import { DEFAULT_MAX_CANDIDATE_PAIRS } from "./candidates.js";
 import type { GraphChange } from "./types.js";
-
-/**
- * How many node candidates one change set may hand to the classifier by default.
- *
- * The same reasoning as `DEFAULT_MAX_CANDIDATE_PAIRS` (`./candidates.ts`) applied to nodes: a
- * compile touches a bounded number of entities, and a cap is what keeps a pathological diff from
- * turning one ingest into thousands of billed requests. It answers only when a caller gives no
- * `maxPairs`; the engine always gives one, because `LLMWIKI_CONTRADICTION_MAX_PAIRS` bounds the node
- * pass as well as the edge pass and an unset variable leaves the configuration at the same `200`.
- */
-export const DEFAULT_MAX_NODE_PAIRS = 200;
 
 /** The separator inside a candidate's key. */
 const KEY_SEPARATOR = "|";
@@ -355,7 +349,7 @@ function nodeOntologyCandidates(
  * @param change - The compile's change set, which scopes retrieval to its stack and its diff.
  * @param vocabulary - The Stack's declared classes; without one, only `node-node` pairs exist.
  * @param options - `maxPairs` bounds the output after sorting; defaults to
- * {@link DEFAULT_MAX_NODE_PAIRS}, and a non-positive value retrieves nothing.
+ * {@link DEFAULT_MAX_CANDIDATE_PAIRS}, and a non-positive value retrieves nothing.
  * @returns The kept candidates in key order, the pre-cap total, and the cap.
  */
 export function selectNodeCandidates(
@@ -369,6 +363,6 @@ export function selectNodeCandidates(
     ...nodeNodeCandidates(touched, change),
     ...nodeOntologyCandidates(touched, change, vocabulary),
   ].sort((left, right) => compareCodeUnits(left.key, right.key));
-  const maxPairs = Math.max(0, options.maxPairs ?? DEFAULT_MAX_NODE_PAIRS);
+  const maxPairs = Math.max(0, options.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
   return { candidates: ordered.slice(0, maxPairs), totalCandidates: ordered.length, maxPairs };
 }
