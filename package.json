@@ -46,7 +46,8 @@
     "prepublishOnly": "pnpm run release:check-docs:current && pnpm run build && npm pack --dry-run --ignore-scripts",
     "prepare": "node scripts/hooks-wiring.ts",
     "test:pack": "vitest run --config test/sdk/vitest.packaging.config.ts",
-    "test:vendor": "node scripts/vendor-preflight.ts && vitest run --config vitest.vendor.config.ts"
+    "test:vendor": "node scripts/vendor-preflight.ts && vitest run --config vitest.vendor.config.ts",
+    "test:engine-e2e": "node scripts/vendor-preflight.ts && vitest run --config vitest.engine-e2e.config.ts"
   },
   "keywords": [
     "knowledge",

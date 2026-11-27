@@ -8,6 +8,12 @@
       "enablers": ["vitest"],
       "entryPoints": ["vendor/**/*.vendor.ts"],
       "entryPointRole": "test"
+    },
+    {
+      "name": "vitest-engine-e2e-suite",
+      "enablers": ["vitest"],
+      "entryPoints": ["src/**/*.e2e.ts"],
+      "entryPointRole": "test"
     }
   ]
 }
