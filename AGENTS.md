@@ -147,14 +147,16 @@ about them. It exists for local debugging: **CI must never set
 `LLMWIKI_TEST_ALLOW_NO_DATABASE=1`**, because a green run there would then
 prove nothing about the database-backed suites.
 
-**One suite contacts an external service, and it is the single deliberate
-exception.** `packages/llmwiki-kg/ts/vendor/jev-engine-contract.vendor.ts` is the
-only suite that reaches a real vendor (`api.typesafe.ai`): every other JEV suite
-runs on the scripted double, so nothing else would notice the moment that API's
-contract moves. **No default selector collects it** — not `vitest run`, not
-`test:unit`, not `test:integration`, not the turbo `//#test` gate, and not CI — so
-the contract is UNVERIFIED in every run that does not invoke it by hand, and a run
-without its credentials is refused by the preflight rather than quietly skipped.
+**Two opt-in suites contact an external service, and they are the deliberate
+exception.** `packages/llmwiki-kg/ts/vendor/jev-engine-contract.vendor.ts` reaches
+a real vendor (`api.typesafe.ai`), and so does
+`packages/llmwiki-kg/ts/src/core/lint/engine-graph-live.e2e.ts` (entry script
+`pnpm test:engine-e2e`): every other JEV suite runs on the scripted double, so
+nothing else would notice the moment that API's contract moves. **No default
+selector collects either of them** — not `vitest run`, not `test:unit`, not
+`test:integration`, not the turbo `//#test` gate, and not CI — so the contract is
+UNVERIFIED in every run that does not invoke them by hand, and a run without its
+credentials is refused by the preflight rather than quietly skipped.
 **CI must never be given `TYPESAFE_API_KEY`.** A CI run holding a real credential
 would pay the vendor on every push and make the suite non-deterministic — an
 assertion whose result depends on a remote model's answer today cannot be a gate —

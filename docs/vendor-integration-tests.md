@@ -1,7 +1,8 @@
 # The opt-in vendor run
 
-`pnpm test:vendor` is the one command in this repository that spends money at a real vendor
-endpoint. It exists because every other JEV suite runs on the scripted double in
+`pnpm test:vendor` is one of the two commands in this repository that spend money at a real vendor
+endpoint — the other is `pnpm test:engine-e2e`, in the last section of this file. It exists because
+every other JEV suite runs on the scripted double in
 `packages/llmwiki-kg/ts/src/core/jev/doubles.ts`, which replays payloads written from the same
 `types.ts` the adapter validates them with — so the double and the assertions on it both live
 here, and neither can notice the moment `api.typesafe.ai` moves. This run closes that gap, and
@@ -261,3 +262,218 @@ add a dependency and prove nothing:
 Neither adapter imports a database module, and the vendor run's own configuration deliberately
 carries no `setupFiles` and no `globalSetup`, so nothing publishes or resolves a database URL for
 it. A container here would be a local dependency invented for a suite that has none.
+
+## The opt-in engine e2e run
+
+`pnpm test:engine-e2e` is the second command in this repository that spends money at a real vendor
+endpoint. `pnpm test:vendor` above proves the vendor HTTP contract and the single-pair consumer over
+claim literals the test itself authored; this run proves that the same vendor answer survives the
+path production actually takes — rows stored in a database, the change set the compile projects
+from them, the committed assessment seam — which no offline suite can prove and no hand-authored
+pair can either. Both are opt-in, both are gated by the same preflight, and CI runs neither.
+
+### The command
+
+```bash
+pnpm test:engine-e2e
+```
+
+It has the same two-step shape as `test:vendor`. Quoted verbatim from the root `package.json`
+(`test:engine-e2e`):
+
+```text
+node scripts/vendor-preflight.ts && vitest run --config vitest.engine-e2e.config.ts
+```
+
+The `&&` is the contract, not decoration: a refusal exits `2` before vitest is ever started, so an
+unmet credential cannot become a run that collected nothing and reported a green exit.
+
+The config collects exactly one glob, `packages/llmwiki-kg/ts/src/**/*.e2e.ts`
+(`vitest.engine-e2e.config.ts:56`), which today resolves to a single file,
+`packages/llmwiki-kg/ts/src/core/lint/engine-graph-live.e2e.ts`. The `*.e2e.ts` suffix is also what
+keeps the suite out of every default selector: `vitest.config.ts` declares no `include` at all, so
+vitest's default `*.{test,spec}` patterns still apply and match nothing here, and
+`scripts/test-partition.ts` enumerates `*.test.ts` (`:43`), so no tier list names it either.
+
+### Required environment, by name
+
+The same two variables `test:vendor` requires, with the same meanings and the same literal for the
+switch: `TYPESAFE_API_KEY`, and `LLMWIKI_CONTRADICTION_ENGINE` holding `1`. Nothing this run needs
+is new, and nothing it needs is optional.
+
+**The preflight is REUSED, not duplicated.** The engine e2e script runs
+`node scripts/vendor-preflight.ts` (root `package.json`, `test:engine-e2e`), the same file, the same
+`REQUIRED_VARS` list (`scripts/vendor-preflight.ts:80-89`) and the same exit `2` (`:101`) that gate
+`test:vendor`. There is no second validator to keep in sync and no second definition of "which
+variables are required".
+
+Two consequences of sharing it are worth knowing before you read the output:
+
+- **Its messages still name the vendor suite.** The success line is built at `:386-387` and renders
+  `vendor-preflight: OK — TYPESAFE_API_KEY, LLMWIKI_CONTRADICTION_ENGINE present and usable (no value
+  printed)`; the closing line is verbatim `vendor-preflight: starting the vendor suite (real calls
+  are billed; maxWorkers 1, fileParallelism off).` (`:389`); and the refusal's advice line is verbatim
+  ``set the variable(s) named above in this shell and re-run `pnpm test:vendor`.`` (`:260`, with two
+  further lines after it at `:261-262`). None of that is a different run: it is one script serving
+  two entry points, and its advice to re-run
+  `test:vendor` is the one line you must read past when you asked for this suite.
+- **Its import guard does not cover this suite.** The scan that refuses a file importing
+  `extraction-provider-env` walks `packages/llmwiki-kg/ts/vendor` only (`VENDOR_SUITE_DIR`, `:104`),
+  so no preflight check clears the e2e file's imports. The file's own header says exactly that, and
+  asks that it stay true (`engine-graph-live.e2e.ts:84-86`).
+
+### What it covers
+
+- **It starts at the production seam with a `GraphChange` production built.** The change set comes
+  from `graphChangeFromCompile` (`engine-graph-live.e2e.ts:341-344`) over the ids the fixture minted
+  and the number of relationship rows it wrote — the last production step before the seam under
+  test. The test authors DATA only: three entity rows (`:143`) and two relationship rows over one
+  predicate (`:146-149`, `:117`).
+- **It drives `assessCommittedContradictions`.** The committed ingest-path entry point is called
+  with `createTransactionRunner(stack.db)`, the recording runtime and the Stack's own resolved
+  catalog (`:409-413`). This is the seam the ingest route calls, not a re-composition of it.
+- **It wraps the REAL client and forwards to it.** `contradictionRuntime()` — production's factory —
+  builds the runtime (`:266-267`) and ONLY its `client` is replaced (`:276`) by
+  `recordingDecisionClient` (`:234-254`), which is built at `:275`, increments a counter (`:242`),
+  calls `inner.decide(request)` (`:244`) and classifies a thrown failure before rethrowing (`:246-250`).
+  The wrapper answers nothing, so a pass is a statement about the vendor rather than about a double.
+- **It asserts only STRUCTURAL properties.** No model id, classification label, severity band,
+  sufficiency, confidence or token count ever becomes an expectation (`:28-31`); what is pinned is
+  `kind` discriminants, counts and the relations between counts (`:32-33`).
+- **It needs a DATABASE, and therefore a container.** The corpus is seeded through the fixture
+  (`stack.namedEntities(LIVE_ROWS)` `:338`, `stack.relationships(...)` `:340`) and read back through
+  `relationshipEdgesOnTransaction(stack.db).edgesFor(seed.change)` (`:441`), which takes a
+  `Database`. So this config keeps both default hooks (`vitest.engine-e2e.config.ts:79-80`) and the
+  container is resolved by `globalSetup` before collection, never inside a test (`:26-33`). That is
+  the structural difference from `test:vendor`, whose config carries neither hook precisely because
+  it has no database to reach (see *No container, no local service* above).
+- **Two cases, one of which bills.** The first seeds, assesses and spends the decision (`:525-527`);
+  the second seeds the same corpus and selects node candidates with no client at all (`:535-546`),
+  which is what makes its zero assertable beside a non-zero.
+
+### The call budget
+
+**The ceiling in play is not set by this command.** Neither the `package.json` script nor
+`vitest.engine-e2e.config.ts` carries a pair ceiling. The engine resolves it at run time:
+`maxPairs: readPositiveInt(env)` (`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:157`)
+reads `LLMWIKI_CONTRADICTION_MAX_PAIRS` (`:123`) and falls back to `DEFAULT_MAX_CANDIDATE_PAIRS`
+(`:71`), whose single home is `200`
+(`packages/llmwiki-kg/ts/src/core/contradiction/candidates.ts:84`). So it is a runtime option read
+from the environment: `200` when the variable is unset, and whatever your shell says otherwise. One
+ceiling bounds BOTH passes (`engine-config.ts:32-36`), applied to the edge pass at
+`evaluate.ts:535` and to the node pass at `:646`.
+
+**Billed calls at that ceiling.** One `decide()` per admitted pair: `assessSemanticConflict` makes
+exactly one call (`packages/llmwiki-kg/ts/src/core/semantic/assess.ts:351`), and each pass awaits one
+per admitted candidate in sequence (`evaluate.ts:491-492` for the edge pass, `:585-589` for the node
+pass). Both passes run in one assessment, so at the ceiling:
+
+```text
+200 edge pairs + 200 node pairs  = 400 admitted pairs
+400 admitted pairs x 1 decide()  = 400 billed decide() calls
+```
+
+**What one `decide()` can spend in request time.** The adapter's retry policy is the only retry:
+`TRANSIENT_ATTEMPTS` is `3` (`packages/llmwiki-kg/ts/src/core/llm/retry.ts:45`) and
+`DEFAULT_JEV_TIMEOUT_MS` is `30_000` (`packages/llmwiki-kg/ts/src/core/jev/config.ts:65`, read at
+`:244`), so:
+
+```text
+3 attempts x 30 s              = 90 s per decide()
+400 decide() x 90 s            = 36 000 s per run at the ceiling
+```
+
+That last number is the honest shape of the ceiling, and this run cannot meet it: `testTimeout` is
+180 s. The ceiling bounds what the engine may ASK for; the timeout bounds what one case may TAKE.
+
+**The number actually in play here is 1.** Three entity rows and two relationship rows over one
+predicate produce one edge pair and no node pair (`engine-graph-live.e2e.ts:143`, `:146-149`,
+`:152`), so:
+
+```text
+1 admitted pair x 1 decide() per pair = 1 billed decide() call
+1 decide() x 3 attempts x 30 s        = 90 s worst case
+```
+
+The suite asserts that count rather than assuming it: `measured.decisions` is read from the
+wrapper's own counter and compared to `EXPECTED_BILLED_PAIRS` (`:502`). Raising
+`LLMWIKI_CONTRADICTION_MAX_PAIRS` does not change this number — the seeded neighbourhood holds one
+pairable edge and zero node candidates, so the cap is not what the cost follows here; the corpus is.
+
+**`testTimeout: 180_000`** (`vitest.engine-e2e.config.ts:67`, wired at `:85`) is one `decide()`
+plus room for the database work:
+
+```text
+90 s (3 attempts x 30 s, one decide() and its retries) + 90 s (adoption, schema probe, seed) = 180 s
+```
+
+**`hookTimeout: 60_000`** (`:70`, `:86`) is the smaller of the two because no hook here starts
+anything: the container is resolved by `globalSetup` before collection (`:26-33`) and the file
+declares no `beforeAll`/`beforeEach` at all, so the hook ceiling bounds fixture bookkeeping only. It
+is a third of the test ceiling, not a smaller copy of it.
+
+**`maxWorkers: 1`** (`:64`, `:81`) and **`fileParallelism: false`** (`:82`) are COST constraints,
+not performance preferences: every `decide()` this run makes is billed, so two files in flight would
+multiply requests nobody counted and the per-run number above would stop being an upper bound. The
+vendor config pins the same two values for the same reason.
+
+### Success criteria
+
+**A genuine pass is both cases green, and every assertion carrying it is structural.**
+
+1. **The assessed case.** `assessment.kind === "assessed"` (`engine-graph-live.e2e.ts:495`) is
+   asserted first, and `refusedAssessment` (`:457-468`) names both the integration and the classified
+   failure class when it is not, so a broken vendor answer can never read as a clean pass.
+   `truncated === 0` and `suppressed === 0` (`:499-500`) say nothing was dropped by the ceiling and
+   nothing was settled without a request. `verdicts.length === 1` and `decisions === 1` (`:501-502`)
+   say exactly one pair was admitted AND exactly one request reached the vendor.
+   `findings.length === keptVerdicts(assessment)` (`:504`) is a relation between two counts, never a
+   value. Then the single verdict's `kind === "edge-pair"` (`:519`), its `candidateKey` equal to the
+   key the test derives from the minted ids and the Stack (`:520`), and
+   `becameFinding === (findingId !== null)` (`:521`).
+2. **The node case.** `touched === 3`, `nodes.totalCandidates === 0`, `nodes.candidates` empty,
+   `nodes.maxPairs === 200`, `edges.totalCandidates === 1` (`:538-545`) — the zero and the non-zero
+   asserted beside each other, over the same corpus.
+
+**There is no SKIP in this suite, and that is deliberate.** The sibling vendor suite gates itself
+with `describe.skipIf(MISSING_VARS.length > 0)(SUITE_TITLE, registerLiveResponseSuite)`
+(`packages/llmwiki-kg/ts/vendor/jev-engine-contract.vendor.ts:673`), so a run without credentials
+reports SKIPPED and exits `0` having verified nothing. This file imports `{ describe, expect, it }`
+and nothing else (`engine-graph-live.e2e.ts:89`); the string "skip" appears in it exactly once, in
+prose (`:261`), and that prose says why: after the preflight has passed, an `undefined` runtime
+is "a REAL failure to report rather than a reason to skip". Missing credentials therefore make
+`recordingRuntime()` throw before the seam is ever called: it is invoked at `:403`, its
+`real === undefined` branch throws at `:268-272`, and `assessCommittedContradictions` does not run
+until `:409` — so this case produces no `not-assessed`, and `refusedAssessment` (`:457-468`), thrown
+only when the seam answers `not-assessed` (`:494`), never sees it. The text it throws is built from
+`INTEGRATION` (`:114`) and reads verbatim `the contradiction runtime is unconfigured: TypeSafe
+System One (JEV) decision calls need TYPESAFE_API_KEY and LLMWIKI_CONTRADICTION_ENGINE=1 in this
+shell` (`:269-272`) — it names both variables, so a bypassed run tells the operator exactly which
+gate it skipped. **A run that bypassed the preflight FAILS; it does not exit `0`.** Read that
+together with the second case: it needs no credential and passes without one, so a bypassed run
+reports one failure and one pass.
+
+**Run both opt-in suites through their pnpm script, never through `vitest run --config <file>`
+directly.** The preflight lives in the script (`package.json`, `test:vendor` and `test:engine-e2e`),
+so invoking the config directly is the only way to reach the suite with nothing having checked the
+environment first.
+
+### Status
+
+**This suite has NEVER been executed against the live vendor.** It has been built, proven
+collectable by no default selector, and proven to refuse without credentials. It has not been run.
+
+Both files say so in their own headers:
+
+- `vitest.engine-e2e.config.ts:44-45`: "THIS BUDGET HAS NEVER BEEN OBSERVED. The suite has not run on
+  this branch — the two credential variables are absent by design — so the numbers below are a
+  budget, not a measurement."
+- `packages/llmwiki-kg/ts/src/core/lint/engine-graph-live.e2e.ts:7-13`: "## STATUS: BUILT, NOT
+  EXECUTED — this suite has never run", then "so every assertion below is UNVERIFIED and so is the
+  timeout budget in `vitest.engine-e2e.config.ts`. What HAS been proven about this file is that the
+  default collection cannot see it (`*.e2e.ts` matches no default `include`) and that its command
+  refuses by NAME before vitest starts (`scripts/vendor-preflight.ts`, exit `2`)."
+
+Every figure in *The call budget* above is therefore derived from the configuration, the corpus and
+the code that spends the requests. None of it is a measurement, and a first real run is the first
+observation of all of them.
