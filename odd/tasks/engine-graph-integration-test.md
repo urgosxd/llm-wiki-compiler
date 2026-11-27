@@ -122,20 +122,37 @@ human. Recorded only: do not guess, and do not change product code on this branc
   filter. Answers ONE question with evidence. ZERO HTTP calls, ZERO `decide()` calls: it stops at the
   pair list. If the answer is NO, stop — the design must change. Linked: S1-S3. Route: worker.
   Commit: d00ddc67e405773ca44b72567728468563ce119b (the admitted direction) and
-  0d264f8902640d3a977ac0c788c849bb06293b7b (the rejecting direction). DONE, and the answer is **GO**,
+  0d264f8902640d3a977ac0c788c849bb06293b7b (the rejecting direction), plus
+  ed1f405044795ee01fd912f9880f63bc4dcb4042 for the node-spend measurement over the same corpus.
+  DONE, and the answer is **GO**,
   as measured: two `DEPENDS_ON` relationship rows sharing one subject and one type, with the subject
   ALONE touched, yield `edges.length = 2` and `selection.totalCandidates = 1` after
   `selectCandidatePairs`' `touchedEntityIds` filter; the rejecting case — a change naming a fourth
   seeded entity that no stored row is incident to — yields `edges.length = 0` and
   `selection.totalCandidates = 0`. Both cases assert that the two rows were stored
   (`written.length = 2`) and that `touchedEntityIds` holds exactly the one id the case names, and both
-  stop at the pair list: HTTP calls `0`, `decide()` calls `0`.
-- T3 — (not on this branch) the end-to-end live test through `assessCommittedContradictions` with the
-  real JEV client, as its own opt-in config per S4/S5. OUT OF SCOPE on this branch. Linked: S1-S5.
-  Route: worker. Commit: (not on this branch).
-- Out of scope on this branch: writing the end-to-end live test, changing product code, adding node
-  capping, touching the default vitest collection, modifying the existing vendor suite or its config,
-  fixing F1, acting on F2.
+  stop at the pair list: HTTP calls `0`, `decide()` calls `0`. The node-spend measurement in
+  `ed1f4050` was made over the same corpus and reads: node candidates BEFORE any cap `6`, kept `6`,
+  `maxPairs` `200` (the default, not the configured cap), and with the EDGE cap set to `1` — the
+  value `LLMWIKI_CONTRADICTION_MAX_PAIRS` would carry — `1` edge pair kept and `0` `decide()` calls.
+- T3 — the end-to-end live suite through `assessCommittedContradictions` with the real JEV client,
+  as its own opt-in config per S4/S5. AUTHORIZED for this branch by the manager; the earlier T1/T2
+  slice marked it out of scope and that marking no longer stands. Linked: S1-S5. Route: worker.
+  Commit: d4b4bf8a8e26b9dd95aa47a8e3236b2698640aa5. **BUILT, NOT EXECUTED — PENDING.** The real
+  file suffix is `*.e2e.ts`
+  (`packages/llmwiki-kg/ts/src/core/lint/engine-graph-live.e2e.ts`), which no default selector
+  collects; it is selected only by its own `vitest.engine-e2e.config.ts`, run only by
+  `pnpm test:engine-e2e`, and that script REUSES `scripts/vendor-preflight.ts` instead of adding a
+  second preflight. `packages/llmwiki-kg/ts/.fallowrc.json` declares `src/**/*.e2e.ts` as a vitest
+  test entry point, so the codebase-health gate reads the file as a test entry rather than as dead
+  code — the same shape that file already uses for `vendor/**/*.vendor.ts`. Proven on this branch: the default config does not list the file, the positive
+  control does, the new config lists this file and nothing else, and the preflight refuses with exit
+  `2` naming `TYPESAFE_API_KEY` and `LLMWIKI_CONTRADICTION_ENGINE`. Not proven, because it cannot be
+  here: every assertion and the timeout budget in that config — the two variables are absent and the
+  suite has never run.
+- Out of scope on this branch (the T1/T2 slice; T3 was authorized afterwards): changing product
+  code, adding node capping, touching the default vitest collection, modifying the existing vendor
+  suite or its config, fixing F1, acting on F2.
 
 ## Log
 
@@ -200,3 +217,46 @@ neither closure touched product code, config, the vendor suite or the default co
 commit that follows it: the record, which still carried `(pending)` commit fields and no measured
 outcome — `## Tasks` now carries T1's SHA and T2's numbers, and `L5`/`L6` hold the evidence and the
 verified base facts above.
+
+L8 — The node-spend slice, `ed1f405044795ee01fd912f9880f63bc4dcb4042`, measured what the node pass
+WOULD hand the classifier over the same probe corpus, with no HTTP call and no `decide()`: three
+`Policy` rows — a class the default catalog DOES declare — two `DEPENDS_ON` rows leaving the first,
+and all three rows named by the change set. Measured: node candidates before any cap `6`, kept `6`,
+`maxPairs` `200` (`DEFAULT_MAX_NODE_PAIRS`, because `runNodePass` passes no options), and with the
+edge cap set to `1` — the value `LLMWIKI_CONTRADICTION_MAX_PAIRS` would carry — `1` edge pair kept and
+`0` `decide()` calls. Two corrections belong to that record rather than to a later reader's guesses.
+(a) The `6` is not what a seeded corpus yields by itself: `touchedNodes`
+(`core/contradiction/node-candidates.ts:251`) keeps only entities the change names, so ALL THREE rows
+have to be named as touched for the three `node-node` pairs plus three `node-ontology` pairs to exist.
+A change naming one of them measures retrieval, not pairing, and would have read `0` for a reason that
+has nothing to do with the cap. (b) The `decisions: 0` is a TRIPWIRE, not a proof: the probe stops at
+the pair list, so nothing in it COULD spend, and `selectNodeCandidates` is pure. The number that
+matters is the pair count — in production each of those six candidates becomes one billed `decide()`,
+which is finding F2 and is not fixed by this slice.
+
+L9 — T3 is BUILT and NOT EXECUTED. The suite is
+`packages/llmwiki-kg/ts/src/core/lint/engine-graph-live.e2e.ts` — the suffix is `*.e2e.ts`, chosen so
+no default selector can collect it — and it is selected only by `vitest.engine-e2e.config.ts`, run
+only by `pnpm test:engine-e2e`, which reuses `scripts/vendor-preflight.ts` instead of introducing a
+second preflight. Proven on this branch, by observation: the default config lists neither the file nor
+anything else for it (`vitest list` on the path prints nothing and exits `0`) while the positive
+control `engine-graph-pair-probe.test.ts` IS listed; the new config lists this file and nothing else
+(two collected tests); `node scripts/vendor-preflight.ts` exits `2` printing
+`  missing: TYPESAFE_API_KEY` and `  missing: LLMWIKI_CONTRADICTION_ENGINE`; `scripts/test-partition.ts`
+places the file in neither the unit nor the integration tier; `typecheck:tests` covers the suffix
+(the file is in the program, at line 3705 of 3938). NOT proven, and it cannot be here: the two
+credential variables are absent, so the suite has never run — its assertions, its structural-only
+policy in practice, its classified-failure path and the timeout budget in its config are all
+UNVERIFIED. The status is PENDING, not DONE, and no number in this document should be read as a live
+measurement of it.
+
+L10 — The `fallow:kg` gate refused the built suite as an UNUSED FILE, because nothing imports it —
+which is the isolation S4 requires. The manager's ruling: the fix belongs in the declarative
+configuration, not in a suppression comment, since a suppression would encode "exception to be
+excused" for a file behaving as specified. So `packages/llmwiki-kg/ts/.fallowrc.json` gained ONE
+framework entry, `vitest-engine-e2e-suite`, with `entryPoints: ["src/**/*.e2e.ts"]` and
+`entryPointRole: "test"` — the exact shape the file already carries for `vendor/**/*.vendor.ts`, and
+deliberately narrow: a broader glob would absorb future dead files and defeat the gate. No
+`// fallow-ignore-file` comment was added anywhere. Measured after the declaration: `fallow:kg`
+verdict pass with 0 dead-code, 0 complexity, 0 duplication and 0 STALE suppressions, `fallow:ci`
+pass, and `pnpm run gates:static` exit `0` with all six gates green.
