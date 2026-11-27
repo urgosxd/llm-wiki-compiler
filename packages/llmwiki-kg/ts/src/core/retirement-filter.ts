@@ -52,7 +52,7 @@
  *
  * ## What this module does NOT filter
  *
- * - **Supersession.** `superseded_at` is a different axis on the same row — a confirmed contradiction
+ * - **Supersession.** The supersession columns are a different axis on the same row — a confirmed contradiction
  *   retiring a CLAIM, not a source withdrawing its support — and it keeps its own reader
  *   (`core/lint/graph-cycles.ts` filters it itself). Folding it in here would make one clause answer
  *   two questions.
