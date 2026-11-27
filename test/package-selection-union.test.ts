@@ -147,6 +147,21 @@ const FROZEN_ORPHANS: readonly string[] = [
   "test/schema/tenant-registration-coverage.test.ts",
   "test/sdk/published-dimensions-port.test.ts",
   "test/vendor-fonts-target.test.ts",
+  // LEGITIMATELY ORPHAN, investigated not pasted: this file pins the FAIL-FAST refusal of
+  // the root-owned preflight `scripts/vendor-preflight.ts`, not a workspace package. Its
+  // import closure is empty — only `vitest`, `node:child_process` and `node:path` — so no
+  // `--filter=@repo/<pkg>` clause can attribute it; the only route that could is a package
+  // `directory` clause, which would falsely attribute a test of root tooling to a package.
+  // It spawns a child process, so it is integration-tier, not unit. The root gate `//#test`,
+  // which is what CI runs, collects it, so nothing is lost and nothing needs fixing.
+  "test/vendor-preflight-failfast.test.ts",
+  // LEGITIMATELY ORPHAN, investigated not pasted: this file pins the import FORMS that same
+  // root-owned preflight must recognise, each in a throwaway temp root outside the checkout.
+  // Its import closure is empty — only `vitest` and node builtins — so no `--filter=@repo/<pkg>`
+  // clause can attribute it without the same false attribution of root tooling to a package.
+  // It spawns a child process, so it is integration-tier, not unit. The root gate `//#test`
+  // collects it, so nothing is lost and nothing needs fixing.
+  "test/vendor-preflight-forms.test.ts",
   "test/viewer-client-graph.test.ts",
   "test/viewer-css-specificity.test.ts",
   "test/viewer-dom-helpers.test.ts",
