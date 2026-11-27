@@ -86,7 +86,8 @@ export const KG_ORPHAN_ENTITY_THREAT: Threat | undefined = undefined;
  * `order by entity.name` so the row order PostgreSQL happens to return cannot reach the report
  * before the findings are sorted; the ordering inside SQL is the same courtesy the health module
  * pays its items. No verdict filter is applied, and the existence test names BOTH endpoint
- * columns of the SAME Stack.
+ * columns of the SAME Stack. The existence test counts LIVE edges only, so the clause reaches
+ * into the subquery too: a retired edge is not an edge.
  *
  * @param tx - Transaction or handle carrying the read.
  * @param stackId - The Stack whose entities are read; the population is that Stack's own.
@@ -102,6 +103,7 @@ async function readOrphanNames(tx: Database, stackId: string): Promise<readonly 
         select 1
         from ontology_relationships relationship
         where relationship.stack_id = entity.stack_id
+          ${retirementClause("relationship")}
           and (
             relationship.from_entity_id = entity.id
             or relationship.to_entity_id = entity.id

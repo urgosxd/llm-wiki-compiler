@@ -17,6 +17,22 @@
  * carries one entity statement and one relationship statement (plus the count that must agree with
  * the page), so one call proves the three statements answer the same population.
  *
+ * ## Why the orphan case reads through the lint instead
+ *
+ * One reach is NESTED rather than statement-level: `core/lint/orphan-entity.ts` decides orphaning
+ * with a `not exists` subquery over `ontology_relationships` inside an already-spliced statement, so
+ * an unfiltered subquery lets a retired edge satisfy the existence test and hides an entity that
+ * every other read treats as unconnected — two lint rules disagreeing about whether the same edge
+ * connects two entities. Only that lint's own entry point shows it, so the case calls
+ * `detectOrphanEntities`.
+ *
+ * ## Why one case needs no database at all
+ *
+ * Splicing a fragment into a statement that already binds parameters is safe only because the
+ * fragment binds NONE of its own: it is `sql.raw` inside a `sql` template, so it cannot renumber a
+ * `$1`/`$2` written anwhere around it. That is a property of the rendered query, so `PgDialect`
+ * alone proves it and no row has to exist.
+
  * ## What each case would have proved without the mark
  *
  * Both cases assert the UNMARKED rows are still returned beside the marked one's absence. A filter
@@ -24,10 +40,14 @@
  * alias produces an error or an empty page rather than a wrong name — would pass a bare absence
  * assertion and fail the second half.
  */
+import { sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
 import { withKgAxisFixture } from "../testing/kg-axis-suite.js";
 import type { KgAxisFixture } from "../testing/kg-axis-suite.js";
+import { detectOrphanEntities } from "./lint/orphan-entity.js";
+import { retirementClause } from "./retirement-filter.js";
 import type { StackGraphDto } from "./stack_graph.js";
 import { readStackGraph } from "./stack_graph.js";
 
@@ -78,5 +98,43 @@ describe("a retired graph row is absent from the read that would serve it (S3)",
       expect(graph.edge_count).toBe(1);
       expect(graph.node_count).toBe(2);
     });
+  });
+});
+
+describe("a retired edge is not an edge in a NESTED reach either (S3)", () => {
+  it("reports both endpoints of the only edge between them as orphans", async () => {
+    await withKgAxisFixture("retirement-orphan", async (fixture) => {
+      const ids = await fixture.namedEntities([{ name: "Acme" }, { name: "Ada" }]);
+      const [edge] = await fixture.relationships([...ids.values()], [["EMPLOYS", 0, 1]]);
+      if (edge === undefined) throw new Error("the fixture stored no edge named EMPLOYS");
+      await fixture.client`update ontology_relationships set retired_at = now() where id = ${edge}`;
+
+      // The case's own precondition: the row still exists and still names both endpoints, so what
+      // it asserts cannot be true because the edge went away — only because it is retired.
+      const marked = await fixture.client<{ retired_at: Date | null }[]>
+        `select retired_at from ontology_relationships where id = ${edge}`;
+      expect(marked.map((row) => row.retired_at)).toHaveLength(1);
+      expect(marked[0]?.retired_at).not.toBeNull();
+
+      const findings = await detectOrphanEntities(fixture.db, fixture.stackId);
+
+      expect(findings.map((finding) => finding.subject)).toEqual(["Acme", "Ada"]);
+    });
+  });
+});
+
+describe("the fragment binds no parameter (S3)", () => {
+  it("renders between two bind parameters without renumbering either of them", () => {
+    const rendered = new PgDialect().sqlToQuery(
+      sql`select 1 from t where a = ${1} ${retirementClause("r")} and b = ${2}`,
+    );
+
+    const fragment = rendered.sql.indexOf("r.retired_at is null");
+    expect(rendered.sql).toContain("r.retired_at is null");
+    expect(rendered.sql).toContain("a = $1");
+    expect(rendered.sql).toContain("b = $2");
+    expect(fragment).toBeGreaterThan(rendered.sql.indexOf("a = $1"));
+    expect(fragment).toBeLessThan(rendered.sql.indexOf("b = $2"));
+    expect(rendered.params).toEqual([1, 2]);
   });
 });
