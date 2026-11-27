@@ -321,7 +321,7 @@ const THE_HIGH_BLOCK_AND_ITS_HOLD =
   " carrying a res_ token, GET /api/ingest/resolutions lists it while it waits, POST /api/ingest/resolutions/:token/justify accepts it - after which the same ingest answers" +
   " 200 and its rows land - and POST /api/ingest/resolutions/:token/reject refuses it, after which" +
   " the same ingest is refused again with nothing stored. All three are driven end to end on the" +
-  " HTTP transport by packages/api/src/host/wiki-hold-path-proof.test.ts:201-277, over a world whose" +
+  " HTTP transport by packages/api/src/host/wiki-hold-path-proof.test.ts:267-343, over a world whose" +
   " dimension port lifts the cycle finding's threat to HIGH and moves nothing else, and that HTTP" +
   " transport is the only one this verdict rests on: the MCP tools named beside these operations (list_pending_resolutions, resolve_pending_resolution) are registered" +
   " (packages/wiki/src/mcp/resolution-tools.ts) but were NOT driven by that case, so they are a declared exclusion rather than a verified surface. Nothing here claims the KG compile path" +
