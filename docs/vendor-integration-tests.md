@@ -62,16 +62,18 @@ the one forbidden. The verified form is a subshell that sources an export file k
 repository:
 
 ```bash
+VENDOR_ENV_FILE=/path/of/your/choosing   # outside the repository, never inside it
 (
   set -a
-  . "$HOME/.config/kg/vendor-test.env" || exit 1
+  . "$VENDOR_ENV_FILE" || exit 1
   set +a
   pnpm test:vendor
 )
 ```
 
-The exact path is the operator's choice; what matters is that the file lives OUTSIDE the
-repository.
+The exact path is the operator's choice, and this document deliberately records none: no concrete
+path, file name or directory for that file appears here, and none must ever be added — the
+placeholder above is the whole of it. What matters is that the file lives OUTSIDE the repository.
 
 Each line carries weight, and the reason for it is worth more than the snippet itself:
 
