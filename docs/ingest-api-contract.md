@@ -1437,12 +1437,14 @@ are **unconditional**: a client never has to infer a fact from a missing key.
 `budget-exhausted` is emitted only by an injected engine runtime with a zero ceiling; an
 environment-configured deployment cannot produce it, because a non-positive
 `LLMWIKI_CONTRADICTION_MAX_PAIRS` falls back to the default
-(`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:108-114`).
+(`packages/llmwiki-kg/ts/src/core/contradiction/engine-config.ts:121-126`).
 
 `LLMWIKI_CONTRADICTION_MAX_PAIRS` is named for pairs, not for edge pairs, and it bounds
 **both** pair sources: the edge pass and the node pass each hand the classifier at most
 that many candidates, so a configured `1` costs at most one edge pair plus one node pair.
-The "pair-ceiling arithmetic" in `contradiction_detail` sums the two passes for that reason,
+It is each pass's ceiling, not a cap on the run: the total is the sum across the two passes,
+so the default of 200 per pass permits up to 400 billed `decide()` calls. The
+"pair-ceiling arithmetic" in `contradiction_detail` sums the two passes for that reason,
 and an unset variable leaves both passes at the single house default
 (`DEFAULT_MAX_CANDIDATE_PAIRS`, 200) — the same constant that answers an optionless
 `selectNodeCandidates` call and a run that judged nothing, so no report can state a ceiling

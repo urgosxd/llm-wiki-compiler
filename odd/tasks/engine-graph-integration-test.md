@@ -337,3 +337,41 @@ moving one.
 DEFAULT_MAX_NODE_PAIRS` across `packages/`, `test/` and `scripts/` returns nothing; `pnpm exec vitest related`,
 `pnpm run gates:static` (exit `0`, six green) and `pnpm run build` (exit `0`) were run and are recorded in the
 commit report.
+
+L13 — Verification returned ACCEPT WITH NOTES on 77dec814; this commit closes the three notes. No earlier commit was
+amended.
+(a) CORRECTED A COST COMMENT THAT STATED THE OPPOSITE OF THE CODE. `engine-config.ts` claimed the configured value was
+"the ceiling on everything one run hands the classifier", "a total per-run bound", "not a per-pass allowance that
+could multiply the bill by the number of passes". The code hands EACH pass up to `maxPairs`, so the total per run is
+the SUM across passes: a cap of `1` on a node-bearing change bills `2` (1 edge + 1 node) and the defaults bill up to
+`400`, not 200. The paragraph now says exactly that. The paraphrase was grepped for ("total per-run", "everything one
+run", "per-run bound", "number of passes", "total spend") and no other live line carried it — the surviving hit in
+F2 above is the historical question, already superseded by its RESOLVED note and by L11/L12. The sentences in
+`docs/ingest-api-contract.md`, `engine-config.ts`'s `maxPairs` field and `node-candidates.ts` were re-read and do not
+contradict the new wording: they all say EACH pass selects at most that many.
+(b) STALE ANCHORS IN SENTENCES THIS SLICE REWROTE, each target CONFIRMED before the number was changed:
+`engine-graph-live.e2e.ts` cited `contradiction/evaluate.ts:624` for `runNodePass` — now `:637`;
+`node-candidates.ts:296/325/279` for `nodeNodeCandidates`/`nodeOntologyCandidates`/`groupsByType` — now
+`:294/323/277`; `docs/ingest-api-contract.md` cited `engine-config.ts:108-114` for the non-positive fallback — the
+function is now `:121-126`. One more was found and fixed, pre-existing rather than introduced here: the same
+`engine-config.ts` header cited `readPositiveInt at config.ts:68`, and `core/jev/config.ts:68` is
+`DEFAULT_JEV_TIMEOUT_MS`; the function is at `config.ts:182`. Re-verified and left alone because they were correct:
+`config.ts:146` (`readString`), `config.ts:240` (`parseJevConfig`), `candidates.ts:84` (`DEFAULT_MAX_CANDIDATE_PAIRS`),
+`compile-chunks.ts:465` (`classVocabulary: prepared.catalog`), `core/ontology-declaration.ts:50` (`normalizeType`).
+The consumer list in L12 is a SNAPSHOT at 8b42bd67 by necessity — the constant it enumerates no longer exists.
+(c) THE COVERAGE GAP IS CLOSED. Nothing asserted the bill ACROSS both passes, so a regression reintroducing a per-pass
+multiplication would have passed. `pair-cap-both-passes.test.ts` gained one engine-level case over a corpus that
+satisfies BOTH passes — twenty touched `Policy` entities (`C(20,2) = 190` node-node + `20` node-ontology = `210`
+node candidates pre-cap) plus the two `uses` rows that make one edge pair — with the cap at `1`: `truncation`
+`{ maxPairs: 1, keptCandidates: 1 }`, `nodeTruncation` `{ maxPairs: 1, totalCandidates: 210, keptCandidates: 1,
+droppedCandidates: 209 }`, and `client.requests.length === 2`. The bill assertion comes FIRST in the case so its
+failure reads as the number that matters.
+TEETH, measured rather than asserted: the same test file run against a `git archive` copy of baseline `68b3948c`
+(tracked files only, so no dotenv entered the copy; the copy and its `node_modules` symlink were removed afterwards)
+failed with `expected 201 to be 2 // Object.is equality` — 1 edge pair plus the 200 node pairs the baseline's
+`DEFAULT_MAX_NODE_PAIRS` admitted. On this branch the same case passes with `2`, which is the fix.
+(d) The verifier's scratch directory `/tmp/vf2` was removed with `rm -rf` and never inspected, and confirmed absent
+by an existence test, because its `cp -a`/tar copies carried the repository's dotenv files with them.
+(e) Checks after (a)-(c): the cap suite's 5 cases pass; `pnpm exec vitest related` over the changed files,
+`pnpm run gates:static` and `pnpm run build` were run and are recorded in the commit report, with the `fallow:ci`
+base shape reported as it occurred.

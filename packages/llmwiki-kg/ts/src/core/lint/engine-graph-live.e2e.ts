@@ -44,14 +44,14 @@
  * ## The node-spend leg: a zero that is EARNED, not vacuous
  *
  * The corpus seeds three entities with three DISTINCT stored classes — `SERVICE`, `QUEUE`,
- * `BUCKET` — and the change set touches all three. `runNodePass` (`contradiction/evaluate.ts:624`)
+ * `BUCKET` — and the change set touches all three. `runNodePass` (`contradiction/evaluate.ts:637`)
  * calls `selectNodeCandidates(input.nodes, input.change, input.classVocabulary)` with the configured
  * pair ceiling — which bounds BOTH passes — so `maxPairs` here is the runtime's ceiling, whose
  * unset value is `DEFAULT_MAX_CANDIDATE_PAIRS` (200, `contradiction/candidates.ts:84`); the node
  * candidates come from two places: `nodeNodeCandidates`
- * (`node-candidates.ts:296`), which pairs nodes INSIDE one `groupsByType` group, and
- * `nodeOntologyCandidates` (`node-candidates.ts:325`), which asks whether a stored class is
- * DECLARED. `groupsByType` (`node-candidates.ts:279`) groups by the stored spelling, so three
+ * (`node-candidates.ts:294`), which pairs nodes INSIDE one `groupsByType` group, and
+ * `nodeOntologyCandidates` (`node-candidates.ts:323`), which asks whether a stored class is
+ * DECLARED. `groupsByType` (`node-candidates.ts:277`) groups by the stored spelling, so three
  * distinct classes are
  * three singleton groups and yield no pair; and the Stack's catalog resolves to the default one,
  * which declares `Role`, `Process`, `Document`, `Policy` and `System` — `normalizeType` upper-cases

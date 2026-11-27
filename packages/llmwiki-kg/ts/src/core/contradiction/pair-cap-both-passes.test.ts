@@ -37,6 +37,7 @@ import {
   FIXTURE_MODEL,
   changeFor,
   contradictionAnswer,
+  fanOutEdges,
   fixtureNode,
   fixedEdgeSource,
 } from "./contradiction-test-fixtures.js";
@@ -174,5 +175,58 @@ describe("the ceiling a report states is the one the code resolved (S3, S16)", (
     expect(result.assessments).toEqual([]);
     expect(result.nodeAssessments).toEqual([]);
     expect(decisions).toBe(0);
+  });
+});
+
+/** Twenty touched entities of ONE class: `C(20,2) = 190` node-node pairs plus `20` node-ontology pairs. */
+const TWENTY_POLICIES = Array.from({ length: 20 }, (_, index) =>
+  fixtureNode(`ent-policy-${String(index).padStart(2, "0")}`, `policy ${String(index)}`, "Policy"),
+);
+
+/** The pre-cap node total for twenty same-class nodes: `N(N-1)/2 + N`. */
+const MANY_NODE_CANDIDATES = 210;
+
+/** Both passes at once: the twenty nodes, and the two `uses` rows that make one EDGE pair. */
+const BOTH_PASSES_CHANGE = changeFor(["ent-ada", ...TWENTY_POLICIES.map((node) => node.id)]);
+
+/**
+ * One engine run over a corpus that satisfies BOTH passes, with what it cost.
+ *
+ * The script is generous rather than exact: a regression that bills per pass must fail on the
+ * COUNT, not on an exhausted script that hides which number was wrong.
+ *
+ * @param maxPairs - The cap to configure.
+ * @returns The run result and the number of billed `decide()` calls it made.
+ */
+async function runBothPassesWith(maxPairs: number) {
+  const answers = Array.from({ length: MANY_NODE_CANDIDATES + 1 }, () => contradictionAnswer());
+  const client = scriptedJevClient(answers);
+  const result = await runContradictionEngine(
+    {
+      change: BOTH_PASSES_CHANGE,
+      source: fixedEdgeSource(fanOutEdges(2)),
+      nodes: TWENTY_POLICIES,
+      classVocabulary: ONTOLOGY,
+    },
+    { config: configWith(maxPairs), client, model: FIXTURE_MODEL },
+  );
+  return { result, decisions: client.requests.length };
+}
+
+describe("the cap bounds the bill ACROSS both passes (S3, S16)", () => {
+  it("bills two decisions for a cap of one, one per pass, never a per-pass allowance", async () => {
+    const { result, decisions } = await runBothPassesWith(1);
+
+    // The cross-pass figure FIRST, because it is the one no per-pass assertion can prove: a
+    // regression that reintroduced a per-pass allowance reads its failure as `201 to be 2`.
+    expect(decisions).toBe(2);
+    // Then each pass's own record: given the configured 1, each kept exactly one of what it held.
+    expect(result.truncation).toMatchObject({ maxPairs: 1, keptCandidates: 1 });
+    expect(result.nodeTruncation).toEqual({
+      maxPairs: 1,
+      totalCandidates: MANY_NODE_CANDIDATES,
+      keptCandidates: 1,
+      droppedCandidates: MANY_NODE_CANDIDATES - 1,
+    });
   });
 });
