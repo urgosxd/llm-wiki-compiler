@@ -683,6 +683,39 @@ create index if not exists idx_docs_current on stack_documents (stack_id, storag
 create index if not exists idx_rels_current on ontology_relationships (stack_id) where superseded_at is null;
 
 -- ============================================================
+-- GROUP 11, second axis: source retirement
+-- ============================================================
+
+-- A mark on the same rows as the supersession pair above, for a DIFFERENT axis, which is
+-- why it is a second column and not a re-meaning of the first: supersession retires a CLAIM
+-- after a confirmed contradiction, while `retired_at` says the SOURCE that supported the row
+-- stopped supporting it. `retired_at` non-null means the row was retired at that instant and
+-- null means LIVE, so one timestamp is the single source of truth and no second flag can
+-- disagree with it -- which is why there is no `retired` boolean (a mark carrying a time
+-- tells an operator WHEN). The deciding predicate is `retired_at is null` and nothing else.
+-- There is no `retired_reason`: `superseded_reason` exists because a contradiction has a
+-- finding to point at, while a retirement's cause is a source identity the retraction already
+-- records in its own row (`wiki.source_documents`). Like `superseded_by`, the mark names no
+-- source: it is deliberately not a foreign key. A retired row is KEPT, which is what lets a
+-- returning source clear the mark through the row's ordinary write path. Nullable with no
+-- default, so each `add column` below is a catalog-only change that rewrites no row.
+-- Mirrors `migration_kg_retirement.sql`.
+alter table ontology_entities add column if not exists retired_at timestamptz;
+alter table ontology_relationships add column if not exists retired_at timestamptz;
+
+-- The two marks are indexed differently ON PURPOSE, and the difference is the reason this
+-- block exists. `packages/wiki/src/dimensions/wiki/schema.sql:329-333` records that no index
+-- carries the wiki's own mark: every read of `wiki.source_documents.retracted_at` filters by
+-- the PRIMARY KEY, so a partial index over `retracted_at is null` would be maintained on
+-- every ingest for a predicate the primary key already answers. THE KG'S READS ARE NOT LIKE
+-- THAT: they scan whole tables by `stack_id`, so the wiki's no-index choice is not
+-- transferable, and these two partial indexes are the opposite decision for a measured
+-- reason rather than for symmetry. Same style as `idx_rels_current` above -- partial on the
+-- live predicate, NOT unique.
+create index if not exists idx_entities_live on ontology_entities (stack_id) where retired_at is null;
+create index if not exists idx_rels_live on ontology_relationships (stack_id) where retired_at is null;
+
+-- ============================================================
 -- GROUP 12: Finding acceptances
 -- ============================================================
 

@@ -395,7 +395,7 @@ describe("S2 — no migration gives a relationship row an extraction-side stamp"
     expect(forbidden).toEqual([]);
   });
 
-  it("adds only the two classification stamps and the supersession stamp as timestamptz columns on that table", () => {
+  it("adds only the classification, supersession and retirement stamps as timestamptz columns on that table", () => {
     // This is what makes "Nothing on a relationship row says when the edge was last EXTRACTED"
     // fail loudly: an extraction-side stamp added by a future migration breaks this pin.
     const stamps = DDL.filter((line) =>
@@ -403,9 +403,16 @@ describe("S2 — no migration gives a relationship row an extraction-side stamp"
     ).map((line) => /add\s+column\s+(?:if\s+not\s+exists\s+)?(\w+)\s+timestamptz/i.exec(line)?.[1]);
     // `superseded_at` is a SUPERSESSION stamp and not an extraction one: it records when a claim
     // was retired and how it was retired, never when the edge was last read out of a document.
-    // The list stays exact, so a fourth timestamptz — in particular a last-extracted instant — is
-    // still what this pin catches.
-    expect(stamps).toEqual(["jev_classified_at", "classification_updated_at", "superseded_at"]);
+    // `retired_at` is the SOURCE-side sibling of it (`db/migration_kg_retirement.sql`): it records
+    // when the source that supported the edge stopped supporting it, which is likewise a fact
+    // about the support and not about the reading. The list stays exact, so a fifth timestamptz —
+    // in particular a last-extracted instant — is still what this pin catches.
+    expect(stamps).toEqual([
+      "jev_classified_at",
+      "classification_updated_at",
+      "superseded_at",
+      "retired_at",
+    ]);
   });
 });
 

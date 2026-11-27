@@ -112,7 +112,7 @@ export interface SemanticClaim {
  *   (`assessment-cache.test.ts`, `pair-sourcing.test.ts`). It reaches this
  *   TYPE only, never a producer of the value: the assessor it invokes is one
  *   its caller injects, and both callers inject their own double.
- * - `semantic_assessment_cache` (`db/schema.sql:827`) has no production writer and
+ * - `semantic_assessment_cache` (`db/schema.sql:860`) has no production writer and
  *   no production reader: the SQL that touches it lives in that same registry
  *   module, and only those tests reach the functions holding it.
  * - The boundary is deliberate, and `core-index.ts:269-273` states it in words:

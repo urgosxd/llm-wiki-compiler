@@ -1,0 +1,69 @@
+-- ============================================================
+-- Migration: source retirement (a graph row that leaves is marked, never deleted)
+-- ============================================================
+-- Run once against an existing database, after `schema.sql`, or -- which is what an operator
+-- actually does -- let `scripts/apply-schemas.sh` apply it in the order that file registers it.
+--
+--   docker compose exec -T db psql -U aks -d aks -f /path/to/this/file
+--
+-- MIRRORED FROM `packages/llmwiki-kg/db/schema.sql`, in the same idempotent form and with the same
+-- effect. `schema.sql` is the container's own init script, so a fresh volume gets all of this from
+-- it and never runs this file; this file is the upgrade a database that already exists needs. Keep
+-- both in step, for the reason `migration_contradiction_findings.sql` states, and note that
+-- `scripts/schema-parity-check.ts` compares a live database against every registered file, so drift
+-- between the two shows up as a parity failure instead of as a silent difference.
+--
+-- ## Non-destructive by construction
+--
+-- No `drop table`, no `drop column`, no `truncate`, no rebuild, no volume reset and no UPDATE. Every
+-- column arrives through `add column if not exists` and every index through
+-- `create index if not exists`, so re-running this file on an up-to-date database is a no-op --
+-- which matters because `scripts/apply-schemas.sh` replays its whole list on every apply. Each
+-- column is nullable with NO default, which makes it a catalog-only change that rewrites no row:
+-- every row that exists when this runs is LIVE by definition.
+--
+-- ## What the mark means, and why it is `retired_at`
+--
+-- `retired_at` non-null means the row was retired at that instant; null means LIVE. ONE timestamp
+-- is the single source of truth and no second flag can disagree with it, which is why there is no
+-- `retired` boolean -- and a mark carrying a time also tells an operator WHEN. The deciding
+-- predicate is `retired_at is null` and nothing else. There is no `retired_reason` column:
+-- `superseded_reason` exists because a contradiction has a FINDING to point at, while a
+-- retirement's cause is a source identity the retraction already records in its own row
+-- (`wiki.source_documents`), so a second column here would restate the record that caused it. Like
+-- `superseded_by`, the mark names no source: it is deliberately not a foreign key.
+--
+-- The name is not `superseded_at`, which is TAKEN on `ontology_relationships` for a different axis:
+-- supersession retires a CLAIM after a confirmed contradiction, retirement here says the SOURCE
+-- that supported the row stopped supporting it. Reusing the name would give one column two
+-- lifecycle axes and make `idx_rels_current` answer two questions. It is not `retracted_at` either:
+-- that is the WIKI's mark on a SOURCE row, and no reader could then tell which subject a filter is
+-- about.
+--
+-- A retired row is KEPT: that is the whole point of the mark, and it is what lets a returning
+-- source clear it through the row's ordinary write path instead of a reactivation endpoint.
+--
+-- ## Why these two indexes exist when the wiki deliberately has none
+--
+-- `packages/wiki/src/dimensions/wiki/schema.sql:329-333` records that no index carries the wiki's
+-- own mark: every read of `wiki.source_documents.retracted_at` filters by the PRIMARY KEY, so a
+-- partial index over `retracted_at is null` would be maintained on every ingest for a predicate the
+-- primary key already answers.
+--
+-- THE KG'S READS ARE NOT LIKE THAT. They scan whole tables by `stack_id` -- the entity and
+-- relationship reads in `packages/llmwiki-kg/ts/src` seek a Stack's rows across the table rather
+-- than one primary key -- so the wiki's no-index choice is NOT transferable, and the two partial
+-- indexes below are the opposite decision for a measured reason rather than for symmetry.
+--
+-- TODAY NOTHING FILTERS `retired_at`: the mark ships INERT, because the filter lands before the
+-- marking switches on and this task builds neither (the ordering is deliberate, not an omission).
+-- The predicate `retired_at is null` joins those `stack_id` scans when the shared clause is spliced
+-- into them; that is the shape these two indexes exist to serve, and it is the shape the wiki's
+-- primary-key reads never have. They mirror `idx_rels_current`'s style exactly (partial on the live
+-- predicate, NOT unique, `stack_id` leading): parity between the two marks is what makes the pair
+-- of filters readable side by side, and uniqueness is not implied by either mark.
+alter table ontology_entities add column if not exists retired_at timestamptz;
+alter table ontology_relationships add column if not exists retired_at timestamptz;
+
+create index if not exists idx_entities_live on ontology_entities (stack_id) where retired_at is null;
+create index if not exists idx_rels_live on ontology_relationships (stack_id) where retired_at is null;

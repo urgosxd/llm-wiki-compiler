@@ -83,6 +83,17 @@ readonly SCHEMA_FILES=(
   # operator file the runner never applies is a deployment that silently misses the
   # columns, which is the drift this list exists to prevent.
   "packages/llmwiki-kg/db/migration_claim_supersession.sql"
+  # Source retirement: one nullable `retired_at` column on `ontology_entities` and
+  # `ontology_relationships`, plus the partial index over the LIVE rows on each. It ALTERS two
+  # tables `schema.sql` above creates and depends on nothing, so it is registered HERE,
+  # immediately after the claim-supersession file, because the two marks sit on the same rows for
+  # different axes and a reader who finds one should find the other -- and it is ALSO mirrored
+  # into `schema.sql`, because that file is the container's own init script and a fresh volume
+  # never runs this list. Keep both in step. Registered rather than mirrored-only: an operator
+  # file the runner never applies is a deployment that silently misses the columns, which is the
+  # drift this list exists to prevent. Nothing later reads the column yet, so no order below
+  # depends on it.
+  "packages/llmwiki-kg/db/migration_kg_retirement.sql"
   # The contradiction registry: four tables the registry store reads and writes (cases, their
   # transitions, acceptances, and the S6 assessment cache). It references `public.stacks`, which
   # `schema.sql` above creates, so it must follow it -- and it is ALSO mirrored into

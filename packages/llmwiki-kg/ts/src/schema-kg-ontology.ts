@@ -192,6 +192,13 @@ export const ontologyEntities = pgTable(
       .default("accepted"),
     ontologyRejectionReason: text("ontology_rejection_reason"),
     ontologyOffendingType: text("ontology_offending_type"),
+    // Source retirement, NOT deletion: a non-null `retired_at` means the SOURCE that supported
+    // this row stopped supporting it, and null means the row is LIVE. It is a different axis from
+    // the edge table's `superseded_at` -- a confirmed contradiction retiring a CLAIM -- so it is
+    // its own column and neither re-means the other. A retired row is KEPT, which is what lets a
+    // returning source clear the mark through the row's ordinary write path. Mirrors
+    // `db/schema.sql` (and `db/migration_kg_retirement.sql`).
+    retiredAt: timestamp("retired_at", { withTimezone: true, mode: "string" }),
   },
   (t) => [
     unique("unique_identity_per_stack").on(t.stackId, t.identityKey),
@@ -293,6 +300,12 @@ const ontologyRelationshipColumns = {
   supersededAt: timestamp("superseded_at", { withTimezone: true, mode: "string" }),
   supersededBy: text("superseded_by"),
   supersededReason: text("superseded_reason"),
+  // Source retirement, on the axis `superseded_at` above does NOT cover: a non-null `retired_at`
+  // means the SOURCE that supported this edge stopped supporting it, and null means the row is
+  // LIVE. Supersession retires a CLAIM, retirement retires the support behind it, so the two
+  // marks sit on one row without either re-meaning the other. Mirrors `db/schema.sql` (and
+  // `db/migration_kg_retirement.sql`).
+  retiredAt: timestamp("retired_at", { withTimezone: true, mode: "string" }),
 };
 
 /**

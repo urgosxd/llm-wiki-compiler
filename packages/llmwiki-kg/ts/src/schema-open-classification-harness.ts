@@ -108,6 +108,21 @@ const CLAIM_SUPERSESSION_MIGRATION_SQL = await readFile(
   new URL("../../db/migration_claim_supersession.sql", import.meta.url),
   "utf-8",
 );
+
+/**
+ * The source-retirement migration, read the same way and registered on the MIGRATED side.
+ *
+ * It ALTERs the same two tables and is mirrored into `schema.sql`, so the fresh path reaches its
+ * `retired_at` columns and its two partial indexes through the mirror and never runs this file.
+ * The migrated side is the only path that needs it applied, and it has to be applied THERE --
+ * after {@link CLAIM_SUPERSESSION_MIGRATION_SQL}, which is where `scripts/apply-schemas.sh`
+ * registers it -- or the parity assertion below would compare a migrated database without the
+ * retirement mark against a fresh one that has it.
+ */
+const RETIREMENT_MIGRATION_SQL = await readFile(
+  new URL("../../db/migration_kg_retirement.sql", import.meta.url),
+  "utf-8",
+);
 /** The tables this migration touches: the shape both paths must agree on. */
 export const TOUCHED_TABLES = [
   "stacks",
@@ -312,6 +327,7 @@ export async function openMigratedLegacyDatabase(): Promise<LegacyDatabase> {
       await client.unsafe(STACK_ACTIVE_MIGRATION_SQL);
       await client.unsafe(ONTOLOGY_VERDICT_MIGRATION_SQL);
       await client.unsafe(CLAIM_SUPERSESSION_MIGRATION_SQL);
+      await client.unsafe(RETIREMENT_MIGRATION_SQL);
     });
   } catch (error) {
     await dropDatabase(name).catch(() => undefined);
