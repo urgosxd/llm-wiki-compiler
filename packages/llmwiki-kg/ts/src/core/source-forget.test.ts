@@ -507,6 +507,33 @@ describe.skipIf(probe.skipReason !== false)("counting what a retirement retires"
   });
 });
 
+describe.skipIf(probe.skipReason !== false)("counting the edge an entity cascade takes", () => {
+  it("counts one no support row ever made this source's, beside the edge it stated", async () => {
+    const stackId = await newStack();
+    const forgotten = sourceOf();
+    await seed(stackId, forgotten, {
+      entities: ["Victim", "Stated", "Target"],
+      edges: [["Stated", "Target" as const]],
+    });
+    const unsupported = await seedUnsupportedEdges(stackId);
+    // The premise as a fact, not a hope: the Stack holds ONE edge support row, and it is
+    // `Stated->Target`'s. `Victim->Survivor` carries none, so the relationship statement can never
+    // reach it and the entity cascade is the only path that can count it.
+    expect(await edgeSupportRowCount(stackId)).toBe(1);
+
+    const counted = await inTransaction((tx) => countRelationshipsRetiredBy(tx, stackId, forgotten));
+
+    // TWO, and the SPLIT is the assertion: `Stated->Target` by its own attribution, `Victim->Survivor`
+    // by the cascade alone. A count carrying only the direct arm answers 1 here, under-reporting an
+    // edge the deletion does retire — which the read back below settles as a fact, not a claim.
+    expect(counted).toBe(2);
+
+    await forget(stackId, forgotten);
+
+    expect(await edgeIds(stackId)).toEqual([unsupported.onBystanders]);
+  });
+});
+
 describe.skipIf(probe.skipReason !== false)("an entity retired while carrying an edge it never supported", () => {
   it("takes that edge by cascade, never by the relationship statement", async () => {
     const stackId = await newStack();
