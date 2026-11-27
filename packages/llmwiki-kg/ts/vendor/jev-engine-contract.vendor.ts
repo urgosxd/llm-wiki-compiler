@@ -207,12 +207,14 @@ if (MISSING_VARS.length > 0) {
  * The suite title, which must not claim a skip it did not make.
  *
  * Both arms are explicit: the skipping arm states the variable and the consequence,
- * and the running arm still says the invariants are unobserved here, because
- * executing this file locally does not by itself confirm them for anybody else.
+ * and the running arm says credentials are present and that the invariants are
+ * STRUCTURAL and were observed once on 2026-11-26, which is what the file header says.
+ * The title carries no observed value — a model id, label, band, probability or token
+ * count — because an expectation of that kind is exactly what this suite refuses to hold.
  */
 const SUITE_TITLE =
   MISSING_VARS.length === 0
-    ? "real TypeSafe System One vendor contract through the semantic engine (credentials present — invariants remain SPEC-DERIVED)"
+    ? "real TypeSafe System One vendor contract through the semantic engine (credentials present — invariants structural, observed once 2026-11-26)"
     : `real TypeSafe System One vendor contract through the semantic engine (${SKIP_REASON})`;
 
 /**
