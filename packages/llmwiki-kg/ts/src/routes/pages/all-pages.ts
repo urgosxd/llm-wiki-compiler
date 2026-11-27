@@ -7,6 +7,7 @@ import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
 import { getOrGeneratePage } from "../../core/page_generator.js";
+import { retirementClause } from "../../core/retirement-filter.js";
 import { resolveStackAuthority } from "../../core/stack-authority.js";
 import type { Database } from "../../db.js";
 import { apiError, toFastApiValidationError } from "../../errors.js";
@@ -29,6 +30,7 @@ async function readPageTargets(
   return tx.execute<PageTargetRow>(sql`
     select id, name from ontology_entities
     where stack_id = ${stackId} and confidence >= ${minConfidence}
+      ${retirementClause()}
     order by name
   `);
 }

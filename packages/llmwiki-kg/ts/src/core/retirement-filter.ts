@@ -11,11 +11,14 @@
  *
  * ## Why the predicate is stated once, here
  *
- * Thirty statements across twenty-three modules serve this graph: the AKS entity list, the name
+ * Forty-six of the forty-eight production read statements that name `ontology_entities` or
+ * `ontology_relationships` serve this graph: the whole census, minus the two `core/source-forget.ts`
+ * counts, which are deferred to the retraction work (T3) because those statements are replaced by the
+ * marking update and spliced then. The reads span the AKS entity list, the name
  * lookup, the recursive walk, the render payload, the page context, the RDF projection, the health
  * and lint denominators, and the consolidation lookups that decide whether a row already exists.
  * Every one of them answers a question about the same two tables, so a hand-written `retired_at is
- * null` in each is twenty-three places for the rule to drift — the entity list hiding a row the
+ * null` in each is forty-six places for the rule to drift — the entity list hiding a row the
  * export still ships, or a lint denominator counting a row no other read admits. The predicate is
  * therefore exported from here and spliced, the same discipline `quarantineClause`
  * (`core/lint/contradiction-quarantine-filter.ts`) holds for the contradiction hold.
@@ -86,12 +89,22 @@ import { sql } from "drizzle-orm";
  * - `"relationship"` — `from ontology_relationships relationship` (the health, lint and candidate reads);
  * - `"r"` — the recursive walk's `join ontology_relationships r` and the page context's edges;
  * - `"e"` — the page context's `join ontology_entities e`;
- * - `"from_entity"` / `"to_entity"` — the two inner endpoint joins in `core/health/attribution.ts`.
+ * - `"from_entity"` / `"to_entity"` — the two inner endpoint joins in `core/health/attribution.ts`;
+ * - `"ef"` / `"et"` — the two inner endpoint joins in `routes/reclassify/select.ts`, which reads the
+ *   relationship table as `r` and resolves each endpoint beside it.
  *
  * `edge` is deliberately absent: its only statement is one of the two in `core/source-forget.ts`,
  * which this task must not touch.
  */
-export type RetirementAlias = "entity" | "relationship" | "r" | "e" | "from_entity" | "to_entity";
+export type RetirementAlias =
+  | "entity"
+  | "relationship"
+  | "r"
+  | "e"
+  | "from_entity"
+  | "to_entity"
+  | "ef"
+  | "et";
 
 /**
  * The conjunction that makes a retired row absent.

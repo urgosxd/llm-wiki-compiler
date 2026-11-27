@@ -22,6 +22,7 @@ import { sql } from "drizzle-orm";
 
 import { complete } from "../../core/llm_clients.js";
 import { compareCodePoints } from "../../core/page_generator.js";
+import { retirementClause } from "../../core/retirement-filter.js";
 import type { Database } from "../../db.js";
 
 // ---------------------------------------------------------------------------
@@ -136,6 +137,7 @@ async function readSynthesisEntity(
   const rows = await tx.execute<SynthesisEntityRow>(sql`
     select name, type, classification_state, proposed_type, canonical_type
     from ontology_entities where id = ${entityId}
+      ${retirementClause()}
   `);
   return rows[0];
 }
@@ -247,6 +249,7 @@ export async function synthesizeOne(
 export async function fetchEntityNames(tx: Database, stackId: string): Promise<string[]> {
   const rows = await tx.execute<{ readonly name: string }>(sql`
     select name from ontology_entities where stack_id = ${stackId}
+      ${retirementClause()}
     order by name, id
   `);
   return rows.map((row) => row.name);

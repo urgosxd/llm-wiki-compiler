@@ -15,6 +15,7 @@ import type { Request, Response } from "express";
 
 import { MAX_EXTRACTION_CHARS } from "../../core/files.js";
 import type { ExtractionContract } from "../../core/graph-extraction.js";
+import { retirementClause } from "../../core/retirement-filter.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { KnownIdentity } from "../../core/identity/types.js";
 import type { Database } from "../../db.js";
@@ -256,6 +257,7 @@ export async function loadKnownIdentities(
     select id, identity_key, name
     from ontology_entities
     where stack_id = ${stackId}
+      ${retirementClause()}
     order by name, id
   `);
   return rows.map((row) => ({ id: row.id, identityKey: row.identity_key, name: row.name }));

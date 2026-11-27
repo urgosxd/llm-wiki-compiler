@@ -20,6 +20,7 @@
 
 import { sql } from "drizzle-orm";
 
+import { retirementClause } from "../../core/retirement-filter.js";
 import type { Database } from "../../db.js";
 
 /** One Stack's graph size, as both pipeline responses report it. */
@@ -44,9 +45,11 @@ export interface StackTotals {
 export async function stackTotals(tx: Database, stackId: string): Promise<StackTotals> {
   const entityTotals = await tx.execute<{ n: number }>(sql`
     select count(*)::int as n from ontology_entities where stack_id = ${stackId}
+      ${retirementClause()}
   `);
   const relationshipTotals = await tx.execute<{ n: number }>(sql`
     select count(*)::int as n from ontology_relationships where stack_id = ${stackId}
+      ${retirementClause()}
   `);
   return {
     entities: entityTotals[0]?.n ?? 0,

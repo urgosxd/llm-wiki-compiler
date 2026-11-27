@@ -17,6 +17,7 @@ import {
 } from "../../core/aks_serializers.js";
 import type { ExportEntityRow, ExportRelationshipRow } from "../../core/aks_serializers.js";
 import { resolveStackAuthority } from "../../core/stack-authority.js";
+import { retirementClause } from "../../core/retirement-filter.js";
 import type { StackRow } from "../../core/stack_resolver.js";
 import type { Database } from "../../db.js";
 import { AKSBundle, AKSDocumentSummary } from "../../dto.js";
@@ -185,6 +186,7 @@ async function loadExportEntities(
     from ontology_entities
     where stack_id = ${stackId}
       and ${aksConfidenceSql()} >= ${minConfidence}
+      ${retirementClause()}
       ${verifiedClause}
       ${typeClause}
       ${verdictClause(acceptedOnly)}
@@ -214,6 +216,7 @@ async function loadExportRelationships(
     where stack_id = ${stackId}
       and from_entity_id = any(${toPostgresArrayLiteral(entityIds)}::uuid[])
       and to_entity_id = any(${toPostgresArrayLiteral(entityIds)}::uuid[])
+      ${retirementClause()}
       ${verdictClause(acceptedOnly)}
     order by type, from_entity_id, to_entity_id
   `);

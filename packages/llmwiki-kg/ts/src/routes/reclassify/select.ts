@@ -43,6 +43,7 @@ import { normalizeCatalogName } from "../../core/catalog/names.js";
 import { loadStackCatalog } from "../../core/catalog/stack-catalog.js";
 import type { KnowledgeCandidate, RelationCandidate } from "../../core/candidates/types.js";
 import type { CandidateEvidence } from "../../core/classify/types.js";
+import { retirementClause } from "../../core/retirement-filter.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
 import type { TypeCatalog } from "../../core/catalog/types.js";
 import type { Database } from "../../db.js";
@@ -371,6 +372,7 @@ async function selectEntities(
            e.catalog_version, e.classifier_version, e.verified
     from ontology_entities e
     where e.stack_id = ${stackId} and ${skewCondition("e", options)}
+      ${retirementClause("e")}
     order by e.name, e.id
     limit ${options.limit + 1}
   `);
@@ -404,9 +406,10 @@ async function selectRelations(
            et.canonical_type as to_canonical_type,
            et.classification_state as to_classification_state
     from ontology_relationships r
-    join ontology_entities ef on ef.id = r.from_entity_id
-    join ontology_entities et on et.id = r.to_entity_id
+    join ontology_entities ef on ef.id = r.from_entity_id ${retirementClause("ef")}
+    join ontology_entities et on et.id = r.to_entity_id ${retirementClause("et")}
     where r.stack_id = ${stackId} and ${skewCondition("r", options)}
+      ${retirementClause("r")}
     order by r.predicate, r.id
     limit ${options.limit + 1}
   `);

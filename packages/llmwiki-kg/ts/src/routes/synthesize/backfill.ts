@@ -10,6 +10,7 @@
 import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
+import { retirementClause } from "../../core/retirement-filter.js";
 import { resolveStackAuthority } from "../../core/stack-authority.js";
 import type { Database } from "../../db.js";
 import { toFastApiValidationError } from "../../errors.js";
@@ -118,6 +119,7 @@ async function selectCandidates(
     where stack_id = ${stackId}
     ${entityIdFilter}
     ${missingFilter}
+    ${retirementClause()}
     order by name, id
   `);
 }

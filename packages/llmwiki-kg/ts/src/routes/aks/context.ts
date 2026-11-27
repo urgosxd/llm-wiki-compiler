@@ -32,6 +32,7 @@ import {
   type ClassificationColumns,
 } from "../../core/graph_read.js";
 import { quarantineClause } from "../../core/lint/contradiction-quarantine-filter.js";
+import { retirementClause } from "../../core/retirement-filter.js";
 import { toFastApiValidationError } from "../../errors.js";
 import { sendApiError, sendValidationError } from "./response.js";
 
@@ -359,6 +360,7 @@ async function loadCatalog(
     select name, type
     from ontology_entities
     where stack_id = ${stackId}
+      ${retirementClause()}
       ${verdictClause(acceptedOnly)}
       ${quarantineClause(stackId, "entity")}
     order by confidence desc, name, id
@@ -390,6 +392,7 @@ async function loadSelectedEntities(
       and lower(name) = any(${toPostgresArrayLiteral(
         entityNames.map((name) => name.toLowerCase()),
       )}::text[])
+      ${retirementClause()}
       ${verdictClause(acceptedOnly)}
       ${quarantineClause(stackId, "entity")}
     order by name, id
@@ -415,6 +418,7 @@ async function loadInternalRelationships(
     where stack_id = ${stackId}
       and from_entity_id = any(${toPostgresArrayLiteral(entityIds)}::uuid[])
       and to_entity_id = any(${toPostgresArrayLiteral(entityIds)}::uuid[])
+      ${retirementClause()}
       ${verdictClause(acceptedOnly)}
       ${quarantineClause(stackId, "relationship")}
     order by type, from_entity_id, to_entity_id

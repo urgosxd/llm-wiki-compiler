@@ -95,6 +95,7 @@ import {
 } from "../core/lint/finding-acceptances.js";
 import type { KgIdentifiedFinding } from "../core/lint/findings.js";
 import { lintKgStackWithContradictions } from "../core/lint/stored-contradictions.js";
+import { retirementClause } from "../core/retirement-filter.js";
 import { KG_MISSING_RELATION_RULE } from "../core/lint/missing-relation.js";
 import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../core/lint/relationship-consistency.js";
@@ -360,6 +361,7 @@ async function rowsNamed(database: Database, stackId: string, name: string): Pro
     select count(*)::int as total
     from ontology_entities
     where stack_id = ${stackId} and name = ${name}
+      ${retirementClause()}
   `);
   return rows[0]?.total ?? 0;
 }

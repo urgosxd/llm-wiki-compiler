@@ -11,6 +11,7 @@ import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
 import { pickEntityIdByName } from "../../core/graph_read.js";
+import { retirementClause } from "../../core/retirement-filter.js";
 import { resolveStackAuthority } from "../../core/stack-authority.js";
 import type { Database } from "../../db.js";
 import { apiError, toFastApiValidationError } from "../../errors.js";
@@ -52,6 +53,7 @@ async function findEntityId(
 async function readDescription(tx: Database, entityId: string): Promise<EntityDescriptionRow> {
   const rows = await tx.execute<EntityDescriptionRow>(sql`
     select name, description from ontology_entities where id = ${entityId}
+      ${retirementClause()}
   `);
   const result = rows[0];
   if (result === undefined) {
