@@ -115,12 +115,21 @@ human. Recorded only: do not guess, and do not change product code on this branc
 
 ## Tasks
 
-- T1 — create this feature document. Linked: S1-S5. Route: worker. Commit: (pending).
+- T1 — create this feature document. Linked: S1-S5. Route: worker. Commit: 03889950eda621e274b9387980309512288df54a.
 - T2 — the empirical go/no-go probe: seed entity and relationship rows against a throwaway
   Testcontainers Postgres, run `graphChangeFromCompile` → `edgesFor` → `selectCandidatePairs`, and
   assert whether the seeded rows yield at least one candidate pair after the `touchedEntityIds`
   filter. Answers ONE question with evidence. ZERO HTTP calls, ZERO `decide()` calls: it stops at the
-  pair list. If the answer is NO, stop — the design must change. Linked: S1-S3. Route: worker. Commit: (pending).
+  pair list. If the answer is NO, stop — the design must change. Linked: S1-S3. Route: worker.
+  Commit: d00ddc67e405773ca44b72567728468563ce119b (the admitted direction) and
+  0d264f8902640d3a977ac0c788c849bb06293b7b (the rejecting direction). DONE, and the answer is **GO**,
+  as measured: two `DEPENDS_ON` relationship rows sharing one subject and one type, with the subject
+  ALONE touched, yield `edges.length = 2` and `selection.totalCandidates = 1` after
+  `selectCandidatePairs`' `touchedEntityIds` filter; the rejecting case — a change naming a fourth
+  seeded entity that no stored row is incident to — yields `edges.length = 0` and
+  `selection.totalCandidates = 0`. Both cases assert that the two rows were stored
+  (`written.length = 2`) and that `touchedEntityIds` holds exactly the one id the case names, and both
+  stop at the pair list: HTTP calls `0`, `decide()` calls `0`.
 - T3 — (not on this branch) the end-to-end live test through `assessCommittedContradictions` with the
   real JEV client, as its own opt-in config per S4/S5. OUT OF SCOPE on this branch. Linked: S1-S5.
   Route: worker. Commit: (not on this branch).
@@ -158,3 +167,36 @@ not the refusal message shapes, which are at `:241-242`. The document cites `:80
 pairs)"; 200 + 200 is 400, and with the cap set to `1` the ceiling is 201 (1 edge + 200 node), since
 there is one engine run per change (`semantic-contradiction.ts:454`) and one `decide()` per admitted
 pair (`assess.ts:351`). S3 carries the verified numbers.
+
+L5 — T2 answered **GO**, as measured, not as an adjective: with two `DEPENDS_ON` rows sharing one
+subject and one type and the subject ALONE in the change set, `edgesFor` answered `edges.length = 2`
+and `selectCandidatePairs` answered `selection.totalCandidates = 1` — the `touchedEntityIds` filter
+admitted the pair. The rejecting direction, a change naming a fourth seeded entity that no stored row
+is incident to, answered `edges.length = 0` and `selection.totalCandidates = 0`. Both cases assert
+`written.length = 2` and a `touchedEntityIds` list of exactly one id, and both stop at the pair list:
+no JEV client, no `assessSemanticConflict`, no `runContradictionEngine`, no
+`assessCommittedContradictions`, so HTTP calls `0` and `decide()` calls `0`. Commits `d00ddc67`
+(admitted) and `0d264f89` (rejecting).
+
+L6 — Facts the follow-up depends on, each verified before being written here.
+(a) `origin/main` in this checkout is a STALE ref: `git rev-list --count origin/main..main` answers
+`582` and `git rev-list --count main..origin/main` answers `0`, so the branch base is local `main` =
+`43704e16b17385f36dc1b6d41f20e15e50f15cc6`, which is also `git merge-base HEAD main`. A gate that
+derives its base from `origin/main` compares against `6b1144cc`, 582 commits of unrelated history; the
+pre-commit fallow hook therefore re-bases itself on local `main` and says so.
+(b) The S3 ceilings were independently re-verified: `DEFAULT_MAX_CANDIDATE_PAIRS = 200`
+(`candidates.ts:84`) and `DEFAULT_MAX_NODE_PAIRS = 200` (`node-candidates.ts:75`), so a configured cap
+of `1` still permits 1 edge pair + 200 node pairs = **201** billed `decide()` attempts, and the
+defaults permit 200 + 200 = **400**.
+(c) `201` and `400` are CEILINGS and not exact counts: nothing is declared functionally single-valued
+— `FUNCTIONAL_RELATION_TYPES` is `[]` (`core/lint/functional-relation-types.ts:73`) — so a declared
+multi-valued predicate suppresses an edge assessment instead of billing it, and the cap bounds a spend
+rather than predicting one.
+
+L7 — An independent verifier returned ACCEPT WITH NOTES on T2. Both notes are closed in commits, and
+neither closure touched product code, config, the vendor suite or the default collection. Closed by
+`0d264f89`: the probe proved ADMISSION but not REJECTION, so the rejecting case was added to the same
+`describe` over the same seed, differing only in which entity the change names. Closed by the document
+commit that follows it: the record, which still carried `(pending)` commit fields and no measured
+outcome — `## Tasks` now carries T1's SHA and T2's numbers, and `L5`/`L6` hold the evidence and the
+verified base facts above.
