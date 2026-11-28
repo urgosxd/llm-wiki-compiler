@@ -296,3 +296,52 @@ A pin that cannot assert a property is decoration; this one half could, and half
 L12 — COMMITS, and the post-commit re-run. The document is committed as 54166853 and the structural
 change as ce7b1db2. `fallow:ci` was vacuous before those commits (merge-base was HEAD, so it compared
 nothing); re-run afterwards it reports: Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since main (verdict pass; 0 dead-code, 0 complexity, 0 duplication inherited, not counted)
+
+L13 — REBASE onto a moved main, and the evidence RE-TAKEN on the new base.
+
+The branch was cut at `a36af3a2`. Main moved twice, to `4bdc9fe4` — twelve commits, among them the
+retirement filter that splices `retirementClause` into the core graph reads. The file intersection was
+stated as evidence BEFORE the replay: `git diff --name-only a36af3a2..4bdc9fe4` (35 files) against
+`a36af3a2..HEAD` (5 files), reconciled with `comm -12` = EMPTY. Main did touch the ingest route
+(`routes/ingest/request.ts`, `routes/ingest/stack-totals.ts`) and the `core/lint/` directory (the four
+deterministic rules), but no file this branch touches.
+
+The replay was clean: no conflict of any kind, no `--skip`, no `-X`, no amend. All three commits
+replayed with identical patch-ids (`bfa363f3`, `07f75780`, `9580fce0`), so the content is byte-identical
+and only the base moved: `54166853` -> `61d76ec5`, `ce7b1db2` -> `bac98c3e`, `e7dcfe21` -> `9b95fc5f`.
+
+Post-replay, measured on the new base and reported separately from the pre-rebase runs: `gates:static`
+exit 0, all six gates ok (tsc 8.4s, typecheck:kg 9.5s, typecheck:tests 21.3s, fallow:ci 3.0s,
+fallow:kg 1.3s, lint 15.3s). `fallow:ci` is NOT vacuous on this base: it compared the real delta against
+local main and reported "0 dead-code, 0 complexity, 0 duplication introduced since main". `build` exit 0.
+
+The row dump was RE-TAKEN on THREE trees, because the earlier hash was measured against a base that no
+longer exists and main's retirement filter edits exactly the reads this scenario exercises: BEFORE
+`a36af3a2`, MAIN `4bdc9fe4` WITHOUT this change, OURS `9b95fc5f` WITH it. All three normalize to the SAME
+sha256, `390d24da1207c5ee91cdb89e4ff8b429f1d34fe91e0e882fc8dc601d6c217007`, and two independent OURS runs
+agree. So the hash did not move, and that is ATTRIBUTED rather than assumed: the three-way equality says
+the delta is zero, which is a stronger statement than our change being invisible against the old base
+alone — main's clause is spliced into the deterministic rules and the neighbourhood read, and this
+scenario's rows pass through them unchanged. The 108-file / 525-test contradiction+ingest surface is
+green on the rebased tree (exit 0, 0 failed, 0 skipped), and the invariant holds: 4 transactions, `[0]`
+open at the billed call, exactly one billed request.
+
+One measurement note kept for the record: MAIN's first dump run used a symlinked `node_modules` and broke
+`test/artifact/bundle-engine.test.ts` on `@repo/kg` resolution; re-measured with a real copy of the
+`node_modules` trees and a forced rebuild, it normalized to the same hash. The methodology was fixed, the
+result did not depend on it.
+
+L14 — TWO RULINGS recorded, and both are about NOT doing something.
+
+(a) F4 — the five test files whose comments cite now-stale `compile-chunks.ts` line numbers — is ACCEPTED
+DEBT, deliberately not fixed. The load-bearing evidence of this slice is that the ONLY test file
+differing is the authorised pin; editing five files for five comment numbers would destroy that evidence
+in order to buy accurate citations. Line numbers in this repository are commit-anchored, so they rot by
+design: the citation was true when written, and no assertion reads it.
+
+(b) The third new file, `routes/ingest/compile-stages.ts`, is accepted although it was not enumerated in
+the allowed edit surfaces in advance. S8's extract-first remedy authorised extraction and this IS that
+remedy applied: the phase bodies alone took `compile-chunks.ts` to 429 effective lines against a limit of
+399, and the extraction is the reason the ceiling file SHRANK to 352, not the reason it grew. The rule
+this establishes: an extraction that was not pre-enumerated is acceptable when it makes the ceiling file
+smaller, and unacceptable when it is a way to avoid extracting.
