@@ -1,0 +1,44 @@
+# KG DOCX ingestion — honest failure reporting and markdown-equivalent DOCX conversion
+
+Feature: fix the three defects that made a DOCX upload look like an unsupported binary dump on the KG server surface, and make a `.docx` produce the same downstream outcome as an equivalent `.md`.
+Owner: Lead. Branch: `fix/kg-docx-ingestion`. Base commit: `a64161dc`.
+
+## Specs
+
+**S1 — The 415 message promises a roadmap this surface does not own.** At base commit `a64161dc`, `packages/llmwiki-kg/ts/src/routes/ingest/request.ts:296-298` returns this body verbatim:
+
+```text
+Document is not UTF-8 text. Binary format support (PDF, DOCX) is planned for a later release.
+```
+
+The claim is false at this same commit: the repo ships a working DOCX converter at `packages/wiki/src/ingest/docx.ts:74`. The message must state only what is true on this surface, and must not name a format as unsupported when another surface of this repo supports it.
+
+**S2 — The upload accepts silently what the ingest will refuse.** `packages/llmwiki-kg/ts/src/routes/documents/upload.ts:171-173` computes `tryDecodeAsText(file.data)` and discards the `null` result into `{truncated:false, originalLength:null}`; `:250` then answers **201**. A caller must learn at upload time that this surface cannot read the file's content, instead of discovering it later as a 415.
+
+**S3 — The phase-one counters are indistinguishable from a real zero.** `packages/llmwiki-kg/ts/src/routes/ingest/pipeline.ts:130-141` reports `entities_extracted: 0` and `relationships_extracted: 0` before `compile` runs, so every successful first-phase ingest — Markdown included — reports zero extracted entities. A client must be able to tell "not computed yet" from a real zero, and no number may be invented.
+
+**S4 — A `.docx` must flow like the equivalent `.md`.** User requirement, quoted verbatim: "to be checked that docx converts to markdown, the source is saved as markdown, and the flow is the same." A `.docx` whose content equals a `.md` source must yield the same observable downstream outcome on the KG surface: same chunk presence, same chunk text, retrievable. The DOCX path is not a special path; it is the markdown path fed by a converter.
+
+**S5 — One converter, and no boundary crossed.** The gate forbids `wiki -> kg` and `kg -> wiki` (`eslint.config.mjs:151-152,173-176`, and its KG half `:223-227`). The converter must live in a package both sides already declare — `@repo/foundation` (`packages/wiki/package.json:48`, `packages/llmwiki-kg/ts/package.json:41`) — published through its enumerated subpath `exports` map (`packages/foundation/package.json:12-19`). A second `mammoth` call site is a defect, not a shortcut.
+
+**S6 — Additive only, no schema migration.** The upload signal of S2 and the counter honesty of S3 are additive response fields. `documents` / `document_ingests` semantics are untouched. If either fix can only be done with a column, stop and report instead.
+
+## Tasks
+
+| ID | Specs | Description | Route |
+| --- | --- | --- | --- |
+| T1 | — | Write this feature document. | worker |
+| T2 | S1 | Make the 415 body state the truth on this surface; RED test first. | worker |
+| T3 | S2, S6 | Additive upload-response field carrying the discarded `tryDecodeAsText` signal; RED test first. | worker |
+| T4 | S3, S6 | Additive field marking phase-one counters as not-yet-computed; real count stays real; RED test first. | worker |
+| T5 | S5, S4 | One DOCX-to-markdown converter in `@repo/foundation` as a new subpath export; `packages/wiki` delegates to it instead of calling `mammoth` itself. | worker |
+| T6 | S4, S1 | KG decode seam: attempt DOCX conversion before refusing; distinct message for a DOCX that cannot be read; same-flow `.docx` vs `.md` test. | worker |
+| T7 | all | Mandated gates, scope reported per gate. | Lead + verifier |
+
+## Log
+
+**L1 — the reported symptom, verbatim from the assignment.** "A user uploaded a `.docx`. Search returned nothing relevant and the knowledge graph extracted no entities. They concluded DOCX is unsupported and gets stored as a binary dump."
+
+**L2 — Manager scope clarification, quoted verbatim.** The user states: markdown ingestion works end to end, they have tested it. "to be checked that docx converts to markdown, the source is saved as markdown, and the flow is the same."
+
+**L3 — Manager acceptance rule for S4.** The same-flow test is not "the DOCX was accepted": one `.docx` carrying a heading, a bulleted list and a table plus one `.md` with equivalent content must assert the SAME observable outcome for both; where markdown structure survives, assert it survives; where the converter flattens it, assert what is true and record the flattening as a known limitation rather than writing a test that hides it.
