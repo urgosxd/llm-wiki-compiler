@@ -184,6 +184,12 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(postgres@3.4.9)
+      mammoth:
+        specifier: ^1.13.0
+        version: 1.13.0
+      turndown:
+        specifier: ^7.2.0
+        version: 7.2.4
 
   packages/llmwiki-kg/ts:
     dependencies:

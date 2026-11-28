@@ -15,7 +15,8 @@
     "./stack-migration": "./src/stack-migration.ts",
     "./extraction-request-cap": "./src/extraction-request-cap.ts",
     "./health-report": "./src/health-report.ts",
-    "./contradiction-key": "./src/contradiction-key.ts"
+    "./contradiction-key": "./src/contradiction-key.ts",
+    "./docx-to-markdown": "./src/docx-to-markdown.ts"
   },
   "imports": {
     "#stack-id": "./src/stack-id.ts",
@@ -29,6 +30,8 @@
     "node": ">=24"
   },
   "dependencies": {
-    "drizzle-orm": "^0.45.4"
+    "drizzle-orm": "^0.45.4",
+    "mammoth": "^1.13.0",
+    "turndown": "^7.2.0"
   }
 }

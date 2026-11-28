@@ -145,10 +145,14 @@ curl -X POST http://localhost:8000/stacks/$STACK_ID/documents/$DOC_ID/ingest
 curl -X POST http://localhost:8000/stacks/$STACK_ID/documents/$DOC_ID/compile
 ```
 
-The ingest response reports `chunks_created` and, by design, zero entities and zero
-relationships: an ingest that has not been compiled is the normal state, not an error.
-The compile response reports how many entities and relationships the model extracted
-from the stored chunks, and how many rows the Stack holds afterwards.
+The ingest response reports `chunks_created`, and its `entities_extracted` and
+`relationships_extracted` are **phase-one placeholders**: they stay `0` until you run
+`POST /stacks/{stack_id}/documents/{doc_id}/compile`, which nothing calls for you. The
+`extraction_pending: true` in that response is what says the counters were *not computed* —
+it is not a claim that the document holds no entity. The compile response reports how many
+entities and relationships the model actually extracted from the stored chunks, how many
+rows the Stack holds afterwards, and `extraction_pending: false`, so a `0` there is a
+computed zero.
 
 **5. Query it in natural language:**
 
@@ -264,9 +268,12 @@ POST   /stacks/{stackId}/documents/{doc_id}/compile    extract the graph from th
 Ingest and compile are two separate phases, the same way the wiki works. `ingest` reads
 the file, chunks it, embeds each chunk and writes `document_chunks` — nothing else: no
 extraction call, no `ontology_entities` or `ontology_relationships` row, and an
-`entities_extracted` of `0` in the response. `compile` reads those stored chunks back and
+`entities_extracted` of `0` in the response, flagged `extraction_pending: true` because
+that counter was not computed. `compile` reads those stored chunks back and
 runs the LLM pipeline over them — extraction, the optional description synthesis and
-classification — then consolidates the result into the graph.
+classification — then consolidates the result into the graph and answers
+`extraction_pending: false`. An ingested-but-uncompiled document therefore has
+retrievable text and an empty graph, which is a state, not a failed extraction.
 
 The compile is per document and always explicit. No scheduler, no compile-on-upload, no
 background watcher and no lint triggers it; a Stack whose documents are ingested but not
