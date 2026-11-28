@@ -23,6 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DimensionsPort } from "../../sdk/core-types.js";
 import type { CommittedWrite, Dimension, DimensionInput, DimensionName, PreparedWrite } from "../../dimensions/types.js";
+import { classifyDocumentThreats } from "./classify-document.js";
 
 /** One project root and the source file to ingest, both inside one scratch parent. */
 export interface IngestProject {
@@ -70,6 +71,12 @@ export async function makeProject(body: string, name = "wired-doc.md"): Promise<
  * Real enough to let the coordinator run its transaction, empty enough to keep a probe in the unit
  * tier: the facts under test are what the SERVICE reports, not what a page store stores.
  *
+ * It reports the document-scoped lint the SHIPPED dimension reports from the same place, because a
+ * double that reported nothing would make the one-document/two-authorities parity pin compare the
+ * file authority against silence, and "the row path linted" is not a fact a double may answer `[]`
+ * to. The producer is the same function the shipped dimension calls, so the two cannot disagree
+ * about which rule this document earns.
+ *
  * @param root - The project root the projection is reported under.
  * @param slug - The artifact's slug, so a probe can read the path it was given.
  * @param commits - Recorder for the commits, when a case asserts the write happened exactly once.
@@ -82,12 +89,14 @@ export function okWikiDimension(root: string, slug: string, commits: DimensionNa
       unchanged: false,
       handle: { input, slug, writeStatus: "created" },
     }),
-    commit: async (): Promise<CommittedWrite> => {
+    commit: async (prepared: PreparedWrite): Promise<CommittedWrite> => {
       commits.push("wiki");
+      const { input } = prepared.handle as { readonly input: DimensionInput };
       return {
         idempotencyKey: `${slug}-wiki`,
         summary: "wiki:created",
         writeStatus: "created",
+        findings: classifyDocumentThreats(input),
         afterCommit: async () => ({ artifactPath: path.join(root, "sources", `${slug}.md`) }),
       };
     },

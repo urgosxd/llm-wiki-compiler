@@ -14,17 +14,19 @@
  * are all non-blocking and asserts a `proceed` decision arrives WITH its findings. Before this task that verdict was
  * computed and discarded, which is why a passing run was indistinguishable from no lint at all.
  *
- * ## Why the absent case goes through the coordinator
+ * ## Why the absent case now composes NO dimension
  *
- * The service now supplies a default classifier, so "no classifier was supplied" is only reachable
- * one level down, by calling `ingestDimensions` with no options — which is exactly the shape the
- * CLI, the MCP server and the host's job runner had before this task. The observation must be
- * ABSENT there, not an empty object: a run where lint did not execute has to stay distinguishable
- * from a run where lint executed and found nothing.
+ * An observation is absent exactly when NOTHING linted, and on the row path that state is no longer
+ * reachable by omitting the classifier: the wiki dimension reports this document's lint from its own
+ * `commit` (`odd/tasks/wiki-lint-after-compile.md` S1), so a run whose only dimension is `wiki`
+ * always carries one. The distinction the record must keep is still pinned — `{decision, findings:
+ * []}` says lint RAN and found nothing, while an absent field says nobody looked — and the case below
+ * reaches it by composing no dimension at all, which is the one remaining shape with no producer.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { lintVerdict } from "@repo/foundation";
+import { lintVerdict, type DatabaseHandle } from "@repo/foundation";
 import { createDimensionsDatabase, ingestDimensions } from "../../dimensions/index.js";
+import type { IngestLintObservation } from "../../dimensions/coordinator.js";
 import type { DimensionInput } from "../../dimensions/types.js";
 import type { LintResult } from "../../linter/types.js";
 import { classifyDocumentThreats } from "./classify-document.js";
@@ -80,37 +82,88 @@ describe("the observation a proceeding run carries (S2)", () => {
     const outcome = await runService(root, source, { classifyThreats: () => [nonBlockingFinding()] });
 
     expect(outcome.lint?.decision).toBe("proceed");
-    expect(outcome.lint?.findings.map((finding) => finding.rule)).toEqual(["fixture-medium"]);
+    // BOTH producers are in the report, in the fold's own order — the caller's classifier first,
+    // then the wiki dimension's post-compile lint (`odd/tasks/wiki-lint-after-compile.md` S1). The
+    // claim of this case is the FIRST entry: what a caller supplies still reaches the caller.
+    expect(outcome.lint?.findings.map((finding) => finding.rule)).toEqual([
+      "fixture-medium",
+      MALFORMED_RULE,
+    ]);
   }, 30_000);
 
-  it("omits the observation when no classifier was supplied", async () => {
+  it("carries the wiki dimension's own lint when no classifier was supplied", async () => {
     const { root } = await makeProject(BODY);
-    const input: DimensionInput = {
-      source: "https://example.test/wired.md",
-      title: "Wired",
-      document: `---\ntitle: Wired\n---\n${BODY}`,
-      body: BODY,
-    };
-    const dimensionsDb = createDimensionsDatabase(process.env);
 
-    try {
-      const outcome = await ingestDimensions(dimensionsDb.db, STACK_ID, input, [okWikiDimension(root, "wired-doc")]);
+    const outcome = await withCoordinator((db) =>
+      ingestDimensions(db, STACK_ID, wiredInput(), [okWikiDimension(root, "wired-doc")]),
+    );
 
-      expect(outcome).not.toHaveProperty("lint");
-    } finally {
-      await dimensionsDb.close();
-    }
+    // The producer moved: an absent classifier used to mean an absent observation, and now the
+    // wiki dimension's post-compile lint is what the caller receives.
+    expectOneMalformedFinding(outcome);
+  }, 30_000);
+
+  it("omits the observation when nothing linted at all", async () => {
+    // No classifier and no dimension: no linter ran, so there is nothing to observe, and an empty
+    // observation would conflate that with a document lint found nothing in.
+    const outcome = await withCoordinator((db) => ingestDimensions(db, STACK_ID, wiredInput(), []));
+
+    expect(outcome).not.toHaveProperty("lint");
   }, 30_000);
 });
+
+/**
+ * Assert the observation ONE document with one malformed marker earns.
+ *
+ * Spelled once because two cases now make that claim from two doors - the service and the
+ * coordinator - and a second copy of the pair is how one of them silently stops checking the rule.
+ *
+ * @param outcome - What one run reported.
+ */
+function expectOneMalformedFinding(outcome: { readonly lint?: IngestLintObservation }): void {
+  expect(outcome.lint?.decision).toBe("proceed");
+  expect(outcome.lint?.findings.map((finding) => finding.rule)).toEqual([MALFORMED_RULE]);
+}
+
+/**
+ * Run one coordinator-direct ingest on a real dimensions handle, closing it afterwards.
+ *
+ * @param body - The case, given the handle `ingestDimensions` opens its transaction on.
+ * @returns Whatever the case produced.
+ */
+async function withCoordinator<T>(body: (db: DatabaseHandle) => Promise<T>): Promise<T> {
+  const dimensionsDb = createDimensionsDatabase(process.env);
+  try {
+    return await body(dimensionsDb.db);
+  } finally {
+    await dimensionsDb.close();
+  }
+}
+
+/**
+ * The input one coordinator-direct run is judged on.
+ *
+ * @returns The document, its frontmatter and the source identity the finding names.
+ */
+function wiredInput(): DimensionInput {
+  return {
+    source: "https://example.test/wired.md",
+    title: "Wired",
+    document: `---\ntitle: Wired\n---\n${BODY}`,
+    body: BODY,
+  };
+}
 
 describe("the default classifier on the production path (S1)", () => {
   it("runs the wiki classifier on an ingest that supplies no run options", async () => {
     const { root, source } = await makeProject(BODY);
 
+    // PRESERVE: the observation a production ingest carries is exactly what it carried before the
+    // producer moved, because the wiki dimension reports the SAME document-scoped rule over the same
+    // input. Only the lane that computes it changed.
     const outcome = await runService(root, source);
 
-    expect(outcome.lint?.decision).toBe("proceed");
-    expect(outcome.lint?.findings.map((finding) => finding.rule)).toEqual([MALFORMED_RULE]);
+    expectOneMalformedFinding(outcome);
     expect(outcome.lint?.findings[0]?.file).toBe(source);
   }, 30_000);
 });

@@ -79,15 +79,19 @@ export interface IngestTextInput { title: string; text: string; source?: string 
 /**
  * What a caller may say about the FINDINGS of one ingest run.
  *
- * S1 needs the ingest to refuse on a threat, and the thing that produces threats is a classifier —
- * the coordinator's own `classifyThreats` option, forwarded here through one pass-through seam so a
+ * The coordinator's own `classifyThreats` option, forwarded here through one pass-through seam so a
  * caller can supply findings without this service knowing how they are produced.
  *
- * NO PRODUCTION CALLER HAS TO SUPPLY IT, because this service defaults it: {@link coordinatorOptions}
- * passes the wiki dimension's OWN classifier, `classifyDocumentThreats`, whenever this option is
- * absent, so the linter runs on every ingest instead of the coordinator falling through to `[]`.
- * This option is therefore the OVERRIDE, and it wins over that default because a caller (and the
- * fixtures that pin a threat) decide the report themselves.
+ * NO PRODUCTION CALLER HAS TO SUPPLY IT, and what an absent value means differs per authority:
+ *
+ *   - the ROW authority's wiki lint is produced by the wiki dimension itself, after its own compile
+ *     (`dimensions/wiki/store-dimension.ts`), so an absent classifier costs no finding there: the
+ *     dimension reports this document's lint either way. What the option still means on that path is
+ *     "judge these findings too", and its report is folded WITH the dimension's — which is why this
+ *     service no longer installs a default there. A default classifier beside the dimension's own
+ *     report would report one document's finding twice;
+ *   - the FILE authority runs no dimension at all, so the default stays the only producer there and
+ *     {@link threatClassifierOf} keeps installing it.
  *
  * Both values are synchronous and document-scoped on purpose: `classifyThreats` is
  * `(input: DimensionInput) => readonly LintResult[]`, so it can answer about the ONE document being
@@ -473,8 +477,9 @@ async function ingestAsFiles(
  *
  * @param root - Project root; `sources/` is resolved against it.
  * @param input - Title, full markdown, and source identity.
- * @param runOptions - What the caller says about this run's findings; the classifier is selected
- *   through the SAME {@link threatClassifierOf} the row-backed path uses.
+ * @param runOptions - What the caller says about this run's findings, classified through this
+ *   authority's own selection ({@link threatClassifierOf}): with no dimension to compile, the file
+ *   authority is the one place where an absent classifier still has to mean "run the default".
  * @returns Where the source landed, whether it changed, and the lint observation it earned.
  */
 async function writeAsFiles(
@@ -586,10 +591,11 @@ async function writeToDimensions(
       //
       // THIS ROUTE CLASSIFIES ITS DOCUMENT. The no-Stack authority used to return before any
       // classification existed, so an ingest that wrote a file bypassed the linter entirely; it now
-      // uses the SAME classifier selection the row-backed path uses ({@link threatClassifierOf}) and
-      // judges the report through the coordinator's OWN derivation, so one document produces one
-      // observation whichever authority wrote it. Reported and never blocking: a classifier's
-      // findings are wiki-origin, so this route still cannot refuse a run.
+      // classifies through {@link threatClassifierOf} and judges the report through the coordinator's
+      // OWN derivation, so one document produces one observation whichever authority wrote it. The
+      // classifier default is still installed HERE and not on the row path, because this route has
+      // no dimension to produce the lint after its compile. Reported and never blocking: a
+      // classifier's findings are wiki-origin, so this route still cannot refuse a run.
       if (authority.kind === "file") return await writeAsFiles(root, input, runOptions);
       observer?.ingest.stage("committing");
       return await ingestIntoStack(dimensionsDb, authority.stackId, { root, input, env, observer, port, runOptions });
@@ -621,9 +627,9 @@ async function writeToDimensions(
  * refusal (S1, S4) and the suppressor owns the memory of a decision (S5), and both belong to this
  * layer because it is the one that owns the stores. The coordinator only awaits them.
  *
- * The CLASSIFIER is the third value, and it is the one with a default: see
- * {@link IngestRunOptions} and the call below for why a caller-only seam would leave the wiki
- * linter unrun on every production ingest.
+ * The CLASSIFIER is the third value, and it is forwarded, never defaulted: see
+ * {@link IngestRunOptions} and the call below for why the default moved to the ONE authority that
+ * has no dimension to produce the lint itself.
  *
  * @param root - Project root the pending records and acceptances live under.
  * @param observer - The job observer, when a job is driving this run.
@@ -644,29 +650,30 @@ function coordinatorOptions(
     // report and runs the verdict on what comes back, so an accepted finding stops refusing an
     // ingest of a different source while a stale one still does.
     suppressResolved: suppressAccepted(root),
-    // THE DEFAULT IS WHY LINT RUNS AT ALL. Every production caller of this service passes no run
-    // options -- the host's job runner and its `ingestSource` both call it with the arguments they
-    // already had -- so a caller-only seam would leave the coordinator's `?? []` in place and the
-    // wiki linter would never run. A classifier the caller supplies still WINS over this, which is
-    // what the fixtures that pin a threat depend on.
+    // NO DEFAULT HERE, and that is the point: the wiki dimension reports this document's own lint
+    // from its `commit`, so a default classifier installed BESIDE it would make two producers for
+    // one document and report every finding twice. An absent value leaves the coordinator's
+    // `undefined`, which is the honest answer on this path -- the dimension is the producer, and the
+    // lint observation stays present because a `wiki` dimension ran (`dimensions/coordinator.ts`).
     //
-    // ONE SELECTION FOR TWO AUTHORITIES: this is the expression the file-authority branch
-    // classifies with too (see {@link threatClassifierOf}), so the two cannot drift about who has
-    // to look at the document.
-    classifyThreats: threatClassifierOf(runOptions),
+    // A classifier the CALLER supplies still travels, unchanged and unfolded, and is the seam the
+    // fixtures that pin a threat depend on.
+    ...(runOptions.classifyThreats === undefined
+      ? {}
+      : { classifyThreats: runOptions.classifyThreats }),
   };
 }
 
 /**
- * THE classifier one run classifies with — the single selection BOTH authorities share.
+ * THE classifier the FILE authority classifies with — its default, spelled once.
  *
- * A caller's `classifyThreats` wins, and otherwise the wiki dimension's own linter runs. Spelled
- * once because the two authorities must classify the same document the same way: a second copy of
- * `?? classifyDocumentThreats` is a second answer to "did anyone look at this document", which is
- * the drift this feature exists to end.
+ * A caller's `classifyThreats` wins, and otherwise the document-scoped wiki rule runs. The row
+ * authority does NOT come through here any more: its wiki dimension produces the lint from its own
+ * `commit`, and calling this on that path would give one document two producers. Signatures agree by
+ * construction rather than by a second `?? classifyDocumentThreats` in {@link writeAsFiles}.
  *
  * @param runOptions - What the caller says about this run's findings.
- * @returns The classifier this run uses, over one `DimensionInput`.
+ * @returns The classifier this authority uses, over one `DimensionInput`.
  */
 function threatClassifierOf(runOptions: IngestRunOptions): (input: DimensionInput) => readonly LintResult[] {
   return runOptions.classifyThreats ?? classifyDocumentThreats;
@@ -789,12 +796,12 @@ function ingestResultOf(
  * @param port - The dimensions, injected by the caller that owns them. Omitted means
  *   "resolve internally", exactly as before; see {@link writeToDimensions}.
  * @param runOptions - What this run's caller says about its findings; forwarded unchanged and
- *   absent for every caller that has nothing to say, in which case the wiki dimension's own
- *   classifier is used.
+ *   absent for every caller that has nothing to say, in which case the row authority's wiki
+ *   dimension reports the document's lint and the file authority falls back to its own default.
  * @returns The saved filename, character count and write status, plus the report when
  *   dimensions ran. `dimensions` is absent in the file-authority mode, which performs no
  *   dimension commit and therefore reports nothing rather than inventing a reason. `lint` is the
- *   run's lint observation, absent whenever no classifier ran.
+ *   run's lint observation, absent only when no classifier ran AND no dimension reported one.
  * @throws {LockBusyError} When another mutation holds the project lock.
  */
 export async function ingestSourceWithDimensions(

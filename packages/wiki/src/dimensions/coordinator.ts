@@ -197,12 +197,11 @@ export interface IngestDimensionsOptions {
   /**
    * Classify this ingest's own findings, which join the report the fold judges.
    *
-   * THE WIKI INGEST SERVICE SUPPLIES ONE ON EVERY RUN, and that is what makes the field do
-   * anything: `services/ingest/service.ts` defaults it to the wiki dimension's own
-   * `classifyDocumentThreats` (`services/ingest/classify-document.ts`), so the linter runs on the
-   * production path instead of the seam below falling through to `[]`. A SUPPLIED classifier still
-   * wins over that default, because a caller (and the fixtures that pin a threat) decide the report
-   * themselves.
+   * IT IS AN OVERRIDE ON THE ROW PATH, NOT THE PRODUCER: the wiki dimension reports this
+   * document's lint from its own `commit`, after its compile, and `services/ingest/service.ts` no
+   * longer installs a default here. A default beside the dimension's own report would give one
+   * document two producers, and every finding would be reported twice. What a supplied classifier
+   * adds is a report the caller decides; the service forwards it unchanged.
    *
    * REPORT-ONLY, and that is the human's rule rather than a present gap: a classifier is the wiki
    * linter's output, so what it returns is wiki-origin ({@link CLASSIFIER_DIMENSION}), and a
@@ -211,10 +210,9 @@ export interface IngestDimensionsOptions {
    * ({@link IngestLintObservation}), and the run still commits.
    *
    * No production wiki rule declares `HIGH` today (the threat axis reads `LOW` at every severity,
-   * because a deterministic finding asks nobody), so what the default classifier returns proceeds;
-   * the fixtures in
-   * `test/lint-threat-blocking.test.ts` are the suppliers that declare one, which is how the
-   * report-only rule is observable at all. An absent field means `[]`, and an empty report adds
+   * because a deterministic finding asks nobody), so what a classifier returns proceeds; the
+   * fixtures in `test/lint-threat-blocking.test.ts` are the suppliers that declare one, which is how
+   * the report-only rule is observable at all. An absent field means `[]`, and an empty report adds
    * nothing to the fold.
    *
    * The classifier CLASSIFIES and never writes: it receives the input and returns findings.
@@ -818,12 +816,13 @@ interface VerdictFold {
    */
   readonly classifierFindings: readonly DimensionFinding[];
   /**
-   * Whether a classifier was supplied at all, which is NOT the same fact as what it returned.
+   * Whether a linter ran at all, which is NOT the same fact as what it returned.
    *
-   * A classifier that ran and found nothing is an observation ("lint ran over this document and
-   * nothing was reported"); a run with no classifier is no observation at all, and the caller must
-   * be able to tell them apart. The classifier's findings cannot answer this - `[]` is both shapes -
-   * so the fact travels here, from the one place that knows whether the option was supplied.
+   * A linter that ran and found nothing is an observation ("lint ran over this document and nothing
+   * was reported"); a run where nothing linted is no observation at all, and the caller must be able
+   * to tell them apart. Findings cannot answer this - `[]` is both shapes - so the fact travels here,
+   * from the one place that knows: a classifier was supplied, or a `wiki` dimension ran (it always
+   * lints from its own `commit`).
    */
   readonly lintRan: boolean;
   /** The caller's suppression filter, or `undefined` for none. */
@@ -859,20 +858,19 @@ interface VerdictFold {
  *
  * ## What it hands back
  *
- * The observation the settled run carries to its caller, or `undefined` when no classifier was
- * supplied and lint therefore never ran. It is produced HERE because this is the one place the
- * post-review report and the verdict over it exist: a caller that recomputed either would be a
- * second gate with its own idea of what was reviewed.
+ * The observation the settled run carries to its caller, or `undefined` when nothing linted. It is
+ * produced HERE because this is the one place the post-review report and the verdict over it exist:
+ * a caller that recomputed either would be a second gate with its own idea of what was reviewed.
  *
- * An EMPTY folded report still answers when a classifier ran - `{ decision: "proceed", findings: []
- * }` is "lint ran and found nothing", which is not the `undefined` a classifierless run answers -
+ * An EMPTY folded report still answers when a linter ran - `{ decision: "proceed", findings: [] }`
+ * is "lint ran and found nothing", which is not the `undefined` a run where nothing linted answers -
  * and no suppression hook is consulted for it, because {@link reviewedFindings} returns before it
  * for an empty report.
  *
  * @param stackId - The Stack this ingest is writing to.
  * @param runs - Dimensions this ingest committed on this transaction, in canonical order.
- * @param fold - The classifier's findings, whether one ran, and the two caller hooks.
- * @returns The lint observation this run carries, or `undefined` when no classifier was supplied.
+ * @param fold - The classifier's findings, whether any linter ran, and the two caller hooks.
+ * @returns The lint observation this run carries, or `undefined` when nothing linted.
  * @throws {IngestReviewRefusal} When the folded verdict refuses the run; the caller rethrows it out
  *   of the transaction body, which is what rolls both dimensions back.
  */
@@ -1177,16 +1175,26 @@ export async function ingestDimensions(
 
   await prepareEveryDimension(runs, input);
 
-  // No classifier means `[]`, and an empty report adds nothing to the fold; the wiki ingest service
-  // supplies the wiki dimension's own classifier by default, so the absent branch is now reached
-  // only by a caller that comes to the coordinator directly. A classifier's findings travel INTO the
-  // transaction with each dimension's own, because they are wiki-origin: reported, never deciding.
-  // What comes back is the observation the caller receives, present only when a classifier ran.
+  // No classifier means `[]`, and an empty report adds nothing to the fold. On the row path the
+  // wiki dimension is the producer of this document's lint (it reports from its own `commit`, after
+  // its compile), so an absent classifier is the NORMAL production case there and the findings below
+  // are empty by design. A classifier's findings travel INTO the transaction with each dimension's
+  // own, because they are wiki-origin: reported, never deciding. What comes back is the observation
+  // the caller receives, present whenever a linter ran - the caller's classifier, or the wiki
+  // dimension.
   const findings = await classifyFindingsOf(input, options, runs);
 
   const lint = await commitOrReport(db, stackId, runs, input, options.attempts, now, {
     classifierFindings: findings,
-    lintRan: options.classifyThreats !== undefined,
+    // THE LINT PHASE EXISTS WHENEVER A LINTER RAN, and on this path one ran in either of two ways:
+    // a classifier the caller supplied, or the `wiki` dimension itself — which reports its
+    // document's lint from its own `commit`, after its compile (S1). Reading only the classifier
+    // would DROP that report: `judgeCompiledState` answers `undefined` when this is false, so a wiki
+    // finding measured on the transaction would be reviewed and then discarded. The dimension NAME
+    // is the honest question here because the wiki dimension is the one that always lints.
+    lintRan:
+      options.classifyThreats !== undefined ||
+      runs.some((run) => run.dimension.name === "wiki"),
     suppressResolved: options.suppressResolved,
     holdForReview: options.holdForReview,
   });

@@ -67,6 +67,7 @@
 import { sql } from "drizzle-orm";
 
 import { slugify } from "../../utils/markdown.js";
+import { classifyDocumentThreats } from "../../services/ingest/classify-document.js";
 import { saveSourceDocument } from "./source-documents-store.js";
 import { projectSourceMarkdown } from "./source-projection.js";
 import type { WriteStatus } from "../../utils/types.js";
@@ -382,10 +383,23 @@ export function createWikiStoreDimension(options: WikiStoreDimensionOptions): Di
       await commitSourceDocument(options, handle, tx);
       await commitPageRow(options, handle, tx);
 
+      // THE WIKI LINT, AFTER THE COMPILE. The report the coordinator folds has to describe the
+      // document THIS run produced, so it is computed here, where the commit is the only thing that
+      // knows this ingest's own input, rather than by a pre-transaction classifier that a second
+      // authority could also install -- two producers for one document is one finding reported
+      // twice. The input is already in memory (`handle.input`), so this adds no filesystem read and
+      // no lock time inside the caller's transaction, and `lint()` -- the corpus-wide walker -- is
+      // never called from the ingest path at all. Reported, never deciding: the coordinator stamps
+      // this as wiki-origin, and the wiki has no blocking tier.
+      const findings = classifyDocumentThreats(handle.input);
+
       return {
         idempotencyKey: wikiIdempotencyKey(handle.input),
         summary: `wiki:${handle.writeStatus}`,
         writeStatus: handle.writeStatus,
+        // Present even when empty: `[]` is "the lint ran over this document and found nothing", a
+        // fact the run's observation has to keep distinct from "no linter ran".
+        findings,
         // `artifactPath` is deliberately ABSENT: the real one comes from the
         // PROJECTION below, which runs after the commit because no ordering makes a
         // writeFile participate in a COMMIT. Setting it here would be a second,
