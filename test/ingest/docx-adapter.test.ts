@@ -64,6 +64,29 @@ describe("ingestDocx: a document arrives as markdown", () => {
     }
   });
 
+  /**
+   * Paragraph ORDER, on the plainest fixture there is.
+   *
+   * `probe.docx` holds exactly two prose paragraphs and no heading, list or table,
+   * so it isolates one question: does the converter keep the paragraphs in the
+   * order the author wrote them? A converter that collects paragraphs into a set,
+   * or walks the body bottom-up, still CONTAINS both strings — presence alone
+   * reads as success while the document is scrambled — so only the relative
+   * positions can catch it. The richer `structure.docx` cases above assert
+   * structure, not sequence, which is why this stays its own fixture and its own
+   * test.
+   */
+  it("keeps the two prose paragraphs in document order", async () => {
+    const { content } = await ingestDocx(fixture("probe.docx"));
+
+    const bravo = content.indexOf("DOCX probe sentinel bravo");
+    const foxtrot = content.indexOf("DOCX probe sentinel foxtrot");
+
+    expect(bravo).toBeGreaterThan(-1);
+    expect(foxtrot).toBeGreaterThan(-1);
+    expect(bravo).toBeLessThan(foxtrot);
+  });
+
   it("reproduces body prose byte-identically, with no escaped punctuation", async () => {
     const { content } = await ingestDocx(fixture("structure.docx"));
 
