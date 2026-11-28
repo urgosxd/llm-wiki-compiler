@@ -86,11 +86,17 @@ describe("convertDocxToMarkdown", () => {
 
   it("converts the table into a GFM pipe table: header, separator and body rows", async () => {
     const markdown = await convertFixture();
-    const tableLines = contentLines(markdown).filter((line) => line.startsWith("|"));
 
-    // The fixture's table carries no header row of its own, so the first row is the header
-    // and is repeated as the first body row: no row is lost and no column is invented.
-    expect(tableLines).toEqual([
+    // Every line of the document, not only the pipe ones: a converter that emitted the table
+    // AND the flattened cell paragraphs it replaced would satisfy a pipe-only comparison. The
+    // fixture's table carries no header row of its own, so its first row is the header and is
+    // repeated as the first body row — no row lost, no column invented, no flat cell left.
+    expect(contentLines(markdown).map(collapseSpaces)).toEqual([
+      "# Quarterly Report",
+      "Revenue grew across every region this quarter.",
+      "- North region up",
+      "- South region flat",
+      "- West region down",
       "| Region | Growth |",
       "| --- | --- |",
       "| Region | Growth |",

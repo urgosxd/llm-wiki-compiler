@@ -95,10 +95,11 @@ describe("ingestDocx: a document arrives as markdown", () => {
   it("converts the table into a GFM pipe table, header row included", async () => {
     const { content } = await ingestDocx(fixture("structure.docx"));
 
-    const tableLines = content
+    const lines = content
       .split("\n")
       .map((line) => line.trim())
-      .filter((line) => line.startsWith("|"));
+      .filter((line) => line.length > 0);
+    const tableLines = lines.filter((line) => line.startsWith("|"));
 
     // The fixture's table carries no header row of its own, so the converter promotes the
     // first row to the header AND repeats it as the first body row: no cell text is lost
@@ -109,6 +110,12 @@ describe("ingestDocx: a document arrives as markdown", () => {
       "| Region | Growth |",
       "| North | 12% |",
     ]);
+
+    // Every line of the document, not only the pipe ones: a converter that emitted the table
+    // AND the flattened cell paragraphs would satisfy the assertion above, so the flattened
+    // form is asserted gone — no line may be a bare cell text.
+    const flattened = lines.filter((line) => ["Region", "Growth", "North", "12%"].includes(line));
+    expect(flattened).toEqual([]);
   });
 });
 
