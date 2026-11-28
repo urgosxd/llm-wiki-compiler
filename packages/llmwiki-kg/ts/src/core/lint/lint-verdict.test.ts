@@ -1,10 +1,9 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/lint/lint-verdict.test.ts
  * @description S7 and S1: the KG lint returns a verdict beside its findings, and the KG ingest
- * path now ENFORCES it over the graph the compile produced. This file pins the decision rules,
- * then the
- * CONFINEMENT and ORDER of the one reader that enforcement introduced — and keeps, as recorded
- * history, the pin it replaced, which asserted the opposite and was honest while it held.
+ * path ENFORCES it over the graph the compile produced. This file pins the decision rules, the
+ * CONFINEMENT of the one reader that enforcement introduced and the DEPENDENCY EDGES the compile
+ * may hold — and keeps, as recorded history, the pin it replaced, which was honest while it held.
  *
  * ## Why the decision rules are asserted through `lintVerdict` AND through a real run
  *
@@ -43,12 +42,9 @@
  * the old pin forbade therefore exists, and had to; what needs pinning is where that reader may live
  * and when it must be called.
  *
- * AND IT MOVED AGAIN, which is why the ordering case below no longer asserts what it did:
- * `odd/tasks/cross-dimension-lint-order.md` S1.2 requires the verdict to be computed over the state
- * the COMPILE produced, and that input cannot be read at the head of the seam — a gate on a
- * transaction of its own cannot see rows another transaction has not committed. So the provider
- * stage now runs first, the graph write and the verdict share ONE transaction, and the refusal is
- * thrown from inside it, where it is the rollback. The case records what it replaced.
+ * AND IT MOVED AGAIN, to a DEPENDENCY-GRAPH pin: `odd/tasks/lint-triggers-the-engine.md` S7 replaced
+ * the ordering case with the edges it was really protecting, because the call order it pinned is the
+ * source text this slice rewrites (the call-order rationale is in that document and in git history).
  *
  * ## Why the scan pattern is the lint's own vocabulary, and not the bare word `verdict`
  *
@@ -63,9 +59,8 @@
  *
  * The confinement case fails, naming the file, the day a module other than the gate names this
  * vocabulary — a route mapping the refusal to an HTTP status is the concrete shape of that. The
- * ordering case fails the day the provider stage stops preceding the write transaction, or the
- * verdict stops being evaluated and refused inside it, or the classification write stops coming
- * after it.
+ * dependency case fails the day the compile imports an entry point directly again, or stops
+ * depending on the lint orchestrator.
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -246,7 +241,7 @@ async function sourceFiles(tree: string): Promise<string[]> {
  * - `verdict-gate.ts` is the READER: it takes the Stack's findings, drops the ones a human has
  *   accepted, folds the verdict over what survives and raises the refusal.
  * - `compile-chunks.ts` is the CALLER: after the provider stage it invokes the gate inside the
- *   transaction that wrote the graph, which is the order asserted below.
+ *   transaction that wrote the graph.
  * - `compile.ts` is the TRANSLATOR: it catches the typed refusal and turns it into the router's
  *   `409` envelope, because a refusal has to reach a caller somehow.
  *
@@ -269,11 +264,41 @@ const ALLOWED_VERDICT_READERS: readonly string[] = [
   path.join("packages/llmwiki-kg/ts/src/routes/ingest", "verdict-gate.ts"),
 ];
 
-/** The module whose call order is asserted: provider stage, one write-and-judge transaction. */
+/** The module whose dependency edge into the lint layer is asserted. */
 const GATED_INGEST_FILE = path.join(
   "packages/llmwiki-kg/ts/src/routes/ingest",
   "compile-chunks.ts",
 );
+
+/** `import`/`export ... from "..."` (any clause shape) and `import "..."`, by specifier. */
+const IMPORT_DECLARATION = /^[ \t]*(?:import|export)\b([^;"'`]*?)\bfrom\s*["']([^"']+)["']/gm;
+const SIDE_EFFECT_IMPORT = /^[ \t]*import\s*["']([^"']+)["']/gm;
+
+/**
+ * Every import edge of a module: the specifier and the names it brings in, parsed from the
+ * declarations rather than grepped for a call, so the pin below asserts a DEPENDENCY EDGE and never
+ * a call spelling. A named list, a default binding and a namespace binding all yield a name, so no
+ * clause shape can report "imports nothing" and pass.
+ *
+ * @param file - Repository-relative module to read.
+ * @returns One edge per declaration, in source order.
+ */
+async function importEdges(file: string): Promise<{ specifier: string; bindings: string[] }[]> {
+  const source = await readFile(path.resolve(file), "utf8");
+  const edges: { specifier: string; bindings: string[] }[] = [];
+  for (const [, clause = "", specifier = ""] of source.matchAll(IMPORT_DECLARATION)) {
+    const named = /\{([\s\S]*?)\}/.exec(clause)?.[1] ?? "";
+    const outside = clause.replace(/\{[\s\S]*?\}/, " ").split(/[\s,]+/);
+    const bindings = [...named.split(","), ...outside]
+      .flatMap((name) => name.trim().replace(/^type\s+/, "").split(/\bas\b|\s+/))
+      .filter((name) => /^[A-Za-z_$][\w$]*$/.test(name) && name !== "type" && name !== "as");
+    edges.push({ specifier, bindings });
+  }
+  for (const [, specifier = ""] of source.matchAll(SIDE_EFFECT_IMPORT)) {
+    edges.push({ specifier, bindings: [] });
+  }
+  return edges;
+}
 
 /** The module that owns the decision: it must evaluate on the CALLER's transaction, not its own. */
 const GATE_MODULE = path.join("packages/llmwiki-kg/ts/src/routes/ingest", "verdict-gate.ts");
@@ -294,8 +319,8 @@ const GATE_MODULE = path.join("packages/llmwiki-kg/ts/src/routes/ingest", "verdi
  * ## What this pin proves, and what it does NOT
  *
  * Both cases below are a STATIC scan of source text. They prove CONFINEMENT — only the gate names
- * the vocabulary — and ORDERING — the provider stage runs first, the graph write and the verdict
- * share one transaction, the refusal is thrown inside it, and the classification write follows.
+ * the vocabulary — and the DEPENDENCY GRAPH of the seam — the compile reaches the lint layer
+ * through ONE module and imports neither entry point itself (S1/S7).
  * Neither proves that a refusal WRITES NOTHING. That is a behavioural claim about stored rows, and
  * `routes/ingest/compile-verdict-refusal.test.ts` proves it by fingerprinting the Stack's tables
  * across the refusal and comparing the counters the caller saw. A text scan and a database
@@ -351,61 +376,34 @@ describe("only the gate reads the verdict", () => {
 
 });
 
-describe("the gate judges the compiled graph, inside the write transaction", () => {
-  it("orders the provider stage, then one transaction holding the graph write and the refusal", async () => {
-    const source = await readFile(path.resolve(GATED_INGEST_FILE), "utf8");
-    // WHAT THIS PIN USED TO ASSERT, and why the assertion inverted with the requirement.
-    // It asserted `refuseUnlessClear(verdict` preceded `await extractAndSynthesize(` and
-    // `prepareIngest(tx,`: the gate decided the STORED graph at the head of the seam, so a refusal
-    // could be raised having spent nothing and written nothing. `odd/tasks/cross-dimension-lint-order.md`
-    // S1.2 requires the opposite input — the verdict is computed over the state the COMPILE
-    // produced — and that input cannot be had at the head: every connection here runs at READ
-    // COMMITTED, so a gate on a transaction of its own cannot see the rows a compile has just
-    // written in another one, and would report a clean Stack over rows that are about to land. So
-    // the order below is the requirement now, and the refusal moved INTO the write transaction,
-    // where throwing is what rolls that write back.
-    //
-    // The sequence, as source indices over the real file:
-    //   provider stage -> [transaction: graph write -> verdict over those rows -> refusal]
-    //   -> classification persistence and the caller's own step.
-    const provider = source.indexOf("await extractAndSynthesize(");
-    const writeBlock = source.indexOf("const { prepared, verdict } = await run(async (tx) => {");
-    const firstWrite = source.indexOf("prepareIngest(tx,");
-    const evaluation = source.indexOf("await evaluateVerdictOnTransaction(tx,");
-    const refusal = source.indexOf("refuseUnlessClear(verdict");
-    const commitBlock = source.indexOf("const committed = await run(async (tx) => {");
-    const persistence = source.indexOf("await persistClassification(");
-    const commitWith = source.indexOf("commitWith(tx, prepared, report)");
-    // Presence first, and separately: a vanished call would leave `indexOf` at -1 and make every
-    // comparison below pass over a file that no longer has the shape this pin describes.
-    for (const [name, index] of [
-      ["provider", provider],
-      ["writeBlock", writeBlock],
-      ["firstWrite", firstWrite],
-      ["evaluation", evaluation],
-      ["refusal", refusal],
-      ["commitBlock", commitBlock],
-      ["persistence", persistence],
-      ["commitWith", commitWith],
-    ] as const) {
-      expect(index, `${name} is missing from ${GATED_INGEST_FILE}`).toBeGreaterThanOrEqual(0);
-    }
-    // The provider stage runs outside every transaction, and the write transaction opens after it.
-    expect(provider).toBeLessThan(writeBlock);
-    // Inside that ONE transaction: the graph write, then the verdict over what it wrote, then the
-    // refusal that rolls it back. Three indices moving together is what makes this a same-
-    // transaction claim rather than three independent ones.
-    expect(writeBlock).toBeLessThan(firstWrite);
-    expect(firstWrite).toBeLessThan(evaluation);
-    expect(evaluation).toBeLessThan(refusal);
-    // And the refusal is not in the later transaction: the classification persistence and the
-    // caller's own step live there, so both come after it, and no refusal is inside it at all.
-    expect(refusal).toBeLessThan(commitBlock);
-    expect(refusal).toBeLessThan(persistence);
-    expect(refusal).toBeLessThan(commitWith);
-    expect(source.lastIndexOf("refuseUnlessClear(")).toBeLessThan(commitBlock);
-  });
+/** The seam's import edges: the dependency graph these pins ask about, read once. */
+const seamEdges = importEdges(GATED_INGEST_FILE);
 
+// WHAT THE REPLACED PIN ASSERTED (`odd/tasks/lint-triggers-the-engine.md` S7), and why it could not
+// survive: it read the seam as SOURCE TEXT, asserting one literal call expression against literal
+// block headers — a content pin, which is not evidence (`AGENTS.md:322`). The module path below is
+// asserted as a DEPENDENCY EDGE, not a call spelling, so any call site may be rewritten. The RUNTIME
+// half — no billed engine call with a transaction open, and the seam's transaction count — lives in
+// `routes/ingest/compile-contradiction-assessment.test.ts`.
+describe("the compile reaches the lint layer through ONE entry point", () => {
+  it("does not import the deterministic gate", async () => {
+    const gate = (await seamEdges).filter((edge) =>
+      edge.bindings.includes("evaluateVerdictOnTransaction"),
+    );
+    expect(gate.map((edge) => edge.specifier)).toEqual([]);
+  });
+  it("does not import the semantic assessment", async () => {
+    const semantic = (await seamEdges).filter((edge) =>
+      edge.bindings.includes("assessCommittedContradictions"),
+    );
+    expect(semantic.map((edge) => edge.specifier)).toEqual([]);
+  });
+  it("imports the lint orchestrator, its one entry point", async () => {
+    const orchestrator = (await seamEdges).filter(
+      (edge) => edge.specifier.endsWith("/core/lint/compile-lint.js") && edge.bindings.length > 0,
+    );
+    expect(orchestrator.length).toBeGreaterThan(0);
+  });
 });
 
 describe("the decision is made on the caller's transaction, never on a second snapshot", () => {

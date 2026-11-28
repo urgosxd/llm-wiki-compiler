@@ -32,21 +32,26 @@
  * module only because phase one's write is the same upsert, against the same columns and
  * the same conflict target.
  *
- * ## The stages that live here, and the transactions around them
+ * ## The stages that live here, and who owns the transactions around them
+ *
+ * This module supplies the BODIES. {@link lintCompile} (`core/lint/compile-lint.ts`) owns the phase
+ * order and every transaction boundary, so the compile calls ONE lint entry point and the linter
+ * decides when a transaction is open — that is what makes the model "the compile triggers the
+ * linter, and the linter triggers its gate and its engine" true rather than merely renamed. What
+ * each phase does is unchanged:
  *
  * 1. provider stage — extraction (`extractGraphFromChunks`) and the optional description
  *    synthesis. NO transaction is open, so no connection is held across an external call (S44).
  *    It runs FIRST, because the gate below has to judge what it produced.
  * 2. VERDICT and WRITE, in ONE transaction — `prepareIngest` writes the graph (identity
- *    resolution, the evidence spans, the `pending` candidate rows) and the Stack's DETERMINISTIC
- *    lint verdict is evaluated on that same transaction, over the rows just written ({@link
- *    evaluateVerdictOnTransaction}), then COMMITTED. One transaction is the point: a second one is
- *    a different snapshot, and under READ COMMITTED it cannot see this one's uncommitted rows, so a
- *    lint on its own connection would report a clean Stack over rows that are about to land. A
- *    `review` verdict throws out of the callback, which rolls the whole write back, and the callers
- *    above translate that one refusal into their status. Because the decision sits INSIDE this
- *    transaction and the stages below are outside it, a refusal cannot reach a classifier or a
- *    vendor either.
+ *    resolution, the evidence spans, the `pending` candidate rows) and the linter evaluates the
+ *    Stack's DETERMINISTIC lint verdict on that same transaction, over the rows just written, then
+ *    COMMITS. One transaction is the point: a second one is a different snapshot, and under READ
+ *    COMMITTED it cannot see this one's uncommitted rows, so a lint on its own connection would
+ *    report a clean Stack over rows that are about to land. A `review` verdict throws out of the
+ *    callback, which rolls the whole write back, and the callers above translate that one refusal
+ *    into their status. Because the decision sits INSIDE this transaction and the phases below are
+ *    outside it, a refusal cannot reach a classifier or a vendor either.
  * 3. ASSESSMENT, with NO transaction open — the semantic contradiction engine judges the change set
  *    this compile just COMMITTED (see the section below).
  * 4. decision stage — the support questions and then the classification questions, with nothing
@@ -67,8 +72,8 @@
  * are minted by the candidate write (`gen_random_uuid()` defaults on the entity rows). Hence two
  * transactions with the assessment between them, and the order is the whole design:
  *
- *   tx1  writes the graph and evaluates the DETERMINISTIC verdict, then COMMITS
- *        ({@link compileChunks}, the first `run`).
+ *   tx1  writes the graph and evaluates the DETERMINISTIC verdict, then COMMITS ({@link lintCompile}
+ *        opens it around this module's `write` and `refuse` bodies).
  *   run  reads the neighbourhood — the incident edges AND the entity rows the change set names — in
  *        ONE short transaction and closes it; the billed calls happen on the committed change set
  *        with no transaction held (`assessCommittedContradictions`,
@@ -76,7 +81,7 @@
  *        never an inference from `prepared.entityIds`, which is a folded name→id map with no class
  *        in it — a node without a class cannot be paired with another node or with its own class.
  *   tx2  persists the classification and the findings the assessment reported, then COMMITS
- *        ({@link compileChunks}, the second `run`).
+ *        ({@link lintCompile} opens it around this module's `persist` body).
  *
  * The consequence is stated rather than softened: a contradiction NO LONGER refuses an ingest. The
  * document lands and a HIGH finding is reported afterwards. `kg.relationship-cycle` is `MEDIUM` and
@@ -108,13 +113,10 @@ import {
 import { defaultOntology } from "../../core/default_ontology.js";
 import { normalizeCatalogName } from "../../core/catalog/names.js";
 import { graphChangeFromCompile } from "../../core/contradiction/changeset.js";
-import { contradictionEvidenceFingerprint } from "../../core/lint/contradiction-evidence.js";
+import { lintCompile } from "../../core/lint/compile-lint.js";
 import { contradictionRuntime } from "../../core/lint/contradiction-runtime.js";
 import type { ContradictionRuntime } from "../../core/lint/contradiction-runtime.js";
-import { persistContradictionFindings } from "../../core/lint/contradiction-store.js";
 import type { PersistedContradictionFindings } from "../../core/lint/contradiction-store.js";
-import { persistContradictionVerdicts } from "../../core/lint/contradiction-verdict-store.js";
-import { assessCommittedContradictions } from "../../core/lint/semantic-contradiction.js";
 import type {
   CommittedAssessmentDeps,
   ContradictionAssessedFindings,
@@ -123,11 +125,9 @@ import type {
 import type { StackCatalogResolution } from "../../core/catalog/stack-catalog.js";
 import type { TypeCatalog } from "../../core/catalog/types.js";
 import {
-  buildClassificationAudit,
   buildExtractionAudit,
   buildOntologyAudit,
   buildOpenAudit,
-  buildUnconfiguredClassificationAudit,
   writeVerdictDisagreements,
 } from "./audit.js";
 import type { ClassificationAudit, ExtractionAudit, OntologyAudit, OpenAudit } from "./audit.js";
@@ -135,15 +135,15 @@ import { buildCandidateSpans, originalPredicate, relationRef } from "./candidate
 import type { CandidateSpan } from "./candidates.js";
 import { appendClassificationLog } from "./classification-log.js";
 import type { ClassificationLogEntry } from "./classification-log.js";
-import { CLASSIFIER_VERSION, classifySpans, stateCounts } from "./classify-stage.js";
-import type { ClassificationOutcome, ClassificationRuntime } from "./classify-stage.js";
-import { persistClassification } from "./persist-classification.js";
-import { evaluateVerdictOnTransaction, refuseUnlessClear } from "./verdict-gate.js";
+import { CLASSIFIER_VERSION } from "./classify-stage.js";
+import type { ClassificationRuntime } from "./classify-stage.js";
+import { classifyStage, commitStage } from "./compile-stages.js";
+import type { ClassificationStage, CommitOutcome } from "./compile-stages.js";
+import { refuseUnlessClear } from "./verdict-gate.js";
 import type { FindingReader, VerdictOutcome } from "./verdict-gate.js";
 import type { ChunkResult, ExtractionResult } from "../../core/extraction-types.js";
 import type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from "../../core/graph-extraction.js";
 import { deriveIdentityKey } from "../../core/identity/key.js";
-import { reportedBaseUrl } from "../../core/jev/redact.js";
 import { resolveIdentities } from "../../core/identity/resolve.js";
 import type { KnownIdentity } from "../../core/identity/types.js";
 import { validateOntology } from "../../core/ontology.js";
@@ -362,12 +362,12 @@ export interface CompiledChunks<TCommitted> {
  * them, so a compile needs no original document body: the compile route reads the
  * stored rows and hands them over, and nothing here ever chunks anything.
  *
- * It performs, in this order, with the transaction boundaries written down in the
- * module header: `extractGraphFromChunks`, the optional `synthesizeEntityDescriptions`,
- * then — in ONE transaction — the candidate persistence (identity resolution, evidence
- * spans, `pending` entities and relationships with their consolidation) and the Stack's
- * DETERMINISTIC lint verdict over the rows it just wrote; then, with NO transaction open, the
- * semantic assessment of the committed change set; then classification when a runtime is
+ * It performs, in this order, with the transaction boundaries owned by {@link lintCompile} and
+ * written down in the module header: `extractGraphFromChunks`, the optional
+ * `synthesizeEntityDescriptions`, then — in ONE transaction — the candidate persistence (identity
+ * resolution, evidence spans, `pending` entities and relationships with their consolidation) and
+ * the Stack's DETERMINISTIC lint verdict over the rows it just wrote; then, with NO transaction
+ * open, the semantic assessment of the committed change set; then classification when a runtime is
  * configured, and the classification persistence together with the contradictions the assessment
  * reported.
  *
@@ -389,56 +389,30 @@ export async function compileChunks<TCommitted>(
   // Provider stage: extraction, and the synthesis when it is asked for. No transaction is open
   // here, and none may be: the gate now needs what this produced, so it runs first.
   const processed = await extractAndSynthesize(params, chunks, input.document);
-  // tx1 — the write and the DETERMINISTIC gate share ONE transaction, so the lint judges the rows
-  // this compile wrote rather than the graph as it stood before. A `review` verdict throws out of
-  // this callback, which rolls every row of it back. The contradiction rule is deliberately NOT in
-  // this read: its assessment is billed, and a billed call may not run inside a transaction (S44).
-  const { prepared, verdict } = await run(async (tx) => {
-    const written = await prepareIngest(tx, { params, input }, processed);
-    const verdict = await evaluateVerdictOnTransaction(tx, readFindings, params.stackId);
-    // Throwing HERE is the rollback: the runner discards every row this callback wrote.
-    refuseUnlessClear(verdict, params.stackId, params.docId);
-    return { prepared: written, verdict };
+  // ONE call into the lint layer. `core/lint/compile-lint.ts` owns the three phases below AND the
+  // transaction boundaries they run in, which is what makes this seam a caller of the linter
+  // instead of the thing that orchestrates it: the write and the DETERMINISTIC verdict share tx1,
+  // where a `review` throws and rolls every row back; the BILLED assessment runs with NO
+  // transaction open (S44 — a transaction held across a vendor call holds its locks across an HTTP
+  // request) and its own short READ stays its own; the classification questions run with nothing
+  // open; and the persistence runs in tx2. The BODIES below are this seam's; the boundaries are
+  // not, and that is the point of the call.
+  const linted = await lintCompile<PreparedIngest, ClassificationStage, CommitOutcome<TCommitted>>({
+    run,
+    stackId: params.stackId,
+    readFindings,
+    write: (tx) => prepareIngest(tx, { params, input }, processed),
+    refuse: (verdict) => refuseUnlessClear(verdict, params.stackId, params.docId),
+    changeOf: (prepared) => graphChangeFromCompile(prepared, params.stackId),
+    assess: (prepared) => assessmentDeps(prepared, run, engine),
+    between: (prepared) => classifyStage(prepared, classification),
+    persist: (tx, phases) => commitStage(tx, phases, commitWith),
   });
-  // Assessment — tx1 has COMMITTED, so the change set names entity rows that exist, and the stage
-  // below holds no transaction across the vendor call. Its outcome is reported either way.
-  const change = graphChangeFromCompile(prepared, params.stackId);
-  const assessment = await assessCommittedContradictions(change, assessmentDeps(prepared, run, engine));
-  // Decision stage: the support questions, then the classification questions.
-  const outcome = classification === undefined ? undefined : await classifyDocument(prepared, classification);
-  const report = classificationReport(outcome, classification, prepared);
-  // tx2 — the classification, the findings the assessment reported, and the caller's last step, in
-  // ONE transaction: a finding is stored with the decisions about the same graph, or not at all.
-  //
-  // What comes back from `run` here is exactly what tx2 COMMITTED, so the number of finding rows it
-  // stored is carried out through the enclosing scope rather than widening the return value: the two
-  // are different facts, and `core/lint/lint-verdict.test.ts` pins the position of this committing
-  // stage relative to the refusal above.
-  let stored: PersistedContradictionFindings = { persisted: 0, openBlocks: [] };
-  const committed = await run(async (tx) => {
-    await persistClassification(
-      tx,
-      {
-        stackId: params.stackId,
-        catalogVersion: prepared.catalogVersion,
-        classifierVersion: CLASSIFIER_VERSION,
-        jevModel: classification?.config.model ?? "",
-      },
-      prepared.entityIds,
-      prepared.spans,
-      outcome,
-    );
-    // An empty list writes nothing and touches no row: what "not assessed" and "assessed, clean"
-    // both have to look like on this table.
-    const assessed = assessment.kind === "assessed" ? assessment : undefined;
-    stored = await persistContradictionFindings(tx, params.stackId, assessed?.findings ?? [], contradictionEvidenceFingerprint(change), params.docId);
-    // Every BILLED evaluation gets its row in THIS transaction, a withheld one included, so a
-    // rollback loses the audit trail with the findings it describes and the two cannot disagree.
-    await persistContradictionVerdicts(tx, params.stackId, assessed?.verdicts ?? []);
-    return commitWith(tx, prepared, report);
-  });
-  const contradictions: ContradictionOutcome = assessment.kind === "assessed" ? { ...assessment, ...stored } : assessment;
-  return { prepared, classification: report, committed, verdict, contradictions };
+  const { prepared, verdict, assessment } = linted;
+  const { committed, stored } = linted.persisted;
+  const contradictions: ContradictionOutcome =
+    assessment.kind === "assessed" ? { ...assessment, ...stored } : assessment;
+  return { prepared, classification: linted.between.report, committed, verdict, contradictions };
 }
 
 /**
@@ -887,50 +861,3 @@ async function upsertChunk(tx: Database, chunk: ChunkResult): Promise<void> {
   `);
 }
 
-/**
- * The decision stage over one prepared document, outside any transaction.
- *
- * @param prepared - What the candidate write produced.
- * @param runtime - The decision client and its configuration.
- * @returns The validated decisions.
- */
-async function classifyDocument(
-  prepared: PreparedIngest,
-  runtime: ClassificationRuntime,
-): Promise<ClassificationOutcome> {
-  return classifySpans({
-    spans: prepared.spans,
-    catalog: prepared.catalog,
-    runtime,
-  });
-}
-
-/**
- * The audit section for this run, in whichever of its two shapes applies.
- *
- * It is never absent: a deployment with no credential must be able to learn, from the
- * document it just ingested, that nothing was classified and what that costs a
- * `?type=` filter. The unconfigured shape carries that consequence, plus a structured
- * warning whenever the run actually left candidates undecided.
- *
- * @param outcome - What the decision stage produced, or `undefined` when skipped.
- * @param classification - The runtime, or `undefined` when unconfigured.
- * @param prepared - The run, for the candidate count the warning names.
- * @returns The validated section.
- */
-function classificationReport(
-  outcome: ClassificationOutcome | undefined,
-  classification: ClassificationRuntime | undefined,
-  prepared: PreparedIngest,
-): ClassificationAudit {
-  if (outcome === undefined || classification === undefined) {
-    return buildUnconfiguredClassificationAudit({ candidateCount: prepared.spans.length });
-  }
-  return buildClassificationAudit({
-    states: stateCounts(outcome),
-    model: classification.config.model,
-    baseUrl: reportedBaseUrl(classification.redactedBaseUrl, classification.config.baseUrl),
-    catalogVersion: outcome.catalogVersion,
-    classifierVersion: CLASSIFIER_VERSION,
-  });
-}
