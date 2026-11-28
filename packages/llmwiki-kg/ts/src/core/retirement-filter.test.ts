@@ -35,6 +35,15 @@
  * connects two entities. Only that lint's own entry point shows it, so the case calls
  * `detectOrphanEntities`.
  *
+ * ## Why the label case reads a LABEL join and not a visibility statement
+ *
+ * `core/contradiction/neighbourhood-on-transaction.ts` resolves each endpoint name through a
+ * `left join ontology_entities`, and S3 says that join must NOT be filtered: the deciding row is the
+ * relationship, so a retired endpoint leaves a visible edge whose name is still its own. Splicing the
+ * clause there would be a one-line "consistency" edit that every other case in this file passes, and
+ * the row it breaks is a visible relationship with a null name — which is why the case asserts the
+ * NAME and the population together rather than the edge's presence alone.
+ *
  * ## Why one case needs no database at all
  *
  * Splicing a fragment into a statement that already binds parameters is safe only because the
@@ -55,6 +64,8 @@ import { describe, expect, it } from "vitest";
 
 import { idOf, withKgAxisFixture } from "../testing/kg-axis-suite.js";
 import type { KgAxisFixture } from "../testing/kg-axis-suite.js";
+import { relationshipEdgesOnTransaction } from "./contradiction/neighbourhood-on-transaction.js";
+import { measureEndpointIntegrity } from "./health/endpoint-integrity.js";
 import { detectOrphanEntities } from "./lint/orphan-entity.js";
 import { gatherEntityContext } from "./page/context-read.js";
 import type { EntityPageContext } from "./page/context.js";
@@ -163,6 +174,47 @@ describe("a retired edge is not an edge in a NESTED reach either (S3)", () => {
       const findings = await detectOrphanEntities(fixture.db, fixture.stackId);
 
       expect(findings.map((finding) => finding.subject)).toEqual(["Acme", "Ada"]);
+    });
+  });
+});
+
+describe("a retired endpoint still names the edge it terminates (S3)", () => {
+  it("keeps a live edge named by both endpoints, the retired one included", async () => {
+    await withKgAxisFixture("retirement-label", async (fixture) => {
+      const ids = await fixture.namedEntities([{ name: "Acme" }, { name: "Ada" }]);
+      const [edge] = await fixture.relationships([...ids.values()], [["EMPLOYS", 0, 1]]);
+      if (edge === undefined) throw new Error("the fixture stored no edge named EMPLOYS");
+
+      // The mark goes on the TARGET ENTITY, never on the edge: the edge stays live, so only a
+      // label join that was wrongly filtered can leave it unnamed.
+      const ada = idOf(ids, "Ada");
+      await fixture.client`update ontology_entities set retired_at = now() where id = ${ada}`;
+
+      // The case's own preconditions: the edge row exists and the marked entity row still exists
+      // with its mark set, so nothing below can hold because a row went away.
+      const marked = await fixture.client<{ retired_at: Date | null }[]>
+        `select retired_at from ontology_entities where id = ${ada}`;
+      expect(marked.map((row) => row.retired_at)).toHaveLength(1);
+      expect(marked[0]?.retired_at).not.toBeNull();
+
+      const change = {
+        stackId: fixture.stackId,
+        touchedEntityIds: [...ids.values()],
+        writtenRelationships: 1,
+      };
+      const edges = await relationshipEdgesOnTransaction(fixture.db).edgesFor(change);
+
+      // The label joins are not the visibility decision: the edge is visible AND both names resolve.
+      expect(edges.map((row) => row.type)).toEqual(["EMPLOYS"]);
+      expect(edges[0]?.id).toBe(edge);
+      expect(edges[0]?.fromName).toBe("Acme");
+      expect(edges[0]?.toName).toBe("Ada");
+
+      // The other label join: a retired endpoint is NOT a missing one, and the edge still counts.
+      const axis = await measureEndpointIntegrity(fixture.db, fixture.stackId);
+      expect(axis.state).toBe("measured");
+      expect(axis.population).toBe(1);
+      expect(axis.count).toBe(0);
     });
   });
 });
