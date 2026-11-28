@@ -16,8 +16,8 @@
  * 3. body prose is reproduced BYTE-IDENTICALLY, with no escaped punctuation — the exact thing
  *    `mammoth.convertToMarkdown` gets wrong (`quarter\.`);
  * 4. a Word table arrives as a GFM pipe table — header row, separator row, body rows — with
- *    the first `<tr>` promoted to the header AND kept in the body, because Word marks no
- *    header row and dropping it would lose one;
+ *    the first `<tr>` promoted to the header and rendered once, because Word marks no header
+ *    row;
  * 5. invalid bytes REJECT rather than resolving with an empty string, so a caller cannot mistake an
  *    unreadable archive for a document with no text.
  *
@@ -89,8 +89,8 @@ describe("convertDocxToMarkdown", () => {
 
     // Every line of the document, not only the pipe ones: a converter that emitted the table
     // AND the flattened cell paragraphs it replaced would satisfy a pipe-only comparison. The
-    // fixture's table carries no header row of its own, so its first row is the header and is
-    // repeated as the first body row — no row lost, no column invented, no flat cell left.
+    // fixture's table carries no header row of its own, so its first row is promoted to the
+    // header and rendered once — no row lost, no row repeated, no flat cell left.
     expect(contentLines(markdown).map(collapseSpaces)).toEqual([
       "# Quarterly Report",
       "Revenue grew across every region this quarter.",
@@ -99,7 +99,6 @@ describe("convertDocxToMarkdown", () => {
       "- West region down",
       "| Region | Growth |",
       "| --- | --- |",
-      "| Region | Growth |",
       "| North | 12% |",
     ]);
   });

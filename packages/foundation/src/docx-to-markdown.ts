@@ -64,8 +64,9 @@
  * The rule decides deterministically where GFM says nothing:
  *
  * - **Header row.** The `<th>` cells are the header when the table has any. When it
- *   has none — the common case for a DOCX — the FIRST `<tr>` is the header AND its
- *   cells are copied into the body as well, so declaring a header never loses a row.
+ *   has none — the common case for a DOCX — the FIRST `<tr>` is promoted to the header.
+ *   It is rendered once, as the header: promotion keeps every row visible without
+ *   repeating one, so the rendered row count never depends on semantic markup.
  * - **Ragged rows.** Every row is padded with empty cells up to the widest row's cell
  *   count. Nothing is truncated, so that padding is the only invented content.
  * - **Merged cells.** `colspan`/`rowspan` have no GFM representation. Rather than
@@ -169,9 +170,10 @@ function renderTable(node: unknown, turndown: TurndownService): string {
   const rows = tableRows(node as TurndownElement).map((row) => Array.from(row.children));
   if (rows.length === 0) return "";
   const width = rows.reduce((widest, row) => Math.max(widest, row.length), 0);
-  const headerAt = rows.findIndex((row) => row.some((cell) => cell.nodeName === "TH"));
-  const header = rows[headerAt === -1 ? 0 : headerAt];
-  const body = headerAt === -1 ? rows : rows.filter((_row, index) => index !== headerAt);
+  const declared = rows.findIndex((row) => row.some((cell) => cell.nodeName === "TH"));
+  const headerAt = declared === -1 ? 0 : declared;
+  const header = rows[headerAt];
+  const body = rows.filter((_row, index) => index !== headerAt);
   const line = (cells: TurndownElement[]): string => {
     const texts = cells.map((cell) => cellMarkdown(cell, turndown));
     while (texts.length < width) texts.push("");

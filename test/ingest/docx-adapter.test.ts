@@ -30,8 +30,8 @@
  *    that is not markdown syntax, so the sentence would carry a backslash the author
  *    never typed; that must not appear.
  * 3. **The table becomes a GFM pipe table.** A Word table arrives as pipe syntax — header
- *    row, separator row, body rows — with the first `<tr>` promoted to the header and kept
- *    in the body, because Word marks no header row of its own.
+ *    row, separator row, body rows — with the first `<tr>` promoted to the header and
+ *    rendered once, because Word marks no header row of its own.
  * 4. **Unchanged behaviour still holds.** A corrupt archive fails with the adapter's
  *    own message naming the file and the format (S7: no stack-trace leak), and a
  *    document with no text resolves with empty content and is rejected by the shared
@@ -102,12 +102,11 @@ describe("ingestDocx: a document arrives as markdown", () => {
     const tableLines = lines.filter((line) => line.startsWith("|"));
 
     // The fixture's table carries no header row of its own, so the converter promotes the
-    // first row to the header AND repeats it as the first body row: no cell text is lost
+    // first row to the header and renders it once: no cell text is lost, no row is repeated,
     // and the pipe syntax arrives intact through the shared converter.
     expect(tableLines).toEqual([
       "| Region | Growth |",
       "| --- | --- |",
-      "| Region | Growth |",
       "| North | 12% |",
     ]);
 
