@@ -292,3 +292,7 @@ A pin that cannot assert a property is decoration; this one half could, and half
 
 `fallow:ci` was VACUOUS on the uncommitted tree — exit 0 comparing nothing, because
 `merge-base(main, HEAD)` was HEAD. Re-run after the commits; recorded in L12.
+
+L12 — COMMITS, and the post-commit re-run. The document is committed as 54166853 and the structural
+change as ce7b1db2. `fallow:ci` was vacuous before those commits (merge-base was HEAD, so it compared
+nothing); re-run afterwards it reports: Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced since main (verdict pass; 0 dead-code, 0 complexity, 0 duplication inherited, not counted)
