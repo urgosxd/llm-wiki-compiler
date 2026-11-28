@@ -216,11 +216,12 @@ function expectPrefixUnchanged(body: Record<string, unknown>): void {
 /**
  * A body that satisfies `CompileResult`, so a case can vary exactly one key and change nothing else.
  *
- * The four assessment keys are spelled out rather than omitted: the point of several cases below is
- * that they are REQUIRED, and a fixture that left them out could not show that.
+ * The extraction flag and the four assessment keys are spelled out rather than omitted: the point of
+ * several cases below is that they are REQUIRED, and a fixture that left them out could not show
+ * that.
  *
  * @param overrides - The keys this case deliberately changes.
- * @returns The twelve fields of one real compile response.
+ * @returns The thirteen fields of one real compile response.
  */
 function compileBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -232,6 +233,7 @@ function compileBody(overrides: Record<string, unknown> = {}): Record<string, un
     relationships_written: 5,
     relationships_in_stack: 6,
     descriptions_synthesized: false,
+    extraction_pending: false,
     contradiction_assessment: "assessed",
     contradiction_findings: 0,
     contradiction_reason: null,
@@ -376,7 +378,7 @@ describe.skipIf(skipReason !== false)("the cases that answered 200 before still 
     const { body, urls } = await compileRoute(app, world, citaSingleNoNodeCandidates());
 
     expectPrefixUnchanged(body);
-    expect(Object.keys(body)).toHaveLength(PREFIX_KEYS.length + 4);
+    expect(Object.keys(body)).toHaveLength(PREFIX_KEYS.length + 5);
     expect(body["contradiction_assessment"]).toBe("assessed");
     expect(body["contradiction_findings"]).toBe(0);
     expect(body["contradiction_reason"]).toBeNull();

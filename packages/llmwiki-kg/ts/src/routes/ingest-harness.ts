@@ -92,6 +92,32 @@ export const RESPONSE_KEYS = [
   "relationships_in_stack",
   "truncated",
   "descriptions_synthesized",
+  // Last in `IngestionResult`, and `true` on every phase-one answer: this body performed no
+  // extraction, so the two entity counters below are placeholders rather than computed zeroes.
+  "extraction_pending",
+] as const;
+
+/**
+ * The compile response's keys, in the order `CompileResult` declares them.
+ *
+ * `CompileCore`'s nine come first — `extraction_pending` is the ninth, and it is `false` here
+ * because a compile IS the phase that computed the counters — and the semantic assessment's four
+ * are appended by `extend`, so the whole shape is thirteen keys.
+ */
+export const COMPILE_RESPONSE_KEYS = [
+  "document_id",
+  "chunks_read",
+  "entities_extracted",
+  "entities_in_stack",
+  "relationships_extracted",
+  "relationships_written",
+  "relationships_in_stack",
+  "descriptions_synthesized",
+  "extraction_pending",
+  "contradiction_assessment",
+  "contradiction_findings",
+  "contradiction_reason",
+  "contradiction_detail",
 ] as const;
 
 vi.hoisted(() => {

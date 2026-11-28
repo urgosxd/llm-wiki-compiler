@@ -1319,7 +1319,7 @@ export const IngestQuery = z.object({
 **Bound inside a regex/enum, called out:** the two UUID parameters carry an implicit format limit
 (non-UUID → `422`), and `ontology_contract` is a closed enum — there is no free-text value.
 
-**Success `200`:** `IngestionResult` (`models.ts:32-42`), field order = JSON key order
+**Success `200`:** `IngestionResult` (`models.ts:33-55`), field order = JSON key order
 (`models.ts:16-20`):
 
 ```ts
@@ -1333,6 +1333,7 @@ export const IngestionResult = z.object({
   relationships_in_stack: z.number().int(),
   truncated: z.boolean(),
   descriptions_synthesized: z.boolean(),
+  extraction_pending: z.boolean(),
 });
 ```
 
@@ -1350,9 +1351,21 @@ literal `0` (`pipeline.ts:120-133`).
   "relationships_written": 0,
   "relationships_in_stack": 902,
   "truncated": false,
-  "descriptions_synthesized": false
+  "descriptions_synthesized": false,
+  "extraction_pending": true
 }
 ```
+
+> **Phase one, not the whole job.** Ingest stores a document's chunks; it extracts nothing. So
+> `entities_extracted` and `relationships_extracted` above are **phase-one placeholders** and stay
+> `0` until the caller runs
+> `POST /stacks/{stack_id}/documents/{doc_id}/compile` — nothing calls it automatically, and an
+> ingested-but-uncompiled document is the normal state, not a failure.
+> `extraction_pending` is what tells the two states apart: `true` in this response means those
+> counters were not computed (not that the document contains no entity), and `false` in the
+> compile response means they were, so a `0` there is a **computed zero**. A caller that skips
+> the compile and asks the graph will see no relevant entities, which is an empty graph rather
+> than a failed extraction.
 
 **Errors**
 
@@ -1402,9 +1415,10 @@ called from `readCompileRequest` at `:447`)
 | all §6.1 fields | — | — | — | — | `request.ts:167-196` |
 | `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:389-397` (`parseDryRun`), read at `:447`, details concatenated at `:449-452` |
 
-**Success `200` (real run):** `CompileResult` (`models.ts:156-185`) — note `chunks_read` instead of
-`chunks_created`, and no `truncated`. The eight keys a compile has always carried come first, in this
-order; **four** key/semantic-assessment keys are appended to them, and a real run emits all twelve:
+**Success `200` (real run):** `CompileResult` (`models.ts:179-208`) — note `chunks_read` instead of
+`chunks_created`, and no `truncated`. The nine keys `CompileCore` declares come first, in this order,
+`extraction_pending` included; **four** key/semantic-assessment keys are appended to them, and a real
+run emits all thirteen:
 
 ```json
 {
@@ -1416,6 +1430,7 @@ order; **four** key/semantic-assessment keys are appended to them, and a real ru
   "relationships_written": 61,
   "relationships_in_stack": 963,
   "descriptions_synthesized": false,
+  "extraction_pending": false,
   "contradiction_assessment": "assessed",
   "contradiction_findings": 1,
   "contradiction_reason": null,
@@ -1429,6 +1444,7 @@ are **unconditional**: a client never has to infer a fact from a missing key.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
+| `extraction_pending` | `false` | always `false` here, and the mirror image of the ingest body's `true`: this run DID extract, so `entities_extracted` and `relationships_extracted` above are computed counts, and a `0` among them is a finding rather than a placeholder |
 | `contradiction_assessment` | `"assessed" \| "not-assessed"` | whether the semantic contradiction engine judged this compile's committed diff |
 | `contradiction_findings` | integer | how many contradictions it reported — and, being the count the second transaction persisted, how many of this Stack's `kg_contradiction_findings` rows this run stored or refreshed |
 | `contradiction_reason` | `"engine-unconfigured" \| "assessment-failed" \| "budget-exhausted" \| null` | why no judgement was produced; a **closed** set (`z.enum(CONTRADICTION_REASONS)`, `models.ts:102-106`) so an unknown string never reaches a client; `null` for a run that ran |

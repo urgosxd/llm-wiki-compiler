@@ -393,6 +393,9 @@ async function finishCompile(
     relationships_written: prepared.writtenRelationships,
     relationships_in_stack: totals.relationships,
     descriptions_synthesized: processed.shouldSynthesize,
+    // This run IS the extraction, so its counters are computed ones: a `0` above means the
+    // document's stored chunks yielded nothing, not that nobody looked yet.
+    extraction_pending: false,
   });
 }
 
@@ -674,7 +677,7 @@ type ContradictionWireFields = Pick<
  * and the schema re-parses the merged object, which keeps one validator for the whole wire shape
  * instead of a hand-built object that could drift from it.
  *
- * The eight core fields are validated by `commitWith` itself ({@link CompileCore}), so this parse
+ * The nine core fields are validated by `commitWith` itself ({@link CompileCore}), so this parse
  * cannot quietly lose one.
  *
  * @param compiled - What the seam produced, commit included.

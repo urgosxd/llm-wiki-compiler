@@ -23,7 +23,7 @@ import { CONTRADICTION_ENGINE_UNCONFIGURED, type ContradictionNotAssessedReason 
  * ## Where the degradation counters are, and why they are not here
  *
  * `mangledChunks` and `schemaViolations` are deliberately absent from this wire
- * shape: the nine keys above are the oracle contract, so the extraction run's
+ * shape: the ten keys above are the oracle contract, so the extraction run's
  * quality cannot travel on the response. It is recorded in the document's `audit`
  * blob instead — under the `extraction` section, optional and absent on a healthy
  * ingest — and read back through `GET /stacks/:stackId/documents/:doc_id`. A
@@ -40,13 +40,26 @@ export const IngestionResult = z.object({
   relationships_in_stack: z.number().int(),
   truncated: z.boolean(),
   descriptions_synthesized: z.boolean(),
+  /**
+   * Whether the entity counters of THIS body are still waiting to be computed. Always `true` here.
+   *
+   * Phase one stores a document's chunks and extracts nothing: no model call, no
+   * `ontology_entities` row, no `ontology_relationships` row. So `entities_extracted: 0` and
+   * `relationships_extracted: 0` on this body are a **phase-one placeholder** — they say NOT
+   * COMPUTED, never "none found" — and the real counts arrive only in `CompileResult` from
+   * `POST /stacks/{stack_id}/documents/{doc_id}/compile`, which carries the SAME field name as
+   * `false` because that run really did compute them. A client that ignores this field reads the
+   * body exactly as before; one that reads it can tell the two zeroes apart.
+   */
+  extraction_pending: z.boolean(),
 });
 
 /** The response payload, derived from {@link IngestionResult} so they cannot drift. */
 export type IngestionResultDto = z.infer<typeof IngestionResult>;
 
 /**
- * `CompileCore` — the eight fields a compile reported before the semantic assessment existed.
+ * `CompileCore` — the fields a compile reported before the semantic assessment existed,
+ * plus the flag that marks its counters as computed.
  *
  * Kept as its own schema because it is what the seam's last stage PRODUCES: the contradiction
  * assessment runs outside every transaction and the count it stored is known only after that
@@ -62,6 +75,16 @@ export const CompileCore = z.object({
   relationships_written: z.number().int(),
   relationships_in_stack: z.number().int(),
   descriptions_synthesized: z.boolean(),
+  /**
+   * Whether the entity counters of THIS body are still waiting to be computed. Always `false` here.
+   *
+   * This body IS the run that extracted, so a `0` in `entities_extracted` or
+   * `relationships_extracted` is a **computed zero** — the extraction read this document's stored
+   * chunks and genuinely found nothing — and never the phase-one placeholder `IngestionResult`
+   * answers with `true` in the same position. Same field name, opposite truthful value, so a
+   * client holding either body cannot confuse the two states.
+   */
+  extraction_pending: z.boolean(),
 });
 
 /** The compile's core payload, derived from {@link CompileCore} so they cannot drift. */
@@ -119,7 +142,7 @@ const CONTRADICTION_ASSESSMENTS = ["assessed", "not-assessed"] as const;
 /**
  * `CompileResult` — the response body of `POST .../compile`, in declaration order.
  *
- * The eight keys of {@link CompileCore} come first and keep their order, so a client that reads
+ * The nine keys of {@link CompileCore} come first and keep their order, so a client that reads
  * them is unaffected; the assessment's fields are APPENDED by `extend`, in the order it declares
  * them.
  *
@@ -133,12 +156,12 @@ const CONTRADICTION_ASSESSMENTS = ["assessed", "not-assessed"] as const;
  * fact from a missing key, because "this deployment has no engine" and "this server changed its
  * response shape" would read the same.
  *
- * The field order of the eight core keys is the response's JSON key order and matches the oracle
+ * The field order of the nine core keys is the response's JSON key order and matches the oracle
  * byte for byte.
  *
  * ## Where the degradation counters are, and why they are not here
  *
- * `mangledChunks` and `schemaViolations` are deliberately absent from this wire shape: the nine
+ * `mangledChunks` and `schemaViolations` are deliberately absent from this wire shape: the ten
  * keys of the ingest response are the oracle contract, so the extraction run's quality cannot
  * travel on the response. It is recorded in the document's `audit` blob instead — under the
  * `extraction` section, optional and absent on a healthy ingest — and read back through

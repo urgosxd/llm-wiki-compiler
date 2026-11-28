@@ -43,6 +43,7 @@ describe.skipIf(skipReason !== false)("ingest truncation (no gateway)", () => {
         relationships_in_stack: 0,
         truncated: true,
         descriptions_synthesized: false,
+        extraction_pending: true,
       });
     });
 

@@ -17,23 +17,23 @@ The claim is false at this same commit: the repo ships a working DOCX converter 
 
 **S3 — The phase-one counters are indistinguishable from a real zero.** `packages/llmwiki-kg/ts/src/routes/ingest/pipeline.ts:130-141` reports `entities_extracted: 0` and `relationships_extracted: 0` before `compile` runs, so every successful first-phase ingest — Markdown included — reports zero extracted entities. A client must be able to tell "not computed yet" from a real zero, and no number may be invented.
 
-**S4 — A `.docx` must flow like the equivalent `.md`.** User requirement, quoted verbatim: "to be checked that docx converts to markdown, the source is saved as markdown, and the flow is the same." A `.docx` whose content equals a `.md` source must yield the same observable downstream outcome on the KG surface: same chunk presence, same chunk text, retrievable. The DOCX path is not a special path; it is the markdown path fed by a converter.
+**S4 — A `.docx` must flow like the equivalent `.md`.** User requirement, quoted verbatim: "to be checked that docx converts to markdown, the source is saved as markdown, and the flow is the same." A `.docx` whose content equals a `.md` source must yield the same observable downstream outcome on the KG surface: same chunk presence, same chunk text, retrievable. The DOCX path is not a special path; it is the markdown path fed by a converter. Known limitation, measured: a Word table becomes consecutive paragraphs with its cell text intact in every candidate measured (`extractRawText`, `mammoth.convertToMarkdown`, `convertToHtml` + Turndown); no candidate emits pipe-table syntax, so table STRUCTURE is not preserved, and assertions state what is true rather than promising table support.
 
-**S5 — One converter, and no boundary crossed.** The gate forbids `wiki -> kg` and `kg -> wiki` (`eslint.config.mjs:151-152,173-176`, and its KG half `:223-227`). The converter must live in a package both sides already declare — `@repo/foundation` (`packages/wiki/package.json:48`, `packages/llmwiki-kg/ts/package.json:41`) — published through its enumerated subpath `exports` map (`packages/foundation/package.json:12-19`). A second `mammoth` call site is a defect, not a shortcut.
+**S5 — One converter, and no boundary crossed.** The gate forbids `wiki -> kg` and `kg -> wiki` (`eslint.config.mjs:151-152,173-176`, and its KG half `:223-227`). The converter must live in a package both sides already declare — `@repo/foundation` (`packages/wiki/package.json:48`, `packages/llmwiki-kg/ts/package.json:41`) — published through its enumerated subpath `exports` map (`packages/foundation/package.json:12-19`). A second `mammoth` call site is a defect, not a shortcut. The change is possible only because `@repo/foundation` is the bottom layer both sides already declare (`packages/wiki/package.json:48`, `packages/llmwiki-kg/ts/package.json:41`) and neither boundary pattern matches it (`eslint.config.mjs:151-152,173-176,223-227`); importing `packages/wiki/src/ingest/docx.ts` from kg is forbidden outright, and a second `mammoth` call inside `packages/llmwiki-kg` would duplicate the converter.
 
 **S6 — Additive only, no schema migration.** The upload signal of S2 and the counter honesty of S3 are additive response fields. `documents` / `document_ingests` semantics are untouched. If either fix can only be done with a column, stop and report instead.
 
 ## Tasks
 
-| ID | Specs | Description | Route |
-| --- | --- | --- | --- |
-| T1 | — | Write this feature document. | worker |
-| T2 | S1 | Make the 415 body state the truth on this surface; RED test first. | worker |
-| T3 | S2, S6 | Additive upload-response field carrying the discarded `tryDecodeAsText` signal; RED test first. | worker |
-| T4 | S3, S6 | Additive field marking phase-one counters as not-yet-computed; real count stays real; RED test first. | worker |
-| T5 | S5, S4 | One DOCX-to-markdown converter in `@repo/foundation` as a new subpath export; `packages/wiki` delegates to it instead of calling `mammoth` itself. | worker |
-| T6 | S4, S1 | KG decode seam: attempt DOCX conversion before refusing; distinct message for a DOCX that cannot be read; same-flow `.docx` vs `.md` test. | worker |
-| T7 | all | Mandated gates, scope reported per gate. | Lead + verifier |
+| ID | Specs | Description | Route | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | — | Write this feature document. | worker | cd463e14 |
+| T2 | S1 | Make the 415 body state the truth on this surface; RED test first. | worker | 333242e8 |
+| T3 | S2, S6 | Additive upload-response field carrying the discarded `tryDecodeAsText` signal; RED test first. | worker | a6a6a673 |
+| T4 | S3, S6 | Additive field marking phase-one counters as not-yet-computed; real count stays real; RED test first. | worker | pending |
+| T5 | S5, S4 | One DOCX-to-markdown converter in `@repo/foundation` as a new subpath export; `packages/wiki` delegates to it instead of calling `mammoth` itself. | worker | |
+| T6 | S4, S1 | KG decode seam: attempt DOCX conversion before refusing; distinct message for a DOCX that cannot be read; same-flow `.docx` vs `.md` test. | worker | |
+| T7 | all | Mandated gates, scope reported per gate. | Lead + verifier | |
 
 ## Log
 
@@ -42,3 +42,11 @@ The claim is false at this same commit: the repo ships a working DOCX converter 
 **L2 — Manager scope clarification, quoted verbatim.** The user states: markdown ingestion works end to end, they have tested it. "to be checked that docx converts to markdown, the source is saved as markdown, and the flow is the same."
 
 **L3 — Manager acceptance rule for S4.** The same-flow test is not "the DOCX was accepted": one `.docx` carrying a heading, a bulleted list and a table plus one `.md` with equivalent content must assert the SAME observable outcome for both; where markdown structure survives, assert it survives; where the converter flattens it, assert what is true and record the flattening as a known limitation rather than writing a test that hides it.
+
+**L4 — Q1/Q2 findings: compile is NOT automatic.** `IngestQuery` (`routes/ingest/models.ts:287-290`) carries no compile flag; `ingestDocument` (`routes/ingest/pipeline.ts:159-172`) contains no compile call; compilation is reachable only through `router.post(".../compile", createCompileHandler(deps))` (`routes/ingest/router.ts:189`), whose own comment at `:186-188` reads that it "is never called by this router, by the ingest handler or by anything automatic". `routes/ingest.ts:26-30` says the same. The real counts are `processed.extraction.entities.length` (`compile.ts:390`) and `.relationships.length` (`:392`), returned in `CompileResult` (`models.ts:56-65,156-185`) by `POST /stacks/{stack_id}/documents/{doc_id}/compile` — a different JSON body.
+
+**L5 — Q3 finding: a DOCX cannot compile on the KG surface.** `readDocumentText` (`routes/ingest/request.ts:285-286`) throws on ZIP bytes; `:293-300` answers 415; `pipeline.ts:166` returns before `chunkAndEmbed` (`:168`), so `storeChunksAndReport` (`:170`) — the flow's only write — is unreachable and no chunk row is created. Compile then refuses with 409 (`compile.ts:342-349`, `NO_STORED_CHUNKS_STATUS` at `:195`). An uningested DOCX therefore leaves a `documents` row and stored bytes from upload, and nothing else, which is why both "No relevant chunks found in the Stack." (`routes/aks/context.ts:470`) and "No relevant entities found." (`mcp/format.ts:107`) were the correct output of that state.
+
+**L6 — Q4 finding: flattening, not the pipeline, explains empty extraction on the wiki surface.** `services/ingest/service.ts:826` passes `body: result.content` unchanged; `dimensions/kg/index.ts:947` chunks that same string, and `core/graph-extraction.ts:264` builds the extraction prompt from `chunk.content` verbatim. A flattened DOCX body is literally what the extractor reads.
+
+**L7 — converter measurement (S4/S5).** Measured on a fixture carrying a Heading 1, a paragraph, a three-item bulleted list and a 2x2 table: `extractRawText` loses heading and list; `mammoth.convertToMarkdown` recovers both but escapes punctuation (`quarter\.`); `convertToHtml` + Turndown recovers both AND reproduces the paragraph byte-identically. Chosen: `convertToHtml` + Turndown. A Word table becomes consecutive paragraphs with its cell text intact in ALL THREE candidates, so that flattening is a property of the ecosystem, not of this choice.

@@ -111,6 +111,11 @@ async function loadDocumentText(
  * one forms no entity and no relationship, so the totals it reports are the Stack's
  * current ones — unchanged by the ingest, which is exactly what they must say.
  *
+ * `extraction_pending: true` says the same thing about the TWO other counters: they are
+ * literal zeroes because this phase computes none, and a client must not read them as "the
+ * document declares no entity". The real counts arrive in `CompileResult` from the compile
+ * route, where the same field is `false`.
+ *
  * @param tx - The transaction the runner opened; the tenant is bound here because it is
  *   a fresh connection.
  * @param params - The validated ingest request.
@@ -137,6 +142,7 @@ async function storeChunksAndReport(
     relationships_in_stack: totals.relationships,
     truncated: loaded.truncated,
     descriptions_synthesized: false,
+    extraction_pending: true,
   });
 }
 

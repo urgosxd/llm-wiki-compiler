@@ -1,18 +1,42 @@
 /**
  * @file packages/llmwiki-kg/ts/src/routes/ingest-contract.test.ts
- * @description Response envelope, validation order and 404 handling.
+ * @description Response envelopes, validation order, 404 handling, and the honesty of the
+ * phase-one counters.
+ *
+ * ## Why the two-phase flag lives here
+ *
+ * Both bodies are contracts a client reads, and both say `entities_extracted`: a `0` in the ingest
+ * body means NOT COMPUTED while a `0` in the compile body means ZERO FOUND. The field that tells
+ * them apart (`extraction_pending`) is asserted next to the key-set oracles of both shapes, so a
+ * change that dropped it from either body fails in one file rather than nowhere.
  */
 
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import request from "supertest";
-import { RESPONSE_KEYS, useDomainPrefix } from "./ingest-harness.js";
+import { COMPILE_RESPONSE_KEYS, RESPONSE_KEYS, useDomainPrefix } from "./ingest-harness.js";
 
 import type { Express } from "express";
-import { UNKNOWN_UUID, createDocument, createStack, createTestApp, deleteFixtureRows, ingestUrl, skipReason } from "./ingest-harness.js";
+import { installFetchStub, setToolResponse, uninstallFetchStub } from "../core/extraction-harness.js";
+import { UNKNOWN_UUID, compileUrl, createDocument, createStack, createTestApp, deleteFixtureRows, ingestUrl, skipReason, stackSnapshot } from "./ingest-harness.js";
 
 // This file owns its own domain namespace: the split suites run in parallel
 // against one database and the cleanup deletes by prefix.
 useDomainPrefix("contract");
+
+/** Real prose, so phase one stores a chunk and phase two has something to extract from. */
+const BODY = "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook.";
+
+/** What the extraction model answers for {@link BODY}: three entities and one edge. */
+const ANSWER = {
+  triplets: [
+    {
+      subject: { type: "document", name: "runbook" },
+      relation: { type: "deja sin efecto" },
+      object: { type: "policy", name: "política anterior" },
+    },
+  ],
+  entities: [{ type: "role", name: "coordinador" }],
+};
 
 describe.skipIf(skipReason !== false)("ingest request handling (no gateway)", () => {
     let app: Express;
@@ -20,9 +44,11 @@ describe.skipIf(skipReason !== false)("ingest request handling (no gateway)", ()
     beforeEach(async () => {
       await deleteFixtureRows();
       app = createTestApp();
+      installFetchStub();
     });
 
     afterEach(async () => {
+      uninstallFetchStub();
       await deleteFixtureRows();
     });
 
@@ -45,7 +71,87 @@ describe.skipIf(skipReason !== false)("ingest request handling (no gateway)", ()
         relationships_in_stack: 0,
         truncated: false,
         descriptions_synthesized: false,
+        extraction_pending: true,
       });
+    });
+
+    it("marks a real ingest extraction_pending, where the zero counters are placeholders", async () => {
+      // Phase one performs no extraction, so a 0 here is NOT COMPUTED — the point of the flag.
+      // The other keys keep exactly what they always reported: a real chunk count, a boolean
+      // truncation flag and the Stack's own entity total.
+      const stackId = await createStack();
+      const documentId = await createDocument(stackId, BODY);
+
+      const response = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+
+      expect(Object.keys(response.body)).toEqual([...RESPONSE_KEYS]);
+      expect(response.body).toMatchObject({
+        extraction_pending: true,
+        entities_extracted: 0,
+        relationships_extracted: 0,
+        relationships_written: 0,
+      });
+      expect(response.body.chunks_created).toBeGreaterThan(0);
+      expect(response.body.truncated).toBe(false);
+      expect(response.body.entities_in_stack).toBe(0);
+      expect(response.body.relationships_in_stack).toBe(0);
+      expect(response.body.descriptions_synthesized).toBe(false);
+    });
+
+    it("marks a compile extraction_pending: false, where a zero would be a computed zero", async () => {
+      const stackId = await createStack();
+      const documentId = await createDocument(stackId, BODY);
+      await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+
+      setToolResponse([ANSWER]);
+      const compiled = await request(app).post(compileUrl(stackId, documentId)).expect(200);
+
+      expect(Object.keys(compiled.body)).toEqual([...COMPILE_RESPONSE_KEYS]);
+      expect(compiled.body.extraction_pending).toBe(false);
+      // A real COUNT, not a placeholder: the answer names three entities and one edge.
+      expect(compiled.body.entities_extracted).toBeGreaterThan(0);
+      // The rest of the compile body is unchanged in value and in type.
+      expect(compiled.body.chunks_read).toBeGreaterThan(0);
+      expect(compiled.body.relationships_extracted).toBe(1);
+      expect(compiled.body.relationships_written).toBe(1);
+      expect(compiled.body.descriptions_synthesized).toBe(false);
+      expect(typeof compiled.body.entities_in_stack).toBe("number");
+      expect(typeof compiled.body.relationships_in_stack).toBe("number");
+      expect(["assessed", "not-assessed"]).toContain(compiled.body.contradiction_assessment);
+      expect(typeof compiled.body.contradiction_findings).toBe("number");
+      expect(compiled.body).toHaveProperty("contradiction_reason");
+      expect(compiled.body).toHaveProperty("contradiction_detail");
+    });
+
+    it("flips extraction_pending true to false, so the same entities_extracted reads unambiguously", async () => {
+      // The whole point: one document, one key, two phases. Nothing except the flag separates
+      // "nobody extracted yet" from "extraction ran and found this many".
+      const stackId = await createStack();
+      const documentId = await createDocument(stackId, BODY);
+
+      const ingested = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+      setToolResponse([ANSWER]);
+      const compiled = await request(app).post(compileUrl(stackId, documentId)).expect(200);
+
+      expect(ingested.body.extraction_pending).toBe(true);
+      expect(compiled.body.extraction_pending).toBe(false);
+      expect(ingested.body.entities_extracted).toBe(0);
+      expect(compiled.body.entities_extracted).toBeGreaterThan(0);
+      expect(ingested.body.document_id).toBe(compiled.body.document_id);
+    });
+
+    it("writes nothing when the bytes cannot be read as UTF-8", async () => {
+      // The refused ingest is asserted against what the Stack held BEFORE it, so an absent
+      // chunk row and untouched counters are measured rather than assumed.
+      const stackId = await createStack();
+      const documentId = await createDocument(stackId, Uint8Array.from([0xff, 0xfe, 0x00, 0x01]));
+      const before = await stackSnapshot(stackId);
+
+      await request(app).post(ingestUrl(stackId, documentId)).expect(415);
+
+      expect(before.chunks).toBe(0);
+      expect(before.entities).toBe(0);
+      expect(await stackSnapshot(stackId)).toEqual(before);
     });
 
     it("answers 422 for both malformed uuids, in declaration order", async () => {

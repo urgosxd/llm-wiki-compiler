@@ -49,6 +49,7 @@ import { COMPILE_MISSING_RUNNER_MESSAGE, noStoredChunksDetail } from "./compile.
 import { withFixtureTenant } from "../fixture-tenant.js";
 import { installFetchStub, setToolResponse, uninstallFetchStub } from "../../core/extraction-harness.js";
 import {
+  COMPILE_RESPONSE_KEYS,
   createDocument,
   createStack,
   database,
@@ -75,24 +76,6 @@ const ANSWER = {
   ],
   entities: [{ type: "role", name: "coordinador" }],
 };
-
-/** The compile response's keys, in the order `CompileResult` declares them. */
-const COMPILE_RESPONSE_KEYS = [
-  "document_id",
-  "chunks_read",
-  "entities_extracted",
-  "entities_in_stack",
-  "relationships_extracted",
-  "relationships_written",
-  "relationships_in_stack",
-  "descriptions_synthesized",
-  // Appended by `CompileResult.extend`, and emitted on EVERY real compile — `null` says "not
-  // applicable", so a client never has to infer an outcome from a key's absence.
-  "contradiction_assessment",
-  "contradiction_findings",
-  "contradiction_reason",
-  "contradiction_detail",
-];
 
 /** The compile route's URL, mirroring {@link ingestUrl}. */
 function compileUrl(stackId: string, documentId: string): string {
