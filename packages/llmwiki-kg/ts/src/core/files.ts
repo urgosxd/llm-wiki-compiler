@@ -21,6 +21,7 @@
  * | SHA-256 of an upload | `files/hashing.ts` |
  * | Storage paths + writing to disk | `files/storage.ts` |
  * | Truncation detection + UTF-8 probing | `files/truncation.ts` |
+ * | Whether ingest can read these bytes | `files/text-signal.ts` |
  * | Header/Content-Type parameter parsing | `files/headers.ts` |
  * | The `multipart/form-data` byte reader | `files/multipart.ts` |
  * | Media-type dispatch | `files/upload-form.ts` |
@@ -73,5 +74,7 @@ export { getStoragePath, writeBytesToStorage } from "./files/storage.js";
 
 export { checkTruncation, tryDecodeAsText } from "./files/truncation.js";
 export type { TruncationCheck } from "./files/truncation.js";
+
+export { hasExtractableText } from "./files/text-signal.js";
 
 export { parseUploadForm } from "./files/upload-form.js";

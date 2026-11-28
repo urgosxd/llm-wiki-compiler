@@ -79,13 +79,49 @@ describe.skipIf(skipReason !== false)("documents read (live database)", () => {
 
         const found = await request(app).get(`/stacks/${stackId}/documents/${documentId}`);
         expect(found.status).toBe(200);
-        expect(found.body).toEqual(created.body);
+        // The upload body carries one key the READ contract does not:
+        // `text_extractable`, computed from bytes only the uploader had. Every
+        // field the oracle already returned is identical, and the read response
+        // is exactly `RESPONSE_KEYS`.
+        for (const key of RESPONSE_KEYS) {
+          expect(field(found.body, key)).toEqual(field(created.body, key));
+        }
         expect(responseKeys(found.text)).toEqual([...RESPONSE_KEYS]);
         expectOracleTimestamp(field(found.body, "ingested_at"));
 
         const missing = await request(app).get(`/stacks/${stackId}/documents/${UNKNOWN_UUID}`);
         expect(missing.status).toBe(404);
         expect(missing.body).toEqual({ detail: `Document ${UNKNOWN_UUID} not found` });
+      });
+
+      it("the upload-only signal never reaches GET list or GET by id", async () => {
+        const app = buildApp();
+        const stackId = await insertStack(uniqueDomain("signal-leak"));
+
+        // Upload bytes this surface cannot read, so the signal is `false` and any
+        // leak would be visible as a key rather than as a value.
+        const uploaded = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", Buffer.from([0xff, 0xfe, 0x00, 0x01]), {
+            filename: "opaque.bin",
+            contentType: "application/octet-stream",
+          });
+        expect(uploaded.status).toBe(201);
+        const documentId = String(field(uploaded.body, "id"));
+
+        const listed = await request(app).get(`/stacks/${stackId}/documents`);
+        expect(listed.status).toBe(200);
+        const rows = asRows(listed.body);
+        expect(rows).toHaveLength(1);
+        for (const row of rows) {
+          expect(Object.keys(row)).toEqual([...RESPONSE_KEYS]);
+          expect(field(row, "text_extractable")).toBeUndefined();
+        }
+
+        const fetched = await request(app).get(`/stacks/${stackId}/documents/${documentId}`);
+        expect(fetched.status).toBe(200);
+        expect(responseKeys(fetched.text)).toEqual([...RESPONSE_KEYS]);
+        expect(field(fetched.body, "text_extractable")).toBeUndefined();
       });
 
       it("GET a document under the WRONG stack is a 404, not a cross-stack read", async () => {

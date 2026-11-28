@@ -18,12 +18,14 @@ import {
   checkTruncation,
   computeSha256,
   getStoragePath,
+  hasExtractableText,
   parseUploadForm,
   tryDecodeAsText,
   writeBytesToStorage,
 } from "../../core/files.js";
 import type { UploadFormResult, UploadedFile } from "../../core/files.js";
 import type { Database } from "../../db.js";
+import { DocumentUploadResponse } from "../../dto.js";
 import { apiError } from "../../errors.js";
 import type { ValidationFailure } from "../../errors.js";
 import { DOCUMENT_COLUMNS } from "./model.js";
@@ -35,7 +37,6 @@ import {
   sendApiError,
   sendValidationError,
 } from "./params.js";
-import { toDocumentResponse } from "./response.js";
 
 /** An upload that passed every pre-storage check. */
 interface PreparedUpload {
@@ -229,7 +230,8 @@ async function storeUpload(tx: Database, prepared: PreparedUpload): Promise<Uplo
  *    record without storing anything — uploads are idempotent by content.
  * 6. Write the bytes to `uploads/{stack_id}/{document_id}{ext}`.
  * 7. Detect truncation for text-decodable files.
- * 8. Insert the row and return it.
+ * 8. Insert the row and return it, with `text_extractable` reporting whether the
+ *    ingest surface can read the bytes at all.
  */
 export async function uploadDocument(
   req: Request,
@@ -247,5 +249,14 @@ export async function uploadDocument(
   }
 
   const stored = await storeUpload(tx, prepared);
-  res.status(201).json(toDocumentResponse(stored));
+  // The same bytes the truncation check above already probed, reported instead of
+  // discarded: a caller must not learn from a later `415` what this request could
+  // have told it. The row is returned either way — see `hasExtractableText` for why
+  // this is a report and not a refusal.
+  res.status(201).json(
+    DocumentUploadResponse.parse({
+      ...stored,
+      text_extractable: hasExtractableText(prepared.file.data),
+    }),
+  );
 }

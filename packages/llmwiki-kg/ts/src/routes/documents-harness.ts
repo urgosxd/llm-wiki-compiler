@@ -83,6 +83,21 @@ export const RESPONSE_KEYS = [
   "audit",
 ] as const;
 
+/**
+ * The key set `POST /stacks/:stackId/documents` answers with.
+ *
+ * `RESPONSE_KEYS` is the contract of the READ endpoints and stays exactly as it
+ * is: `GET /documents` and `GET /documents/:id` cannot compute the upload signal
+ * without reading the stored file again, so neither carries it. This constant
+ * exists so the upload suite can assert the extra field WITHOUT widening the
+ * shared one, which is what keeps a read-contract regression visible instead of
+ * hidden inside a constant that three endpoints use.
+ *
+ * APPENDED LAST on purpose: the assertion compares ordered key lists, so an
+ * upload field inserted anywhere else would move the oracle's ten keys.
+ */
+export const UPLOAD_RESPONSE_KEYS = [...RESPONSE_KEYS, "text_extractable"] as const;
+
 export const UNKNOWN_UUID = "11111111-1111-1111-1111-111111111111";
 
 export const BOUNDARY = "w1doc-route-boundary";

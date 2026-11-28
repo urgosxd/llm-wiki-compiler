@@ -395,6 +395,41 @@ export const DocumentResponse = z.object({
   audit: pydanticDict().nullable().default(null),
 });
 
+/**
+ * Response shape for `POST /stacks/:stackId/documents` only.
+ *
+ * ## Why this is a separate model instead of a field on `DocumentResponse`
+ *
+ * `DocumentResponse` serves three endpoints — the upload that returns a row, the
+ * list that returns many, and the by-id read — and only the upload holds the
+ * bytes in hand. `text_extractable` is computed from the uploaded buffer, which
+ * neither read endpoint has: they would have to fetch the stored file back off
+ * disk to answer, so a field there could only be a guess or a lie.
+ *
+ * Extending the shared model would also have made the field appear in the read
+ * contract without any deliberate decision to publish it there, which is what
+ * `RESPONSE_KEYS` and `UPLOAD_RESPONSE_KEYS` exist to catch.
+ *
+ * ## What the field answers
+ *
+ * Whether the ingest surface can extract text from these bytes
+ * (`hasExtractableText`). `true` means the document has a readable body as far
+ * as this surface is concerned; `false` means ingest will refuse it, and the
+ * caller now learns that at upload time instead of from a `415` on a later
+ * request. It is a report, not a refusal: a `false` upload is still stored and
+ * still answers `201`.
+ *
+ * APPENDED LAST, so the ten keys the oracle already returned keep their exact
+ * order and positions — a consumer diffing a Python response against this one
+ * sees an addition, never a reshuffle.
+ *
+ * Required, not optional: the route always knows the answer, because it has the
+ * bytes. An absent key would be indistinguishable from an older server.
+ */
+export const DocumentUploadResponse = DocumentResponse.extend({
+  text_extractable: pydanticBoolean(),
+});
+
 // ============================================================
 // AKS endpoint models (Group 4)
 // ============================================================
@@ -754,6 +789,7 @@ export type StackCreateDto = z.infer<typeof StackCreate>;
 export type StackUpdateDto = z.infer<typeof StackUpdate>;
 export type StackResponseDto = z.infer<typeof StackResponse>;
 export type DocumentResponseDto = z.infer<typeof DocumentResponse>;
+export type DocumentUploadResponseDto = z.infer<typeof DocumentUploadResponse>;
 export type AKSSourceDto = z.infer<typeof AKSSource>;
 export type AKSClassificationDto = z.infer<typeof AKSClassification>;
 export type AKSEntityDto = z.infer<typeof AKSEntity>;

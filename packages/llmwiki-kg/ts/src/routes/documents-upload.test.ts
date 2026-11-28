@@ -5,9 +5,9 @@
 
 import { describe, expect, it, beforeEach } from "vitest";
 import request from "supertest";
-import { BOUNDARY, RESPONSE_KEYS, buildApp, countFixtureDocuments, deleteFixtureRows, expectOracleTimestamp, field, insertStack, rawMultipart, responseKeys, skipReason, tick, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
+import { BOUNDARY, UPLOAD_RESPONSE_KEYS, buildApp, countFixtureDocuments, deleteFixtureRows, expectOracleTimestamp, field, fixtureStoragePaths, insertStack, rawMultipart, responseKeys, skipReason, tick, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
 
-import { getStoragePath } from "../core/files.js";
+import { MAX_UPLOAD_BYTES, getStoragePath } from "../core/files.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 useDomainPrefix("upload");
@@ -27,7 +27,7 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
           });
 
         expect(response.status).toBe(201);
-        expect(responseKeys(response.text)).toEqual([...RESPONSE_KEYS]);
+        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
 
         const body: unknown = response.body;
         expect(field(body, "stack_id")).toBe(stackId);
@@ -164,6 +164,81 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
         expect(binary.status).toBe(201);
         expect(field(binary.body, "truncated")).toBe(false);
         expect(field(binary.body, "original_length")).toBeNull();
+      });
+
+      it("POST answers text_extractable true for content this surface can read", async () => {
+        const app = buildApp();
+        const stackId = await insertStack(uniqueDomain("signal-text"));
+
+        const response = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", Buffer.from("readable text\n"), {
+            filename: "readable.md",
+            contentType: "text/markdown",
+          });
+
+        expect(response.status).toBe(201);
+        // The upload answer is the oracle's ten keys plus the signal, last.
+        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
+        expect(field(response.body, "text_extractable")).toBe(true);
+        // Nothing else about the answer moved.
+        expect(field(response.body, "filename")).toBe("readable.md");
+        expect(field(response.body, "truncated")).toBe(false);
+        expect(field(response.body, "original_length")).toBeNull();
+        expect(await countFixtureDocuments()).toBe(1);
+      });
+
+      it("POST still stores binary content, reporting text_extractable false", async () => {
+        const app = buildApp();
+        const stackId = await insertStack(uniqueDomain("signal-binary"));
+        const bytes = Buffer.from([0xff, 0xfe, 0x00, 0x01]);
+
+        const response = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", bytes, {
+            filename: "opaque.bin",
+            contentType: "application/octet-stream",
+          });
+
+        // An honest report, not a refusal: same status, same key set.
+        expect(response.status).toBe(201);
+        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
+        expect(field(response.body, "text_extractable")).toBe(false);
+        expect(field(response.body, "truncated")).toBe(false);
+        expect(field(response.body, "original_length")).toBeNull();
+
+        // The row IS stored, and so are its bytes.
+        expect(await countFixtureDocuments()).toBe(1);
+        const paths = await fixtureStoragePaths();
+        expect(paths).toHaveLength(1);
+        const stored = await readFile(resolve(process.cwd(), paths[0] ?? ""));
+        expect(stored.equals(bytes)).toBe(true);
+      });
+
+      it("a refused upload leaves no document row and no stored bytes behind", async () => {
+        const app = buildApp();
+        const stackId = await insertStack(uniqueDomain("signal-refused"));
+
+        const empty = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", Buffer.from(""), { filename: "empty.txt", contentType: "text/plain" });
+        expect(empty.status).toBe(400);
+        expect(empty.body).toEqual({ detail: "Uploaded file is empty" });
+
+        const oversized = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", Buffer.alloc(MAX_UPLOAD_BYTES + 1), {
+            filename: "big.bin",
+            contentType: "application/octet-stream",
+          });
+        expect(oversized.status).toBe(413);
+        expect(oversized.body).toEqual({
+          detail: `File exceeds ${String(MAX_UPLOAD_BYTES)} byte limit`,
+        });
+
+        // The new signal must not have turned either refusal into a write.
+        expect(await countFixtureDocuments()).toBe(0);
+        expect(await fixtureStoragePaths()).toEqual([]);
       });
   },
 );
