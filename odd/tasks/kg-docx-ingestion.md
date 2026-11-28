@@ -34,6 +34,7 @@ The claim is false at this same commit: the repo ships a working DOCX converter 
 | T5 | S5, S4 | One DOCX-to-markdown converter in `@repo/foundation` as a new subpath export; `packages/wiki` delegates to it instead of calling `mammoth` itself. | worker | 4e0e50e8, d72042ec |
 | T6 | S4, S1 | KG decode seam: attempt DOCX conversion before refusing; distinct message for a DOCX that cannot be read; same-flow `.docx` vs `.md` test. | worker | 4a43260c |
 | T7 | all | Mandated gates, scope reported per gate. | Lead + verifier | |
+| T8 | all | Clear the gate run's reds: envelope oracle, oversized tests, KG dead code and duplication, lint, stale docs. | worker | 93d6ced8 |
 
 ## Log
 
