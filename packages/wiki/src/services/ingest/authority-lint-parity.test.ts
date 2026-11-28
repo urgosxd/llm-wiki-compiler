@@ -3,12 +3,27 @@
  * @description S2 of `odd/tasks/file-authority-threat-gate.md`: ONE document, ingested once by each
  * of the two authorities, must produce the SAME lint observation.
  *
- * ## Why the assertion is a diff of two payloads and not "the classifier was called"
+ * ## What this file still measures, and the claim it must not make any more
  *
- * A call count proves a function ran. The requirement is that the same document reveals the same
- * thing whichever authority wrote it, and the honest form of that claim is
- * `JSON.stringify(a) === JSON.stringify(b)`. The failure message carries both payloads, so the diff
- * IS the evidence.
+ * The comparison below is still a byte diff of two payloads, and the diff is still the evidence:
+ * `JSON.stringify(a) === JSON.stringify(b)`, with both sides in the failure message. What changed is
+ * WHOSE two payloads they are. The row authority's `wiki` dimension here is a double whose `commit`
+ * reports `classifyDocumentThreats`'s own answer (`./service.fixtures.ts`), and the file authority's
+ * default classifier IS that same function, so "the two authorities agree on the findings" is now
+ * true by construction: one function produced both sides, and no input makes that comparison fail.
+ * A test that cannot fail is a comment with an `expect` in front of it.
+ *
+ * The parity claim is therefore SPLIT into the properties that can still break, and each is pinned
+ * where it lives:
+ *
+ *   - the SHAPE both routes return — the verdict, the field set, the clean-document payload, the id
+ *     withholding — stays here, because two authorities can still return different shapes;
+ *   - the PRODUCER stays single, which is a structural fact about the shipped sources and not about
+ *     any value either route returns: see "exactly one producer of the malformed-citation rule"
+ *     below, which scans `packages/wiki/src` and fails on a second implementation or a second
+ *     production call site;
+ *   - and the consequence of that ownership is pinned last: a run that disables the `wiki`
+ *     dimension has no producer, so it reports no wiki finding at all.
  *
  * ## The one field that cannot be equal, and why it is NAMED rather than silently dropped
  *
@@ -30,8 +45,19 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lintVerdict } from "@repo/foundation";
-import type { DimensionName } from "../../dimensions/types.js";
+import { SRC_DIR, srcTsFiles } from "../../../../../test/fixtures/src-tree.js";
+import { stripComments } from "../../../../../test/fixtures/strip-comments.js";
+import { DIMENSIONS_ENV_VAR, enabledDimensionNames } from "../../dimensions/activation.js";
+import type { DimensionOutcome } from "../../dimensions/report.js";
+import type {
+  CommittedWrite,
+  Dimension,
+  DimensionInput,
+  DimensionName,
+  PreparedWrite,
+} from "../../dimensions/types.js";
 import type { LintResult } from "../../linter/types.js";
+import type { DimensionsPort } from "../../sdk/core-types.js";
 import { ingestSourceWithDimensions, type IngestSourceOutcome } from "./service.js";
 import { makeProject, okWikiDimension, portOf, removeScratch } from "./service.fixtures.js";
 
@@ -132,13 +158,17 @@ describe("one document, two authorities, one observation (S2)", () => {
     expect(commits).toEqual(["wiki"]);
   }, 60_000);
 
-  it("agrees on the finding itself, field for field, and on the verdict", async () => {
+  it("matches the response shape field for field, withholding only the Stack-scoped id", async () => {
     const { marked, fileRoot, rowRoot } = await makeProjects();
 
     const fileOutcome = await ingestAsFile(fileRoot, marked);
     const { outcome: rowOutcome, commits } = await ingestAsRow(rowRoot, marked);
 
-    // Every field the DOCUMENT determines, byte for byte. The diff is the evidence.
+    // SHAPE parity, which is the honest name for it: one function (`classifyDocumentThreats`)
+    // produced both sides, so this pins the payload two authorities RETURN — verdict, field set,
+    // ordering — and not that two implementations agreed. The producer is pinned structurally by
+    // the source scan below; this comparison is what still measures a shape. The diff is the
+    // evidence.
     expect(withoutStackScopedId(fileOutcome), `file=${JSON.stringify(fileOutcome.lint)}`).toBe(
       withoutStackScopedId(rowOutcome),
     );
@@ -209,5 +239,213 @@ describe("a classifier that answers undefined (S5 regression pin)", () => {
     expect(JSON.stringify(tolerated.lint)).toBe('{"decision":"proceed","findings":[]}');
     expect(tolerated.result.writeStatus).toBe(empty.result.writeStatus);
     expect(await sourcesOf(toleratedRun.root)).toHaveLength(1);
+  }, 60_000);
+});
+
+/** The ONE module that defines the malformed-citation rule: its grammar call and its rule id. */
+const RULE_MODULE = "linter/rules-citations.ts";
+
+/** The ONE production module that invokes it: the ingest seam's document-scoped classifier. */
+const PRODUCER_MODULE = "services/ingest/classify-document.ts";
+
+/**
+ * The modules that may NAME the rule id without producing the finding.
+ *
+ * `linter/remediation.ts` maps every rule id to the sentence that tells a human how to fix it, so it
+ * spells the id out and emits no `LintResult`. It is listed rather than filtered by a pattern
+ * because the allowance is exactly this narrow, and a pattern broad enough to cover it would blanket
+ * a real second producer.
+ */
+const RULE_ID_ALLOWED_IN: readonly string[] = [RULE_MODULE, "linter/remediation.ts"];
+
+/**
+ * Every module the wiki package SHIPS, with its comments blanked.
+ *
+ * The tree walk is `srcTsFiles()` (`test/fixtures/src-tree.ts:20`), the one walker the structural
+ * gates share: a private copy here is how two gates' file sets quietly diverge, which is the same
+ * argument that keeps this file from carrying its own comment-stripper.
+ *
+ * `.test.ts` files are excluded because a suite is exactly where a second spelling of the rule is
+ * legitimate — this file names the rule id at the top, and the fixture dimension reports the shipped
+ * producer's answer. What ships is what can produce a finding in production.
+ *
+ * @returns Each module's src-relative path and its comment-blanked code.
+ */
+async function shippedWikiSources(): Promise<ReadonlyArray<{ file: string; code: string }>> {
+  const shipped = srcTsFiles().filter((file) => !file.endsWith(".test.ts"));
+  return Promise.all(
+    shipped.map(async (file) => ({
+      file,
+      code: stripComments(await readFile(path.join(SRC_DIR, file), "utf8")),
+    })),
+  );
+}
+
+/**
+ * ## Why this pin is a WIRING property and not a value comparison
+ *
+ * The value comparison this file used to carry stopped being evidence. The row authority's `wiki`
+ * dimension (`./service.fixtures.ts`) reports `classifyDocumentThreats`'s own answer, and the file
+ * authority's default classifier IS `classifyDocumentThreats`, so "the two authorities report the
+ * same finding" is true BY CONSTRUCTION: one function evaluated both sides, and no document any case
+ * could supply makes the equality false. Parity has become structure.
+ *
+ * What can still break is WHO produces the finding. The requirement is one producer — the wiki
+ * dimension's post-compile lint — because a second producer for one document reports every finding
+ * twice, and the duplicate is invisible until a client's panel shows it. With one implementation
+ * behind one call site there is nothing left for two authorities to disagree about, and the shape
+ * comparison above is the part that still measures something.
+ *
+ * So this case asserts about the SOURCES, which is where a second producer would be written. It
+ * walks every shipped wiki module, blanks comments so prose that discusses the rule cannot be
+ * mistaken for a use of it, and requires the definition, the production call site and the modules
+ * that name the rule id to be EXACTLY the ones listed. Each assertion is an exact list rather than a
+ * subset, so it fails both when a second entry appears and when the expected one disappears: a scan
+ * that stopped finding the producer would otherwise report "no offenders" for the wrong reason.
+ *
+ * The grammar the rule reads is NOT pinned to one file here, because it does not live in one file:
+ * `CITATION_PATTERN` is `linter/rules-shared.ts`'s and the entry grammar is `utils/markdown.ts`'s
+ * `isMalformedCitationEntry`. What belongs to this rule alone, and what this case holds to one
+ * module, is the FINDING it constructs under its own rule id.
+ */
+describe("exactly one producer of the malformed-citation rule (S3)", () => {
+  it("declares one implementation and one production call site", async () => {
+    const sources = await shippedWikiSources();
+    // A scan over an empty list reports no offender for the wrong reason.
+    expect(sources.length).toBeGreaterThan(0);
+
+    const definitions = sources
+      .filter(({ code }) => /function\s+checkPageMalformedCitations\s*\(/.test(code))
+      .map(({ file }) => file);
+    const callSites = sources
+      .filter(({ file, code }) => file !== RULE_MODULE && /checkPageMalformedCitations\s*\(/.test(code))
+      .map(({ file }) => file);
+    const ruleIdNamed = sources
+      .filter(({ code }) => code.includes(`"${MALFORMED_RULE}"`))
+      .map(({ file }) => file);
+
+    expect(definitions).toEqual([RULE_MODULE]);
+    expect(callSites).toEqual([PRODUCER_MODULE]);
+    expect(ruleIdNamed.sort()).toEqual([...RULE_ID_ALLOWED_IN].sort());
+  });
+});
+
+/**
+ * A `kg` lane that commits and reports nothing.
+ *
+ * It exists so a run's only possible producer of a wiki finding is the WIKI lane the environment
+ * switch controls: a graph double that reported findings of its own would put a second producer in
+ * the report and make the case below unable to say which lane answered. It answers an artifact path
+ * because the service requires SOME file-backed dimension to name where the source landed.
+ *
+ * @param root - Project root the artifact path is reported under.
+ * @param slug - The artifact's slug, so the path answers a real filename.
+ * @param commits - Recorder for the commits, so "the kg lane still ran" is observed, not assumed.
+ * @returns A dimension satisfying the port under the name `kg`.
+ */
+function graphLane(root: string, slug: string, commits: DimensionName[] = []): Dimension {
+  return {
+    name: "kg",
+    prepare: async (input: DimensionInput): Promise<PreparedWrite> => ({
+      unchanged: false,
+      handle: { input, slug },
+    }),
+    commit: async (): Promise<CommittedWrite> => {
+      commits.push("kg");
+      return {
+        idempotencyKey: `${slug}-kg`,
+        summary: "kg:reported-nothing",
+        afterCommit: async () => ({ artifactPath: path.join(root, "sources", `${slug}.md`) }),
+      };
+    },
+    discard: async (): Promise<void> => undefined,
+    forget: async (): Promise<void> => undefined,
+  };
+}
+
+/**
+ * A port answering the lanes the SWITCH enables, and nothing else.
+ *
+ * `enabledDimensionNames` is the one reader of `LLMWIKI_DIMENSIONS` (`dimensions/activation.ts`), so
+ * a probe that wants "the switch decides which lanes run" asks it instead of parsing the variable a
+ * second time. The lanes are handed in whole: the wiki lane is AVAILABLE to this port on every run,
+ * which is what makes the switch — not the probe's argument list — the thing that removes it.
+ *
+ * @param env - The environment the run writes with, carrying the switch.
+ * @param lanes - Every lane the probe offers this port.
+ * @returns A port the service accepts.
+ */
+function portFromSwitch(
+  env: NodeJS.ProcessEnv,
+  lanes: readonly Dimension[],
+): DimensionsPort<Dimension> {
+  const enabled = enabledDimensionNames(env);
+  return { resolve: () => lanes.filter((lane) => enabled.includes(lane.name)) };
+}
+
+/** One dimension's entry in a run's report, so two runs can be compared dimension by dimension. */
+function reportEntryOf(
+  outcome: IngestSourceOutcome,
+  name: DimensionName,
+): DimensionOutcome | undefined {
+  return (outcome.dimensions ?? []).find((dimension) => dimension.name === name);
+}
+
+/**
+ * The deliberate consequence of producer ownership: no wiki dimension, no wiki finding.
+ *
+ * ## Why this is a pinned behaviour and not a bug report
+ *
+ * A wiki finding is produced by the wiki dimension's own `commit`, after its compile (S1), and
+ * `LLMWIKI_DIMENSIONS` is what decides whether that dimension runs at all. Switching the wiki
+ * dimension off therefore removes the producer with it: nothing compiles into the wiki rows the
+ * finding describes, so a citation finding about a document no wiki dimension compiled would name a
+ * compile that did not happen. Anyone who notices the empty panel here later may be tempted to
+ * "fix" it by installing the classifier for the kg lane; that would give one document a second
+ * producer and re-open the defect this feature closed, which is why the case is named for its intent.
+ */
+describe("a run with the wiki dimension disabled (S1, S3)", () => {
+  it("intentionally reports no wiki finding when the wiki dimension is disabled", async () => {
+    const onlyKg = await makeProject(MARKED, "marked.md");
+    const withWiki = await makeProject(MARKED, "marked.md");
+    const kgOnlyEnv: NodeJS.ProcessEnv = { ...process.env, [DIMENSIONS_ENV_VAR]: "kg" };
+    const bothEnv: NodeJS.ProcessEnv = { ...process.env, [DIMENSIONS_ENV_VAR]: "wiki,kg" };
+    const kgCommits: DimensionName[] = [];
+    const wikiCommits: DimensionName[] = [];
+
+    // Both ports are OFFERED the two lanes; only the switch answers differently.
+    const kgOnly = await ingestSourceWithDimensions(
+      onlyKg.root, onlyKg.source, undefined, kgOnlyEnv, { stackId: STACK_ID },
+      portFromSwitch(kgOnlyEnv, [
+        okWikiDimension(onlyKg.root, "parity-doc", wikiCommits),
+        graphLane(onlyKg.root, "parity-doc", kgCommits),
+      ]),
+    );
+    const both = await ingestSourceWithDimensions(
+      withWiki.root, withWiki.source, undefined, bothEnv, { stackId: STACK_ID },
+      portFromSwitch(bothEnv, [
+        okWikiDimension(withWiki.root, "parity-doc"),
+        graphLane(withWiki.root, "parity-doc"),
+      ]),
+    );
+
+    // The switch, through its one reader, is what decided this run.
+    expect(enabledDimensionNames(kgOnlyEnv)).toEqual(["kg"]);
+    // No wiki finding, and the stronger claim: with no producer nothing linted, so the observation
+    // is ABSENT — the state that means "nobody looked", not "looked and found nothing".
+    expect(kgOnly.lint).toBeUndefined();
+    expect(JSON.stringify(kgOnly.lint ?? null)).not.toContain(MALFORMED_RULE);
+    expect(wikiCommits).toEqual([]);
+    // The report says WHY, in the switch's own words, and the kg lane still ran and committed.
+    expect(kgOnly.dimensions?.map((dimension) => [dimension.name, dimension.status])).toEqual([
+      ["wiki", "skipped"],
+      ["kg", "succeeded"],
+    ]);
+    expect(kgCommits).toEqual(["kg"]);
+    // "The kg lane behaves as it does today": its own entry is the one a wiki+kg run reports, and
+    // the other half of the comparison proves that run DID have a producer to report.
+    expect(reportEntryOf(kgOnly, "kg")).toEqual(reportEntryOf(both, "kg"));
+    expect(reportEntryOf(both, "kg")).toBeDefined();
+    expect(JSON.stringify(both.lint)).toContain(MALFORMED_RULE);
   }, 60_000);
 });
