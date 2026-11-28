@@ -49,15 +49,41 @@
  * `bulletListMarker: "-"` so a converted list reads like the hand-written markdown
  * it is meant to equal.
  *
- * ## Known limitation: a table is FLATTENED, and that is asserted as true
+ * ## A Word table becomes a GFM pipe table, and a merged cell degrades honestly
  *
- * A Word table becomes consecutive paragraphs whose cell texts survive in reading
- * order, with no pipe-table syntax. This is not a defect of the choice above: all
- * three candidates flatten it, so table STRUCTURE is a property of the ecosystem
- * rather than of this module. The test for it states what is true (cell texts
- * present, in order, and no `|` in the output) instead of promising table support,
- * and no table plugin is added here — one would be a second converter shape for a
- * single input form nobody has asked to preserve.
+ * `convertToHtml` emits a real `<table>` for a Word table — frequently
+ * `<table><tr><td>…` with no `<thead>`, `<tbody>` or `<th>` at all, because Word does
+ * not mark a header row — and Turndown has no `table` rule, so its default rules walk
+ * the cells as block elements and produce one paragraph per cell. A hand-written
+ * `table` rule replaces that with the pipe syntax every markdown consumer reads.
+ *
+ * Why hand-written and not `turndown-plugin-gfm`: the plugin is a second dependency
+ * for a single node type this module already visits, and it would not answer the
+ * harder half — it has no handling for `colspan`/`rowspan` either.
+ *
+ * The rule decides deterministically where GFM says nothing:
+ *
+ * - **Header row.** The `<th>` cells are the header when the table has any. When it
+ *   has none — the common case for a DOCX — the FIRST `<tr>` is the header AND its
+ *   cells are copied into the body as well, so declaring a header never loses a row.
+ * - **Ragged rows.** Every row is padded with empty cells up to the widest row's cell
+ *   count. Nothing is truncated, so that padding is the only invented content.
+ * - **Merged cells.** `colspan`/`rowspan` have no GFM representation. Rather than
+ *   duplicate a merged cell into phantom columns or drop the cells it covers, a table
+ *   carrying any span above 1 fails this rule's filter, so Turndown's default rules
+ *   render it exactly as before: every cell's text, one paragraph per cell — nothing
+ *   invented, nothing lost beyond the structure GFM cannot carry.
+ *
+ * Each cell's inner HTML is processed through Turndown, so inline marks survive, and
+ * then every `|` is escaped, inner newlines collapse to one space and the result is
+ * trimmed — a raw `|` would otherwise open a column the author never wrote.
+ *
+ * ## A document with no table is byte-identical
+ *
+ * This change adds one rule and touches no option, no existing rule and no other code
+ * path. The filter matches a node only when `nodeName` is `TABLE`, and Turndown
+ * consults rules per node it visits, so a document containing no `<table>` never
+ * reaches this code — every format this converter already handled keeps its bytes.
  *
  * ## Errors are propagated, not swallowed
  *
@@ -92,6 +118,88 @@ const TURNDOWN_OPTIONS = {
 } as const;
 
 /**
+ * The slice of a parsed element this rule reads.
+ *
+ * A rule's node is a DOM element in `@types/turndown`, and this package does not
+ * compile against the DOM library (the converter runs in Node), so the rule takes
+ * `unknown` and narrows to exactly what it uses here.
+ */
+interface TurndownElement {
+  nodeName: string;
+  innerHTML: string;
+  children: ArrayLike<TurndownElement>;
+  getAttribute(name: string): string | null;
+}
+
+/** The section elements a table's rows may be wrapped in. mammoth emits none of them. */
+const TABLE_SECTIONS = new Set(["THEAD", "TBODY", "TFOOT"]);
+
+/** Every row of THIS table, in document order, wrapped in a section element or not. */
+function tableRows(table: TurndownElement): TurndownElement[] {
+  const rows: TurndownElement[] = [];
+  for (const child of Array.from(table.children)) {
+    const candidates = TABLE_SECTIONS.has(child.nodeName) ? Array.from(child.children) : [child];
+    for (const row of candidates) {
+      if (row.nodeName === "TR") rows.push(row);
+    }
+  }
+  return rows;
+}
+
+/** Whether any cell spans more than one column or row, which GFM cannot express. */
+function hasMergedCell(rows: TurndownElement[]): boolean {
+  return rows.some((row) =>
+    Array.from(row.children).some((cell) =>
+      ["colspan", "rowspan"].some((span) => Number(cell.getAttribute(span) ?? "1") > 1),
+    ),
+  );
+}
+
+/** One cell as a GFM cell: inline marks kept, `|` escaped, newlines collapsed, trimmed. */
+function cellMarkdown(cell: TurndownElement, turndown: TurndownService): string {
+  return turndown
+    .turndown(cell.innerHTML)
+    .replaceAll("|", "\\|")
+    .replace(/\s*\n\s*/g, " ")
+    .trim();
+}
+
+/** The table as a GFM pipe table: header row, separator row, then the body rows. */
+function renderTable(node: unknown, turndown: TurndownService): string {
+  const rows = tableRows(node as TurndownElement).map((row) => Array.from(row.children));
+  if (rows.length === 0) return "";
+  const width = rows.reduce((widest, row) => Math.max(widest, row.length), 0);
+  const headerAt = rows.findIndex((row) => row.some((cell) => cell.nodeName === "TH"));
+  const header = rows[headerAt === -1 ? 0 : headerAt];
+  const body = headerAt === -1 ? rows : rows.filter((_row, index) => index !== headerAt);
+  const line = (cells: TurndownElement[]): string => {
+    const texts = cells.map((cell) => cellMarkdown(cell, turndown));
+    while (texts.length < width) texts.push("");
+    return `| ${texts.join(" | ")} |`;
+  };
+  const separator = `| ${Array.from({ length: width }, () => "---").join(" | ")} |`;
+  return `\n\n${[line(header), separator, ...body.map(line)].join("\n")}\n\n`;
+}
+
+/**
+ * The `table` rule: render a GFM pipe table, or decline so the default rules keep it.
+ *
+ * The filter declines a table carrying a merged cell, which is how S2's honesty
+ * requirement is implemented without a second code path: Turndown falls back to the
+ * same default rules that produced the paragraph form before this rule existed, so a
+ * merged table's output is the old output byte for byte.
+ */
+function createPipeTableRule(turndown: TurndownService) {
+  return {
+    filter: (node: unknown) => {
+      const element = node as TurndownElement;
+      return element.nodeName === "TABLE" && !hasMergedCell(tableRows(element));
+    },
+    replacement: (_content: string, node: unknown) => renderTable(node, turndown),
+  };
+}
+
+/**
  * Convert the bytes of a `.docx` document into markdown.
  *
  * The bytes are read as an Office Open XML archive, never as text: a `.docx` is a
@@ -99,15 +207,17 @@ const TURNDOWN_OPTIONS = {
  * than a document.
  *
  * @param bytes - The raw bytes of a `.docx` file, exactly as stored.
- * @returns Markdown whose headings and lists still say what the document said, and
- *   whose prose is byte-identical to the author's text. A table is flattened to
- *   paragraphs of cell text — see the file header.
+ * @returns Markdown whose headings and lists still say what the document said, whose
+ *   prose is byte-identical to the author's text, and whose tables are GFM pipe tables
+ *   — except a table with merged cells, which keeps the paragraph form (see the file
+ *   header).
  * @throws When the bytes are not a readable Office Open XML archive, with mammoth's
  *   own rejection so the caller can format it for its own surface.
  */
 export async function convertDocxToMarkdown(bytes: Uint8Array): Promise<string> {
   const { value: html } = await mammoth.convertToHtml({ buffer: Buffer.from(bytes) });
   const turndown = new TurndownService(TURNDOWN_OPTIONS);
+  turndown.addRule("table", createPipeTableRule(turndown));
 
   return turndown.turndown(html).trim();
 }

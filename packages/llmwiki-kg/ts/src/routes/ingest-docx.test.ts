@@ -14,11 +14,11 @@
  * ## The same-flow test MEASURES its claim instead of asserting one
  *
  * The two sources compared below carry the same heading, paragraph, bulleted list and table.
- * The converter flattens a Word table to consecutive paragraphs (a measured limitation of every
- * candidate converter, recorded in S4), so the table region is the one place the two chunk texts
- * cannot be equal. The test therefore asserts the strongest TRUE statement: both produce at
- * least one chunk, the document block is identical line for line, and the cell texts appear in
- * both — with the pipe-table rows the `.md` keeps and the converter cannot emit named explicitly.
+ * The converter emits a GFM pipe table for a Word table, and because Word marks no header row
+ * the converter's first row becomes the header AND is repeated as the first body row, so the
+ * table region differs from the hand-written `.md` by exactly that repeated header row. The test
+ * therefore asserts the strongest TRUE statement: both produce at least one chunk, the document
+ * block is identical line for line, and both tables arrive in pipe syntax, named explicitly.
  *
  * ## Retrievability IS asserted, because it runs locally
  *
@@ -124,8 +124,11 @@ describe.skipIf(skipReason !== false)("ingest a docx: the converter reaches the 
     expect(stored).toEqual(
       expect.arrayContaining(["- North region up", "- South region flat", "- West region down"]),
     );
-    // MEASURED flattening (S4): the table arrives as consecutive paragraphs of cell text.
-    expect(stored).toEqual(expect.arrayContaining(["Region", "Growth", "North", "12%"]));
+    // The GFM pipe table the converter emits, header row and separator included: the first
+    // row is promoted to the header and repeated as the first body row, since Word marks none.
+    expect(stored).toEqual(
+      expect.arrayContaining(["| Region | Growth |", "| --- | --- |", "| North | 12% |"]),
+    );
   });
 
   it("makes the DOCX chunk retrievable for a query that names the report", async () => {
@@ -146,7 +149,7 @@ describe.skipIf(skipReason !== false)("ingest a docx: the converter reaches the 
 });
 
 describe.skipIf(skipReason !== false)("ingest a docx: the same flow as the equivalent markdown", () => {
-  it("reaches the markdown path through a converter: identical document block, table flattened", async () => {
+  it("reaches the markdown path through a converter: identical document block, both tables in pipes", async () => {
     const docx = await ingestSource(app, await readFile(STRUCTURE_DOCX), "structure.docx");
     const markdown = await ingestSource(app, MD_SOURCE, "quarterly.md");
 
@@ -169,12 +172,13 @@ describe.skipIf(skipReason !== false)("ingest a docx: the same flow as the equiv
     expect(docxLines.slice(0, shared.length)).toEqual(shared);
     expect(mdLines.slice(0, shared.length)).toEqual(shared);
 
-    // The ONE measured difference, asserted as true rather than smoothed over: the `.md`
-    // chunk keeps GFM pipe-table rows, while the converter emits the same four cell texts
-    // as consecutive paragraphs. No candidate converter emits pipe syntax, so table
-    // STRUCTURE is not preserved on either path — the cell content is.
-    expect(mdLines.slice(shared.length)).toEqual(["| Region | Growth |", "| --- | --- |", "| North | 12% |"]);
-    expect(docxLines.slice(shared.length)).toEqual(["Region", "Growth", "North", "12%"]);
+    // The table region, asserted as bytes: the `.md` keeps the hand-written GFM table, and the
+    // converter emits the same table with its first row repeated as the first body row, because
+    // Word marks no header row and dropping it would lose one.
+    const tableHead = "| Region | Growth |";
+    const tableRule = "| --- | --- |";
+    expect(mdLines.slice(shared.length)).toEqual([tableHead, tableRule, "| North | 12% |"]);
+    expect(docxLines.slice(shared.length)).toEqual([tableHead, tableRule, tableHead, "| North | 12% |"]);
   });
 
   it("still ingests UTF-8 text with the unchanged response envelope", async () => {

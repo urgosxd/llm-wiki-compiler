@@ -29,11 +29,9 @@
  * 2. **Prose is byte-identical.** `mammoth.convertToMarkdown` escapes punctuation
  *    that is not markdown syntax, so the sentence would carry a backslash the author
  *    never typed; that must not appear.
- * 3. **The table is flattened, asserted as TRUE.** A Word table becomes consecutive
- *    paragraphs of cell text with no pipe syntax in every candidate converter
- *    measured, so the fixture's four cells are asserted in reading order and the
- *    output is asserted to carry no `|`. This states a known limitation instead of
- *    promising table support.
+ * 3. **The table becomes a GFM pipe table.** A Word table arrives as pipe syntax — header
+ *    row, separator row, body rows — with the first `<tr>` promoted to the header and kept
+ *    in the body, because Word marks no header row of its own.
  * 4. **Unchanged behaviour still holds.** A corrupt archive fails with the adapter's
  *    own message naming the file and the format (S7: no stack-trace leak), and a
  *    document with no text resolves with empty content and is rejected by the shared
@@ -94,23 +92,23 @@ describe("ingestDocx: a document arrives as markdown", () => {
     expect(content).not.toContain("this quarter\\.");
   });
 
-  it("EXPECTED flattening: table cells arrive as text in order, with no pipe tables", async () => {
+  it("converts the table into a GFM pipe table, header row included", async () => {
     const { content } = await ingestDocx(fixture("structure.docx"));
 
-    // The table is the document's tail, so the cell sequence is measured from its
-    // first cell: the earlier bullet that also says "North region up" cannot be
-    // mistaken for a cell.
-    const head = content.search(/^Region$/m);
-    expect(head).toBeGreaterThan(-1);
-    const paragraphLines = (markdown: string): string[] =>
-      markdown.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+    const tableLines = content
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("|"));
 
-    // Cell texts survive as consecutive paragraph lines, in exact reading order, and
-    // nothing else follows them.
-    expect(paragraphLines(content.slice(head))).toEqual(["Region", "Growth", "North", "12%"]);
-
-    // No pipe-table syntax from any candidate converter: the KNOWN LIMITATION (S4).
-    expect(content).not.toContain("|");
+    // The fixture's table carries no header row of its own, so the converter promotes the
+    // first row to the header AND repeats it as the first body row: no cell text is lost
+    // and the pipe syntax arrives intact through the shared converter.
+    expect(tableLines).toEqual([
+      "| Region | Growth |",
+      "| --- | --- |",
+      "| Region | Growth |",
+      "| North | 12% |",
+    ]);
   });
 });
 

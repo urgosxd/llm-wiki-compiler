@@ -15,9 +15,9 @@
  * 2. a bulleted list survives as markdown list lines with a `-` marker;
  * 3. body prose is reproduced BYTE-IDENTICALLY, with no escaped punctuation — the exact thing
  *    `mammoth.convertToMarkdown` gets wrong (`quarter\.`);
- * 4. the table FLATTENING is asserted as true: the cell texts survive in order and the output
- *    carries no pipe-table syntax. This is a measured limitation of every candidate, not a promise
- *    that tables are supported;
+ * 4. a Word table arrives as a GFM pipe table — header row, separator row, body rows — with
+ *    the first `<tr>` promoted to the header AND kept in the body, because Word marks no
+ *    header row and dropping it would lose one;
  * 5. invalid bytes REJECT rather than resolving with an empty string, so a caller cannot mistake an
  *    unreadable archive for a document with no text.
  *
@@ -84,18 +84,18 @@ describe("convertDocxToMarkdown", () => {
     expect(markdown).not.toContain("this quarter\\.");
   });
 
-  it("EXPECTED flattening: table cells survive as text in order, with no pipe tables", async () => {
+  it("converts the table into a GFM pipe table: header, separator and body rows", async () => {
     const markdown = await convertFixture();
-    const lines = contentLines(markdown);
-    const order = ["Region", "Growth", "North", "12%"].map((cell) => lines.indexOf(cell));
+    const tableLines = contentLines(markdown).filter((line) => line.startsWith("|"));
 
-    // Each cell text arrives as its own paragraph line, strictly in reading order.
-    expect(order).not.toContain(-1);
-    expect(order).toEqual([...order].sort((left, right) => left - right));
-
-    // No pipe-table syntax is emitted for any candidate converter. This asserts the KNOWN
-    // LIMITATION (S4), so a future reader does not mistake this test for table support.
-    expect(markdown).not.toContain("|");
+    // The fixture's table carries no header row of its own, so the first row is the header
+    // and is repeated as the first body row: no row is lost and no column is invented.
+    expect(tableLines).toEqual([
+      "| Region | Growth |",
+      "| --- | --- |",
+      "| Region | Growth |",
+      "| North | 12% |",
+    ]);
   });
 
   it("rejects bytes that are not an Office Open XML archive", async () => {

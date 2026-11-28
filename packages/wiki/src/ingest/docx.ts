@@ -12,8 +12,9 @@
  * ## The format knowledge does NOT live here
  *
  * Everything that decides what a Word document becomes — which `mammoth` call, the
- * HTML/`Turndown` pipeline, the ATX heading style, the `-` bullet marker, the
- * measured table flattening, and the reasoning behind each choice — belongs to
+ * HTML/`Turndown` pipeline, the ATX heading style, the `-` bullet marker, the GFM
+ * pipe-table rule and the merged-cell degradation that declines it, and the reasoning
+ * behind each choice — belongs to
  * `packages/foundation/src/docx-to-markdown.ts`, published as
  * `@repo/foundation/docx-to-markdown`. That module is the ONE converter: the KG
  * server ingest path reads `.docx` bytes too, the two dimensions may not import each
