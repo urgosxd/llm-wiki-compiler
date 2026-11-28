@@ -54,10 +54,13 @@ describe.skipIf(skipReason !== false)("ingest file failures (no gateway)", () =>
 
       const response = await request(app).post(ingestUrl(stackId, documentId)).expect(415);
 
+      // S1: the body states what is true on this surface. It must not name a
+      // format as unsupported (this repo converts DOCX on the wiki surface) and
+      // must not promise a roadmap this surface does not own.
       expect(response.body).toEqual({
         detail:
-          "Document is not UTF-8 text. Binary format support " +
-          "(PDF, DOCX) is planned for a later release.",
+          "Document is not UTF-8 text. This endpoint reads UTF-8 text " +
+          "documents only; convert the file to UTF-8 text before ingesting it.",
       });
     });
   },

@@ -294,8 +294,8 @@ export async function readDocumentText(
         res,
         apiError(
           415,
-          "Document is not UTF-8 text. Binary format support " +
-            "(PDF, DOCX) is planned for a later release.",
+          "Document is not UTF-8 text. This endpoint reads UTF-8 text " +
+            "documents only; convert the file to UTF-8 text before ingesting it.",
         ),
       );
       return undefined;
