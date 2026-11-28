@@ -75,6 +75,6 @@ export { getStoragePath, writeBytesToStorage } from "./files/storage.js";
 export { checkTruncation, tryDecodeAsText } from "./files/truncation.js";
 export type { TruncationCheck } from "./files/truncation.js";
 
-export { hasExtractableText } from "./files/text-signal.js";
+export { hasExtractableText, hasZipSignature } from "./files/text-signal.js";
 
 export { parseUploadForm } from "./files/upload-form.js";

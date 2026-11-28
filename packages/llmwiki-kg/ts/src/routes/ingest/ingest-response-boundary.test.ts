@@ -54,7 +54,8 @@
  * `.expect(200)`. A boundary change that dropped, renamed or coerced a field would
  * therefore pass every existing suite. Parsing the body through `IngestionResult` and
  * pinning `document_id` to the document that was actually ingested is the cheapest
- * check that the replay-after-COMMIT path still produces the same nine-key wire shape.
+ * check that the replay-after-COMMIT path still produces the same ten-key wire shape
+ * (the oracle's nine plus `extraction_pending`).
  *
  * Every provider answer is scripted (`core/extraction-harness.js`), and no classifier is
  * configured, so nothing here reaches a network and no decision client is involved. The

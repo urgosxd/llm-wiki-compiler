@@ -249,10 +249,12 @@ export async function uploadDocument(
   }
 
   const stored = await storeUpload(tx, prepared);
-  // The same bytes the truncation check above already probed, reported instead of
-  // discarded: a caller must not learn from a later `415` what this request could
-  // have told it. The row is returned either way — see `hasExtractableText` for why
-  // this is a report and not a refusal.
+  // The truncation check above probed these bytes and dropped its `null`; this RE-probes
+  // them through `hasExtractableText` rather than reusing that result, because the answer
+  // is not "was this decodable" alone — a DOCX decodes as nothing and is still readable
+  // here. A caller must not learn from a later `415` what this request could have told
+  // it. The row is returned either way — see `hasExtractableText` for why this is a
+  // report and not a refusal.
   res.status(201).json(
     DocumentUploadResponse.parse({
       ...stored,

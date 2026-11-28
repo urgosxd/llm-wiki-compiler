@@ -16,8 +16,8 @@ import request from "supertest";
 import { COMPILE_RESPONSE_KEYS, RESPONSE_KEYS, useDomainPrefix } from "./ingest-harness.js";
 
 import type { Express } from "express";
-import { installFetchStub, setToolResponse, uninstallFetchStub } from "../core/extraction-harness.js";
-import { UNKNOWN_UUID, compileUrl, createDocument, createStack, createTestApp, deleteFixtureRows, ingestUrl, skipReason, stackSnapshot } from "./ingest-harness.js";
+import { installFetchStub, uninstallFetchStub } from "../core/extraction-harness.js";
+import { UNKNOWN_UUID, createDocument, createStack, createTestApp, deleteFixtureRows, ingestThenCompile, ingestUrl, skipReason, stackSnapshot } from "./ingest-harness.js";
 
 // This file owns its own domain namespace: the split suites run in parallel
 // against one database and the cleanup deletes by prefix.
@@ -37,6 +37,28 @@ const ANSWER = {
   ],
   entities: [{ type: "role", name: "coordinador" }],
 };
+
+/**
+ * Ingests one document and hands back its 200 body with the envelope already pinned.
+ *
+ * Both counter cases below read the same phase-one answer, and the key set is ONE contract:
+ * asserting it here means the two cases cannot drift on the envelope while disagreeing about
+ * nothing else.
+ *
+ * @param app - The running app.
+ * @param stackId - The Stack that owns the document.
+ * @param documentId - The document to ingest.
+ * @returns The response body, with the key set already asserted.
+ */
+async function ingestPinnedEnvelope(
+  app: Express,
+  stackId: string,
+  documentId: string,
+): Promise<Record<string, unknown>> {
+  const response = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+  expect(Object.keys(response.body)).toEqual([...RESPONSE_KEYS]);
+  return response.body as Record<string, unknown>;
+}
 
 describe.skipIf(skipReason !== false)("ingest request handling (no gateway)", () => {
     let app: Express;
@@ -58,10 +80,9 @@ describe.skipIf(skipReason !== false)("ingest request handling (no gateway)", ()
       // this pins the response envelope without spending money.
       const documentId = await createDocument(stackId, "   \n\n   ");
 
-      const response = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+      const body = await ingestPinnedEnvelope(app, stackId, documentId);
 
-      expect(Object.keys(response.body)).toEqual([...RESPONSE_KEYS]);
-      expect(response.body).toEqual({
+      expect(body).toEqual({
         document_id: documentId,
         chunks_created: 0,
         entities_extracted: 0,
@@ -82,29 +103,26 @@ describe.skipIf(skipReason !== false)("ingest request handling (no gateway)", ()
       const stackId = await createStack();
       const documentId = await createDocument(stackId, BODY);
 
-      const response = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+      const body = await ingestPinnedEnvelope(app, stackId, documentId);
 
-      expect(Object.keys(response.body)).toEqual([...RESPONSE_KEYS]);
-      expect(response.body).toMatchObject({
+      expect(body).toMatchObject({
         extraction_pending: true,
         entities_extracted: 0,
         relationships_extracted: 0,
         relationships_written: 0,
       });
-      expect(response.body.chunks_created).toBeGreaterThan(0);
-      expect(response.body.truncated).toBe(false);
-      expect(response.body.entities_in_stack).toBe(0);
-      expect(response.body.relationships_in_stack).toBe(0);
-      expect(response.body.descriptions_synthesized).toBe(false);
+      expect(body.chunks_created).toBeGreaterThan(0);
+      expect(body.truncated).toBe(false);
+      expect(body.entities_in_stack).toBe(0);
+      expect(body.relationships_in_stack).toBe(0);
+      expect(body.descriptions_synthesized).toBe(false);
     });
 
     it("marks a compile extraction_pending: false, where a zero would be a computed zero", async () => {
       const stackId = await createStack();
       const documentId = await createDocument(stackId, BODY);
-      await request(app).post(ingestUrl(stackId, documentId)).expect(200);
 
-      setToolResponse([ANSWER]);
-      const compiled = await request(app).post(compileUrl(stackId, documentId)).expect(200);
+      const compiled = await ingestThenCompile(app, stackId, documentId, [ANSWER]);
 
       expect(Object.keys(compiled.body)).toEqual([...COMPILE_RESPONSE_KEYS]);
       expect(compiled.body.extraction_pending).toBe(false);
@@ -129,15 +147,14 @@ describe.skipIf(skipReason !== false)("ingest request handling (no gateway)", ()
       const stackId = await createStack();
       const documentId = await createDocument(stackId, BODY);
 
-      const ingested = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-      setToolResponse([ANSWER]);
-      const compiled = await request(app).post(compileUrl(stackId, documentId)).expect(200);
+      const ingested = await ingestPinnedEnvelope(app, stackId, documentId);
+      const compiled = await ingestThenCompile(app, stackId, documentId, [ANSWER]);
 
-      expect(ingested.body.extraction_pending).toBe(true);
+      expect(ingested.extraction_pending).toBe(true);
       expect(compiled.body.extraction_pending).toBe(false);
-      expect(ingested.body.entities_extracted).toBe(0);
+      expect(ingested.entities_extracted).toBe(0);
       expect(compiled.body.entities_extracted).toBeGreaterThan(0);
-      expect(ingested.body.document_id).toBe(compiled.body.document_id);
+      expect(ingested.document_id).toBe(compiled.body.document_id);
     });
 
     it("writes nothing when the bytes cannot be read as UTF-8", async () => {

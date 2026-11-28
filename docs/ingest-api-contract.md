@@ -1290,7 +1290,7 @@ error shapes (`{"detail": …}`).
 ### 6.1 `POST /stacks/:stackId/documents/:doc_id/ingest` (phase one)
 
 **Request: path parameters plus query flags, no body.** Validated by Zod in
-`parseIngestRequest` (`packages/llmwiki-kg/ts/src/routes/ingest/request.ts:167-196`).
+`parseIngestRequest` (`packages/llmwiki-kg/ts/src/routes/ingest/request.ts:169-198`).
 
 Schemas, quoted (`packages/llmwiki-kg/ts/src/routes/ingest/models.ts`):
 
@@ -1313,8 +1313,8 @@ export const IngestQuery = z.object({
 | --- | --- | --- | --- | --- | --- |
 | `:stackId` | UUID string | **yes** | — | `pydanticUuid()` — **a non-UUID is `422` `uuid_parsing`** | `models.ts:123` |
 | `:doc_id` | UUID string | **yes** | — | same | `models.ts:126` |
-| `?synthesize_descriptions` | boolean | no | `null` → the Stack's own default | `pydanticBoolean()`: accepts `true`/`false`/`1`/`0`; `""` and `"maybe"` are `422 bool_parsing`; a repeated parameter takes the **last** value | `models.ts:129-140`, `request.ts:62-69` |
-| `?ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"open"` | `z.enum(INGEST_CONTRACTS)`; anything else is `422` in the query section | `models.ts:140-176`, `request.ts:182` |
+| `?synthesize_descriptions` | boolean | no | `null` → the Stack's own default | `pydanticBoolean()`: accepts `true`/`false`/`1`/`0`; `""` and `"maybe"` are `422 bool_parsing`; a repeated parameter takes the **last** value | `models.ts:129-140`, `request.ts:64-70` |
+| `?ontology_contract` | `"open" \| "strict" \| "persist"` | no | `"open"` | `z.enum(INGEST_CONTRACTS)`; anything else is `422` in the query section | `models.ts:140-176`, `request.ts:184` |
 
 **Bound inside a regex/enum, called out:** the two UUID parameters carry an implicit format limit
 (non-UUID → `422`), and `ontology_contract` is a closed enum — there is no free-text value.
@@ -1372,9 +1372,10 @@ literal `0` (`pipeline.ts:120-133`).
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
 | `422` | `{"detail": [<PydanticErrorDetail>…]}` | `packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-19` | Fatal (client bug) | Nothing |
-| `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:199-204` | **Must branch** | Nothing |
-| `500` | `{"detail":"Document file is missing on disk"}` | `request.ts:286-290` | Fatal (server state) | Nothing |
-| `415` | `{"detail":"Document is not UTF-8 text. Binary format support (PDF, DOCX) is planned for a later release."}` | `request.ts:291-301` | **Must branch** — re-upload as text | Nothing |
+| `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:201-206` | **Must branch** | Nothing |
+| `500` | `{"detail":"Document file is missing on disk"}` | `request.ts:304-317` | Fatal (server state) | Nothing |
+| `415` | `{"detail":"Document is not UTF-8 text. This endpoint reads UTF-8 text and DOCX documents only; convert the file to UTF-8 text before ingesting it."}` | constant `request.ts:280-282`, sent by `decodeOrConvert` at `:342-354` | **Must branch** — these bytes are not text: upload the content as UTF-8 text, or as a `.docx` | Nothing |
+| `415` | `{"detail":"Document is a ZIP archive, but not a readable DOCX (Office Open XML) document. This endpoint reads UTF-8 text and DOCX documents only."}` | constant `request.ts:289-291`, sent by `convertArchive` at `:325-331` | **Must branch** — the ZIP signature is there but the archive is not readable Office Open XML: re-save a valid `.docx`, or convert it to UTF-8 text | Nothing |
 | `401` | `{"detail":"Invalid or missing API key. Provide it in the X-API-Key header."}` | `packages/llmwiki-kg/ts/src/auth.ts:62-64` | **Must branch** — supply the key | Nothing |
 | `500` | `text/plain` body `Internal Server Error` | `handleError`, `packages/llmwiki-kg/ts/src/server.ts:277-292`; the `text/plain` branch is `:285-288` — `res.status(status).type("text/plain").send("Internal Server Error")`. The adjacent `:290-291` is the **non-5xx** JSON `{detail}` branch, not this one | Fatal | Possibly (chunk write happens before the 200) |
 
@@ -1412,7 +1413,7 @@ called from `readCompileRequest` at `:447`)
 
 | Field | Type | Required | Default | Bounds | Source |
 | --- | --- | --- | --- | --- | --- |
-| all §6.1 fields | — | — | — | — | `request.ts:167-196` |
+| all §6.1 fields | — | — | — | — | `request.ts:169-198` |
 | `?dry_run` | boolean | no | absent (`undefined`) | `pydanticBoolean()`, else `422` **after** the ingest parameters in the same array | `compile.ts:389-397` (`parseDryRun`), read at `:447`, details concatenated at `:449-452` |
 
 **Success `200` (real run):** `CompileResult` (`models.ts:179-208`) — note `chunks_read` instead of
@@ -1514,7 +1515,7 @@ is unset** (`KG_EXTRACTION_REQUEST_CAP_DEFAULT`, `packages/foundation/src/extrac
 | Status | Body | Emitted at | Branch or fatal? | Written server-side? |
 | --- | --- | --- | --- | --- |
 | `422` | `{"detail":[…]}` | `response.ts:15-19` | Fatal | Nothing |
-| `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:199-204` | **Must branch** | Nothing |
+| `404` | `{"detail":"Document <docId> not found in Stack <stackId>"}` | `request.ts:201-206` | **Must branch** | Nothing |
 | `409` | `{"detail":"Document <docId> has no stored chunks in Stack <stackId>. Either it has not been ingested yet, or its ingested content produced no chunks — an empty or whitespace-only document persists no chunk rows. Compile reads the chunks the ingest route persists and cannot invent them."}` | message built by `noStoredChunksDetail` at `:209-216`, sent at `:310-314` | **Must branch** — run phase one first | Nothing |
 | `500` | `{"detail":"<cap problem>"}` | `compile.ts:178` (`INVALID_CAP_STATUS`), sent at `:480-482` | Fatal (deployment defect) | Nothing |
 | `413` | `{"detail":"<ExtractionRequestCapError.message>"}` | `compile.ts:170` (`OVER_CAP_STATUS`), sent at `:503` inside the try/catch at `:496-505` | **Must branch** — raise the cap or ingest less | Nothing |

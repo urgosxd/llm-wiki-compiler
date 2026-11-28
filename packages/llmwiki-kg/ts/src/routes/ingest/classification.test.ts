@@ -21,7 +21,8 @@
  *
  * ## Assertions read STORAGE, not the response
  *
- * `IngestionResult` is nine fixed keys, so it cannot carry a classification state.
+ * `IngestionResult` is a fixed ten keys — the oracle's nine plus `extraction_pending` — so it
+ * cannot carry a classification state.
  * What matters is what the graph holds, and that is what is asserted — through the
  * tables the read paths use, scoped to the fixture's tenant.
  */

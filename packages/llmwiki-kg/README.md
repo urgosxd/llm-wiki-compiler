@@ -983,7 +983,7 @@ python /tmp/test.py
 
 The architecture is set up to make extension straightforward. A few common extensions and where to make them:
 
-**Add a new file format** (PDF, DOCX, HTML). The format-specific text extraction belongs in `app/core/files.py` (or a new `app/core/text_extractors.py`). The ingestion router calls `try_decode_as_text()` near the top — replace that with format detection and route to the right extractor. The rest of the pipeline doesn't need to change because chunks are text regardless of source format.
+**Add a new file format** (PDF, HTML). The format-specific text extraction belongs in `app/core/files.py` (or a new `app/core/text_extractors.py`). The ingestion router calls `try_decode_as_text()` near the top — replace that with format detection and route to the right extractor. The rest of the pipeline doesn't need to change because chunks are text regardless of source format. UTF-8 text and Office Open XML `.docx` are the two formats this surface reads today; anything else answers `415` with the bodies in §6.1 of the API contract.
 
 **Swap the extraction backend.** All LlamaIndex usage lives in `app/core/extraction.py`. Replace that file's two public functions (`chunk_and_embed`, `extract_graph_from_chunks`) and four dataclasses with a different implementation. LangChain, Instructor (pydantic-based structured output), and direct Anthropic-SDK extractors are all reasonable alternatives.
 
@@ -1013,7 +1013,7 @@ The server is deliberately kept simple to demonstrate the spec clearly. A few th
 - **Multi-user, RBAC, and tenancy.** Authentication is a single optional API key. For per-user permissions and multi-tenant isolation, you'll need to extend `auth.py` and add user-scoping to every relevant router.
 - **Connector framework.** Documents are uploaded directly via HTTP. Continuous ingestion from Slack, Jira, Notion, Drive, etc. is not built in.
 - **Federation across multiple Stacks.** The server gives you Stacks as a primitive but doesn't provide automatic query routing, cross-Stack merging, or composition logic. The user (or the MCP client) picks which Stack to query.
-- **Format support beyond UTF-8 text.** PDF, DOCX, HTML, etc. need to be plugged in (see [extending](#extending-the-reference-server)).
+- **Format support beyond UTF-8 text and DOCX.** PDF and HTML, etc. still need to be plugged in (see [extending](#extending-the-reference-server)). This surface reads UTF-8 text and Office Open XML `.docx`, and answers `415` with the two bodies in §6.1 of the API contract for anything else.
 - **Synchronous ingestion.** Compilation runs in the request thread. For long documents or high throughput, push to a background queue.
 
 These are real gaps for production use. They're also opportunities — if you're building tools on top of AKS, this is where you add value. The reference server is a starting point, not an end product.
@@ -1029,7 +1029,7 @@ Contributions are welcome. Especially valuable:
 - New extraction backends (LangChain, Instructor, hand-written prompts)
 - New chunking strategies (markdown-aware, code-aware)
 - New embedding providers (Voyage, sentence-transformers, etc.)
-- Format extractors (PDF, DOCX, HTML)
+- Format extractors (PDF, HTML)
 - MCP tool additions
 - Test harnesses and benchmark integrations
 

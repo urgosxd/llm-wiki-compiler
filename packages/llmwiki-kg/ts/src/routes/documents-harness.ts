@@ -12,9 +12,11 @@ import express from "express";
 import type { Express } from "express";
 import type { Sql } from "postgres";
 import { afterAll, expect } from "vitest";
+import request from "supertest";
 
 import { createRequireApiKey } from "../auth.js";
 import { parseConfig } from "../config.js";
+import { MAX_UPLOAD_BYTES } from "../core/files.js";
 import {
   createClient,
   createDatabase,
@@ -272,6 +274,58 @@ export function field(body: unknown, key: string): unknown {
     throw new Error("expected a JSON object response");
   }
   return Reflect.get(body, key);
+}
+
+/**
+ * The parts of a stored upload's answer that must not move when a field is added: the 201, the
+ * exact key set (the oracle's ten plus `text_extractable` last, in that order), the signal
+ * itself, the truncation pair, and the single row.
+ *
+ * Four upload cases assert exactly these around their own subject, and this assertion IS the
+ * contract: a copy per case is how a key set drifts without anybody deciding to change it.
+ *
+ * @param response - The supertest response of the upload.
+ * @param textExtractable - What the signal must report for the bytes that were sent.
+ */
+export async function expectStoredUpload(
+  response: { status: number; text: string; body: unknown },
+  textExtractable: boolean,
+): Promise<void> {
+  expect(response.status).toBe(201);
+  expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
+  expect(field(response.body, "text_extractable")).toBe(textExtractable);
+  expect(field(response.body, "truncated")).toBe(false);
+  expect(field(response.body, "original_length")).toBeNull();
+  expect(await countFixtureDocuments()).toBe(1);
+}
+
+/**
+ * The two uploads the bounds check refuses, asserted at their measured bodies.
+ *
+ * `documents-limits` pins the refusals themselves and the upload suite pins that a refusal
+ * stores neither a row nor bytes, so both need the identical pair of requests. Each caller
+ * keeps the assertions that are its own subject.
+ *
+ * @param app - The running app.
+ * @param stackId - A Stack that exists, so the bound checks are what refuses.
+ * @returns Both responses, for a caller that asserts more about them.
+ */
+export async function refusedBoundsUploads(app: Express, stackId: string) {
+  const empty = await request(app)
+    .post(`/stacks/${stackId}/documents`)
+    .attach("file", Buffer.from(""), { filename: "empty.txt", contentType: "text/plain" });
+  expect(empty.status).toBe(400);
+  expect(empty.body).toEqual({ detail: "Uploaded file is empty" });
+
+  const oversized = await request(app)
+    .post(`/stacks/${stackId}/documents`)
+    .attach("file", Buffer.alloc(MAX_UPLOAD_BYTES + 1), {
+      filename: "big.bin",
+      contentType: "application/octet-stream",
+    });
+  expect(oversized.status).toBe(413);
+  expect(oversized.body).toEqual({ detail: `File exceeds ${String(MAX_UPLOAD_BYTES)} byte limit` });
+  return { empty, oversized };
 }
 
 afterAll(async () => {

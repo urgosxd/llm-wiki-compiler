@@ -253,6 +253,7 @@
   "unlisted_dependencies": [],
   "duplicate_exports": [
     "ClassificationState|src/core/graph_read.ts|src/schema-open-classification.ts",
+    "TEST_SERVER_URL|src/routes/documents-harness.ts|src/routes/ingest-harness.ts",
     "StackResolution|src/core/stack_resolver.ts|src/routes/backfeed/stack.ts",
     "TransactionRunner|src/db.ts|src/routes/ingest/pipeline.ts",
     "resolveStack|src/core/stack_resolver.ts|src/routes/backfeed/stack.ts"

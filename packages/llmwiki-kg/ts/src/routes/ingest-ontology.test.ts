@@ -18,10 +18,11 @@
  *
  * ## What is asserted, and why not the response body
  *
- * `IngestionResult` is nine fixed keys, byte-identical to the oracle, and it
- * carries no rejection count. So the rejection report cannot be observed on the
- * wire and the assertions read the graph tables instead. That is also the honest
- * place: what matters is what got WRITTEN, not what got counted.
+ * `IngestionResult` is ten fixed keys: the oracle's nine, plus the authorized additive
+ * `extraction_pending` appended last so this surface reports that phase one performed no
+ * extraction (S3). It carries no rejection count, so the rejection report cannot be
+ * observed on the wire and the assertions read the graph tables instead. That is also the
+ * honest place: what matters is what got WRITTEN, not what got counted.
  */
 
 import "../core/extraction-provider-env.js";
@@ -45,10 +46,12 @@ import { createRequestTransactionWrapper, createTransactionRunner } from "../db.
 import { createStacksRouter } from "./stacks.js";
 import { createIngestRouter } from "./ingest.js";
 import {
+  RESPONSE_KEYS,
   compileUrl,
   createDocument,
   database,
   deleteFixtureRows,
+  ingestThenCompile,
   ingestUrl,
   skipReason,
   useDomainPrefix,
@@ -174,27 +177,24 @@ function unconfiguredClassification(candidateCount: number): unknown {
 }
 
 /**
- * Ingests one document and then compiles it, which is the pair the graph needs.
+ * Creates a `mixed`-domain Stack carrying {@link DECLARATION} and ingests one document whose
+ * triplets straddle it: one declared, one with an undeclared predicate, one with an undeclared
+ * entity type.
  *
- * Ingest stores the document's chunks and forms no row; the compile reads those chunks
- * back and is the phase whose contract decides what enters the graph and what the
- * document's audit reports. Every assertion in this file reads that second phase.
+ * Two suites below assert different consequences of that same run — what got written, and what
+ * the document's audit records — so the run itself lives here once.
  *
  * @param app - The running app.
- * @param stackId - The Stack that owns the document.
- * @param documentId - The document to ingest and compile.
- * @param answer - What the extraction model answers, in chunk order.
- * @returns The compile response.
+ * @param domain - The calling suite's unique-domain generator.
+ * @returns The Stack id and the document id, both already ingested and compiled.
  */
-async function ingestThenCompile(
-  app: Express,
-  stackId: string,
-  documentId: string,
-  answer: readonly unknown[],
-) {
-  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-  setToolResponse(answer);
-  return request(app).post(compileUrl(stackId, documentId)).expect(200);
+async function ingestMixed(app: Express, domain: (label: string) => string) {
+  const stackId = await createStackWith(app, domain("mixed"), DECLARATION);
+  const documentId = await createDocument(stackId, BODY);
+  await ingestThenCompile(app, stackId, documentId, [
+    { triplets: [IN_ONTOLOGY, BAD_RELATION, BAD_ENTITY] },
+  ]);
+  return { stackId, documentId };
 }
 
 /** Every entity type actually written to the Stack's graph, sorted. */
@@ -239,12 +239,7 @@ describe.skipIf(skipReason !== false)("ingest respects a Stack's ontology", () =
   });
 
   it("keeps triplets outside the declaration and preserves what the model proposed", async () => {
-    const stackId = await createStackWith(app, domain("mixed"), DECLARATION);
-    const documentId = await createDocument(stackId, BODY);
-
-    await ingestThenCompile(app, stackId, documentId, [
-      { triplets: [IN_ONTOLOGY, BAD_RELATION, BAD_ENTITY] },
-    ]);
+    const { stackId } = await ingestMixed(app, domain);
 
     // Every candidate the sources support is KEPT, carrying the type and the
     // predicate the model proposed. `ALIEN_CONSTRUCT` and `ACQUIRED` are outside
@@ -399,15 +394,11 @@ describe.skipIf(skipReason !== false)("ingest records what the ontology rejected
   });
 
   it("records every catalog mismatch in the document's audit", async () => {
-    const stackId = await createStackWith(app, domain("mixed"), DECLARATION);
-    const documentId = await createDocument(stackId, BODY);
+    const { stackId, documentId } = await ingestMixed(app, domain);
 
-    await ingestThenCompile(app, stackId, documentId, [
-      { triplets: [IN_ONTOLOGY, BAD_RELATION, BAD_ENTITY] },
-    ]);
-
-    // The response cannot carry this — IngestionResult is nine fixed oracle keys —
-    // so the audit column is where it lands, readable via GET /documents/:id.
+    // The response cannot carry this — `IngestionResult`'s ten keys are the oracle's
+    // nine plus `extraction_pending`, and none of them is a rejection count — so the
+    // audit column is where it lands, readable via GET /documents/:id.
     //
     // `ontology` reports what the declaration TURNED AWAY, which is now nothing:
     // the declaration orients the model and nothing else. `open` reports what the
@@ -644,7 +635,7 @@ describe.skipIf(skipReason !== false)("ingest records what the ontology rejected
     expect(await documentAudit(stackId, documentId)).not.toHaveProperty("extraction");
   });
 
-  it("keeps the ingest response at the oracle's nine keys", async () => {
+  it("keeps the ingest response at the authorized ten keys, extraction_pending last", async () => {
     // The audit is deliberately NOT on the wire: this pins that the extension
     // did not leak into the response envelope.
     setToolResponse([{ triplets: [IN_ONTOLOGY, BAD_ENTITY] }]);
@@ -653,11 +644,18 @@ describe.skipIf(skipReason !== false)("ingest records what the ontology rejected
 
     const response = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
 
-    expect(Object.keys(response.body)).toHaveLength(9);
+    const keys = Object.keys(response.body);
+    // TEN, not nine. `extraction_pending` is a deliberate additive field (S3) and this
+    // oracle pins the exact key set and order, so a field that joins or leaves the
+    // envelope without being authorised here fails this assertion.
+    expect(keys).toHaveLength(10);
+    expect(keys).toEqual([...RESPONSE_KEYS]);
+    expect(keys.at(-1)).toBe("extraction_pending");
+    expect(response.body.extraction_pending).toBe(true);
     expect(response.body).not.toHaveProperty("ontology");
     expect(response.body).not.toHaveProperty("ontology_rejections");
     // And the degradation counters went to the audit blob, not onto the wire: the
-    // nine keys above are the whole response contract.
+    // ten keys above are the whole response contract.
     expect(response.body).not.toHaveProperty("mangledChunks");
     expect(response.body).not.toHaveProperty("schemaViolations");
   });

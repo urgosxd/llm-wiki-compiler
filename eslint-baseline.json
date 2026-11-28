@@ -305,7 +305,6 @@
     "test/extraction-snapshot.test.ts max-lines-per-function": 1,
     "test/fixtures/builtin-profile-data.ts max-lines": 1,
     "test/fixtures/container-server-primitives.ts no-restricted-imports": 1,
-    "test/fixtures/documents/make-fixtures.mjs max-lines-per-function": 1,
     "test/fixtures/eval-report.ts max-lines-per-function": 1,
     "test/fixtures/kg-postgres.ts no-restricted-imports": 1,
     "test/fixtures/per-run-database-signal.test.ts no-restricted-imports": 1,

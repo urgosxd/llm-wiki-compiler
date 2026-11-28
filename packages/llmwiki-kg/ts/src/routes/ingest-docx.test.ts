@@ -36,11 +36,11 @@ import { fileURLToPath } from "node:url";
 
 import type { Express } from "express";
 import request from "supertest";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { fakeVector, installFetchStub, uninstallFetchStub } from "../core/extraction-harness.js";
+import { fakeVector } from "../core/extraction-harness.js";
 import { retrieveRelevantChunks } from "../core/retrieval.js";
-import { RESPONSE_KEYS, createDocument, createStack, createTestApp, database, deleteFixtureRows, ingestUrl, skipReason, storedChunks, useDomainPrefix } from "./ingest-harness.js";
+import { RESPONSE_KEYS, createDocument, createStack, database, ingestUrl, skipReason, storedChunks, useDomainPrefix, useIngestSuite } from "./ingest-harness.js";
 
 // This file owns its own domain namespace: the split suites run in parallel
 // against one database and the cleanup deletes by prefix.
@@ -90,113 +90,108 @@ async function ingestSource(app: Express, source: string | Uint8Array, filename:
   return { stackId, documentId, response, text: chunks.map((chunk) => chunk.content).join("\n") };
 }
 
-describe.skipIf(skipReason !== false)("ingest a docx (live database)", () => {
-    let app: Express;
+// One setup for every case in this file: the suite shares it, so it lives in the harness
+// instead of being copied into each `describe`.
+let app: Express;
+useIngestSuite((created) => {
+  app = created;
+});
 
-    beforeEach(async () => {
-      await deleteFixtureRows();
-      app = createTestApp();
-      installFetchStub();
+describe.skipIf(skipReason !== false)("ingest a docx: the converter reaches the markdown path", () => {
+  it("chunks a real DOCX: 200, stored markdown, structure and cells intact", async () => {
+    const stackId = await createStack();
+    const documentId = await createDocument(
+      stackId,
+      await readFile(STRUCTURE_DOCX),
+      "structure.docx",
+    );
+
+    const response = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+
+    // The counters this phase owns. `extraction_pending` stays true: entity counts are
+    // the compile route's, exactly as they are for a `.md` source.
+    expect(response.body.chunks_created).toBeGreaterThan(0);
+    expect(response.body.extraction_pending).toBe(true);
+    expect(response.body.truncated).toBe(false);
+
+    const chunks = await database().transaction((tx) => storedChunks(tx, stackId, documentId));
+    const text = chunks.map((chunk) => chunk.content).join("\n");
+    const stored = lines(text);
+    // Heading survives as an ATX heading LINE, so the hierarchy reaches the extractor.
+    expect(stored).toContain("# Quarterly Report");
+    // Prose is byte-identical: no escaping was introduced on the way through the converter.
+    expect(text).toContain("Revenue grew across every region this quarter.");
+    expect(stored).toEqual(
+      expect.arrayContaining(["- North region up", "- South region flat", "- West region down"]),
+    );
+    // MEASURED flattening (S4): the table arrives as consecutive paragraphs of cell text.
+    expect(stored).toEqual(expect.arrayContaining(["Region", "Growth", "North", "12%"]));
+  });
+
+  it("makes the DOCX chunk retrievable for a query that names the report", async () => {
+    // Retrieval is one local SQL query: the vector is the same synthetic one the stub
+    // embedded with, and the text arm is pg_trgm. No external service is reached.
+    const docx = await ingestSource(app, await readFile(STRUCTURE_DOCX), "structure.docx");
+
+    const retrieved = await retrieveRelevantChunks(
+      database(),
+      docx.stackId,
+      "Quarterly Report",
+      fakeVector(),
+      5,
+    );
+
+    expect(retrieved.map((chunk) => chunk.content).join("\n")).toContain("# Quarterly Report");
+  });
+});
+
+describe.skipIf(skipReason !== false)("ingest a docx: the same flow as the equivalent markdown", () => {
+  it("reaches the markdown path through a converter: identical document block, table flattened", async () => {
+    const docx = await ingestSource(app, await readFile(STRUCTURE_DOCX), "structure.docx");
+    const markdown = await ingestSource(app, MD_SOURCE, "quarterly.md");
+
+    expect(docx.response.body.chunks_created).toBeGreaterThanOrEqual(1);
+    expect(markdown.response.body.chunks_created).toBeGreaterThanOrEqual(1);
+
+    // MEASURED, both sides: one chunk each. The document block — heading, paragraph and
+    // the three bullets — is the SAME five lines in the SAME order, which is what "the
+    // flow is the same" means here, stated as bytes rather than argued.
+    const shared = [
+      "# Quarterly Report",
+      "Revenue grew across every region this quarter.",
+      "- North region up",
+      "- South region flat",
+      "- West region down",
+    ];
+    const docxLines = lines(docx.text);
+    const mdLines = lines(markdown.text);
+    expect(docx.response.body.chunks_created).toBe(markdown.response.body.chunks_created);
+    expect(docxLines.slice(0, shared.length)).toEqual(shared);
+    expect(mdLines.slice(0, shared.length)).toEqual(shared);
+
+    // The ONE measured difference, asserted as true rather than smoothed over: the `.md`
+    // chunk keeps GFM pipe-table rows, while the converter emits the same four cell texts
+    // as consecutive paragraphs. No candidate converter emits pipe syntax, so table
+    // STRUCTURE is not preserved on either path — the cell content is.
+    expect(mdLines.slice(shared.length)).toEqual(["| Region | Growth |", "| --- | --- |", "| North | 12% |"]);
+    expect(docxLines.slice(shared.length)).toEqual(["Region", "Growth", "North", "12%"]);
+  });
+
+  it("still ingests UTF-8 text with the unchanged response envelope", async () => {
+    // PRESERVE: the `.md`/`.txt` decode is the path this change shares code with, so its
+    // answer is pinned here at the boundary the DOCX branch was added to.
+    const markdown = await ingestSource(app, MD_SOURCE, "quarterly.md");
+
+    expect(Object.keys(markdown.response.body)).toEqual([...RESPONSE_KEYS]);
+    expect(markdown.response.body).toMatchObject({
+      document_id: markdown.documentId,
+      extraction_pending: true,
+      entities_extracted: 0,
+      relationships_extracted: 0,
+      relationships_written: 0,
+      truncated: false,
+      descriptions_synthesized: false,
     });
-
-    afterEach(async () => {
-      uninstallFetchStub();
-      await deleteFixtureRows();
-    });
-
-    it("chunks a real DOCX: 200, stored markdown, structure and cells intact", async () => {
-      const stackId = await createStack();
-      const documentId = await createDocument(
-        stackId,
-        await readFile(STRUCTURE_DOCX),
-        "structure.docx",
-      );
-
-      const response = await request(app).post(ingestUrl(stackId, documentId)).expect(200);
-
-      // The counters this phase owns. `extraction_pending` stays true: entity counts are
-      // the compile route's, exactly as they are for a `.md` source.
-      expect(response.body.chunks_created).toBeGreaterThan(0);
-      expect(response.body.extraction_pending).toBe(true);
-      expect(response.body.truncated).toBe(false);
-
-      const chunks = await database().transaction((tx) => storedChunks(tx, stackId, documentId));
-      const text = chunks.map((chunk) => chunk.content).join("\n");
-      const stored = lines(text);
-      // Heading survives as an ATX heading LINE, so the hierarchy reaches the extractor.
-      expect(stored).toContain("# Quarterly Report");
-      // Prose is byte-identical: no escaping was introduced on the way through the converter.
-      expect(text).toContain("Revenue grew across every region this quarter.");
-      expect(stored).toEqual(
-        expect.arrayContaining(["- North region up", "- South region flat", "- West region down"]),
-      );
-      // MEASURED flattening (S4): the table arrives as consecutive paragraphs of cell text.
-      expect(stored).toEqual(expect.arrayContaining(["Region", "Growth", "North", "12%"]));
-    });
-
-    it("reaches the markdown path through a converter: identical document block, table flattened", async () => {
-      const docx = await ingestSource(app, await readFile(STRUCTURE_DOCX), "structure.docx");
-      const markdown = await ingestSource(app, MD_SOURCE, "quarterly.md");
-
-      expect(docx.response.body.chunks_created).toBeGreaterThanOrEqual(1);
-      expect(markdown.response.body.chunks_created).toBeGreaterThanOrEqual(1);
-
-      // MEASURED, both sides: one chunk each. The document block — heading, paragraph and
-      // the three bullets — is the SAME five lines in the SAME order, which is what "the
-      // flow is the same" means here, stated as bytes rather than argued.
-      const shared = [
-        "# Quarterly Report",
-        "Revenue grew across every region this quarter.",
-        "- North region up",
-        "- South region flat",
-        "- West region down",
-      ];
-      const docxLines = lines(docx.text);
-      const mdLines = lines(markdown.text);
-      expect(docx.response.body.chunks_created).toBe(markdown.response.body.chunks_created);
-      expect(docxLines.slice(0, shared.length)).toEqual(shared);
-      expect(mdLines.slice(0, shared.length)).toEqual(shared);
-
-      // The ONE measured difference, asserted as true rather than smoothed over: the `.md`
-      // chunk keeps GFM pipe-table rows, while the converter emits the same four cell texts
-      // as consecutive paragraphs. No candidate converter emits pipe syntax, so table
-      // STRUCTURE is not preserved on either path — the cell content is.
-      expect(mdLines.slice(shared.length)).toEqual(["| Region | Growth |", "| --- | --- |", "| North | 12% |"]);
-      expect(docxLines.slice(shared.length)).toEqual(["Region", "Growth", "North", "12%"]);
-    });
-
-    it("makes the DOCX chunk retrievable for a query that names the report", async () => {
-      // Retrieval is one local SQL query: the vector is the same synthetic one the stub
-      // embedded with, and the text arm is pg_trgm. No external service is reached.
-      const docx = await ingestSource(app, await readFile(STRUCTURE_DOCX), "structure.docx");
-
-      const retrieved = await retrieveRelevantChunks(
-        database(),
-        docx.stackId,
-        "Quarterly Report",
-        fakeVector(),
-        5,
-      );
-
-      expect(retrieved.map((chunk) => chunk.content).join("\n")).toContain("# Quarterly Report");
-    });
-
-    it("still ingests UTF-8 text with the unchanged response envelope", async () => {
-      // PRESERVE: the `.md`/`.txt` decode is the path this change shares code with, so its
-      // answer is pinned here at the boundary the DOCX branch was added to.
-      const markdown = await ingestSource(app, MD_SOURCE, "quarterly.md");
-
-      expect(Object.keys(markdown.response.body)).toEqual([...RESPONSE_KEYS]);
-      expect(markdown.response.body).toMatchObject({
-        document_id: markdown.documentId,
-        extraction_pending: true,
-        entities_extracted: 0,
-        relationships_extracted: 0,
-        relationships_written: 0,
-        truncated: false,
-        descriptions_synthesized: false,
-      });
-      expect(markdown.text).toContain("# Quarterly Report");
-    });
-  },
-);
+    expect(markdown.text).toContain("# Quarterly Report");
+  });
+});

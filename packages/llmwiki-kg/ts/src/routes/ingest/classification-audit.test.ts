@@ -17,7 +17,8 @@
  * warning when candidates were actually left unclassified. Both are read back through
  * the document endpoint, because that is where a consumer looks.
  *
- * The nine-key ingest response is untouched: it is oracle-parity pinned.
+ * The ingest response is a fixed ten keys — the oracle's nine plus `extraction_pending` — and
+ * it is oracle-parity pinned.
  */
 
 import "../../core/extraction-provider-env.js";

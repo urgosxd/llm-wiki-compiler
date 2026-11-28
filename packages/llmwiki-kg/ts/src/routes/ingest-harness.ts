@@ -24,7 +24,8 @@ import { sql } from "drizzle-orm";
 import express from "express";
 import type { Express } from "express";
 import type { Sql } from "postgres";
-import { vi } from "vitest";
+import request from "supertest";
+import { afterEach, beforeEach, vi } from "vitest";
 
 import { createRequireApiKey } from "../auth.js";
 import { parseConfig } from "../config.js";
@@ -37,6 +38,7 @@ import {
 } from "../db.js";
 import type { Database } from "../db.js";
 import { noDatabase } from "../testing/no-database.js";
+import { installFetchStub, setToolResponse, uninstallFetchStub } from "../core/extraction-harness.js";
 import { perRunDatabase } from "../testing/per-run-database.js";
 import { createIngestRouter } from "./ingest.js";
 import type { IngestRouterDependencies } from "./ingest.js";
@@ -427,6 +429,31 @@ export function createTestApp(): Express {
   return app;
 }
 
+/**
+ * Registers the per-test setup an ingest suite repeats: a clean fixture domain, a fresh
+ * app, and the stubbed provider fetches.
+ *
+ * `assign` receives the app each test builds instead of the caller threading a mutable
+ * binding through two hooks, which is what made every ingest suite write the same ten
+ * lines and keep them in step by hand.
+ *
+ * Called at file scope, so the hooks are file-level: every test in the file gets them.
+ *
+ * @param assign - Receives the app built for the current test.
+ */
+export function useIngestSuite(assign: (app: Express) => void): void {
+  beforeEach(async () => {
+    await deleteFixtureRows();
+    assign(createTestApp());
+    installFetchStub();
+  });
+
+  afterEach(async () => {
+    uninstallFetchStub();
+    await deleteFixtureRows();
+  });
+}
+
 export async function createStack(overrides: { synthesize?: boolean } = {}): Promise<string> {
   const id = randomUUID();
   const suffix = randomUUID().slice(0, 8);
@@ -499,6 +526,31 @@ export function ingestUrl(stackId: string, documentId: string, query = ""): stri
  */
 export function compileUrl(stackId: string, documentId: string, query = ""): string {
   return `/stacks/${stackId}/documents/${documentId}/compile${query}`;
+}
+
+/**
+ * Ingests one document and then compiles it: the pair every graph assertion needs.
+ *
+ * Ingest stores the document's chunks and forms no graph row; the compile reads those chunks
+ * back and is the phase whose contract decides what enters the graph and what the document's
+ * audit reports. The model's answer is set BETWEEN the two requests, because phase one never
+ * asks the model.
+ *
+ * @param app - The running app.
+ * @param stackId - The Stack that owns the document.
+ * @param documentId - The document to ingest and compile.
+ * @param answer - What the extraction model answers, in chunk order.
+ * @returns The compile response.
+ */
+export async function ingestThenCompile(
+  app: Express,
+  stackId: string,
+  documentId: string,
+  answer: readonly unknown[],
+) {
+  await request(app).post(ingestUrl(stackId, documentId)).expect(200);
+  setToolResponse(answer);
+  return request(app).post(compileUrl(stackId, documentId)).expect(200);
 }
 
 /**

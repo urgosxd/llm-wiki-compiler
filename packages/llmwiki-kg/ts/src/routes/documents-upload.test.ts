@@ -5,9 +5,9 @@
 
 import { describe, expect, it, beforeEach } from "vitest";
 import request from "supertest";
-import { BOUNDARY, UPLOAD_RESPONSE_KEYS, buildApp, countFixtureDocuments, deleteFixtureRows, expectOracleTimestamp, field, fixtureStoragePaths, insertStack, rawMultipart, responseKeys, skipReason, tick, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
+import { BOUNDARY, UPLOAD_RESPONSE_KEYS, buildApp, countFixtureDocuments, deleteFixtureRows, expectOracleTimestamp, expectStoredUpload, field, fixtureStoragePaths, insertStack, rawMultipart, refusedBoundsUploads, responseKeys, skipReason, tick, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
 
-import { MAX_UPLOAD_BYTES, getStoragePath } from "../core/files.js";
+import { getStoragePath } from "../core/files.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -185,13 +185,9 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
 
         expect(response.status).toBe(201);
         // The upload answer is the oracle's ten keys plus the signal, last.
-        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
-        expect(field(response.body, "text_extractable")).toBe(true);
+        await expectStoredUpload(response, true);
         // Nothing else about the answer moved.
         expect(field(response.body, "filename")).toBe("readable.md");
-        expect(field(response.body, "truncated")).toBe(false);
-        expect(field(response.body, "original_length")).toBeNull();
-        expect(await countFixtureDocuments()).toBe(1);
       });
 
       it("POST reports text_extractable true for a DOCX, which ingest now converts", async () => {
@@ -207,11 +203,8 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
 
         // Two routes, one answer: the upload signal and the ingest decoder share
         // `hasExtractableText`, so a DOCX cannot be "readable" here and 415 there.
-        expect(response.status).toBe(201);
-        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
-        expect(field(response.body, "text_extractable")).toBe(true);
+        await expectStoredUpload(response, true);
         expect(field(response.body, "filename")).toBe("structure.docx");
-        expect(await countFixtureDocuments()).toBe(1);
       });
 
       it("POST reports text_extractable true for ZIP-signature bytes, the signature-level answer", async () => {
@@ -232,9 +225,9 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
           });
 
         expect(response.status).toBe(201);
-        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
-        expect(field(response.body, "text_extractable")).toBe(true);
-        expect(await countFixtureDocuments()).toBe(1);
+        // The `true` here is SIGNATURE-level: `false` is definitive, while `true` means the
+        // ingest surface will attempt the conversion and can still refuse this file with 415.
+        await expectStoredUpload(response, true);
       });
 
       it("POST still stores binary content, reporting text_extractable false", async () => {
@@ -250,14 +243,9 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
           });
 
         // An honest report, not a refusal: same status, same key set.
-        expect(response.status).toBe(201);
-        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
-        expect(field(response.body, "text_extractable")).toBe(false);
-        expect(field(response.body, "truncated")).toBe(false);
-        expect(field(response.body, "original_length")).toBeNull();
+        await expectStoredUpload(response, false);
 
         // The row IS stored, and so are its bytes.
-        expect(await countFixtureDocuments()).toBe(1);
         const paths = await fixtureStoragePaths();
         expect(paths).toHaveLength(1);
         const stored = await readFile(resolve(process.cwd(), paths[0] ?? ""));
@@ -268,22 +256,7 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
         const app = buildApp();
         const stackId = await insertStack(uniqueDomain("signal-refused"));
 
-        const empty = await request(app)
-          .post(`/stacks/${stackId}/documents`)
-          .attach("file", Buffer.from(""), { filename: "empty.txt", contentType: "text/plain" });
-        expect(empty.status).toBe(400);
-        expect(empty.body).toEqual({ detail: "Uploaded file is empty" });
-
-        const oversized = await request(app)
-          .post(`/stacks/${stackId}/documents`)
-          .attach("file", Buffer.alloc(MAX_UPLOAD_BYTES + 1), {
-            filename: "big.bin",
-            contentType: "application/octet-stream",
-          });
-        expect(oversized.status).toBe(413);
-        expect(oversized.body).toEqual({
-          detail: `File exceeds ${String(MAX_UPLOAD_BYTES)} byte limit`,
-        });
+        await refusedBoundsUploads(app, stackId);
 
         // The new signal must not have turned either refusal into a write.
         expect(await countFixtureDocuments()).toBe(0);

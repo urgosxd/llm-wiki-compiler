@@ -256,8 +256,8 @@ export const ClassificationStateCountsSchema = z.object({
  * has to know: why it matters, and, when candidates were actually left undecided, a
  * structured warning naming the filter they disappear from.
  *
- * The nine-key ingest response stays untouched: it is oracle-parity pinned, so this
- * `jsonb` column is the only place this can travel.
+ * The ingest response is a fixed ten keys — the oracle's nine plus `extraction_pending` — and
+ * it is oracle-parity pinned, so this `jsonb` column is the only place this can travel.
  */
 export const ConfiguredClassificationAuditSchema = z.object({
   configured: z.literal(true),

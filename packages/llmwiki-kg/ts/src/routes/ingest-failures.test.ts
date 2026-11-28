@@ -52,69 +52,81 @@ function corruptArchive(): Uint8Array {
   return Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0xff, 0xfe, 0x80, 0x81]);
 }
 
-describe.skipIf(skipReason !== false)("ingest file failures (no gateway)", () => {
-    let app: Express;
+/**
+ * The 415 refusal, plus the Stack's stored state on both sides of it.
+ *
+ * Both format refusals prove the same two things — the exact body, and that nothing was
+ * written on the way to it — so the before/after fingerprint comparison lives here once
+ * rather than being copied into each case.
+ */
+async function refusedIngest(app: Express, stackId: string, documentId: string) {
+  const before = await stackFingerprint(stackId);
+  const response = await request(app).post(ingestUrl(stackId, documentId)).expect(415);
+  return { response, before, after: await stackFingerprint(stackId) };
+}
 
-    beforeEach(async () => {
-      await deleteFixtureRows();
-      app = createTestApp();
-    });
+// One setup for every case in this file: the two failure kinds share it, so it lives at
+// file scope instead of being copied into each `describe`.
+let app: Express;
 
-    afterEach(async () => {
-      await deleteFixtureRows();
-    });
+beforeEach(async () => {
+  await deleteFixtureRows();
+  app = createTestApp();
+});
 
-    it("answers 500 text when the row exists but the file is gone", async () => {
-      // Measured: `Document file is missing on disk`, status 500.
-      const stackId = await createStack();
-      const missing = randomUUID();
-      await withFixtureTenant(database(), { stackId }, (tx) => tx.execute(sql`
-        insert into stack_documents (
-          id, stack_id, filename, storage_path, size_bytes, source_hash
-        )
-        values (
-          ${missing}, ${stackId}, ${"gone.txt"},
-          ${`uploads/${stackId}/definitely-not-there.txt`}, ${5}, ${randomUUID()}
-        )
-      `));
+afterEach(async () => {
+  await deleteFixtureRows();
+});
 
-      const response = await request(app).post(ingestUrl(stackId, missing)).expect(500);
+describe.skipIf(skipReason !== false)("ingest file failures: unreadable documents", () => {
+  it("answers 500 text when the row exists but the file is gone", async () => {
+    // Measured: `Document file is missing on disk`, status 500.
+    const stackId = await createStack();
+    const missing = randomUUID();
+    await withFixtureTenant(database(), { stackId }, (tx) => tx.execute(sql`
+      insert into stack_documents (
+        id, stack_id, filename, storage_path, size_bytes, source_hash
+      )
+      values (
+        ${missing}, ${stackId}, ${"gone.txt"},
+        ${`uploads/${stackId}/definitely-not-there.txt`}, ${5}, ${randomUUID()}
+      )
+    `));
 
-      expect(response.body).toEqual({ detail: "Document file is missing on disk" });
-    });
+    const response = await request(app).post(ingestUrl(stackId, missing)).expect(500);
 
-    it("answers 415 when the bytes are neither UTF-8 text nor a ZIP archive", async () => {
-      // Python's `raw.decode("utf-8")` raises; Node's `Buffer.toString` would
-      // silently substitute U+FFFD, so the route decodes with `fatal: true`.
-      const stackId = await createStack();
-      const documentId = await createDocument(stackId, Uint8Array.from([0xff, 0xfe, 0x00, 0x01]));
-      const before = await stackFingerprint(stackId);
+    expect(response.body).toEqual({ detail: "Document file is missing on disk" });
+  });
 
-      const response = await request(app).post(ingestUrl(stackId, documentId)).expect(415);
+  it("answers 415 when the bytes are neither UTF-8 text nor a ZIP archive", async () => {
+    // Python's `raw.decode("utf-8")` raises; Node's `Buffer.toString` would
+    // silently substitute U+FFFD, so the route decodes with `fatal: true`.
+    const stackId = await createStack();
+    const documentId = await createDocument(stackId, Uint8Array.from([0xff, 0xfe, 0x00, 0x01]));
+    const { response, before, after } = await refusedIngest(app, stackId, documentId);
 
-      // S1: the body enumerates what this surface DOES read, so a DOCX — which it
-      // now reads — is no longer named as unsupported.
-      expect(response.body).toEqual({ detail: NOT_TEXT_DETAIL });
-      expect(await stackFingerprint(stackId)).toEqual(before);
-      expect(before.chunks).toBe(0);
-    });
+    // S1: the body enumerates what this surface DOES read, so a DOCX — which it
+    // now reads — is no longer named as unsupported.
+    expect(response.body).toEqual({ detail: NOT_TEXT_DETAIL });
+    expect(after).toEqual(before);
+    expect(before.chunks).toBe(0);
+  });
+});
 
-    it("answers 415 for a ZIP archive that is not a readable DOCX, writing nothing", async () => {
-      // The signature says "ZIP", the converter says "not Office Open XML". The
-      // caller is told WHICH of the two failures it holds, and the Stack proves
-      // nothing was chunked, embedded or recorded on the way to the refusal.
-      const stackId = await createStack();
-      const documentId = await createDocument(stackId, corruptArchive(), "corrupt.docx");
-      const before = await stackFingerprint(stackId);
+describe.skipIf(skipReason !== false)("ingest file failures: an unreadable archive", () => {
+  it("answers 415 for a ZIP archive that is not a readable DOCX, writing nothing", async () => {
+    // The signature says "ZIP", the converter says "not Office Open XML". The
+    // caller is told WHICH of the two failures it holds, and the Stack proves
+    // nothing was chunked, embedded or recorded on the way to the refusal.
+    const stackId = await createStack();
+    const documentId = await createDocument(stackId, corruptArchive(), "corrupt.docx");
+    const { response, before, after } = await refusedIngest(app, stackId, documentId);
 
-      const response = await request(app).post(ingestUrl(stackId, documentId)).expect(415);
-
-      expect(response.body).toEqual({ detail: NOT_READABLE_DOCX_DETAIL });
-      expect(await stackFingerprint(stackId)).toEqual(before);
-      expect(before.chunks).toBe(0);
-      // The document row itself is upload's, and it is untouched: the refusal
-      // added no row and removed none.
-      expect(before.documents).toHaveLength(1);
-    });
-  },
-);
+    expect(response.body).toEqual({ detail: NOT_READABLE_DOCX_DETAIL });
+    expect(after).toEqual(before);
+    expect(before.chunks).toBe(0);
+    // The document row itself is upload's, and it is untouched: the refusal
+    // added no row and removed none.
+    expect(before.documents).toHaveLength(1);
+  });
+});

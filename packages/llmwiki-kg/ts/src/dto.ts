@@ -789,7 +789,6 @@ export type StackCreateDto = z.infer<typeof StackCreate>;
 export type StackUpdateDto = z.infer<typeof StackUpdate>;
 export type StackResponseDto = z.infer<typeof StackResponse>;
 export type DocumentResponseDto = z.infer<typeof DocumentResponse>;
-export type DocumentUploadResponseDto = z.infer<typeof DocumentUploadResponse>;
 export type AKSSourceDto = z.infer<typeof AKSSource>;
 export type AKSClassificationDto = z.infer<typeof AKSClassification>;
 export type AKSEntityDto = z.infer<typeof AKSEntity>;

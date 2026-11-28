@@ -5,7 +5,7 @@
 
 import { describe, expect, it, beforeEach } from "vitest";
 import request from "supertest";
-import { UNKNOWN_UUID, buildApp, countFixtureDocuments, deleteFixtureRows, field, insertStack, skipReason, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
+import { UNKNOWN_UUID, buildApp, countFixtureDocuments, deleteFixtureRows, field, insertStack, refusedBoundsUploads, skipReason, uniqueDomain, useDomainPrefix } from "./documents-harness.js";
 
 import { MAX_UPLOAD_BYTES } from "../core/files.js";
 useDomainPrefix("limits");
@@ -17,23 +17,8 @@ describe.skipIf(skipReason !== false)("documents upload limits (live database)",
         const app = buildApp();
         const stackId = await insertStack(uniqueDomain("limits"));
 
-        const empty = await request(app)
-          .post(`/stacks/${stackId}/documents`)
-          .attach("file", Buffer.from(""), { filename: "empty.txt", contentType: "text/plain" });
-        expect(empty.status).toBe(400);
-        expect(empty.body).toEqual({ detail: "Uploaded file is empty" });
-
-        const oversized = await request(app)
-          .post(`/stacks/${stackId}/documents`)
-          .attach("file", Buffer.alloc(MAX_UPLOAD_BYTES + 1), {
-            filename: "big.bin",
-            contentType: "application/octet-stream",
-          });
-        expect(oversized.status).toBe(413);
-        // Measured exact string.
-        expect(oversized.body).toEqual({
-          detail: `File exceeds ${String(MAX_UPLOAD_BYTES)} byte limit`,
-        });
+        const { oversized } = await refusedBoundsUploads(app, stackId);
+        // Measured exact string, as well as the interpolated form the helper asserts.
         expect(oversized.body).toEqual({ detail: "File exceeds 52428800 byte limit" });
 
         // Neither attempt stored a row.

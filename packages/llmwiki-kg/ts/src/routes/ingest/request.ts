@@ -14,8 +14,7 @@ import { convertDocxToMarkdown } from "@repo/foundation/docx-to-markdown";
 import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
-import { MAX_EXTRACTION_CHARS } from "../../core/files.js";
-import { hasZipSignature } from "../../core/files/text-signal.js";
+import { MAX_EXTRACTION_CHARS, hasZipSignature } from "../../core/files.js";
 import type { ExtractionContract } from "../../core/graph-extraction.js";
 import { retirementClause } from "../../core/retirement-filter.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
@@ -271,13 +270,23 @@ export interface LoadedText {
   readonly truncated: boolean;
 }
 
-/** The 415 body for bytes that are neither UTF-8 text nor a readable DOCX. */
-export const NOT_TEXT_DETAIL =
+/**
+ * The 415 body for bytes that are neither UTF-8 text nor a readable DOCX.
+ *
+ * Not exported: this module is its only consumer. The pinned oracle for the body is
+ * a literal in `routes/ingest-failures.test.ts`, which is what makes a drift in the
+ * wording visible instead of self-confirming.
+ */
+const NOT_TEXT_DETAIL =
   "Document is not UTF-8 text. This endpoint reads UTF-8 text and DOCX documents " +
   "only; convert the file to UTF-8 text before ingesting it.";
 
-/** The 415 body for a ZIP archive the DOCX converter refuses. */
-export const NOT_READABLE_DOCX_DETAIL =
+/**
+ * The 415 body for a ZIP archive the DOCX converter refuses.
+ *
+ * Not exported, for the same reason as {@link NOT_TEXT_DETAIL}.
+ */
+const NOT_READABLE_DOCX_DETAIL =
   "Document is a ZIP archive, but not a readable DOCX (Office Open XML) document. " +
   "This endpoint reads UTF-8 text and DOCX documents only.";
 
