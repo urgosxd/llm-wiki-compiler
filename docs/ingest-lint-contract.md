@@ -218,6 +218,11 @@ resolver's default is wiki alone: `parseNames` answers `[DEFAULT_DIMENSION]` whe
 `POST /api/ingest` narrows that to its own ceiling `INGEST_DIMENSIONS = ["wiki", "kg"]`
 (`service.ts:134`, applied at `:726`). **UI consequence:** the kg lane can legitimately be ABSENT —
 a job whose `dimensions[]` holds one entry — and that is configuration, not a bug.
+With `LLMWIKI_DIMENSIONS=kg` the wiki lint does not run at all: no `wiki` run and no installed
+default classifier, so `lintRan` is false (`coordinator.ts:1195-1197`) and `outcome.lint` is
+**absent**, not empty (`coordinator.ts:886`) — deliberate, and pinned at
+`packages/wiki/src/services/ingest/authority-lint-parity.test.ts:491`. **UI consequence:** a UI on
+that deployment renders "no wiki lint surface" — no empty panel, and no bug report.
 
 **A UI must pick one surface**, and the fact that decides it is which endpoint its host actually
 calls: `POST /api/ingest` plus `GET /api/ingest/jobs/:jobId` polling for Surface A, or
@@ -370,7 +375,7 @@ export type SchemaAwareLintRule = (
 ) => Promise<LintResult[]>;
 ```
 
-- Scoped signature, `packages/wiki/src/linter/index.ts:78-82`: `(root, env, scope: PageScope) =>
+- Scoped signature, `packages/wiki/src/linter/index.ts:72-76`: `(root, env, scope: PageScope) =>
   Promise<LintResult[]>`. Only `checkBrokenWikilinks` is registered `scoped: true` (`:91`).
 
 **Dispatcher.** Three registries, fanned out at `index.ts:464-471`:
@@ -882,6 +887,11 @@ export interface IngestLintObservation {
 No count, no `blocked`, no grouping by rule. `decision: "proceed"` beside a non-empty `findings`
 is normal and documented at `coordinator.ts:316-321`: the decision is computed over the `kg`-origin
 subset only, while `findings` carries the whole report.
+Findings are stamped at RUNTIME with a `dimension` property naming the run that produced them
+(`coordinator.ts:157-160`; the classifier's stamp at `:977`), though it is OPTIONAL on the declared
+stamped shape (`provenance.ts:56` `StampedFinding`), so a survivor a `suppressResolved` hook rebuilds
+with no id arrives unstamped (`provenance.ts:103-107`, `reconcileWithReport` `:113-119`); `LintResult`
+declares no `dimension` (`coordinator.ts:323`), and nothing on the row path reaches that state.
 
 ### Blocking asymmetry, from the type side
 
@@ -1423,9 +1433,9 @@ ingest job. A per-ingest "wiki lint" column can only ever show one rule's counts
   `respondToThrow` (`:149-157`)
 - `packages/api/src/dimensions/port.ts` — `ACCEPTED_NAMES` (`:86`)
 - `packages/llmwiki-kg/ts/src/server.ts` (`:243-244`)
-- `packages/llmwiki-kg/ts/src/routes/ingest/router.ts` (`:178-210`), `pipeline.ts` (`:160-181`),
+- `packages/llmwiki-kg/ts/src/routes/ingest/router.ts` (`:178-210`), `pipeline.ts` (`:160-178`),
   `request.ts` (`:169-197`), `compile.ts` (`:1-80`), `compile-chunks.ts` (`:390-420`),
-  `verdict-gate.ts` (`:193-202`), `compile-block-refusal.ts` (`:47`, `:50`, `:59-73`);
+  `verdict-gate.ts` (`:193-203`), `compile-block-refusal.ts` (`:47`, `:50`, `:59-73`);
   `packages/llmwiki-kg/ts/src/mcp/tools.ts` (`:457-500`), `mcp/lint-kg.ts` (`:265-285`)
 - `docs/openapi/ingest.openapi.json` — the ingest/lint HTTP contract this document models, and the
   source of the `info.description` sentence quoted in §3. It is the ONLY OpenAPI artifact that
