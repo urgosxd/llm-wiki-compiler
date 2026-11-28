@@ -20,8 +20,8 @@
  *     withholding — stays here, because two authorities can still return different shapes;
  *   - the PRODUCER stays single, which is a structural fact about the shipped sources and not about
  *     any value either route returns: see "exactly one producer of the malformed-citation rule"
- *     below, which scans `packages/wiki/src` and fails on a second implementation or a second
- *     production call site;
+ *     below, which scans `packages/wiki/src` and fails on a second definition or a second call site
+ *     of the rule OR of its ingest wrapper, each call site counted per module;
  *   - and the consequence of that ownership is pinned last: a run that disables the `wiki`
  *     dimension has no producer, so it reports no wiki finding at all.
  *
@@ -259,6 +259,68 @@ const PRODUCER_MODULE = "services/ingest/classify-document.ts";
 const RULE_ID_ALLOWED_IN: readonly string[] = [RULE_MODULE, "linter/remediation.ts"];
 
 /**
+ * The two call shapes this pin counts, one per producer layer.
+ *
+ * `checkPageMalformedCitations` is the rule itself; `classifyDocumentThreats` is the ingest seam's
+ * wrapper around it, and the wrapper is the layer production code actually invokes, so a second
+ * module calling the WRAPPER is the realistic spelling of this duplication. Both are matched by
+ * OCCURRENCE rather than by file: a per-file filter cannot see a second call inside a module that
+ * already appears once, and a duplicate call is a second producer even beside the first.
+ */
+const INNER_CALL = /checkPageMalformedCitations\s*\(/;
+const WRAPPER_CALL = /classifyDocumentThreats\s*\(/;
+
+/**
+ * Every module that CALLS the wrapper, and how many times it calls it.
+ *
+ * A new module added to this list is a second producer: one document would report every finding
+ * twice, which stays invisible until a client's panel shows the duplicate. The counts are pinned
+ * too, so a second call inside `store-dimension.ts` fails here even though the file would still be
+ * a member of the list.
+ *
+ * `services/ingest/service.ts` is deliberately absent although it NAMES the function: it keeps
+ * `classifyDocumentThreats` as the FILE authority's default (`:678-679`) without invoking it.
+ */
+const WRAPPER_CALL_SITES: ReadonlyArray<{ file: string; calls: number }> = [
+  { file: "dimensions/wiki/store-dimension.ts", calls: 1 },
+  { file: "services/ingest/service.fixtures.ts", calls: 1 },
+];
+
+/**
+ * How many times one call pattern occurs in a module's comment-blanked code.
+ *
+ * A count rather than a boolean: "this file mentions the call" is equally true of a module that
+ * calls it once and of a module that calls it three times, and only the first is the shipped shape.
+ *
+ * @param code - The module's comment-blanked source.
+ * @param pattern - The call shape to count, matched globally here.
+ * @returns The number of occurrences, `0` when the pattern is absent.
+ */
+function occurrences(code: string, pattern: RegExp): number {
+  return code.match(new RegExp(pattern.source, "g"))?.length ?? 0;
+}
+
+/**
+ * The modules that call one pattern, with their occurrence counts, in file order.
+ *
+ * @param sources - Every shipped module with its comment-blanked code.
+ * @param pattern - The call shape to count.
+ * @param excluding - The module that merely DEFINES the pattern and so never lists itself.
+ * @returns One entry per module that calls it at least once.
+ */
+function callSitesOf(
+  sources: ReadonlyArray<{ file: string; code: string }>,
+  pattern: RegExp,
+  excluding: string,
+): ReadonlyArray<{ file: string; calls: number }> {
+  return sources
+    .filter(({ file }) => file !== excluding)
+    .map(({ file, code }) => ({ file, calls: occurrences(code, pattern) }))
+    .filter(({ calls }) => calls > 0)
+    .sort((left, right) => left.file.localeCompare(right.file));
+}
+
+/**
  * Every module the wiki package SHIPS, with its comments blanked.
  *
  * The tree walk is `srcTsFiles()` (`test/fixtures/src-tree.ts:20`), the one walker the structural
@@ -307,6 +369,22 @@ async function shippedWikiSources(): Promise<ReadonlyArray<{ file: string; code:
  * `CITATION_PATTERN` is `linter/rules-shared.ts`'s and the entry grammar is `utils/markdown.ts`'s
  * `isMalformedCitationEntry`. What belongs to this rule alone, and what this case holds to one
  * module, is the FINDING it constructs under its own rule id.
+ *
+ * ## The wrapper is pinned too, because pinning only the inner function left the real hole open
+ *
+ * A module calling `checkPageMalformedCitations` directly was caught, and so was a module naming the
+ * rule id, but a module calling `classifyDocumentThreats` -- the wrapper that returns FULL findings
+ * and is what production code actually calls -- passed the scan silently, which is the realistic way
+ * a second producer gets written. The wrapper's definition list and its call-site list, with
+ * occurrence COUNTS, are pinned beside the inner function's, so:
+ *
+ *   - a second module calling the wrapper FAILS, naming that module;
+ *   - a second call inside a module already listed FAILS, because the count is asserted, not the
+ *     mere presence of the file.
+ *
+ * What this case still does NOT catch, stated so the document does not overclaim: a re-implementation
+ * of the citation grammar under a different variable name AND a different rule id. That is a new
+ * rule, not a duplicate wiring, and only review catches it.
  */
 describe("exactly one producer of the malformed-citation rule (S3)", () => {
   it("declares one implementation and one production call site", async () => {
@@ -317,15 +395,20 @@ describe("exactly one producer of the malformed-citation rule (S3)", () => {
     const definitions = sources
       .filter(({ code }) => /function\s+checkPageMalformedCitations\s*\(/.test(code))
       .map(({ file }) => file);
-    const callSites = sources
-      .filter(({ file, code }) => file !== RULE_MODULE && /checkPageMalformedCitations\s*\(/.test(code))
+    const wrapperDefinitions = sources
+      .filter(({ code }) => /function\s+classifyDocumentThreats\s*\(/.test(code))
       .map(({ file }) => file);
     const ruleIdNamed = sources
       .filter(({ code }) => code.includes(`"${MALFORMED_RULE}"`))
       .map(({ file }) => file);
 
     expect(definitions).toEqual([RULE_MODULE]);
-    expect(callSites).toEqual([PRODUCER_MODULE]);
+    expect(wrapperDefinitions).toEqual([PRODUCER_MODULE]);
+    expect(callSitesOf(sources, INNER_CALL, RULE_MODULE)).toEqual([
+      { file: PRODUCER_MODULE, calls: 1 },
+    ]);
+    // A NEW MODULE CALLING THE WRAPPER IS A SECOND PRODUCER, and this assertion is what catches it.
+    expect(callSitesOf(sources, WRAPPER_CALL, PRODUCER_MODULE)).toEqual(WRAPPER_CALL_SITES);
     expect(ruleIdNamed.sort()).toEqual([...RULE_ID_ALLOWED_IN].sort());
   });
 });
