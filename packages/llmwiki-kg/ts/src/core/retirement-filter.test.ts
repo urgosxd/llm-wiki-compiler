@@ -17,6 +17,15 @@
  * carries one entity statement and one relationship statement (plus the count that must agree with
  * the page), so one call proves the three statements answer the same population.
  *
+ * ## Why the edge also has to be proved on the PAGE context
+ *
+ * The page context is a second pair of reads over the same edge rows, anchored on
+ * `from ontology_relationships r` and reaching the entity only through an INNER join. Filtering the
+ * joined entity alone leaves a retired EDGE on the page while `core/lint/missing-relation.ts`,
+ * spliced at that same edge, treats it as absent — one edge existing for one surface and not the
+ * other. Only `gatherEntityContext` shows that, and it reads both directions, so one case covers
+ * the outgoing and the incoming statement.
+ *
  * ## Why the orphan case reads through the lint instead
  *
  * One reach is NESTED rather than statement-level: `core/lint/orphan-entity.ts` decides orphaning
@@ -44,9 +53,11 @@ import { sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
-import { withKgAxisFixture } from "../testing/kg-axis-suite.js";
+import { idOf, withKgAxisFixture } from "../testing/kg-axis-suite.js";
 import type { KgAxisFixture } from "../testing/kg-axis-suite.js";
 import { detectOrphanEntities } from "./lint/orphan-entity.js";
+import { gatherEntityContext } from "./page/context-read.js";
+import type { EntityPageContext } from "./page/context.js";
 import { retirementClause } from "./retirement-filter.js";
 import type { StackGraphDto } from "./stack_graph.js";
 import { readStackGraph } from "./stack_graph.js";
@@ -97,6 +108,39 @@ describe("a retired graph row is absent from the read that would serve it (S3)",
       expect(graph.edges.map((edge) => edge.type)).toEqual(["EMPLOYS"]);
       expect(graph.edge_count).toBe(1);
       expect(graph.node_count).toBe(2);
+    });
+  });
+});
+
+/** Every edge a page context carries, as `direction type`, so one assertion names both reads. */
+function edgesOn(context: EntityPageContext | null): string[] {
+  if (context === null) throw new Error("the page read answered no context for a stored entity");
+  return [...context.outgoing, ...context.incoming].map((row) => `${row.direction} ${row.type}`);
+}
+
+describe("a retired edge is not an edge on the page of either endpoint (S3)", () => {
+  it("drops the marked edge from the outgoing and the incoming page read", async () => {
+    await withKgAxisFixture("retirement-page", async (fixture) => {
+      const ids = await fixture.namedEntities([{ name: "Acme" }, { name: "Ada" }]);
+      const [edge] = await fixture.relationships([...ids.values()], [["EMPLOYS", 0, 1]]);
+      if (edge === undefined) throw new Error("the fixture stored no edge named EMPLOYS");
+
+      // The unmarked graph is the control: the pages below lose the edge because of the mark, and
+      // never because the fixture stored nothing or a statement dropped the row for another reason.
+      expect(edgesOn(await gatherEntityContext(fixture.db, idOf(ids, "Acme")))).toEqual(["outgoing EMPLOYS"]);
+      expect(edgesOn(await gatherEntityContext(fixture.db, idOf(ids, "Ada")))).toEqual(["incoming EMPLOYS"]);
+
+      await fixture.client`update ontology_relationships set retired_at = now() where id = ${edge}`;
+
+      // The case's own precondition: the row still exists and its mark is set, so the absence below
+      // is the mark's and not a deletion's.
+      const marked = await fixture.client<{ retired_at: Date | null }[]>
+        `select retired_at from ontology_relationships where id = ${edge}`;
+      expect(marked.map((row) => row.retired_at)).toHaveLength(1);
+      expect(marked[0]?.retired_at).not.toBeNull();
+
+      expect(edgesOn(await gatherEntityContext(fixture.db, idOf(ids, "Acme")))).toEqual([]);
+      expect(edgesOn(await gatherEntityContext(fixture.db, idOf(ids, "Ada")))).toEqual([]);
     });
   });
 });

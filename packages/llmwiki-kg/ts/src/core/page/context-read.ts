@@ -67,6 +67,7 @@ async function readOutgoingRelationships(
       ${retirementClause("e")}
     where r.from_entity_id = ${entityId}
       ${verdictClause(acceptedOnly)}
+      ${retirementClause("r")}
     order by r.confidence desc
   `);
 }
@@ -87,6 +88,7 @@ async function readIncomingRelationships(
       ${retirementClause("e")}
     where r.to_entity_id = ${entityId}
       ${verdictClause(acceptedOnly)}
+      ${retirementClause("r")}
     order by r.confidence desc
   `);
 }
