@@ -31,8 +31,8 @@ The claim is false at this same commit: the repo ships a working DOCX converter 
 | T2 | S1 | Make the 415 body state the truth on this surface; RED test first. | worker | 333242e8 |
 | T3 | S2, S6 | Additive upload-response field carrying the discarded `tryDecodeAsText` signal; RED test first. | worker | a6a6a673 |
 | T4 | S3, S6 | Additive field marking phase-one counters as not-yet-computed; real count stays real; RED test first. | worker | 11cf3918 |
-| T5 | S5, S4 | One DOCX-to-markdown converter in `@repo/foundation` as a new subpath export; `packages/wiki` delegates to it instead of calling `mammoth` itself. | worker | |
-| T6 | S4, S1 | KG decode seam: attempt DOCX conversion before refusing; distinct message for a DOCX that cannot be read; same-flow `.docx` vs `.md` test. | worker | |
+| T5 | S5, S4 | One DOCX-to-markdown converter in `@repo/foundation` as a new subpath export; `packages/wiki` delegates to it instead of calling `mammoth` itself. | worker | 4e0e50e8, d72042ec |
+| T6 | S4, S1 | KG decode seam: attempt DOCX conversion before refusing; distinct message for a DOCX that cannot be read; same-flow `.docx` vs `.md` test. | worker | 4a43260c |
 | T7 | all | Mandated gates, scope reported per gate. | Lead + verifier | |
 
 ## Log
@@ -50,3 +50,5 @@ The claim is false at this same commit: the repo ships a working DOCX converter 
 **L6 — Q4 finding: flattening, not the pipeline, explains empty extraction on the wiki surface.** `services/ingest/service.ts:826` passes `body: result.content` unchanged; `dimensions/kg/index.ts:947` chunks that same string, and `core/graph-extraction.ts:264` builds the extraction prompt from `chunk.content` verbatim. A flattened DOCX body is literally what the extractor reads.
 
 **L7 — converter measurement (S4/S5).** Measured on a fixture carrying a Heading 1, a paragraph, a three-item bulleted list and a 2x2 table: `extractRawText` loses heading and list; `mammoth.convertToMarkdown` recovers both but escapes punctuation (`quarter\.`); `convertToHtml` + Turndown recovers both AND reproduces the paragraph byte-identically. Chosen: `convertToHtml` + Turndown. A Word table becomes consecutive paragraphs with its cell text intact in ALL THREE candidates, so that flattening is a property of the ecosystem, not of this choice.
+
+**L8 — T5/T6 landed.** The converter lives in `@repo/foundation` (`packages/foundation/src/docx-to-markdown.ts`, subpath `./docx-to-markdown`); `packages/wiki/src/ingest/docx.ts` delegates to it and no longer imports `mammoth`, and `fallow` reported the leftover `mammoth` declaration as a new unused dependency before it was removed. The KG decode seam (`routes/ingest/request.ts`) keeps the UTF-8 fatal decode unchanged and adds a DOCX branch only on the decode-failure path, so `.md`/`.txt` ingest is unaffected; `core/files/text-signal.ts` is the single place that answers whether the surface can read a file, so upload and ingest cannot disagree.
