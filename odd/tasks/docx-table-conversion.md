@@ -21,10 +21,10 @@ Two further deterministic choices, documented in the module JSDoc: the header ro
 
 | ID | Specs | Description | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S2 | Write this feature document, merged-cell decision included. | worker | pending |
-| T2 | S1, S2 | `table` Turndown rule in `packages/foundation/src/docx-to-markdown.ts`: GFM pipe output, merged tables degrade, JSDoc states header source, padding and the S2 choice. | worker | pending |
-| T3 | S1 | Correct the assertions that pin the old flattening as expected behaviour, so they state the new truth: `packages/foundation/src/docx-to-markdown.test.ts`, `test/ingest/docx-adapter.test.ts`, `packages/llmwiki-kg/ts/src/routes/ingest-docx.test.ts`. No test deleted, skipped or weakened. | worker | pending |
-| T4 | S1 | Gates: `tsc --noEmit`, `run lint`, the three corrected test files in one run; one commit, hooks on. | worker | pending |
+| T1 | S1, S2 | Write this feature document, merged-cell decision included. | worker | 5d5c962a |
+| T2 | S1, S2 | `table` Turndown rule in `packages/foundation/src/docx-to-markdown.ts`: GFM pipe output, merged tables degrade, JSDoc states header source, padding and the S2 choice. | worker | 5d5c962a |
+| T3 | S1 | Correct the assertions that pin the old flattening as expected behaviour, so they state the new truth: `packages/foundation/src/docx-to-markdown.test.ts`, `test/ingest/docx-adapter.test.ts`, `packages/llmwiki-kg/ts/src/routes/ingest-docx.test.ts`. No test deleted, skipped or weakened. | worker | 5d5c962a |
+| T4 | S1 | Gates: `tsc --noEmit`, `run lint`, the three corrected test files in one run; one commit, hooks on. | worker | 5d5c962a |
 
 ## Log
 
