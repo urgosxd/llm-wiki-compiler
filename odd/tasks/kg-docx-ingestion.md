@@ -30,7 +30,7 @@ The claim is false at this same commit: the repo ships a working DOCX converter 
 | T1 | — | Write this feature document. | worker | cd463e14 |
 | T2 | S1 | Make the 415 body state the truth on this surface; RED test first. | worker | 333242e8 |
 | T3 | S2, S6 | Additive upload-response field carrying the discarded `tryDecodeAsText` signal; RED test first. | worker | a6a6a673 |
-| T4 | S3, S6 | Additive field marking phase-one counters as not-yet-computed; real count stays real; RED test first. | worker | pending |
+| T4 | S3, S6 | Additive field marking phase-one counters as not-yet-computed; real count stays real; RED test first. | worker | 11cf3918 |
 | T5 | S5, S4 | One DOCX-to-markdown converter in `@repo/foundation` as a new subpath export; `packages/wiki` delegates to it instead of calling `mammoth` itself. | worker | |
 | T6 | S4, S1 | KG decode seam: attempt DOCX conversion before refusing; distinct message for a DOCX that cannot be read; same-flow `.docx` vs `.md` test. | worker | |
 | T7 | all | Mandated gates, scope reported per gate. | Lead + verifier | |
