@@ -70,6 +70,7 @@ import { createApp } from "@repo/kg/server";
 type GraphApp = ReturnType<typeof createApp>;
 import { createViewerHandler, type ViewerRequestHandler } from "@repo/wiki/viewer-server";
 import { handleApiRequest, type ApiDeps, type IngestDimensionsPort } from "./api.js";
+import { claimSourceRetractionRoute } from "./api-source-retraction.js";
 import { createDimensionsPort } from "../dimensions/port.js";
 import { handleMcpHttp, isMcpHttpPath } from "./mcp-http.js";
 import {
@@ -598,7 +599,7 @@ function createDispatcher(
   apiDeps: ApiDeps,
   mcp: ((req: IncomingMessage, res: ServerResponse) => Promise<void>) | undefined,
 ) {
-  return (req: IncomingMessage, res: ServerResponse): void => {
+  const dispatch = (req: IncomingMessage, res: ServerResponse): void => {
     // A tenant-scoped path is resolved BEFORE anything else: the whole point is
     // that its request must never be served from the default project's snapshot.
     const slug = tenantSlugOf(new URL(req.url ?? "/", "http://localhost").pathname);
@@ -649,6 +650,12 @@ function createDispatcher(
       return;
     }
     viewer(req, res).catch(() => writeFallbackError(res));
+  };
+  // SOURCE RETRACTION belongs to the compiler mount, and `/stacks` is a GRAPH prefix the dispatcher
+  // below hands to the KG sub-app: claiming it FIRST is what keeps the endpoint reachable at all.
+  // Every other `/stacks` request, and every other method on this path, still falls through.
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    if (projectRoot === undefined || !claimSourceRetractionRoute(projectRoot, req, res, apiDeps)) dispatch(req, res);
   };
 }
 

@@ -1,0 +1,432 @@
+/**
+ * @file packages/api/src/host/api-source-retraction.ts
+ * @description T4 of `odd/tasks/e7-source-retraction.md` (S1, S2, S3, S6): `DELETE
+ * /stacks/:stackId/sources/:identity`, served by the wiki compiler's own mount.
+ *
+ * ## Why this path is claimed AHEAD of the graph hand-off
+ *
+ * `/stacks` is a graph prefix (`server.ts`'s `GRAPH_PATH_PREFIXES`), and the compiler listener hands
+ * every `/stacks*` request to the KG Express app before the mutation mount sees it. This endpoint is
+ * a compiler-surface mutation — it removes a source from `stack_documents` and enqueues the
+ * reconciliation compile — so the listener claims it before that hand-off, by METHOD and PATH SHAPE
+ * only. Every other `/stacks` request, and every other method on this same path, still reaches the
+ * graph app untouched.
+ *
+ * ## What "remove the sources entry" means here
+ *
+ * The source identity IS `stack_documents.storage_path` on the compiler path, and the removal is the
+ * repository's one forget routine, `forgetDocumentRows`: it deletes the graph rows the source alone
+ * supported and then the document rows, whose chunk and support rows cascade away with them. This
+ * module re-implements none of that, and it marks nothing — E7 retracts BY DELETION, and the
+ * retirement columns belong to a separate feature's surface.
+ *
+ * ## TWO answers before the deletion, and neither of them deletes
+ *
+ * `storage_path` carries no unique constraint (only `unique_hash_per_stack` does), so one identity
+ * can name several documents. A request that named two rows is refused by name (`ambiguous_source`)
+ * rather than served by picking one: a delete that guesses is a delete nobody can predict. And a
+ * Stack with a job in flight is refused `busy` before anything is written, because the compile this
+ * endpoint enqueues could not run beside it.
+ *
+ * ## Atomicity: one transaction, and the job store JOINS it
+ *
+ * The deletion and the job row commit together or not at all. `saveIngestJob` is handed the
+ * transaction handle rather than the pool, and its own `withTenant` call then opens a drizzle
+ * SAVEPOINT inside this transaction (`node-postgres/session.js`, `NodePgTransaction.transaction`),
+ * so the row still commits or rolls back WITH the deletion. A host that answered 202 on the deletion
+ * alone would be promising a reconcile it could lose.
+ *
+ * ## Why the job is created through the registry, and why `runIngestJob` is NOT the runner
+ *
+ * The registry mints `ing_<ULID>` and mirrors every transition into `wiki.ingest_job`
+ * (`durable-registry.ts`), exactly as `acceptAsyncIngest` uses it. What this endpoint cannot do is
+ * call `runIngestJob`: that runner always INGESTS the job's source first, and reaches its compile
+ * half only after a successful ingest (`run.ts`), so running it here would re-ingest the source the
+ * request just deleted. The reconciliation IS the compile half, so `runReconciliationCompile` below
+ * drives the registry's own compile reporters around `compileAndReport` — the same call
+ * `runCompileHalf` makes — and the job's ingest half is settled as `unchanged`, the vocabulary's own
+ * word for a run that wrote nothing, with a message saying why.
+ */
+import type { IncomingMessage, ServerResponse } from "http";
+import { sql } from "drizzle-orm";
+import type { DatabaseHandle } from "@repo/foundation";
+import { compileAndReport } from "@repo/wiki/compiler";
+import { createDimensionsDatabase, isDatabaseConfigured } from "@repo/wiki/dimensions-activation";
+import { buildIngestEnv } from "@repo/wiki/ingest-env";
+import type { JobRegistry } from "@repo/wiki/job-registry";
+import { saveIngestJob } from "@repo/wiki/job-store";
+import type { IngestJob } from "@repo/wiki/job-types";
+import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
+import { forgetDocumentRows } from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
+import { bindStack } from "../../../wiki/src/utils/embeddings-tenant.js";
+import { passesOriginPolicy } from "./api.js";
+import type { ApiDeps } from "./api.js";
+import { respondToThrow } from "./api-resolutions.js";
+import { admitApiKey } from "./mcp-http.js";
+
+/** The path S1 fixes: one Stack segment, the literal `sources`, then the identity as the remainder. */
+const RETRACTION_PATH = /^\/stacks\/([^/]+)\/sources\/(.+)$/;
+
+/** The refusal for a path whose identity does not survive percent-decoding. */
+const UNREADABLE_IDENTITY =
+  "`identity` is not a valid percent-encoded path segment, so it names no source.";
+
+/** The file-authority refusal: a deletion is recorded against rows, and this host has none. */
+const REQUIRES_STACK =
+  "a source is deleted per Stack, and this host has no database, so there is no row to delete.";
+
+/** What a job's ingest half says when only its compile half does work. */
+const NO_INGEST =
+  "no ingest ran: this job exists for the source a DELETE removed, so only the compile half does work.";
+
+/** The compile-half message for a run another mutation's lock kept from starting. */
+const BUSY_COMPILE = "Another compile holds the lock; retry.";
+
+/** The compile-half message for a run that settled. */
+const COMPILED = "Reconciled the wiki after the source was deleted.";
+
+/** The concrete handle `forgetDocumentRows` names, derived so no driver type is imported here. */
+type ForgetHandle = Parameters<typeof forgetDocumentRows>[0];
+
+/** A Stack and the source identity the path named, already decoded. */
+interface RetractionTarget {
+  /** Stack the request addresses, REQUIRED in the path and never defaulted. */
+  readonly stackId: string;
+  /** Source identity, which is this Stack's `storage_path` for the rows to delete. */
+  readonly identity: string;
+}
+
+/** Everything one request needs, gathered once so the pieces below take one parameter. */
+interface RemovalRequest {
+  /** Project root the reconciliation compile runs over. */
+  readonly root: string;
+  /** Registry the job is minted in, and the one its transitions mirror through. */
+  readonly registry: JobRegistry;
+  /** The Stack and the identity. */
+  readonly target: RetractionTarget;
+  /** Handle the deletion, the job row and the busy read share. */
+  readonly db: DatabaseHandle;
+  /** Response to answer on. */
+  readonly res: ServerResponse;
+}
+
+/** What the transaction decided, before anything is answered. */
+type RemovalOutcome =
+  | { readonly kind: "absent" }
+  | { readonly kind: "ambiguous"; readonly documents: number }
+  | { readonly kind: "busy" }
+  | { readonly kind: "deleted"; readonly job: IngestJob };
+
+/** A removal that minted a job, plus the run that settles it. */
+interface ReconciliationRun extends RemovalRequest {
+  /** The job the 202 named, which the run reports its progress through. */
+  readonly job: IngestJob;
+}
+
+/** The pathname of a request URL, parsed the way the dispatcher parses it. */
+function pathnameOf(url: string | undefined): string {
+  return new URL(url ?? "/", "http://localhost").pathname;
+}
+
+/** True when this module serves the request: the exact method and the exact path shape. */
+function isSourceRetractionRequest(req: IncomingMessage): boolean {
+  if (req.method !== "DELETE") return false;
+  return RETRACTION_PATH.test(pathnameOf(req.url));
+}
+
+/**
+ * Claim the request for this module, or report that it is not ours.
+ *
+ * The listener asks this BEFORE its graph hand-off, and `/stacks` is a graph prefix: a claim that
+ * returned true for any other method or shape would take the KG sub-app's traffic with it. It
+ * answers synchronously so the dispatcher stays one ordered list of branches, and it owns the
+ * failure path so the listener needs no second copy of it.
+ *
+ * @param root - Project root the reconciliation compile runs over.
+ * @param req - The incoming request.
+ * @param res - Response to answer on.
+ * @param deps - Mount dependencies, for the registry and the origin policy.
+ * @returns True when this module owns the request.
+ */
+export function claimSourceRetractionRoute(
+  root: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: ApiDeps,
+): boolean {
+  if (!isSourceRetractionRequest(req)) return false;
+  const registry = deps.ingestJobs;
+  // No job store: the request is NOT claimed, so the graph app answers it exactly as it did at base.
+  // A refusal here would be a second response vocabulary for a mount shape `startHost` never builds
+  // (its registry is always present when a project root is), and an untested branch beside a tested
+  // one is how two stories about the same route appear.
+  if (registry === undefined) return false;
+  void handleSourceRetractionRequest(root, req, res, deps, registry).catch((error) =>
+    writeJsonError(res, 500, "internal_error", messageOf(error)),
+  );
+  return true;
+}
+
+/**
+ * The request's target, or `undefined` when the path names none.
+ *
+ * The identity is the REMAINDER after `/sources/`, percent-decoded: an identity is a path or a URL,
+ * so it routinely carries slashes and a client sends it as one encoded segment.
+ */
+function targetOf(url: string | undefined): RetractionTarget | undefined {
+  const match = RETRACTION_PATH.exec(pathnameOf(url));
+  if (match?.[1] === undefined || match[2] === undefined) return undefined;
+  return { stackId: decodeURIComponent(match[1]), identity: decodeURIComponent(match[2]) };
+}
+
+/** The target, or `undefined` when the path names none OR its escapes are malformed. */
+function readableTargetOf(url: string | undefined): RetractionTarget | undefined {
+  try {
+    return targetOf(url);
+  } catch {
+    return undefined;
+  }
+}
+
+/** State the fact the seam's type cannot: this handle IS a drizzle transaction. */
+function forgetHandle(tx: DatabaseHandle): ForgetHandle {
+  return tx as unknown as ForgetHandle;
+}
+
+/**
+ * Answer `DELETE /stacks/:stackId/sources/:identity`.
+ *
+ * @param root - Project root the reconciliation compile runs over.
+ * @param req - The claimed request.
+ * @param res - Response to answer on.
+ * @param deps - Mount dependencies, for the origin policy.
+ * @param registry - The job store the request's job is minted in, taken from the mount that claimed
+ *   the request: a mount without one never claims this route (see `claimSourceRetractionRoute`), so
+ *   there is no "no job store" refusal to answer here.
+ */
+async function handleSourceRetractionRequest(
+  root: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  deps: ApiDeps,
+  registry: JobRegistry,
+): Promise<void> {
+  // FIRST, before any read or write: this path belonged to the KG app at base, and the guard it
+  // carried there is the KG's own policy, not this module's idea of one. `admitApiKey` is that
+  // middleware over the raw response — the same `createRequireApiKey(kgConfig)` the graph app binds,
+  // so a configured `AKS_API_KEY` demands the header here exactly as it did there, and NO configured
+  // key stays fail-open, which keeps a development host from becoming a 401 machine.
+  if (!admitApiKey(req, res)) return;
+  if (!passesOriginPolicy(req, res, deps)) return;
+  const target = readableTargetOf(req.url);
+  if (target === undefined) {
+    writeJsonError(res, 400, "invalid_request", UNREADABLE_IDENTITY);
+    return;
+  }
+  // 503 rather than 409: `busy` and `ambiguous_source` are both 409 because both describe the state
+  // of a resource the caller named, while this one says the DEPLOYMENT cannot serve the operation at
+  // all. It shares that status with `jobs_unavailable` in `api.ts`, which is the same class of fact.
+  if (!isDatabaseConfigured()) {
+    writeJsonError(res, 503, "retraction_requires_stack", REQUIRES_STACK);
+    return;
+  }
+  const dimensionsDb = createDimensionsDatabase(buildIngestEnv(target.stackId));
+  try {
+    await answerRemoval({ root, registry, target, db: dimensionsDb.db, res });
+  } catch (error) {
+    respondToThrow(res, root, error);
+  } finally {
+    await dimensionsDb.close();
+  }
+}
+
+/**
+ * Run the one transaction that decides the answer, then answer it.
+ *
+ * @param request - The Stack, the target, the handle and the response.
+ */
+async function answerRemoval(request: RemovalRequest): Promise<void> {
+  const { db, res, target } = request;
+  const outcome = await db.transaction((tx) => attemptRemoval(tx, request));
+  if (outcome.kind === "absent") {
+    writeJsonError(res, 404, "source_not_found", absentMessage(target));
+    return;
+  }
+  if (outcome.kind === "ambiguous") {
+    writeJsonError(res, 409, "ambiguous_source", ambiguousMessage(target, outcome.documents));
+    return;
+  }
+  if (outcome.kind === "busy") {
+    writeJsonError(res, 409, "busy", busyMessage(target));
+    return;
+  }
+  // BOTH writes are durable by the time this answers: the transaction above committed them
+  // together, so a 202 never names a job the store does not hold.
+  writeJson(res, 202, { deleted: target.identity, jobId: outcome.job.id });
+  void runReconciliationCompile({ ...request, job: outcome.job });
+}
+
+/**
+ * Decide, and delete only when the decision is a single document and an idle Stack.
+ *
+ * The two refusals come FIRST and before any write, so a refused request leaves the Stack's rows and
+ * its job count exactly as it found them.
+ *
+ * @param tx - The open transaction every statement below runs on.
+ * @param request - The Stack, the identity and the registry.
+ * @returns Which answer the request earned.
+ */
+async function attemptRemoval(
+  tx: DatabaseHandle,
+  request: RemovalRequest,
+): Promise<RemovalOutcome> {
+  const { target, registry } = request;
+  await bindStack(tx, target.stackId);
+  const documents = await countDocuments(tx, target);
+  if (documents === 0) return { kind: "absent" };
+  if (documents > 1) return { kind: "ambiguous", documents };
+  if (await stackIsBusy(tx, target.stackId)) return { kind: "busy" };
+  await forgetRetractionLedger(tx, target);
+  await forgetDocumentRows(forgetHandle(tx), target.stackId, target.identity);
+  const job = registry.create(target.identity, new Date(), target.stackId);
+  await saveIngestJob(tx, target.stackId, job);
+  return { kind: "deleted", job };
+}
+
+/** How many document rows this Stack holds for one source identity. */
+async function countDocuments(tx: DatabaseHandle, target: RetractionTarget): Promise<number> {
+  const rows = await tx.execute<{ n: number }>(sql`
+    select count(*)::int as n from stack_documents
+    where stack_id = ${target.stackId} and storage_path = ${target.identity}
+  `);
+  return rows[0]?.n ?? 0;
+}
+
+/**
+ * Drop this source's chunk-reuse rows, so a re-ingest of it extracts again.
+ *
+ * WHY THIS IS THE WHOLE COHERENCE FIX, and why it is not optional. `prepare` asks the ledger which
+ * chunk texts this SOURCE was already extracted for (`packages/wiki/src/dimensions/kg/chunk-reuse.ts:119`,
+ * `select content_hash from wiki.kg_extracted_chunks where stack_id = $1 and source = $2`), and a
+ * fully-reused run hands `extractPendingChunks` an EMPTY list: no model call, no entities, no
+ * relationships — while `registerDocumentRow` still records the document. Deleting a source's graph
+ * rows and leaving those hashes behind therefore produces exactly the state this endpoint must not
+ * produce: the source is listed again, its graph is EMPTY, and nothing threw.
+ *
+ * WHY IT CANNOT COST ANOTHER SOURCE ITS SKIP DECISION. The ledger's key is
+ * `(stack_id, source, content_hash)` (`packages/wiki/src/dimensions/wiki/migration_wiki_kg_extracted_chunks.sql:54`),
+ * so every row this statement removes belongs to THIS identity: two sources whose chunks hash the
+ * same keep one row each, and a different source's rows are not reachable from this `where`. That is
+ * also why the delete must be exact and whole: invalidating part of this source's hashes would leave
+ * the rest suppressing extraction for chunks whose graph rows no longer exist, which is the same
+ * empty graph by another route.
+ *
+ * It runs BEFORE the document rows are deleted, on the same transaction, and the tenant is already
+ * bound by {@link attemptRemoval} (`app.stack_id`), which is what the ledger's policy compares
+ * against — an unbound statement would find no rows to delete rather than fail.
+ *
+ * @param tx - The open transaction the deletion commits in.
+ * @param target - The Stack and the source identity being retracted.
+ */
+async function forgetRetractionLedger(tx: DatabaseHandle, target: RetractionTarget): Promise<void> {
+  await tx.execute(sql`
+    delete from wiki.kg_extracted_chunks
+    where stack_id = ${target.stackId} and source = ${target.identity}
+  `);
+}
+
+/**
+ * True when this Stack holds a job that has not settled.
+ *
+ * The predicate `deletabilityOf` cannot answer: it classifies ONE snapshot, and an `IngestJob`
+ * carries no Stack. The Stack is on the durable row, so the question is asked there, with the two
+ * statuses that make a row in-flight on either half. `isSettled` refuses exactly those rows: its
+ * terminal ingest set is `succeeded|unchanged|failed` and its terminal compile set is
+ * `skipped|succeeded|failed|busy`, so `queued|running` on either half is the whole population this
+ * reads.
+ */
+async function stackIsBusy(tx: DatabaseHandle, stackId: string): Promise<boolean> {
+  const rows = await tx.execute<{ n: number }>(sql`
+    select count(*)::int as n from wiki.ingest_job
+    where stack_id = ${stackId}
+      and (ingest_status in ('queued', 'running') or compile_status in ('queued', 'running'))
+  `);
+  return (rows[0]?.n ?? 0) > 0;
+}
+
+/**
+ * Settle the job's two halves around the reconciliation compile.
+ *
+ * A background run has no caller to reject to, so every failure lands on the row: an unhandled
+ * rejection here would be a crash for a request that was already answered.
+ *
+ * @param input - The job, the project root and the Stack.
+ */
+async function runReconciliationCompile(input: ReconciliationRun): Promise<void> {
+  const now = (): Date => new Date();
+  const { registry, job } = input;
+  try {
+    registry.patchIngest(
+      job.id,
+      { status: "unchanged", message: NO_INGEST, endedAt: now().toISOString() },
+      now(),
+    );
+    registry.patchCompile(job.id, { status: "running", stage: "detect_changes" }, now());
+    const compiled = await compileAndReport(input.root, {
+      env: buildIngestEnv(input.target.stackId),
+    });
+    settleCompiled(registry, job.id, compiled.busy === true, now);
+  } catch (error) {
+    registry.patchCompile(
+      job.id,
+      { status: "failed", progress: null, error: messageOf(error) },
+      now(),
+    );
+  }
+}
+
+/** Record how the reconciliation compile ended. */
+function settleCompiled(
+  registry: JobRegistry,
+  jobId: string,
+  busy: boolean,
+  now: () => Date,
+): void {
+  registry.patchCompile(
+    jobId,
+    busy
+      ? { status: "busy", progress: null, message: BUSY_COMPILE }
+      : { status: "succeeded", progress: null, message: COMPILED },
+    now(),
+  );
+}
+
+/** A thrown value as the sentence a job row can carry. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** The `404` sentence: the Stack holds nothing this identity names. */
+function absentMessage(target: RetractionTarget): string {
+  return (
+    `Stack ${target.stackId} holds no source with the identity ${target.identity}, ` +
+    "so there is nothing to delete."
+  );
+}
+
+/** The `409 ambiguous_source` sentence: the identity names more than one document row. */
+function ambiguousMessage(target: RetractionTarget, documents: number): string {
+  return (
+    `Stack ${target.stackId} holds ${documents} document rows whose storage_path is ` +
+    `${target.identity}, so that identity names more than one source. Nothing was deleted: ` +
+    "delete them one at a time by document id."
+  );
+}
+
+/** The `409 busy` sentence: a job has not settled, so nothing was written. */
+function busyMessage(target: RetractionTarget): string {
+  return (
+    `another job is in flight for Stack ${target.stackId}, so nothing was deleted; ` +
+    "retry when it settles"
+  );
+}

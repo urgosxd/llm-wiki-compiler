@@ -179,11 +179,16 @@ function policyResponse(res: ServerResponse): PolicyResponse {
 /**
  * Run the graph's policy for this request, answering a refusal itself.
  *
+ * EXPORTED so the compiler host's `/stacks` interception applies the SAME policy rather than a
+ * second copy of it: that route claims a path the graph app owned at base, and the guard the graph
+ * app applied there — `createRequireApiKey(kgConfig)`, with its fail-open default — has to travel
+ * with the path. One adaptation, two callers.
+ *
  * @param req - Incoming request, judged on its `X-API-Key` header alone.
  * @param res - Response to write a refusal to.
  * @returns True when the request was admitted; false when a refusal was already written.
  */
-function admitApiKey(req: IncomingMessage, res: ServerResponse): boolean {
+export function admitApiKey(req: IncomingMessage, res: ServerResponse): boolean {
   let admitted = false;
   apiKeyPolicy(req, policyResponse(res), () => {
     admitted = true;

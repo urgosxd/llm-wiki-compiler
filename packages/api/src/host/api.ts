@@ -480,7 +480,7 @@ async function runSyncIngest(
  * @param deps - Mount dependencies, carrying the config when the host supplied one.
  * @returns False when the request was rejected and a response was already written.
  */
-function passesOriginPolicy(req: IncomingMessage, res: ServerResponse, deps: ApiDeps): boolean {
+export function passesOriginPolicy(req: IncomingMessage, res: ServerResponse, deps: ApiDeps): boolean {
   applySecurityHeaders(res);
   if (deps.viewerConfig === undefined) return true;
   if (validateOriginHeaders(req, deps.viewerConfig)) return true;
