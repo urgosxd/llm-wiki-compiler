@@ -92,6 +92,12 @@ export function classifyDocumentThreats(input: DimensionInput): readonly LintRes
 It is **not** the whole wiki linter: it opens no root, walks no corpus, loads no schema, and reports
 one rule id (`"malformed-claim-citation"`, `packages/wiki/src/linter/rules-citations.ts:28`).
 
+The wiki dimension is what runs it on the row path, and it runs it **after its own compile**: the
+dimension's `commit` calls it over the document it just wrote
+(`packages/wiki/src/dimensions/wiki/store-dimension.ts:394`) and returns the findings beside its
+`CommittedWrite`, the same shape the `kg` dimension already answers with. The report is counted and
+otherwise discarded like every other finding (§5), and none of it can refuse.
+
 **3. The blocking policy names exactly one dimension.**
 `packages/wiki/src/dimensions/blocking-eligibility.ts:40`:
 
@@ -100,7 +106,7 @@ const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
 ```
 
 Its predicate (`:75`) admits nothing else, and the verdict is formed only over that filtered subset,
-`packages/wiki/src/dimensions/coordinator.ts:907`:
+`packages/wiki/src/dimensions/coordinator.ts:905`:
 
 ```ts
   const verdict = lintVerdict(reviewed.eligible);
@@ -145,7 +151,7 @@ it draws a lie.
 ## 0b. Which surface this contract describes, and the other one
 
 **What §1 describes.** Sections 1–7 describe **Surface A**: the wiki compiler's `POST /api/ingest`
-job, which runs `ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:1162`) inside one
+job, which runs `ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:1160`) inside one
 transaction and then a second, in-job compile phase. Two passages name Surface B machinery and say
 so: the §1 paragraph "The KG's own compile route is where a **second** refusal lives"
 (`packages/llmwiki-kg/ts/src/routes/ingest/compile-block-refusal.ts:47-50`), and §5's note that the
@@ -201,12 +207,12 @@ stack shows kg rows whose origin is not the ingest job the user is watching — 
 ingested through Surface A has no `document_chunks` row at all.
 
 **The Surface A loop runs the ENABLED dimensions, not always two.** `orderCanonically`
-(`coordinator.ts:1103-1105`) sorts whatever the resolver returned (applied at `:1169`), and the
+(`coordinator.ts:1101-1103`) sorts whatever the resolver returned (applied at `:1167`), and the
 resolver's default is wiki alone: `parseNames` answers `[DEFAULT_DIMENSION]` when
 `LLMWIKI_DIMENSIONS` is unset or blank (`activation.ts:141`, `:155`), with
 `DEFAULT_DIMENSION = "wiki"` (`:125`) and `KNOWN_DIMENSIONS = ["wiki", "kg"]` (`:128`);
 `POST /api/ingest` narrows that to its own ceiling `INGEST_DIMENSIONS = ["wiki", "kg"]`
-(`service.ts:130`, applied at `:719`). **UI consequence:** the kg lane can legitimately be ABSENT —
+(`service.ts:134`, applied at `:726`). **UI consequence:** the kg lane can legitimately be ABSENT —
 a job whose `dimensions[]` holds one entry — and that is configuration, not a bug.
 
 **A UI must pick one surface**, and the fact that decides it is which endpoint its host actually
@@ -270,7 +276,7 @@ stackId?: string; retract?: unknown }`. Two branches, and only one of them is as
   `{ filename, charCount, truncated, source, sourceType?, writeStatus }`. **No lint field, no
   dimension field, no job id.** The synchronous response carries nothing about the lint phase —
   `runSyncIngest` calls `ingestSource` (`api.ts:442-449`), and `ingestSource` discards the observation
-  (`packages/wiki/src/services/ingest/service.ts:873-874`: `const { result } = await
+  (`packages/wiki/src/services/ingest/service.ts:880-881`: `const { result } = await
   ingestSourceWithDimensions(...); return result;`).
 
 ### Stage table (the async path, the only one with observable stages)
@@ -282,24 +288,28 @@ mid-flight (§7). Entry points are in `packages/wiki/src/services/ingest/service
 |---|---|---|---|---|---|
 | 0 | validate | `api.ts:306` `readIngestRequest` | none | `400 invalid_request` — `"body must be {\"source\": \"<url-or-path>\"}"` (`api.ts:318`); `400 invalid_request` with the Stack-id problem (`api.ts:358`); Stack refusals (`stack_unnamed` / `unknown_stack` / `stack_inactive` / `stack_lookup_failed`, the four members of the union at `packages/wiki/src/viewer/respond.ts:47`) via `writeStackRefusal` (`api.ts:332`) | no job created |
 | 1 | accept | `api.ts:216` `acceptAsyncIngest` | none | `503 jobs_unavailable` — `"this host does not track ingest jobs"` (`api.ts:226`); `500 internal_error` with the dimensions-port message (`foundation/src/dimensions-port.ts:175-176`; `:169-170` is the different, empty-request message), because `requireDimensionsPort` runs at `api.ts:235` **before** `registry.create` | registry untouched; comment at `api.ts:229-232` states the refusal precedes job creation |
-| 2 | `detecting` | `service.ts:809` | none | source detection throws → job `failed` | `ingest.status: "failed"` + `error` |
-| 3 | `fetching` | `service.ts:814` `fetchContent` | none | fetch / `ENOENT` throws → `failed` | `failed` |
-| 4 | `extracting` | `service.ts:818` `enforceCharLimit` / `enforceMinContent` | none | min-size / limit error → `failed` | `failed` |
-| 5 | `preparing` | `service.ts:573`, then `tryWithOrdinaryMutationLock` (`:581`) | none | `LockBusyError` → `409 busy` — `"another mutation holds the lock for ${root}; retry"` (`packages/api/src/host/api-resolutions.ts:149`); inside the job it settles as `"Another mutation holds the project lock; retry."` (`packages/wiki/src/services/ingest/jobs/run.ts:556`) | `failed`, `compile: busy|skipped` |
-| 5b | authority | `service.ts:583` `resolveStackAuthority` | none | `StackAuthorityError` (no Stack named/resolved) | `failed` |
-| 5c | file branch | `service.ts:593` → `writeAsFiles` (`service.ts:480`) | none | cannot refuse: `classifierLintObservation` is wiki-origin, `proceed` by rule (`coordinator.ts:918-936` doc block) | `succeeded`/`unchanged`; `lint` is `{verdict:"proceed", findingsByThreat, findingCount, blocked:false}` |
-| 6 | `committing` | `service.ts:594` → `ingestIntoStack` → `ingestDimensions` (`coordinator.ts:1162`) | **yes**: `db.transaction` at `coordinator.ts:493` inside `commitInOneTransaction` (declaration `:487`), tenant bound at `:495` via `select set_config('app.stack_id', ${stackId}, true)`; up to `MAX_TX_ATTEMPTS = 2` (`coordinator.ts:113`) | `IngestDimensionFailure`; `IngestBlockedByThreat` with `"ingest blocked: a high threat requires human review"` (`coordinator.ts:364-366`) or the structural sentence (`blocking-eligibility.ts:122-133`) | **both dimensions rolled back**; job `failed` |
-| 6a | wiki dimension commit | canonical order, `coordinator.ts:1103` `orderCanonically` | inside | — | rolled back |
-| 6b | kg dimension commit | second (canonical order, wiki before kg) | inside | a `kg` finding with `threat: "HIGH"` → `IngestReviewRefusal` from `observationOf` (`coordinator.ts:908`) | rolled back |
-| 6c | lint gate | `judgeCompiledState` (`coordinator.ts:879`) → `observationOf` → `lintVerdict` (`:907`) → `blockOnVerdict` (`:1015`) | inside (a throw **is** the rollback) | holdable cause → `pending.token`; structural cause → `structuralRefusalMessageOf` with no token (`:1023-1027`) | nothing committed |
-| 7 | `projecting` | `service.ts:608` (stage) / `runProjections` in `ingestDimensions` (`coordinator.ts:1194`) | after commit | projection throw → `failed` | the dimension rows are already committed; job `failed` |
-| 8 | `journaling` | stage at `service.ts:832`, `journalIngest` at `:835`, only when `writeStatus !== "unchanged"` (`:831`) | none | throw → `failed` | — |
+| 2 | `detecting` | `service.ts:816` | none | source detection throws → job `failed` | `ingest.status: "failed"` + `error` |
+| 3 | `fetching` | `service.ts:821` `fetchContent` (`:822`) | none | fetch / `ENOENT` throws → `failed` | `failed` |
+| 4 | `extracting` | `service.ts:825` `enforceCharLimit` / `enforceMinContent` (`:826-827`) | none | min-size / limit error → `failed` | `failed` |
+| 5 | `preparing` | `service.ts:578`, then `tryWithOrdinaryMutationLock` (`:586`) | none | `LockBusyError` → `409 busy` — `"another mutation holds the lock for ${root}; retry"` (`packages/api/src/host/api-resolutions.ts:149`); inside the job it settles as `"Another mutation holds the project lock; retry."` (`packages/wiki/src/services/ingest/jobs/run.ts:556`) | `failed`, `compile: busy|skipped` |
+| 5b | authority | `service.ts:588` `resolveStackAuthority` | none | `StackAuthorityError` (no Stack named/resolved) | `failed` |
+| 5c | file branch | `service.ts:599` → `writeAsFiles` (`service.ts:485`) | none | cannot refuse: `classifierLintObservation` is wiki-origin, `proceed` by rule (`coordinator.ts:916-934` doc block) | `succeeded`/`unchanged`; `lint` is `{verdict:"proceed", findingsByThreat, findingCount, blocked:false}` |
+| 6 | `committing` | `service.ts:600` → `ingestIntoStack` → `ingestDimensions` (`coordinator.ts:1160`) | **yes**: `db.transaction` at `coordinator.ts:491` inside `commitInOneTransaction` (declaration `:485`), tenant bound at `:493` via `select set_config('app.stack_id', ${stackId}, true)`; up to `MAX_TX_ATTEMPTS = 2` (`coordinator.ts:113`) | `IngestDimensionFailure`; `IngestBlockedByThreat` with `"ingest blocked: a high threat requires human review"` (`coordinator.ts:362-364`) or the structural sentence (`blocking-eligibility.ts:122-133`) | **both dimensions rolled back**; job `failed` |
+| 6a | wiki dimension commit | canonical order, `coordinator.ts:1101` `orderCanonically`; this `commit` also reports this document's wiki lint | inside | — | rolled back |
+| 6b | kg dimension commit | second (canonical order, wiki before kg) | inside | a `kg` finding with `threat: "HIGH"` → `IngestReviewRefusal` from `observationOf` (`coordinator.ts:906`) | rolled back |
+| 6c | lint gate | `judgeCompiledState` (`coordinator.ts:877`) → `observationOf` → `lintVerdict` (`:905`) → `blockOnVerdict` (`:1013`) | inside (a throw **is** the rollback) | holdable cause → `pending.token`; structural cause → `structuralRefusalMessageOf` with no token (`:1021-1025`) | nothing committed |
+| 7 | `projecting` | `service.ts:614` (stage) / `runProjections` in `ingestDimensions` (`coordinator.ts:1202`) | after commit | projection throw → `failed` | the dimension rows are already committed; job `failed` |
+| 8 | `journaling` | stage at `service.ts:839`, `journalIngest` at `:842`, only when `writeStatus !== "unchanged"` (`:838`) | none | throw → `failed` | — |
 | 9 | settle | `run.ts:188` `settleIngestFromResult` (called at `:537`), refusal at `:550`, report at `:251`, compile at `:392` (`compileAndReport`) | none | — | terminal; `lint` and `dimensions` attached here |
 
-The classifier runs **before** the transaction opens: `coordinator.ts:1185`
+A caller-supplied classifier is resolved **before** the transaction opens: `coordinator.ts:1185`
 (`const findings = await classifyFindingsOf(input, options, runs);`) precedes `commitOrReport` at
-`:1187`. Its findings still travel **into** the transaction so they are counted with everything
-else — but they cannot block (`blocking-eligibility.ts:40`, `:60`).
+`:1187`, and its findings travel **into** the transaction so they are counted with everything
+else — but they cannot block (`blocking-eligibility.ts:40`, `:60`). The row path supplies no
+classifier and resolves none here: on that path the `wiki` dimension reports THIS document's lint
+from its own `commit`, inside the transaction and after its compile (§1, entry 6a), and that report
+reaches the same fold. The lint phase is present when either producer ran
+(`coordinator.ts:1189-1197`).
 
 ### Blocking asymmetry as a hard design fact
 
@@ -320,9 +330,11 @@ finding with visibly different treatment: the refusal carries a 409 body, a mess
 
 The classifier is observable but has **no gate behind it**: `classifyDocumentThreats` →
 `checkPageMalformedCitations` (`packages/wiki/src/services/ingest/classify-document.ts:58-59`) is
-called with wiki provenance (`stampClassifierFindings`, `coordinator.ts:978-979`), filtered out by
+called with wiki provenance (`stampClassifierFindings`, `coordinator.ts:976-977`), filtered out by
 `eligibleOf` (`blocking-eligibility.ts:87`), and therefore can only ever contribute to
-`findingCount` / `findingsByThreat`, never to a refusal.
+`findingCount` / `findingsByThreat`, never to a refusal. The wiki dimension's own report is the same
+shape by the same rule: `recordCommit` stamps it `wiki`, `eligibleOf` filters it out, and it is
+recorded only.
 
 The KG's own compile route is where a **second** refusal lives, and it is not the ingest route:
 `packages/llmwiki-kg/ts/src/routes/ingest/compile-block-refusal.ts:47`
@@ -439,11 +451,17 @@ comments (`index.ts:58`, `tiers.ts:16`).
   `SchemaConfig`, no Stack id (`classify-document.ts` header, "Why exactly this producer"); it
   reports findings that carry no `threat` and therefore default to `LOW`
   (`packages/foundation/src/lint-threat.ts:108-116`).
-- Wired by default, `packages/wiki/src/services/ingest/service.ts:672`:
+- Defaulted only on the authority that runs no dimension,
+  `packages/wiki/src/services/ingest/service.ts:678-679`:
 
 ```ts
   return runOptions.classifyThreats ?? classifyDocumentThreats;
 ```
+
+The row path installs no default of its own: the wiki dimension produces this document's findings
+from its `commit` (`dimensions/wiki/store-dimension.ts:394`), and a default beside it would report
+one document's finding twice. So `threatClassifierOf` (declaration `:678`) is the FILE authority's
+selection, reached from `:599`.
 
 ### kg — the lint aggregate
 
@@ -578,9 +596,9 @@ nothing (`api.ts:585-587` documents both).
 | `POST /stacks/:stackId/documents/:doc_id/ingest` | KG Express router (`routes/ingest/router.ts:185`), API-key guarded (`:183` `router.use(deps.apiKey)`) | `x-internal: true` in the OpenAPI artifact (3 occurrences, `docs/openapi/ingest.openapi.json`) |
 | `POST /stacks/:stackId/documents/:doc_id/compile` | KG Express router (`:189`) | same; this is where `lintCompile` → `lintKgStack` gate runs (`compile-chunks.ts:400`) |
 | `runIngestJob` | `packages/wiki/src/services/ingest/jobs/run.ts:505` (exported, called only by `api.ts:254`) | function, not a route |
-| `ingestDimensions` | `packages/wiki/src/dimensions/coordinator.ts:1162` (exported) | function |
-| `ingestSourceWithDimensions` | `packages/wiki/src/services/ingest/service.ts:800` (exported) | function |
-| `classifyDocumentThreats` | consumed through `threatClassifierOf` (`service.ts:672`) | function |
+| `ingestDimensions` | `packages/wiki/src/dimensions/coordinator.ts:1160` (exported) | function |
+| `ingestSourceWithDimensions` | `packages/wiki/src/services/ingest/service.ts:807` (exported) | function |
+| `classifyDocumentThreats` | consumed through `threatClassifierOf` (`service.ts:679`) on the file authority, and called by the wiki dimension's `commit` (`dimensions/wiki/store-dimension.ts:394`) | function |
 | `lintBothViews` | `packages/wiki/src/linter/index.ts:550` | **no production caller**: `grep -rn "lintBothViews" --include=*.ts . | grep -v '\.test\.'` returns only the declaration |
 | `writeLintCache` | `packages/wiki/src/linter/cache.ts:210` | **no production caller**: see §8 |
 
@@ -848,7 +866,7 @@ So in a job record, a KG finding's `file` is literally `"entity:<subject>"` or
 
 ### The ingest observation — the other inline shape
 
-`packages/wiki/src/dimensions/coordinator.ts:311-326`:
+`packages/wiki/src/dimensions/coordinator.ts:309-324`:
 
 ```ts
 export interface IngestLintObservation {
@@ -858,7 +876,7 @@ export interface IngestLintObservation {
 ```
 
 No count, no `blocked`, no grouping by rule. `decision: "proceed"` beside a non-empty `findings`
-is normal and documented at `coordinator.ts:317-324`: the decision is computed over the `kg`-origin
+is normal and documented at `coordinator.ts:315-322`: the decision is computed over the `kg`-origin
 subset only, while `findings` carries the whole report.
 
 ### Blocking asymmetry, from the type side
@@ -874,7 +892,7 @@ $ grep -rn "LintVerdict" packages/wiki/src/linter/
 Therefore **no wiki "rejected" state can be typed**, let alone produced. A wiki finding is
 **report-only** — say that word in the UI. The only typed verdict in the system is
 `KgLintResult.verdict` / `JobLintState.verdict`, and on the wiki ingest path both are computed over
-`kg`-origin findings alone (`blocking-eligibility.ts:40`, `coordinator.ts:907`).
+`kg`-origin findings alone (`blocking-eligibility.ts:40`, `coordinator.ts:905`).
 
 ---
 
@@ -899,8 +917,9 @@ create table if not exists wiki.ingest_job (
 ```
 
 The full `IngestJob` snapshot lives in `payload jsonb`; `ingest_status` and `compile_status` are
-promoted out for filtering. `payload.lint` is `JobLintState` when a classifier observed the run,
-and **absent** otherwise (`types.ts:317-356`).
+promoted out for filtering. `payload.lint` is `JobLintState` when a linter observed the run — a
+classifier the caller supplied, or the `wiki` dimension reporting from its own `commit` — and
+**absent** otherwise (`types.ts:317-356`).
 
 **Written outside any dimension transaction, one own transaction per write.**
 `packages/wiki/src/services/ingest/jobs/job-store.ts:91-117` calls `withTenant(db, stackId, …)`,
@@ -913,9 +932,9 @@ forward (`job-store.ts:112-114`: `where ingest_job.updated_at <= excluded.update
 - **Survives**: the job row itself — written in its own transaction, after the dimension transaction
   ended (`run.ts:542` records the report, `:550-561` settles `status: "failed"` with `lint`).
 - **Rolls back**: every `wiki`/`kg` row written in `commitInOneTransaction`
-  (`coordinator.ts:487-511`) — both dimensions, one transaction, one rollback.
+  (`coordinator.ts:485-509`) — both dimensions, one transaction, one rollback.
 - A **held** refusal also writes a resolution record outside the tables
-  (`service.ts:281` `createPendingResolution`, implemented as an atomic file write at
+  (`service.ts:285` `createPendingResolution`, implemented as an atomic file write at
   `packages/wiki/src/services/resolution/pending-store.ts:319-344`), and returns its `pending.token`.
 
 ### What is computed and discarded
@@ -972,7 +991,7 @@ registry first and the durable row second (`:336-343`), which answers the whole 
 | field | live during ingest? | producer |
 |---|---|---|
 | `ingest.status` | yes (`running`) | `registry.patchIngest` at `run.ts:130` |
-| `ingest.stage` | yes | same call, `run.ts:130`, emitted from `service.ts:809/814/818/573/594/608/832` |
+| `ingest.stage` | yes | same call, `run.ts:130`, emitted from `service.ts:816/821/825/578/600/614/839` |
 | `ingest.startedAt` | **never written** — declared (`types.ts:172`) and set by nothing in `packages/wiki/src/services/ingest/jobs/`; only `AttemptRecord.startedAt` (`types.ts:155`) is populated (`run.ts:154`) | — |
 | `ingest.endedAt` | at settle only | `run.ts:191-192` |
 | `ingest.attempts[]` (`attempt`, `startedAt`, `endedAt?`, `error?`) | yes | `registry.patchAttempts` at `run.ts:155`, `:166` |
@@ -989,7 +1008,7 @@ registry first and the durable row second (`:336-343`), which answers the whole 
 
 The synchronous `200` response carries **neither**: `IngestResult`
 (`packages/wiki/src/utils/types.ts:523-532`) has no lint and no dimension field, and the observation
-the service produced is discarded (`service.ts:873-874`).
+the service produced is discarded (`service.ts:880-881`).
 
 ---
 
@@ -1091,7 +1110,7 @@ one is the difference between a lint panel and a lint count.
 
 - **`kg` lint findings: NO. Not incrementally.** They become readable only at settle, and only as
   aggregates (`verdict`, `findingsByThreat`, `findingCount`, `blocked`).
-- **wiki classifier findings: NO. Not incrementally.** Same two settle writes, same aggregation.
+- **wiki findings: NO. Not incrementally.** Same two settle writes, same aggregation.
 - **The flow skeleton (stage, progress, attempts): YES, live.** This is the only thing reportable
   before the response/work ends, and it is reportable by **polling**, not streaming.
 
@@ -1334,9 +1353,11 @@ ingest job. A per-ingest "wiki lint" column can only ever show one rule's counts
 - `packages/wiki/src/linter/tiers.ts` — tier vocabulary
 - `packages/wiki/src/linter/cache.ts` — `LintCacheEntry` (`:51`), `writeLintCache` (`:210`)
 - `packages/wiki/src/services/ingest/classify-document.ts` (`:58-59`)
-- `packages/wiki/src/services/ingest/service.ts` — stages (`:573`, `:594`, `:608`, `:809`,
-  `:814`, `:818`, `:832`, `:835`), classifier default (`:672`), file branch (`:480-491`),
-  observation discarded (`:873-874`)
+- `packages/wiki/src/dimensions/wiki/store-dimension.ts` — the wiki `commit` (`:376`), the lint
+  report it returns (`:394`)
+- `packages/wiki/src/services/ingest/service.ts` — stages (`:578`, `:600`, `:614`, `:816`,
+  `:821`, `:825`, `:839`, `:842`), `threatClassifierOf` (`:678-679`, the file authority's default,
+  reached from `:599`), file branch (`:485-496`), observation discarded (`:880-881`)
 - `packages/wiki/src/services/ingest/jobs/types.ts` — `IngestStatus` (`:82`), `IngestStage` (`:97`),
   `CompileStatus` (`:107`), `CompileStage` (`:123`), `JobProgress` (`:136`), `AttemptRecord`
   (`:151`), `IngestDimensionState` (`:168`), `CompileDimensionState` (`:186`), `CompileDetail`
@@ -1346,12 +1367,12 @@ ingest job. A per-ingest "wiki lint" column can only ever show one rule's counts
 - `packages/wiki/src/services/ingest/jobs/status.ts` (`:257-269`)
 - `packages/wiki/src/services/ingest/jobs/registry.ts`, `durable-registry.ts`, `reaper.ts`
 - `packages/wiki/src/dimensions/coordinator.ts` — `MAX_TX_ATTEMPTS` (`:113`), classifier option
-  (`:225`), `IngestLintObservation` (`:311`), failure class (`:336`), blocked message (`:364-366`),
-  `IngestBlockedByThreat` (`:383`), `commitInOneTransaction` (`:487-511`), `commitOrReport`
-  (`:695-726`), `judgeCompiledState` (`:879-889`), `observationOf` (`:907-912`),
-  `classifierLintObservation` (`:932`), `classifyFindingsOf` (`:954-965`),
-  `stampClassifierFindings` (`:978-979`), `blockOnVerdict` (`:1015-1049`), `orderCanonically`
-  (`:1103`), `ingestDimensions` (`:1162-1202`)
+  (`:223`), `IngestLintObservation` (`:309`), failure class (`:334`), blocked message (`:362-364`),
+  `IngestBlockedByThreat` (`:381`), `commitInOneTransaction` (`:485-509`), `commitOrReport`
+  (`:693-724`), `judgeCompiledState` (`:877-887`), `observationOf` (`:905-910`),
+  `classifierLintObservation` (`:930`), `classifyFindingsOf` (`:952-963`),
+  `stampClassifierFindings` (`:976-977`), `blockOnVerdict` (`:1013-1047`), the fold's `lintRan`
+  (`:1189-1197`), `orderCanonically` (`:1101`), `ingestDimensions` (`:1160-1210`)
 - `packages/wiki/src/dimensions/blocking-eligibility.ts` — `BLOCKING_DIMENSIONS` (`:40`),
   `CLASSIFIER_DIMENSION` (`:60`), `mayFormBlockingVerdict` (`:73-76`), `eligibleOf` (`:87`),
   `structuralRefusalMessageOf` (`:122-133`; `wc -l` on that file prints `133`)
