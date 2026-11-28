@@ -20,12 +20,11 @@
  *
  * ## The DOCX arm belongs here, and nowhere else
  *
- * This surface currently reads UTF-8 text only. When a binary format becomes
- * extractable here — DOCX is the one under consideration — the arm is added to THIS
- * function, so upload starts reporting `text_extractable: true` for it and ingest
- * starts accepting it in the same commit, by construction rather than by review.
- * Adding a format check at one call site instead is the drift this module exists to
- * prevent.
+ * This surface reads UTF-8 text and DOCX documents. A `.docx` is a zip container, so
+ * its bytes never decode as text and it is recognised by its ZIP signature — which is
+ * why {@link hasZipSignature} lives HERE beside the predicate rather than at either
+ * call site. Upload reads it to report `text_extractable`, and the ingest decode seam
+ * reads it to decide whether to attempt a conversion, so the two cannot drift.
  *
  * ## What this predicate is NOT
  *
@@ -39,12 +38,40 @@
 
 import { tryDecodeAsText } from "./truncation.js";
 
+/** The ZIP local-file-header signature every `.docx` (a zip archive) begins with. */
+const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04] as const;
+
+/**
+ * Whether these bytes begin with the ZIP local-file-header signature.
+ *
+ * A signature is a cheap, content-level answer and the ONE place the format is
+ * recognised on this surface. It says "this is a zip container", not "this is a
+ * readable Office Open XML document": only the converter can answer the second
+ * question, and its answer arrives at ingest time.
+ *
+ * @param data - The bytes, exactly as received.
+ * @returns `true` when the first four bytes are `PK\x03\x04`.
+ */
+export function hasZipSignature(data: Uint8Array): boolean {
+  return ZIP_SIGNATURE.every((byte, index) => data[index] === byte);
+}
+
 /**
  * Whether the ingest surface can extract text from these bytes.
  *
+ * `false` is DEFINITIVE: neither a UTF-8 decode nor a DOCX conversion can succeed on
+ * these bytes, so a caller holding `false` needs no second opinion.
+ *
+ * `true` is exact for the UTF-8 arm and, for ZIP-signature bytes, reports that the
+ * ingest surface WILL ATTEMPT a DOCX extraction — the content can only be confirmed
+ * by the converter, so a corrupt archive that carries a valid signature is reported
+ * `true` here and still refused at ingest with `415`. The alternative (extracting at
+ * upload time) would convert every archive twice and spend the parse on a request
+ * whose job is to store bytes.
+ *
  * @param data - The uploaded bytes, exactly as received.
- * @returns `true` when {@link tryDecodeAsText} decodes them, `false` otherwise.
+ * @returns `true` when the bytes decode as UTF-8 or carry a ZIP signature.
  */
 export function hasExtractableText(data: Uint8Array): boolean {
-  return tryDecodeAsText(data) !== null;
+  return tryDecodeAsText(data) !== null || hasZipSignature(data);
 }

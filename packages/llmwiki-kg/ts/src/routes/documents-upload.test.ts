@@ -10,7 +10,13 @@ import { BOUNDARY, UPLOAD_RESPONSE_KEYS, buildApp, countFixtureDocuments, delete
 import { MAX_UPLOAD_BYTES, getStoragePath } from "../core/files.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 useDomainPrefix("upload");
+
+/** The real Office Open XML fixture, resolved from this file rather than the cwd. */
+const STRUCTURE_DOCX = fileURLToPath(
+  new URL("../../../../../test/fixtures/documents/structure.docx", import.meta.url),
+);
 
 describe.skipIf(skipReason !== false)("documents upload (live database)", () => {
       beforeEach(deleteFixtureRows);
@@ -185,6 +191,49 @@ describe.skipIf(skipReason !== false)("documents upload (live database)", () => 
         expect(field(response.body, "filename")).toBe("readable.md");
         expect(field(response.body, "truncated")).toBe(false);
         expect(field(response.body, "original_length")).toBeNull();
+        expect(await countFixtureDocuments()).toBe(1);
+      });
+
+      it("POST reports text_extractable true for a DOCX, which ingest now converts", async () => {
+        const app = buildApp();
+        const stackId = await insertStack(uniqueDomain("signal-docx"));
+
+        const response = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", await readFile(STRUCTURE_DOCX), {
+            filename: "structure.docx",
+            contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          });
+
+        // Two routes, one answer: the upload signal and the ingest decoder share
+        // `hasExtractableText`, so a DOCX cannot be "readable" here and 415 there.
+        expect(response.status).toBe(201);
+        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
+        expect(field(response.body, "text_extractable")).toBe(true);
+        expect(field(response.body, "filename")).toBe("structure.docx");
+        expect(await countFixtureDocuments()).toBe(1);
+      });
+
+      it("POST reports text_extractable true for ZIP-signature bytes, the signature-level answer", async () => {
+        const app = buildApp();
+        const stackId = await insertStack(uniqueDomain("signal-zip"));
+        // A ZIP signature followed by bytes that are not UTF-8 (a real archive's body
+        // looks like this) and are not a readable archive either. The predicate answers
+        // at SIGNATURE level: `false` is definitive, while `true` here means the ingest
+        // surface WILL ATTEMPT DOCX extraction and can still refuse this file with 415
+        // (see `ingest-failures.test.ts`).
+        const corrupt = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0xff, 0xfe, 0x80, 0x81]);
+
+        const response = await request(app)
+          .post(`/stacks/${stackId}/documents`)
+          .attach("file", corrupt, {
+            filename: "corrupt.docx",
+            contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          });
+
+        expect(response.status).toBe(201);
+        expect(responseKeys(response.text)).toEqual([...UPLOAD_RESPONSE_KEYS]);
+        expect(field(response.body, "text_extractable")).toBe(true);
         expect(await countFixtureDocuments()).toBe(1);
       });
 

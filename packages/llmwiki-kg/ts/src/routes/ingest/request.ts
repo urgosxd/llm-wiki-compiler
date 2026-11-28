@@ -10,10 +10,12 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
+import { convertDocxToMarkdown } from "@repo/foundation/docx-to-markdown";
 import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
 import { MAX_EXTRACTION_CHARS } from "../../core/files.js";
+import { hasZipSignature } from "../../core/files/text-signal.js";
 import type { ExtractionContract } from "../../core/graph-extraction.js";
 import { retirementClause } from "../../core/retirement-filter.js";
 import { bindCallerStack } from "../../core/stack_resolver.js";
@@ -269,8 +271,89 @@ export interface LoadedText {
   readonly truncated: boolean;
 }
 
+/** The 415 body for bytes that are neither UTF-8 text nor a readable DOCX. */
+export const NOT_TEXT_DETAIL =
+  "Document is not UTF-8 text. This endpoint reads UTF-8 text and DOCX documents " +
+  "only; convert the file to UTF-8 text before ingesting it.";
+
+/** The 415 body for a ZIP archive the DOCX converter refuses. */
+export const NOT_READABLE_DOCX_DETAIL =
+  "Document is a ZIP archive, but not a readable DOCX (Office Open XML) document. " +
+  "This endpoint reads UTF-8 text and DOCX documents only.";
+
+/** Either the text of a stored file, or the 415 body explaining why there is none. */
+type Decoded =
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly detail: string };
+
 /**
- * Reads and decodes the stored file, truncating for extraction only.
+ * The stored bytes, or the 500 for a missing file.
+ *
+ * Kept separate from the decode so the missing-file case cannot be confused with a
+ * format case: a file that is gone is an operator problem, never a 415.
+ */
+async function readStoredBytes(
+  res: Response,
+  document: DocumentRow,
+): Promise<Uint8Array | undefined> {
+  try {
+    return await readFile(resolve(process.cwd(), document.storage_path));
+  } catch (error) {
+    if (isMissingFile(error)) {
+      sendApiError(res, apiError(500, "Document file is missing on disk"));
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Attempts the DOCX conversion, reporting a refusal as the 415 body it earns.
+ *
+ * A rejection from the converter means these bytes are not a readable Office Open XML
+ * archive; every other outcome of the conversion is the text itself.
+ */
+async function convertArchive(raw: Uint8Array): Promise<Decoded> {
+  try {
+    return { ok: true, text: await convertDocxToMarkdown(raw) };
+  } catch {
+    return { ok: false, detail: NOT_READABLE_DOCX_DETAIL };
+  }
+}
+
+/**
+ * The text of these bytes: the UTF-8 decode, or a DOCX conversion when the bytes are
+ * a ZIP archive.
+ *
+ * The UTF-8 arm is exactly the decode this endpoint always performed, so `.md` and
+ * `.txt` behave identically. Only its FAILURE path gained a branch: a decode that
+ * throws is either a zip container to convert or a file this surface cannot read.
+ * Any other error is rethrown untouched.
+ */
+async function decodeOrConvert(raw: Uint8Array): Promise<Decoded> {
+  try {
+    return { ok: true, text: new TextDecoder("utf-8", { fatal: true }).decode(raw) };
+  } catch (error) {
+    if (!isDecodeError(error)) {
+      throw error;
+    }
+  }
+  if (!hasZipSignature(raw)) {
+    return { ok: false, detail: NOT_TEXT_DETAIL };
+  }
+  return convertArchive(raw);
+}
+
+/** The extraction-time tail: the on-disk file keeps every byte, the text is cut here. */
+function truncateForExtraction(text: string): LoadedText {
+  if (text.length > MAX_EXTRACTION_CHARS) {
+    return { text: text.slice(0, MAX_EXTRACTION_CHARS), truncated: true };
+  }
+  return { text, truncated: false };
+}
+
+/**
+ * Reads the stored file as text, truncating for extraction only.
  *
  * `truncated` reports whether the text exceeded the limit; the on-disk file keeps
  * every byte. Sends the 500/415 itself and returns `undefined` when it cannot
@@ -280,31 +363,14 @@ export async function readDocumentText(
   res: Response,
   document: DocumentRow,
 ): Promise<LoadedText | undefined> {
-  let text: string;
-  try {
-    const raw = await readFile(resolve(process.cwd(), document.storage_path));
-    text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
-  } catch (error) {
-    if (isMissingFile(error)) {
-      sendApiError(res, apiError(500, "Document file is missing on disk"));
-      return undefined;
-    }
-    if (isDecodeError(error)) {
-      sendApiError(
-        res,
-        apiError(
-          415,
-          "Document is not UTF-8 text. This endpoint reads UTF-8 text " +
-            "documents only; convert the file to UTF-8 text before ingesting it.",
-        ),
-      );
-      return undefined;
-    }
-    throw error;
+  const raw = await readStoredBytes(res, document);
+  if (raw === undefined) {
+    return undefined;
   }
-
-  if (text.length > MAX_EXTRACTION_CHARS) {
-    return { text: text.slice(0, MAX_EXTRACTION_CHARS), truncated: true };
+  const decoded = await decodeOrConvert(raw);
+  if (!decoded.ok) {
+    sendApiError(res, apiError(415, decoded.detail));
+    return undefined;
   }
-  return { text, truncated: false };
+  return truncateForExtraction(decoded.text);
 }
