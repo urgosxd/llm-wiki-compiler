@@ -172,7 +172,11 @@ function renderTable(node: unknown, turndown: TurndownService): string {
   const width = rows.reduce((widest, row) => Math.max(widest, row.length), 0);
   const declared = rows.findIndex((row) => row.some((cell) => cell.nodeName === "TH"));
   const headerAt = declared === -1 ? 0 : declared;
-  const header = rows[headerAt];
+  // `headerAt` is always in range — 0 when no `<th>` was found, otherwise a real
+  // index — but `noUncheckedIndexedAccess` (the KG tsconfig this module is
+  // type-checked under) types the lookup as absent, so the fallback keeps the row
+  // list total without an assertion the compiler cannot verify.
+  const header = rows[headerAt] ?? [];
   const body = rows.filter((_row, index) => index !== headerAt);
   const line = (cells: TurndownElement[]): string => {
     const texts = cells.map((cell) => cellMarkdown(cell, turndown));
