@@ -671,3 +671,89 @@ Corrected by this sweep: `source-forget.ts`'s two deletes are now cited at their
 the templates named beside them rather than instead of them; `contradiction-quarantine-store.ts` was `:174-179`
 in two places and is now `:175-179` (the for-loop line is not the statement); `document-consolidation.ts`'s two
 lookup statements were cited as the region `:124-140` and are now `:123` and `:130`, their template lines.
+
+L15 — T2 LANDED: the clause exists, 46 of the 48 read statements carry it, and no statement returns a different row than it
+returned before. Recorded as evidence for the task that inherits it, not as a plan. Nine work units on
+`feat/kg-retirement-filter`, replayed onto `main` `65c7f61b` from `c590b355` with an EMPTY file intersection between the two
+sides (`git diff --name-only c590b355..main` and `..HEAD` share no path), so the clean rebase is explained in advance rather
+than discovered by luck. The SHAs below are the replayed ones, with the pre-rebase SHA named beside every figure recorded
+before that replay.
+(a) THE CLAUSE. `packages/llmwiki-kg/ts/src/core/retirement-filter.ts` exports
+`retirementClause(alias?: RetirementAlias)`, returning the fragment `and [alias.]retired_at is null` — the alias
+interpolated through `sql.raw`, which is why the parameter is a CLOSED literal union (`"entity"`, `"relationship"`,
+`"r"`, `"e"`, `"from_entity"`, `"to_entity"`, `"ef"`, `"et"`, each member one an in-scope statement actually declares)
+and not a string a caller could fill with anything. The shape is `quarantineClause`'s, borrowed deliberately: one exported
+predicate, one home, the fragment composed inside another `sql` template. `verdictClause` was read first and REJECTED as
+precedent on the ground S3 records — it is not a shared builder but FIVE duplicated per-file definitions, and five copies of
+one predicate is the shape this clause must not repeat.
+(b) WHY `is null` AND NOT `not exists`. T1 made the mark a nullable COLUMN on the row, so "is this row retired?" is
+answerable from the row itself; an anti-join would need a second relation to join back to — a self-join onto the same table,
+paying a second scan to learn what the first one already read, or a mark table that is a SECOND source of truth for one axis
+and has to be kept in step with the column by every write. `is null` is a TOTAL predicate: TRUE or FALSE, never UNKNOWN,
+unlike `retired_at = null`, which answers UNKNOWN for every row and would empty every read the moment it was spliced.
+Nothing is marked yet, so every row answers TRUE and the fragment is inert STRUCTURALLY — the same sentence the partial
+indexes `idx_entities_live`/`idx_rels_live` are built on — rather than by anyone remembering to skip it. S3's literal
+"EMPTY when nothing applies" therefore has NO CASE here: this clause has no state to detect, because the row's mark IS the
+answer. That is not a weakening of S3: what the empty case protects is that a Stack with nothing to hide answers exactly
+what it answered before, and a total predicate over a nullable column guarantees it by construction rather than by a caller
+remembering to skip a fragment.
+(c) THE CENSUS, re-derived four times independently and reconciled with S3 before it was written into a commit, because the
+number was wrong three times before it was right. Method 1: a nesting-aware static scanner over `sql` tagged templates,
+tracking `${ ... }` depth so a fragment spliced inside a statement is not counted as a second statement. Method 2: a script
+reading every file through `git show <base>:<path>`, so the count is of the base commit's sources rather than of a working
+tree. Method 3: a TypeScript AST walk over the same templates. Method 4: the independent verifier's own scanner. All four
+agree: **48 statements across 25 files**, `4 + 3x4 + 2x12 + 1x8 = 48`, no remainder, and no disagreement with S3's per-file
+list. The three join-only reaches are exactly the three S3 names and there is NO FOURTH — `core/graph_read.ts`'s recursive
+walk (`from walk w`, reaching `ontology_relationships` only through its `join`), `core/link-candidates/pairs.ts`'s
+`readMentionRows` and `core/lint/missing-relation.ts`'s `coOccurrenceRows` (both `from kg_evidence e`) — established by
+join-aware grep, not by trusting the three names.
+(d) TWO CORRECTIONS TO S3'S OWN FIGURES, found by that re-derivation and recorded instead of left to be found twice:
+(i) there are **FOUR** label-only LEFT JOIN sites, not three. S3 names three (the recursive walk's `ef`/`et` joins and
+`core/health/endpoint-integrity.ts`'s two statements) and never saw the fourth:
+`core/contradiction/neighbourhood-on-transaction.ts`, `left join ontology_entities source_entity` and
+`left join ontology_entities target_entity`, the lines T2's first splice commit recorded as `:125-126` and which sit at
+`:126-127` at this HEAD because that module's own `retirementClause` import adds one line above them. It is a label join by
+the deciding-row test — the outer `relationship` row decides visibility, the joins only resolve names — so it takes no
+clause, and a retired endpoint stays a visible row with a NULL name instead of disappearing. (ii) the harness-inclusive
+figure under S3's OWN rule is **55 statements across 31 files**, not the 57/32 S3 states one sentence earlier:
+excluding `*.test.ts` and nothing else yields 55/31 over `ts/src` and 55/31 over the whole `packages/` tree, and 57/32 is
+not reproducible under either. S3's own instruction not to trust its numbers is the reason both of these were measured.
+(e) COVERAGE ACHIEVED: **46 of 48 statements carry the predicate, through 53 splice events across 24 files** — the 24th
+being every census file except `core/source-forget.ts`, which is the only one of the 25 with no splice. Placement is S3's
+rule and nothing else: ANCHOR → the statement's `where`; INNER JOIN into either table → that join's `on`, so the rule keeps
+one home per site; label-only LEFT JOIN → nothing, deliberately. `routes/aks/export.ts` IS spliced, which is a decision and
+not an omission: retirement is the DELETION axis — a retired row is "exactly as if the row had been deleted", which is what
+retraction does to it today — so an unfiltered export would ship rows that today's delete removes, and THAT would be the
+behaviour change rather than the preservation of anything.
+(f) THE GATE OF RECORD is `turbo run test --filter=//` on `b84aa4ac` (now `e8858e16`): **1203 test files passed / 4 skipped
+of 1207, 8472 tests passed / 5 skipped of 8477, 1 successful task, exit 0.** Scope stated because it is easy to overclaim:
+that run is at that commit, and the test-only commit on top of it — `3e469a6f`, now `af02777f`, ONE new case in the new
+suite and no production change — is covered by focused and related runs, not by a second full-suite run. NO pre-existing
+test was edited, and the proof is structural rather than a promise: the only test-shaped path in the whole branch diff is
+`packages/llmwiki-kg/ts/src/core/retirement-filter.test.ts`, and it is ADDED there, not modified.
+(g) RESIDUAL 1 — two reads still carry no clause, on purpose. `core/source-forget.ts:190` and `:221` are the two retirement
+COUNT statements, and the Manager scoped that file out of T2 absolutely: it is absent from the branch diff and mentions
+neither the clause nor the column. **T3 owns that file entirely — both the two `delete` → `update` conversions AND these two
+count reads** — and **marking must not switch on until those two reads are spliced**, because a second retraction would
+otherwise report the same counts for rows it did not newly retire: the number a client is told has to be the number the
+retraction applies. The alias T3 will need is `edge` (`from ontology_relationships edge` in `:190`), deliberately absent
+from the union today because its only statement lives in the file this task could not touch.
+(h) RESIDUAL 2 — the line budget. `core/graph_read.ts` sits at **397 of 399** counted code lines (the `max-lines` ceiling,
+comments and blanks skipped), so T3 has TWO lines of headroom in the file that carries four census statements and the
+recursive walk. If it needs more it must EXTRACT rather than grow: one more splice there and the ceiling turns the gate red.
+(i) OPEN ITEM — the prose content pin, recorded as debt of the class AGENTS.md's "Documentation is consult-only" rule
+rejects ("Never re-add a content pin; ones that survive are legacy, not precedent").
+`packages/llmwiki-kg/ts/src/core/health/served-prose-citations.test.ts` pins the exact list of production sources allowed
+to NAME the supersession designation, so the new module's JSDoc could not spell that column token without failing a pin it
+has no business failing: the sentence says "the supersession columns" now, which carries the meaning a reader needs and is
+the worse sentence, because a pin on prose has begun dictating production prose. **The pin was NOT touched and the reworded
+JSDoc was NOT reverted** — the reword is `ad9fac68` (was `d3a0fd28`), a one-line diff whose stated reason is that pin. The
+repair is a decision about the pin's scope, and it belongs to whoever owns that decision.
+(j) DISCLOSED DEBT — `06ae9314` (now `f99868f2`) mixed a test fix with three one-line compactions of PRE-EXISTING blocks in
+`graph_read.ts`, taken to escape the ceiling in (h) after the four splices pushed the file to 404. Independently verified
+formatting-only: across that file, the only token differences in the commit are the brace pairs of the two collapsed `if`
+blocks and one trailing comma, with no identifier, literal, operator or callee changed. Recorded as debt and NOT as
+precedent — a commit that needed a lane of its own took a lane from a file it did not own, and rewriting history is not
+available as the repair.
+Two residual reads, two lines of budget, one pin and one mixed commit are what T3 and its owner inherit; the count, the
+coverage and the placement rule are what T2 hands over.
