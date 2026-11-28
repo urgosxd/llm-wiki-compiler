@@ -5,6 +5,13 @@ repository at `f1f9114fdc93081744de4def75f6d8e672bdec00`. Every identifier, rout
 column and message below was re-opened in the file it cites; nothing here is inferred from a shape
 that "looks right".
 
+**Citation convention, stated once:** every `path:line` names the **declaration line** of the
+identifier — the line its `export`/`const`/`function` keyword sits on, not the first line of its
+body. A range runs from that declaration line to the closing brace of the declaration. Where a line
+points INTO a declaration (a field, a branch, a call), it is the exact line that text occupies. So a
+reader checking `readStackFindings (…:77)` will find `export const readStackFindings` on 77 and the
+arrow body on 78 — that difference is the convention, not a drift.
+
 The requirement this document answers, verbatim:
 
 > "en llm-wiki-compiler ya existen linters para las dos dimensiones (wiki y kg). AgentDocumentor
@@ -40,7 +47,7 @@ The `kg` dimension reads it inside the coordinator's transaction, after its own 
 ```
 
 which resolves through `packages/wiki/src/dimensions/kg/index.ts:912` →
-`packages/llmwiki-kg/ts/src/core/lint/findings-on-transaction.ts:78`:
+`packages/llmwiki-kg/ts/src/core/lint/findings-on-transaction.ts:77`:
 
 ```ts
 export const readStackFindings: FindingReader = async (tx, stackId) =>
@@ -125,7 +132,7 @@ it draws a lie.
 
 | question | `wiki` dimension | `kg` dimension |
 |---|---|---|
-| Does it lint during an ingest? | Yes, one rule over one document (`classify-document.ts:58-59`). The whole-corpus linter does not run. | Yes, the full aggregate inside the commit transaction (`kg/index.ts:1007` → `findings-on-transaction.ts:78` → `lint-stack.ts:155`). |
+| Does it lint during an ingest? | Yes, one rule over one document (`classify-document.ts:58-59`). The whole-corpus linter does not run. | Yes, the full aggregate inside the commit transaction (`kg/index.ts:1007` → `findings-on-transaction.ts:77` → `lint-stack.ts:155`). |
 | Does it gate (refuse) an ingest? | **No.** `BLOCKING_DIMENSIONS = ["kg"]` (`blocking-eligibility.ts:40`); the classifier is wiki-origin (`:60`) and therefore ineligible. | **Yes**, when a finding declares `threat: "HIGH"` (`packages/foundation/src/lint-verdict.ts:147` `blocks`, `:200` `lintVerdict`). |
 | Does it have a verdict field on its result type? | **No.** `LintSummary` has no verdict (`packages/wiki/src/linter/types.ts:37`). | **Yes.** `KgLintResult.verdict` (`lint-stack.ts:140`). |
 | Are its findings persisted per finding? | **No.** Computed, counted, discarded (§5). | **No.** Recomputed on every lint from stored rows; nothing per finding is written. Not persisted on the wiki ingest path either — only `wiki.ingest_job.payload.lint` aggregates survive (§5). The one KG table that holds a finding row is the billed contradiction judgement (`kg_contradiction_findings`, `packages/llmwiki-kg/ts/src/core/lint/contradiction-store.ts:363`), written by the assessment, not by `lintKgStack`. |
@@ -135,7 +142,85 @@ it draws a lie.
 
 ---
 
+## 0b. Which surface this contract describes, and the other one
+
+**What §1 describes.** Sections 1–7 describe **Surface A**: the wiki compiler's `POST /api/ingest`
+job, which runs `ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:1162`) inside one
+transaction and then a second, in-job compile phase. Two passages name Surface B machinery and say
+so: the §1 paragraph "The KG's own compile route is where a **second** refusal lives"
+(`packages/llmwiki-kg/ts/src/routes/ingest/compile-block-refusal.ts:47-50`), and §5's note that the
+only KG table holding a finding row is the assessment's `kg_contradiction_findings`, which Surface
+B's compile writes and `lintKgStack` does not.
+
+**"Does kg compile at ingest?" has two different true answers.** On **Surface A it does**: the kg
+dimension compiles inside the same run — extraction in `prepare`
+(`packages/wiki/src/dimensions/kg/index.ts:928` → `:947` `chunkAndEmbed` → `:963`
+`extractPendingChunks` → `:853` `extractGraphFromChunks`), graph rows written inside the
+coordinator's transaction (`kg/index.ts:538` `registerDocumentRow`, `:544-549`
+`consolidateEntityRows`, `:550-552` `consolidateRelationshipRows`), and the findings that write
+produced read in that same transaction (`kg/index.ts:1007`). On **Surface B it does not**: ingest
+stores chunks and answers `extraction_pending: true`, and compiling the graph is a second request.
+
+**Surface A never reaches Surface B's compile gate.** Reproduced over the whole wiki package:
+
+```
+$ grep -rnE 'lintCompile|compile-lint' --include=*.ts packages/wiki/src
+(no output, exit 1)
+```
+
+(`-E` takes a **bare** `|` for alternation. A backslash there — `'lintCompile\|compile-lint'` —
+searches for that one string literally and answers zero by construction rather than by fact, so any
+absence claim printed with the backslash form proves nothing.)
+
+**The other surface, in one paragraph.** Surface B is the KG server, a separate Express sub-app
+mounted at the application root (`packages/llmwiki-kg/ts/src/server.ts:243-244`) with two explicit
+routes (`routes/ingest/router.ts:185`, `:189`). Its ingest phase compiles nothing and calls no
+linter: it chunks and embeds (`pipeline.ts:174`), writes the chunk rows and answers `200` with
+`extraction_pending: true` (`pipeline.ts:176-177`, `:145`). Its compile phase is a second request
+whose transaction boundaries belong to `lintCompile` (`core/lint/compile-lint.ts:146-151`): tx1
+writes the graph, then evaluates the verdict and may throw (`:148-149`), which rolls tx1 back, and
+the route maps that refusal to `409` (`routes/ingest/compile.ts:220`
+`const VERDICT_REFUSED_STATUS = 409;`, `:596`). Separately, a post-commit `HIGH` contradiction
+withholds at `409` and **keeps** its rows (`compile-block-refusal.ts:47`, `:16-22`).
+
+**Storage is shared; the schemas are not.** Both surfaces dial the same DSN and write
+`stack_documents` (`packages/llmwiki-kg/ts/src/core/document-consolidation.ts:879`) and the four
+graph tables — `ontology_entities` (`:306`), `ontology_relationships` (`:670`),
+`entity_source_documents` (`core/graph-support.ts:85`), `relationship_source_documents` (`:121`).
+They do not share the rest: `wiki.*` is written only by Surface A, and `document_chunks` only by
+Surface B (`routes/ingest/compile-chunks.ts:847`; `packages/wiki/src/dimensions/kg/chunk-reuse.ts:9-14`
+states the compiler's ingest path never writes that table). Reproduced:
+
+```
+$ grep -rnE 'insert into wiki\.|update wiki\.' --include=*.ts packages/llmwiki-kg/ts/src
+(no output, exit 1)
+```
+
+**UI consequence:** a Stack's graph rows can come from BOTH doors, so a graph view keyed to one
+stack shows kg rows whose origin is not the ingest job the user is watching — and a document
+ingested through Surface A has no `document_chunks` row at all.
+
+**The Surface A loop runs the ENABLED dimensions, not always two.** `orderCanonically`
+(`coordinator.ts:1103-1105`) sorts whatever the resolver returned (applied at `:1169`), and the
+resolver's default is wiki alone: `parseNames` answers `[DEFAULT_DIMENSION]` when
+`LLMWIKI_DIMENSIONS` is unset or blank (`activation.ts:141`, `:155`), with
+`DEFAULT_DIMENSION = "wiki"` (`:125`) and `KNOWN_DIMENSIONS = ["wiki", "kg"]` (`:128`);
+`POST /api/ingest` narrows that to its own ceiling `INGEST_DIMENSIONS = ["wiki", "kg"]`
+(`service.ts:130`, applied at `:719`). **UI consequence:** the kg lane can legitimately be ABSENT —
+a job whose `dimensions[]` holds one entry — and that is configuration, not a bug.
+
+**A UI must pick one surface**, and the fact that decides it is which endpoint its host actually
+calls: `POST /api/ingest` plus `GET /api/ingest/jobs/:jobId` polling for Surface A, or
+`POST /stacks/:stackId/documents/:doc_id/ingest` then `/compile` for Surface B. **That choice is
+UNVERIFIED from this repository alone** — nothing here records which endpoint any given host is
+pointed at.
+
+---
+
 ## 1. Flow, stage by stage
+
+This section describes **Surface A**, the wiki compiler's `POST /api/ingest` job; the other surface
+is described in §0b.
 
 Two HTTP surfaces exist, and they are different mounts:
 
@@ -195,21 +280,21 @@ mid-flight (§7). Entry points are in `packages/wiki/src/services/ingest/service
 
 | # | stage | entry point | transaction open? | can refuse with (literal) | state after refusal |
 |---|---|---|---|---|---|
-| 0 | validate | `api.ts:306` `readIngestRequest` | none | `400 invalid_request` — `"body must be {\"source\": \"<url-or-path>\"}"` (`api.ts:318`); `400 invalid_request` with the Stack-id problem (`api.ts:358`); Stack refusals (`stack_unnamed` / `stack_not_found` / lookup failure) via `writeStackRefusal` (`api.ts:332`) | no job created |
-| 1 | accept | `api.ts:216` `acceptAsyncIngest` | none | `503 jobs_unavailable` — `"this host does not track ingest jobs"` (`api.ts:226`); `500 internal_error` with the dimensions-port message (`foundation/src/dimensions-port.ts:168-171`), because `requireDimensionsPort` runs at `api.ts:235` **before** `registry.create` | registry untouched; comment at `api.ts:229-232` states the refusal precedes job creation |
+| 0 | validate | `api.ts:306` `readIngestRequest` | none | `400 invalid_request` — `"body must be {\"source\": \"<url-or-path>\"}"` (`api.ts:318`); `400 invalid_request` with the Stack-id problem (`api.ts:358`); Stack refusals (`stack_unnamed` / `unknown_stack` / `stack_inactive` / `stack_lookup_failed`, the four members of the union at `packages/wiki/src/viewer/respond.ts:47`) via `writeStackRefusal` (`api.ts:332`) | no job created |
+| 1 | accept | `api.ts:216` `acceptAsyncIngest` | none | `503 jobs_unavailable` — `"this host does not track ingest jobs"` (`api.ts:226`); `500 internal_error` with the dimensions-port message (`foundation/src/dimensions-port.ts:175-176`; `:169-170` is the different, empty-request message), because `requireDimensionsPort` runs at `api.ts:235` **before** `registry.create` | registry untouched; comment at `api.ts:229-232` states the refusal precedes job creation |
 | 2 | `detecting` | `service.ts:809` | none | source detection throws → job `failed` | `ingest.status: "failed"` + `error` |
 | 3 | `fetching` | `service.ts:814` `fetchContent` | none | fetch / `ENOENT` throws → `failed` | `failed` |
 | 4 | `extracting` | `service.ts:818` `enforceCharLimit` / `enforceMinContent` | none | min-size / limit error → `failed` | `failed` |
 | 5 | `preparing` | `service.ts:573`, then `tryWithOrdinaryMutationLock` (`:581`) | none | `LockBusyError` → `409 busy` — `"another mutation holds the lock for ${root}; retry"` (`packages/api/src/host/api-resolutions.ts:149`); inside the job it settles as `"Another mutation holds the project lock; retry."` (`packages/wiki/src/services/ingest/jobs/run.ts:556`) | `failed`, `compile: busy|skipped` |
 | 5b | authority | `service.ts:583` `resolveStackAuthority` | none | `StackAuthorityError` (no Stack named/resolved) | `failed` |
 | 5c | file branch | `service.ts:593` → `writeAsFiles` (`service.ts:480`) | none | cannot refuse: `classifierLintObservation` is wiki-origin, `proceed` by rule (`coordinator.ts:918-936` doc block) | `succeeded`/`unchanged`; `lint` is `{verdict:"proceed", findingsByThreat, findingCount, blocked:false}` |
-| 6 | `committing` | `service.ts:594` → `ingestIntoStack` → `ingestDimensions` (`coordinator.ts:1162`) | **yes**: `db.transaction` at `coordinator.ts:490` inside `commitInOneTransaction`, tenant bound at `:495` via `select set_config('app.stack_id', …, true)`; up to `MAX_TX_ATTEMPTS = 2` (`coordinator.ts:113`) | `IngestDimensionFailure`; `IngestBlockedByThreat` with `"ingest blocked: a high threat requires human review"` (`coordinator.ts:364-366`) or the structural sentence (`blocking-eligibility.ts:122-136`) | **both dimensions rolled back**; job `failed` |
+| 6 | `committing` | `service.ts:594` → `ingestIntoStack` → `ingestDimensions` (`coordinator.ts:1162`) | **yes**: `db.transaction` at `coordinator.ts:493` inside `commitInOneTransaction` (declaration `:487`), tenant bound at `:495` via `select set_config('app.stack_id', ${stackId}, true)`; up to `MAX_TX_ATTEMPTS = 2` (`coordinator.ts:113`) | `IngestDimensionFailure`; `IngestBlockedByThreat` with `"ingest blocked: a high threat requires human review"` (`coordinator.ts:364-366`) or the structural sentence (`blocking-eligibility.ts:122-133`) | **both dimensions rolled back**; job `failed` |
 | 6a | wiki dimension commit | canonical order, `coordinator.ts:1103` `orderCanonically` | inside | — | rolled back |
 | 6b | kg dimension commit | second (canonical order, wiki before kg) | inside | a `kg` finding with `threat: "HIGH"` → `IngestReviewRefusal` from `observationOf` (`coordinator.ts:908`) | rolled back |
 | 6c | lint gate | `judgeCompiledState` (`coordinator.ts:879`) → `observationOf` → `lintVerdict` (`:907`) → `blockOnVerdict` (`:1015`) | inside (a throw **is** the rollback) | holdable cause → `pending.token`; structural cause → `structuralRefusalMessageOf` with no token (`:1023-1027`) | nothing committed |
 | 7 | `projecting` | `service.ts:608` (stage) / `runProjections` in `ingestDimensions` (`coordinator.ts:1194`) | after commit | projection throw → `failed` | the dimension rows are already committed; job `failed` |
 | 8 | `journaling` | stage at `service.ts:832`, `journalIngest` at `:835`, only when `writeStatus !== "unchanged"` (`:831`) | none | throw → `failed` | — |
-| 9 | settle | `run.ts:188` `settleIngestFromResult` (called at `:537`), refusal at `:550`, report at `:251`, compile at `:390` | none | — | terminal; `lint` and `dimensions` attached here |
+| 9 | settle | `run.ts:188` `settleIngestFromResult` (called at `:537`), refusal at `:550`, report at `:251`, compile at `:392` (`compileAndReport`) | none | — | terminal; `lint` and `dimensions` attached here |
 
 The classifier runs **before** the transaction opens: `coordinator.ts:1185`
 (`const findings = await classifyFindingsOf(input, options, runs);`) precedes `commitOrReport` at
@@ -367,15 +452,15 @@ comments (`index.ts:58`, `tiers.ts:16`).
 - Detectors, in this sequence (`lint-stack.ts:156-160`): `detectOrphanEntities`,
   `detectMissingRelations`, `detectTypeConsistency`, `detectRelationshipConsistency`,
   `detectGraphCycles`.
-- Measurements, `lint-stack.ts:162-175`: `measureOrphanEntities`, `measureMissingRelations`,
+- Measurements, `lint-stack.ts:162-168`: `measureOrphanEntities`, `measureMissingRelations`,
   `measureDuplicateEntities`, `measureTypeConsistency` (two axes), `measureRelationshipConsistency`,
   `measureGraphCycles`, `measureTypeComposition` (two axes).
-- Positions are stamped once, over the composed list: `stampFindingIds(stackId, [...])` (`:176-182`).
+- Positions are stamped once, over the composed list: `stampFindingIds(stackId, [...])` (`:169-175`).
 - A sixth, off-path producer: `assessCommittedContradictions` (`compile-lint.ts:153`), a billed
   `provider-judgement` assessment that runs **after** the write transaction commits.
 - Sibling reader used by the wiki dimension: `readStackFindings` /
-  `readFindingsOnTransaction` (`packages/llmwiki-kg/ts/src/core/lint/findings-on-transaction.ts:78`,
-  `:107`), and the composed variant `lintKgStackWithContradictions`
+  `readFindingsOnTransaction` (`packages/llmwiki-kg/ts/src/core/lint/findings-on-transaction.ts:105`),
+  and the composed variant `lintKgStackWithContradictions`
   (`packages/llmwiki-kg/ts/src/core/lint/stored-contradictions.ts:165`).
 
 **Rule identifiers (kg).** Exported string constants, all `kg.*`:
@@ -401,11 +486,16 @@ Obtained from source in this worktree, reproduced commands included:
 
 - **17 registered wiki rule functions.**
   ```
-  $ grep -n '{ rule:' packages/wiki/src/linter/index.ts
-  (21 hits: 17 registry entries at :91-:119 fifteen, :124 one, :130 one; the other four are type
-   declarations at :123 and :128, the return type at :529 and the map at :531)
+  $ grep -c '^  { rule: check' packages/wiki/src/linter/index.ts
+  17
+  $ grep -c '{ rule:' packages/wiki/src/linter/index.ts
+  21
   ```
-  This is what `declaredRuleTiers()` (`index.ts:529`) enumerates.
+  The second pattern is the loose one, and it is why the first is anchored: four of its 21 lines are
+  not registry entries — the two `ReadonlyArray<{ rule: … }>` type declarations at `:123` and `:128`,
+  the return type at `:529` and the map at `:531`. The anchored form matches only entries that begin
+  at the registry's own indent, and `17` is that command's literal output. This is what
+  `declaredRuleTiers()` (`index.ts:529`) enumerates.
 - **26 distinct emitted wiki rule-id strings.**
   ```
   $ { for f in $(ls packages/wiki/src/linter/*.ts | grep -v test); do grep -ho 'rule: "[^"]*"' "$f"; \
@@ -421,9 +511,16 @@ Obtained from source in this worktree, reproduced commands included:
   emits `"orphaned-page"` from two sites). A UI that groups by rule id groups by the **26**, not the
   17; a UI that wants "which rule ran" has the 17 function names from `declaredRuleTiers()`.
 - **10 kg rule ids in the census, 12 exported `kg.*` constants.**
+  ```
+  $ grep -rho 'export const KG_[A-Z_]*RULE = "[^"]*"' packages/llmwiki-kg/ts/src/core/lint/*.ts packages/llmwiki-kg/ts/src/core/rdf/rules.ts | wc -l
+  12
+  $ sed -n '123,134p' packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts | grep -c '^  KG_'
+  10
+  ```
   The census list is `packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts:122-134`
-  (`/** The ten rules the census covers, each id named by the constant its own module exports. */`).
-  The two extra exported constants are the semantic alternates
+  (`/** The ten rules the census covers, each id named by the constant its own module exports. */`),
+  and the `sed` above prints exactly that array so the second count is the array's own length. The
+  two extra exported constants are the semantic alternates
   (`semantic-contradiction.ts:85`, `:88`), which the census reaches through the primary id.
 - **No per-dimension lint test script exists in any `package.json`.** Reproduced search:
   ```
@@ -432,10 +529,10 @@ Obtained from source in this worktree, reproduced commands included:
     | grep -v eslint
   package.json:42:    "lint": "node scripts/lint-ratchet.ts",
   package.json:43:    "lint:update": "node scripts/lint-ratchet.ts --update",
-  packages/api/package.json:9:    "lint": "node ../../scripts/package-tasks.ts lint --package @repo/api",
-  packages/foundation/package.json:9:    "lint": "node ../../scripts/package-tasks.ts lint --package @repo/foundation",
   packages/wiki/package.json:9:    "lint": "node ../../scripts/package-tasks.ts lint --package @repo/wiki",
   packages/llmwiki-kg/ts/package.json:34:    "lint": "node ../../../scripts/package-tasks.ts lint --package @repo/kg",
+  packages/api/package.json:9:    "lint": "node ../../scripts/package-tasks.ts lint --package @repo/api",
+  packages/foundation/package.json:9:    "lint": "node ../../scripts/package-tasks.ts lint --package @repo/foundation",
   packages/foundation/package.json:25:    "#lint-threat": "./src/lint-threat.ts",
   packages/foundation/package.json:26:    "#lint-verdict": "./src/lint-verdict.ts",
   ```
@@ -465,7 +562,7 @@ Obtained from source in this worktree, reproduced commands included:
 | **wiki lint** | HTTP | `POST /api/lint` | none (query `?stackId=`) | `200 LintSummary` (`errors`, `warnings`, `info`, `results`, `health`) | `api.ts:604-611` |
 | corpus health | HTTP | `GET /api/health` | none | `200 ViewerHealthResponse` incl. `lint: LintCacheEntry \| null` | `packages/wiki/src/viewer/server.ts:314`, `:623-626`, `viewer/health.ts:20-46` |
 | wiki lint | MCP | tool `lint_wiki` | `{ stackId }` | `LintSummary` as one JSON text block | `packages/wiki/src/mcp/wiki-read-tools.ts:370-408` |
-| kg lint | MCP | tool `lint_kg` | `{ stackId }` | `KgLintResult` serialised, accepted findings dropped | `packages/llmwiki-kg/ts/src/mcp/tools.ts:457-466`, `mcp/lint-kg.ts:266-291` |
+| kg lint | MCP | tool `lint_kg` | `{ stackId }` | `KgLintResult` serialised, accepted findings dropped | `packages/llmwiki-kg/ts/src/mcp/tools.ts:457-466`, `mcp/lint-kg.ts:265-285` |
 | kg findings list | MCP | tool `list_findings` | `{ stackId }` | findings report | `mcp/tools.ts:492-500` |
 | kg accept finding | MCP | tool `accept_finding` | `{ stackId, findingId }` | acceptance result | `mcp/tools.ts:471-489` |
 | SDK | library | `createWiki().lint()` / `.lintByTier()` | — | `Promise<unknown>` | `packages/wiki/src/sdk/core-types.ts:202`, `:204`; `sdk/core.ts:205-207` |
@@ -492,11 +589,48 @@ nothing (`api.ts:585-587` documents both).
 `docs/openapi/ingest.openapi.json` exists, `"title": "Ingest flow — host /api surface and the
 internal KG pipeline"`. It models `/api/ingest`, `/api/compile`, `/api/lint`,
 `/api/ingest/jobs`, `/api/ingest/jobs/{jobId}`, `/api/ingest/jobs/{jobId}/retry`,
-`/api/ingest/resolutions{,...}`, and the three `/stacks/...` operations marked `x-internal: true`.
-A second copy exists at `packages/llmwiki-kg/ts/oracle/contracts/openapi.json`. Its own description
-records the asymmetry in the same terms this document does (OpenAPI `info.description`: "only a `kg`
+`/api/ingest/resolutions`, `/api/ingest/resolutions/{token}/preview`,
+`/api/ingest/resolutions/{token}/justify`, `/api/ingest/resolutions/{token}/reject`, and the three
+`/stacks/...` operations marked `x-internal: true` — `/stacks/{stackId}/documents/{docId}/ingest`,
+`/stacks/{stackId}/documents/{docId}/compile` and `/stacks/{stackId}/classification-log/prune`.
+That is all 13 paths the file declares, and `grep -c 'x-internal": true' docs/openapi/ingest.openapi.json`
+prints `3` for the last three. Its own `info.description` records the asymmetry in the same terms
+this document does: "only a `kg`
 -origin HIGH may form a blocking verdict (`BLOCKING_DIMENSIONS`,
-packages/wiki/src/dimensions/blocking-eligibility.ts:40)").
+packages/wiki/src/dimensions/blocking-eligibility.ts:40)".
+
+A second OpenAPI file exists at `packages/llmwiki-kg/ts/oracle/contracts/openapi.json`, and it is a
+**different contract, not a copy of this one**: its title is `AKS Reference Server`, it declares
+**20** paths in total, and these are a representative selection rather than the full list —
+`/aks/v1/backfeed/approve`, `/aks/v1/entities`, `/aks/v1/pages`, `/aks/v1/traverse`, `/health`,
+`/stacks`, `/stacks/{stack_id}`, `/stacks/{stack_id}/documents`,
+`/stacks/{stack_id}/documents/{doc_id}/ingest`, `/stacks/{stack_id}/synthesize-descriptions`. What
+holds over all 20 is the part that matters here: it contains **no**
+`/api/...` path at all, and it never mentions `BLOCKING_DIMENSIONS`:
+
+```
+$ grep -c '"/api/' packages/llmwiki-kg/ts/oracle/contracts/openapi.json
+0
+$ grep -c BLOCKING_DIMENSIONS packages/llmwiki-kg/ts/oracle/contracts/openapi.json
+0
+$ grep -c BLOCKING_DIMENSIONS docs/openapi/ingest.openapi.json
+4
+```
+
+`grep -c` answers `0` and exits 1 when it counts nothing; the printed number is the answer in every
+row above.
+
+The two path totals those paragraphs state are the length of each file's `paths` key:
+
+```
+$ node -e 'const j=require("./docs/openapi/ingest.openapi.json"); console.log(Object.keys(j.paths).length)'
+13
+$ node -e 'const j=require("./packages/llmwiki-kg/ts/oracle/contracts/openapi.json"); console.log(Object.keys(j.paths).length)'
+20
+```
+
+Beyond those two negative facts, it is not evidence for anything in this document and is not a source
+for the ingest surface.
 
 ---
 
@@ -977,7 +1111,24 @@ So: **the flow is real-time; the lint is post-hoc.**
 The `202` answers before `runIngestJob` is even called. Everything after that point is observable
 only through the job record, not through the response.
 
-**Every write to the job record, classified:**
+**Every write the job runner makes to the job record, classified.** The enumeration is exhaustive
+over the runner's `patch*` API — reproduced:
+
+```
+$ grep -n "registry\.patch[A-Za-z]*(" packages/wiki/src/services/ingest/jobs/run.ts
+130:      guarded(() => registry.patchIngest(jobId, { status: "running", stage }, clock()));
+136:      guarded(() => registry.patchCompile(jobId, { status: "running", stage }, clock()));
+139:      guarded(() => registry.patchCompile(jobId, { progress }, clock()));
+144:      guarded(() => registry.patchCompile(jobId, { detail: detail ?? undefined }, clock()));
+155:          registry.patchAttempts(jobId, [...attempts], clock());
+166:          registry.patchAttempts(jobId, [...attempts], clock());
+188:  registry.patchIngest(
+213:  registry.patchCompile(
+251:  registry.patchDimensions(jobId, dimensions, now());
+384:    registry.patchCompile(
+550:    registry.patchIngest(
+602:  registry.patchCompile(
+```
 
 | line | write | classification |
 |---|---|---|
@@ -987,10 +1138,22 @@ only through the job record, not through the response.
 | `run.ts:144` | `registry.patchCompile(jobId, { detail: detail ?? undefined }, clock())` | **mid-flight** |
 | `run.ts:155` | `registry.patchAttempts(jobId, [...attempts], clock())` (attempt started) | **mid-flight** |
 | `run.ts:166` | `registry.patchAttempts(jobId, [...attempts], clock())` (attempt settled) | **mid-flight** |
-| `run.ts:188` | `registry.patchIngest(jobId, { status, endedAt, message, ...lint })` | **settle** |
+| `run.ts:188` | `registry.patchIngest(jobId, { status: unchanged ? "unchanged" : "succeeded", endedAt: now.toISOString(), message, ...(lint === undefined ? {} : { lint }) }, now)` (`settleIngestFromResult`) | **settle** |
+| `run.ts:213` | `registry.patchCompile(jobId, { status, endedAt: now.toISOString(), progress: null, message, ...(error === undefined ? {} : { error }) }, now)` (`settleCompile`; `status` ∈ `"succeeded" \| "busy" \| "failed"` — this is the row that writes `busy`) | **settle** (compile half) |
 | `run.ts:251` | `registry.patchDimensions(jobId, dimensions, now())` | **settle** (after ingest returns) |
+| `run.ts:384` | `registry.patchCompile(job.id, { status: "skipped", progress: null, message: "Compile skipped on request." }, now())` — the `!input.compile` branch; only `skipped` is written here | **settle** (compile half) |
 | `run.ts:550` | `registry.patchIngest(job.id, { status: "failed", …, ...lint })` | **settle** |
-| `run.ts:384`, `run.ts:602` | `registry.patchCompile(...)` for the compile half | settle of the compile half |
+| `run.ts:602` | `registry.patchCompile(jobId, { status: busy ? "busy" : "skipped", progress: null, message }, now())` — `settleCompileWithoutIngest` | **settle** (compile half) |
+
+Twelve sites: six mid-flight and six settle. Every cell above quotes the call literally where the
+call fits on one line; the five multi-line calls (`:188`, `:213`, `:384`, `:550`, `:602`) are
+rendered compactly, and their literal text is at the cited line — the grep output above shows those
+same five lines end in an open parenthesis. Three other writers touch the record and none of them
+carries lint either: the durable mirror forwards these same patches
+(`durable-registry.ts:391-411`), the host's registry wrapper delegates them
+(`packages/api/src/host/server.ts:514-517`), and the reaper replaces the whole snapshot with
+`abandonedSnapshotOf` (`reaper.ts:179-190`) through `saveIngestJob` (`reaper.ts:247`) — that
+snapshot has no `lint` and no `dimensions` key at all, so a reaped row reports neither.
 
 The two writes that carry `lint` are `run.ts:537` (which reaches `run.ts:198`) and `run.ts:550`
 (with `lint` built at `:549`). **No mid-flight write carries lint.** Reproduced — exactly two sites
@@ -1002,15 +1165,22 @@ $ grep -n "lint === undefined ? {} : { lint }" packages/wiki/src/services/ingest
 558:        ...(lint === undefined ? {} : { lint }),
 ```
 
-**The push-transport search: absent.** Reproduced, zero hits in production code:
+**The push-transport search: absent from production code.** Reproduced — excluding `node_modules`
+(as §8 already does) leaves nothing:
 
 ```
-$ grep -rn "EventEmitter\|text/event-stream\|WebSocket\|WebSocketServer\|\.emit(" packages --include=*.ts | grep -v '\.test\.ts'
+$ grep -rn "EventEmitter\|text/event-stream\|WebSocket\|WebSocketServer\|\.emit(" packages --include=*.ts | grep -v '\.test\.ts' | grep -v node_modules
 (no output, exit 1)
 
-$ grep -rn "subscribe(" packages --include=*.ts | grep -v '\.test\.ts'
+$ grep -rn "subscribe(" packages --include=*.ts | grep -v '\.test\.ts' | grep -v node_modules
 (no output, exit 1)
 ```
+
+The same first search WITHOUT the `node_modules` filter is not zero — it answers exit 0 with six
+hits, every one of them a vendored dependency's typings rather than this repository's code:
+`packages/llmwiki-kg/ts/node_modules/vitest/dist/index.d.ts:61,83,94,642` and
+`packages/llmwiki-kg/ts/node_modules/@vitest/mocker/dist/node.d.ts:43,48`. Neither form of the search
+finds an emitter, a stream or a socket in shipped code.
 
 There is no SSE, no WebSocket, no emitter, no subscriber. The only live channel is polling
 `GET /api/ingest/jobs/:jobId` (`packages/wiki/src/viewer/api-ingest-jobs.ts:331-343`).
@@ -1081,24 +1251,50 @@ typed `Promise<unknown>` in `packages/wiki/src/sdk/core-types.ts:202-204`. Compu
 
 `/api/health` is registered at `packages/wiki/src/viewer/server.ts:314` and answered at `:623-626`;
 its payload includes `lint: LintCacheEntry | null` (`packages/wiki/src/viewer/health.ts:20-46`).
-`LintCacheEntry` (`packages/wiki/src/linter/cache.ts:51-67`) is `{warnings, errors, at, freshness?,
-rules?}` — per-rule aggregates with `fileCount`, `topFile`, `topFileCount` (`cache.ts:28-48`).
+`LintCacheEntry` (`packages/wiki/src/linter/cache.ts:51-66`) is `{warnings, errors, at, freshness?,
+rules?}` — per-rule aggregates with `fileCount`, `topFile`, `topFileCount` (`LintRuleAggregate`,
+`cache.ts:34-48`; `:28-31` is the separate `LintFreshnessCounts`).
 
 **But**: `writeLintCache` (`cache.ts:210`) has **no production caller**. Reproduced:
 
 ```
 $ grep -rn "writeLintCache" --include=*.ts . | grep -v node_modules | grep -v '\.test\.'
-packages/wiki/src/linter/cache.ts:188:async function writeLintCacheToRows(entry: LintCacheEntry): Promise<boolean> {
-packages/wiki/src/linter/cache.ts:210:export async function writeLintCache(root: string, summary: LintSummary): Promise<void> {
-packages/wiki/src/linter/cache.ts:222:  const viaRows = await writeLintCacheToRows(entry);
-packages/wiki/src/linter/cache.ts:288: * {@link writeLintCache} guarantees all three checks by construction: the rows
-packages/api/src/host/api.ts:586: * and `.llmwiki/last-lint.json` is written by the CLI command through `writeLintCache` and by
+./packages/wiki/src/linter/cache.ts:69: * The exact ISO-8601 shape `writeLintCache` produces and `readLintCache` accepts.
+./packages/wiki/src/linter/cache.ts:188:async function writeLintCacheToRows(entry: LintCacheEntry): Promise<boolean> {
+./packages/wiki/src/linter/cache.ts:210:export async function writeLintCache(root: string, summary: LintSummary): Promise<void> {
+./packages/wiki/src/linter/cache.ts:222:  const viaRows = await writeLintCacheToRows(entry);
+./packages/wiki/src/linter/cache.ts:288: * {@link writeLintCache} guarantees all three checks by construction: the rows
+./packages/api/src/host/api.ts:586: * and `.llmwiki/last-lint.json` is written by the CLI command through `writeLintCache` and by
 ```
 
 Only tests call it (`test/lint-cache.test.ts`, `test/viewer-health.test.ts`,
 `test/dimensions/lint-cache-rows.test.ts`, among others). So the artifact this route reads is
 populated by nothing in production in this tree, and `/api/health`'s `lint` field is `null` on a
 fresh deployment.
+
+**This is a field a UI must NOT trust.** `GET /api/health` advertises `lint: LintCacheEntry | null`
+(`packages/wiki/src/viewer/health.ts:31`, populated at `:42` by `readLintCache`), but no production
+code writes the artifact it reads (`writeLintCache`, `packages/wiki/src/linter/cache.ts:210`, has
+callers in tests only). So the field is `null` on a fresh deployment and stays `null` unless
+something outside this tree writes `.llmwiki/last-lint.json` or the `wiki.lint_cache` row. Render it
+only when non-null, and never read `null` as "no findings": an always-empty lint panel is exactly
+the failure this contract exists to prevent.
+
+**The in-repo comment is STALE — do not go looking for that writer.** `packages/api/src/host/api.ts:585-586`
+says "`.llmwiki/last-lint.json` is written by the CLI command through `writeLintCache` and by nothing
+else". There is no such CLI command:
+
+```
+$ ls packages/wiki/src/commands/ | grep -c '^lint'
+0
+```
+
+The command prints `0` and exits 1, which is `grep`'s own convention when the count is zero — the
+zero is the answer, not a failure.
+
+No `lint.ts`, and `writeLintCache` has no caller outside tests (search above). The document is right
+and the comment is wrong; the comment is left untouched on purpose, because this deliverable is
+documentation only.
 
 ### `lintBothViews` — no production caller
 
@@ -1158,7 +1354,7 @@ ingest job. A per-ingest "wiki lint" column can only ever show one rule's counts
   (`:1103`), `ingestDimensions` (`:1162-1202`)
 - `packages/wiki/src/dimensions/blocking-eligibility.ts` — `BLOCKING_DIMENSIONS` (`:40`),
   `CLASSIFIER_DIMENSION` (`:60`), `mayFormBlockingVerdict` (`:73-76`), `eligibleOf` (`:87`),
-  `structuralRefusalMessageOf` (`:122-136`)
+  `structuralRefusalMessageOf` (`:122-133`; `wc -l` on that file prints `133`)
 - `packages/wiki/src/dimensions/outcome.ts` — `DimensionSkipReason` (`:55`), `DimensionOutcome` (`:67`)
 - `packages/wiki/src/dimensions/types.ts` — `DimensionName` (`:106`), atomicity doc (`:51-78`)
 - `packages/wiki/src/dimensions/kg/index.ts` — `portFindings` (`:883-890`), `readOwnFindings`
@@ -1176,12 +1372,12 @@ ingest job. A per-ingest "wiki lint" column can only ever show one rule's counts
   `KgFindingClass` (`:159`), `FindingEngine` (`:179`), `FindingAssumption` (`:194`), `KgFinding`
   (`:209`), `KgIdentifiedFinding` (`:294`)
 - `packages/llmwiki-kg/ts/src/core/lint/findings-on-transaction.ts` — `readStackFindings` (`:78`),
-  `readFindingsOnTransaction` (`:107`)
+  `readFindingsOnTransaction` (`:105`)
 - `packages/llmwiki-kg/ts/src/core/lint/compile-lint.ts` — `lintCompile` (`:143-168`)
 - `packages/llmwiki-kg/ts/src/core/lint/stored-contradictions.ts` (`:165`)
 - `packages/llmwiki-kg/ts/src/core/lint/{orphan-entity,missing-relation,type-consistency,relationship-consistency,graph-cycles,semantic-contradiction}.ts`,
   `core/rdf/rules.ts`
-- `packages/llmwiki-kg/ts/src/mcp/lint-kg.ts` (`:266-291`), `mcp/tools.ts` (`:457-500`),
+- `packages/llmwiki-kg/ts/src/mcp/lint-kg.ts` (`:265-285`), `mcp/tools.ts` (`:457-500`),
   `mcp/accept-finding.ts`, `mcp/list-findings.ts`
 - `packages/wiki/src/mcp/wiki-read-tools.ts` (`:370-408`), `mcp/tool-names.ts` (`:47`),
   `mcp/flow-surface.ts`
@@ -1205,8 +1401,14 @@ ingest job. A per-ingest "wiki lint" column can only ever show one rule's counts
 - `packages/llmwiki-kg/ts/src/routes/ingest/router.ts` (`:178-210`), `pipeline.ts` (`:160-181`),
   `request.ts` (`:169-197`), `compile.ts` (`:1-80`), `compile-chunks.ts` (`:390-420`),
   `verdict-gate.ts` (`:193-202`), `compile-block-refusal.ts` (`:47`, `:50`, `:59-73`);
-  `packages/llmwiki-kg/ts/src/mcp/tools.ts` (`:457-500`), `mcp/lint-kg.ts` (`:266-291`)
-- `docs/openapi/ingest.openapi.json`; `packages/llmwiki-kg/ts/oracle/contracts/openapi.json`
+  `packages/llmwiki-kg/ts/src/mcp/tools.ts` (`:457-500`), `mcp/lint-kg.ts` (`:265-285`)
+- `docs/openapi/ingest.openapi.json` — the ingest/lint HTTP contract this document models, and the
+  source of the `info.description` sentence quoted in §3. It is the ONLY OpenAPI artifact that
+  models `/api/ingest`, `/api/compile`, `/api/lint` and `/api/ingest/jobs{…}`.
+- `packages/llmwiki-kg/ts/oracle/contracts/openapi.json` — listed to record what it is NOT: the
+  `AKS Reference Server` contract (`/aks/v1/…`, `/health`, `/stacks/{stack_id}/…`), with no
+  `/api/...` path and no `BLOCKING_DIMENSIONS` mention. It is not a second copy of the ingest
+  contract and is not evidence for the ingest surface.
 
 ### Persistence / schema
 
@@ -1225,9 +1427,21 @@ Exact commands, and only these were run (nothing else: no full suite, no `test:a
 
 | dimension | command | observed result |
 |---|---|---|
-| wiki (file-mode, no database) | `corepack pnpm exec vitest run test/lint.test.ts test/lint-threat-blocking.test.ts test/lint-report-only.test.ts test/lint-gate-invisibility.test.ts test/linter/` | **19 files passed, 157 tests passed** (22.20 s) |
-| kg (database-backed, testcontainers) | `corepack pnpm exec vitest run packages/llmwiki-kg/ts/src/core/lint/lint-stack.test.ts` | **1 file passed, 5 tests passed** (3.89 s); the runner logged `[test-database] started pgvector/pgvector:pg16 container` |
-| HTTP lint route | `corepack pnpm exec vitest run packages/api/src/host/api-lint.test.ts` | **1 file passed, 4 tests passed** (7.98 s) |
+| wiki (file-mode, no database) | `corepack pnpm exec vitest run test/lint.test.ts test/lint-threat-blocking.test.ts test/lint-report-only.test.ts test/lint-gate-invisibility.test.ts test/linter/` | `Test Files  19 passed (19)` and `Tests  157 passed (157)` |
+| kg (database-backed, testcontainers) | `corepack pnpm exec vitest run packages/llmwiki-kg/ts/src/core/lint/lint-stack.test.ts` | `Test Files  1 passed (1)` and `Tests  5 passed (5)`, with a `[test-database]` line reporting that a `pgvector/pgvector:pg16` container was started and the schema replayed |
+| HTTP lint route | `corepack pnpm exec vitest run packages/api/src/host/api-lint.test.ts` | `Test Files  1 passed (1)` and `Tests  4 passed (4)` |
+
+Each row quotes the runner's own two summary lines verbatim. Verbose timings and the container's
+randomly named port are deliberately NOT reproduced here: they differ on every run, so pasting one
+run's values would be an output no reader can reproduce. The counts above are stable and were
+re-observed on every run of this document's verification.
+
+**Runner note for anyone re-deriving those counts.** `corepack pnpm exec vitest run <paths>` is what
+produced them here. In an isolated `HOME` that launcher can stop at pnpm's dependency precheck
+instead of running the suites, so the same suites were also re-verified through the local binary,
+with the identical paths: `./node_modules/.bin/vitest run <paths>` (vitest 3.2.7 —
+`./node_modules/.bin/vitest --version` prints `vitest/3.2.7 linux-x64`). Same config, different
+launcher.
 
 The kg lint tests are database-backed: `packages/llmwiki-kg/ts/src/core/lint/lint-stack.test.ts:26-27`
 imports `freshDatabaseUrl` and `withClient` from `../../testing/per-run-database.js`, and the URL is
