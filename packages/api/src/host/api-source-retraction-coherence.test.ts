@@ -44,7 +44,7 @@ import {
   cleanupRetractionHosts,
   startRetractionHost,
   type HostWorld,
-} from "../../../../test/fixtures/host-retraction.js";
+} from "./retraction-harness.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
 import {
   installFetchStub,

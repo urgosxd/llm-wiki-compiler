@@ -28,7 +28,7 @@ import {
   seedDocumentRow,
   startRetractionHost,
   type HostWorld,
-} from "../../../../test/fixtures/host-retraction.js";
+} from "./retraction-harness.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
 
 // BEFORE any module reads the KG config: `requireApiKey` is bound to that singleton.

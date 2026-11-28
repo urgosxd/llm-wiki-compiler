@@ -35,7 +35,7 @@ import {
   storedRowCounts,
   withDatabase,
   type HostWorld,
-} from "../../../../test/fixtures/host-retraction.js";
+} from "./retraction-harness.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
 
 // One Stack per case, installed in `process.env` and restored afterwards, so no case reads another's

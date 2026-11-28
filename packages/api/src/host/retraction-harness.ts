@@ -1,5 +1,5 @@
 /**
- * @file test/fixtures/host-retraction.ts
+ * @file packages/api/src/host/retraction-harness.ts
  * @description The world a source-retraction suite runs against: a bound host on a scratch project,
  * the Stack the fixture installed, the row counts a refusal must not move, and the request shape the
  * retraction endpoint is called with.
@@ -10,9 +10,10 @@
  * `api-source-retraction-auth.test.ts` boot the same listener over the same scratch root and ask the
  * same two questions of the database — does this identity still have a document row, and how many job
  * rows does the Stack hold. The copies drifted in the only way copies do, and the codebase health
- * tool measured four clone groups across them. The neighbourhood decides the home: `host-scratch`
- * already owns "a scratch project the mutation services accept" and `stack-env` owns "a Stack for
- * this file", so this file owns the third shared fact and nothing else.
+ * tool measured four clone groups across them. The home is beside the suites, matching
+ * `api-resolutions-harness.ts` and `running-host.ts`: a host harness has to import `./server.js`, and
+ * `test/fixtures/` is fenced from importing `packages/api` by the boundary ratchet (`wiki must not
+ * import api`), which is the rule that moved this file here on its first gate run.
  *
  * ## Why the lifecycle is registered HERE rather than retyped per suite
  *
@@ -28,8 +29,8 @@ import type { SQL } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
 import { buildViewerSnapshot } from "@repo/wiki/viewer-snapshot";
 import { createDimensionsDatabase } from "@repo/wiki/dimensions-activation";
-import { startHost, type HostHandle } from "../../packages/api/src/host/server.js";
-import { scratchProjectRoot } from "./host-scratch.js";
+import { startHost, type HostHandle } from "./server.js";
+import { scratchProjectRoot } from "../../../../test/fixtures/host-scratch.js";
 
 /** A bound host, the Stack it serves, and the scratch root it was booted over. */
 export interface HostWorld {
@@ -62,7 +63,7 @@ const hosts: HostHandle[] = [];
 const roots: string[] = [];
 
 /** The Stack `useStackEnv` installed; a suite cannot run without one. */
-export function retractionStackId(): string {
+function retractionStackId(): string {
   const id = process.env["AKS_STACK_ID"];
   if (id === undefined) throw new Error("useStackEnv installed no AKS_STACK_ID");
   return id;
@@ -119,7 +120,7 @@ export async function documentCount(): Promise<number> {
 }
 
 /** How many job rows this Stack holds, in the store the enqueue path writes. */
-export async function jobCount(): Promise<number> {
+async function jobCount(): Promise<number> {
   return countRows(sql`select count(*)::int as n from wiki.ingest_job where stack_id = ${retractionStackId()}`);
 }
 
