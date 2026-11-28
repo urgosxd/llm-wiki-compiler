@@ -278,9 +278,6 @@ importers:
       jsdom:
         specifier: ^25.0.0
         version: 25.0.1
-      mammoth:
-        specifier: ^1.13.0
-        version: 1.13.0
       markdown-it:
         specifier: ^14.3.0
         version: 14.3.0

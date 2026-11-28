@@ -21,6 +21,9 @@
  *   fixture.
  * - Each fixture is a few hundred bytes to a few kilobytes. Nothing here is a
  *   multi-megabyte binary, and nothing here needs a network call.
+ * - An optional first CLI argument redirects every output into that directory
+ *   (`node test/fixtures/documents/make-fixtures.mjs /tmp/out`) so a regeneration
+ *   can be compared against the committed files without overwriting them.
  *
  * ## The PDFs
  *
@@ -50,6 +53,17 @@ import { fileURLToPath } from "node:url";
 import JSZip from "jszip";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Where fixtures are written: the script's own directory unless an argument
+ * redirects it.
+ *
+ * The override is not a convenience. Every fixture here is committed, so proving
+ * that this script still reproduces one means generating it somewhere else and
+ * comparing the bytes — running it in place would either be a no-op (nothing
+ * proved) or silently rewrite the committed file before anyone compared it.
+ */
+const OUT_DIR = process.argv[2] ? path.resolve(process.argv[2]) : HERE;
 
 /** Fixed zip entry timestamp: keeps regenerated .docx bytes identical. */
 const FIXTURE_MTIME = new Date(2026, 0, 1, 0, 0, 0);
@@ -258,6 +272,172 @@ function documentXml(paragraphs) {
   );
 }
 
+/** OOXML part declaring the content types of a styled, numbered document. */
+const STRUCTURE_CONTENT_TYPES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+</Types>`;
+
+/** Package-level relationships pointing at the main document part. */
+const STRUCTURE_PACKAGE_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+/** Relationships from the main document part to the numbering and styles parts. */
+const STRUCTURE_DOCUMENT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+/** One bulleted list definition, so a `numPr` reference in the document resolves. */
+const STRUCTURE_NUMBERING_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:abstractNum w:abstractNumId="0">
+    <w:multiLevelType w:val="hybridMultilevel"/>
+    <w:lvl w:ilvl="0">
+      <w:start w:val="1"/>
+      <w:numFmt w:val="bullet"/>
+      <w:lvlText w:val="\u2022"/>
+      <w:lvlJc w:val="left"/>
+      <w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>
+      <w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol" w:hint="default"/></w:rPr>
+    </w:lvl>
+  </w:abstractNum>
+  <w:num w:numId="1">
+    <w:abstractNumId w:val="0"/>
+  </w:num>
+</w:numbering>`;
+
+/**
+ * The paragraph styles the structured fixture refers to.
+ *
+ * `heading 1` is spelled as a style NAME (`<w:name>`) rather than left to the
+ * `Heading1` id because that is what a converter matches on: mammoth maps a
+ * paragraph to `h1` through the style's name. A `styles.xml` without this entry
+ * turns the heading back into bare prose, which is exactly the failure the
+ * structure assertion exists to catch.
+ */
+const STRUCTURE_STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr><w:outlineLvl w:val="0"/></w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Normal" w:default="1">
+    <w:name w:val="Normal"/>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="ListParagraph">
+    <w:name w:val="List Paragraph"/>
+    <w:basedOn w:val="Normal"/>
+  </w:style>
+</w:styles>`;
+
+/** One styled paragraph: a `pStyle`, plus the bullet numbering when asked for. */
+function styledParagraph(styleId, text, bulleted = false) {
+  const numbering = bulleted
+    ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>'
+    : "";
+  const props = `<w:pPr><w:pStyle w:val="${styleId}"/>${numbering}</w:pPr>`;
+  return `<w:p>${props}<w:r><w:t xml:space="preserve">${xmlText(text)}</w:t></w:r></w:p>`;
+}
+
+/** One unstyled paragraph. */
+function plainParagraph(text) {
+  return `<w:p><w:r><w:t xml:space="preserve">${xmlText(text)}</w:t></w:r></w:p>`;
+}
+
+/** One table cell holding a single paragraph, sized like a real 2x2 grid column. */
+function tableCell(text) {
+  return `<w:tc><w:tcPr><w:tcW w:w="2400" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>${xmlText(text)}</w:t></w:r></w:p></w:tc>`;
+}
+
+/**
+ * The structured fixture's table: a bordered 2x2 grid whose four cells are the
+ * text the conversion tests assert on, in reading order.
+ *
+ * The grid is what makes the flattening observable: every candidate converter
+ * emits the cell texts as consecutive paragraphs and none emits pipe-table syntax,
+ * so the tests can state that limitation as true instead of promising table support.
+ */
+const STRUCTURE_TABLE_XML = `<w:tbl>
+  <w:tblPr>
+    <w:tblStyle w:val="TableGrid"/>
+    <w:tblW w:w="0" w:type="auto"/>
+    <w:tblBorders>
+      <w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+    </w:tblBorders>
+  </w:tblPr>
+  <w:tblGrid>
+    <w:gridCol w:w="2400"/>
+    <w:gridCol w:w="2400"/>
+  </w:tblGrid>
+  <w:tr>
+    ${tableCell("Region")}
+    ${tableCell("Growth")}
+  </w:tr>
+  <w:tr>
+    ${tableCell("North")}
+    ${tableCell("12%")}
+  </w:tr>
+</w:tbl>`;
+
+/**
+ * The structured fixture's document part: a Heading 1, one paragraph, a three-item
+ * bulleted list and a 2x2 table, in that order.
+ *
+ * The heading and the bullets ARE the fixture: a plain-text extraction keeps
+ * neither, so a converter that flattens them into prose still looks successful while
+ * the document's structure is gone before chunking.
+ */
+const STRUCTURE_DOCUMENT_XML =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+  '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+  styledParagraph("Heading1", "Quarterly Report") +
+  plainParagraph("Revenue grew across every region this quarter.") +
+  styledParagraph("ListParagraph", "North region up", true) +
+  styledParagraph("ListParagraph", "South region flat", true) +
+  styledParagraph("ListParagraph", "West region down", true) +
+  STRUCTURE_TABLE_XML +
+  "<w:sectPr/></w:body></w:document>";
+
+/**
+ * Write the structured .docx archive: heading, prose, list and table.
+ *
+ * Six parts, because a heading and a bulleted list need them: the numbering part
+ * the list's `numPr` points at, the styles part that maps `Heading1` to the style
+ * NAME a converter matches, and the document-level relationships that reach both.
+ *
+ * @param filePath - Destination path.
+ */
+async function writeStructureDocx(filePath) {
+  const zip = new JSZip();
+  const entry = { date: FIXTURE_MTIME, createFolders: false };
+  zip.file("[Content_Types].xml", STRUCTURE_CONTENT_TYPES_XML, entry);
+  zip.file("_rels/.rels", STRUCTURE_PACKAGE_RELS_XML, entry);
+  zip.file("word/document.xml", STRUCTURE_DOCUMENT_XML, entry);
+  zip.file("word/_rels/document.xml.rels", STRUCTURE_DOCUMENT_RELS_XML, entry);
+  zip.file("word/numbering.xml", STRUCTURE_NUMBERING_XML, entry);
+  zip.file("word/styles.xml", STRUCTURE_STYLES_XML, entry);
+  const buffer = await zip.generateAsync({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+    compressionOptions: { level: 6 },
+  });
+  await writeFile(filePath, buffer);
+}
+
 /**
  * Write a minimal but valid .docx archive.
  *
@@ -327,22 +507,16 @@ const CORRUPT_DOCX_BYTES = Buffer.from(
 /** A truncated PDF: the magic header followed by garbage, about 45 bytes. */
 const CORRUPT_PDF_BYTES = Buffer.from("%PDF-1.4\ntrailing garbage, no objects, no xref\n%%EO", "latin1");
 
-/** Write every fixture, resolving each path next to this script. */
-async function main() {
-  const written = [];
-  const write = async (name, data) => {
-    await writeFile(path.join(HERE, name), data);
-    written.push(name);
-  };
-  // Registering the .docx names through this wrapper is what keeps the reported
-  // count derived: every fixture reaches `written` exactly once, from the one
-  // call that wrote it, instead of being re-pushed by hand afterwards.
-  const writeDocxFixture = async (name, paragraphs) => {
-    await writeDocx(path.join(HERE, name), paragraphs);
-    written.push(name);
-  };
-  await write("probe.md", PROBE_MD);
-  await write("probe.txt", PROBE_TXT);
+/**
+ * Write every derived PDF fixture through the `write(name, data)` sink.
+ *
+ * Extracted from `main` rather than left inline: the PDF block alone is longer than
+ * the house limit for one function, and each fixture carries a comment explaining
+ * what its text pins.
+ *
+ * @param {(name: string, data: Buffer) => Promise<void>} write - One-fixture sink.
+ */
+async function writePdfFixtures(write) {
   await write(
     "probe.pdf",
     buildPdf({
@@ -383,6 +557,31 @@ async function main() {
   );
   await write("encrypted.pdf", encryptedPdf());
   await write("corrupt.pdf", CORRUPT_PDF_BYTES);
+}
+
+/** Write every fixture, resolving each path from `OUT_DIR`. */
+async function main() {
+  const written = [];
+  const write = async (name, data) => {
+    await writeFile(path.join(OUT_DIR, name), data);
+    written.push(name);
+  };
+  // Registering the .docx names through this wrapper is what keeps the reported
+  // count derived: every fixture reaches `written` exactly once, from the one
+  // call that wrote it, instead of being re-pushed by hand afterwards.
+  const writeDocxFixture = async (name, paragraphs) => {
+    await writeDocx(path.join(OUT_DIR, name), paragraphs);
+    written.push(name);
+  };
+  // The structured archive has its own part set, so it registers through its own
+  // wrapper for the same reason: one call writes the file, one call counts it.
+  const writeStructureDocxFixture = async (name) => {
+    await writeStructureDocx(path.join(OUT_DIR, name));
+    written.push(name);
+  };
+  await write("probe.md", PROBE_MD);
+  await write("probe.txt", PROBE_TXT);
+  await writePdfFixtures(write);
   await writeDocxFixture("probe.docx", [
     "DOCX probe sentinel bravo",
     "DOCX probe sentinel foxtrot",
@@ -390,11 +589,12 @@ async function main() {
   // A valid archive whose main document part holds no text at all: the shape a
   // blank Word export has, and the DOCX half of the empty-extraction rule.
   await writeDocxFixture("empty.docx", []);
+  await writeStructureDocxFixture("structure.docx");
   await write("corrupt.docx", CORRUPT_DOCX_BYTES);
   await write("legacy.doc", LEGACY_DOC_BYTES);
   await write("unknown.xyz", UNKNOWN_XYZ_BYTES);
   await write("data.xlsx", DATA_XLSX_BYTES);
-  console.log(`wrote ${written.length} fixtures into ${HERE}`);
+  console.log(`wrote ${written.length} fixtures into ${OUT_DIR}`);
 }
 
 await main();
