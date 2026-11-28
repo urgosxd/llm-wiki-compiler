@@ -1,9 +1,13 @@
 # Ingest + lint contract — what a UI can actually draw
 
 Audience: the team building the graphical surface (AgentDocumentor). Source of truth: this
-repository at `f1f9114fdc93081744de4def75f6d8e672bdec00`. Every identifier, route, field, table,
-column and message below was re-opened in the file it cites; nothing here is inferred from a shape
-that "looks right".
+repository at `43ee11f633256127796b36f022334c629ed9c4db`, the last commit on this branch that touches
+`packages/`. Every identifier, route, field, table, column and message below was re-opened in the
+file it cites at that commit; nothing here is inferred from a shape that "looks right". Every later
+commit on this branch is documentation-only and therefore moves no source line: `git diff
+--name-only 43ee11f6..HEAD` names only `docs/ingest-lint-contract.md` and
+`odd/tasks/wiki-lint-after-compile.md`, so every citation below still resolves at the commit named
+here.
 
 **Citation convention, stated once:** every `path:line` names the **declaration line** of the
 identifier — the line its `export`/`const`/`function` keyword sits on, not the first line of its
@@ -293,7 +297,7 @@ mid-flight (§7). Entry points are in `packages/wiki/src/services/ingest/service
 | 4 | `extracting` | `service.ts:825` `enforceCharLimit` / `enforceMinContent` (`:826-827`) | none | min-size / limit error → `failed` | `failed` |
 | 5 | `preparing` | `service.ts:578`, then `tryWithOrdinaryMutationLock` (`:586`) | none | `LockBusyError` → `409 busy` — `"another mutation holds the lock for ${root}; retry"` (`packages/api/src/host/api-resolutions.ts:149`); inside the job it settles as `"Another mutation holds the project lock; retry."` (`packages/wiki/src/services/ingest/jobs/run.ts:556`) | `failed`, `compile: busy|skipped` |
 | 5b | authority | `service.ts:588` `resolveStackAuthority` | none | `StackAuthorityError` (no Stack named/resolved) | `failed` |
-| 5c | file branch | `service.ts:599` → `writeAsFiles` (`service.ts:485`) | none | cannot refuse: `classifierLintObservation` is wiki-origin, `proceed` by rule (`coordinator.ts:916-934` doc block) | `succeeded`/`unchanged`; `lint` is `{verdict:"proceed", findingsByThreat, findingCount, blocked:false}` |
+| 5c | file branch | `service.ts:599` → `writeAsFiles` (`service.ts:485`) | none | cannot refuse: `classifierLintObservation` is wiki-origin, `proceed` by rule (`coordinator.ts:909-929` doc block) | `succeeded`/`unchanged`; `lint` is `{verdict:"proceed", findingsByThreat, findingCount, blocked:false}` |
 | 6 | `committing` | `service.ts:600` → `ingestIntoStack` → `ingestDimensions` (`coordinator.ts:1160`) | **yes**: `db.transaction` at `coordinator.ts:491` inside `commitInOneTransaction` (declaration `:485`), tenant bound at `:493` via `select set_config('app.stack_id', ${stackId}, true)`; up to `MAX_TX_ATTEMPTS = 2` (`coordinator.ts:113`) | `IngestDimensionFailure`; `IngestBlockedByThreat` with `"ingest blocked: a high threat requires human review"` (`coordinator.ts:362-364`) or the structural sentence (`blocking-eligibility.ts:122-133`) | **both dimensions rolled back**; job `failed` |
 | 6a | wiki dimension commit | canonical order, `coordinator.ts:1101` `orderCanonically`; this `commit` also reports this document's wiki lint | inside | — | rolled back |
 | 6b | kg dimension commit | second (canonical order, wiki before kg) | inside | a `kg` finding with `threat: "HIGH"` → `IngestReviewRefusal` from `observationOf` (`coordinator.ts:906`) | rolled back |
@@ -876,7 +880,7 @@ export interface IngestLintObservation {
 ```
 
 No count, no `blocked`, no grouping by rule. `decision: "proceed"` beside a non-empty `findings`
-is normal and documented at `coordinator.ts:315-322`: the decision is computed over the `kg`-origin
+is normal and documented at `coordinator.ts:316-321`: the decision is computed over the `kg`-origin
 subset only, while `findings` carries the whole report.
 
 ### Blocking asymmetry, from the type side
@@ -919,7 +923,7 @@ create table if not exists wiki.ingest_job (
 The full `IngestJob` snapshot lives in `payload jsonb`; `ingest_status` and `compile_status` are
 promoted out for filtering. `payload.lint` is `JobLintState` when a linter observed the run — a
 classifier the caller supplied, or the `wiki` dimension reporting from its own `commit` — and
-**absent** otherwise (`types.ts:317-356`).
+**absent** otherwise (`IngestJob` is `types.ts:317-396`; the field itself is `types.ts:340`).
 
 **Written outside any dimension transaction, one own transaction per write.**
 `packages/wiki/src/services/ingest/jobs/job-store.ts:91-117` calls `withTenant(db, stackId, …)`,
@@ -932,7 +936,7 @@ forward (`job-store.ts:112-114`: `where ingest_job.updated_at <= excluded.update
 - **Survives**: the job row itself — written in its own transaction, after the dimension transaction
   ended (`run.ts:542` records the report, `:550-561` settles `status: "failed"` with `lint`).
 - **Rolls back**: every `wiki`/`kg` row written in `commitInOneTransaction`
-  (`coordinator.ts:485-509`) — both dimensions, one transaction, one rollback.
+  (`coordinator.ts:485-508`) — both dimensions, one transaction, one rollback.
 - A **held** refusal also writes a resolution record outside the tables
   (`service.ts:285` `createPendingResolution`, implemented as an atomic file write at
   `packages/wiki/src/services/resolution/pending-store.ts:319-344`), and returns its `pending.token`.
@@ -1368,9 +1372,9 @@ ingest job. A per-ingest "wiki lint" column can only ever show one rule's counts
 - `packages/wiki/src/services/ingest/jobs/registry.ts`, `durable-registry.ts`, `reaper.ts`
 - `packages/wiki/src/dimensions/coordinator.ts` — `MAX_TX_ATTEMPTS` (`:113`), classifier option
   (`:223`), `IngestLintObservation` (`:309`), failure class (`:334`), blocked message (`:362-364`),
-  `IngestBlockedByThreat` (`:381`), `commitInOneTransaction` (`:485-509`), `commitOrReport`
-  (`:693-724`), `judgeCompiledState` (`:877-887`), `observationOf` (`:905-910`),
-  `classifierLintObservation` (`:930`), `classifyFindingsOf` (`:952-963`),
+  `IngestBlockedByThreat` (`:381`), `commitInOneTransaction` (`:485-508`), `commitOrReport`
+  (`:693-724`), `judgeCompiledState` (`:877-887`), `observationOf` (`:904-908`),
+  `classifierLintObservation` (`:930`), `classifyFindingsOf` (`:952-964`),
   `stampClassifierFindings` (`:976-977`), `blockOnVerdict` (`:1013-1047`), the fold's `lintRan`
   (`:1189-1197`), `orderCanonically` (`:1101`), `ingestDimensions` (`:1160-1210`)
 - `packages/wiki/src/dimensions/blocking-eligibility.ts` — `BLOCKING_DIMENSIONS` (`:40`),
