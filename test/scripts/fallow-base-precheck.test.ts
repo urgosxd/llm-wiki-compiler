@@ -84,6 +84,20 @@ function scratchGateRepo(): string {
   return root;
 }
 
+/**
+ * Commit an unrelated root on its own branch and return to `main`.
+ *
+ * The orphan root shares no ancestor with `main`'s history, which is the shape a shallow or
+ * grafted checkout presents: the base ref RESOLVES, and `merge-base` against HEAD is empty.
+ */
+function unrelatedRoot(root: string): string {
+  gitAt(root, "checkout", "--quiet", "--orphan", "unrelated");
+  gitAt(root, "commit", "--quiet", "--allow-empty", "-m", "unrelated root");
+  const sha = rev(root, "HEAD");
+  gitAt(root, "checkout", "--quiet", "main");
+  return sha;
+}
+
 /** Run the copied gate in `root` with the stub analyzer emitting `report`, bounded in time. */
 function runGate(root: string, report: unknown, extraEnv: Record<string, string> = {}) {
   const reportPath = join(root, "report.json");
@@ -146,6 +160,36 @@ describe("Fallow vacuity precheck with an explicit FALLOW_BASE", () => {
   });
 });
 
+describe("Fallow vacuity precheck: a base that cannot be compared against", () => {
+  // Requirement 1 — an explicit base this checkout cannot resolve to a commit is a
+  // configuration error, not a degraded comparison: fatal, naming that ref, and the analyzer
+  // never runs, so no verdict line can be mistaken for a measurement.
+  it("fails non-zero naming an explicit base that does not resolve", () => {
+    const root = scratchGateRepo();
+    const missing = "no-such-base-branch";
+    const result = runGate(root, audit(missing, 3), { ...CI_STRICT, FALLOW_BASE: missing });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(missing);
+    expect(result.stderr).toContain("cannot resolve to a commit");
+    expect(result.stdout).not.toContain("introduced since");
+  });
+
+  // Requirement 2 — the ref RESOLVES but has no common ancestor with HEAD. The run is kept,
+  // and it must say out loud that it compared the whole tree instead of a changeset.
+  it("warns loudly when the base exists but shares no ancestor with HEAD", () => {
+    const root = scratchGateRepo();
+    const orphan = unrelatedRoot(root);
+    const result = runGate(root, audit(orphan, 3), { ...CI_STRICT, FALLOW_BASE: orphan });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain(`${orphan} exists but shares no common ancestor with HEAD`);
+    expect(result.stderr).toContain("WITHOUT --changed-since");
+    expect(result.stderr).toContain("the whole tree, not a changeset");
+    expect(result.stderr).toContain("Set FALLOW_BASE=<ref> to name the comparison explicitly");
+    expect(result.stderr).toContain("compared zero files");
+    expect(result.stdout).not.toContain("--changed-since");
+  });
+});
+
 // S3's other half: the message must name the ref the guard EVALUATED, and the unset path's text
 // must not drift while the explicit path learns a new name. Both are byte-level claims, so they
 // are asserted as such rather than as substrings of whichever ref a hardcoded comparison used.
@@ -155,7 +199,9 @@ describe("Fallow vacuity precheck: the ref the message names", () => {
     const root = scratchGateRepo();
     const head = rev(root, "HEAD");
     const strict = runGate(root, audit("main", 0), CI_STRICT);
-    expect(strict.stderr.split("\n").find((line) => line.startsWith("Fallow CI:"))).toBe(
+    // The degraded-path warning is now emitted on stderr too, so select the refusal line by its
+    // own prefix instead of by position; the byte-level claim below is unchanged.
+    expect(strict.stderr.split("\n").find((line) => line.startsWith("Fallow CI: refusing"))).toBe(
       `Fallow CI: refusing to run — refs/heads/main already contains everything this checkout has (merge-base(refs/heads/main, HEAD) is HEAD, ${head}), so the gate compared nothing and a pass would be a statement about nothing. Move local main to the real comparison base, or check out the branch you meant to gate.`,
     );
   });
