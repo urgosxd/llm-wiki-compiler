@@ -1,0 +1,55 @@
+# Main certification — `main` @ `94b3bf3a`
+
+Record of the root gate of record run on `main`'s tip `94b3bf3a` (`fix(api): house the retraction harness beside the host suites`), written from branch `docs/fallow-honesty-and-cors`.
+It certifies population and behaviour, not code health, and it names the two new-only health gates that are false-green by default.
+
+## What the run was
+
+`turbo run test --filter=//` — the root gate of record — on `94b3bf3a`, the tip of `main`.
+
+| measure | value |
+| --- | --- |
+| test files | 1209 |
+| tests | 8516 |
+| skipped | 5 |
+| turbo tasks | `1 successful` |
+| exit | 0 |
+
+Both tiers were genuinely exercised against a real pgvector container, so the database-backed suites ran rather than skipped.
+
+## What that certifies, and what it does not
+
+It certifies POPULATION AND BEHAVIOUR: that many files containing that many tests, that many of them skipped, and that one task green at exit 0.
+It does **NOT** certify code health. A green suite measures nothing about dead code, complexity, or duplication, and this record does not claim otherwise.
+
+## Both new-only health gates are false-green by default
+
+Neither gate refused on its default path. Both were green over zero compared files, which is the defect this record exists to name.
+
+`fallow:ci` (`package.json:44` -> `scripts/fallow-ci.sh`) resolves its base to `main` (`scripts/fallow-ci.sh:45`) and diffs HEAD against `git merge-base main HEAD` (`scripts/fallow-ci.sh:56`). At `main`'s own tip that merge-base IS HEAD, so the default path prints a warning (`scripts/fallow-ci.sh:95`) and lets the audit run, reporting `changed_files_count: 0` as a vacuous pass. It exits 2 only under the strict variable `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` (`scripts/fallow-ci.sh:91-95`, inside the guard opened at `:86`), which CI does set (`.github/workflows/ci.yml:279`). So: green over zero compared files unless the strict variable is set.
+
+`fallow:kg` (`package.json:45`) passes no base at all — no `--base`, no `--changed-since` — so on a branch it can only compare the tree with itself, `changed_files_count: 0` by construction. Also a vacuous pass.
+
+## The health of the delta, measured separately
+
+Because neither gate above can make the measurement, it was taken with the base named explicitly: `fallow audit --changed-since a64161dc` over `94b3bf3a` reports **59 changed files, 0 dead-code, 0 complexity, 0 duplication introduced**. It also reports 1 inherited dead-code finding and 74 inherited duplication groups; none of them belongs to these commits.
+
+The figure is reproducible only with its root, its configuration and its baselines named: `fallow --root packages/llmwiki-kg/ts -c packages/llmwiki-kg/ts/.fallowrc.json audit --format json --gate new-only --dead-code-baseline baselines/dead-code-baseline.json --health-baseline baselines/health-baseline.json --dupes-baseline baselines/dupes-baseline.json --changed-since a64161dc` — `fallow:kg`'s own flag set (`package.json:45`) with the one base it never passes added, the three baseline paths written relative to `--root` because that is where the tool resolves them, and the files themselves sitting in `packages/llmwiki-kg/ts/baselines/`. Those inputs decide the answer: without the three baseline flags the same base over the same root reports 52 inherited dead-code findings and 76 duplicate clone groups and fails the gate, counting 1 dead-code and 2 duplication findings as introduced, where this configuration reports 1 and 74 and passes; and run at this record's own commit rather than at `94b3bf3a` the same command reports `changed_files_count: 60` instead of 59, the extra file being this document.
+
+## Log
+
+- **L1** — the owner's instruction, verbatim:
+
+```markdown
+Create `odd/tasks/main-certification-94b3bf3a.md` as a standalone document. Reason: a certification is a property of `main`, not of E7. Burying it in the E7 log makes it unfindable for the next certification and gives no precedent for where the next one goes. Follow the repo's ODD shape (header, `## Specs` or an equivalent section, `## Log` last with L1 = the owner's instruction verbatim). It is a new file; nothing existing is rewritten.
+State in it: population and behaviour (1209 files / 8516 tests, 5 skipped, task 1 successful, both tiers genuinely exercised against a real pgvector container), and that it does NOT certify code health.
+```
+
+- **L2** — correction from verification, accepted by the owner:
+
+```markdown
+You are right: it does not refuse locally. It **warns and passes vacuously at `changed_files_count: 0`**, and exits 2 only under `FALLOW_CI_REQUIRE_DISTINCT_BASE=1` (`scripts/fallow-ci.sh:89-95`).
+That makes the record MORE severe, not less: **both gates were false-green by default**, not one false-green and one refusing. Write it that way — 'green over zero compared files unless the strict variable is set' is the defect. Do not describe the default path as a refusal.
+```
+
+- **L3** — correction on this document's own existence: the original instruction assumed an existing certification record to amend, but a history-wide search (`git log --all -S"94b3bf3a"`, empty) proved none was ever written, so this document creates one rather than amending one.
