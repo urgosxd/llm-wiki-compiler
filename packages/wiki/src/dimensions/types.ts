@@ -118,10 +118,12 @@ export type DimensionName = "wiki" | "kg";
  *
  * v4 added {@link CommittedWrite.findings}, and it is a contract change even though
  * the member is optional. Optional is a promise to the IMPLEMENTORS (a dimension with
- * no linter of its own keeps building its `CommittedWrite` unchanged); it is not a
- * promise to the coordinator, which must fold a report that is present and must not
- * mistake an absent one for a clean one. The two halves of the change only agree when
- * both are read from the same version, which is what this number is for.
+ * no linter of its own keeps building its `CommittedWrite` unchanged — and `wiki` is
+ * that dimension today: it contributes dimension-stamped findings to the ingest through
+ * the threat classifier and it cannot block, because `BLOCKING_DIMENSIONS` is `["kg"]`);
+ * it is not a promise to the coordinator, which must fold a report that is present and
+ * must not mistake an absent one for a clean one. The two halves of the change only agree
+ * when both are read from the same version, which is what this number is for.
  */
 export const DIMENSION_PORT_VERSION = 4 as const;
 

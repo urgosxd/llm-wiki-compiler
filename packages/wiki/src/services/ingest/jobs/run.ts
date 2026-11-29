@@ -33,8 +33,10 @@ import { LockBusyError } from "../../../utils/lock.js";
 import { compileAndReport } from "../../../compiler/index.js";
 import { threatOf, type DimensionsPort, type LintDecision, type Threat } from "@repo/foundation";
 import { IngestDimensionFailure } from "../../../dimensions/index.js";
+import { eligibleOf } from "../../../dimensions/blocking-eligibility.js";
 import { IngestBlockedByThreat } from "../../../dimensions/coordinator.js";
 import type { IngestLintObservation } from "../../../dimensions/coordinator.js";
+import type { StampedFinding } from "../../../dimensions/provenance.js";
 import type { Dimension, DimensionInput } from "../../../dimensions/index.js";
 import type { LintResult } from "../../../linter/types.js";
 import {
@@ -51,6 +53,7 @@ import type { JobRegistry } from "./registry.js";
 import type {
   AttemptRecord,
   CompileProgressReporter,
+  DimensionLintState,
   IngestJob,
   IngestJobObserver,
   IngestStageReporter,
@@ -437,23 +440,167 @@ function findingsByThreatOf(findings: readonly LintResult[]): Partial<Record<Thr
 }
 
 /**
+ * Group a record's findings by the dimension each one carries, and count the ones carrying none.
+ *
+ * This only GROUPS, it never infers: the stamp is already on every finding the fold produced —
+ * `recordCommit` stamps a dimension's own report with its `name`, `stampClassifierFindings` stamps
+ * the classifier's with `CLASSIFIER_DIMENSION` — so a bucket here is the provenance the run itself
+ * recorded. A finding with NO stamp is counted in `unstamped` and enters no bucket: redistributing it
+ * would invent the provenance the gate needs, and dropping it would lose a finding the run reported.
+ *
+ * The unstamped branch is defensively tolerant rather than presently reachable. The refusal arm's
+ * findings are `verdict.causes`, which `eligibleOf` (`dimensions/blocking-eligibility.ts`) already
+ * filtered by a stamped dimension, so a cause is always stamped; the settle arm's report is the
+ * coordinator's own stamped report. What would break that is a suppression hook answering with
+ * objects it rebuilt from nothing: `reconcileWithReport` (`dimensions/provenance.ts`) keeps such a
+ * survivor EXACTLY as the hook returned it, provenance included — no provenance — and it is still
+ * reported. Losing it here would be silent, which is what this branch prevents.
+ *
+ * @param findings - The record's findings, in the run's own order, each stamped or not.
+ * @returns One bucket per stamped dimension, in first-seen order, and the unstamped count.
+ */
+function findingsByDimensionOf(findings: readonly StampedFinding[]): {
+  readonly buckets: ReadonlyMap<DimensionName, readonly StampedFinding[]>;
+  readonly unstampedCount: number;
+} {
+  const buckets = new Map<DimensionName, StampedFinding[]>();
+  let unstampedCount = 0;
+  for (const finding of findings) {
+    const dimension = finding.dimension;
+    if (dimension === undefined) {
+      unstampedCount += 1;
+      continue;
+    }
+    const bucket = buckets.get(dimension);
+    if (bucket === undefined) buckets.set(dimension, [finding]);
+    else bucket.push(finding);
+  }
+  return { buckets, unstampedCount };
+}
+
+/**
+ * One dimension's lint state, from the findings it contributed and the entry its report settled with.
+ *
+ * ## A STAMPED FINDING OUTRANKS THE SKIP STATUS, and that precedence is the whole point
+ *
+ * A finding carries its origin because the run that produced it stamped it, so a finding stamped
+ * `wiki` is EVIDENCE that the wiki contributed, whatever the report says happened to the wiki
+ * dimension itself. The two facts answer different questions — the stamp says WHERE a finding came
+ * from, the report says WHETHER that dimension ran — and the stamp wins, because the alternative is
+ * the lie this payload exists to prevent: a zero entry carrying `skippedReason: "disabled"` while
+ * the aggregate beside it counts a finding the same dimension produced. That shape DROPS a finding
+ * (breaking `Σ byDimension[*] + unstampedCount === findingCount`) and it is reachable exactly as
+ * `LLMWIKI_DIMENSIONS=kg` with a supplied classifier is: the switch excludes the wiki dimension, and
+ * the classifier's findings are still wiki-origin. Moving such a finding to `unstampedCount` instead
+ * would be no better — it would discard the provenance the field exists to carry.
+ *
+ * So `skippedReason` is attached ONLY to a bucket with NO findings whose own report says it was
+ * skipped, which is what keeps its documented meaning: a reason means "it did not run", and a
+ * dimension that did not run cannot have produced a finding. A bucket with no findings and no skip
+ * status keeps zero counts and NO reason — "ran and found nothing" — and those two are the claims
+ * this record exists to keep apart.
+ *
+ * ## `blocked` is derived and is not a per-dimension verdict
+ *
+ * Two facts make it, and neither hardcodes a dimension name: `eligibleOf` is the one rule for which
+ * provenance may form a blocking verdict at all, so a dimension it does not carry answers `false` for
+ * the reason {@link DimensionLintState.blocked} documents — "not in the gate", never "it passed";
+ * and the run's own `refused` flag, because a dimension that MAY block only did block when the record
+ * beside it says the run was refused. Only a gate-participating dimension can reach `true`.
+ *
+ * @param findings - The findings this dimension is stamped on.
+ * @param outcome - The dimension's own report entry, or `undefined` for a dimension it does not name.
+ * @param refused - Whether the record beside this entry blocked the run.
+ * @returns The entry the job carries for that dimension.
+ */
+function dimensionLintStateOf(
+  findings: readonly StampedFinding[],
+  outcome: DimensionOutcome | undefined,
+  refused: boolean,
+): DimensionLintState {
+  const skipped = findings.length === 0 && outcome?.status === "skipped" ? outcome.reason : undefined;
+  return {
+    findingCount: findings.length,
+    findingsByThreat: findingsByThreatOf(findings),
+    blocked: refused && eligibleOf(findings).length > 0,
+    ...(skipped === undefined ? {} : { skippedReason: skipped }),
+  };
+}
+
+/**
+ * The per-dimension lint states one record carries, keyed by dimension.
+ *
+ * The report's OWN order is the iteration order, because the report already states one entry per
+ * known dimension in canonical order (`describeDimensionOutcomes`), and the record must not invent a
+ * second order beside it. A stamped dimension the report does not name is still accounted for rather
+ * than dropped — an entry with no report behind it is honest about having produced findings, whereas
+ * a lost bucket would break the reconciliation invariant.
+ *
+ * @param buckets - The findings grouped by the dimension stamped on them.
+ * @param outcomes - The dimension report that settled beside this record, absent when none exists.
+ * @param refused - Whether the record blocked the run.
+ * @returns One entry per dimension the report names, plus any dimension only the findings name.
+ */
+function byDimensionOf(
+  buckets: ReadonlyMap<DimensionName, readonly StampedFinding[]>,
+  outcomes: readonly DimensionOutcome[] | undefined,
+  refused: boolean,
+): Readonly<Partial<Record<DimensionName, DimensionLintState>>> {
+  const states: Partial<Record<DimensionName, DimensionLintState>> = {};
+  for (const outcome of outcomes ?? []) {
+    // A bucket carrying findings is emitted FROM those findings even when the report says the
+    // dimension was skipped; see `dimensionLintStateOf` for why the stamp outranks the status.
+    states[outcome.name] = dimensionLintStateOf(buckets.get(outcome.name) ?? [], outcome, refused);
+  }
+  for (const [name, findings] of buckets) {
+    if (states[name] === undefined) states[name] = dimensionLintStateOf(findings, undefined, refused);
+  }
+  return states;
+}
+
+/**
  * One lint record, from the decision a gate acted on and the findings it acted on.
+ *
+ * The aggregate members keep the meaning they already had (S4): the same reducer, the same total, the
+ * same `blocked`. `byDimension` and `unstampedCount` are ADDED beside them, so the reconciliation
+ * `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount` holds per threat bucket
+ * too — every finding the aggregate counts is in exactly one bucket or in the unstamped count.
  *
  * @param decision - The verdict's own decision.
  * @param findings - The findings that decision was computed from.
  * @param blocked - Whether that decision refused the run.
+ * @param dimensions - The dimension report that settled beside this record, absent when none exists.
  * @returns The record the job carries.
  */
 function lintStateFor(
   decision: LintDecision,
   findings: readonly LintResult[],
   blocked: boolean,
+  dimensions: readonly DimensionOutcome[] | undefined,
 ): JobLintState {
+  // The one place this aggregator has to see a provenance `LintResult` does not declare. The fold
+  // stamped it before the record was built, and `StampedFinding` is the shape that says so while
+  // tolerating its ABSENCE, so no signature outside this module changes. BOTH production callers
+  // satisfy it, and each by construction rather than by hope: a passing run passes
+  // `IngestLintObservation.findings`, which is typed `readonly LintResult[]` but is the fold's own
+  // output, every element a `DimensionFinding` stamped by `recordCommit` or by
+  // `stampClassifierFindings`; a refusal passes `IngestBlockedByThreat.verdict.causes`, the
+  // population `lintVerdict` computed over `eligibleOf`, which answers `false` for an unstamped
+  // finding (`dimensions/blocking-eligibility.ts:73-76`, applied at `:87-88`). The declared parameter
+  // stays `readonly LintResult[]` because `LintResult` declares no `dimension`, and widening it would
+  // make every producer of a lint result state a provenance it may not have.
+  const stamped = findings as readonly StampedFinding[];
+  const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
   return {
     verdict: decision,
     findingsByThreat: findingsByThreatOf(findings),
     findingCount: findings.length,
     blocked,
+    // Emitted whenever this aggregator ran: its presence is what marks a build that writes the field,
+    // so it is never omitted as a stand-in for "no dimension reported".
+    byDimension: byDimensionOf(buckets, dimensions, blocked),
+    // OMITTED rather than `0` when every finding carries a dimension — see `JobLintState`.
+    ...(unstampedCount === 0 ? {} : { unstampedCount }),
   };
 }
 
@@ -469,12 +616,17 @@ function lintStateFor(
  * would be the fabricated lint state {@link JobLintState} exists to prevent.
  *
  * @param error - The caught refusal.
+ * @param dimensions - The dimension report the refusal settled with, which names the dimensions that
+ *   ran and the ones it never reached.
  * @returns What the job records, or `undefined` when the verdict refused nothing.
  */
-function lintStateOf(error: IngestBlockedByThreat): JobLintState | undefined {
+function lintStateOf(
+  error: IngestBlockedByThreat,
+  dimensions: readonly DimensionOutcome[],
+): JobLintState | undefined {
   const { verdict } = error;
   if (verdict.decision === "proceed") return undefined;
-  return lintStateFor(verdict.decision, verdict.causes, true);
+  return lintStateFor(verdict.decision, verdict.causes, true, dimensions);
 }
 
 /**
@@ -486,11 +638,15 @@ function lintStateOf(error: IngestBlockedByThreat): JobLintState | undefined {
  * run" and "lint ran and found nothing" are the two facts this field exists to keep apart.
  *
  * @param observation - What the ingest service carried out, absent when no classifier ran.
+ * @param dimensions - The dimension report that settled beside it, absent when none exists.
  * @returns What the job records, or `undefined` when lint did not run.
  */
-function observedLintStateOf(observation: IngestLintObservation | undefined): JobLintState | undefined {
+function observedLintStateOf(
+  observation: IngestLintObservation | undefined,
+  dimensions: readonly DimensionOutcome[] | undefined,
+): JobLintState | undefined {
   if (observation === undefined) return undefined;
-  return lintStateFor(observation.decision, observation.findings, false);
+  return lintStateFor(observation.decision, observation.findings, false, dimensions);
 }
 
 /**
@@ -534,19 +690,21 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
     );
     recordReport(registry, job.id, ingested.dimensions, now);
     // The lint phase a passing run observed rides the settle, exactly as a refusal's does below.
-    settleIngestFromResult(registry, job.id, ingested.result.writeStatus, observedLintStateOf(ingested.lint), now());
+    const observed = observedLintStateOf(ingested.lint, ingested.dimensions);
+    settleIngestFromResult(registry, job.id, ingested.result.writeStatus, observed, now());
     await runCompileHalf(input, now, env, ingested.dimensions);
   } catch (error) {
     // The report is recorded BEFORE the settle, so the durable mirror that persists the next
     // transition already carries it. See `failureReportOf` for which report each failure gets.
-    recordReport(registry, job.id, failureReportOf(error, env), now);
+    const report = failureReportOf(error, env);
+    recordReport(registry, job.id, report, now);
     // Lock contention is the caller's retry signal, not a failure of the source:
     // nothing was written, so `failed` with the reason is the honest record.
     const busy = error instanceof LockBusyError;
     // The REFUSAL half of the lint phase; a settled run carries the same record from
     // `observedLintStateOf`. It rides this transition because a job that is `failed` and does not
     // yet say why lint was involved is a state no reader should be able to observe.
-    const lint = error instanceof IngestBlockedByThreat ? lintStateOf(error) : undefined;
+    const lint = error instanceof IngestBlockedByThreat ? lintStateOf(error, report) : undefined;
     registry.patchIngest(
       job.id,
       {
