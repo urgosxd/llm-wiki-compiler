@@ -203,7 +203,7 @@ function scratchGateRepo(branch: string): string {
   scratchRoots.push(root);
   mkdirSync(join(root, "scripts"), { recursive: true });
   mkdirSync(join(root, "node_modules", ".bin"), { recursive: true });
-  for (const name of ["fallow-ci.sh", "check-fallow-report.mjs"]) {
+  for (const name of ["fallow-ci.sh", "fallow-kg.sh", "check-fallow-report.mjs"]) {
     symlinkSync(join(REPO_ROOT, "scripts", name), join(root, "scripts", name));
   }
   writeFileSync(join(root, "node_modules", ".bin", "fallow"), '#!/usr/bin/env bash\ncat "$FAKE_REPORT"\n', { mode: 0o755 });
@@ -218,12 +218,17 @@ function commitOn(root: string, branch: string): void {
   gitAt(root, "commit", "--quiet", "--allow-empty", "-m", branch);
 }
 
-/** Run the real gate script in `root`, with the stub analyzer emitting `report`. */
-function runScript(root: string, report: unknown, extraEnv: Record<string, string> = {}) {
+/**
+ * Run one real gate script in `root`, with the stub analyzer emitting `report`.
+ *
+ * `script` defaults to the repo-wide gate, so the cases written for it keep working;
+ * the KG gate takes the same path and is selected by name.
+ */
+function runScript(root: string, report: unknown, extraEnv: Record<string, string> = {}, script = "scripts/fallow-ci.sh") {
   const reportPath = join(root, "report.json");
   writeFileSync(reportPath, JSON.stringify(report));
   const env = { ...process.env, FAKE_REPORT: reportPath, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`, ...extraEnv };
-  return spawnSync("bash", ["scripts/fallow-ci.sh"], { cwd: root, encoding: "utf8", env });
+  return spawnSync("bash", [script], { cwd: root, encoding: "utf8", env });
 }
 
 /** The env CI sets, and the only value that turns the vacuous base into a fatal error. */
@@ -280,6 +285,31 @@ describe("local Fallow gate: a base that is HEAD", () => {
 // The shape the equality wording got wrong: `main` holds commits this checkout does not, so
 // the two commits are NOT equal, and the gate has still compared nothing. The guard's subject
 // is merge-base(main, HEAD) == HEAD, never SHA equality (S7, S10).
+// A default base that can BE HEAD measures nothing: decided where git is, so it needs a
+// repository rather than a fixture. The stub analyzer keeps the run instant.
+describe("KG Fallow gate: a default base that can resolve to HEAD", () => {
+  it("measures against the remote-tracking base when HEAD is the branch the default named", () => {
+    const root = scratchGateRepo("main");
+    const rev = (ref: string) => execFileSync("git", ["rev-parse", ref], { cwd: root, encoding: "utf8" }).trim();
+    const recorded = rev("HEAD");
+    gitAt(root, "update-ref", "refs/remotes/origin/main", recorded);
+    gitAt(root, "commit", "--quiet", "--allow-empty", "-m", "past the recorded base");
+    const head = rev("HEAD");
+    // `FALLOW_BASE` empty is unset for `${FALLOW_BASE:-...}`, and immune to a host export.
+    const result = runScript(root, audit({ changed_files_count: 2 }), { FALLOW_BASE: "" }, "scripts/fallow-kg.sh");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`--changed-since ${recorded}`);
+    expect(result.stdout).not.toContain(head);
+  });
+
+  it("keeps the remote-tracking default shape in both gates, never a bare local ref", () => {
+    for (const script of ["scripts/fallow-ci.sh", "scripts/fallow-kg.sh"]) {
+      expect(readFileSync(script, "utf8")).toContain('BASE_REF="${FALLOW_BASE:-${BASE_REMOTE}/main}"');
+    }
+    expect(readFileSync("scripts/fallow-kg.sh", "utf8")).not.toMatch(/FALLOW_BASE:-main\}/);
+  });
+});
+
 describe("local Fallow gate: local main ahead of HEAD", () => {
   it("refuses when local main is AHEAD of HEAD, because merge-base(main, HEAD) is still HEAD", () => {
     const result = runScript(mainAheadOfHead(), audit(), CI_STRICT);

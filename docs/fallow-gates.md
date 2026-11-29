@@ -149,7 +149,8 @@ root-relative.
 scoped to the package, with the three baselines applied, the base forwarded as
 `--changed-since <resolved base>`, and the shared report gate
 (`scripts/check-fallow-report.mjs`) deciding the exit code. The base is `FALLOW_BASE`
-when set, otherwise the merge-base of local `main` with `HEAD` — see "Where `audit`
+when set, otherwise the merge-base of the remote-tracking `${BASE_REMOTE}/main`
+(`upstream` when configured, otherwise `origin`) with `HEAD` — see "Where `audit`
 gets its base" below.
 
 ### What "new" means under the shipped invocation
@@ -255,8 +256,10 @@ turned the gate red on an untouched tree for reasons nobody can fix. **That is n
 longer the state, and the reason it changed is recorded below:** `origin/main` now
 reads `8955d061`, identical to local `main`, which is exactly what expired the
 decision that CI could not have a role — see "A developer-machine gate that CI now
-runs too". The rule itself has not moved: the base is still the local default
-branch, in CI and on a laptop alike.
+runs too". The rule itself has not moved: the base is still a default branch, never the
+branch under test — local `main` inside the analyzer's own resolution, and the
+remote-tracking `${BASE_REMOTE}/main` that both gate scripts resolve before calling it,
+so that a checkout standing on `main` still names a base that is not `HEAD`.
 
 The commands below are reproducible; their countable output is not. Anything that
 counts commits (`8203862..HEAD`, `8203862..main`) or changed files
