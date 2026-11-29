@@ -109,9 +109,16 @@ So the pair discriminates in both directions: too wide is caught by the twin, to
 
 ### Named gaps, recorded and not built
 
-- **CORS.** The KG app runs `cors` before its routers; the intercepted response does not. Reusing it would mean a general Express-middleware-over-raw-response runner, which is new machinery for a server-to-server, api-key-guarded route, so it was not built. A browser caller that relied on the graph app's CORS headers on this exact path loses them.
 - **The one cast.** `tx as unknown as ForgetHandle` (`packages/api/src/host/api-source-retraction.ts:192-193`) has no real type available: `forgetDocumentRows` names the concrete drizzle handle while the transaction seam types `DatabaseHandle`, and the value IS a drizzle transaction at runtime — the same widening `withTenant` performs in the opposite direction (`packages/wiki/src/dimensions/wiki/page-store.ts:186`).
 - **A trailing slash.** `DELETE /stacks/:id/sources/` (empty remainder) does not match the route's shape, so it falls through to the KG app's 404 instead of a named `400`. Known behaviour, not a defect of the guard.
+
+### The absent CORS headers on this route — a restriction, not a defect
+
+The retraction route answers with no `Access-Control-*` header, and that is a decision rather than a bug. The request is claimed at `packages/api/src/host/server.ts:657-658` — `dispatch(req, res)` runs only when `claimSourceRetractionRoute` declines — before the `/stacks` hand-off to the graph app at `:633` -> `:636` (`graph(req, res)`), because `"/stacks"` is one of `GRAPH_PATH_PREFIXES` (`:728-736`, the member at `:731`). Sibling `/stacks/*` requests do enter that app and do carry the header: its hand-written middleware is `packages/llmwiki-kg/ts/src/server.ts:70`, sets the literal `*` at `:87` when the request carries an `Origin`, and is installed by `installMiddleware` at `:190-193`. Nothing on either path ever sets `Access-Control-Allow-Credentials`, and the retraction handler adds no header of its own.
+
+Not fixing it is deliberate: this repository has ZERO browser consumers of `/stacks/*`. The viewer assets fetch only same-origin `/api/*` — `/api/graph`, `/api/health`, `/api/index`, `/api/pages`, `/api/reviews`, `/api/search`, `/api/workflow-runs`, `/api/workflows/...` — and not one of them resolves to `/stacks`. Adding CORS here would be defence with no client to defend.
+
+Consequence for whoever comes next: if a browser client ever consumes `/stacks/*`, this route will be the only one that does not work. Whoever writes that client must ADD a test pinning the difference, because nothing today asserts the absent header on `DELETE /stacks/:stackId/sources/:identity`; the only nearby pin, `test/viewer-server-security.test.ts:102`, asserts `Access-Control-Allow-Origin` is null on the viewer's GET routes and never touches this path.
 
 ### Closing evidence
 
@@ -128,7 +135,7 @@ The RED that started it was exactly the defect those probes describe: `expected 
 **Deferred, not passing.** Every post-commit gate stays deferred by L4. `pnpm run gates:static` reports `fallow:ci failed (exit 1)` and that leg is VACUOUS, not red on a finding: `scripts/fallow-ci.sh` audits the commit CHANGESET against `origin/main`'s merge-base and fails closed when the base IS HEAD — with no commit there is nothing to compare. The other five legs are green (`tsc`, `typecheck:kg`, `typecheck:tests`, `fallow:kg`, `lint`), and the whole command therefore exits `1` on that one deferred leg.
 
 **Two notes carried forward.**
-- CORS is a NAMED behavioural difference from base on this path: the KG app runs `cors` before its routers, and the intercepted response does not. Closing it needs a general Express-middleware runner over a raw response, which is machinery this slice deliberately did not build; a browser caller relying on the graph app's CORS headers for this exact path loses them.
+- CORS on this path is a RESTRICTION, not a gap: the KG app runs `cors` before its routers and the intercepted response does not, which is set out in full above under "The absent CORS headers on this route — a restriction, not a defect". A browser caller relying on the graph app's CORS headers for this exact path is the one client shape that will not work.
 - `packages/api/src/host/server.ts` now sits at **399 of the 400** effective lines the ratchet allows (928 lines total, 399 non-comment). The next edit there must RECLAIM a line rather than add one; this slice already paid for its interception by extracting the dispatcher body into `dispatch` so the claim adds one line to a short arrow instead of one line to a function at the limit.
 
 ### The sibling-path defect — fixed in one door of three
