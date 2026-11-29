@@ -266,6 +266,89 @@ export interface DimensionLintState {
 }
 
 /**
+ * One finding, in the shape a LIST needs: what it is, how grave, where, and the sentence.
+ *
+ * ## Why this is narrower than either dimension's own finding type
+ *
+ * A job is a wire record with no size bound (see {@link DimensionFindingsPage}), so the shape here is
+ * trimmed to what a panel renders and nothing else. Dropped on purpose, and they stay dropped:
+ * `engine`, `assumption`, `confidence`, `classification`, `severityBand`, `explanation`, `id` and
+ * `tier`. A list needs none of them. `engine`/`assumption`/`tier` answer how far to trust a finding
+ * and that question was already answered by whoever produced it; `confidence`, `classification` and
+ * `severityBand` are a judgement's own inputs, useful to the analyst and never to a list; `id` is
+ * the handle a RESOLUTION surface names one finding by, and resolution does not exist on this
+ * record; `explanation` is a paragraph, and a page of two hundred paragraphs is a different
+ * artefact from a page of two hundred findings.
+ *
+ * ## One substrate, and the graph's arrives PACKED
+ *
+ * A `JobLintFinding` carries exactly ONE substrate: `file`, with an optional `line`. A wiki finding
+ * names the page it judged, so that is its identity outright. A graph finding judges a row, and a row
+ * has no file — so its substrate reaches this record packed INTO `file` as `class:subject`, because
+ * that is what the port produces today (`packages/wiki/src/dimensions/kg/index.ts`, `portFindings`).
+ * Consumers therefore read one string and, for a graph finding, cannot tell a table from a path
+ * without parsing it.
+ *
+ * `subject` and `class` as separate members are DELIBERATELY NOT declared here: nothing populates
+ * them across this port, and an unpopulated field is a promise the wire does not keep. Separating
+ * them is a named follow-up that would change what `file` contains for KG findings — other readers
+ * may parse it, so it is a decision with its own blast radius and not a rename
+ * (`odd/tasks/job-lint-findings-detail.md`, FU1). Absent means the finding states no substrate at
+ * all, never "empty": no key is written with an `undefined` value.
+ *
+ * ## `threat` is always here, and is never the raw field
+ *
+ * Materialized through `threatOf` (`@repo/foundation`), the one place an absent `threat` takes the
+ * default its severity implies — so a consumer of this record never has to know that rule, and
+ * never sees a finding with no threat class at all.
+ */
+export interface JobLintFinding {
+  /** The rule's stable id, e.g. `A6` or `kg.type-undeclared`. */
+  readonly rule: string;
+  /** How loud the finding is. Not how grave: see {@link JobLintFinding.threat}. */
+  readonly severity: "error" | "warning" | "info";
+  /** How much it threatens the ingest, materialized; required, so no reader resolves the default. */
+  readonly threat: Threat;
+  /** What the rule found, in its own sentence. */
+  readonly message: string;
+  /** The page this finding judged — the wiki substrate, and the graph's packed `class:subject`. */
+  readonly file?: string;
+  /** The line within {@link JobLintFinding.file}, when the rule stated one. */
+  readonly line?: number;
+}
+
+/**
+ * One dimension's findings, as the job carries them: ALREADY ordered and ALREADY capped.
+ *
+ * ## Why the cap exists at all
+ *
+ * `wiki.ingest_job.payload` has no size bound — no TTL, no row cap, no byte cap (`job-store.ts`,
+ * `reaper.ts`) — so this cap is the ONLY bound on what a single job can add to that table. It is
+ * 200 rather than 50 because the real job that motivated the field carries 118 findings, and a
+ * bound the observed case cannot fit under would clip the very panel this record exists for.
+ *
+ * ## Why `truncated` and `omittedCount` are two members and not one
+ *
+ * `truncated` alone says something was dropped, which is not enough to render anything honest;
+ * `omittedCount` alone makes a reader compare against a count that lives in another field. Together
+ * they let a client write "showing 200 of N" without recomputing `N`, and the pair is asserted
+ * against `byDimension[d].findingCount` in the tests and in any client that reads this page.
+ *
+ * ## `omittedCount: 0` when nothing was dropped
+ *
+ * `0` here IS a measurement — nothing was left out — unlike an absent count elsewhere on this
+ * record, which means nobody measured. It is required and always present for that reason.
+ */
+export interface DimensionFindingsPage {
+  /** The findings, ordered by threat descending, then rule, then `file`. Capped. */
+  readonly findings: readonly JobLintFinding[];
+  /** Whether the cap dropped anything from the END of the ordered list. */
+  readonly truncated: boolean;
+  /** How many of the dimension's findings the cap dropped; `0` when it dropped none. */
+  readonly omittedCount: number;
+}
+
+/**
  * The lint phase's own outcome, carried on a job whenever a classifier OBSERVED the run.
  *
  * ## What presence means now, and what absence still means
@@ -374,6 +457,54 @@ export interface JobLintState {
    * from a record that names some OTHER dimension is emitted by no producer today.
    */
   readonly byDimension?: Readonly<Partial<Record<DimensionName, DimensionLintState>>>;
+  /**
+   * The findings THEMSELVES, per dimension: ordered by the producer, capped by the producer.
+   *
+   * `byDimension` answers "how much did this dimension find" and cannot answer "which findings"; this
+   * is that answer, and it arrives BESIDE the bucket rather than widening it, so the counts keep the
+   * meaning they already had.
+   *
+   * ## Ordering and the cap are ONE operation, and both live in the producer
+   *
+   * Threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule` ascending, then `file` ascending,
+   * all by CODE UNIT and never by `localeCompare` — the order is a property of the data
+   * and must not move with a locale. The cap keeps the first
+   * `MAX_FINDINGS_PER_DIMENSION` findings of that order and counts the rest in `omittedCount`.
+   *
+   * The reason both live here and not in a client: a client that sorts a capped list is not showing
+   * the fifty most severe — it is showing the first fifty that arrived, then sorted. Ordering after
+   * a cap is a different list, and no client can recover the one that was thrown away.
+   *
+   * ## Key presence follows the same rule as `byDimension`, with one addition
+   *
+   * An ABSENT `findingsByDimension` means this build predates the field, never "no findings". Inside
+   * a present record, a dimension gets a page when it RAN — and NO KEY AT ALL when it did not run,
+   * because an entry carrying `skippedReason` beside a page reading
+   * `{ findings: [], truncated: false, omittedCount: 0 }` is a present key that LIES: it says nobody
+   * found anything where the truth is that nobody looked. A dimension that ran and found nothing DOES
+   * get a page with no findings, and says so with an empty `findings`.
+   *
+   * ## The invariant, and where it must NOT live
+   *
+   * Per dimension, whenever a page is present:
+   * `findings.length + omittedCount === byDimension[d].findingCount`. It is ASSERTED in the tests and
+   * enforced in any client that reads the page — and it is never asserted or thrown in the producer,
+   * because a producer that throws on a reporting inconsistency turns a wrong panel into a lost
+   * ingest.
+   *
+   * ## The refusal arm is a DECLARED asymmetry, not a silent one
+   *
+   * A refused run's record is built from `verdict.causes`, the blocking-eligible subset of the report
+   * (today the `kg` origin alone). So a refused job carries a `wiki` page that is EMPTY BY
+   * CONSTRUCTION — not because the wiki found nothing, but because only the causes were passed to
+   * this record. A client must not read that page as "the wiki was clean" on a refusal. The asymmetry
+   * is pinned in the tests and is out of this field's scope to fix; what a refusal's wiki findings
+   * were is a question for the report, not for the job.
+   *
+   * OPTIONAL for the reason {@link JobLintState.byDimension} is: the store persists this record whole,
+   * so rows written before the field existed must read back as they always did.
+   */
+  readonly findingsByDimension?: Readonly<Partial<Record<DimensionName, DimensionFindingsPage>>>;
   /**
    * How many of this record's findings carried NO stamped dimension.
    *
