@@ -402,11 +402,14 @@ describe("the aggregate keeps the meaning it already had (S4)", () => {
     expect(lint.blocked).toBe(true);
     expect(lint.findingCount).toBe(1);
     expect(lint.findingsByThreat).toEqual({ HIGH: 1 });
-    // ADDITIVE, stated as the whole key set: nothing else arrived beside the two new members.
+    // ADDITIVE, stated as the whole key set: nothing else arrived beside the two new members, and
+    // `findingsByDimension` is the second of them — the pages themselves, asserted in
+    // `test/services/ingest-job-lint-findings.test.ts`, are present on this refusal too.
     expect(Object.keys(lint).sort()).toEqual([
       "blocked",
       "byDimension",
       "findingCount",
+      "findingsByDimension",
       "findingsByThreat",
       "verdict",
     ]);

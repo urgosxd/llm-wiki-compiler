@@ -953,9 +953,10 @@ forward (`job-store.ts:112-114`: `where ingest_job.updated_at <= excluded.update
 
 ### What is computed and discarded
 
-**Per-dimension lint *findings* are never persisted; per-dimension *counts* now are.** What is
-written is the aggregate scalars plus, additively, one count-bearing entry per dimension,
-`packages/wiki/src/services/ingest/jobs/run.ts:566-588`:
+**Per-dimension lint *counts* are persisted, and — since `findingsByDimension` — a TRIMMED, CAPPED
+page of the findings themselves.** What is written is the aggregate scalars plus, additively, one
+count-bearing entry per dimension and one bounded page per dimension,
+`packages/wiki/src/services/ingest/jobs/run.ts:711-747`:
 
 ```ts
 function lintStateFor(
@@ -966,23 +967,26 @@ function lintStateFor(
 ): JobLintState {
   const stamped = findings as readonly StampedFinding[];
   const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
+  const byDimension = byDimensionOf(buckets, dimensions, blocked);
   return {
     verdict: decision,
     findingsByThreat: findingsByThreatOf(findings),
     findingCount: findings.length,
     blocked,
-    byDimension: byDimensionOf(buckets, dimensions, blocked),
+    byDimension,
+    findingsByDimension: findingsPagesOf(buckets, byDimension),
     ...(unstampedCount === 0 ? {} : { unstampedCount }),
   };
 }
 ```
 
-`JobLintState` (`types.ts:296-385`): `verdict: LintDecision`; `findingsByThreat:
+`JobLintState` (`types.ts:375-516`): `verdict: LintDecision`; `findingsByThreat:
 Readonly<Partial<Record<Threat, number>>>`; `findingCount: number`; `blocked: boolean`; and, added
 beside those four and not changing any of them, `byDimension?: Readonly<Partial<Record<DimensionName,
-DimensionLintState>>>` and `unstampedCount?: number`. An absent threat level means **not observed**,
-never zero (`types.ts:306-324`), and the record's presence versus absence is the only way to tell
-"lint ran and found nothing" from "lint did not run" (`types.ts:268-295`).
+DimensionLintState>>>`, `unstampedCount?: number` and `findingsByDimension?: Readonly<Partial<Record<
+DimensionName, DimensionFindingsPage>>>`. An absent threat level means **not observed**,
+never zero (`types.ts:386-403`), and the record's presence versus absence is the only way to tell
+"lint ran and found nothing" from "lint did not run" (`types.ts:350-374`).
 
 **`byDimension`, exactly as measured:**
 
@@ -1015,11 +1019,63 @@ never zero (`types.ts:306-324`), and the record's presence versus absence is the
   same sum per threat bucket for the STAMPED findings (an unstamped finding's own class is not on the
   wire). `unstampedCount` is omitted when nothing is unstamped, never written as `0`.
 
-So, on the wiki ingest path, the following are **computed and discarded**: every `rule` string,
-every `message`, every `file`/`line` (including the ported `"entity:…"` subject), every commit to
-`confidence`/`tier`/`engine`, and the `causes` tuple of any verdict. What survives: **the verdict
-string, counts per threat level, a total, a boolean, and — since `byDimension` — a count per
-dimension.**
+**`findingsByDimension`, exactly as measured:**
+
+The field that answers the question the counts cannot. `byDimension` says how much a dimension found;
+this says WHICH findings — and it arrives BESIDE the buckets rather than widening them, so every
+count keeps the meaning above. `DimensionFindingsPage` (`types.ts:338-345`) is `{ findings,
+truncated, omittedCount }`.
+
+- `findings` is the list, in the trimmed shape `JobLintFinding` (`types.ts:297-314`): `rule`,
+  `severity`, `threat`, `message`, `file` and an optional `line` — ONE substrate and no more. A graph
+  finding's substrate arrives PACKED into `file` as `class:subject`, because that is what the port
+  produces (`portFindings`, `packages/wiki/src/dimensions/kg/index.ts:883`), so a consumer holding a
+  graph finding cannot tell its table from a path without parsing that string. `subject` and `class`
+  are NOT declared beside it on purpose: nothing populates them across this port, and an unpopulated
+  field is a promise the wire does not keep — separating them is the named follow-up FU1
+  (`odd/tasks/job-lint-findings-detail.md`). `threat` is MATERIALIZED
+  through `threatOf` (`@repo/foundation`), never copied raw, so a reader never fills the default a
+  finding's severity implies. Dropped on purpose and staying dropped: `engine`, `assumption`,
+  `confidence`, `classification`, `severityBand`, `explanation`, `id`, `tier` — a list needs none of
+  them.
+- `truncated` says the cap dropped something; `omittedCount` says how much, and it is `0` — a
+  MEASUREMENT, not an omission — on a page that fits. Together they let a client render "showing 200
+  of N" from `byDimension[d].findingCount`, without recomputing N.
+- **Key presence follows `byDimension`, with one addition.** `findingsByDimension` **absent** = the
+  build predates the field, never "empty". Inside a present record a dimension gets a page when it
+  RAN, and **no key at all** when it did not: a page of `{ findings: [], truncated: false,
+  omittedCount: 0 }` beside a `skippedReason` is a present key that LIES — it says nothing was found
+  where the truth is that nothing looked. A dimension that ran and found nothing keeps its page, and
+  it is empty because there is nothing to list.
+- **Ordering happens in the PRODUCER, before the cap, and the two are one operation**
+  (`findingsPageOf`, `run.ts:664-669`): threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule`
+  ascending, then `file` ascending, every comparison by CODE UNIT and never by
+  `localeCompare`. A client that sorts a capped list is not showing the most severe N — it is showing
+  the first N that arrived, then sorted, and the rest were dropped before anything could order them.
+- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `run.ts:573`), applied to the head of
+  the ORDERED list, and it is the only bound on what a single job can add to `wiki.ingest_job.payload`:
+  that table has no TTL, no row cap and no byte cap (`job-store.ts`, `reaper.ts`). 200 rather than 50
+  because the real job that motivated the field carries 118 findings, which must arrive whole.
+- **Measured, not estimated** — `JSON.stringify` of the page the real producer emitted, counted with
+  `Buffer.byteLength` in the test process (`test/services/ingest-job-lint-findings.test.ts`): **50
+  findings → 6,540 B; 118 → 15,399 B; 200 → 26,141 B.** About 131 B per finding, on the larger of the
+  two substrates (the measured findings carry a `line`; a graph row carries none).
+- Reconciliation: `findings.length + omittedCount === byDimension[d].findingCount`, for every page
+  present. It is ASSERTED in the tests and belongs in any client that reads the page. It is never
+  asserted, thrown or repaired in the producer: a producer that throws on a reporting inconsistency
+  turns a wrong panel into a lost ingest.
+- **The refusal arm is a declared asymmetry.** A refused run's record is built from `verdict.causes`
+  — the blocking-eligible subset, which is `kg` alone (`BLOCKING_DIMENSIONS`) — so a refused job
+  carries a `wiki` page that is EMPTY BY CONSTRUCTION, not because the wiki found nothing. A client
+  must not render that page as "the wiki was clean" on a refusal.
+
+So, on the wiki ingest path, what is still **computed and discarded** is the part a list has no use
+for: every commit to `engine`/`assumption`/`tier`, every `confidence`/`classification`/`severityBand`,
+every `explanation`, every finding `id` (the handle a resolution surface names one finding by, and
+resolution does not exist on this record), and the `causes` tuple of any verdict. What survives: **the
+verdict string, counts per threat level, a total, a boolean, a count per dimension since
+`byDimension`, and — since `findingsByDimension` — the findings themselves, trimmed and capped at 200
+per dimension.**
 
 The only per-rule / per-file aggregate that ever persists is the *whole-corpus lint cache*, and it
 is a different thing: `wiki.lint_cache` (`migration_wiki_small_markers.sql:46-63`) with columns
@@ -1110,9 +1166,11 @@ denominator exists, the attempt list, and a post-hoc per-dimension outcome plus 
 
 **Gap 1 — no per-dimension lint content, ever. — CLOSED by `JobLintState.byDimension`.**
 The per-dimension breakdown now exists: one entry per dimension with that dimension's own
-`findingCount` and `findingsByThreat` (documented in §5). What it still cannot say is *which rule*
-fired — there is no per-rule count and no per-dimension `verdict` — so the panel it unblocks is a
-per-dimension count, not a per-dimension rule list.
+`findingCount` and `findingsByThreat` (documented in §5). What `byDimension` cannot say is *which
+rule* fired — it carries counts, not a rule list — and that half is closed additively by
+`findingsByDimension` (§5): the findings themselves, ordered, capped at 200 per dimension, each
+naming its rule. There is still **no per-dimension `verdict`**, deliberately: nothing in the process
+computes one.
 
 **Gap 2 — no lint before settle.**
 Blocks: a live lint badge during the ingest. `payload.lint` is written only at the two settle

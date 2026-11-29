@@ -53,10 +53,12 @@ import type { JobRegistry } from "./registry.js";
 import type {
   AttemptRecord,
   CompileProgressReporter,
+  DimensionFindingsPage,
   DimensionLintState,
   IngestJob,
   IngestJobObserver,
   IngestStageReporter,
+  JobLintFinding,
   JobLintState,
 } from "./types.js";
 
@@ -559,12 +561,137 @@ function byDimensionOf(
 }
 
 /**
+ * How many findings one dimension's page keeps before the rest are counted instead.
+ *
+ * 200 rather than 50 because the real job that motivated this field carries 118 findings, and a
+ * bound the observed case cannot fit under would clip the panel the field exists for.
+ *
+ * Why a cap exists at all: `wiki.ingest_job.payload` has no size bound — no TTL, no row cap, no byte
+ * cap (`job-store.ts`, `reaper.ts`) — so this cap is the ONLY bound on what a single job can add to
+ * that table.
+ */
+const MAX_FINDINGS_PER_DIMENSION = 200;
+
+/**
+ * How threats rank when a page is ordered: `HIGH` first, `LOW` last.
+ *
+ * A tuple rather than a derived comparison, because the order is a decision about gravity and not
+ * about spelling — code-unit order would put `HIGH` after `LOW`.
+ */
+const THREAT_ORDER: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
+
+/**
+ * Compare two strings by CODE UNIT, so a page's order is a property of the data, never of a locale.
+ *
+ * @param left - First string.
+ * @param right - Second string.
+ * @returns A negative, zero or positive number, as a comparator requires.
+ */
+const compareText = (left: string, right: string): number =>
+  left === right ? 0 : left < right ? -1 : 1;
+
+/**
+ * One finding as a job's page carries it: the trimmed shape, with every optional key PRESENT or ABSENT.
+ *
+ * ## Why the substrate is COPIED and never decomposed
+ *
+ * `file` is the whole substrate this record carries, and for a graph finding it arrives already packed
+ * as `class:subject` by the port (`dimensions/kg/index.ts`, `portFindings`). This function neither
+ * parses that string into `subject`/`class` nor invents one from a rule name or an id: a list records
+ * what it was handed, and separating the two is the follow-up named in `JobLintFinding`'s doc comment,
+ * not a transcription this layer may perform on the way through.
+ *
+ * `threat` is the one member that is RESOLVED rather than copied: an absent value means "the default
+ * for my severity", so a page reading the raw field would call every shipped finding threatless.
+ *
+ * @param finding - One finding of the record's report.
+ * @returns Its trimmed shape, with no key whose value is `undefined`.
+ */
+function jobLintFindingOf(finding: LintResult): JobLintFinding {
+  return {
+    rule: finding.rule,
+    severity: finding.severity,
+    threat: threatOf(finding),
+    message: finding.message,
+    ...(typeof finding.file === "string" ? { file: finding.file } : {}),
+    ...(typeof finding.line === "number" ? { line: finding.line } : {}),
+  };
+}
+
+/**
+ * Order two findings for a page: threat descending, then rule, then file.
+ *
+ * Every comparison is code unit. A finding carrying no `file` falls to the empty string rather than
+ * being treated as unsortable: the two keys before it have already decided, and an empty key keeps
+ * the order deterministic instead of leaving it to the input's own sequence.
+ *
+ * @param left - First finding.
+ * @param right - Second finding.
+ * @returns A negative, zero or positive number, as a comparator requires.
+ */
+function compareJobLintFindings(left: JobLintFinding, right: JobLintFinding): number {
+  return (
+    THREAT_ORDER.indexOf(left.threat) - THREAT_ORDER.indexOf(right.threat) ||
+    compareText(left.rule, right.rule) ||
+    compareText(left.file ?? "", right.file ?? "")
+  );
+}
+
+/**
+ * One dimension's page: its findings, ordered FIRST and capped second.
+ *
+ * Ordering and capping are ONE operation and must live together, because a client that sorts a
+ * capped list is not showing the fifty most severe — it is showing the first fifty that arrived,
+ * then sorted. The cap keeps the head of the ORDERED list, so what it drops is always the least
+ * grave of what the dimension found, and `omittedCount` is the exact size of that loss.
+ *
+ * No assertion lives here and none may be added: a producer that throws on a reporting
+ * inconsistency turns a wrong panel into a lost ingest. The reconciliation against
+ * `byDimension[d].findingCount` is asserted in the tests and in any client that reads the page.
+ *
+ * @param findings - The findings this dimension is stamped on, in the run's own order.
+ * @returns The page the job carries for that dimension.
+ */
+function findingsPageOf(findings: readonly StampedFinding[]): DimensionFindingsPage {
+  const ordered = findings.map(jobLintFindingOf).sort(compareJobLintFindings);
+  const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
+  const omittedCount = ordered.length - kept.length;
+  return { findings: kept, truncated: omittedCount > 0, omittedCount };
+}
+
+/**
+ * The findings pages a record carries, one per dimension that RAN.
+ *
+ * The report's own order is the iteration order, inherited from {@link byDimensionOf} so this record
+ * invents no second order beside it. A dimension carrying `skippedReason` gets NO page at all: an
+ * empty page beside a reason would be a present key claiming "nothing was found" where the truth is
+ * that nothing looked. A dimension that RAN and found nothing keeps its page, and it is empty
+ * because there is nothing to list.
+ *
+ * @param buckets - The findings grouped by the dimension stamped on them.
+ * @param byDimension - The buckets this record already carries, whose presence rules the pages.
+ * @returns One page per dimension that ran, and no key for one that did not.
+ */
+function findingsPagesOf(
+  buckets: ReadonlyMap<DimensionName, readonly StampedFinding[]>,
+  byDimension: Readonly<Partial<Record<DimensionName, DimensionLintState>>>,
+): Partial<Record<DimensionName, DimensionFindingsPage>> {
+  const pages: Partial<Record<DimensionName, DimensionFindingsPage>> = {};
+  for (const [name, entry] of Object.entries(byDimension) as [DimensionName, DimensionLintState][]) {
+    if (entry.skippedReason === undefined) pages[name] = findingsPageOf(buckets.get(name) ?? []);
+  }
+  return pages;
+}
+
+/**
  * One lint record, from the decision a gate acted on and the findings it acted on.
  *
  * The aggregate members keep the meaning they already had (S4): the same reducer, the same total, the
  * same `blocked`. `byDimension` and `unstampedCount` are ADDED beside them, so the reconciliation
  * `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount` holds per threat bucket
  * too — every finding the aggregate counts is in exactly one bucket or in the unstamped count.
+ * `findingsByDimension` is added last: the findings themselves, ordered and capped, page per
+ * dimension, reconciled against those same buckets and never asserted here.
  *
  * @param decision - The verdict's own decision.
  * @param findings - The findings that decision was computed from.
@@ -591,6 +718,7 @@ function lintStateFor(
   // make every producer of a lint result state a provenance it may not have.
   const stamped = findings as readonly StampedFinding[];
   const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
+  const byDimension = byDimensionOf(buckets, dimensions, blocked);
   return {
     verdict: decision,
     findingsByThreat: findingsByThreatOf(findings),
@@ -598,7 +726,12 @@ function lintStateFor(
     blocked,
     // Emitted whenever this aggregator ran: its presence is what marks a build that writes the field,
     // so it is never omitted as a stand-in for "no dimension reported".
-    byDimension: byDimensionOf(buckets, dimensions, blocked),
+    byDimension,
+    // The findings themselves, page by page, ordered and capped by `findingsPageOf`. On the REFUSAL
+    // arm this is built from `verdict.causes` (the blocking-eligible subset), so a dimension outside
+    // the gate carries an EMPTY page here — empty by construction, not because it found nothing. See
+    // `JobLintState.findingsByDimension`.
+    findingsByDimension: findingsPagesOf(buckets, byDimension),
     // OMITTED rather than `0` when every finding carries a dimension — see `JobLintState`.
     ...(unstampedCount === 0 ? {} : { unstampedCount }),
   };

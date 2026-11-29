@@ -101,6 +101,10 @@ function refusedReport(message: string): readonly DimensionOutcome[] {
  * else, so the record's findings ARE the `kg` bucket. Its `blocked: true` is this dimension's - the
  * one whose provenance may form a verdict, and the one that did. The wiki committed and contributed
  * no finding, and its `false` is "not in the gate at all", NEVER "passed".
+ *
+ * `findingsByDimension` carries the cause itself, and its WIKI page is empty BY CONSTRUCTION rather
+ * than by measurement: the refusal path passes only `verdict.causes`, the blocking-eligible subset,
+ * so a dimension outside the gate has no finding to list whatever it found. Pinned, not fixed.
  */
 const REFUSED_LINT = {
   verdict: "review",
@@ -110,6 +114,22 @@ const REFUSED_LINT = {
   byDimension: {
     wiki: { findingCount: 0, findingsByThreat: {}, blocked: false },
     kg: { findingCount: 1, findingsByThreat: { HIGH: 1 }, blocked: true },
+  },
+  findingsByDimension: {
+    wiki: { findings: [], truncated: false, omittedCount: 0 },
+    kg: {
+      findings: [
+        {
+          rule: "fixture-high-threat",
+          severity: "error",
+          threat: "HIGH",
+          message: "fixture-high-threat says so",
+          file: "sources/note.md",
+        },
+      ],
+      truncated: false,
+      omittedCount: 0,
+    },
   },
 } as const;
 
@@ -133,6 +153,13 @@ const OBSERVED_NOTHING = {
     wiki: { findingCount: 0, findingsByThreat: {}, blocked: false },
     kg: { findingCount: 0, findingsByThreat: {}, blocked: false },
   },
+  // Both dimensions RAN on this route, so both carry a page - and each is empty because there is
+  // nothing to list. A dimension that did not run carries no page at all, which its `skippedReason`
+  // states on the bucket beside it.
+  findingsByDimension: {
+    wiki: { findings: [], truncated: false, omittedCount: 0 },
+    kg: { findings: [], truncated: false, omittedCount: 0 },
+  },
 } as const;
 
 /**
@@ -142,7 +169,11 @@ const OBSERVED_NOTHING = {
  * report), so no dimension has a measurement here. An absent key means UNKNOWN - never "did not
  * run": a route that knows a dimension did not run says so with `skippedReason` on a present key.
  */
-const OBSERVED_NOTHING_AS_FILES = { ...OBSERVED_NOTHING, byDimension: {} } as const;
+const OBSERVED_NOTHING_AS_FILES = {
+  ...OBSERVED_NOTHING,
+  byDimension: {},
+  findingsByDimension: {},
+} as const;
 
 beforeEach(() => {
   // A CONFIGURED database is what makes the Stack authority answer `stack` rather than the
@@ -297,6 +328,7 @@ async function runJobClassified(
 function expectReportedRun(
   settlement: { settled: IngestJob | undefined; commits: DimensionName[]; classified: number },
   level: Threat,
+  rule: string,
 ): void {
   expect(settlement.classified).toBe(1);
   expect(settlement.settled?.ingest.status).toBe("succeeded");
@@ -314,6 +346,24 @@ function expectReportedRun(
     byDimension: {
       wiki: { findingCount: 1, findingsByThreat: { [level]: 1 }, blocked: false },
       kg: { findingCount: 0, findingsByThreat: {}, blocked: false },
+    },
+    // The page the record owes beside those buckets: the classifier's finding, in the trimmed shape
+    // a list needs, and an empty page for the dimension that ran and found nothing.
+    findingsByDimension: {
+      wiki: {
+        findings: [
+          {
+            rule,
+            severity: "error",
+            threat: level,
+            message: `${rule} says so`,
+            file: "sources/note.md",
+          },
+        ],
+        truncated: false,
+        omittedCount: 0,
+      },
+      kg: { findings: [], truncated: false, omittedCount: 0 },
     },
   });
 }
@@ -380,7 +430,7 @@ describe("a job whose only findings are MEDIUM succeeds (S3)", () => {
     // MEDIUM never blocks, and the record now SAYS so instead of staying silent. The map is compared
     // by EQUALITY rather than by reading one key, because `HIGH: 0` or `LOW: 0` would be the invented
     // field S2 forbids: an unobserved level is ABSENT, not promised at zero.
-    expectReportedRun(await runJobClassified(FIXTURE_MEDIUM_THREAT, "MEDIUM"), "MEDIUM");
+    expectReportedRun(await runJobClassified(FIXTURE_MEDIUM_THREAT, "MEDIUM"), "MEDIUM", FIXTURE_MEDIUM_THREAT);
   }, 30_000);
 
   it("takes the default threat for an error-severity finding, which is LOW", async () => {
@@ -409,7 +459,7 @@ describe("a wiki-origin HIGH is reported and never blocks (S5)", () => {
 
     // The rule's consequence, observed end to end: the wiki has no `HIGH` tier, so this runs to
     // completion and its writes stand. A reintroduced wiki blocking branch settles `failed` here.
-    expectReportedRun(settlement, "HIGH");
+    expectReportedRun(settlement, "HIGH", FIXTURE_HIGH_THREAT);
     // And the non-blocking finding is NOT LOST: the record counts the `HIGH` it saw while carrying
     // the `proceed` it observed. Stated again on its own, because `blocked` is the field a client
     // branches on first.
