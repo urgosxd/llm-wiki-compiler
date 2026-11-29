@@ -95,15 +95,26 @@ BASE_SHA=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)
 # Neither mode is silent: the warning is emitted by this script, on stderr, so
 # fallow's `-q` cannot suppress it.
 refuse_vacuous_base() {
-  local head base
+  local head ref base remedy
   head=$(git rev-parse HEAD 2>/dev/null || true)
-  base=$(git merge-base refs/heads/main HEAD 2>/dev/null || true)
+  # Judge the ref this run is actually measured against. An explicit `FALLOW_BASE` is the
+  # comparison the analyzer receives as `--changed-since`, so it is also the ref that can be
+  # HEAD; asking about `refs/heads/main` instead announced "compared nothing" over a real
+  # comparison of a nonzero number of files. Unset keeps the historical subject
+  # `refs/heads/main`, deliberately NOT `${BASE_REMOTE}/main`: that ref is the analyzer's
+  # default, a different one, and widening this guard to it would change the unset path.
+  ref="${FALLOW_BASE:-refs/heads/main}"
+  base=$(git merge-base "$ref" HEAD 2>/dev/null || true)
   [ -n "$head" ] && [ "$base" = "$head" ] || return 0
+  # Honouring the variable is not trusting it: an explicit base that resolves to HEAD is
+  # still vacuous, so every ref goes through the same comparison above and the same refusal.
+  remedy="Move local main to the real comparison base, or check out the branch you meant to gate."
+  [ -z "${FALLOW_BASE:-}" ] || remedy="Point FALLOW_BASE at a base that is not HEAD, or check out the branch you meant to gate."
   if [ "${FALLOW_CI_REQUIRE_DISTINCT_BASE:-}" = "1" ]; then
-    echo "Fallow CI: refusing to run — refs/heads/main already contains everything this checkout has (merge-base(refs/heads/main, HEAD) is HEAD, ${head}), so the gate compared nothing and a pass would be a statement about nothing. Move local main to the real comparison base, or check out the branch you meant to gate." >&2
+    echo "Fallow CI: refusing to run — ${ref} already contains everything this checkout has (merge-base(${ref}, HEAD) is HEAD, ${head}), so the gate compared nothing and a pass would be a statement about nothing. ${remedy}" >&2
     exit 2
   fi
-  echo "Fallow CI: WARNING — refs/heads/main already contains everything this checkout has (merge-base(refs/heads/main, HEAD) is HEAD, ${head}), so the gate compared nothing. Committing your work is what makes it comparable; CI sets FALLOW_CI_REQUIRE_DISTINCT_BASE=1 and refuses this shape instead." >&2
+  echo "Fallow CI: WARNING — ${ref} already contains everything this checkout has (merge-base(${ref}, HEAD) is HEAD, ${head}), so the gate compared nothing. Committing your work is what makes it comparable; CI sets FALLOW_CI_REQUIRE_DISTINCT_BASE=1 and refuses this shape instead." >&2
 }
 
 run_gate() {
