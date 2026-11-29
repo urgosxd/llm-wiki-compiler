@@ -953,34 +953,73 @@ forward (`job-store.ts:112-114`: `where ingest_job.updated_at <= excluded.update
 
 ### What is computed and discarded
 
-**Per-dimension lint findings are never persisted.** The only thing written is four scalars,
-`packages/wiki/src/services/ingest/jobs/run.ts:447-458`:
+**Per-dimension lint *findings* are never persisted; per-dimension *counts* now are.** What is
+written is the aggregate scalars plus, additively, one count-bearing entry per dimension,
+`packages/wiki/src/services/ingest/jobs/run.ts:566-588`:
 
 ```ts
 function lintStateFor(
   decision: LintDecision,
   findings: readonly LintResult[],
   blocked: boolean,
+  dimensions: readonly DimensionOutcome[] | undefined,
 ): JobLintState {
+  const stamped = findings as readonly StampedFinding[];
+  const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
   return {
     verdict: decision,
     findingsByThreat: findingsByThreatOf(findings),
     findingCount: findings.length,
     blocked,
+    byDimension: byDimensionOf(buckets, dimensions, blocked),
+    ...(unstampedCount === 0 ? {} : { unstampedCount }),
   };
 }
 ```
 
-`JobLintState` (`types.ts:270-315`): `verdict: LintDecision`; `findingsByThreat:
-Readonly<Partial<Record<Threat, number>>>`; `findingCount: number`; `blocked: boolean`. An absent
-threat level means **not observed**, never zero (`types.ts:289-300`), and the record's presence
-versus absence is the only way to tell "lint ran and found nothing" from "lint did not run"
-(`types.ts:245-269`).
+`JobLintState` (`types.ts:296-385`): `verdict: LintDecision`; `findingsByThreat:
+Readonly<Partial<Record<Threat, number>>>`; `findingCount: number`; `blocked: boolean`; and, added
+beside those four and not changing any of them, `byDimension?: Readonly<Partial<Record<DimensionName,
+DimensionLintState>>>` and `unstampedCount?: number`. An absent threat level means **not observed**,
+never zero (`types.ts:306-324`), and the record's presence versus absence is the only way to tell
+"lint ran and found nothing" from "lint did not run" (`types.ts:268-295`).
+
+**`byDimension`, exactly as measured:**
+
+- Both new members are **optional**, and they were added beside the four aggregate members, whose
+  meaning is unchanged, so an old client reads this record as it always did.
+- `DimensionLintState` (`types.ts:255-266`) is `{ findingCount, findingsByThreat, blocked,
+  skippedReason? }`. There is **no per-dimension `verdict`**, and there will not be one: it does not
+  exist in the process.
+- `byDimension` **absent** = the build predates the field. `byDimension: {}` = the record measured no
+  dimension at all, which is what the file-authority ingest reports — it has no dimension report to
+  measure (`packages/wiki/src/services/ingest/service.ts:485-496`).
+- A **present entry carrying `skippedReason`** = that dimension DID NOT RUN, and the reason says why.
+  A **present entry with NO `skippedReason`** = the report says it ran, OR the dimension contributed
+  findings — the absence of a reason does not by itself mean it ran. Where it ran and nothing was
+  found, `findingCount: 0` is a measurement ("ran and found nothing"), and the two are never the same
+  wording.
+- **Precedence: the findings outrank the skip status.** A bucket that carries findings is always
+  counted under that dimension and NEVER carries `skippedReason` — a stamped finding is evidence that
+  its dimension contributed, whatever the dimension's own report says happened to it — so
+  `skippedReason` appears only beside zero counts.
+- `blocked: false` on a dimension means it does not participate in the gate at all, never "it
+  passed". `wiki` is always `false`, because `BLOCKING_DIMENSIONS` is `["kg"]`
+  (`packages/wiki/src/dimensions/blocking-eligibility.ts:40`).
+- At the job layer the observable `skippedReason` values are `disabled`, `not-attempted` and
+  `declined`. `not-in-route` never arrives here: the async ingest's `route` is the constant
+  `INGEST_DIMENSIONS`. It stays in the union because another caller composes a narrower route
+  (`compileReportOf`, `packages/api/src/host/compile-report.ts:80`), not because it is reachable at
+  this layer.
+- Reconciliation: `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount`, and the
+  same sum per threat bucket for the STAMPED findings (an unstamped finding's own class is not on the
+  wire). `unstampedCount` is omitted when nothing is unstamped, never written as `0`.
 
 So, on the wiki ingest path, the following are **computed and discarded**: every `rule` string,
 every `message`, every `file`/`line` (including the ported `"entity:…"` subject), every commit to
 `confidence`/`tier`/`engine`, and the `causes` tuple of any verdict. What survives: **the verdict
-string, counts per threat level, a total, and a boolean.**
+string, counts per threat level, a total, a boolean, and — since `byDimension` — a count per
+dimension.**
 
 The only per-rule / per-file aggregate that ever persists is the *whole-corpus lint cache*, and it
 is a different thing: `wiki.lint_cache` (`migration_wiki_small_markers.sql:46-63`) with columns
@@ -1069,12 +1108,11 @@ denominator exists, the attempt list, and a post-hoc per-dimension outcome plus 
 
 ### What is MISSING, and the smallest addition that would close it
 
-**Gap 1 — no per-dimension lint content, ever.**
-Blocks: any panel showing *which* rules fired per dimension ("wiki: 1 malformed citation",
-"kg: kg.orphan-entity ×3"). Only threat-class totals exist (`types.ts:289-300`).
-Smallest addition: a fifth field on `JobLintState`, e.g. `readonly byRule?: Readonly<Record<string,
-number>>`, populated in `lintStateFor` (`run.ts:447-458`) from the same `findings` array it already
-holds. No new endpoint, no schema change (`payload` is `jsonb`).
+**Gap 1 — no per-dimension lint content, ever. — CLOSED by `JobLintState.byDimension`.**
+The per-dimension breakdown now exists: one entry per dimension with that dimension's own
+`findingCount` and `findingsByThreat` (documented in §5). What it still cannot say is *which rule*
+fired — there is no per-rule count and no per-dimension `verdict` — so the panel it unblocks is a
+per-dimension count, not a per-dimension rule list.
 
 **Gap 2 — no lint before settle.**
 Blocks: a live lint badge during the ingest. `payload.lint` is written only at the two settle
@@ -1107,11 +1145,12 @@ is a separate corpus-scoped lint view (§8), not a per-ingest column.
 `api-ingest-jobs.ts:21-24` states cancelling is not offered at all, because the lock is fail-fast.
 Blocks: a cancel button. Correct behaviour: do not draw one.
 
-**Recommended minimal addition:** **Gap 1** — one optional field on `JobLintState`
-(`byRule`), because it is the only one that turns "lint ran" into "which rules fired", it needs no
-new route, no schema migration and no new transaction, and it is populated from data the code
-already has in hand at `run.ts:452-457`. Everything else on this list is a flow-skeleton nicety; this
-one is the difference between a lint panel and a lint count.
+**Recommended minimal addition:** **Gap 1**, and it landed — as `JobLintState.byDimension`, one
+optional field, per-dimension threat-class counts, with no new route, no schema migration and no new
+transaction. The other shape the earlier note sketched, a per-rule `byRule` count, is the addition
+still worth making: it is what turns "lint ran" into "which rules fired", and it would be populated
+from data the code already has in hand at `run.ts:579-586`. Everything else on this list is a
+flow-skeleton nicety.
 
 ---
 
@@ -1225,9 +1264,11 @@ There is no SSE, no WebSocket, no emitter, no subscriber. The only live channel 
   `compile.progress`, `compile.detail`, plus derived `statusReason`, `stalledSince`,
   `compile.retryable`.
 - **Only at settle:** `lint.verdict`, `lint.findingsByThreat`, `lint.findingCount`, `lint.blocked`,
-  `dimensions[]`, `ingest.message`/`error`, `ingest.endedAt`, `compile.message`/`error`.
+  `lint.byDimension`, `dimensions[]`, `ingest.message`/`error`, `ingest.endedAt`,
+  `compile.message`/`error`.
 - **Never, live or at settle:** any individual finding (rule, message, location), any per-rule
-  count, any per-dimension lint breakdown, any `kg` finding id (`kgf:…`), any tier.
+  count, any per-dimension lint content beyond the threat-class counts in `lint.byDimension`, any
+  `kg` finding id (`kgf:…`), any tier.
 
 **Consequence for the screen, in one sentence:** draw the flow skeleton against a
 `GET /api/ingest/jobs/:jobId` poller and let it move in real time, but render the lint panel and the

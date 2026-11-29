@@ -219,15 +219,31 @@ export interface IngestDimensionState {
 
 and `types.ts:179-220` for the compile half (`status`, `stage`, `startedAt`, `endedAt`, `progress: JobProgress | null`, `detail?`, `message?`, `error?`, `retryable?`). `IngestJob` (`types.ts:236-302`) adds `id`, `source`, `createdAt`, `updatedAt`, `dimensions?`, `statusReason?` (`{reason, kind: "observed" | "derived"}`, `:313-318`), `stalledSince?`, `abandonedAt?`. `IngestJobAccepted` (`:326-332`) is the 202 body: `jobId`, `status`, `stage`, `ingest`, `compile`.
 
-### 5. Linter inside the job (S8) — NOT PRESENT in the response
+### 5. Linter inside the job (S8) — counts in the response, never a finding
 
-**No linter runs inside the ingest job.** `grep -rn "lint" packages/wiki/src/services/ingest/jobs/run.ts packages/wiki/src/services/ingest/jobs/compile-observer.ts` → **0 matches**. And the coordinator says so in its own doc comment, `packages/wiki/src/dimensions/coordinator.ts:147-151`:
+**`wiki` contributes findings to the ingest and still cannot block.** Measured: `wiki` contributes
+dimension-stamped findings through the threat classifier (`CLASSIFIER_DIMENSION`,
+`packages/wiki/src/dimensions/blocking-eligibility.ts:60`), it has no linter of its own, and
+`BLOCKING_DIMENSIONS` is `["kg"]` (`dimensions/blocking-eligibility.ts:40`) — so a wiki `HIGH`
+reaches the fold, is counted, and the run still commits. Two claims that used to stand here are now
+false: `grep -rn "lint" packages/wiki/src/services/ingest/jobs/run.ts` no longer answers **0 matches**
+(that file reduces the job-level lint record, `lintStateFor`, `run.ts:566-588`), and the doc comment
+this section used to cite at `coordinator.ts:147-151` no longer exists. The rule it stated survives at
+`packages/wiki/src/dimensions/coordinator.ts:200-216`: the wiki dimension reports this document's lint
+from its own `commit`, after its compile (`:200-204`), and the report is REPORT-ONLY (`:206-216`):
 
 ```
-   * NO PRODUCTION CALLER SUPPLIES THIS IN THIS UNIT, and the reason is measured, not
-   * pending work: no production rule produces a `HIGH` threat (the threat axis defaults
-   * `error` to the yellow `MEDIUM`), and no document-level linter runs on the ingest path
-   * at all, so no production finding is available at this chokepoint to classify.
+   * REPORT-ONLY, and that is the human's rule rather than a present gap: a classifier is the wiki
+   * linter's output, so what it returns is wiki-origin ({@link CLASSIFIER_DIMENSION}), and a
+   * wiki-origin finding is reported and can never form a blocking verdict. A `HIGH` it declares
+   * therefore reaches the fold, is counted in the observation the run carries out
+   * ({@link IngestLintObservation}), and the run still commits.
+   *
+   * No production wiki rule declares `HIGH` today (the threat axis reads `LOW` at every severity,
+   * because a deterministic finding asks nobody), so what a classifier returns proceeds; the
+   * fixtures in `test/lint-threat-blocking.test.ts` are the suppliers that declare one, which is how
+   * the report-only rule is observable at all. An absent field means `[]`, and an empty report adds
+   * nothing to the fold.
 ```
 
 What the linter *does* produce, when something calls it — `packages/wiki/src/linter/types.ts:34-73`:
@@ -257,7 +273,7 @@ export const lintVerdict = <T extends ThreatBearing>(findings: readonly T[]): Li
 };
 ```
 
-**The S8 gap, proved by absence:** the job response is `IngestDimensionState` + `CompileDimensionState` (`types.ts:161-220`) + `IngestJob` (`:236-302`), quoted in full in §4 above. No field of any of them carries a lint finding, a lint count, a lint verdict or a "did linting run" flag. `LintResult`, `LintSummary` and `LintVerdict` appear **nowhere** in `types.ts`. **NOT PRESENT.** The spec must state this as a gap and must not model a `lint` field. The only surface that reports lint today is `POST /api/lint` (`api.ts:585-595`), which is a separate request, not a job field.
+**The S8 gap, narrowed to findings:** the job response is `IngestDimensionState` + `CompileDimensionState` (`types.ts:161-220`) + `IngestJob` (`:388-467`), quoted in full in §4 above. No field of any of them carries a lint **finding** — no `rule` string, no `message`, no `file`/`line`, no per-rule count — and `LintResult`, `LintSummary` and `LintVerdict` appear **nowhere** in `types.ts`. What the response does carry is **counts**: `IngestJob.lint?: JobLintState` (`types.ts:411`) = `verdict`, `findingsByThreat`, `findingCount`, `blocked`, plus the additive optional `byDimension` and `unstampedCount`. **The finding is NOT PRESENT; the counts are.** The spec must model the counts and must not model a finding field. Outside a job, `POST /api/lint` (`api.ts:585-595`) is a separate request, not a job field.
 
 ### 6. Pending resolutions (S9)
 
