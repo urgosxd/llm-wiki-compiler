@@ -103,8 +103,13 @@ const FROZEN_ROOT_SCRIPTS: Readonly<Record<string, string>> = {
   build: "tsup",
   lint: "node scripts/lint-ratchet.ts",
   "fallow:ci": "bash scripts/fallow-ci.sh",
-  "fallow:kg":
-    "./node_modules/.bin/fallow --root packages/llmwiki-kg/ts -c packages/llmwiki-kg/ts/.fallowrc.json audit --format json --gate new-only --dead-code-baseline baselines/dead-code-baseline.json --health-baseline baselines/health-baseline.json --dupes-baseline baselines/dupes-baseline.json -q",
+  // The KG gate is a wrapper since the `fix/fallow-new-only-invocation` slice: the SAME
+  // analyzer flags (moved into `scripts/fallow-kg.sh`, not edited), plus
+  // `--changed-since <resolved base>` and the shared `scripts/check-fallow-report.mjs`
+  // guard. The bare invocation it replaced passed no base, so `audit` derived one from the
+  // current branch, compared the branch to itself and exited 0 over zero compared files.
+  // The guard makes that shape exit 2 naming its base, in this gate and in `fallow:ci`.
+  "fallow:kg": "bash scripts/fallow-kg.sh",
   "typecheck:tests": "node scripts/typecheck-tests.ts",
   "typecheck:kg": "node scripts/kg-typecheck.ts",
 };

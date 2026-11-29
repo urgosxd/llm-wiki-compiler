@@ -10,6 +10,14 @@
  * The document is read from stdin so the local command and CI enforce the same
  * findings, and anything that cannot prove new-only attribution fails closed
  * (exit 2) rather than passing unverifiably.
+ *
+ * The report is also the only place the tool states HOW MUCH it compared, so this
+ * boundary owns the vacuity rule for every gate that pipes through it: a document
+ * with `changed_files_count: 0` proved nothing, and a pass over zero compared files
+ * is not a pass. That case exits 2 with a message naming the base the run used,
+ * because the alternative — `verdict: pass`, every counter 0 — reads exactly like a
+ * clean changeset. Which base each gate compares against is decided by the caller
+ * (`FALLOW_BASE`, documented in `scripts/fallow-ci.sh` and `scripts/fallow-kg.sh`).
  */
 import { readFileSync } from "node:fs";
 
@@ -38,6 +46,18 @@ function sideCounters(block, side) {
   };
 }
 
+/**
+ * The one statement a report over zero compared files must produce.
+ * @param baseRef - The base the run attributed against, quoted from the document.
+ * @returns The loud failure text, naming the base and refusing the green.
+ */
+function vacuityMessage(baseRef) {
+  return `Fallow gate FAILED: the audit compared 0 files against base "${baseRef}", so it measured nothing; `
+    + "a green over zero compared files is not a pass. Set FALLOW_BASE to the commit this changeset must be "
+    + "measured against — a SHA or ref that is NOT HEAD, e.g. `FALLOW_BASE=<the base branch tip>` in the same "
+    + "command — and re-run; unset, it resolves to the merge-base with main, which is the vacuous shape named here.";
+}
+
 /** Reject a document that cannot prove which findings the changeset introduced. */
 function readAttribution(report) {
   const block = report.attribution;
@@ -54,14 +74,20 @@ function readAttribution(report) {
 try {
   const report = JSON.parse(readFileSync(0, "utf8"));
   const { introduced, inherited } = readAttribution(report);
-  const introducedTotal = introduced.deadCode + introduced.complexity + introduced.duplication;
-  console.log(`Fallow CI: ${introduced.deadCode} dead-code, ${introduced.complexity} complexity, `
-    + `${introduced.duplication} duplication introduced since ${report.base_ref} `
-    + `(verdict ${report.verdict}; ${inherited.deadCode} dead-code, ${inherited.complexity} complexity, `
-    + `${inherited.duplication} duplication inherited, not counted)`);
-  const failed = introducedTotal > 0 || report.verdict === "fail";
-  if (failed) console.error("Run ./node_modules/.bin/fallow --root . audit --gate new-only for finding locations; these findings also block public CI.");
-  process.exitCode = failed ? 1 : 0;
+  const compared = count(report.changed_files_count, "changed_files_count");
+  if (compared === 0) {
+    console.error(vacuityMessage(report.base_ref));
+    process.exitCode = 2;
+  } else {
+    const introducedTotal = introduced.deadCode + introduced.complexity + introduced.duplication;
+    console.log(`Fallow CI: ${introduced.deadCode} dead-code, ${introduced.complexity} complexity, `
+      + `${introduced.duplication} duplication introduced since ${report.base_ref} `
+      + `(verdict ${report.verdict}; ${inherited.deadCode} dead-code, ${inherited.complexity} complexity, `
+      + `${inherited.duplication} duplication inherited, not counted)`);
+    const failed = introducedTotal > 0 || report.verdict === "fail";
+    if (failed) console.error("Run ./node_modules/.bin/fallow --root . audit --gate new-only for finding locations; these findings also block public CI.");
+    process.exitCode = failed ? 1 : 0;
+  }
 } catch (error) {
   console.error(`Cannot verify Fallow report: ${error.message}`);
   process.exitCode = 2;

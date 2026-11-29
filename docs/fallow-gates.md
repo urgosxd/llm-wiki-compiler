@@ -145,9 +145,12 @@ root-relative.
 
 ## What this gate does and does not cover
 
-`pnpm run fallow:kg` is
-`fallow audit --gate new-only` scoped to the package, with the three baselines
-applied.
+`pnpm run fallow:kg` is `bash scripts/fallow-kg.sh`: `fallow audit --gate new-only`
+scoped to the package, with the three baselines applied, the base forwarded as
+`--changed-since <resolved base>`, and the shared report gate
+(`scripts/check-fallow-report.mjs`) deciding the exit code. The base is `FALLOW_BASE`
+when set, otherwise the merge-base of local `main` with `HEAD` — see "Where `audit`
+gets its base" below.
 
 ### What "new" means under the shipped invocation
 
@@ -225,8 +228,9 @@ unchanged, `git diff --stat` and `git status --short` both empty).
 ## The repo-wide gate: what "new" means
 
 `pnpm run fallow:ci` (`scripts/fallow-ci.sh` into `scripts/check-fallow-report.mjs`)
-runs `./node_modules/.bin/fallow --root . audit --format json --gate new-only -q`
-and decides the exit code from the `attribution` block alone:
+runs `./node_modules/.bin/fallow --root . audit --format json --gate new-only -q
+--changed-since <resolved base>` — `FALLOW_BASE` when set, otherwise the merge-base
+with the configured main ref — and decides the exit code from the `attribution` block alone:
 `dead_code_introduced`, `complexity_introduced` and `duplication_introduced` must
 all be `0`, and `verdict` must not be `fail`. The `*_inherited` counters are
 printed and never counted. What keeps the gate quiet about the old noise is that
@@ -282,8 +286,8 @@ Safety is measured, not promised. A missing, undetectable or bogus base ref make
 'refs/heads/definitely-not-a-branch'. Verify the ref exists in this git
 repository", "exit_code": 2}` — and `scripts/check-fallow-report.mjs` additionally
 fails closed with exit 2 when the document cannot prove new-only attribution: a
-wrong `command`, a missing `verdict`, an empty `base_ref`, or an
-`attribution.gate` other than `new-only`.
+wrong `command`, a missing `verdict`, an empty `base_ref`, a
+`changed_files_count` of `0`, or an `attribution.gate` other than `new-only`.
 
 **That last sentence used to read "the gate goes red on an unverifiable report,
 never silently green", and for one shape it was false.** What the checker
@@ -319,34 +323,48 @@ Fallow CI: refusing to run — refs/heads/main already contains everything this 
 ```
 
 - With it unset — the local default — it prints a warning on **stderr** and runs
-the gate anyway, so the verdict is still the analyzer's. Note what the sentence
-claims: the comparison that was made, and HEAD's own SHA. It must never say the two
-commits are the same, because in the ahead case they are not:
+the gate anyway. That is a difference in WHEN the shape is refused, never in whether
+it can be green: the report gate below rejects any document whose
+`changed_files_count` is `0`, in this mode and in the strict one alike. Note what the
+warning sentence claims: the comparison that was made, and HEAD's own SHA. It must
+never say the two commits are the same, because in the ahead case they are not:
 
 ```text
 Fallow CI: WARNING — refs/heads/main already contains everything this checkout has (merge-base(refs/heads/main, HEAD) is HEAD, 8955d0615c5b6f624ba59d4f3154764050103028), so the gate compared nothing. Committing your work is what makes it comparable; CI sets FALLOW_CI_REQUIRE_DISTINCT_BASE=1 and refuses this shape instead.
 ```
 
-**Why the local mode is permissive rather than strict.** `.husky/pre-commit` runs
+**Why the local mode warns instead of refusing up front.** `.husky/pre-commit` runs
 `node scripts/pnpm-invocation.ts run fallow:ci`, and `pnpm run gates:static` runs
 the same gate as one of its six steps, while on a branch whose first commit has not
-landed yet `HEAD == main` by definition. A fatal check there would make every
-branch's first commit impossible, and `AGENTS.md` forbids `--no-verify` — that is a
-deadlock of the authoring loop, not a safety property. So the strictness is a
-**declaration CI makes about itself**, not a property of the script: dropping that
-one `env:` line would silently return CI to warn-and-proceed, which is why
-`test/control-gates.test.ts` pins that this variable is set on exactly one step in
-the whole of `.github/workflows/`, and to exactly `"1"`. The warning is emitted by
-the script on stderr, so fallow's own `-q` cannot suppress it, and a developer still
-learns that a pass over nothing was not a check.
+landed yet `HEAD == main` by definition. Refusing before the analyzer runs would make
+every branch's first commit impossible, and `AGENTS.md` forbids `--no-verify` — that is
+a deadlock of the authoring loop, not a safety property. The line is drawn where it is
+decidable instead: the analyzer compares the working tree as well as the commits, so a
+change that is about to be committed is a nonzero comparison and the commit proceeds,
+while a comparison over zero files is red in both modes. The variable therefore decides
+whether CI refuses EARLY (before spending the run) or LATE (on the report), never
+whether CI can be green having compared nothing — which is why
+`test/control-gates.test.ts` still pins that it is set on exactly one step in the whole
+of `.github/workflows/`, and to exactly `"1"`. The warning is emitted by the script on
+stderr, so fallow's own `-q` cannot suppress it.
 
-The comparison lives in the shell script rather than the checker for the reason
-above: the document cannot prove it. Four tests pin the four behaviours — base equal
-to HEAD refuses with the variable set, base equal to HEAD warns and proceeds without
-it, base older than HEAD proceeds, a report that names no base still fails closed —
-in `test/ci/fallow-report-gate.test.ts`, each running the real script against a stub
-analyzer in a scratch repository, so they do not depend on the git state of the
-checkout running them.
+**The vacuity guard, the one rule both gates share.** `scripts/check-fallow-report.mjs`
+reads `changed_files_count` from the document and fails, naming the base it compared
+against, when it is `0`:
+
+```text
+Fallow gate FAILED: the audit compared 0 files against base "<base>", so it measured nothing; a green over zero compared files is not a pass. Set FALLOW_BASE to the commit this changeset must be measured against — a SHA or ref that is NOT HEAD, e.g. `FALLOW_BASE=<the base branch tip>` in the same command — and re-run; unset, it resolves to the merge-base with main, which is the vacuous shape named here.
+```
+
+The pre-comparison stays in the shell script because the document cannot prove the
+shape; the guard sits in the checker because the document is the only place the tool
+states how much it compared, and both gates pipe through it. Its behaviours are pinned
+in `test/ci/fallow-report-gate.test.ts`, each case running the real script against a
+stub analyzer in a scratch repository so they do not depend on the git state of the
+checkout running them: base equal to HEAD refuses before the run with the variable set,
+base equal to HEAD warns and then fails on the report without it, base older than HEAD
+proceeds, a report that names no base fails closed, and a report over zero compared
+files fails naming its base.
 
 **CI supplies that same local `main`, at the event's own base.** A CI checkout has
 no local default branch, which is why this page once concluded the script had no CI
