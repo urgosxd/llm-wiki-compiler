@@ -334,7 +334,9 @@ describe("local Fallow gate: local main ahead of HEAD", () => {
     expect(head).not.toBe(main);
     for (const strict of [{}, CI_STRICT]) {
       const result = runScript(root, audit(), strict);
-      const lines = result.stderr.split("\n").filter((line) => line.startsWith("Fallow CI:"));
+      // The base-resolution warning also lands on stderr in this scenario, so count the vacuity
+      // line by its own subject rather than by the `Fallow CI:` prefix; the claim is unchanged.
+      const lines = result.stderr.split("\n").filter((line) => line.includes("already contains everything this checkout has"));
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain(`(merge-base(refs/heads/main, HEAD) is HEAD, ${head})`);
       expect(lines[0]).not.toContain(main);

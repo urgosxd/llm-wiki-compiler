@@ -242,6 +242,17 @@ first time: while the local contract summed the raw `check.total_issues`,
 red on a clean `main` with nothing but 20 below-threshold clone groups to blame,
 so the rule was effectively dead and readers learned to ignore it.
 
+The two shapes with no base are named apart instead of pooled into one silent path.
+`FALLOW_BASE` pointing at a ref this checkout cannot resolve to a commit — a typo, a stale
+SHA, a branch that was never fetched — is **fatal**: `scripts/fallow-ci.sh` exits `2` on
+stderr naming that ref, and the analyzer never runs, because measuring the whole tree for a
+caller who asked for a changeset is a wrong answer rather than a degraded one. The ref
+existing but sharing **no common ancestor** with `HEAD` (shallow or grafted history) is
+kept, and says so unconditionally on stderr: the run happens **without `--changed-since`**,
+comparing the whole tree and not a changeset, with the zero-file refusal of the report gate
+as its only backstop. An unresolvable *default* ref (`${BASE_REMOTE}/main`, as in a scratch
+checkout with no remote) takes that same loud degraded path.
+
 ### Where `audit` gets its base
 
 **"New" means "absent from the pre-existing state relative to the base ref the
