@@ -84,6 +84,7 @@ import {
   countEntitiesRetiredBy,
   countRelationshipsRetiredBy,
 } from "../../../llmwiki-kg/ts/src/core/source-forget.js";
+import { forgetExtractedChunkLedger } from "../../../llmwiki-kg/ts/src/core/chunk-ledger-invalidation.js";
 import { respondToThrow } from "./api-resolutions.js";
 import type { IngestRequest } from "./api.js";
 
@@ -244,6 +245,11 @@ async function applyRetraction(
   }
   const before = await countRows(db, target);
   await markSourceRetracted(db, target.stackId, target.source);
+  // THE LEDGER GOES BEFORE THE COMPILE, and that order is the whole point of this branch: the
+  // compile below reconciles the removal, and any later re-ingest of this source must extract
+  // again. A compile that ran first would already have read a ledger saying every hash is known,
+  // and the EMPTY graph written from it is the state this branch exists to prevent.
+  await forgetLedger(db, target);
   await removeProjectedSource(root, target.source);
   const compiled = await compileAndReport(root, { env: target.env });
   if (compiled.busy === true) {
@@ -335,6 +341,29 @@ async function countRows(db: DatabaseHandle, target: RetractionTarget): Promise<
     const retiringEntities = await countEntitiesRetiredBy(tx, target.stackId, target.source);
     const retiringRelationships = await countRelationshipsRetiredBy(tx, target.stackId, target.source);
     return { documents: documents?.n ?? 0, retiringEntities, retiringRelationships };
+  });
+}
+
+/** The concrete handle `forgetExtractedChunkLedger` names, derived so no driver type is imported here. */
+type LedgerHandle = Parameters<typeof forgetExtractedChunkLedger>[0];
+
+/**
+ * Drop this source's chunk-reuse rows, so a later ingest of it extracts again.
+ *
+ * The statement itself is `core/chunk-ledger-invalidation.ts`'s, shared with the other two
+ * removal paths; this function only supplies what a caller owes it. `wiki.kg_extracted_chunks`
+ * carries forced row-level security whose policy compares `stack_id` against `app.stack_id`, and
+ * `set_config(..., true)` is TRANSACTION-local — so the binding and the delete share one
+ * transaction, exactly as {@link countRows} does for its reads. Run on the pool handle instead,
+ * the delete would find no rows rather than fail.
+ *
+ * @param db - Handle the invalidation runs on.
+ * @param target - The Stack and the source identity being retracted.
+ */
+async function forgetLedger(db: DatabaseHandle, target: RetractionTarget): Promise<void> {
+  await db.transaction(async (tx) => {
+    await bindStack(tx, target.stackId);
+    await forgetExtractedChunkLedger(tx as unknown as LedgerHandle, target.stackId, target.source);
   });
 }
 

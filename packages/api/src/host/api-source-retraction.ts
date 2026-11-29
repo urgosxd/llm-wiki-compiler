@@ -57,6 +57,7 @@ import type { JobRegistry } from "@repo/wiki/job-registry";
 import { saveIngestJob } from "@repo/wiki/job-store";
 import type { IngestJob } from "@repo/wiki/job-types";
 import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
+import { forgetExtractedChunkLedger } from "../../../llmwiki-kg/ts/src/core/chunk-ledger-invalidation.js";
 import { forgetDocumentRows } from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
 import { bindStack } from "../../../wiki/src/utils/embeddings-tenant.js";
 import { passesOriginPolicy } from "./api.js";
@@ -286,7 +287,9 @@ async function attemptRemoval(
   if (documents === 0) return { kind: "absent" };
   if (documents > 1) return { kind: "ambiguous", documents };
   if (await stackIsBusy(tx, target.stackId)) return { kind: "busy" };
-  await forgetRetractionLedger(tx, target);
+  // The ledger FIRST, then the rows: the shared statement's own header explains why a source
+  // whose hashes survive its document rows comes back with an empty graph.
+  await forgetExtractedChunkLedger(forgetHandle(tx), target.stackId, target.identity);
   await forgetDocumentRows(forgetHandle(tx), target.stackId, target.identity);
   const job = registry.create(target.identity, new Date(), target.stackId);
   await saveIngestJob(tx, target.stackId, job);
@@ -300,39 +303,6 @@ async function countDocuments(tx: DatabaseHandle, target: RetractionTarget): Pro
     where stack_id = ${target.stackId} and storage_path = ${target.identity}
   `);
   return rows[0]?.n ?? 0;
-}
-
-/**
- * Drop this source's chunk-reuse rows, so a re-ingest of it extracts again.
- *
- * WHY THIS IS THE WHOLE COHERENCE FIX, and why it is not optional. `prepare` asks the ledger which
- * chunk texts this SOURCE was already extracted for (`packages/wiki/src/dimensions/kg/chunk-reuse.ts:119`,
- * `select content_hash from wiki.kg_extracted_chunks where stack_id = $1 and source = $2`), and a
- * fully-reused run hands `extractPendingChunks` an EMPTY list: no model call, no entities, no
- * relationships — while `registerDocumentRow` still records the document. Deleting a source's graph
- * rows and leaving those hashes behind therefore produces exactly the state this endpoint must not
- * produce: the source is listed again, its graph is EMPTY, and nothing threw.
- *
- * WHY IT CANNOT COST ANOTHER SOURCE ITS SKIP DECISION. The ledger's key is
- * `(stack_id, source, content_hash)` (`packages/wiki/src/dimensions/wiki/migration_wiki_kg_extracted_chunks.sql:54`),
- * so every row this statement removes belongs to THIS identity: two sources whose chunks hash the
- * same keep one row each, and a different source's rows are not reachable from this `where`. That is
- * also why the delete must be exact and whole: invalidating part of this source's hashes would leave
- * the rest suppressing extraction for chunks whose graph rows no longer exist, which is the same
- * empty graph by another route.
- *
- * It runs BEFORE the document rows are deleted, on the same transaction, and the tenant is already
- * bound by {@link attemptRemoval} (`app.stack_id`), which is what the ledger's policy compares
- * against — an unbound statement would find no rows to delete rather than fail.
- *
- * @param tx - The open transaction the deletion commits in.
- * @param target - The Stack and the source identity being retracted.
- */
-async function forgetRetractionLedger(tx: DatabaseHandle, target: RetractionTarget): Promise<void> {
-  await tx.execute(sql`
-    delete from wiki.kg_extracted_chunks
-    where stack_id = ${target.stackId} and source = ${target.identity}
-  `);
 }
 
 /**

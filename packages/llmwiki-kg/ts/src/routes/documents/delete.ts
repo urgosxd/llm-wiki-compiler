@@ -28,6 +28,8 @@ import { sql } from "drizzle-orm";
 import type { Request, Response } from "express";
 
 import type { Database } from "../../db.js";
+import { bindCallerStack } from "../../core/stack_resolver.js";
+import { forgetExtractedChunkLedger } from "../../core/chunk-ledger-invalidation.js";
 import { apiError } from "../../errors.js";
 import { parseDocId, parseStackId, sendApiError, sendValidationError } from "./params.js";
 
@@ -73,6 +75,16 @@ export async function deleteDocument(
     sendApiError(res, apiError(404, `Document ${docId.value} not found`));
     return;
   }
+
+  // AFTER the row and BEFORE the file: the chunk-reuse ledger must not outlive the document
+  // rows whose extractions it records. `storage_path` IS the source identity the ledger is
+  // keyed by (it is what `forgetDocumentRows` matches on and what the reader scopes on), and
+  // the delete above just returned it, so no second lookup is needed. Left behind, every
+  // chunk hash of this source reads as already extracted and a re-ingest writes an EMPTY
+  // graph while answering success. The binding is the caller's half of the shared statement's
+  // contract: the policy on that table compares `stack_id` against `app.stack_id`.
+  await bindCallerStack(tx, stackId.value, null);
+  await forgetExtractedChunkLedger(tx, stackId.value, row.storage_path);
 
   try {
     await unlink(resolve(process.cwd(), row.storage_path));
