@@ -3,7 +3,7 @@
   "info": {
     "title": "Ingest flow — host /api surface and the internal KG pipeline",
     "version": "1.0.0",
-    "description": "The ingest flow as a client drives it: ingest, compile, the linter, the questions a blocked ingest raises, and the job a client polls. Every operation and every schema here carries x-source: path:line plus x-source-anchor, and packages/api/src/parity/openapi-ingest/ fails when either stops matching the code (S1, S2). Two surfaces share one listener and one port: the host /api mount, which is the frontend contract, and the KG Express sub-app under /stacks, which is INTERNAL and marked x-internal on every operation.\n\nNOT MODELLED, DELIBERATELY (S4): the operations contradiction_cases and page_override appear nowhere in this document. Neither has an implementation a client can reach: contradiction_cases has a table and a case store but no route and no tool on any transport, and page_override has no store at all, with no PUT or PATCH route on any transport. The parity suite hardcodes both in NOT_IMPLEMENTED_ANYWHERE (packages/api/src/parity/flow-surface-parity.test.ts:132). Modelling them would be modelling an operation that cannot fire.\n\nOF THE TWO NAMED BLOCKERS A UI WOULD HIT, THE BLOCKING BRANCH IS CLOSED AND THE FILE-AUTHORITY ONE STANDS (S15). (a) THE BLOCKING BRANCH DOES FIRE, AND WHAT IT REFUSES IS STRUCTURAL: the wiki ingest service now supplies a classifier — coordinatorOptions (packages/wiki/src/services/ingest/service.ts:592) defaults classifyThreats to classifyDocumentThreats, and the seam consumes it at packages/wiki/src/dimensions/coordinator.ts:938 — so lint runs on every ingest and the job carries its verdict, but that classifier is WIKI-ORIGIN: only a `kg`-origin HIGH may form a blocking verdict (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40), so a wiki finding reports and never refuses, and no shipped wiki rule declares a HIGH either. The refusal a client MEETS in production is the KG's: kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts), and because that cause is recomputed from stored rows rather than recorded as a judgement, the door answers 409 {code:\"ingest_blocked_by_threat\", message, pending:null} with BOTH dimensions rolled back and no pending-resolution record — nothing is held, so nothing is waiting to be resolved (packages/wiki/src/dimensions/coordinator.ts:1015, :1023-1027); the message names the exits a token could not offer, which are the document, the Stack's ontology declaration, and accept_finding by the finding's kgf: id. A HOLDABLE cause — one whose EVERY blocking finding carries tier \"provider-judgement\", such as kg.semantic-contradiction — keeps the tokenised refusal, with pending.token; none reaches THIS door today, because the KG dimension's port drops the tier that predicate reads (packages/wiki/src/dimensions/kg/index.ts:862-877). (b) The file-authority ingest path has no gate at all: packages/wiki/src/services/ingest/service.ts:552 returns through ingestAsFiles before ingestDimensions runs, so a file ingest cannot be blocked by any HIGH and records no lint state at all (the file says so itself at :548-551).\n\nERROR SURFACE (S5, L5b). Every /api operation answers errors in ONE envelope, {\"error\":{\"code\":\"…\",\"message\":\"…\"}} (packages/wiki/src/viewer/respond.ts:28-35), and a client branches on error.code. NO /api OPERATION EMITS A 422: the pydantic-shaped {\"detail\":[…]} belongs to the KG Express surface only (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20), and it is documented here on the three KG operations where it is real. Each error response below states whether a client branches on it (x-client-action: branch) or must treat it as fatal (x-client-action: fatal). The generic 500 has TWO bodies, both real: the internal_error envelope, and the dispatcher's empty-body fallback — zero bytes, no Content-Type, no error.code (packages/api/src/host/server.ts:699-702) — which is fatal and opaque because there is nothing to branch on.\n\nAUTHENTICATION, TWO DIFFERENT SURFACES. The ten /api operations carry NO credential: they are guarded by the viewer's origin policy, applied on this mount per request (passesOriginPolicy, packages/api/src/host/api.ts:484-490), which rejects a Host, Origin or Sec-Fetch-Site the bind does not accept with 403 and stamps the security headers. Their `security` is therefore an explicit empty requirement, not an omission. The three /stacks operations are the KG Express sub-app and DO carry a credential: the raw X-API-Key value, compared by exact equality, and fail-open when AKS_API_KEY is unset (packages/llmwiki-kg/ts/src/auth.ts).",
+    "description": "The ingest flow as a client drives it: ingest, compile, the linter, the questions a blocked ingest raises, and the job a client polls. Every operation and every schema here carries x-source: path:line plus x-source-anchor, and packages/api/src/parity/openapi-ingest/ fails when either stops matching the code (S1, S2). Two surfaces share one listener and one port: the host /api mount, which is the frontend contract, and the KG Express sub-app under /stacks, which is INTERNAL and marked x-internal on every operation.\n\nNOT MODELLED, DELIBERATELY (S4): the operations contradiction_cases and page_override appear nowhere in this document. Neither has an implementation a client can reach: contradiction_cases has a table and a case store but no route and no tool on any transport, and page_override has no store at all, with no PUT or PATCH route on any transport. The parity suite hardcodes both in NOT_IMPLEMENTED_ANYWHERE (packages/api/src/parity/flow-surface-parity.test.ts:132). Modelling them would be modelling an operation that cannot fire.\n\nOF THE TWO NAMED BLOCKERS A UI WOULD HIT, THE BLOCKING BRANCH IS CLOSED AND THE FILE-AUTHORITY ONE STANDS (S15). (a) THE BLOCKING BRANCH DOES FIRE, AND WHAT IT REFUSES IS STRUCTURAL: the wiki ingest service now supplies a classifier — coordinatorOptions (packages/wiki/src/services/ingest/service.ts:592) defaults classifyThreats to classifyDocumentThreats, and the seam consumes it at packages/wiki/src/dimensions/coordinator.ts:967 — so lint runs on every ingest and the job carries its verdict, but that classifier is WIKI-ORIGIN: only a `kg`-origin HIGH may form a blocking verdict (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40), so a wiki finding reports and never refuses, and no shipped wiki rule declares a HIGH either. The refusal a client MEETS in production is the KG's: kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts), and because that cause is recomputed from stored rows rather than recorded as a judgement, the door answers 409 {code:\"ingest_blocked_by_threat\", message, pending:null} with BOTH dimensions rolled back and no pending-resolution record — nothing is held, so nothing is waiting to be resolved (packages/wiki/src/dimensions/coordinator.ts:1044, :1023-1027); the message names the exits a token could not offer, which are the document, the Stack's ontology declaration, and accept_finding by the finding's kgf: id. A HOLDABLE cause — one whose EVERY blocking finding carries tier \"provider-judgement\", such as kg.semantic-contradiction — keeps the tokenised refusal, with pending.token; none reaches THIS door today, because the KG dimension's port drops the tier that predicate reads (packages/wiki/src/dimensions/kg/index.ts:862-877). (b) The file-authority ingest path has no gate at all: packages/wiki/src/services/ingest/service.ts:552 returns through ingestAsFiles before ingestDimensions runs, so a file ingest cannot be blocked by any HIGH and records no lint state at all (the file says so itself at :548-551).\n\nERROR SURFACE (S5, L5b). Every /api operation answers errors in ONE envelope, {\"error\":{\"code\":\"…\",\"message\":\"…\"}} (packages/wiki/src/viewer/respond.ts:28-35), and a client branches on error.code. NO /api OPERATION EMITS A 422: the pydantic-shaped {\"detail\":[…]} belongs to the KG Express surface only (packages/llmwiki-kg/ts/src/routes/ingest/response.ts:15-20), and it is documented here on the three KG operations where it is real. Each error response below states whether a client branches on it (x-client-action: branch) or must treat it as fatal (x-client-action: fatal). The generic 500 has TWO bodies, both real: the internal_error envelope, and the dispatcher's empty-body fallback — zero bytes, no Content-Type, no error.code (packages/api/src/host/server.ts:699-702) — which is fatal and opaque because there is nothing to branch on.\n\nAUTHENTICATION, TWO DIFFERENT SURFACES. The ten /api operations carry NO credential: they are guarded by the viewer's origin policy, applied on this mount per request (passesOriginPolicy, packages/api/src/host/api.ts:484-490), which rejects a Host, Origin or Sec-Fetch-Site the bind does not accept with 403 and stamps the security headers. Their `security` is therefore an explicit empty requirement, not an omission. The three /stacks operations are the KG Express sub-app and DO carry a credential: the raw X-API-Key value, compared by exact equality, and fail-open when AKS_API_KEY is unset (packages/llmwiki-kg/ts/src/auth.ts).",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -44,7 +44,7 @@
         "x-source": "packages/api/src/host/api.ts:880",
         "x-source-anchor": "pathname === \"/api/ingest\"",
         "x-reachable-today": true,
-        "description": "The one call that both ingests a source and compiles the wiki; { \"compile\": false } opts out of the second half, and { \"async\": true } answers 202 with a job instead of waiting. { \"retract\": true } is the REMOVAL branch of the same call: it retracts an already-ingested source, marks it, and compiles the deletion (docs/ingest-api-contract.md §5.1.1).\n\nORDER A CLIENT MAY RELY ON (S11). There is ONE decision point, it is reached between preparation and commit, and it is INSIDE the transaction: commitOrReport (packages/wiki/src/dimensions/coordinator.ts:724) runs judgeCompiledState (:903) once every dimension's commit (:532) has written, the classifier's findings are folded there WITH each dimension's own, and a review verdict throws out of the transaction body (:911), so the transaction rolls back and neither dimension keeps a row. THE VERDICT IS FORMED FROM `kg`-origin FINDINGS ALONE (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40): a wiki-origin finding — the classifier's, or the wiki dimension's own — is carried in the run's observation and can never refuse it. So a refusal means nothing was committed, and it also means the prepared write already existed and was discarded — there is no window in which a client sees a half-written ingest.\n\nTHE 409 FIRES IN PRODUCTION TODAY, FOR A STRUCTURAL CAUSE (S3). kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts), and a Stack that violates its own declaration reaches this refusal on every compile: `pending` is null, BOTH dimensions were rolled back, no pending-resolution record exists, and there is nothing to resolve — the message names the exits a token could not offer, which are the document, the Stack's ontology declaration, or `accept_finding` by the finding's `kgf:` id. A HOLDABLE cause is the other branch this contract reserves: a persisted judgement such as kg.semantic-contradiction is refused with `pending` carrying token, resolutionKeys and remediation — but no rule produces one at THIS route today, and the classifier the wiki ingest service now supplies cannot either: the seam consumes it at coordinator.ts:938 and the service defaults it at service.ts:592, while the one document-scoped wiki rule it runs emits severity error, whose default threat is LOW (packages/foundation/src/lint-threat.ts:108-111), and a HIGH it declared would be wiki-origin, which this gate will not refuse on (blocking-eligibility.ts:40, BLOCKING_DIMENSIONS). This refusal does NOT reach the removal branch: a retraction compiles through compileAndReport, which reaches neither the coordinator nor a verdict fold, so {\"retract\": true} answers a removal status and never carries a token (§5.1.1).\n\nTHE FILE-AUTHORITY BLOCKER (S15b). When no database is configured, packages/wiki/src/services/ingest/service.ts:552 returns through ingestAsFiles BEFORE ingestDimensions — the only caller of the gate — so a file-authority ingest cannot be blocked by any HIGH and carries no lint state at all. The source says so at :548-551. The removal branch answers that host its own 409 retraction_requires_stack instead, because a retraction is recorded per Stack and a file-backed host has no per-Stack record to mark (packages/api/src/host/api-retraction.ts:200-220).\n\nBODY VALIDATION IS HAND-ROLLED: the body is not schema-validated. There is no Zod on this surface: readJsonBody bounds the body at 64 KiB (packages/api/src/host/api-resolutions.ts:57), readIngestRequest casts the parsed value (packages/api/src/host/api.ts:315) and inspects `source` (api.ts:317); the one body value validated beyond it is `retract`, which the removal branch refuses with 400 unless it is the boolean `true` (packages/api/src/host/api-retraction.ts:182), because the ordinary ingest would revive the source (docs/ingest-api-contract.md §5.1.1). Unknown fields are ignored, not rejected.\n\nNO 422 (L5b). This operation never answers 422; its errors are the {error:{code,message}} envelope, plus the 409 blocked body documented below.",
+        "description": "The one call that both ingests a source and compiles the wiki; { \"compile\": false } opts out of the second half, and { \"async\": true } answers 202 with a job instead of waiting. { \"retract\": true } is the REMOVAL branch of the same call: it retracts an already-ingested source, marks it, and compiles the deletion (docs/ingest-api-contract.md §5.1.1).\n\nORDER A CLIENT MAY RELY ON (S11). There is ONE decision point, it is reached between preparation and commit, and it is INSIDE the transaction: commitOrReport (packages/wiki/src/dimensions/coordinator.ts:753) runs judgeCompiledState (:903) once every dimension's commit (:532) has written, the classifier's findings are folded there WITH each dimension's own, and a review verdict throws out of the transaction body (:911), so the transaction rolls back and neither dimension keeps a row. THE VERDICT IS FORMED FROM `kg`-origin FINDINGS ALONE (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40): a wiki-origin finding — the classifier's, or the wiki dimension's own — is carried in the run's observation and can never refuse it. So a refusal means nothing was committed, and it also means the prepared write already existed and was discarded — there is no window in which a client sees a half-written ingest.\n\nTHE 409 FIRES IN PRODUCTION TODAY, FOR A STRUCTURAL CAUSE (S3). kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts), and a Stack that violates its own declaration reaches this refusal on every compile: `pending` is null, BOTH dimensions were rolled back, no pending-resolution record exists, and there is nothing to resolve — the message names the exits a token could not offer, which are the document, the Stack's ontology declaration, or `accept_finding` by the finding's `kgf:` id. A HOLDABLE cause is the other branch this contract reserves: a persisted judgement such as kg.semantic-contradiction is refused with `pending` carrying token, resolutionKeys and remediation — but no rule produces one at THIS route today, and the classifier the wiki ingest service now supplies cannot either: the seam consumes it at coordinator.ts:967 and the service defaults it at service.ts:592, while the one document-scoped wiki rule it runs emits severity error, whose default threat is LOW (packages/foundation/src/lint-threat.ts:108-111), and a HIGH it declared would be wiki-origin, which this gate will not refuse on (blocking-eligibility.ts:40, BLOCKING_DIMENSIONS). This refusal does NOT reach the removal branch: a retraction compiles through compileAndReport, which reaches neither the coordinator nor a verdict fold, so {\"retract\": true} answers a removal status and never carries a token (§5.1.1).\n\nTHE FILE-AUTHORITY BLOCKER (S15b). When no database is configured, packages/wiki/src/services/ingest/service.ts:552 returns through ingestAsFiles BEFORE ingestDimensions — the only caller of the gate — so a file-authority ingest cannot be blocked by any HIGH and carries no lint state at all. The source says so at :548-551. The removal branch answers that host its own 409 retraction_requires_stack instead, because a retraction is recorded per Stack and a file-backed host has no per-Stack record to mark (packages/api/src/host/api-retraction.ts:200-220).\n\nBODY VALIDATION IS HAND-ROLLED: the body is not schema-validated. There is no Zod on this surface: readJsonBody bounds the body at 64 KiB (packages/api/src/host/api-resolutions.ts:57), readIngestRequest casts the parsed value (packages/api/src/host/api.ts:315) and inspects `source` (api.ts:317); the one body value validated beyond it is `retract`, which the removal branch refuses with 400 unless it is the boolean `true` (packages/api/src/host/api-retraction.ts:182), because the ordinary ingest would revive the source (docs/ingest-api-contract.md §5.1.1). Unknown fields are ignored, not rejected.\n\nNO 422 (L5b). This operation never answers 422; its errors are the {error:{code,message}} envelope, plus the 409 blocked body documented below.",
         "requestBody": {
           "required": true,
           "content": {
@@ -818,7 +818,7 @@
         "x-source": "packages/api/src/host/api-resolutions.ts:60",
         "x-source-anchor": "RESOLUTIONS_PATH = \"/api/ingest/resolutions\"",
         "x-reachable-today": false,
-        "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10). Nothing is ever held, so this list is always empty: no production rule declares a HIGH threat, and the classifier the wiki ingest service supplies cannot cause a refusal (the seam that consumes it is packages/wiki/src/dimensions/coordinator.ts:938, and the one rule it runs emits MEDIUM at most), so nothing can put a record here at all. Build the screen; do not expect data.\n\nThe Stack is a required input and its SHAPE is checked before the store is read, so a malformed id answers 400 instead of an empty list. The listing carries the decision and never the held artifact — a list is not a place to ship a source document (api-resolutions.ts:195-200) — and only records still `pending` and inside their TTL appear (listPendingResolutionsForStack).\n\nNO 422. The {error:{code:message}} envelope only.",
+        "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10). Nothing is ever held, so this list is always empty: no production rule declares a HIGH threat, and the classifier the wiki ingest service supplies cannot cause a refusal (the seam that consumes it is packages/wiki/src/dimensions/coordinator.ts:967, and the one rule it runs emits MEDIUM at most), so nothing can put a record here at all. Build the screen; do not expect data.\n\nThe Stack is a required input and its SHAPE is checked before the store is read, so a malformed id answers 400 instead of an empty list. The listing carries the decision and never the held artifact — a list is not a place to ship a source document (api-resolutions.ts:195-200) — and only records still `pending` and inside their TTL appear (listPendingResolutionsForStack).\n\nNO 422. The {error:{code:message}} envelope only.",
         "parameters": [
           {
             "name": "stackId",
@@ -905,7 +905,7 @@
         "x-source": "packages/api/src/host/api-resolutions.ts:326",
         "x-source-anchor": "PREVIEW_PATH_SUFFIX = \"/preview\"",
         "x-reachable-today": false,
-        "description": "STEP 2 OF THE FLOW: WHAT THE HUMAN IS BEING ASKED TO JUSTIFY, BEFORE THEY DECIDE (S2, S3). A refused ingest answers 409 with pending.token, and this route is the only way to see what that token holds. It is READ-ONLY. It reads the durable record and answers what the record carries: it records no acceptance, moves no status, commits nothing, writes no row and no file, and exposes no path a caller could write through.\n\nWHAT IT ANSWERS, AND WHY THAT IS ENOUGH TO DECIDE. Per pending finding: findingId, whatIsWrong and whatMustChange (packages/wiki/src/linter/remediation.ts:65). whatIsWrong already embeds the location and the rule's own message — \"Reported at <where>: <message>\" (packages/wiki/src/linter/remediation.ts:352-359) — so the affected document, the claim that triggered the finding and the fix all travel together; a preview that showed a finding id and nothing else would not let a human decide. Beside them: resolutionKeys (the keys the decision will be recorded under, primary first) and evidenceFingerprints (the evidence each key stands on, aligned index for index), with token, stackId, createdAt, expiresAt and status.\n\nWHAT IT CANNOT ANSWER, DECLARED AND NOT MODELLED (S5). The compiled pages: the record holds none, and the compiled pages do not exist yet — they are produced BY the commit (packages/wiki/src/services/resolution/types.ts:25-28). So no field is modelled for them, for a page diff, or for the caller's own source document (StoredWikiWrite.input), which the artifact object deliberately does not echo. The held write is answered as { slug, writeStatus } only: pure data, no path and no opaque handle.\n\nIT CANNOT FIRE IN PRODUCTION TODAY, AND THE REASON IS NOT THAT NO HIGH PRODUCER EXISTS (S15a). The wiki ingest door DOES answer a 409 in production, for a STRUCTURAL cause — kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts) — and the producer that fires at that door mints NO token at all: the coordinator refuses tokenlessly unless every blocking cause carries tier \"provider-judgement\" (packages/wiki/src/dimensions/coordinator.ts:1015, :1023-1027), the KG dimension's port drops that tier before the coordinator sees it (packages/wiki/src/dimensions/kg/index.ts:862-877), and a structural refusal writes no pending-resolution record. The record this route reads is real, and the hold mechanism is retained and pinned by injection; what a client cannot meet today is a held record at this door, so pending.token never names one that could be previewed here. Nothing here is permission- or loopback-gated.\n\nREFUSALS REUSE THE DECISION ROUTES' OWN ENVELOPE AND REASONS (packages/api/src/host/api-resolutions.ts:78-85): {code:\"resolution_refused\", reason, message} with malformed-token (400 — the module's own token grammar, checked BEFORE the record is read), unresolvable-record (404), expired (409) and not-pending (409). No request body is read at all: a preview answers from the record alone, so nothing a caller could put in a body would change the answer. NO 422.",
+        "description": "STEP 2 OF THE FLOW: WHAT THE HUMAN IS BEING ASKED TO JUSTIFY, BEFORE THEY DECIDE (S2, S3). A refused ingest answers 409 with pending.token, and this route is the only way to see what that token holds. It is READ-ONLY. It reads the durable record and answers what the record carries: it records no acceptance, moves no status, commits nothing, writes no row and no file, and exposes no path a caller could write through.\n\nWHAT IT ANSWERS, AND WHY THAT IS ENOUGH TO DECIDE. Per pending finding: findingId, whatIsWrong and whatMustChange (packages/wiki/src/linter/remediation.ts:65). whatIsWrong already embeds the location and the rule's own message — \"Reported at <where>: <message>\" (packages/wiki/src/linter/remediation.ts:352-359) — so the affected document, the claim that triggered the finding and the fix all travel together; a preview that showed a finding id and nothing else would not let a human decide. Beside them: resolutionKeys (the keys the decision will be recorded under, primary first) and evidenceFingerprints (the evidence each key stands on, aligned index for index), with token, stackId, createdAt, expiresAt and status.\n\nWHAT IT CANNOT ANSWER, DECLARED AND NOT MODELLED (S5). The compiled pages: the record holds none, and the compiled pages do not exist yet — they are produced BY the commit (packages/wiki/src/services/resolution/types.ts:25-28). So no field is modelled for them, for a page diff, or for the caller's own source document (StoredWikiWrite.input), which the artifact object deliberately does not echo. The held write is answered as { slug, writeStatus } only: pure data, no path and no opaque handle.\n\nIT CANNOT FIRE IN PRODUCTION TODAY, AND THE REASON IS NOT THAT NO HIGH PRODUCER EXISTS (S15a). The wiki ingest door DOES answer a 409 in production, for a STRUCTURAL cause — kg.relationship-required-missing declares HIGH for an entity that does not carry the relationship count its Stack's ontology states (packages/llmwiki-kg/ts/src/core/rdf/rules.ts) — and the producer that fires at that door mints NO token at all: the coordinator refuses tokenlessly unless every blocking cause carries tier \"provider-judgement\" (packages/wiki/src/dimensions/coordinator.ts:1044, :1023-1027), the KG dimension's port drops that tier before the coordinator sees it (packages/wiki/src/dimensions/kg/index.ts:862-877), and a structural refusal writes no pending-resolution record. The record this route reads is real, and the hold mechanism is retained and pinned by injection; what a client cannot meet today is a held record at this door, so pending.token never names one that could be previewed here. Nothing here is permission- or loopback-gated.\n\nREFUSALS REUSE THE DECISION ROUTES' OWN ENVELOPE AND REASONS (packages/api/src/host/api-resolutions.ts:78-85): {code:\"resolution_refused\", reason, message} with malformed-token (400 — the module's own token grammar, checked BEFORE the record is read), unresolvable-record (404), expired (409) and not-pending (409). No request body is read at all: a preview answers from the record alone, so nothing a caller could put in a body would change the answer. NO 422.",
         "parameters": [
           {
             "name": "token",
@@ -1134,7 +1134,7 @@
         "x-source": "packages/api/src/host/api-resolutions.ts:63",
         "x-source-anchor": "const DECISIONS = [\"justify\", \"reject\"]",
         "x-reachable-today": false,
-        "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10): nothing is held, so no token exists to reject.\n\nA REJECT IS A DISCARD, NOT A ROLLBACK (S13). There is no rollback endpoint, and this document models none. Nothing is left to undo because the refusal IS the undo. On the KG the gate runs inside the write's own transaction, after the write (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:306-309), and throws out of it, so no row it wrote ever lands; on the wiki a dimension-reported finding is folded inside the commit's transaction, after both dimensions wrote (packages/wiki/src/dimensions/coordinator.ts:524, :730), and folds a classifier's finding there with them rather than ahead of the transaction, so a review verdict rolls both back, and a classifier's own finding is folded there too (:938) and cannot refuse on its own (blocking-eligibility.ts:40). So by the time a human rejects, the prepared artifact is already discarded and there is nothing to undo. A rejection therefore publishes nothing, suppresses nothing, and records no acceptance; the held artifact is dropped. Returning to the start means re-ingesting the corrected document fresh.\n\nTHE HONEST COST: for the KG a fresh start re-extract, and re-extraction runs the model again — the compile is a language-model call, not a replay. The wiki side replays nothing either: a new ingest re-runs its pipeline. Budget for a second model call, not a resumed one.\n\nThe response names, per finding, what is wrong and what must change (remediation[]), plus nextStep, so a client does not have to infer the consequence.\n\nThe body is not schema-validated here either: the same hand-rolled motiveOf guard as justify.\n\nNO 422. The {error:{code:message}} envelope only.",
+        "description": "STEP 3 OF THE FLOW, AND IT CANNOT FIRE TODAY (S10): nothing is held, so no token exists to reject.\n\nA REJECT IS A DISCARD, NOT A ROLLBACK (S13). There is no rollback endpoint, and this document models none. Nothing is left to undo because the refusal IS the undo. On the KG the gate runs inside the write's own transaction, after the write (packages/llmwiki-kg/ts/src/routes/ingest/compile-chunks.ts:306-309), and throws out of it, so no row it wrote ever lands; on the wiki a dimension-reported finding is folded inside the commit's transaction, after both dimensions wrote (packages/wiki/src/dimensions/coordinator.ts:546, :730), and folds a classifier's finding there with them rather than ahead of the transaction, so a review verdict rolls both back, and a classifier's own finding is folded there too (:938) and cannot refuse on its own (blocking-eligibility.ts:40). So by the time a human rejects, the prepared artifact is already discarded and there is nothing to undo. A rejection therefore publishes nothing, suppresses nothing, and records no acceptance; the held artifact is dropped. Returning to the start means re-ingesting the corrected document fresh.\n\nTHE HONEST COST: for the KG a fresh start re-extract, and re-extraction runs the model again — the compile is a language-model call, not a replay. The wiki side replays nothing either: a new ingest re-runs its pipeline. Budget for a second model call, not a resumed one.\n\nThe response names, per finding, what is wrong and what must change (remediation[]), plus nextStep, so a client does not have to infer the consequence.\n\nThe body is not schema-validated here either: the same hand-rolled motiveOf guard as justify.\n\nNO 422. The {error:{code:message}} envelope only.",
         "parameters": [
           {
             "name": "token",
@@ -1654,7 +1654,7 @@
           "failed"
         ],
         "x-terminal-source": "packages/wiki/src/services/ingest/jobs/registry.ts:60",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:82",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:86",
         "x-source-anchor": "export type IngestStatus"
       },
       "CompileStatus": {
@@ -1675,7 +1675,7 @@
           "failed"
         ],
         "x-terminal-source": "packages/wiki/src/services/ingest/jobs/registry.ts:75",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:107",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:111",
         "x-source-anchor": "export type CompileStatus"
       },
       "IngestStage": {
@@ -1690,7 +1690,7 @@
           "projecting",
           "journaling"
         ],
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:97",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:101",
         "x-source-anchor": "export type IngestStage"
       },
       "CompileStage": {
@@ -1703,13 +1703,13 @@
           "finalize",
           "embeddings"
         ],
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:123",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:127",
         "x-source-anchor": "export type CompileStage"
       },
       "IngestDimensionState": {
         "type": "object",
         "description": "The ingest half of a job snapshot. Failure is reported HERE: status failed with `error` set to the thrown message.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:168",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:172",
         "x-source-anchor": "export interface IngestDimensionState {",
         "required": [
           "status",
@@ -1718,22 +1718,22 @@
         "properties": {
           "status": {
             "$ref": "#/components/schemas/IngestStatus",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:169",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:173",
             "x-source-anchor": "readonly status: IngestStatus;"
           },
           "stage": {
             "$ref": "#/components/schemas/IngestStage",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:171",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:175",
             "x-source-anchor": "readonly stage?: IngestStage;"
           },
           "startedAt": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:172",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:176",
             "x-source-anchor": "readonly startedAt?: string;"
           },
           "endedAt": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:173",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:177",
             "x-source-anchor": "readonly endedAt?: string;"
           },
           "attempts": {
@@ -1741,18 +1741,18 @@
             "items": {
               "type": "object"
             },
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:178",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:182",
             "x-source-anchor": "readonly attempts: readonly AttemptRecord[];"
           },
           "message": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:180",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:184",
             "x-source-anchor": "readonly message?: string;"
           },
           "error": {
             "type": "string",
             "description": "The message of the error that made this dimension fail. A MESSAGE, not an object: it is serialized for the wire and must survive JSON.stringify.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:182",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:186",
             "x-source-anchor": "readonly error?: string;"
           }
         }
@@ -1760,7 +1760,7 @@
       "CompileDimensionState": {
         "type": "object",
         "description": "The compile half of a job snapshot. Counts, never content: `progress` is a completed/total pair or null, and `detail` carries cardinalities a ratio cannot express. There is no percentage anywhere, deliberately — a fabricated progress bar is worse than an indeterminate one.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:186",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:190",
         "x-source-anchor": "export interface CompileDimensionState {",
         "required": [
           "status",
@@ -1769,22 +1769,22 @@
         "properties": {
           "status": {
             "$ref": "#/components/schemas/CompileStatus",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:187",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:191",
             "x-source-anchor": "readonly status: CompileStatus;"
           },
           "stage": {
             "$ref": "#/components/schemas/CompileStage",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:188",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:192",
             "x-source-anchor": "readonly stage?: CompileStage;"
           },
           "startedAt": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:189",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:193",
             "x-source-anchor": "readonly startedAt?: string;"
           },
           "endedAt": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:190",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:194",
             "x-source-anchor": "readonly endedAt?: string;"
           },
           "progress": {
@@ -1793,38 +1793,38 @@
               "null"
             ],
             "description": "A real completed/total pair, or null when the pipeline does not know its denominator. Show an indeterminate bar on null; divide on a pair.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:195",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:199",
             "x-source-anchor": "readonly progress: JobProgress | null;"
           },
           "detail": {
             "type": "object",
             "description": "Absent, never zero: a missing count must not be read as \"zero chunks\".",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:214",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:218",
             "x-source-anchor": "readonly detail?: CompileDetail;"
           },
           "message": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:215",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:219",
             "x-source-anchor": "readonly message?: string;"
           },
           "error": {
             "type": "string",
             "description": "The message of the error that made the compile fail.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:216",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:220",
             "x-source-anchor": "readonly error?: string;"
           },
           "retryable": {
             "type": "boolean",
             "description": "True when a retry is the operator's next step AND a status surface offers one — set by a status READ for a busy compile, never written by the mirror.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:226",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:230",
             "x-source-anchor": "readonly retryable?: boolean;"
           }
         }
       },
       "JobLintState": {
         "type": "object",
-        "description": "The lint phase, as the job observes it — on a pass and on a refusal alike.\n\nWHAT IT CARRIES, AND THE ONE DISTINCTION IT EXISTS TO DRAW. `verdict` is the decision the gate acted on — `proceed` on every run the gate let through, `review` on the run it refused — with `findingsByThreat` counting the findings that decision was computed from, `findingCount` their total, and `blocked` stating whether lint refused this run. The record is PRESENT whenever a classifier observed the run and ABSENT when none did, and that key presence is the distinction the old refusal-only shape could not draw: absent means lint did not run, present-with-an-empty-map means lint ran and observed nothing at this gate's level. Never a zero-valued key — a level the run did not observe is left out of the map rather than promised at 0.\n\nTWO PATHS CLASSIFY A RUN'S FINDINGS, AND BOTH ARE COUNTED HERE NOW. The caller's own findings come from `options.classifyThreats?.(input) ?? []` at packages/wiki/src/dimensions/coordinator.ts:938 — the wiki ingest service supplies its own document classifier there by default (packages/wiki/src/services/ingest/service.ts:592), so this is a production path — and they are folded INTO the transaction with each dimension's own rather than decided ahead of it. judgeCompiledState (packages/wiki/src/dimensions/coordinator.ts:903) is the ONE decision: it runs from the commit's own attempt (packages/wiki/src/dimensions/coordinator.ts:537), throws (:911) when the verdict refuses, and otherwise returns the observation this record is built from (:912). Both refusals are the same IngestBlockedByThreat, and one reducer counts both, so a client reads one shape either way. A WIKI-ORIGIN finding is REPORTED here and can never form the refusal: only a `kg`-origin HIGH does (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40).\n\nWHY THE CLASSIFIER THIS SERVICE RUNS CANNOT YIELD `review`. No shipped wiki rule declares a HIGH threat, and a wiki-origin finding could not form a verdict even if one did (blocking-eligibility.ts:40), so every verdict THIS dimension's classifier can produce is `proceed`. That says nothing about the blocking branch, which DOES fire in production on the KG dimension's structural cause kg.relationship-required-missing (packages/llmwiki-kg/ts/src/core/rdf/rules.ts): its refusal carries verdict `review`, rolls BOTH dimensions back and mints no token (packages/wiki/src/dimensions/coordinator.ts:1015, :1023-1027) — so `review` is documented AND emitted, just never by this classifier.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:270",
+        "description": "The lint phase, as the job observes it — on a pass and on a refusal alike.\n\nWHAT IT CARRIES, AND THE ONE DISTINCTION IT EXISTS TO DRAW. `verdict` is the decision the gate acted on — `proceed` on every run the gate let through, `review` on the run it refused — with `findingsByThreat` counting the findings that decision was computed from, `findingCount` their total, and `blocked` stating whether lint refused this run. The record is PRESENT whenever a classifier observed the run and ABSENT when none did, and that key presence is the distinction the old refusal-only shape could not draw: absent means lint did not run, present-with-an-empty-map means lint ran and observed nothing at this gate's level. Never a zero-valued key — a level the run did not observe is left out of the map rather than promised at 0.\n\nTWO PATHS CLASSIFY A RUN'S FINDINGS, AND BOTH ARE COUNTED HERE NOW. The caller's own findings come from `options.classifyThreats?.(input) ?? []` at packages/wiki/src/dimensions/coordinator.ts:967 — the wiki ingest service supplies its own document classifier there by default (packages/wiki/src/services/ingest/service.ts:592), so this is a production path — and they are folded INTO the transaction with each dimension's own rather than decided ahead of it. judgeCompiledState (packages/wiki/src/dimensions/coordinator.ts:932) is the ONE decision: it runs from the commit's own attempt (packages/wiki/src/dimensions/coordinator.ts:559), throws (:911) when the verdict refuses, and otherwise returns the observation this record is built from (:912). Both refusals are the same IngestBlockedByThreat, and one reducer counts both, so a client reads one shape either way. A WIKI-ORIGIN finding is REPORTED here and can never form the refusal: only a `kg`-origin HIGH does (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40).\n\nWHY THE CLASSIFIER THIS SERVICE RUNS CANNOT YIELD `review`. No shipped wiki rule declares a HIGH threat, and a wiki-origin finding could not form a verdict even if one did (blocking-eligibility.ts:40), so every verdict THIS dimension's classifier can produce is `proceed`. That says nothing about the blocking branch, which DOES fire in production on the KG dimension's structural cause kg.relationship-required-missing (packages/llmwiki-kg/ts/src/core/rdf/rules.ts): its refusal carries verdict `review`, rolls BOTH dimensions back and mints no token (packages/wiki/src/dimensions/coordinator.ts:1044, :1023-1027) — so `review` is documented AND emitted, just never by this classifier.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:274",
         "x-source-anchor": "export interface JobLintState {",
         "required": [
           "verdict",
@@ -1841,31 +1841,31 @@
               "dismiss"
             ],
             "description": "What the verdict decided. `proceed` is what a run the gate let through carries, and it is carried rather than omitted: a PRESENT record with `proceed` says lint RAN and found nothing at this gate's level, while an ABSENT `lint` key says lint did not run — the two facts the refusal-only shape conflated. `review` is what a refusal carries; `dismiss` belongs to the review store that does not exist yet, declared so a client branching on the vocabulary is right about the values it can receive.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:279",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:283",
             "x-source-anchor": "readonly verdict: LintDecision;"
           },
           "findingsByThreat": {
             "type": "object",
             "description": "How many findings the run OBSERVED, per threat class — and only the levels it observed: an absent level means not reported, never \"no finding of that class\", so a level the run did not produce is OMITTED rather than written as 0. The difference matters because a client that renders 0 as \"no medium finding exists\" states something false: a promised zero is a positive claim and the observation behind this record never made it, which is why the empty case is a PRESENT map with no keys rather than a key at 0. Counted through `threatOf` and never from `LintResult.threat` directly, because an absent threat means \"the default for MY severity\" and the raw field would call every shipped error finding threatless. The findings themselves are not carried here; a client that must show them calls POST /api/lint.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:298",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
             "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;",
             "properties": {
               "HIGH": {
                 "type": "integer",
                 "description": "Findings the run observed in the blocking class. Only the KG may declare a HIGH threat, so the shipped wiki classifier never puts a count here \u2014 and a wiki-origin HIGH would still be COUNTED, with `blocked` false, because a wiki finding is reported and never refuses — and absence means NOT REPORTED, never \"none found\".",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:298",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
                 "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               },
               "MEDIUM": {
                 "type": "integer",
                 "description": "Findings the run observed in the yellow class, present only when it observed at least one. The shipped wiki classifier reports here: `threatForSeverity` maps an `error` finding to MEDIUM, and a MEDIUM never blocks, so a document with one settles succeeded carrying { MEDIUM: 1 } in this map with blocked false, and a clean document carries an empty map.",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:298",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
                 "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               },
               "LOW": {
                 "type": "integer",
                 "description": "Findings the run observed in the informational class, present only when it observed at least one. Absence means NOT REPORTED rather than \"none found\", for the same reason as MEDIUM.",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:298",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
                 "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               }
             }
@@ -1873,21 +1873,21 @@
           "findingCount": {
             "type": "integer",
             "description": "How many findings the run observed in total: the sum of findingsByThreat. 0 on a run that observed nothing, which is a measurement rather than an omission.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:304",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:308",
             "x-source-anchor": "readonly findingCount: number;"
           },
           "blocked": {
             "type": "boolean",
             "description": "Whether lint refused this run: true on the refusal and false on the pass, stated rather than left to be derived from `verdict` because \"did lint block this\" is the question a client renders first, and the status it would otherwise read does not answer it — `ingest.status: failed` is also what an unreadable source settles.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:313",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:317",
             "x-source-anchor": "readonly blocked: boolean;"
           }
         }
       },
       "IngestJob": {
         "type": "object",
-        "description": "One job, as every read of it answers. Immutable: every transition replaces the snapshot.\n\nS1 — THE LINT PHASE IS CARRIED WHENEVER A CLASSIFIER OBSERVED THE RUN, A PASS AND A REFUSAL ALIKE. The `lint` property says whether linting blocked this ingest, what the verdict decided and how many findings it observed per threat class — and it is present on every settled run the wiki dimension linted, `verdict: proceed` with `blocked: false` included. The distinction that survives, and is now the whole point, is drawn by KEY PRESENCE and never by `blocked` or by a zero count: an ABSENT key means lint did not run — the file-authority ingest path reaches no coordinator, and a caller that comes to the coordinator without a classifier is the other shape — while a PRESENT record with an empty `findingsByThreat` map means lint ran and observed nothing at this gate's level. TWO PATHS CLASSIFY A RUN'S FINDINGS AND BOTH REPORT NOW. The caller's own findings come from `options.classifyThreats?.(input) ?? []` at packages/wiki/src/dimensions/coordinator.ts:938, which the wiki ingest service defaults to its own document classifier (packages/wiki/src/services/ingest/service.ts:592), so lint runs on this path. They are folded with every dimension's own INSIDE the transaction, after both dimensions wrote (packages/wiki/src/dimensions/coordinator.ts:516, :537, :903, :911), and a review verdict rolls the transaction back instead of committing; otherwise the pass rides out as the observation (:912, :1137). The verdict is formed from `kg`-origin findings alone (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40), so a wiki-origin finding is reported and cannot refuse. A REFUSAL is still the only shape that FAILS the job, and its record comes off the thrown IngestBlockedByThreat, whose verdict is a public member: a STRUCTURAL cause answers `pending: null` with BOTH dimensions rolled back and nothing held — the shape kg.relationship-required-missing produces in production (packages/wiki/src/dimensions/coordinator.ts:1015, :1023-1027) — and only a cause whose EVERY finding carries tier \"provider-judgement\" answers a non-empty `pending` with a token. No shipped wiki rule declares a HIGH threat, so every verdict THIS classifier can produce is `proceed`: a documented member a client still branches on, because the vocabulary is the code's — and while this classifier never emits `review`, the job DOES observe it, from the KG dimension's structural refusal. The count map keys only the levels the run OBSERVED — a level it did not produce is ABSENT from the map rather than present as 0, because a promised zero is a positive claim the observation never made. A client that must show every finding, and not just its count, calls POST /api/lint, a separate request, before, during or after a job.\n\nS12 — THE COMPILED ARTIFACT IS NOT CARRIED. This response exposes statuses, stages, counts and failure text; it does not expose pages, findings, a diff or a preview, so a client cannot show a user what a pending decision is about from it. The artifact EXISTS before the decision but is persisted rather than carried: PendingResolution.artifact holds the prepared write on disk (packages/wiki/src/services/resolution/types.ts:103-104) and the listing deliberately strips it. A client gets an artifact path only AFTER a decision commits (JustifyOutcome.artifactPath), and the KG answers its committed result only after its write. What a client CAN get before a decision: the extraction plan (?dryRun= on the KG compile) and the findings themselves from POST /api/lint. Neither is the compiled artifact.\n\nHOW FAILURE IS REPORTED: ingest.status failed with ingest.error; compile.status failed with compile.error and compile.message; a compile that never started records skipped (or busy under lock contention) with a message, never a frozen queued; and statusReason {reason, kind} says whether the code OBSERVED that or DERIVED it.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:317",
+        "description": "One job, as every read of it answers. Immutable: every transition replaces the snapshot.\n\nS1 — THE LINT PHASE IS CARRIED WHENEVER A CLASSIFIER OBSERVED THE RUN, A PASS AND A REFUSAL ALIKE. The `lint` property says whether linting blocked this ingest, what the verdict decided and how many findings it observed per threat class — and it is present on every settled run the wiki dimension linted, `verdict: proceed` with `blocked: false` included. The distinction that survives, and is now the whole point, is drawn by KEY PRESENCE and never by `blocked` or by a zero count: an ABSENT key means lint did not run — the file-authority ingest path reaches no coordinator, and a caller that comes to the coordinator without a classifier is the other shape — while a PRESENT record with an empty `findingsByThreat` map means lint ran and observed nothing at this gate's level. TWO PATHS CLASSIFY A RUN'S FINDINGS AND BOTH REPORT NOW. The caller's own findings come from `options.classifyThreats?.(input) ?? []` at packages/wiki/src/dimensions/coordinator.ts:967, which the wiki ingest service defaults to its own document classifier (packages/wiki/src/services/ingest/service.ts:592), so lint runs on this path. They are folded with every dimension's own INSIDE the transaction, after both dimensions wrote (packages/wiki/src/dimensions/coordinator.ts:538, :537, :903, :911), and a review verdict rolls the transaction back instead of committing; otherwise the pass rides out as the observation (:912, :1137). The verdict is formed from `kg`-origin findings alone (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40), so a wiki-origin finding is reported and cannot refuse. A REFUSAL is still the only shape that FAILS the job, and its record comes off the thrown IngestBlockedByThreat, whose verdict is a public member: a STRUCTURAL cause answers `pending: null` with BOTH dimensions rolled back and nothing held — the shape kg.relationship-required-missing produces in production (packages/wiki/src/dimensions/coordinator.ts:1044, :1023-1027) — and only a cause whose EVERY finding carries tier \"provider-judgement\" answers a non-empty `pending` with a token. No shipped wiki rule declares a HIGH threat, so every verdict THIS classifier can produce is `proceed`: a documented member a client still branches on, because the vocabulary is the code's — and while this classifier never emits `review`, the job DOES observe it, from the KG dimension's structural refusal. The count map keys only the levels the run OBSERVED — a level it did not produce is ABSENT from the map rather than present as 0, because a promised zero is a positive claim the observation never made. A client that must show every finding, and not just its count, calls POST /api/lint, a separate request, before, during or after a job.\n\nS12 — THE COMPILED ARTIFACT IS NOT CARRIED. This response exposes statuses, stages, counts and failure text; it does not expose pages, findings, a diff or a preview, so a client cannot show a user what a pending decision is about from it. The artifact EXISTS before the decision but is persisted rather than carried: PendingResolution.artifact holds the prepared write on disk (packages/wiki/src/services/resolution/types.ts:103-104) and the listing deliberately strips it. A client gets an artifact path only AFTER a decision commits (JustifyOutcome.artifactPath), and the KG answers its committed result only after its write. What a client CAN get before a decision: the extraction plan (?dryRun= on the KG compile) and the findings themselves from POST /api/lint. Neither is the compiled artifact.\n\nHOW FAILURE IS REPORTED: ingest.status failed with ingest.error; compile.status failed with compile.error and compile.message; a compile that never started records skipped (or busy under lock contention) with a message, never a frozen queued; and statusReason {reason, kind} says whether the code OBSERVED that or DERIVED it.",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:321",
         "x-source-anchor": "export interface IngestJob {",
         "required": [
           "id",
@@ -1901,33 +1901,33 @@
           "id": {
             "type": "string",
             "description": "ing_<ULID>.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:319",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:323",
             "x-source-anchor": "readonly id: string;"
           },
           "source": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:321",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:325",
             "x-source-anchor": "readonly source: string;"
           },
           "createdAt": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:323",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:327",
             "x-source-anchor": "readonly createdAt: string;"
           },
           "updatedAt": {
             "type": "string",
             "description": "The last transition. A read sorts on it.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:325",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:329",
             "x-source-anchor": "readonly updatedAt: string;"
           },
           "ingest": {
             "$ref": "#/components/schemas/IngestDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:326",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:330",
             "x-source-anchor": "readonly ingest: IngestDimensionState;"
           },
           "compile": {
             "$ref": "#/components/schemas/CompileDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:327",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:331",
             "x-source-anchor": "readonly compile: CompileDimensionState;"
           },
           "dimensions": {
@@ -1936,31 +1936,31 @@
               "type": "object"
             },
             "description": "What EACH dimension did on this run: ran and succeeded, was skipped and why, or failed. Absent — not empty — on a file-authority run that performed no dimension work.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:359",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:408",
             "x-source-anchor": "readonly dimensions?: readonly DimensionOutcome[];"
           },
           "lint": {
             "$ref": "#/components/schemas/JobLintState",
             "description": "The lint phase, CARRIED WHENEVER A CLASSIFIER OBSERVED THE RUN and absent, not empty, when none did: see this schema's description for the two shapes and for why a passing verdict is carried rather than omitted.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:340",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:344",
             "x-source-anchor": "readonly lint?: JobLintState;"
           },
           "statusReason": {
             "type": "object",
             "description": "{reason, kind} where kind is \"observed\" (a pipeline reported this) or \"derived\" (this read inferred it from an old timestamp). Attached by the read, never stored.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:369",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:418",
             "x-source-anchor": "readonly statusReason?: JobStatusReason;"
           },
           "stalledSince": {
             "type": "string",
             "description": "The instant a non-terminal, silent row last moved, past the stuck bound. A separate fact from statusReason because a row can be both failed and silent.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:379",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:428",
             "x-source-anchor": "readonly stalledSince?: string;"
           },
           "abandonedAt": {
             "type": "string",
             "description": "Set by the reaper when it concluded the owning process stopped. The machine-readable provenance of the failure sentence: a read that classified by matching the text would call an inference an observation.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:395",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:444",
             "x-source-anchor": "readonly abandonedAt?: string;"
           }
         }
@@ -1968,7 +1968,7 @@
       "IngestJobAccepted": {
         "type": "object",
         "description": "The 202 body. It carries both dimensions at creation time so a client never has to make a second request just to learn the job's identity and starting point.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:420",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:469",
         "x-source-anchor": "export interface IngestJobAccepted {",
         "required": [
           "jobId",
@@ -1980,28 +1980,28 @@
         "properties": {
           "jobId": {
             "type": "string",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:421",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:470",
             "x-source-anchor": "readonly jobId: string;"
           },
           "status": {
             "$ref": "#/components/schemas/IngestStatus",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:422",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:471",
             "x-source-anchor": "readonly status: IngestStatus;"
           },
           "stage": {
             "type": "string",
             "description": "An IngestStage, or \"queued\" before the pipeline starts.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:423",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:472",
             "x-source-anchor": "readonly stage: IngestStage | \"queued\";"
           },
           "ingest": {
             "$ref": "#/components/schemas/IngestDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:424",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:473",
             "x-source-anchor": "readonly ingest: IngestDimensionState;"
           },
           "compile": {
             "$ref": "#/components/schemas/CompileDimensionState",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:425",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:474",
             "x-source-anchor": "readonly compile: CompileDimensionState;"
           }
         }
@@ -2069,7 +2069,7 @@
       },
       "IngestBlockedByThreat": {
         "type": "object",
-        "description": "THE 409 BLOCKED-INGEST BODY, quoted from the one helper that writes it. Read pending.token and pass it verbatim as the :token segment of the justify or reject route; render pending.remediation[] next to each finding. `pending` may be null and the block is still real — a client that read a missing field as \"approved\" would believe an unpublished document had been published.\n\nTHIS BODY IS EMITTED IN PRODUCTION TODAY, in two shapes a client must tell apart by the `pending` KEY alone (S5). (1) A STRUCTURAL cause answers `pending: null`: both dimensions were ROLLED BACK, no pending-resolution record exists, nothing is held, and the message names the exits instead of a token — the document, the Stack's ontology declaration, or `accept_finding` by the finding's `kgf:` id (`packages/wiki/src/dimensions/coordinator.ts:1015`, `:1023-1027`; the message is built by `structuralRefusalMessageOf` in `packages/wiki/src/dimensions/blocking-eligibility.ts`). The rule that produces it in production is kg.relationship-required-missing, HIGH and recomputed from stored rows rather than recorded as a judgement (`packages/llmwiki-kg/ts/src/core/rdf/rules.ts`), and since it is deterministic a justified replay could never lift it. (2) A HOLDABLE cause — one whose EVERY blocking finding carries tier \"provider-judgement\", such as the grave semantic judgement kg.semantic-contradiction — answers a non-empty `pending` with `token`, `resolutionKeys` and `remediation`, and that token is the one the justify route honours. No holdable cause reaches this door today: the KG dimension's port drops the `tier` the predicate reads (`packages/wiki/src/dimensions/kg/index.ts:862-877`), so every refusal this door sends today is shape (1). A client must implement both, and must never read a null `pending` as \"approved\".",
+        "description": "THE 409 BLOCKED-INGEST BODY, quoted from the one helper that writes it. Read pending.token and pass it verbatim as the :token segment of the justify or reject route; render pending.remediation[] next to each finding. `pending` may be null and the block is still real — a client that read a missing field as \"approved\" would believe an unpublished document had been published.\n\nTHIS BODY IS EMITTED IN PRODUCTION TODAY, in two shapes a client must tell apart by the `pending` KEY alone (S5). (1) A STRUCTURAL cause answers `pending: null`: both dimensions were ROLLED BACK, no pending-resolution record exists, nothing is held, and the message names the exits instead of a token — the document, the Stack's ontology declaration, or `accept_finding` by the finding's `kgf:` id (`packages/wiki/src/dimensions/coordinator.ts:1044`, `:1023-1027`; the message is built by `structuralRefusalMessageOf` in `packages/wiki/src/dimensions/blocking-eligibility.ts`). The rule that produces it in production is kg.relationship-required-missing, HIGH and recomputed from stored rows rather than recorded as a judgement (`packages/llmwiki-kg/ts/src/core/rdf/rules.ts`), and since it is deterministic a justified replay could never lift it. (2) A HOLDABLE cause — one whose EVERY blocking finding carries tier \"provider-judgement\", such as the grave semantic judgement kg.semantic-contradiction — answers a non-empty `pending` with `token`, `resolutionKeys` and `remediation`, and that token is the one the justify route honours. No holdable cause reaches this door today: the KG dimension's port drops the `tier` the predicate reads (`packages/wiki/src/dimensions/kg/index.ts:862-877`), so every refusal this door sends today is shape (1). A client must implement both, and must never read a null `pending` as \"approved\".",
         "x-source": "packages/api/src/host/api-resolutions.ts:127",
         "x-source-anchor": "writeBlockedByThreat",
         "required": [
@@ -2086,7 +2086,7 @@
           },
           "message": {
             "type": "string",
-            "description": "Always \"ingest blocked: a high threat requires human review\" (packages/wiki/src/dimensions/coordinator.ts:394-395).",
+            "description": "Always \"ingest blocked: a high threat requires human review\" (packages/wiki/src/dimensions/coordinator.ts:416-417).",
             "x-source": "packages/api/src/host/api-resolutions.ts:131",
             "x-source-anchor": "message: error.message"
           },

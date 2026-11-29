@@ -36,19 +36,19 @@ import { IngestDimensionFailure } from "../../../dimensions/index.js";
 import { eligibleOf } from "../../../dimensions/blocking-eligibility.js";
 import { IngestBlockedByThreat } from "../../../dimensions/coordinator.js";
 import type { IngestLintObservation } from "../../../dimensions/coordinator.js";
-import type { StampedFinding } from "../../../dimensions/provenance.js";
 import type { Dimension, DimensionInput } from "../../../dimensions/index.js";
 import type { LintResult } from "../../../linter/types.js";
 import {
   KNOWN_DIMENSIONS,
   enabledDimensionNames,
 } from "../../../dimensions/activation.js";
-import type { DimensionOutcome, DimensionRunReport } from "../../../dimensions/outcome.js";
+import type { DimensionNotMeasured, DimensionOutcome, DimensionRunReport } from "../../../dimensions/outcome.js";
 import { describeDimensionMessage, describeDimensionOutcomes } from "../../../dimensions/report.js";
-import type { DimensionName } from "../../../dimensions/types.js";
+import type { AfterCommitLintOutcome, DimensionName } from "../../../dimensions/types.js";
 import { INGEST_DIMENSIONS, ingestSourceWithDimensions } from "../service.js";
 import { buildIngestEnv } from "../ingest-env.js";
 import { recordJobFailure } from "./failure-log.js";
+import { corpusMeasurementOf, measurementOf, mergeCorpusFindings, type ReportedFinding } from "./corpus-report.js";
 import type { JobRegistry } from "./registry.js";
 import type {
   AttemptRecord,
@@ -461,11 +461,11 @@ function findingsByThreatOf(findings: readonly LintResult[]): Partial<Record<Thr
  * @param findings - The record's findings, in the run's own order, each stamped or not.
  * @returns One bucket per stamped dimension, in first-seen order, and the unstamped count.
  */
-function findingsByDimensionOf(findings: readonly StampedFinding[]): {
-  readonly buckets: ReadonlyMap<DimensionName, readonly StampedFinding[]>;
+function findingsByDimensionOf(findings: readonly ReportedFinding[]): {
+  readonly buckets: ReadonlyMap<DimensionName, readonly ReportedFinding[]>;
   readonly unstampedCount: number;
 } {
-  const buckets = new Map<DimensionName, StampedFinding[]>();
+  const buckets = new Map<DimensionName, ReportedFinding[]>();
   let unstampedCount = 0;
   for (const finding of findings) {
     const dimension = finding.dimension;
@@ -516,7 +516,7 @@ function findingsByDimensionOf(findings: readonly StampedFinding[]): {
  * @returns The entry the job carries for that dimension.
  */
 function dimensionLintStateOf(
-  findings: readonly StampedFinding[],
+  findings: readonly ReportedFinding[],
   outcome: DimensionOutcome | undefined,
   refused: boolean,
 ): DimensionLintState {
@@ -544,7 +544,7 @@ function dimensionLintStateOf(
  * @returns One entry per dimension the report names, plus any dimension only the findings name.
  */
 function byDimensionOf(
-  buckets: ReadonlyMap<DimensionName, readonly StampedFinding[]>,
+  buckets: ReadonlyMap<DimensionName, readonly ReportedFinding[]>,
   outcomes: readonly DimensionOutcome[] | undefined,
   refused: boolean,
 ): Readonly<Partial<Record<DimensionName, DimensionLintState>>> {
@@ -652,11 +652,11 @@ function compareJobLintFindings(left: JobLintFinding, right: JobLintFinding): nu
  * @param findings - The findings this dimension is stamped on, in the run's own order.
  * @returns The page the job carries for that dimension.
  */
-function findingsPageOf(findings: readonly StampedFinding[]): DimensionFindingsPage {
+function findingsPageOf(findings: readonly ReportedFinding[], notMeasured?: DimensionNotMeasured): DimensionFindingsPage {
   const ordered = findings.map(jobLintFindingOf).sort(compareJobLintFindings);
   const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
   const omittedCount = ordered.length - kept.length;
-  return { findings: kept, truncated: omittedCount > 0, omittedCount };
+  return { findings: kept, truncated: omittedCount > 0, omittedCount, measurement: measurementOf(notMeasured) };
 }
 
 /**
@@ -673,12 +673,13 @@ function findingsPageOf(findings: readonly StampedFinding[]): DimensionFindingsP
  * @returns One page per dimension that ran, and no key for one that did not.
  */
 function findingsPagesOf(
-  buckets: ReadonlyMap<DimensionName, readonly StampedFinding[]>,
+  buckets: ReadonlyMap<DimensionName, readonly ReportedFinding[]>,
   byDimension: Readonly<Partial<Record<DimensionName, DimensionLintState>>>,
+  notMeasured: Readonly<Partial<Record<DimensionName, DimensionNotMeasured>>>,
 ): Partial<Record<DimensionName, DimensionFindingsPage>> {
   const pages: Partial<Record<DimensionName, DimensionFindingsPage>> = {};
   for (const [name, entry] of Object.entries(byDimension) as [DimensionName, DimensionLintState][]) {
-    if (entry.skippedReason === undefined) pages[name] = findingsPageOf(buckets.get(name) ?? []);
+    if (entry.skippedReason === undefined) pages[name] = findingsPageOf(buckets.get(name) ?? [], notMeasured[name]);
   }
   return pages;
 }
@@ -704,6 +705,7 @@ function lintStateFor(
   findings: readonly LintResult[],
   blocked: boolean,
   dimensions: readonly DimensionOutcome[] | undefined,
+  corpusLint?: readonly AfterCommitLintOutcome[],
 ): JobLintState {
   // The one place this aggregator has to see a provenance `LintResult` does not declare. The fold
   // stamped it before the record was built, and `StampedFinding` is the shape that says so while
@@ -716,13 +718,13 @@ function lintStateFor(
   // finding (`dimensions/blocking-eligibility.ts:73-76`, applied at `:87-88`). The declared parameter
   // stays `readonly LintResult[]` because `LintResult` declares no `dimension`, and widening it would
   // make every producer of a lint result state a provenance it may not have.
-  const stamped = findings as readonly StampedFinding[];
+  const stamped = mergeCorpusFindings(findings as readonly ReportedFinding[], corpusLint);
   const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
   const byDimension = byDimensionOf(buckets, dimensions, blocked);
   return {
     verdict: decision,
-    findingsByThreat: findingsByThreatOf(findings),
-    findingCount: findings.length,
+    findingsByThreat: findingsByThreatOf(stamped),
+    findingCount: stamped.length,
     blocked,
     // Emitted whenever this aggregator ran: its presence is what marks a build that writes the field,
     // so it is never omitted as a stand-in for "no dimension reported".
@@ -731,7 +733,7 @@ function lintStateFor(
     // arm this is built from `verdict.causes` (the blocking-eligible subset), so a dimension outside
     // the gate carries an EMPTY page here — empty by construction, not because it found nothing. See
     // `JobLintState.findingsByDimension`.
-    findingsByDimension: findingsPagesOf(buckets, byDimension),
+    findingsByDimension: findingsPagesOf(buckets, byDimension, corpusMeasurementOf(corpusLint)),
     // OMITTED rather than `0` when every finding carries a dimension — see `JobLintState`.
     ...(unstampedCount === 0 ? {} : { unstampedCount }),
   };
@@ -774,12 +776,9 @@ function lintStateOf(
  * @param dimensions - The dimension report that settled beside it, absent when none exists.
  * @returns What the job records, or `undefined` when lint did not run.
  */
-function observedLintStateOf(
-  observation: IngestLintObservation | undefined,
-  dimensions: readonly DimensionOutcome[] | undefined,
-): JobLintState | undefined {
+function observedLintStateOf(observation: IngestLintObservation | undefined, dimensions: readonly DimensionOutcome[] | undefined, corpusLint?: readonly AfterCommitLintOutcome[]): JobLintState | undefined {
   if (observation === undefined) return undefined;
-  return lintStateFor(observation.decision, observation.findings, false, dimensions);
+  return lintStateFor(observation.decision, observation.findings, false, dimensions, corpusLint);
 }
 
 /**
@@ -823,7 +822,7 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
     );
     recordReport(registry, job.id, ingested.dimensions, now);
     // The lint phase a passing run observed rides the settle, exactly as a refusal's does below.
-    const observed = observedLintStateOf(ingested.lint, ingested.dimensions);
+    const observed = observedLintStateOf(ingested.lint, ingested.dimensions, ingested.corpusLint);
     settleIngestFromResult(registry, job.id, ingested.result.writeStatus, observed, now());
     await runCompileHalf(input, now, env, ingested.dimensions);
   } catch (error) {

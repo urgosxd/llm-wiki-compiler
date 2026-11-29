@@ -70,8 +70,11 @@ import { slugify } from "../../utils/markdown.js";
 import { classifyDocumentThreats } from "../../services/ingest/classify-document.js";
 import { saveSourceDocument } from "./source-documents-store.js";
 import { projectSourceMarkdown } from "./source-projection.js";
+import { rejectionDetail } from "./not-measured-detail.js";
 import type { WriteStatus } from "../../utils/types.js";
 import type {
+  AfterCommitHooks,
+  AfterCommitLintOutcome,
   CommittedWrite,
   CommitScope,
   Dimension,
@@ -84,6 +87,53 @@ import type { DatabaseHandle } from "@repo/foundation";
 
 /** Directory compiled concept pages live in. */
 const CONCEPTS_DIRECTORY = "concepts";
+
+/**
+ * The post-commit report this dimension can make, from the capability the caller composed.
+ *
+ * `lintCorpus` is INJECTED (see {@link AfterCommitHooks}) because importing the linter here would
+ * close an import cycle through `activation.ts`. Its ABSENCE is not silently tolerated: a route that
+ * composed no corpus lint still measures nothing, so the page says so instead of omitting the
+ * report, which a client would read as a completed lint that found nothing.
+ *
+ * ## Why the runner's own contract is not TRUSTED here
+ *
+ * `CorpusLintRunner` documents that it must not reject, and the shipped runner keeps that promise by
+ * turning a throw and an exhausted budget into data. This seam does not DEPEND on it: the runner is
+ * pluggable, so a second composer's runner may reject anyway, and an unhandled rejection here would
+ * escape `afterCommit`, travel through `runProjections` -- which deliberately has no `try`, because a
+ * projection failure is not an ingest failure -- and fail an ingest whose rows are already committed.
+ * That is the one outcome the whole seam exists to prevent, so the await is guarded: a rejection is
+ * caught and reported EXACTLY as the shipped runner reports a throw, `lint-failed` with the same
+ * bounded `detail` ({@link rejectionDetail}), never swallowed silently and never in a second format.
+ * A runner that rejects with NOTHING is the case that makes sharing this path load-bearing: an
+ * undefined rejection has no message to bound, and spelling it `String(undefined)` would put the
+ * word "undefined" on the wire, which is the one thing a reader must not be shown instead of a
+ * reason.
+ *
+ * @param options - The dimension's root and environment.
+ * @param hooks - What the caller composed for the post-commit phase.
+ * @returns The report the page carries.
+ */
+async function postCommitCorpusLint(
+  options: WikiStoreDimensionOptions,
+  hooks: AfterCommitHooks | undefined,
+): Promise<AfterCommitLintOutcome> {
+  const runner = hooks?.lintCorpus;
+  if (runner === undefined) {
+    return {
+      dimension: "wiki",
+      notMeasured: { reason: "lint-failed", detail: "no corpus lint runner was composed for this run" },
+    };
+  }
+  try {
+    return await runner(options.root, options.env ?? process.env);
+  } catch (error) {
+    // A runner that VOIDS its own "must not reject" contract is still a runner this boundary has to
+    // survive, because the guarantee belongs to the composition, not to the caller's good behaviour.
+    return { dimension: "wiki", notMeasured: { reason: "lint-failed", detail: rejectionDetail(error) } };
+  }
+}
 
 /**
  * What `prepare` worked out; carried to `commit` as the opaque handle.
@@ -240,6 +290,15 @@ export interface WikiStoreDimensionOptions {
    * the constructor, where it is visible, to the first ingest, where it is not.
    */
   readonly root: string;
+  /**
+   * Environment the POST-COMMIT corpus lint reads its budget and its tenant from.
+   *
+   * Optional, so every constructor that predates the corpus lint keeps compiling, and absent means
+   * `process.env` -- which is what `lint` itself already defaults to. A caller that resolved this
+   * dimension from a run's environment passes that one, so the lint judges the corpus in the same
+   * tenant the write landed in.
+   */
+  readonly env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -404,13 +463,20 @@ export function createWikiStoreDimension(options: WikiStoreDimensionOptions): Di
         // PROJECTION below, which runs after the commit because no ordering makes a
         // writeFile participate in a COMMIT. Setting it here would be a second,
         // wrong answer to the same question -- the stored filename is not a path.
-        afterCommit: async () => {
+        afterCommit: async (_scope, hooks) => {
           const projected = await projectSourceMarkdown(options.root, handle.input);
+          // AFTER the projection, and therefore long after the commit: the corpus walk reads whole
+          // files, so running it before these bytes land would measure the page this ingest just
+          // replaced. It cannot throw -- the runner reports a throw or an exhausted budget as
+          // `notMeasured`, and a runner that rejects anyway is caught by `postCommitCorpusLint` --
+          // because a throw HERE would fail a run whose rows are already committed.
+          const postCommitLint = await postCommitCorpusLint(options, hooks);
           return {
             artifactPath: projected.artifactPath,
             // The page's verdict stays authoritative for the coordinator's no-op
             // decision; the projection only reports where the bytes went.
             writeStatus: handle.writeStatus,
+            lint: postCommitLint,
           };
         },
       };

@@ -116,7 +116,9 @@ const REFUSED_LINT = {
     kg: { findingCount: 1, findingsByThreat: { HIGH: 1 }, blocked: true },
   },
   findingsByDimension: {
-    wiki: { findings: [], truncated: false, omittedCount: 0 },
+    // A page declares itself a COMPLETE measurement unless the dimension's own post-commit lint says
+    // otherwise, and nothing runs after the commit on the REFUSAL arm: the transaction rolled back.
+    wiki: { findings: [], truncated: false, omittedCount: 0, measurement: { status: "complete" } },
     kg: {
       findings: [
         {
@@ -129,6 +131,7 @@ const REFUSED_LINT = {
       ],
       truncated: false,
       omittedCount: 0,
+      measurement: { status: "complete" },
     },
   },
 } as const;
@@ -157,8 +160,8 @@ const OBSERVED_NOTHING = {
   // nothing to list. A dimension that did not run carries no page at all, which its `skippedReason`
   // states on the bucket beside it.
   findingsByDimension: {
-    wiki: { findings: [], truncated: false, omittedCount: 0 },
-    kg: { findings: [], truncated: false, omittedCount: 0 },
+    wiki: { findings: [], truncated: false, omittedCount: 0, measurement: { status: "complete" } },
+    kg: { findings: [], truncated: false, omittedCount: 0, measurement: { status: "complete" } },
   },
 } as const;
 
@@ -362,8 +365,9 @@ function expectReportedRun(
         ],
         truncated: false,
         omittedCount: 0,
+        measurement: { status: "complete" },
       },
-      kg: { findings: [], truncated: false, omittedCount: 0 },
+      kg: { findings: [], truncated: false, omittedCount: 0, measurement: { status: "complete" } },
     },
   });
 }

@@ -154,6 +154,8 @@ describe("a settled job carries the findings themselves (S1, S7)", () => {
       ],
       truncated: false,
       omittedCount: 0,
+      // The kg lane measured: its lint finished, so the page is a complete measurement.
+      measurement: { status: "complete" },
     });
     expect(pageOf(lint, "wiki")?.findings.map((entry) => entry.rule)).toEqual([
       "fixture-classifier-threat",
@@ -350,7 +352,12 @@ describe("the refusal arm is asymmetric by construction (S6)", () => {
     // The wiki double DID report a `HIGH` here, and the refusal path carries `verdict.causes` only
     // — the blocking-eligible subset. So this page is empty by CONSTRUCTION, not because the wiki
     // found nothing. Pinned as the declared asymmetry; not fixed.
-    expect(pageOf(lint, "wiki")).toStrictEqual({ findings: [], truncated: false, omittedCount: 0 });
+    expect(pageOf(lint, "wiki")).toStrictEqual({
+      findings: [],
+      truncated: false,
+      omittedCount: 0,
+      measurement: { status: "complete" },
+    });
     expect(pageOf(lint, "kg")?.findings.map((entry) => entry.rule)).toEqual(["fixture-kg-threat"]);
     assertPagesReconcile(lint);
   }, 30_000);
@@ -366,7 +373,12 @@ describe("a dimension that did not run has no page at all (S2)", () => {
     expect("kg" in (lint.findingsByDimension ?? {})).toBe(false);
     // The OTHER claim keeps its own spelling: the wiki RAN and found nothing, so it has a page and
     // that page is empty because there is nothing to list.
-    expect(pageOf(lint, "wiki")).toStrictEqual({ findings: [], truncated: false, omittedCount: 0 });
+    expect(pageOf(lint, "wiki")).toStrictEqual({
+      findings: [],
+      truncated: false,
+      omittedCount: 0,
+      measurement: { status: "complete" },
+    });
     expect(pageKeys(lint)).toEqual(["wiki"]);
   }, 30_000);
 

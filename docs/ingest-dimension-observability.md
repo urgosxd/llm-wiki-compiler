@@ -43,7 +43,7 @@ The dimension-coordinating ingest is a **different surface**: `POST /api/ingest`
 (`packages/api/src/host/api.ts:453`, dispatched at `:865`) → `requireDimensionsPort(…,
 INGEST_DIMENSIONS)` (`:463`, and the async route requires the same port at `:270`) →
 `INGEST_DIMENSIONS = ["wiki","kg"]` (`packages/wiki/src/services/ingest/service.ts:92`) →
-`ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:598-604`).
+`ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:1189`).
 
 So the wiki dimension was **not skipped — it was never invoked**, because the route the corpus
 took does not compose dimensions at all. Distinguishing the two matters because the remedies
@@ -59,7 +59,7 @@ wrong place. Both now land in the report described below; neither writes a line 
    emits nothing. With `LLMWIKI_DIMENSIONS` resolving to `["wiki"]` on this deployment while
    `INGEST_DIMENSIONS` asks for `["wiki","kg"]`, the `kg` dimension is dropped in silence on the
    api-host path. A run in that configuration reports it as `skipped` / `disabled`.
-2. `packages/wiki/src/dimensions/coordinator.ts:295` — a dimension whose `prepare` returned
+2. `packages/wiki/src/dimensions/coordinator.ts:475` — a dimension whose `prepare` returned
    `null` is skipped during commit, also with no message. This is the defensive branch of the
    loop, not a state either shipped dimension reaches. A run that hit it reports
    `skipped` / `declined`. The discard path that undoes those preparations is at `:256-270`.
@@ -67,7 +67,7 @@ wrong place. Both now land in the report described below; neither writes a line 
 ## What the process emits — and what now answers the silence
 
 The only diagnostic the dimension code writes to the process is
-`packages/wiki/src/dimensions/coordinator.ts:390`, a `process.stderr.write` inside
+`packages/wiki/src/dimensions/coordinator.ts:627`, a `process.stderr.write` inside
 `reportIngestFailure` (`:376-394`). The line it writes is the JSON literal at `:381-388`:
 
 ```json
@@ -89,9 +89,9 @@ this document was written; it is now true only of stderr, and the version of it 
 reads is [below](#what-a-settled-run-reports).
 
 Neither silence explains the empty wiki tables: the wiki dimension never returns `null`
-(`packages/wiki/src/dimensions/wiki/store-dimension.ts:247-285` always returns a handle), and
+(`packages/wiki/src/dimensions/wiki/store-dimension.ts:432-433` always returns a handle), and
 an `unchanged` ingest still writes `wiki.source_documents`
-(`store-dimension.ts:300-315`; only the page row is skipped, `:331`).
+(`store-dimension.ts:368`; only the page row is skipped, `:399`).
 
 ## A second measured trap: compile is a silent no-op here
 
@@ -109,7 +109,7 @@ counts (`compiled=0 skipped=0 deleted=0 …`) and the dimension itself did not f
 ## Where sources canonically live
 
 The wiki ingest dimension never touches the filesystem: it takes `source` and `document`
-strings and writes rows (`store-dimension.ts:300-315`). The party with a `root` is the
+strings and writes rows (`store-dimension.ts:368`). The party with a `root` is the
 compiler — `compile(root, …)` (`packages/wiki/src/compiler/index.ts:299`) — and that root is
 the process working directory, set at `const root = process.cwd()` for `host`
 (`packages/api/src/main.ts:316`) and by `--root` defaulting to the current directory for
@@ -154,7 +154,7 @@ statement.
 **`succeeded` — it ran and committed.** The `summary` is the dimension's own string: the value that
 `commit` returned, recorded per run by `reportOf` (`coordinator.ts:559-564`), which is the same
 value `IngestOutcome.summaries` carries (`summariesOf`, `:507-514`). Real examples: the wiki reports
-`wiki:created`, `wiki:updated` or `wiki:unchanged` (`store-dimension.ts:379`), and the KG reports
+`wiki:created`, `wiki:updated` or `wiki:unchanged` (`store-dimension.ts:345`), and the KG reports
 its counts, for example `kg:6 chunks, 12 entities`, followed by a note per degradation
 (`packages/wiki/src/dimensions/kg/index.ts:353-357`). A kg document that extracted no chunks
 still commits, and says so: `kg:dry-run(0 chunks, 0 entities)` (`kg/index.ts:696`).
@@ -187,7 +187,7 @@ excludes it — and because the two states it could otherwise be confused with, 
 The report is written ONCE, onto the job record, by the runner — `recordReport`
 (`packages/wiki/src/services/ingest/jobs/run.ts:218-228`) calls `registry.patchDimensions`, before
 the compile settles so the durable mirror persists a row that already carries it. `IngestJob`
-gains an optional `dimensions` field (`packages/wiki/src/services/ingest/jobs/types.ts:265`,
+gains an optional `dimensions` field (`packages/wiki/src/services/ingest/jobs/types.ts:648`,
 declared `:236-282`); optional because the store persists the whole record as `payload jsonb`, so
 every row written before this field existed lacks the key and must read back as it always did.
 

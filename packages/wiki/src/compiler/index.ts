@@ -1545,7 +1545,7 @@ async function graphRetirementDimensions(
  * the only later addition is `augmentWithAffectedSources`, which pushes `changed`.
  * Two DIFFERENT entries can name the same identity, and that needs nothing here:
  * `Dimension.forget` must be idempotent and must tolerate an unknown source
- * (`dimensions/types.ts:313`), so a repeated retirement is a no-op, not a second
+ * (`dimensions/types.ts:429`), so a repeated retirement is a no-op, not a second
  * deletion.
  *
  * @param state - The run's live state, still holding every deleted source's entry.

@@ -69,7 +69,11 @@
  * `KNOWN_DIMENSIONS`, which reaches `@repo/kg` through `activation.js`. A type may not drag
  * a database driver into a read-only renderer.
  */
-import type { DimensionOutcome, DimensionSkipReason } from "../../../dimensions/outcome.js";
+import type {
+  DimensionNotMeasured,
+  DimensionOutcome,
+  DimensionSkipReason,
+} from "../../../dimensions/outcome.js";
 
 /**
  * The closed domain of dimension names, quoted from the port so a bucket key cannot be minted here.
@@ -346,7 +350,86 @@ export interface DimensionFindingsPage {
   readonly truncated: boolean;
   /** How many of the dimension's findings the cap dropped; `0` when it dropped none. */
   readonly omittedCount: number;
+  /**
+   * Whether this page is a complete measurement of the dimension, and why not when it is not.
+   *
+   * ## The dimension RAN and its linter did not complete, so this is not `skippedReason`
+   *
+   * `skippedReason` means the dimension did not run ({@link DimensionSkipReason}: `not-in-route`,
+   * `disabled`, `declined`, `not-attempted`), and a skipped dimension carries no page at all. A
+   * `not-measured` page is the opposite situation: the dimension committed, its page exists, and the
+   * corpus lint that would have completed the picture either threw or outlived its budget. Folding
+   * that into the skip union would say the dimension never ran, which is false, and it would re-use a
+   * union whose every member already has a meaning that would then be wrong.
+   *
+   * ## `detail` is bounded, and is never a stack trace
+   *
+   * It is the caught message or the exhausted budget, reduced to one bounded line: this record
+   * travels in a job payload with no size bound, and a stack is the part of an error nobody acts on
+   * from there.
+   *
+   * ## On a `not-measured` page `findings`/`findingCount` are a FLOOR, not a corpus measurement
+   *
+   * They carry only the findings that were actually produced -- the document-scoped classifier
+   * findings committed with the write -- so a lower count is NOT an absence of findings, and the
+   * corpus was not searched for more. The client must therefore render the page as NOT MEASURED
+   * rather than as a clean or complete result; reading the counts as a measurement is the exact
+   * misreading this member exists to make impossible.
+   *
+   * ## Absence is its own state: UNKNOWN, never complete and never clean
+   *
+   * An absent `measurement` is THE SAME KIND OF STATEMENT AS AN ABSENT `byDimension` -- this record
+   * PREDATES THE FIELD, not this page is clean. So this member has three states, and a renderer must
+   * not spell them alike:
+   *
+   *   - ABSENT: the build that wrote the record predates the member, so nothing on it answers this
+   *     question. It is UNKNOWN. Rendering it as `{ status: "complete" }`, or as a page with nothing
+   *     worth saying, claims a measurement nobody made.
+   *   - `{ status: "complete" }`: the dimension's lint finished, and the counts beside it are a full
+   *     measurement.
+   *   - `{ status: "not-measured", reason, detail }`: the dimension ran and its corpus measurement
+   *     did not complete, so the counts beside it are a FLOOR.
+   *
+   * ## Optional because OLD records are durable, never because a new one may omit it
+   *
+   * `wiki.ingest_job.payload` is persisted and never deleted (`reaper.ts`: "It SETTLES. It never
+   * deletes."), so a record written before this member existed is read forever. A REQUIRED member
+   * would make this type lie about those records or make reading one produce an invalid value, and
+   * both are worse than the failure a required member was guarding against. Optional is the price of
+   * that durability, not a licence for a producer: every record THIS build writes carries it.
+   *
+   * The danger a required member guarded against has not gone away -- an OPTIONAL member is what a
+   * client that ignores unknown members drops, and a dropped status reads as a measured page -- and
+   * the three-state shape is what makes that danger SURVIVABLE across old records: a consumer that
+   * ignores the member sees no `complete` claim where none was made, and the count beside it is
+   * already documented as a floor rather than a corpus total. What no shape can do is decide for a
+   * reader who chooses not to look, which is why ABSENT is spelled UNKNOWN here, in those words.
+   *
+   * ## Closed by `status`, so a state cannot be misread once one is present
+   *
+   * `{ status: "complete" }` is the only spelling of "this dimension measured", and the `status`
+   * discriminant is the only way to reach a reason: a reader that handles `complete` cannot read one
+   * off that member, and one that handles `not-measured` must carry the reason instead of inventing a
+   * clean page.
+   */
+  readonly measurement?: DimensionMeasurement;
 }
+
+/**
+ * Whether one dimension's page is a complete measurement, or why it could not be one.
+ *
+ * Closed by `status`, so a reader that handles `complete` cannot accidentally read a reason off it and
+ * one that handles `not-measured` must carry the reason instead of inventing a clean page. The
+ * `not-measured` arm is {@link DimensionNotMeasured} intersected with the discriminant, so the wire
+ * vocabulary for WHY it is missing has exactly one home (`dimensions/outcome.ts`).
+ *
+ * An ABSENT member is a third state this union does not spell, because every arm here is something a
+ * producer WRITES: absence is a fact about the RECORD's age, and it is documented on
+ * {@link DimensionFindingsPage.measurement} as UNKNOWN.
+ */
+export type DimensionMeasurement =
+  | { readonly status: "complete" }
+  | ({ readonly status: "not-measured" } & DimensionNotMeasured);
 
 /**
  * The lint phase's own outcome, carried on a job whenever a classifier OBSERVED the run.

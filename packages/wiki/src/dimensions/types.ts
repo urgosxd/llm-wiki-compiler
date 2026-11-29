@@ -124,8 +124,14 @@ export type DimensionName = "wiki" | "kg";
  * it is not a promise to the coordinator, which must fold a report that is present and
  * must not mistake an absent one for a clean one. The two halves of the change only agree
  * when both are read from the same version, which is what this number is for.
+ *
+ * v5 added {@link AfterCommitEffect.lint}: the post-commit seam carries a REPORT as well as a
+ * projection outcome, which is how a corpus-wide lint reaches the caller without joining a
+ * transaction it would have to hold open. Optional for the same reason as `findings`, and read the
+ * same way: an absent `lint` means this dimension measured nothing post-commit, never that the state
+ * is clean.
  */
-export const DIMENSION_PORT_VERSION = 4 as const;
+export const DIMENSION_PORT_VERSION = 5 as const;
 
 /**
  * Where a document comes from and what it is called. Dimensions receive the
@@ -186,6 +192,74 @@ export interface AfterCommitEffect {
   readonly artifactPath?: string;
   /** Outcome of the projection, in the same vocabulary as a direct write. */
   readonly writeStatus?: "created" | "updated" | "unchanged";
+  /**
+   * What this dimension's lint reported AFTER the transaction committed, when it ran one.
+   *
+   * The one channel out of {@link CommittedWrite.afterCommit}, which is why it is here rather than
+   * on a second hook: a corpus-wide lint cannot run inside the transaction (it walks the corpus and
+   * is measured in seconds), and the findings it produces still have to reach the caller that builds
+   * the run's record. ABSENT means this dimension ran no post-commit lint -- never that the corpus is
+   * clean.
+   */
+  readonly lint?: AfterCommitLintOutcome;
+}
+
+/**
+ * A post-commit corpus lint, as a CAPABILITY the caller composes and the dimension invokes.
+ *
+ * It is injected rather than imported, and that is the one structural constraint this seam has: the
+ * linter orchestrator reaches the dimension FACTORIES (`linter/index.ts` -> the page seams ->
+ * `activation.ts`), so a dimension module that imported it would close an import cycle — which is
+ * exactly what happened on the first attempt, in production code that could not be mocked and in
+ * `fallow`'s zero-cycle gate. The direction is therefore caller -> dimension, and the dimension
+ * decides WHEN to call it, which is what keeps the invocation at {@link CommittedWrite.afterCommit}.
+ *
+ * @param root - Project root to lint.
+ * @param env - The run's environment, which the linter resolves its own tenant from.
+ * @returns The report, complete or explicitly not measured. It must not reject.
+ */
+export type CorpusLintRunner = (
+  root: string,
+  env: NodeJS.ProcessEnv,
+) => Promise<AfterCommitLintOutcome>;
+
+/**
+ * What the caller composed for the post-commit phase, handed to {@link CommittedWrite.afterCommit}.
+ *
+ * ABSENT `lintCorpus` means this route composed no corpus lint. A dimension that would have run one
+ * must then report itself NOT MEASURED rather than omit the report: an omitted report reads to a
+ * client exactly like a completed lint that found nothing, which is the one confusion
+ * {@link AfterCommitLintOutcome} exists to prevent.
+ */
+export interface AfterCommitHooks {
+  /** The corpus lint this run may invoke, or absent when the route composed none. */
+  readonly lintCorpus?: CorpusLintRunner;
+}
+
+/**
+ * One dimension's post-commit lint report: what it found, or why it could not be measured.
+ *
+ * ## Both halves travel, and exactly one of them is populated
+ *
+ * `findings` is the report a completed lint produced. `notMeasured` is present INSTEAD when the
+ * dimension ran and the lint did not complete -- it threw, or it outlived its budget. The second
+ * half is not an optimisation: a lint that failed and a lint that found nothing both produce an
+ * empty array, and conflating them would let a client read an unmeasured corpus as a clean one.
+ *
+ * ## Why the dimension names itself
+ *
+ * The coordinator collects one of these per run and returns them as a LIST, so a second dimension
+ * that grows a post-commit lint does not have its outcome dropped or merged into another's. The
+ * stamp is the same kind of structured provenance {@link CommittedWrite.findings} gets: it is taken
+ * from the run, never inferred from a rule name.
+ */
+export interface AfterCommitLintOutcome {
+  /** Which dimension ran the lint. */
+  readonly dimension: DimensionName;
+  /** What it found, when it completed. Absent with {@link notMeasured} present. */
+  readonly findings?: readonly LintResult[];
+  /** Why it could not be measured, when it could not. Absent when {@link findings} is present. */
+  readonly notMeasured?: import("./outcome.js").DimensionNotMeasured;
 }
 
 /** What a committed dimension reports back to the coordinator. */
@@ -255,6 +329,7 @@ export interface CommittedWrite {
    */
   readonly afterCommit?: (
     scope: CommitScope,
+    hooks?: AfterCommitHooks,
   ) => Promise<AfterCommitEffect | void>;
 }
 

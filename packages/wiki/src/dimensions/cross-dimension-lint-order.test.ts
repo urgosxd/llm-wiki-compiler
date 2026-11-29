@@ -70,7 +70,7 @@ const FAKE_STACK_ID = "22222222-2222-4222-8222-222222222222";
  * The port's `forget` retires a source that no longer EXISTS, and it asks of an implementation only
  * that it be idempotent and tolerate a source it never knew. Neither double writes anything before
  * its `commit` and neither case below measures a removal, so the honest implementation is the one
- * the shipped wiki dimension also chooses (`wiki/store-dimension.ts:411-417`): nothing to retire.
+ * the shipped wiki dimension also chooses (`wiki/store-dimension.ts:491-496`): nothing to retire.
  * A throwaway here would be a fake asserting a behaviour no case reads.
  */
 const NOTHING_TO_RETIRE = async (): Promise<void> => {};

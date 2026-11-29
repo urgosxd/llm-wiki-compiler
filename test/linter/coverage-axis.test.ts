@@ -165,7 +165,7 @@ async function seedPage(
  * slug and markdown, `Page` (`packages/wiki/src/pages/list.ts:43-78`) has no source
  * field, and `page-store`'s upsert names no such column — so every row the compile sink
  * writes has it NULL, and only the INGEST store fills it
- * (`packages/wiki/src/dimensions/wiki/store-dimension.ts:338`). A fixture that needs a
+ * (`packages/wiki/src/dimensions/wiki/store-dimension.ts:406`). A fixture that needs a
  * compiled page WITH a source therefore has to set the column itself; reusing the ingest
  * path would pull provider-facing compile machinery in for one column.
  *
