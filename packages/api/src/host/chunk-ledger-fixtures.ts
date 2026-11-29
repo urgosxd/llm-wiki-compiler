@@ -33,7 +33,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "vitest";
-import type { HostWorld } from "./retraction-harness.js";
+import type { HostWorld, WireAnswer } from "./retraction-harness.js";
 
 /** The key every keyed door presents; configured here, before any KG module is evaluated. */
 export const LEDGER_API_KEY = "kg-chunk-ledger-fixtures-key";
@@ -67,14 +67,6 @@ export const NOTE_REPEATS = 12;
 
 /** The concept the owner-closure seam is doubled with, so a compile never reaches a provider. */
 const ENTITY_LABEL = "Informe";
-
-/** One request's status with its parsed body. */
-export interface WireAnswer {
-  /** HTTP status the listener answered with. */
-  readonly status: number;
-  /** Parsed JSON body. */
-  readonly body: Record<string, unknown>;
-}
 
 /** The graph payload a graph view draws, as the public read answers it. */
 export interface GraphPayload {
