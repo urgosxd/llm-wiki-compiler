@@ -61,6 +61,17 @@ describe("local Fallow report gate", () => {
     expect(result.stderr).toBe("");
   });
 
+  // S4: the report is the only place the tool states how many files it compared, so a
+  // run over zero compared files must be a failure here — never a quiet `verdict: pass`.
+  it("fails loudly when the audit compared zero files, naming the base it used", () => {
+    const result = gate(audit({ changed_files_count: 0, base_ref: "a64161dc" }));
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('compared 0 files against base "a64161dc"');
+    expect(result.stderr).toContain("a green over zero compared files is not a pass");
+    // Actionable, not merely loud: the reader is told WHICH variable to set and what to.
+    expect(result.stderr).toContain("Set FALLOW_BASE to the commit this changeset must be measured against");
+  });
+
   it("fails when the changeset introduces a duplication clone group", () => {
     const report = withAttribution({ duplication_introduced: 1 }, {
       verdict: "fail", changed_files_count: 2,
@@ -91,18 +102,18 @@ describe("local Fallow report gate", () => {
   });
 
   it("fails on introduced findings even when the verdict is warn", () => {
-    const report = withAttribution({ duplication_introduced: 20 }, { verdict: "warn" });
+    const report = withAttribution({ duplication_introduced: 20 }, { verdict: "warn", changed_files_count: 1 });
     expect(gate(report).status).toBe(1);
   });
 
   it("fails on a failing verdict with no introduced finding", () => {
-    expect(gate(withAttribution({}, { verdict: "fail" })).status).toBe(1);
+    expect(gate(withAttribution({}, { verdict: "fail", changed_files_count: 1 })).status).toBe(1);
   });
 
   it("sums every introduced category and prints each", () => {
     const report = withAttribution({
       dead_code_introduced: 1, complexity_introduced: 1, duplication_introduced: 1,
-    }, { verdict: "warn" });
+    }, { verdict: "warn", changed_files_count: 1 });
     const result = gate(report);
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("1 dead-code, 1 complexity, 1 duplication introduced");
@@ -114,27 +125,53 @@ describe("local Fallow report gate", () => {
 
   it("fails closed when the document cannot prove new-only attribution", () => {
     const unattributable = [
-      withAttribution({}, { command: "check" }),
-      withAttribution({}, { base_ref: "" }),
-      withAttribution({ gate: "all" }),
-      withAttribution({}, { verdict: undefined }),
+      withAttribution({}, { command: "check", changed_files_count: 1 }),
+      withAttribution({}, { base_ref: "", changed_files_count: 1 }),
+      withAttribution({ gate: "all" }, { changed_files_count: 1 }),
+      withAttribution({}, { verdict: undefined, changed_files_count: 1 }),
     ];
     expect(unattributable.map(report => gate(report).status)).toEqual([2, 2, 2, 2]);
   });
 
   it("fails closed on malformed counters and an unknown verdict", () => {
     const malformed = [
-      withAttribution({ dead_code_introduced: -1 }),
-      withAttribution({ duplication_inherited: 1.5 }),
-      withAttribution({}, { verdict: "green" }),
+      withAttribution({ dead_code_introduced: -1 }, { changed_files_count: 1 }),
+      withAttribution({ duplication_inherited: 1.5 }, { changed_files_count: 1 }),
+      withAttribution({}, { verdict: "green", changed_files_count: 1 }),
     ];
     expect(malformed.map(report => gate(report).status)).toEqual([2, 2, 2]);
   });
 
-  it("invokes the pinned audit gate only", () => {
+  // S3: the base the script resolved is forwarded, so the analyzer cannot re-derive a
+  // comparison the report does not name. This pin used to assert the OPPOSITE — that no
+  // `--changed-since` was passed — which is the defect this slice repairs.
+  // S3 + S5 on the KG side: the gate moved into a wrapper so it could gain a base and the
+  // shared guard, and the analyzer flags had to be the SAME ones — moved, never re-worded.
+  // The baseline paths stay root-relative because `audit` resolves them against `--root`.
+  const KG_ANALYZER_FLAGS = [
+    "--root packages/llmwiki-kg/ts",
+    "-c packages/llmwiki-kg/ts/.fallowrc.json",
+    "audit --format json --gate new-only",
+    "--dead-code-baseline baselines/dead-code-baseline.json",
+    "--health-baseline baselines/health-baseline.json",
+    "--dupes-baseline baselines/dupes-baseline.json",
+    "-q",
+  ];
+
+  it("keeps every KG analyzer flag and adds only the base and the shared guard", () => {
+    const script = readFileSync("scripts/fallow-kg.sh", "utf8");
+    for (const flag of KG_ANALYZER_FLAGS) expect(script).toContain(flag);
+    expect(script).toContain('run_gate --changed-since "$BASE_SHA"');
+    expect(script).toContain("FALLOW_BASE");
+    expect(script).toContain("node scripts/check-fallow-report.mjs");
+    expect(script).not.toContain("npx fallow");
+  });
+
+  it("forwards the resolved base to the pinned audit gate", () => {
     const script = readFileSync("scripts/fallow-ci.sh", "utf8");
     expect(script).toContain("audit --format json --gate new-only");
-    expect(script).not.toContain('--changed-since "$BASE_SHA"');
+    expect(script).toContain('run_gate --changed-since "$BASE_SHA"');
+    expect(script).toContain("FALLOW_BASE");
     expect(script).not.toContain("npx fallow");
   });
 });
@@ -210,21 +247,22 @@ describe("local Fallow gate: a base that is HEAD", () => {
     expect(result.stdout).not.toContain("Fallow CI:");
   });
 
-  it("warns loudly and still runs the gate when the base is HEAD and CI did not ask", () => {
+  it("warns on stderr and then fails by vacuity when the base is HEAD and CI did not ask", () => {
     const root = scratchGateRepo("main");
     const result = runScript(root, audit());
-    expect(result.status).toBe(0);
+    expect(result.status).toBe(2);
     expect(result.stderr).toContain("WARNING");
     expect(result.stderr).toContain("compared nothing");
     expect(result.stderr).toContain("refs/heads/main");
     expect(result.stderr).toContain("FALLOW_CI_REQUIRE_DISTINCT_BASE=1");
-    expect(result.stdout).toContain("Fallow CI: 0 dead-code");
+    expect(result.stderr).toContain('compared 0 files against base "main"');
+    expect(result.stdout).not.toContain("introduced since");
   });
 
   it("proceeds when the base is an earlier commit than HEAD", () => {
     const root = scratchGateRepo("main");
     commitOn(root, "feature");
-    const result = runScript(root, audit());
+    const result = runScript(root, audit({ changed_files_count: 1 }));
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced");
     expect(result.stderr).not.toContain("refusing to run");
@@ -252,7 +290,7 @@ describe("local Fallow gate: local main ahead of HEAD", () => {
 
   it("warns without claiming main and HEAD are the same commit, because they are not", () => {
     const result = runScript(mainAheadOfHead(), audit());
-    expect(result.status).toBe(0);
+    expect(result.status).toBe(2);
     expect(result.stderr).toContain("compared nothing");
     expect(result.stderr).not.toContain("are the same commit");
   });
@@ -270,7 +308,7 @@ describe("local Fallow gate: local main ahead of HEAD", () => {
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain(`(merge-base(refs/heads/main, HEAD) is HEAD, ${head})`);
       expect(lines[0]).not.toContain(main);
-      expect(result.status).toBe(strict === CI_STRICT ? 2 : 0);
+      expect(result.status).toBe(2);
     }
   });
 });

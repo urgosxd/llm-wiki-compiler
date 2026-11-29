@@ -236,7 +236,7 @@ Before committing any work, and before considering any task complete, you must:
    it declines with exit `78` when the change has suite-wide reach: run `pnpm test`
    yourself then, and likewise when the change is cross-cutting or before opening a
    PR (see Test Execution Policy)
-5. `pnpm run fallow:ci` — the fallow codebase health analyzer with `--gate new-only`, and the command that actually gates. Fix all issues it reports (dead code, duplication, complexity). Use `fallow fix --dry-run` to preview auto-fixes, then `fallow fix --yes` to apply. Fix any remaining issues manually. Do not commit while it fails. `pnpm exec fallow` is the raw full-tree report and exits non-zero on inherited debt; it is not the gate.
+5. `pnpm run fallow:ci` — the fallow codebase health analyzer with `--gate new-only`, over an explicit `--changed-since` base (`FALLOW_BASE` when set, otherwise the merge-base with `main`; `pnpm run fallow:kg` does the same for `packages/llmwiki-kg/ts`), and the command that actually gates. A run that compared zero files fails, naming its base — a green over zero compared files is not a pass. Fix all issues it reports (dead code, duplication, complexity). Use `fallow fix --dry-run` to preview auto-fixes, then `fallow fix --yes` to apply. Fix any remaining issues manually. Do not commit while it fails. `pnpm exec fallow` is the raw full-tree report and exits non-zero on inherited debt; it is not the gate.
 6. `pnpm run lint` — the house-rule ratchet: 400-line files, 40-line functions, no
    `any`, and the `src/` <-> `packages/llmwiki-kg` import boundary. It passes on a
    frozen baseline and fails only on newly introduced violations. `pnpm run lint:update`

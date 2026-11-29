@@ -12,16 +12,21 @@
 # duplication threshold on a clean tree — no longer fails the local gate the
 # way the old combined-report total did. See docs/fallow-gates.md.
 #
-# Base ref: `audit` resolves the comparison base itself (its merge-base with
-# the default branch, `main`), exactly as `npm run fallow:kg` does. The script
-# still refreshes and reports the configured remote base below, because a fork
-# workflow points `origin` at the fork; but it does not pin the comparison to
-# that remote, whose `main` can lag local `main` by many commits and would drag
-# unrelated history into the changeset.
+# Base ref: `FALLOW_BASE` names the comparison base explicitly and is forwarded to
+# the tool as `--changed-since <resolved sha>`; when it is unset the script falls back
+# to the merge-base of the configured main ref below, which is what CI manufactures at
+# the event's own base. A fallback is acceptable ONLY because a zero-file comparison
+# can no longer pass: `scripts/check-fallow-report.mjs` fails (exit 2) on any report
+# that says `changed_files_count: 0`. Only one shape has no base to name at all — no
+# `FALLOW_BASE` and no merge-base with the main ref — and there the flag is omitted so
+# the analyzer resolves its own base, with that same guard as the backstop.
 #
-# That base is checked before the gate runs: when it IS HEAD the audit compares
-# HEAD against HEAD and reports a pass, which reads exactly like a clean
-# changeset. See `refuse_vacuous_base` below.
+# The script still refreshes and reports the configured remote base below, because a
+# fork workflow points `origin` at the fork.
+#
+# That base is also checked before the gate runs: when it IS HEAD the audit compares
+# HEAD against HEAD and reports a pass, which reads exactly like a clean changeset.
+# See `refuse_vacuous_base` below.
 #
 # IMPORTANT — known parity gap:
 #   fallow's clone-detection has empirical platform variation. The same
@@ -42,7 +47,7 @@ if git remote get-url upstream >/dev/null 2>&1; then
 else
   BASE_REMOTE="origin"
 fi
-BASE_REF="${BASE_REMOTE}/main"
+BASE_REF="${FALLOW_BASE:-${BASE_REMOTE}/main}"
 
 # Refresh the base ref so the merge-base reflects what CI's PR base SHA
 # would point at right now. A fetch failure (offline, auth issue) is
@@ -55,9 +60,11 @@ git fetch --quiet "$BASE_REMOTE" main || \
 # fallback below is reachable under `set -e`.
 BASE_SHA=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)
 
-# One invocation for both paths: `audit` owns the base-ref resolution, and the
-# checker fails closed (exit 2) when the report proves no new-only attribution,
-# so a missing or bogus base is red rather than silently green.
+# One invocation for both paths: the base this script resolved is forwarded as
+# `--changed-since`, so the comparison the report describes is the one named here and
+# cannot be re-derived behind the checker's back. The checker additionally fails
+# closed (exit 2) when the report proves no new-only attribution, and fails (exit 2)
+# when the report says `changed_files_count: 0` — a pass over zero compared files.
 #
 # Handle the one base the checker CANNOT catch, in two modes. `audit` attributes
 # against its own merge-base with the local default branch; when local `main`
@@ -79,7 +86,11 @@ BASE_SHA=$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)
 #                                        branch whose first commit has not landed yet
 #                                        has HEAD == main, so a fatal check here would
 #                                        make every branch's first commit impossible —
-#                                        and `AGENTS.md` forbids `--no-verify`.
+#                                        and `AGENTS.md` forbids `--no-verify`. The
+#                                        verdict is still never a silent green: the
+#                                        checker refuses a report that compared zero
+#                                        files, and a dirty tree at HEAD is a real
+#                                        comparison of a nonzero number of files.
 #
 # Neither mode is silent: the warning is emitted by this script, on stderr, so
 # fallow's `-q` cannot suppress it.
@@ -97,14 +108,14 @@ refuse_vacuous_base() {
 
 run_gate() {
   refuse_vacuous_base
-  ./node_modules/.bin/fallow --root . audit --format json --gate new-only -q \
+  ./node_modules/.bin/fallow --root . audit --format json --gate new-only -q "$@" \
     | node scripts/check-fallow-report.mjs
 }
 
 if [ -z "$BASE_SHA" ]; then
-  echo "No merge-base with ${BASE_REF}, so there is no remote base to name; running the audit gate, which resolves its own base ref."
+  echo "No merge-base with ${BASE_REF}, so there is no base to name; running the audit gate without --changed-since. Set FALLOW_BASE=<ref> to name the comparison explicitly. The report gate still refuses zero compared files, so this path cannot pass over nothing."
   run_gate
 else
-  echo "Running fallow audit --gate new-only against its own base ref (local main), not the ${BASE_REF} merge-base $(git rev-parse --short "$BASE_SHA")."
-  run_gate
+  echo "Running fallow audit --gate new-only --changed-since ${BASE_SHA} (the merge-base with ${BASE_REF})."
+  run_gate --changed-since "$BASE_SHA"
 fi
