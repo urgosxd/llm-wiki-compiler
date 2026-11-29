@@ -21,6 +21,16 @@ jobs:
   # So win32 behaviour is held by the `sep` test seam in `src/utils/path-confine.ts`,
   # NOT by CI. Restoring this leg means fixing those 64 failures first — worth
   # doing as its own change, and not free.
+  #
+  # THE CHECK NAME THIS JOB PUBLISHES IS `build-and-test (24)`, and it is composed, not
+  # written: GitHub renders the job key plus the `node-version` matrix value because the
+  # job carries no authored job-level `name:`. A required-check entry written against
+  # that string therefore depends on two things nobody sees in the string itself. Giving
+  # this job a `name:` replaces the rendering outright, and a second matrix value
+  # publishes a `(22)`/`(24)` pair — either way the required check stops matching, no
+  # code line fails when it does, and the job can be skipped while protection still looks
+  # satisfied. If this matrix ever grows a second value, or this job is ever given a
+  # `name:`, update the required check in the same change.
   build-and-test:
     runs-on: ubuntu-latest
     strategy:
@@ -184,7 +194,33 @@ jobs:
       # `kg-typecheck-baseline.json`, and on a baselined one that disappeared.
       - name: Type-check the KG package against its diagnostic ratchet
         run: pnpm run typecheck:kg
+      # `fallow:kg` compares a CHANGESET, so it needs the base this event named. Without
+      # one it derived a base from the current branch, compared the branch to itself and
+      # exited 0 over `changed_files_count: 0` — a gate that had never measured anything.
+      # This is the same shape `codebase-health` below uses, and the pieces are already
+      # here: the checkout at the top of this job carries `fetch-depth: 0`, so the base
+      # commit is in the object database and needs no second fetch. Detach HEAD FIRST,
+      # because moving the checked-out branch moves HEAD with it and produces exactly the
+      # base-equals-HEAD shape the gate now refuses; then point a LOCAL `main` at the
+      # event's base and let the gate name it through `FALLOW_BASE`.
+      - name: Point local main at the commit the KG gate compares against
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          base="${BASE_SHA}"
+          case "$base" in
+            '' | 0000000000000000000000000000000000000000)
+              echo "::error::this event named no base commit, so the KG gate would compare nothing; refusing to run it" >&2
+              exit 1
+              ;;
+          esac
+          git checkout --detach --quiet
+          git update-ref refs/heads/main "$base"
       - run: pnpm run fallow:kg
+        env:
+          # The gate's comparison base, read by `scripts/fallow-kg.sh`. It resolves to the
+          # commit the step above pinned, so the report names what was actually compared.
+          FALLOW_BASE: refs/heads/main
       # Build the schema from the same runner operators use, before any test needs
       # it. If a migration is missing from the runner, this is where it shows up --
       # `--check` asserts every tenant table exists AND enforces row-level security.
