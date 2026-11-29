@@ -67,10 +67,11 @@ function bucketsOf(state: JobLintState): readonly DimensionLintState[] {
 /**
  * The reconciliation invariant, asserted over one job's own lint record.
  *
- * TEST-LOCAL on purpose: the producer states the invariant, so a guard living IN the producer could
- * satisfy it by construction. What this catches is the grouping disagreeing with the total it is
- * reported beside — a bucket short of a finding, a bucket holding one twice, a count with no level
- * behind it, or a dimension that did not run contributing one.
+ * TEST-LOCAL on purpose, and never in the producer (S3): an assertion living IN the producer would
+ * turn a reporting inconsistency into a lost ingest, so the invariant is pinned here and the record
+ * is always written. What this catches is the grouping disagreeing with the total it is reported
+ * beside — a bucket short of a finding, a bucket holding one twice, a count with no level behind it,
+ * or a dimension that did not run contributing one.
  *
  * The TOTAL is compared exactly in every mode. Per threat bucket it is exact too, EXCEPT when some
  * findings are unstamped: their own class is not on the wire (a per-threat unstamped count would be a
@@ -93,6 +94,8 @@ function assertReconciles(state: JobLintState): void {
   for (const level of levels) {
     const summed = buckets.reduce((total, entry) => total + (entry.findingsByThreat[level] ?? 0), 0);
     const aggregate = state.findingsByThreat[level] ?? 0;
+    // When `unstampedCount` becomes reachable, the per-threat leg stops being verifiable. The remedy is a per-threat unstamped breakdown, deliberately not built because the job surface cannot produce unstamped findings today.
+    // The reconciliation is asserted in the tests and enforced in the client, never in the producer: a producer that throws on a reporting inconsistency turns a wrong panel into a lost ingest.
     if ((state.unstampedCount ?? 0) === 0) expect(summed, `threat ${level}`).toBe(aggregate);
     else expect(summed, `threat ${level}`).toBeLessThanOrEqual(aggregate);
   }
@@ -133,6 +136,38 @@ async function bothProducersReported(): Promise<JobLintState> {
     () => [fixtureFinding("fixture-classifier-threat", "MEDIUM")],
   );
   return lintOf(jobOf(settlement));
+}
+
+/**
+ * A three-finding record with ONE finding taken out of its bucket into `unstampedCount`.
+ *
+ * The classifier reports a MEDIUM and a LOW, the `kg` double its own LOW, and the classifier's LOW is
+ * the one a rebuilt object would leave unstamped. One level then reconciles exactly and one is SHORT
+ * of its buckets, which is the shape the relaxed path tolerates and the strict path refuses.
+ */
+async function threeFindingsOneUnstamped(): Promise<JobLintState> {
+  const lint = lintOf(
+    jobOf(
+      await runJob(
+        [
+          dimensionNamed("wiki"),
+          dimensionNamed("kg", { findings: [fixtureFinding("fixture-kg-threat", "LOW")] }),
+        ],
+        () => [
+          fixtureFinding("fixture-classifier-threat", "MEDIUM"),
+          fixtureFinding("fixture-unstamped-threat", "LOW"),
+        ],
+      ),
+    ),
+  );
+  return {
+    ...lint,
+    unstampedCount: 1,
+    byDimension: {
+      ...lint.byDimension,
+      wiki: { findingCount: 1, findingsByThreat: { MEDIUM: 1 }, blocked: false },
+    },
+  };
 }
 
 describe("the lint record splits by the dimension that produced it (S3.1)", () => {
@@ -258,6 +293,59 @@ describe("the invariant is a guard, not a sentence (S3.2)", () => {
     const summed = bucketsOf(moved).reduce((total, entry) => total + entry.findingCount, 0);
     expect(summed).toBe(moved.findingCount);
     expect(() => assertReconciles(moved)).toThrow();
+  }, 30_000);
+});
+
+describe("the per-threat sum is EXACT when nothing is unstamped (S3.2)", () => {
+  it("goes RED on a bucket claiming the wrong level, while the total still reconciles", async () => {
+    const lint = await bothProducersReported();
+    // The record this case starts from reconciles, so the RED below is the corruption and not a guard
+    // that was already broken.
+    expect(() => assertReconciles(lint)).not.toThrow();
+    expect(lint).not.toHaveProperty("unstampedCount");
+
+    // Every bucket still holds the SAME NUMBER of findings and only the LEVEL one of them claims is
+    // wrong — the `kg` finding recorded at the classifier's MEDIUM. Nothing moves between buckets, so
+    // the total leg still reconciles on its own and the corruption is isolated to the per-threat leg,
+    // which is the branch this case exists to pin.
+    const wrongLevel = withKgBucket(lint, {
+      findingCount: 1,
+      findingsByThreat: { MEDIUM: 1 },
+      blocked: false,
+    });
+    const contributed = bucketsOf(wrongLevel).reduce((total, entry) => total + entry.findingCount, 0);
+    expect(contributed + (wrongLevel.unstampedCount ?? 0)).toBe(wrongLevel.findingCount);
+
+    // Nothing is unstamped, so no unstamped class can explain a gap: the sum is EXACT and the level no
+    // bucket accounts for makes the guard raise.
+    expect(() => assertReconciles(wrongLevel)).toThrow(/threat MEDIUM: expected 2 to be 1/);
+  }, 30_000);
+});
+
+describe("the per-threat sum relaxes only while something is unstamped (S3.2)", () => {
+  it("tolerates a shortfall and still goes RED on an over-count", async () => {
+    const relaxed = await threeFindingsOneUnstamped();
+    // The shortfall is MEASURED, not asserted into existence: the buckets account for one LOW against
+    // an aggregate of two, and the missing class belongs to the unstamped finding, whose own level the
+    // wire does not carry.
+    const summedLow = bucketsOf(relaxed).reduce(
+      (total, entry) => total + (entry.findingsByThreat.LOW ?? 0),
+      0,
+    );
+    expect(relaxed.findingCount).toBe(3);
+    expect(summedLow).toBeLessThan(relaxed.findingsByThreat.LOW ?? 0);
+    expect(() => assertReconciles(relaxed)).not.toThrow();
+
+    // The SAME tolerance, read from the side it does NOT cover: a bucket claiming a level the aggregate
+    // never observed is an over-count, and no unstamped finding explains one.
+    const overCount = withKgBucket(relaxed, {
+      findingCount: 1,
+      findingsByThreat: { LOW: 1, HIGH: 1 },
+      blocked: false,
+    });
+    expect(() => assertReconciles(overCount)).toThrow(
+      /threat HIGH: expected 1 to be less than or equal to 0/,
+    );
   }, 30_000);
 });
 
