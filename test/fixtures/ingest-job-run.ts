@@ -1,0 +1,245 @@
+/**
+ * @file test/fixtures/ingest-job-run.ts
+ * @description The ONE harness two ingest-job suites run a real job with: the module doubles, the
+ * dimension doubles, a scratch project root, and the settlement they produce.
+ *
+ * ## Why a fixture, and not a copy in each suite
+ *
+ * Two suites ask the same question of the same pipeline — "what does a settled job RECORD?" — so a
+ * copy of the harness in each is a second definition of how a job is run. That is the very defect
+ * the job-record pins exist to catch, one layer up: a harness that drifts silently proves whatever
+ * its own copy happens to do. It lives here once and both suites import it.
+ *
+ * ## Why the doubles are registered HERE, when this module is imported
+ *
+ * `vi.mock` registers into the RUNNING test file's registry, so a suite that imports this module
+ * before any other package import has every double installed before that suite's own imports are
+ * evaluated. That is also why this file imports NOTHING else from the pipeline: a module it pulled
+ * in eagerly would be evaluated — its own imports mocked or not — before the harness state existed.
+ * The two pipeline entry points are therefore imported lazily, inside {@link runJob}.
+ *
+ * ## What each double replaces, and why nothing more
+ *
+ * A handle that opens a transaction and touches nothing, a compile that reports success, a journal
+ * that records nothing and a passthrough mutation lock leave every fact under test observable while
+ * keeping these suites in the unit tier. The lock passthrough is not cosmetic: a CONFIGURED database
+ * makes the real lock take an advisory lock over the database it names, which would connect to a
+ * host that does not exist. Lock contention has its own suite.
+ */
+import { vi } from "vitest";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { DimensionsPort, Threat } from "@repo/foundation";
+import type { JobRegistry } from "../../packages/wiki/src/services/ingest/jobs/registry.js";
+import type { IngestJob } from "../../packages/wiki/src/services/ingest/jobs/types.js";
+import type { Dimension, DimensionInput, DimensionName } from "../../packages/wiki/src/dimensions/types.js";
+import type { LintResult } from "../../packages/wiki/src/linter/types.js";
+
+/**
+ * The stand-ins the module doubles read.
+ *
+ * `counted.transactions` is the non-vacuity fact the lint cases read: a run the runner refused would
+ * show it at `0`, so a suite that asserts a write happened asserts against THIS counter.
+ */
+export const stub = {
+  counted: { transactions: 0 },
+  db: {
+    transaction: async (body: (tx: { execute: () => Promise<unknown[]> }) => Promise<unknown>) => {
+      stub.counted.transactions += 1;
+      return body({ execute: async () => [] });
+    },
+  },
+};
+
+vi.mock("../../packages/wiki/src/dimensions/activation.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, createDimensionsDatabase: () => ({ db: stub.db, close: async () => {} }) };
+});
+
+vi.mock("../../packages/wiki/src/compiler/index.js", () => ({
+  compileAndReport: async () => ({ busy: false }),
+}));
+
+vi.mock("../../packages/wiki/src/utils/activity-log.js", () => ({ appendLog: async () => {} }));
+
+/** The mutation lock, replaced by a passthrough: no suite here is about contention. */
+vi.mock("../../packages/wiki/src/utils/mutation-lock.js", () => ({
+  tryWithOrdinaryMutationLock: async (_root: string, run: () => Promise<unknown>) => ({
+    busy: false,
+    value: await run(),
+  }),
+}));
+
+/**
+ * The pending-resolution store, replaced by a fixed token.
+ *
+ * A refused ingest is HELD by the service before it throws — the coordinator awaits the hook and only
+ * then discards — so the store is on a refusal's path. Its own shape rules (non-empty keys, a
+ * serializable artifact) are pinned by its own suite; here it must only answer with a token.
+ */
+vi.mock("../../packages/wiki/src/services/resolution/pending-store.js", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, createPendingResolution: async () => ({ token: "pt_fixture_token" }) };
+});
+
+/** A Stack the job names, so the authority settles without asking a database. */
+export const STACK_ID = "11111111-1111-1111-1111-111111111111";
+
+/** Where a fake dimension says its projection landed. */
+export const ARTIFACT_PATH = "/tmp/ingest-job-dimensions/note.md";
+
+/**
+ * What one dimension double is told to do, all of it optional.
+ *
+ * `commitError` is how a case makes this dimension the one that throws: the coordinator rethrows and
+ * wraps the run in `IngestDimensionFailure`. `commits` is the recorder a case reads to say WHICH
+ * dimensions actually wrote. `findings` is what this dimension's own run reports over the state its
+ * commit wrote, and it is how a case states PROVENANCE: a finding a dimension reports is stamped with
+ * that dimension's own name, so the `kg` double is the only way to drive a `kg`-origin finding
+ * through this harness — and the `wiki` double and the `kg` double carrying the SAME rule name are
+ * still two different origins. `artifactPath` is where its projection landed: the wiki supplies one
+ * by default, because the row authority fails a run in which NO dimension reported a write path, so a
+ * case that runs the wiki-excluding route has to give the dimension it does run one.
+ */
+export interface DimensionDoubleOptions {
+  readonly commitError?: Error;
+  readonly commits?: DimensionName[];
+  readonly findings?: readonly LintResult[];
+  readonly artifactPath?: string;
+}
+
+/**
+ * One dimension double that reports a commit over nothing.
+ *
+ * @param name - The dimension it stands in for.
+ * @param options - What this double should report, throw, or record.
+ * @returns The port member the job resolves.
+ */
+export function dimensionNamed(
+  name: DimensionName,
+  options: DimensionDoubleOptions = {},
+): Dimension {
+  const { commitError, commits, findings, artifactPath } = options;
+  const artifact = artifactPath ?? (name === "wiki" ? ARTIFACT_PATH : undefined);
+  return {
+    name,
+    prepare: async () => ({ unchanged: false, handle: {} }),
+    commit: async () => {
+      if (commitError !== undefined) throw commitError;
+      commits?.push(name);
+      return {
+        idempotencyKey: `${name}:key`,
+        summary: `${name} committed`,
+        ...(findings === undefined ? {} : { findings }),
+        ...(artifact === undefined
+          ? {}
+          : { afterCommit: async () => ({ artifactPath: artifact, writeStatus: "created" as const }) }),
+      };
+    },
+    discard: async () => {},
+    forget: async () => {},
+  };
+}
+
+/** A port answering with exactly the dimensions a case composed. */
+export function portOf(dimensions: readonly Dimension[]): DimensionsPort<Dimension> {
+  return { resolve: () => dimensions };
+}
+
+/** One finding, with the class a case declares and the rule name that names it. */
+export function fixtureFinding(rule: string, threat?: Threat): LintResult {
+  return {
+    rule,
+    severity: "error",
+    file: "sources/note.md",
+    message: `${rule} says so`,
+    ...(threat === undefined ? {} : { threat }),
+  };
+}
+
+/** Scratch project roots this worker created, removed on teardown. */
+const scratchRoots: string[] = [];
+
+/**
+ * Remove every scratch root a suite's runs created.
+ *
+ * A suite calls this from `afterEach`, so state never outlives the case that made it and nothing is
+ * left in the system temp directory.
+ */
+export async function releaseScratchRoots(): Promise<void> {
+  for (const root of scratchRoots.splice(0)) await rm(root, { recursive: true, force: true });
+}
+
+/** A scratch project root holding one readable source, so a real ingest can succeed. */
+async function projectRoot(): Promise<string> {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "ingest-job-run-")));
+  scratchRoots.push(root);
+  await writeFile(
+    path.join(root, "note.md"),
+    "# Note\n\nA sentence long enough that the ingest does not report short content.\n",
+    "utf8",
+  );
+  return root;
+}
+
+/** What one run settles into: the registry holding it, and its identity. */
+export interface JobSettlement {
+  readonly registry: JobRegistry;
+  readonly jobId: string;
+}
+
+/**
+ * Run one job to settlement against the dimensions a case composed.
+ *
+ * `compile: true` is deliberate: the derived compile message is only recorded on the success settle.
+ * `classifyThreats` is the coordinator's classifier seam, forwarded through the job and OMITTED
+ * rather than passed as `undefined` when a case supplies none, because "no classifier" is the default
+ * path and a case about it must take the path a caller that says nothing takes.
+ *
+ * The `file` authority is what a project with NO database configured gets: the source lands on disk,
+ * no dimension runs, and the document is still classified. A case asks for it by naming no Stack,
+ * because the Stack is the authority's first precedence and naming one settles the environment
+ * question before it is read.
+ *
+ * @param dimensions - The dimensions the port resolves, in the order the case composed them.
+ * @param classifyThreats - The classifier seam, or omitted for the default path.
+ * @param authority - `stack` for the row authority, `file` for the no-database one.
+ * @returns The registry holding the job and the job's identity.
+ */
+export async function runJob(
+  dimensions: readonly Dimension[],
+  classifyThreats?: (input: DimensionInput) => readonly LintResult[],
+  authority: "stack" | "file" = "stack",
+): Promise<JobSettlement> {
+  const { createJobRegistry } = await import(
+    "../../packages/wiki/src/services/ingest/jobs/registry.js"
+  );
+  const { runIngestJob } = await import("../../packages/wiki/src/services/ingest/jobs/run.js");
+  const root = await projectRoot();
+  const registry = createJobRegistry();
+  const job = registry.create(path.join(root, "note.md"), new Date());
+  // Reset before every run so a case reads only ITS OWN transactions.
+  stub.counted.transactions = 0;
+  if (authority === "file") vi.stubEnv("AKS_DATABASE_URL", "");
+  await runIngestJob({
+    root,
+    registry,
+    job,
+    compile: true,
+    ...(authority === "file" ? {} : { stackId: STACK_ID }),
+    dimensionsPort: portOf(dimensions),
+    ...(classifyThreats === undefined ? {} : { classifyThreats }),
+  });
+  return { registry, jobId: job.id };
+}
+
+/**
+ * The job a settlement holds, or `undefined` when the registry lost it.
+ *
+ * @param settlement - What {@link runJob} answered.
+ * @returns The settled job, as the record carries it.
+ */
+export function jobOf(settlement: JobSettlement): IngestJob | undefined {
+  return settlement.registry.get(settlement.jobId);
+}

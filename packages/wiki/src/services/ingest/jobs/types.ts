@@ -69,7 +69,13 @@
  * `KNOWN_DIMENSIONS`, which reaches `@repo/kg` through `activation.js`. A type may not drag
  * a database driver into a read-only renderer.
  */
-import type { DimensionOutcome } from "../../../dimensions/outcome.js";
+import type { DimensionOutcome, DimensionSkipReason } from "../../../dimensions/outcome.js";
+
+/**
+ * The closed domain of dimension names, quoted from the port so a bucket key cannot be minted here.
+ * Type-only, like the imports above: this wire module names no dimension at runtime.
+ */
+import type { DimensionName } from "../../../dimensions/types.js";
 
 /**
  * The verdict vocabulary and the threat axis, quoted from `@repo/foundation` rather than minted
@@ -240,6 +246,26 @@ export interface CompileDetail {
 }
 
 /**
+ * One dimension's own contribution to the lint phase, as the job record carries it.
+ *
+ * It exists because the aggregate below answers "how much lint found, and did it refuse the run"
+ * and cannot answer "which dimension found it". The counts are this dimension's ALONE, read off the
+ * stamp its own run put on each finding before the fold.
+ */
+export interface DimensionLintState {
+  readonly findingCount: number;
+  readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
+  /**
+   * `false` here does NOT mean this dimension passed the gate — it means it does
+   * not participate in the gate at all. BLOCKING_DIMENSIONS is ["kg"], so a wiki
+   * HIGH cannot refuse a run. Never render `false` as a pass: "found nothing
+   * grave" and "would not block even if it did" are different claims.
+   */
+  readonly blocked: boolean;
+  readonly skippedReason?: DimensionSkipReason;
+}
+
+/**
  * The lint phase's own outcome, carried on a job whenever a classifier OBSERVED the run.
  *
  * ## What presence means now, and what absence still means
@@ -311,6 +337,55 @@ export interface JobLintState {
    * unreadable source settles.
    */
   readonly blocked: boolean;
+  /**
+   * Each dimension's own contribution, keyed by the stamp its run put on its findings.
+   *
+   * Additive and OPTIONAL, and the key-presence rule is the same one {@link IngestJob.lint} follows:
+   * an ABSENT `byDimension` means this build predates the field, never "no dimension reported".
+   * Inside a present record, a dimension's OWN entry carries one of exactly two claims, and a
+   * renderer must not spell them alike — that is the distinction this field exists for:
+   *
+   *   - `skippedReason` present: this dimension contributed nothing and the reason says why, in the
+   *     operator's own terms. Every count in such an entry is `0` and `blocked` is `false`, because a
+   *     dimension that produced nothing cannot have produced a finding — the precedence is the
+   *     FINDINGS': a bucket that carries findings is counted under its dimension and never carries a
+   *     reason, so a reason appears only beside zero counts. `declined` is the one member
+   *     of that union whose wording says the dimension RAN and wrote nothing, which is why the reason
+   *     travels instead of being derived from the counts.
+   *   - `skippedReason` absent: the report says this dimension RAN, or the dimension CONTRIBUTED
+   *     FINDINGS — the absence of a reason does NOT by itself mean "it ran". Where the report says it
+   *     ran and nothing was found, `findingCount: 0` is a MEASUREMENT ("ran and found nothing") and
+   *     not an omission; where it contributed findings, the counts state that whatever the report says
+   *     about the dimension's own run. An entry with neither a reason nor counts behind it is a
+   *     defect in the producer, not an empty state a client should render.
+   *
+   * Only `disabled`, `not-attempted` and `declined` can arrive in `skippedReason`. `not-in-route` is
+   * NOT observable here: the async ingest's route is the constant `INGEST_DIMENSIONS`, which names
+   * every known dimension, so this layer can only lose one to the switch or to a failure upstream of
+   * the dispatch. `not-in-route` stays in the union because another caller composes a narrower route
+   * (`compileReportOf` in `@repo/api`), NOT because it is reachable here — nobody should manufacture
+   * it later to tidy a render.
+   *
+   * `Partial` is not decoration, and the file authority is why: a present-but-EMPTY record —
+   * `byDimension: {}` — is what the ingest route that runs NO dimension carries, because no dimension
+   * has a measurement there. An absent key therefore means NO MEASUREMENT of that dimension, never
+   * "did not run": a route that knows a dimension did not run says so with `skippedReason` on a
+   * PRESENT key, and collapsing the two would render "unknown" as a decision. A dimension absent
+   * from a record that names some OTHER dimension is emitted by no producer today.
+   */
+  readonly byDimension?: Readonly<Partial<Record<DimensionName, DimensionLintState>>>;
+  /**
+   * How many of this record's findings carried NO stamped dimension.
+   *
+   * OMITTED when nothing is unstamped, never written as `0`: the same key-presence rule as
+   * {@link JobLintState.findingsByThreat}, since a zero would read as a measurement nobody made.
+   *
+   * Such a finding is never redistributed to a dimension — that would invent the provenance the gate
+   * depends on — and never dropped, which would lose a finding the run reported. This count is where
+   * it is accounted for instead, and it is what keeps
+   * `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount` true.
+   */
+  readonly unstampedCount?: number;
 }
 
 /** A complete job, as the wire sees it. Immutable: every transition replaces it. */
