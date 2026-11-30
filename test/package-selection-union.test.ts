@@ -145,6 +145,8 @@ const FROZEN_ORPHANS: readonly string[] = [
   // derive the tenant-table population, so no @repo/* package filter can select it and it runs
   // in the full suite only. A test written this way lands here by construction.
   "test/schema/tenant-registration-coverage.test.ts",
+  // LEGITIMATELY ORPHAN, investigated not pasted: added by f2b2d96f; node builtins + vitest only.
+  "test/scripts/fallow-base-precheck.test.ts",
   "test/sdk/published-dimensions-port.test.ts",
   "test/vendor-fonts-target.test.ts",
   // LEGITIMATELY ORPHAN, investigated not pasted: this file pins the FAIL-FAST refusal of
