@@ -98,7 +98,7 @@ one rule id (`"malformed-claim-citation"`, `packages/wiki/src/linter/rules-citat
 
 The wiki dimension is what runs it on the row path, and it runs it **after its own compile**: the
 dimension's `commit` calls it over the document it just wrote
-(`packages/wiki/src/dimensions/wiki/store-dimension.ts:394`) and returns the findings beside its
+(`packages/wiki/src/dimensions/wiki/store-dimension.ts:453`) and returns the findings beside its
 `CommittedWrite`, the same shape the `kg` dimension already answers with. The report is counted and
 otherwise discarded like every other finding (§5), and none of it can refuse.
 
@@ -110,7 +110,7 @@ const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];
 ```
 
 Its predicate (`:75`) admits nothing else, and the verdict is formed only over that filtered subset,
-`packages/wiki/src/dimensions/coordinator.ts:905`:
+`packages/wiki/src/dimensions/coordinator.ts:934`:
 
 ```ts
   const verdict = lintVerdict(reviewed.eligible);
@@ -155,7 +155,7 @@ it draws a lie.
 ## 0b. Which surface this contract describes, and the other one
 
 **What §1 describes.** Sections 1–7 describe **Surface A**: the wiki compiler's `POST /api/ingest`
-job, which runs `ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:1160`) inside one
+job, which runs `ingestDimensions` (`packages/wiki/src/dimensions/coordinator.ts:1189`) inside one
 transaction and then a second, in-job compile phase. Two passages name Surface B machinery and say
 so: the §1 paragraph "The KG's own compile route is where a **second** refusal lives"
 (`packages/llmwiki-kg/ts/src/routes/ingest/compile-block-refusal.ts:47-50`), and §5's note that the
@@ -270,7 +270,7 @@ stackId?: string; retract?: unknown }`. Two branches, and only one of them is as
   void runIngestJob({ root, registry, job, compile, stackId, dimensionsPort });
 ```
 
-  The `202` body is `IngestJobAccepted` (`packages/wiki/src/services/ingest/jobs/types.ts:420`):
+  The `202` body is `IngestJobAccepted` (`packages/wiki/src/services/ingest/jobs/types.ts:747`):
   `{ jobId, status, stage, ingest, compile }`.
 - default (no `async`) → **synchronous `200`**, `packages/api/src/host/api.ts:455` and `:460`:
 
@@ -468,7 +468,7 @@ comments (`index.ts:58`, `tiers.ts:16`).
 ```
 
 The row path installs no default of its own: the wiki dimension produces this document's findings
-from its `commit` (`dimensions/wiki/store-dimension.ts:394`), and a default beside it would report
+from its `commit` (`dimensions/wiki/store-dimension.ts:453`), and a default beside it would report
 one document's finding twice. So `threatClassifierOf` (declaration `:678`) is the FILE authority's
 selection, reached from `:599`.
 
@@ -605,9 +605,9 @@ nothing (`api.ts:585-587` documents both).
 | `POST /stacks/:stackId/documents/:doc_id/ingest` | KG Express router (`routes/ingest/router.ts:185`), API-key guarded (`:183` `router.use(deps.apiKey)`) | `x-internal: true` in the OpenAPI artifact (3 occurrences, `docs/openapi/ingest.openapi.json`) |
 | `POST /stacks/:stackId/documents/:doc_id/compile` | KG Express router (`:189`) | same; this is where `lintCompile` → `lintKgStack` gate runs (`compile-chunks.ts:400`) |
 | `runIngestJob` | `packages/wiki/src/services/ingest/jobs/run.ts:505` (exported, called only by `api.ts:254`) | function, not a route |
-| `ingestDimensions` | `packages/wiki/src/dimensions/coordinator.ts:1160` (exported) | function |
+| `ingestDimensions` | `packages/wiki/src/dimensions/coordinator.ts:1189` (exported) | function |
 | `ingestSourceWithDimensions` | `packages/wiki/src/services/ingest/service.ts:807` (exported) | function |
-| `classifyDocumentThreats` | consumed through `threatClassifierOf` (`service.ts:679`) on the file authority, and called by the wiki dimension's `commit` (`dimensions/wiki/store-dimension.ts:394`) | function |
+| `classifyDocumentThreats` | consumed through `threatClassifierOf` (`service.ts:679`) on the file authority, and called by the wiki dimension's `commit` (`dimensions/wiki/store-dimension.ts:453`) | function |
 | `lintBothViews` | `packages/wiki/src/linter/index.ts:550` | **no production caller**: `grep -rn "lintBothViews" --include=*.ts . | grep -v '\.test\.'` returns only the declaration |
 | `writeLintCache` | `packages/wiki/src/linter/cache.ts:210` | **no production caller**: see §8 |
 
@@ -875,7 +875,7 @@ So in a job record, a KG finding's `file` is literally `"entity:<subject>"` or
 
 ### The ingest observation — the other inline shape
 
-`packages/wiki/src/dimensions/coordinator.ts:309-324`:
+`packages/wiki/src/dimensions/coordinator.ts:331`:
 
 ```ts
 export interface IngestLintObservation {
@@ -956,7 +956,7 @@ forward (`job-store.ts:112-114`: `where ingest_job.updated_at <= excluded.update
 **Per-dimension lint *counts* are persisted, and — since `findingsByDimension` — a TRIMMED, CAPPED
 page of the findings themselves.** What is written is the aggregate scalars plus, additively, one
 count-bearing entry per dimension and one bounded page per dimension,
-`packages/wiki/src/services/ingest/jobs/run.ts:711-747`:
+`packages/wiki/src/services/ingest/jobs/run.ts:715-752`:
 
 ```ts
 function lintStateFor(
@@ -964,14 +964,15 @@ function lintStateFor(
   findings: readonly LintResult[],
   blocked: boolean,
   dimensions: readonly DimensionOutcome[] | undefined,
+  corpusLint?: readonly AfterCommitLintOutcome[],
 ): JobLintState {
-  const stamped = findings as readonly StampedFinding[];
+  const stamped = mergeCorpusFindings(findings as readonly ReportedFinding[], corpusLint);
   const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
-  const byDimension = byDimensionOf(buckets, dimensions, blocked);
+  const byDimension = byDimensionOf(buckets, dimensions, blocked, corpusMeasurementOf(corpusLint));
   return {
     verdict: decision,
-    findingsByThreat: findingsByThreatOf(findings),
-    findingCount: findings.length,
+    findingsByThreat: findingsByThreatOf(stamped),
+    findingCount: stamped.length,
     blocked,
     byDimension,
     findingsByDimension: findingsPagesOf(buckets, byDimension),
@@ -980,21 +981,30 @@ function lintStateFor(
 }
 ```
 
-`JobLintState` (`types.ts:375-516`): `verdict: LintDecision`; `findingsByThreat:
+The completeness of each dimension's OWN counts is stamped by `dimensionLintStateOf` (`:519`), the
+one function that builds a `DimensionLintState`: `byDimensionOf` hands each one its not-measured
+reason, and the page constructor beside it sets no status of its own.
+
+`corpusLint` is the POST-COMMIT report — see "The corpus lint runs at `afterCommit`", below — and it
+is `undefined` on every path that ran none, in which case `mergeCorpusFindings` returns the very array
+it was given and every count above is what it was before the field existed.
+
+`JobLintState` (`types.ts:500-641`): `verdict: LintDecision`; `findingsByThreat:
 Readonly<Partial<Record<Threat, number>>>`; `findingCount: number`; `blocked: boolean`; and, added
 beside those four and not changing any of them, `byDimension?: Readonly<Partial<Record<DimensionName,
 DimensionLintState>>>`, `unstampedCount?: number` and `findingsByDimension?: Readonly<Partial<Record<
 DimensionName, DimensionFindingsPage>>>`. An absent threat level means **not observed**,
-never zero (`types.ts:386-403`), and the record's presence versus absence is the only way to tell
-"lint ran and found nothing" from "lint did not run" (`types.ts:350-374`).
+never zero (`types.ts:528`, and the field it documents), and the record's presence versus absence is the only way to tell
+"lint ran and found nothing" from "lint did not run" (`types.ts:472-497`).
 
 **`byDimension`, exactly as measured:**
 
 - Both new members are **optional**, and they were added beside the four aggregate members, whose
   meaning is unchanged, so an old client reads this record as it always did.
-- `DimensionLintState` (`types.ts:255-266`) is `{ findingCount, findingsByThreat, blocked,
-  skippedReason? }`. There is **no per-dimension `verdict`**, and there will not be one: it does not
-  exist in the process.
+- `DimensionLintState` (`types.ts:259-354`) is `{ findingCount, findingsByThreat, measurement?,
+  blocked, skippedReason? }`. There is **no per-dimension `verdict`**, and there will not be one: it
+  does not exist in the process. `measurement` is where a dimension's OWN counts say whether they are
+  a complete measurement (see the section below); it is the only completeness claim on this record.
 - `byDimension` **absent** = the build predates the field. `byDimension: {}` = the record measured no
   dimension at all, which is what the file-authority ingest reports — it has no dimension report to
   measure (`packages/wiki/src/services/ingest/service.ts:485-496`).
@@ -1023,10 +1033,17 @@ never zero (`types.ts:386-403`), and the record's presence versus absence is the
 
 The field that answers the question the counts cannot. `byDimension` says how much a dimension found;
 this says WHICH findings — and it arrives BESIDE the buckets rather than widening them, so every
-count keeps the meaning above. `DimensionFindingsPage` (`types.ts:338-345`) is `{ findings,
+count keeps the meaning above. `DimensionFindingsPage` (`types.ts:447-454`) is `{ findings,
 truncated, omittedCount }`.
 
-- `findings` is the list, in the trimmed shape `JobLintFinding` (`types.ts:297-314`): `rule`,
+**There is no completeness member on this type, and that is a decision.** `findings` and
+`omittedCount` are derived from the SAME stamped set as `byDimension[d].findingCount`, so a page is
+complete exactly when the count beside it is: the status lives ONCE, on `byDimension[d]`, beside the
+number a panel draws, and a second copy here would be two sources of truth that can disagree about
+one measurement. The consequence is stated rather than hidden: **a page read in isolation carries no
+completeness claim**, and a client holding only a page reads the state it belongs to.
+
+- `findings` is the list, in the trimmed shape `JobLintFinding` (`types.ts:390-403`): `rule`,
   `severity`, `threat`, `message`, `file` and an optional `line` — ONE substrate and no more. A graph
   finding's substrate arrives PACKED into `file` as `class:subject`, because that is what the port
   produces (`portFindings`, `packages/wiki/src/dimensions/kg/index.ts:883`), so a consumer holding a
@@ -1048,11 +1065,11 @@ truncated, omittedCount }`.
   where the truth is that nothing looked. A dimension that ran and found nothing keeps its page, and
   it is empty because there is nothing to list.
 - **Ordering happens in the PRODUCER, before the cap, and the two are one operation**
-  (`findingsPageOf`, `run.ts:664-669`): threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule`
+  (`findingsPageOf`, `run.ts:670-675`): threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule`
   ascending, then `file` ascending, every comparison by CODE UNIT and never by
   `localeCompare`. A client that sorts a capped list is not showing the most severe N — it is showing
   the first N that arrived, then sorted, and the rest were dropped before anything could order them.
-- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `run.ts:573`), applied to the head of
+- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `run.ts:586`), applied to the head of
   the ORDERED list, and it is the only bound on what a single job can add to `wiki.ingest_job.payload`:
   that table has no TTL, no row cap and no byte cap (`job-store.ts`, `reaper.ts`). 200 rather than 50
   because the real job that motivated the field carries 118 findings, which must arrive whole.
@@ -1068,6 +1085,175 @@ truncated, omittedCount }`.
   — the blocking-eligible subset, which is `kg` alone (`BLOCKING_DIMENSIONS`) — so a refused job
   carries a `wiki` page that is EMPTY BY CONSTRUCTION, not because the wiki found nothing. A client
   must not render that page as "the wiki was clean" on a refusal.
+
+### The corpus lint runs at `afterCommit`, and what a NOT MEASURED page is
+
+**The wiki corpus lint is a POST-COMMIT report, and this is the fact a client must know before it
+reads any count.** The wiki dimension already runs ONE document-scoped rule inside its write
+transaction (`classifyDocumentThreats`, `packages/wiki/src/dimensions/wiki/store-dimension.ts:453`),
+and that stays: it is a pure regex scan over text already in memory. A CORPUS walk is a different cost
+class, so it runs from `CommittedWrite.afterCommit` (`packages/wiki/src/dimensions/types.ts:330-333`),
+which the coordinator invokes in `runProjections` (`packages/wiki/src/dimensions/coordinator.ts:649`)
+with `const scope = { tx: undefined };` — there is no live handle to give it — and which
+`ingestDimensions` reaches only AFTER `commitOrReport` returned (`coordinator.ts:1216` before
+`:1231`), the latter being the only caller of the `db.transaction(...)` opened at `coordinator.ts:513`
+with `{ tx }` at `:514`. **A throw in `afterCommit` therefore cannot roll back rows that already
+committed**, which is why the corpus lint is required to be unable to throw at all.
+
+**The lint is INJECTED into the dimension, never imported by it.** `linter/index.ts` reaches the
+dimension factories (`linter/index.ts` → its page seams → `activation.ts` → `wiki/database.ts` →
+`store-dimension.ts`), so a dimension module importing the linter closes an import cycle — measured,
+not feared: the first shape of this change did exactly that and produced 20 new circular dependencies
+in `fallow`'s zero-cycle gate plus a dimension that no suite mocking `activation.js` could construct.
+So the direction is caller → dimension: `IngestDimensionsOptions.postCommitLint`
+(`coordinator.ts:268`) carries a `CorpusLintRunner` (`dimensions/types.ts:221`), the coordinator hands
+it to the hook as `AfterCommitHooks.lintCorpus` (`dimensions/types.ts:234`), the ingest service
+composes it (`postCommitLint: lintCorpusAfterCommit`, `service.ts:667`), and the DIMENSION decides
+when to call it — from `afterCommit` (`store-dimension.ts:466`), which is what keeps the invocation
+after the commit. A route that composes no runner is not silently tolerated: the dimension reports
+`not-measured` / `lint-failed` naming the missing runner rather than omitting the report.
+
+**Neither failure mode may cost the ingest** (`packages/wiki/src/dimensions/wiki/corpus-lint.ts`): a
+`lint()` that THROWS is caught, and one that outlives its wall-clock budget is ABANDONED
+(`lintCorpusAfterCommit`, `:206`, over the race in `settleWithin`, `:139`). In both cases the job
+settles exactly as it would have and the dimension's STATE declares its own counts **NOT MEASURED**
+instead of
+claiming a clean corpus. Abandoning means "stop waiting and discard the result": CPU work is not
+interruptible in this runtime, so the budget bounds how long a caller waits, never how much CPU a
+pathological corpus consumes.
+
+**A lint that RESOLVES without a result is the third failure, and it is still a failure.** A `lint()`
+whose promise resolves with `undefined`, or with an object that carries no `results` array, has
+measured nothing; answering it with zero findings would render a NOT MEASURED page as a clean one, the
+same forbidden reading as counting a value-less rejection as a measurement. `lintCorpusAfterCommit`
+checks the resolved value (`resolvedResults`, `:187`) and reports `not-measured` / `lint-failed` with
+the fixed sentence `the corpus lint resolved without a result`
+(`RESOLVED_WITHOUT_RESULT_DETAIL`, `not-measured-detail.ts:90`), which is the same convention
+`rejectionDetail` (`:74`) states for a rejection that carried nothing: the words stand in for a
+failure the lint did not describe itself.
+
+**The seam does not TRUST the runner's own contract.** `CorpusLintRunner` (`dimensions/types.ts:221`)
+
+documents that it must not reject, and the shipped one keeps that promise — it turns a throw into data.
+The dimension still guards the await (`postCommitCorpusLint`, `store-dimension.ts:118-136`) and
+converts ANY rejection into the same `not-measured` / `lint-failed` outcome with the same bounded
+`detail` (`rejectionDetail`, `not-measured-detail.ts:74`, which bounds a real error through `detailOf` at `:53` — one module that imports nothing, because a dimension → `corpus-lint.ts` edge re-closes the import cycle this injection exists to avoid). A documented precondition on a PLUGGABLE seam is exactly
+where "never a lost ingest" would leak: an unhandled rejection would escape `afterCommit`, through
+`runProjections` (`coordinator.ts:649`, which deliberately has no `try`), and fail a run whose rows are
+already committed. The guard is defence at the composition boundary, not a replacement for the
+runner's own handling, which the RED leg proves separately.
+
+**The budget** is `CORPUS_LINT_BUDGET_MS = 5_000` (`corpus-lint.ts:64`), overridable through
+`LLMWIKI_CORPUS_LINT_BUDGET_MS` (`:73`), resolved by `corpusLintBudgetMs` (`:111`) which falls back to
+the constant on an absent, garbage or non-positive value rather than throwing. The answer is bounded
+at BOTH ends of what a Node timer accepts: a fractional override between 0 and 1 is clamped UP to
+`1`, never floored to `0`, because a zero budget would abandon every lint before it started and
+report a healthy corpus as `lint-timeout`; and an override past `2_147_483_647` (`MAX_TIMER_DELAY_MS`,
+`:84`) is capped there, because `setTimeout` stores its delay in a 32-bit signed integer and Node
+fires an overflowing delay after **1 ms** — the same abandonment by another route. The measured
+full-corpus lint of 200 pages took `187,80 ms`; 5 000 is ~26,6x that, and the fitted
+`t ~= -5,10 + 0,612n + 0,001764n^2` predicts ~2,37 s at 1 000 pages and ~4,88 s at 1 500, so the
+default absorbs a corpus ~7,5x larger than the measured one. **That figure is a FLOOR, not a
+ceiling** — see the caveat in `odd/tasks/wiki-corpus-lint-after-compile.md` — so a real corpus CAN
+exhaust this budget, which is why it is overridable.
+
+**`measurement` is the representation, and it has FOUR states.** It is a member of
+`byDimension[d]` — `DimensionLintState.measurement` (`types.ts:349`) — and it sits there BESIDE
+`findingCount` and `findingsByThreat` because those are the numbers it qualifies: a panel reads
+`byDimension[d].findingCount` and never touches a page, so a status that lived on the page would be
+read by nobody who draws the count, and a floor could be drawn as if it were exact. The page derives
+its `findings`/`omittedCount` from the SAME stamped set, so one member states the completeness of
+both. Its type is `DimensionMeasurement` (`types.ts:482-485`):
+
+```ts
+export type DimensionMeasurement =
+  | { readonly status: "complete" }
+  | ({ readonly status: "not-measured" } & DimensionNotMeasured)
+  | { readonly status: "not-run" };
+```
+
+with `DimensionNotMeasured` = `{ reason: "lint-failed" | "lint-timeout"; detail: string }`
+(`packages/wiki/src/dimensions/outcome.ts:69-83`), `detail` REQUIRED: a `not-measured` state without
+one would be an empty page without a stated reason. `not-measured` is **not** a `skippedReason`, and
+the two are different unions on purpose: `skippedReason` means the dimension DID NOT RUN, so a skipped
+dimension carries no page at all and its zero counts come from nothing looking, while `not-measured`
+means the dimension RAN, committed, kept its findings, and its linter did not complete. Folding it
+into the skip union would state a falsehood ("this dimension never ran") and would re-use an operator
+vocabulary whose every member already means something else. `detail` is bounded and carries the
+caught message or the exhausted budget, never a stack trace.
+
+**`not-run` carries NO reason and NO detail.** `skippedReason` is a member of the SAME state
+(`DimensionLintState`), so a reason repeated here would be the second place answering one question —
+the duplicate this shape exists to remove. The arm states one thing: the dimension did not run, so do
+not read the counts beside it as a measurement. One reason, one place.
+
+The member on the state is OPTIONAL — `readonly measurement?: DimensionMeasurement;`
+(`DimensionLintState`, `types.ts:259-354`) — and the FOUR states, with what a client renders for
+each:
+
+| `measurement` on `byDimension[d]` (`DimensionLintState`) | what it states | what a client renders |
+| --- | --- | --- |
+| ABSENT | the record PREDATES the field. UNKNOWN: nothing here answers the question. It NEVER means "did not run" | an unknown measurement — never "complete", never a clean page |
+| `{ status: "not-run" }` | the dimension did NOT RUN; `skippedReason` on this same state says why | did not run, with the `skippedReason` — never a measured zero |
+| `{ status: "complete" }` | the dimension RAN and its lint finished; the counts are a full measurement | the counts, as a measurement |
+| `{ status: "not-measured", reason, detail }` | the dimension RAN and its corpus measurement did not complete; the counts are a FLOOR | NOT MEASURED, with `reason` and `detail` |
+
+`complete` is reachable only from a run that HAPPENED: the branch that builds this member takes the
+skip decision as well as the not-measured outcome (`measurementOf`, `corpus-report.ts:144`), and a
+skipped dimension short-circuits to `not-run` before either counting arm is reached.
+
+**Absence is its own state, not a missing value.** An absent `measurement` is the same kind of
+statement as an absent `byDimension` on the same record: **this record PREDATES the field, not this
+page is clean.** It is UNKNOWN, and rendering it as `{ status: "complete" }` would claim a
+measurement nobody made.
+
+**Why optional, when a required member would make the status unskippable.**
+`wiki.ingest_job.payload` is persisted and never deleted — `reaper.ts` states "It SETTLES. It never
+deletes." — so a record written before this member existed is read forever. A REQUIRED member would
+make this type lie about those records or make reading one produce an invalid value, and both are
+worse than the failure the required member was guarding against. The member is optional because OLD
+records never carry it, never because a record THIS build writes may omit it: every state the
+producer builds carries it (`dimensionLintStateOf`, `run.ts:519`, which stamps
+`measurement: measurementOf({ skipped, notMeasured })` at `:534` for every dimension it writes),
+through `measurementOf` (`corpus-report.ts:144`). The page constructor beside it (`findingsPageOf`,
+`run.ts:670`) sets no status at all, which is why there is exactly one home.
+
+The danger a required member guarded against is real, and the four-state shape is what makes it
+survivable across old records rather than the requirement: a client that ignores a member it does not
+know drops the status, and a dropped status reads as a measured page. With four states, no `complete`
+claim exists where none was made, and the count beside an absent member is documented above as a
+floor. What no shape can do is decide for a reader who chooses not to look, which is why ABSENT is
+spelled UNKNOWN here, in those words.
+
+**`{ status: "complete" }` is the only spelling of "this dimension measured"**, it is reachable ONLY
+from a run that happened (a skipped dimension is `not-run`), and the `status` discriminant is the only
+way to reach a reason: a reader that handles `complete` cannot read one off that member, one that
+handles `not-measured` must carry the reason instead of inventing a clean page, and one that handles
+`not-run` must render the `skippedReason` beside it.
+
+**What a `not-measured` state's counts mean: a FLOOR.** `byDimension[d].findingCount` and the page
+that lists the same stamped set carry only the findings that were actually produced (the
+document-scoped classifier findings committed with the write), so a LOWER count is not an absence of
+findings and the corpus was not searched for more. A client must render those counts as NOT MEASURED
+rather than as a clean or complete result.
+
+**The invariant, and its precondition, stated explicitly.**
+`findings.length + omittedCount === byDimension[d].findingCount` is arithmetic over the findings the
+producer stamped, so it holds on a NOT MEASURED page too — that page's `findingCount` is the count of
+what was actually produced, not a corpus total. It is therefore a reconciliation of the record with
+itself and **is not a completeness claim about the corpus**; completeness is what
+`byDimension[d].measurement` states, and nothing else on the wire does. The equation is asserted in the tests and belongs in any client
+that reads the page. It is never asserted, thrown or repaired in the producer.
+
+**Where the post-commit reports come from.** `runProjections` collects one `AfterCommitLintOutcome`
+per dimension that returned one and `IngestOutcome.corpusLint` carries them as a LIST — merging them
+would drop a second dimension's outcome. They reach the record through
+`ingested.corpusLint` → `observedLintStateOf` → `lintStateFor` (`run.ts:839`, `:715`), where
+`mergeCorpusFindings` (`packages/wiki/src/services/ingest/jobs/corpus-report.ts:71`) stamps each one
+with the dimension that produced it and DROPS an exact duplicate of a finding the transaction already
+reported — keyed on `rule` + `file` + `line` + `message` + `threat`, because the corpus walk runs the
+document-scoped citation rule over the page this ingest just committed too. A corpus finding declares
+no `threat`; `threatOf` fills `LOW`, exactly as it does for the wiki's committed findings.
 
 So, on the wiki ingest path, what is still **computed and discarded** is the part a list has no use
 for: every commit to `engine`/`assumption`/`tier`, every `confidence`/`classification`/`severityBand`,
@@ -1126,7 +1312,7 @@ the service produced is discarded (`service.ts:880-881`).
 ### What the backend exposes today that is enough to draw the flow
 
 1. **Per-stage status, live.** `ingest.stage` with the seven literal values of `IngestStage`
-   (`packages/wiki/src/services/ingest/jobs/types.ts:97-105`):
+   (`packages/wiki/src/services/ingest/jobs/types.ts:107-114`):
    `"detecting" | "fetching" | "extracting" | "preparing" | "committing" | "projecting" |
    "journaling"`. Written mid-flight at `run.ts:130`.
 2. **Per-stage status for the compile half.** `compile.stage` with five values
@@ -1207,7 +1393,7 @@ Blocks: a cancel button. Correct behaviour: do not draw one.
 optional field, per-dimension threat-class counts, with no new route, no schema migration and no new
 transaction. The other shape the earlier note sketched, a per-rule `byRule` count, is the addition
 still worth making: it is what turns "lint ran" into "which rules fired", and it would be populated
-from data the code already has in hand at `run.ts:579-586`. Everything else on this list is a
+from data the code already has in hand at `run.ts:590-597`. Everything else on this list is a
 flow-skeleton nicety.
 
 ---

@@ -55,6 +55,34 @@ import type { DimensionName } from "./types.js";
 export type DimensionSkipReason = "not-in-route" | "disabled" | "declined" | "not-attempted";
 
 /**
+ * Why a dimension that RAN could not be MEASURED.
+ *
+ * Deliberately a separate union from {@link DimensionSkipReason}, because the two answer opposite
+ * questions. A skip reason says the dimension did not run at all, so nothing about its state was
+ * looked at; each of these two says the dimension ran, wrote what it wrote, and its own linter did
+ * not complete -- so a zero beside it is not a measurement of anything.
+ *
+ * `lint-failed` is the linter that threw, `lint-timeout` the one that outlived its wall-clock
+ * budget. Both are non-fatal by construction: the ingest has already committed, so the only honest
+ * thing left is to say the measurement is missing.
+ */
+export type DimensionNotMeasuredReason = "lint-failed" | "lint-timeout";
+
+/**
+ * The fact that a dimension ran and its lint did not complete, with the reason on the wire.
+ *
+ * `detail` is the diagnostic for a human -- the caught message or the exhausted budget -- and it is
+ * bounded and never a stack trace: it travels inside a job record that has no size bound, and the
+ * stack is the one part of an error nobody can act on from there.
+ */
+export interface DimensionNotMeasured {
+  /** Which way the measurement was lost. */
+  readonly reason: DimensionNotMeasuredReason;
+  /** Bounded human-readable cause; never a stack trace. */
+  readonly detail: string;
+}
+
+/**
  * What one dimension did on one run.
  *
  * Closed by `status`, so a reader that handles `succeeded` cannot accidentally read a

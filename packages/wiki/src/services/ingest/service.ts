@@ -69,6 +69,7 @@ import ingestImage from "../../ingest/image.js";
 import ingestTranscript from "../../ingest/transcript.js";
 import { buildDocument, enforceCharLimit, enforceMinContent } from "./document.js";
 import { classifyDocumentThreats } from "./classify-document.js";
+import { lintCorpusAfterCommit } from "../../dimensions/wiki/corpus-lint.js";
 import { detectSourceType } from "./source-detection.js";
 import type { IngestJobObserver } from "./jobs/types.js";
 import type { IngestResult, SourceType, WriteStatus } from "../../utils/types.js";
@@ -221,6 +222,14 @@ interface WrittenSource {
    * uses; this is no longer a field only one of them can fill.
    */
   readonly lint?: NonNullable<IngestOutcome["lint"]>;
+  /**
+   * What the dimensions' POST-COMMIT lint reported, when any ran one.
+   *
+   * ABSENT in the file-authority mode, for the same reason {@link dimensions} is: that mode runs no
+   * dimension, so nothing measured a corpus. Inside a present list, each entry names its own
+   * dimension, because every run contributes its own report and merging two would lose one.
+   */
+  readonly corpusLint?: NonNullable<IngestOutcome["corpusLint"]>;
 }
 
 /** What the ingest writes: where the source landed, how, and the per-dimension report. */
@@ -233,6 +242,8 @@ interface IngestWriteOutcome {
   readonly dimensions?: readonly DimensionOutcome[];
   /** The lint observation this run carried, when a classifier produced one. */
   readonly lint?: NonNullable<IngestOutcome["lint"]>;
+  /** The dimensions' post-commit lint reports, absent in the file-authority mode. */
+  readonly corpusLint?: NonNullable<IngestOutcome["corpusLint"]>;
 }
 
 /**
@@ -250,6 +261,8 @@ export interface IngestSourceOutcome {
   readonly dimensions?: readonly DimensionOutcome[];
   /** The lint observation, absent whenever no classifier ran. */
   readonly lint?: NonNullable<IngestOutcome["lint"]>;
+  /** The dimensions' post-commit lint reports, absent when no dimension ran one. */
+  readonly corpusLint?: NonNullable<IngestOutcome["corpusLint"]>;
 }
 
 /**
@@ -617,6 +630,7 @@ async function writeToDimensions(
     writeStatus: outcome.writeStatus ?? "created",
     ...(outcome.dimensions === undefined ? {} : { dimensions: outcome.dimensions }),
     ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
+    ...(outcome.corpusLint === undefined ? {} : { corpusLint: outcome.corpusLint }),
   };
 }
 
@@ -640,11 +654,17 @@ function coordinatorOptions(
   root: string,
   observer: IngestJobObserver | undefined,
   runOptions: IngestRunOptions,
+  env: NodeJS.ProcessEnv,
 ): IngestDimensionsOptions {
   // @cite-anchor: coordinator-options
   return {
     attempts: observer?.attempts,
     holdForReview: holdPendingResolution(root),
+    // THE corpus lint, composed HERE because this layer is the one that owns the run's root and
+    // environment, and INJECTED because the wiki dimension must not import the linter (it would close
+    // an import cycle through `activation.ts`). The dimension decides when to call it: from its
+    // `afterCommit`, which is after the transaction has committed.
+    postCommitLint: lintCorpusAfterCommit,
     // S5: the other half of the same ownership. This layer owns the acceptance store, so it is the
     // one that can answer "was this contradiction already justified"; the coordinator stamps the
     // report and runs the verdict on what comes back, so an accepted finding stops refusing an
@@ -729,12 +749,13 @@ async function ingestIntoStack(
     stackId,
     input,
     resolved,
-    coordinatorOptions(root, observer, runOptions),
+    coordinatorOptions(root, observer, runOptions, env),
   );
   return {
     ...(outcome.artifactPath === undefined ? {} : { artifactPath: outcome.artifactPath }),
     ...(outcome.writeStatus === undefined ? {} : { writeStatus: outcome.writeStatus }),
     ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
+    ...(outcome.corpusLint === undefined ? {} : { corpusLint: outcome.corpusLint }),
     dimensions: describeDimensionOutcomes({
       // The CEILING this service composes, never widened: calling a dimension the route
       // cannot run anything but `not-in-route` would be a different, false claim.
@@ -826,7 +847,7 @@ export async function ingestSourceWithDimensions(
   const result = enforceCharLimit(content);
   enforceMinContent(result.content);
   const document = buildDocument(title, source, result, sourceType);
-  const { savedPath, writeStatus, dimensions, lint } = await writeToDimensions(root, {
+  const { savedPath, writeStatus, dimensions, lint, corpusLint } = await writeToDimensions(root, {
     title,
     source,
     document,
@@ -846,6 +867,7 @@ export async function ingestSourceWithDimensions(
     result: ingestResultOf(savedPath, result, { source, sourceType }, writeStatus),
     ...(dimensions === undefined ? {} : { dimensions }),
     ...(lint === undefined ? {} : { lint }),
+    ...(corpusLint === undefined ? {} : { corpusLint }),
   };
 }
 

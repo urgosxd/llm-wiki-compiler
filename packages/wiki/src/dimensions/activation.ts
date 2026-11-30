@@ -367,7 +367,7 @@ function resolveWiki(options: ResolveDimensionsOptions, env: NodeJS.ProcessEnv):
   // `root` is required by the dimension, not by this function: pages are rows,
   // but the raw markdown is still written under `sources/` so `compile` can
   // discover it. Until Wave 4 moves those bytes, the dimension needs both.
-  return createWikiStoreDimension({ db: options.db, stackId, root: options.root });
+  return createWikiStoreDimension({ db: options.db, stackId, root: options.root, env });
 }
 
 /**

@@ -41,7 +41,7 @@
  * production `HIGH` producer, `kg.relationship-cycle`
  * (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), refuses the KG's own compile
  * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386), and a KG ingest folds the same
- * finding into the coordinator's review refusal (packages/wiki/src/dimensions/coordinator.ts:916) —
+ * finding into the coordinator's review refusal (packages/wiki/src/dimensions/coordinator.ts:1042) —
  * a path whose service supplies a hold hook
  * (packages/wiki/src/services/ingest/service.ts:604), so a durable hold is possible there while no
  * case in this register drives it end to end. Each declaration therefore carries `reachableToday`
@@ -274,8 +274,8 @@ const NO_PAGE_OVERRIDE_STORE =
  * (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129). A `HIGH` block requires human review,
  * and it arrives two ways: the KG's own compile refuses it
  * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386), and a KG ingest folds the same
- * finding, stamped as `kg` (packages/wiki/src/dimensions/coordinator.ts:200), into the
- * coordinator's review refusal (packages/wiki/src/dimensions/coordinator.ts:916), whose service
+ * finding, stamped as `kg` (packages/wiki/src/dimensions/coordinator.ts:156), into the
+ * coordinator's review refusal (packages/wiki/src/dimensions/coordinator.ts:1042), whose service
  * supplies a hold hook (packages/wiki/src/services/ingest/service.ts:604) — so a durable hold IS
  * now possible on that path, and it has been DRIVEN: `reachableToday: true` below rests on the case
  * the sentence names, not on the code being able to support it.
@@ -291,7 +291,7 @@ const THE_HIGH_BLOCK_AND_ITS_HOLD =
   " finding (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386) and keeps no" +
   " record, because that verdict is the rollback of the transaction that produced the rows; a KG" +
   " ingest instead folds the same finding into the coordinator's review refusal" +
-  " (packages/wiki/src/dimensions/coordinator.ts:916, stamped as kg at :200) whose service supplies" +
+  " (packages/wiki/src/dimensions/coordinator.ts:1042, stamped as kg at :200) whose service supplies" +
   " a hold hook (packages/wiki/src/services/ingest/service.ts:604), so the WIKI ingest keeps a" +
   " durable record a human can answer: POST /api/ingest answers 409 ingest_blocked_by_threat" +
   " carrying a res_ token, GET /api/ingest/resolutions lists it while it waits, POST /api/ingest/resolutions/:token/justify accepts it - after which the same ingest answers" +

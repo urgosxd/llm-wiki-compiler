@@ -112,10 +112,13 @@ const REFUSED_LINT = {
   findingCount: 1,
   blocked: true,
   byDimension: {
-    wiki: { findingCount: 0, findingsByThreat: {}, blocked: false },
-    kg: { findingCount: 1, findingsByThreat: { HIGH: 1 }, blocked: true },
+    wiki: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
+    kg: { findingCount: 1, findingsByThreat: { HIGH: 1 }, blocked: true, measurement: { status: "complete" } },
   },
   findingsByDimension: {
+    // Neither dimension ran a post-commit lint on the REFUSAL arm — the transaction rolled back — so
+    // both counts are COMPLETE as the record can state them, and that claim sits on the state that
+    // carries each count. No page carries one of its own (S5).
     wiki: { findings: [], truncated: false, omittedCount: 0 },
     kg: {
       findings: [
@@ -150,12 +153,12 @@ const OBSERVED_NOTHING = {
   findingCount: 0,
   blocked: false,
   byDimension: {
-    wiki: { findingCount: 0, findingsByThreat: {}, blocked: false },
-    kg: { findingCount: 0, findingsByThreat: {}, blocked: false },
+    wiki: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
+    kg: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
   },
   // Both dimensions RAN on this route, so both carry a page - and each is empty because there is
   // nothing to list. A dimension that did not run carries no page at all, which its `skippedReason`
-  // states on the bucket beside it.
+  // states on the bucket beside it. The completeness of each count is on the BUCKET, never here.
   findingsByDimension: {
     wiki: { findings: [], truncated: false, omittedCount: 0 },
     kg: { findings: [], truncated: false, omittedCount: 0 },
@@ -344,11 +347,12 @@ function expectReportedRun(
     // never be read as the KG's - which is the whole point of this pin for the wiki-origin `HIGH`.
     // `kg` committed and reported nothing, which is a `0` it measured, not a missing reason.
     byDimension: {
-      wiki: { findingCount: 1, findingsByThreat: { [level]: 1 }, blocked: false },
-      kg: { findingCount: 0, findingsByThreat: {}, blocked: false },
+      wiki: { findingCount: 1, findingsByThreat: { [level]: 1 }, blocked: false, measurement: { status: "complete" } },
+      kg: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
     },
     // The page the record owes beside those buckets: the classifier's finding, in the trimmed shape
-    // a list needs, and an empty page for the dimension that ran and found nothing.
+    // a list needs, and an empty page for the dimension that ran and found nothing. The measurement
+    // status each count carries is on the bucket above, not on the page (S5).
     findingsByDimension: {
       wiki: {
         findings: [

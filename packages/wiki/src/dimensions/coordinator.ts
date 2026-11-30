@@ -91,11 +91,8 @@ import type { IdentifiedLintResult } from "../linter/finding-id.js";
 import { CLASSIFIER_DIMENSION, eligibleOf, structuralRefusalMessageOf } from "./blocking-eligibility.js";
 import { reconcileWithReport, stampedFindingsOf, type DimensionFinding } from "./provenance.js";
 import type {
-  AfterCommitEffect,
-  CommittedWrite,
-  Dimension,
-  DimensionInput,
-  PreparedWrite,
+  AfterCommitEffect, AfterCommitHooks, AfterCommitLintOutcome, CommittedWrite, CorpusLintRunner,
+  Dimension, DimensionInput, PreparedWrite,
 } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
 import type { DimensionRunReport } from "./report.js";
@@ -257,6 +254,18 @@ export interface IngestDimensionsOptions {
    * arrived and was never stamped on this path.
    */
   readonly suppressResolved?: SuppressResolved;
+  /**
+   * The wiki corpus lint this run may run, composed by the caller that owns the linter.
+   *
+   * INJECTED rather than imported, because `linter/index.ts` reaches the dimension factories and a
+   * dimension module importing it would close an import cycle. The coordinator only CARRIES it: it is
+   * handed to `afterCommit` as a hook, so the dimension still decides when the lint runs -- which is
+   * what keeps it after the commit, outside the transaction (S1).
+   *
+   * ABSENT means this caller composed no corpus lint, and a dimension that would have run one
+   * reports itself NOT MEASURED rather than staying silent.
+   */
+  readonly postCommitLint?: CorpusLintRunner;
 }
 
 /** Result of a successful two-dimension ingest. */
@@ -294,6 +303,19 @@ export interface IngestOutcome {
    * the linter never ran; carrying it out is what closes that.
    */
   readonly lint?: IngestLintObservation;
+  /**
+   * What each dimension's POST-COMMIT lint reported, attributed by dimension, or omitted.
+   *
+   * Separate from {@link lint} rather than folded into it, and the separation is the fact this field
+   * exists to keep: {@link lint} is the report the verdict was computed over INSIDE the transaction,
+   * and these reports were produced after it had already committed. Folding them there would make the
+   * verdict look computed from findings the gate never saw -- and would let a corpus finding appear to
+   * have been eligible to block, which it never was.
+   *
+   * A LIST rather than one merged value, because every run contributes its own: merging would drop a
+   * second dimension's outcome on the floor.
+   */
+  readonly corpusLint?: readonly AfterCommitLintOutcome[];
 }
 
 /**
@@ -621,24 +643,31 @@ function reportIngestFailure(
  * shipped projection writes a file and ignores the scope.
  *
  * @param runs - Dimensions whose commits reported an `afterCommit` effect.
- * @returns The artifact path and write status the projections produced, if any.
+ * @returns The artifact path and write status the projections produced, plus every post-commit lint
+ *   report they returned, attributed by dimension.
  */
 async function runProjections(
   runs: readonly DimensionRun[],
-): Promise<AfterCommitEffect> {
+  lintCorpus: CorpusLintRunner | undefined,
+): Promise<Omit<AfterCommitEffect, "lint"> & { readonly lint: readonly AfterCommitLintOutcome[] }> {
   const scope = { tx: undefined };
+  // Carried even when absent: `hooks.lintCorpus` then reads `undefined`, and a dimension that would
+  // have measured reports itself NOT MEASURED instead of staying silent.
+  const hooks: AfterCommitHooks = { lintCorpus };
   let artifactPath: string | undefined;
   let writeStatus: AfterCommitEffect["writeStatus"];
+  const lint: AfterCommitLintOutcome[] = [];
   for (const run of runs) {
-    const effect = await run.committed?.afterCommit?.(scope);
+    const effect = await run.committed?.afterCommit?.(scope, hooks);
     if (effect == null) continue;
+    if (effect.lint !== undefined) lint.push(effect.lint);
     artifactPath ??= effect.artifactPath;
     writeStatus ??= effect.writeStatus;
   }
-  return {
-    ...(artifactPath === undefined ? {} : { artifactPath }),
-    ...(writeStatus === undefined ? {} : { writeStatus }),
-  };
+  // The two projection fields merge with `??=` because a caller reads ONE artifact path, and the lint
+  // reports do NOT: each belongs to the dimension that produced it. Absent and `undefined` are the
+  // same claim for those two -- every reader checks for `undefined` -- so they are written plainly.
+  return { artifactPath, writeStatus, lint };
 }
 
 /**
@@ -1199,12 +1228,13 @@ export async function ingestDimensions(
     holdForReview: options.holdForReview,
   });
 
-  const projected = await runProjections(runs);
+  const projected = await runProjections(runs, options.postCommitLint);
   return {
     summaries: summariesOf(runs),
     dimensionRuns: runReportsOf(runs),
     ...(lint === undefined ? {} : { lint }),
     ...(projected.writeStatus === undefined ? {} : { writeStatus: projected.writeStatus }),
     ...(projected.artifactPath === undefined ? {} : { artifactPath: projected.artifactPath }),
+    ...(projected.lint.length === 0 ? {} : { corpusLint: projected.lint }),
   };
 }
