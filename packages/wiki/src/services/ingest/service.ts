@@ -46,6 +46,7 @@ import type {
 } from "../../dimensions/index.js";
 import type { HeldArtifact, HoldForReview, ReviewHold, ReviewHoldResult } from "../../dimensions/review-hold.js";
 import type { StoredWikiWrite } from "../../dimensions/wiki/store-dimension.js";
+import { CLASSIFIER_DIMENSION } from "../../dimensions/blocking-eligibility.js";
 import { requireStackId } from "../../dimensions/stack-authority.js";
 import type { LintResult } from "../../linter/types.js";
 import {
@@ -71,7 +72,7 @@ import { buildDocument, enforceCharLimit, enforceMinContent } from "./document.j
 import { classifyDocumentThreats } from "./classify-document.js";
 import { lintCorpusAfterCommit } from "../../dimensions/wiki/corpus-lint.js";
 import { detectSourceType } from "./source-detection.js";
-import type { IngestJobObserver } from "./jobs/types.js";
+import { lintRunOf, type IngestJobObserver } from "./jobs/types.js";
 import type { IngestResult, SourceType, WriteStatus } from "../../utils/types.js";
 
 /** Input shape for raw-text ingestion. */
@@ -133,6 +134,17 @@ export interface IngestStackArgument { readonly stackId?: string }
  * the dimensions it asked for.
  */
 export const INGEST_DIMENSIONS: readonly DimensionName[] = ["wiki", "kg"];
+
+/**
+ * How many rule entries the document-scoped threat classifier dispatches: one, the pass itself.
+ *
+ * The classifier is ONE call -- `classifyDocumentThreats`, or the caller's own `classifyThreats` --
+ * and its entries have no list to count, so unlike a corpus lint this number is not derived from an
+ * array. The row-backed path states the same fact at its own site
+ * (`dimensions/wiki/store-dimension.ts`): each site answers for the run IT performed, and neither
+ * reads the other's number.
+ */
+const THREAT_CLASSIFIER_RULES_RUN = 1;
 
 /** Format the root-relative source reference recorded in the Markdown journal. */
 export function journalSavedPath(savedPath: string, pathApi = path): string {
@@ -487,6 +499,9 @@ async function ingestAsFiles(
  *
  * The observation reaches the caller through {@link writeToDimensions}'s final assembly, exactly as
  * the row-backed path's does, so one document is reported the same way whichever authority wrote it.
+ * The CLASSIFICATION also records ITSELF here: the observation carries the one ledger row this run
+ * wrote, because this route runs no dimension and nothing else would ever report it -- an empty
+ * `lintRuns` would state that lint did not run, which is the one thing this route proves false.
  *
  * @param root - Project root; `sources/` is resolved against it.
  * @param input - Title, full markdown, and source identity.
@@ -503,8 +518,19 @@ async function writeAsFiles(
   // The `?? []` is the row path's OWN tolerance, mirrored rather than invented: `classifyFindingsOf`
   // answers `[]` for a classifier that answered nothing, and a caller whose `classifyThreats` returns
   // `undefined` must not get a TypeError on one authority and a clean pass on the other.
+  //
+  // THE CLOCK IS READ HERE, around the call itself, because this is the only frame that knows when
+  // THIS document's classifier ran. The exit read happens inside `lintRunOf` and nowhere else, so the
+  // two instants and `durationMs` are one measurement.
+  const classifierStartedAt = Date.now();
   const findings = threatClassifierOf(runOptions)(input) ?? [];
-  const lint = classifierLintObservation(findings);
+  // THE RUN RECORDS ITSELF, at the site that invoked it. Without this row the record would carry
+  // `lintRuns: []`, and an EMPTY array states "lint did not run" (`jobs/types.ts`) -- false on this
+  // route, which has just classified the document. The row shape is the row-backed classifier's own
+  // (`dimensions/wiki/store-dimension.ts`), stated again here rather than inferred downstream: this
+  // route runs no dimension, so nothing else would ever report this run.
+  const site = { dimension: CLASSIFIER_DIMENSION, scope: "threat-classifier", rulesRun: THREAT_CLASSIFIER_RULES_RUN } as const;
+  const lint = classifierLintObservation(findings, [lintRunOf(site, classifierStartedAt, { outcome: "completed", findings: findings.length })]);
   return { ...(await ingestAsFiles(root, input)), lint };
 }
 

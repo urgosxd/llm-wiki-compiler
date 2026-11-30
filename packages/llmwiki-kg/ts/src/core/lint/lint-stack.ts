@@ -69,6 +69,7 @@ import { measureDuplicateEntities } from "./duplicate-entity-axis.js";
 import { detectGraphCycles } from "./graph-cycles.js";
 import { stampFindingIds } from "./finding-id.js";
 import type { KgIdentifiedFinding } from "./findings.js";
+import type { KgFinding } from "./findings.js";
 import { detectMissingRelations } from "./missing-relation.js";
 import { measureMissingRelations } from "./missing-relation-axis.js";
 import { detectOrphanEntities } from "./orphan-entity.js";
@@ -143,6 +144,32 @@ export interface KgLintResult {
 }
 
 /**
+ * Every detector {@link lintKgStack} dispatches, in dispatch order.
+ *
+ * The list exists so the COUNT of what a lint runs is derived from what it runs, rather than stated
+ * beside it. A caller that asked "how many rules did this lint dispatch" used to have nothing to
+ * read: the detectors were five separate statements and the number lived in nobody's code.
+ */
+const LINT_DETECTORS: ReadonlyArray<(tx: Database, stackId: string) => Promise<readonly KgFinding[]>> = [
+  detectOrphanEntities,
+  detectMissingRelations,
+  detectTypeConsistency,
+  detectRelationshipConsistency,
+  detectGraphCycles,
+];
+
+/**
+ * How many rule ENTRIES one Stack lint dispatches: the length of the list above, never a literal.
+ *
+ * Entries and rule ids are different numbers and this one counts ENTRIES. A detector may report
+ * several ids (one shape's violation per relationship type, say), so a consumer that compared this
+ * with a count of distinct ids a report happened to show would be comparing two different questions.
+ * Written as `LINT_DETECTORS.length` so it cannot drift the first time a detector is added: a literal
+ * would keep answering the old number and no test would notice.
+ */
+export const KG_LINT_RULES_RUN = LINT_DETECTORS.length;
+
+/**
  * Lint one Stack: run every detector once, then measure each rule's findings.
  *
  * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
@@ -153,11 +180,13 @@ export interface KgLintResult {
  *   skipped an unreadable declaration would report a clean graph it never compared.
  */
 export async function lintKgStack(tx: Database, stackId: string): Promise<KgLintResult> {
-  const orphanFindings = await detectOrphanEntities(tx, stackId);
-  const missingFindings = await detectMissingRelations(tx, stackId);
-  const typeFindings = await detectTypeConsistency(tx, stackId);
-  const pairFindings = await detectRelationshipConsistency(tx, stackId);
-  const cycleFindings = await detectGraphCycles(tx, stackId);
+  // ONE dispatch per entry in `LINT_DETECTORS`, sequentially and in that order: the findings exist
+  // before the first record that counts them, and the array a caller counts is the array this loop
+  // walks. The defaults in the destructuring below are unreachable and keep the shape total.
+  const detectorFindings: (readonly KgFinding[])[] = [];
+  for (const detect of LINT_DETECTORS) detectorFindings.push(await detect(tx, stackId));
+  const [orphanFindings = [], missingFindings = [], typeFindings = [], pairFindings = [], cycleFindings = []] =
+    detectorFindings;
 
   const orphans = await measureOrphanEntities(tx, stackId, orphanFindings);
   const missing = await measureMissingRelations(tx, stackId, missingFindings);

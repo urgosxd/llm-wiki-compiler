@@ -104,7 +104,7 @@ import {
   type ReviewHoldResult,
   type SuppressResolved,
 } from "./review-hold.js";
-import type { AttemptReporter } from "../services/ingest/jobs/types.js";
+import { lintRunsOf, type AttemptReporter, type LintRun } from "../services/ingest/jobs/types.js";
 
 /** How many times the transaction body is attempted before the ingest fails. */
 const MAX_TX_ATTEMPTS = 2;
@@ -131,6 +131,14 @@ interface DimensionRun {
    */
   reported: readonly DimensionFinding[];
   /**
+   * The ledger row this run's own lint wrote about itself, taken from its commit unchanged.
+   *
+   * Recorded BESIDE `committed` for the same reason `reported` is: the row is a fact about THIS run,
+   * so it is captured where the run produced it rather than reconstructed later from counts. Nothing
+   * here interprets it -- the coordinator is a carrier, never a producer, of what ran.
+   */
+  lintRun?: LintRun;
+  /**
    * Message of the error this dimension threw, once it threw one.
    *
    * Recorded so the report can name the dimension that ACTUALLY failed instead of
@@ -150,7 +158,8 @@ interface DimensionRun {
  * @param committed - What that commit reported.
  */
 function recordCommit(run: DimensionRun, committed: CommittedWrite): void {
-  run.committed = committed;
+  // The row travels with the report: both are facts about this run, taken from the run itself.
+  run.committed = committed; run.lintRun = committed.lintRun;
   run.reported = (committed.findings ?? []).map((finding) => ({
     ...finding,
     dimension: run.dimension.name,
@@ -166,8 +175,7 @@ function recordCommit(run: DimensionRun, committed: CommittedWrite): void {
  * @param run - The run an attempt left behind.
  */
 function clearCommit(run: DimensionRun): void {
-  run.committed = null;
-  run.reported = [];
+  run.committed = null; run.lintRun = undefined; run.reported = [];
 }
 
 /**
@@ -343,6 +351,14 @@ export interface IngestLintObservation {
    * NON-EMPTY `findings` is the rule working, not an inconsistency.
    */
   readonly findings: readonly LintResult[];
+  /**
+   * Every ledger row this run's own lints wrote about themselves, in the order they ran.
+   *
+   * ABSENT on a route where no dimension wrote a row (the file authority), PRESENT and empty when
+   * dimensions ran and none of them linted. The collection is a concatenation of records the sites
+   * produced: nothing here infers a row from a count, a threat bucket or a dimension list.
+   */
+  readonly lintRuns?: readonly LintRun[];
 }
 
 /**
@@ -417,6 +433,7 @@ export class IngestBlockedByThreat extends IngestDimensionFailure {
     dimensionRuns: readonly DimensionRunReport[],
     readonly pending?: ReviewHoldPending,
     message: string = INGEST_BLOCKED_BY_THREAT_MESSAGE,
+    readonly lintRuns?: readonly LintRun[],
   ) {
     super(message, {}, dimensionRuns);
     this.name = "IngestBlockedByThreat";
@@ -737,8 +754,11 @@ async function commitOrReport(
     if (error instanceof IngestReviewRefusal) {
       // The rollback already undid both dimensions, so nothing landed and no dimension may be
       // reported as committed. The hold is persisted from HERE, after the transaction closed.
+      // The ledger rows are captured BEFORE the commit records are forgotten: a refusal happens AFTER
+      // the lints ran, so the rows say what ran rather than what landed.
+      const rows = lintRunsOf(runs.map((run) => run.lintRun));
       for (const run of runs) clearCommit(run);
-      await blockOnVerdict(stackId, error.reviewed, error.verdict, runs, fold.holdForReview);
+      await blockOnVerdict(stackId, error.reviewed, error.verdict, runs, fold.holdForReview, rows);
     }
     const unresolved = await discardPreparedWrites(runs);
     const reason = error instanceof Error ? error.message : String(error);
@@ -911,8 +931,7 @@ async function judgeCompiledState(
   // @cite-anchor: judge-compiled-state
   const folded = [...fold.classifierFindings, ...runs.flatMap((run) => run.reported)];
   const reviewed = await reviewedFindings(stackId, folded, fold.suppressResolved, runs);
-  const observation = observationOf(reviewed);
-  return fold.lintRan ? observation : undefined;
+  return fold.lintRan ? observationOf(reviewed, lintRunsOf(runs.map((run) => run.lintRun))) : undefined;
 }
 
 /**
@@ -930,10 +949,10 @@ async function judgeCompiledState(
  * @throws {IngestReviewRefusal} When the blockable part refuses the run. Unreachable for a
  *   classifier-only report: a classifier's findings are wiki-origin, and the wiki never blocks.
  */
-function observationOf(reviewed: ReviewedFindings): IngestLintObservation {
+function observationOf(reviewed: ReviewedFindings, lintRuns: readonly LintRun[] = []): IngestLintObservation {
   const verdict = lintVerdict(reviewed.eligible);
   if (verdict.decision === "review") throw new IngestReviewRefusal(reviewed, verdict);
-  return { decision: verdict.decision, findings: reviewed.findings };
+  return { decision: verdict.decision, findings: reviewed.findings, ...(lintRuns.length === 0 ? {} : { lintRuns }) };
 }
 /**
  * Classify one document and answer with the observation it earns, on a route that runs no dimension.
@@ -954,11 +973,16 @@ function observationOf(reviewed: ReviewedFindings): IngestLintObservation {
  * `stack-authority.ts` refuses to create.
  *
  * @param findings - The classifier's report over this run's own document, in its own order.
+ * @param lintRuns - The ledger row the CALLER's classifier site wrote about its own run, or absent
+ *   when that site recorded nothing. Passed through rather than rebuilt: the row's clock, count and
+ *   outcome belong to the site that measured them, and this function's job is only to hand them to
+ *   the same assembly the row-backed path uses. When it is absent the observation is byte-identical
+ *   to what this route answered before the ledger existed.
  * @returns The observation the run carries, `proceed` or not, always present.
  */
-export function classifierLintObservation(findings: readonly LintResult[]): IngestLintObservation {
+export function classifierLintObservation(findings: readonly LintResult[], lintRuns: readonly LintRun[] = []): IngestLintObservation {
   const report = stampClassifierFindings(findings);
-  return observationOf({ findings: report, eligible: eligibleOf(report), stamped: undefined });
+  return observationOf({ findings: report, eligible: eligibleOf(report), stamped: undefined }, lintRuns);
 }
 
 /**
@@ -1045,16 +1069,17 @@ async function blockOnVerdict(
   verdict: LintVerdict<LintResult>,
   runs: readonly DimensionRun[],
   holdForReview: HoldForReview | undefined,
+  lintRuns: readonly LintRun[],
 ): Promise<never> {
   // @cite-anchor: block-on-verdict
   if (!verdict.causes.every(isHoldable)) {
     await discardPreparedWrites(runs);
     const message = structuralRefusalMessageOf(verdict);
-    throw new IngestBlockedByThreat(verdict, runReportsOf(runs), undefined, message);
+    throw new IngestBlockedByThreat(verdict, runReportsOf(runs), undefined, message, lintRuns);
   }
   if (holdForReview === undefined) {
     await discardPreparedWrites(runs);
-    throw new IngestBlockedByThreat(verdict, runReportsOf(runs));
+    throw new IngestBlockedByThreat(verdict, runReportsOf(runs), undefined, INGEST_BLOCKED_BY_THREAT_MESSAGE, lintRuns);
   }
   const hold = reviewed.stamped === undefined
     ? buildReviewHold(stackId, reviewed.findings, runs)
@@ -1072,7 +1097,7 @@ async function blockOnVerdict(
     resolutionKeys: hold.resolutionKeys,
     remediation: hold.remediation,
   };
-  throw new IngestBlockedByThreat(verdict, runReportsOf(runs), pending);
+  throw new IngestBlockedByThreat(verdict, runReportsOf(runs), pending, INGEST_BLOCKED_BY_THREAT_MESSAGE, lintRuns);
 }
 
 /**

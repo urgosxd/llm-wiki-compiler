@@ -99,6 +99,15 @@
 import type { LintResult } from "../linter/types.js";
 
 /**
+ * The ledger row a dimension's own lint writes about itself (S1-S7 of `odd/tasks/lint-run-ledger.md`).
+ *
+ * Imported as a TYPE from the job record's module, which is where the shape and its key-presence rule
+ * are declared: `wiki.ingest_job.payload` is persisted and never deleted, so how the field reads back
+ * on an old record is a property of the wire contract and not of one dimension's port.
+ */
+import type { LintRun } from "../services/ingest/jobs/types.js";
+
+/**
  * Stable identifier for a dimension. The env switch names these, and the
  * coordinator uses them as ordering and outbox keys, so the domain is closed:
  * adding a name is an interface change, not a convention.
@@ -130,8 +139,16 @@ export type DimensionName = "wiki" | "kg";
  * transaction it would have to hold open. Optional for the same reason as `findings`, and read the
  * same way: an absent `lint` means this dimension measured nothing post-commit, never that the state
  * is clean.
+ *
+ * v6 added {@link CommittedWrite.lintRun} and {@link AfterCommitLintOutcome.lintRun}: the same two
+ * seams now also carry what the run says about ITSELF -- how many rule entries it dispatched, when it
+ * ran, how long it took, and how it ended. This is an addition and not a replacement: the report keeps
+ * carrying findings, and a run that found nothing still reports an empty array rather than a row that
+ * looks like silence. Optional for the reason every member here is: a dimension with no linter of its
+ * own keeps building its report unchanged, and the coordinator's collection of rows is a concatenation
+ * of what sites wrote, never a reconstruction from counts.
  */
-export const DIMENSION_PORT_VERSION = 5 as const;
+export const DIMENSION_PORT_VERSION = 6 as const;
 
 /**
  * Where a document comes from and what it is called. Dimensions receive the
@@ -260,6 +277,21 @@ export interface AfterCommitLintOutcome {
   readonly findings?: readonly LintResult[];
   /** Why it could not be measured, when it could not. Absent when {@link findings} is present. */
   readonly notMeasured?: import("./outcome.js").DimensionNotMeasured;
+  /**
+   * What the post-commit run says about ITSELF: the scope, the entries it dispatched, its clock pair,
+   * and how it ended (see {@link LintRun}).
+   *
+   * Written by the site that performed the run, so the coordinator can collect it without inferring
+   * anything: a run that ended `skipped-budget` or `failed` reports no findings, and this row is what
+   * keeps that distinguishable from a corpus that was searched and came back empty.
+   *
+   * ABSENT when no run happened at all -- a dimension whose caller composed no corpus lint measures
+   * nothing and says so through `notMeasured`, and no row is invented for it. A runner that VOIDS its
+   * own "must not reject" contract is the second such case: the caller catches the rejection and
+   * reports `lint-failed`, but no site returned a clock pair, so no row is written rather than a
+   * fabricated one. Every other arm carries it.
+   */
+  readonly lintRun?: LintRun;
 }
 
 /** What a committed dimension reports back to the coordinator. */
@@ -313,6 +345,20 @@ export interface CommittedWrite {
    * look, and the coordinator's verdict over the findings it did receive stands.
    */
   readonly findings?: readonly LintResult[];
+  /**
+   * What this dimension's own lint says about ITSELF, when it ran one on the commit's transaction.
+   *
+   * The findings above answer "what did it find"; this answers "which lint was it, how much did it
+   * dispatch, when did it run, how long did it take, and how did it end" (see {@link LintRun}). The
+   * two travel together because they are one run, and they are separate members because they answer
+   * different questions: an empty `findings` beside a `completed` row is a measurement, while an empty
+   * `findings` with no row at all means nobody measured.
+   *
+   * ABSENT for a dimension with no linter of its own, for a commit that joined no transaction (there
+   * is nothing to read, so no lint ran), and for a compile that wrote nothing. It is never inferred by
+   * the coordinator: a run that cannot say what it did writes no row.
+   */
+  readonly lintRun?: LintRun;
   /**
    * Work that must run AFTER the transaction commits, when it cannot join one.
    *

@@ -50,6 +50,7 @@ import { buildIngestEnv } from "../ingest-env.js";
 import { recordJobFailure } from "./failure-log.js";
 import { corpusMeasurementOf, measurementOf, mergeCorpusFindings, type ReportedFinding } from "./corpus-report.js";
 import type { JobRegistry } from "./registry.js";
+import { lintRunsOf } from "./types.js";
 import type {
   AttemptRecord,
   CompileProgressReporter,
@@ -60,6 +61,7 @@ import type {
   IngestStageReporter,
   JobLintFinding,
   JobLintState,
+  LintRun,
 } from "./types.js";
 
 /** What one async run needs: the project, the registry, and the job identity. */
@@ -720,6 +722,7 @@ function lintStateFor(
   blocked: boolean,
   dimensions: readonly DimensionOutcome[] | undefined,
   corpusLint?: readonly AfterCommitLintOutcome[],
+  lintRuns?: readonly LintRun[],
 ): JobLintState {
   // The one place this aggregator has to see a provenance `LintResult` does not declare. The fold
   // stamped it before the record was built, and `StampedFinding` is the shape that says so while
@@ -752,6 +755,8 @@ function lintStateFor(
     findingsByDimension: findingsPagesOf(buckets, byDimension),
     // OMITTED rather than `0` when every finding carries a dimension — see `JobLintState`.
     ...(unstampedCount === 0 ? {} : { unstampedCount }),
+    // The ledger, when the run had one to carry: absent only on a route where no site wrote a row.
+    ...(lintRuns === undefined ? {} : { lintRuns }),
   };
 }
 
@@ -771,13 +776,10 @@ function lintStateFor(
  *   ran and the ones it never reached.
  * @returns What the job records, or `undefined` when the verdict refused nothing.
  */
-function lintStateOf(
-  error: IngestBlockedByThreat,
-  dimensions: readonly DimensionOutcome[],
-): JobLintState | undefined {
+function lintStateOf(error: IngestBlockedByThreat, dimensions: readonly DimensionOutcome[]): JobLintState | undefined {
   const { verdict } = error;
   if (verdict.decision === "proceed") return undefined;
-  return lintStateFor(verdict.decision, verdict.causes, true, dimensions);
+  return lintStateFor(verdict.decision, verdict.causes, true, dimensions, undefined, error.lintRuns);
 }
 
 /**
@@ -794,7 +796,7 @@ function lintStateOf(
  */
 function observedLintStateOf(observation: IngestLintObservation | undefined, dimensions: readonly DimensionOutcome[] | undefined, corpusLint?: readonly AfterCommitLintOutcome[]): JobLintState | undefined {
   if (observation === undefined) return undefined;
-  return lintStateFor(observation.decision, observation.findings, false, dimensions, corpusLint);
+  return lintStateFor(observation.decision, observation.findings, false, dimensions, corpusLint, lintRunsOf(observation.lintRuns ?? [], (corpusLint ?? []).map((outcome) => outcome.lintRun)));
 }
 
 /**

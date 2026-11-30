@@ -341,6 +341,17 @@ export {
 export type { FindingReader } from "./core/lint/findings-on-transaction.js";
 export type { KgIdentifiedFinding } from "./core/lint/findings.js";
 
+// How many rule entries one Stack lint dispatches, derived in the lint's own module from the detector
+// list it walks.
+//
+// Exported for the same reason the read above is: a CALLER that runs this lint on its own transaction
+// is the one that has to report what ran, and the compiler's `kg` dimension is that caller. It records
+// the count on the ingest's lint ledger, and a copy on the compiler side would be a second list of the
+// detectors -- the kind that keeps answering an old number after somebody adds one. The count is
+// derived in `lint-stack.ts` from the array it dispatches, so the only way to change the answer is to
+// change what actually runs.
+export { KG_LINT_RULES_RUN } from "./core/lint/lint-stack.js";
+
 // The Stack-id rule both dimensions validate against (spec S1).
 //
 // Exported through this barrel because the compiler is the other consumer that has
