@@ -219,6 +219,16 @@ describe("the producer orders before it caps (S3)", () => {
     // as the type shrinks, which is what a `"subject" in entry` check did.
     expectNoThreatKey(page.findings[0] ?? {});
   }, 30_000);
+
+  it("sorts an UNTIERED finding AFTER one that declares LOW", async () => {
+    // At base threatOf filled LOW, so both shared rank 2 and the rule key decided.
+    // Rank 3 must now outrank a declared LOW, which the rule names are chosen to
+    // expose: a.untiered would WIN the tie under the old code.
+    const page = await wikiPageOf([finding("a.untiered"), finding("z.low", { threat: "LOW" })]);
+    expect(page.findings.map((entry) => entry.rule)).toEqual(["z.low", "a.untiered"]);
+    expect(Object.hasOwn(page.findings[0] ?? {}, "threat")).toBe(true);
+    expect(Object.hasOwn(page.findings[1] ?? {}, "threat")).toBe(false);
+  }, 30_000);
 });
 
 describe("the substrate the wire carries (S1)", () => {
