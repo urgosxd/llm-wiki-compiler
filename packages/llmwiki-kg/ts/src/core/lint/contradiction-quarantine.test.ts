@@ -57,6 +57,7 @@ import type {
   PersistedContradictionFindings,
 } from "./contradiction-store.js";
 import { assessCommittedContradictions } from "./semantic-contradiction.js";
+import type { ContradictionFindingRecord } from "./semantic-contradiction.js";
 
 /** This process's database, and the gate for every case below. */
 const probe = await suiteDatabase("The contradiction quarantine tables need a Postgres database.");
@@ -181,7 +182,7 @@ async function seedDocument(client: Sql, stackId: string): Promise<string> {
 async function judged(
   stackId: string,
   graph: SeededGraph,
-): Promise<readonly ContradictionFindingInput[]> {
+): Promise<readonly ContradictionFindingRecord[]> {
   const { runtime } = enabledRuntime([contradictionAnswer(), contradictionAnswer()]);
   const assessment = await assessCommittedContradictions(
     { stackId, touchedEntityIds: [graph.subject], writtenRelationships: graph.edges.length },

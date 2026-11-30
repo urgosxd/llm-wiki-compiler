@@ -94,7 +94,6 @@
  */
 import { sql } from "drizzle-orm";
 
-import { threatOf } from "@repo/foundation";
 import type { Threat } from "@repo/foundation";
 
 import type { AffectedRowInput } from "../contradiction/affected-rows.js";
@@ -159,11 +158,16 @@ export type ContradictionResolutionStatus = (typeof RESOLUTION_STATUSES)[number]
 /**
  * One finding as the contradiction rule hands it over.
  *
- * Structurally satisfied by `KgIdentifiedFinding` (`core/lint/findings.ts`), which is what the rule
- * produces, so the caller passes its findings unchanged: the `id` becomes `finding_id`, and the
- * threat axis is read through {@link threatOf} rather than resolved here. The column is `not null`,
- * so a finding that declares no threat is REFUSED at the write rather than stored under a default
- * nobody assigned (see `storedThreat`).
+ * Structurally satisfied by `ContradictionFindingRecord` (`core/lint/semantic-contradiction.ts`), which
+ * is what the rule produces, so the caller passes its findings unchanged: the `id` becomes
+ * `finding_id`, and the blocking class is read off the finding as the judgement declared it.
+ *
+ * `threat` is REQUIRED here, and optional on `KgFinding` (`core/lint/findings.ts`), because this is a
+ * WRITE boundary and not a rule's vocabulary: `kg_contradiction_findings.threat` is `text not null`
+ * with no default, so a row literally cannot hold "no tier". The producers of this interface are the
+ * judgement (always `HIGH` or `MEDIUM`, from `judgedThreat`) and the tests that stand in for it, so
+ * requiring the field costs no honest producer anything — and it turns "a finding arrived with no
+ * tier" from a runtime refusal inside the write transaction into a compile error that cannot ship.
  */
 export interface ContradictionFindingInput {
   /** `kgf:` and sixteen hex characters, from `deriveFindingId` (`core/lint/finding-id.ts`). */
@@ -172,8 +176,13 @@ export interface ContradictionFindingInput {
   readonly rule: string;
   /** How bad it is if true, in the linter's vocabulary. */
   readonly severity: KgSeverity;
-  /** The blocking class, when the rule declares one; `HIGH` for a contradiction. */
-  readonly threat?: Threat;
+  /**
+   * The blocking class this finding declares: `HIGH` for a contradiction, `MEDIUM` otherwise.
+   *
+   * Required rather than optional: the column it becomes is `text not null`, so there is no honest
+   * value to leave out, and a type that let one be omitted only moved the refusal into a transaction.
+   */
+  readonly threat: Threat;
   /** Where the finding came from: a contradiction is `provider-judgement`. */
   readonly tier: KgTier;
   /** Which table the finding is about. */
@@ -324,33 +333,6 @@ function asStoredFinding(row: StoredFindingRow): StoredContradictionFinding {
 }
 
 /**
- * The blocking class to store: exactly what the finding DECLARED.
- *
- * `threatOf` (`@repo/foundation`) is the ONE door to that axis and it fills nothing: an absent
- * `threat` means *no tier was assigned*, never "the default for my severity", because the default
- * table it used to consult is gone.
- *
- * The column is `not null`, so "no tier" cannot be stored in it. Inventing one is the defect this
- * change removes, so a finding that declares nothing is REFUSED here instead of being written under
- * a tier nobody chose. No production path reaches that refusal: the only caller is the contradiction
- * write, whose findings are semantic judgements and always declare `HIGH` or `MEDIUM`
- * (`semantic-judgement.ts`).
- *
- * @param finding - The finding whose blocking class is wanted.
- * @returns The threat the finding declared.
- * @throws When the finding declares no threat, which the `not null` column cannot hold.
- */
-function storedThreat(finding: ContradictionFindingInput): Threat {
-  const declared = threatOf(finding);
-  if (declared === undefined) {
-    throw new Error(
-      `kg_contradiction_findings.threat cannot hold the finding ${finding.id} (rule ${finding.rule}): it declares no threat, and this column has no default`,
-    );
-  }
-  return declared;
-}
-
-/**
  * Upsert one finding and answer whether the write landed.
  *
  * The conflict target is the primary key. `excluded` carries the values this call judged, so the
@@ -376,7 +358,7 @@ async function upsertFinding(
     insert into kg_contradiction_findings
       (stack_id, finding_id, rule, threat, tier, class, subject, message, evidence_fingerprint,
        confidence, classification, severity_band, explanation, document_id)
-    values (${stackId}, ${finding.id}, ${finding.rule}, ${storedThreat(finding)}, ${finding.tier},
+    values (${stackId}, ${finding.id}, ${finding.rule}, ${finding.threat}, ${finding.tier},
             ${finding.class}, ${finding.subject}, ${finding.message}, ${evidenceFingerprint},
             ${finding.confidence ?? null}, ${finding.classification ?? null},
             ${finding.severityBand ?? null}, ${finding.explanation ?? null},
@@ -467,7 +449,7 @@ export async function persistContradictionFindings(
     // The rows the judged candidate named, and — for the blocking class — the block that makes the
     // judgement answerable. Same transaction, so either every part of the finding is stored or none.
     await persistAffectedRows(tx, stackId, finding.id, finding.affectedRows ?? []);
-    if (storedThreat(finding) === "HIGH") {
+    if (finding.threat === "HIGH") {
       const block: RecordedContradictionBlock = await recordContradictionBlock(tx, stackId, finding.id);
       // A grave PROVIDER JUDGEMENT is the class this dimension has to answer (S4): a deterministic
       // rule that ever declares HIGH blocks nothing here, and no shipped one does.
@@ -535,6 +517,17 @@ export type ResolutionOutcome =
  * An absent row is a refusal too, never a silent no-op: an update that matched nothing and reported
  * success would tell a caller it recorded a verdict about a finding that does not exist.
  *
+ * ## Why the row is READ AND NARROWED before the update is sent
+ *
+ * `threat`, `tier` and `class` are narrowed onto their closed vocabularies by {@link asStoredFinding},
+ * which throws on a value nothing can interpret — the table carries no check constraint, so a
+ * hand-edited row is reachable. That refusal used to fire on the `returning` row of the UPDATE, i.e.
+ * AFTER the write had already mutated `status` and `resolved_at` on the caller's transaction. A check
+ * that fires after a write is a check in the wrong place: it destroys confirmed work. So the candidate
+ * row is read and narrowed FIRST, on the same predicate the update uses, and only a row that survives
+ * the vocabulary is written. The post-update mapping stays, because the value a caller reads must
+ * carry the `status` and `resolved_at` the write actually landed.
+ *
  * @param tx - The caller's transaction; the tenant is bound here, so a forced policy is satisfied.
  * @param stackId - The Stack the finding belongs to.
  * @param findingId - The `kgf:` id the call named.
@@ -548,6 +541,15 @@ export async function resolveContradictionFinding(
   status: ContradictionResolutionStatus,
 ): Promise<ResolutionOutcome> {
   await bindTenant(tx, stackId, null);
+  const candidate = await tx.execute<StoredFindingRow>(sql`
+    select ${STORED_COLUMNS} from kg_contradiction_findings
+    where stack_id = ${stackId} and finding_id = ${findingId} and status = ${REPORTED_STATUS}
+  `);
+  const [open] = candidate;
+  // No writable row, and no write sent: the answer is one of the two refusals below.
+  if (open === undefined) return await resolutionOfMissingRow(tx, stackId, findingId);
+  // Vocabulary first. A row the read path cannot interpret is refused HERE, before the update below.
+  asStoredFinding(open);
   const updated = await tx.execute<StoredFindingRow>(sql`
     update kg_contradiction_findings
     set status = ${status}, resolved_at = now()
@@ -556,9 +558,27 @@ export async function resolveContradictionFinding(
   `);
   const [written] = updated;
   if (written !== undefined) return { kind: "resolved", finding: asStoredFinding(written) };
+  // Nothing moved: a concurrent resolution took the row between the read and the update.
+  return await resolutionOfMissingRow(tx, stackId, findingId);
+}
 
-  // Nothing moved: either no row carries the id or a verdict is already recorded. Asked instead of
-  // guessed, because the two refusals are different answers and only one of them has a row.
+/**
+ * The answer for a resolution that found no row it may write: absent, or already decided.
+ *
+ * Asked instead of guessed, because the two refusals are different answers and only one of them has a
+ * row. This path issues no write in either branch, so the vocabulary narrowing inside it cannot fire
+ * after one.
+ *
+ * @param tx - The caller's transaction, with the tenant already bound.
+ * @param stackId - The Stack the finding belongs to.
+ * @param findingId - The `kgf:` id the call named.
+ * @returns The row that already carries a verdict, or `absent` when nothing carries the id.
+ */
+async function resolutionOfMissingRow(
+  tx: Database,
+  stackId: string,
+  findingId: string,
+): Promise<ResolutionOutcome> {
   const existing = await tx.execute<StoredFindingRow>(sql`
     select ${STORED_COLUMNS} from kg_contradiction_findings
     where stack_id = ${stackId} and finding_id = ${findingId}

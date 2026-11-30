@@ -49,7 +49,7 @@
  */
 import { createHash } from "node:crypto";
 
-import type { KgFinding, KgIdentifiedFinding } from "./findings.js";
+import type { KgFinding } from "./findings.js";
 
 /** The prefix every finding id carries, so an id is recognisable out of context. */
 const FINDING_ID_PREFIX = "kgf:";
@@ -93,14 +93,19 @@ export function deriveFindingId(stackId: string, finding: KgFinding, occurrence:
  *
  * The input list is not mutated: a rule's answer stays the content it produced.
  *
+ * Generic in the element type so the id is ADDED to what the caller built rather than replacing it
+ * with a widened `KgIdentifiedFinding`: a producer that declared its blocking class (a judgement
+ * always does) still carries that declaration after stamping, which is what lets the write boundary
+ * require it. Callers that pass a plain `KgFinding` get exactly the old answer.
+ *
  * @param stackId - The Stack the report belongs to.
  * @param findings - The composed findings, in the report's own order.
  * @returns The same findings in the same order, each carrying its id.
  */
-export function stampFindingIds(
+export function stampFindingIds<TFinding extends KgFinding>(
   stackId: string,
-  findings: readonly KgFinding[],
-): readonly KgIdentifiedFinding[] {
+  findings: readonly TFinding[],
+): readonly (TFinding & { readonly id: string })[] {
   const counts = new Map<string, number>();
   return findings.map((finding) => {
     const tuple = JSON.stringify(contentFields(finding));

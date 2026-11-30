@@ -73,6 +73,7 @@ import type { ContradictionRuntime } from "./contradiction-runtime.js";
 import { stampFindingIds } from "./finding-id.js";
 import { compareText } from "./findings.js";
 import type { KgFinding, KgIdentifiedFinding } from "./findings.js";
+import type { Threat } from "@repo/foundation";
 import { judgedThreat } from "./semantic-judgement.js";
 import type { ContradictionVerdictInput } from "./contradiction-verdict-store.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
@@ -156,12 +157,26 @@ function messageOf(candidate: ContradictionCandidate): string {
 }
 
 /**
+ * A finding whose blocking class is DECLARED rather than inherited from a default.
+ *
+ * `KgFinding.threat` stays optional because the deterministic detectors legitimately assign no tier
+ * and say so by omitting the field. A JUDGEMENT never has that excuse: `judgedThreat`
+ * (`./semantic-judgement.js`) answers `HIGH` or `MEDIUM` from the model's own band and confidence, so
+ * every finding these rules compose carries a tier. This alias states that fact in the type instead
+ * of leaving it to a reader's memory, and the write boundary (`./contradiction-store.js`) requires it.
+ */
+export type JudgedFinding = KgFinding & { readonly threat: Threat };
+
+/** One judged finding as the report serves it: its declared tier, plus the id its content earns. */
+type IdentifiedJudgedFinding = JudgedFinding & { readonly id: string };
+
+/**
  * Projects one kept assessment into the rule's finding.
  *
  * @param row - The pair and the classifier's assessment of it.
  * @returns The finding, with the tier, the engine, and the severity and threat the judgement implies.
  */
-export function findingOf(row: CandidateAssessment): KgFinding {
+export function findingOf(row: CandidateAssessment): JudgedFinding {
   return {
     rule: KG_SEMANTIC_CONTRADICTION_RULE,
     ...axesOf(row.assessment),
@@ -185,13 +200,17 @@ export function findingOf(row: CandidateAssessment): KgFinding {
  * classification, the confidence and the explanation travel as the model's own words so a reader —
  * and the store — can weigh the judgement instead of taking a literal's word for it.
  *
+ * `threat` is re-declared REQUIRED over the `Pick` because `KgFinding`'s own field is optional for the
+ * deterministic rules' sake; `judgedThreat` always answers one, and the write boundary needs to see
+ * that in the type rather than re-check it at runtime after a write.
+ *
  * @param judgement - The classifier's assessment of one pair.
  * @returns The axes, ready to spread into a `KgFinding`.
  */
 function axesOf(judgement: SemanticConflictAssessment): Pick<
   KgFinding,
-  "severity" | "threat" | "confidence" | "classification" | "severityBand" | "explanation"
-> {
+  "severity" | "confidence" | "classification" | "severityBand" | "explanation"
+> & { readonly threat: Threat } {
   return {
     ...judgedThreat(judgement),
     confidence: judgement.confidence,
@@ -236,7 +255,7 @@ function nodeMessageOf(candidate: NodeCandidate): string {
  * @param row - The node pair and the classifier's assessment of it.
  * @returns The finding, with the tier, the engine, and the severity and threat the judgement implies.
  */
-export function nodeFindingOf(row: NodeCandidateAssessment): KgFinding {
+export function nodeFindingOf(row: NodeCandidateAssessment): JudgedFinding {
   const { candidate } = row;
   const pair = candidate.kind === "node-node";
   return {
@@ -333,7 +352,7 @@ function affectedRowsOf(evaluation: BilledEvaluation): readonly AffectedRowInput
  * @returns The findings, each carrying the rows it affects.
  */
 function withAffectedRows(
-  identified: readonly KgIdentifiedFinding[],
+  identified: readonly IdentifiedJudgedFinding[],
   kept: readonly BilledEvaluation[],
 ): readonly ContradictionFindingRecord[] {
   return identified.map((finding, index) => {
@@ -496,6 +515,16 @@ export type ContradictionNotAssessedReason =
 
 /** One finding the contradiction engine kept, with the rows the candidate it came from affects. */
 export interface ContradictionFindingRecord extends KgIdentifiedFinding {
+  /**
+   * The blocking class this judgement declared, REQUIRED here and optional on `KgFinding`.
+   *
+   * The narrowing is what the store's `insert` needs: `kg_contradiction_findings.threat` is
+   * `text not null` with no default, so a row cannot hold "no tier", and the write path refuses such
+   * a finding at runtime only because the type used to let one through. Declared there, the chain
+   * from `judgedThreat` (`./semantic-judgement.js`, always `HIGH` or `MEDIUM`) reaches the insert
+   * without a cast and without a default.
+   */
+  readonly threat: Threat;
   /**
    * The stored rows this finding affects, off the candidate the classifier judged (S3).
    *

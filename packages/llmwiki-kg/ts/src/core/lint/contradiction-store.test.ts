@@ -49,6 +49,7 @@ import { contradictionEvidenceFingerprint } from "./contradiction-evidence.js";
 import {
   persistContradictionFindings,
   readContradictionFindings,
+  resolveContradictionFinding,
 } from "./contradiction-store.js";
 import type {
   ContradictionFindingInput,
@@ -225,6 +226,51 @@ function only<T>(rows: readonly T[]): T {
   return row;
 }
 
+/** What `work` threw, or `undefined` when it returned — the error read as a value, not re-raised. */
+async function rejectionOf(work: () => Promise<unknown>): Promise<Error | undefined> {
+  try {
+    await work();
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+}
+
+/** The row a resolution left behind, as the database answers it once the attempt is over. */
+type ResolutionRow = { readonly status: string; readonly resolved_at: string | null; readonly runs: number };
+
+/**
+ * Resolve a finding whose stored `column` holds `bad`, and report what the DATABASE kept.
+ *
+ * The refusal is caught INSIDE the resolution's transaction, so the callback resolves and that
+ * transaction COMMITS: a write sent before the refusal is then durable, and the read below happens
+ * outside it. Reading inside instead would let a rollback hide the defect, and a write that
+ * committed before an uncaught throw cannot be hidden at all.
+ *
+ * @param column - One of the three columns `asStoredFinding` narrows onto a closed vocabulary.
+ * @param bad - A value absent from that column's vocabulary, seeded by raw SQL: no column carries
+ *   a check constraint, so this is the hand-edited row the read path has to refuse.
+ * @returns The error the attempt raised, and the row as the database holds it afterwards.
+ */
+async function refusedResolution(
+  column: string,
+  bad: string,
+): Promise<{ readonly thrown: Error | undefined; readonly row: ResolutionRow | undefined }> {
+  const stackId = await freshStack(`resolution-${column}`);
+  expect((await persist(stackId, [FINDING], FINGERPRINT_ONE)).persisted).toBe(1);
+  await onDatabase((client) =>
+    client`update kg_contradiction_findings set ${client(column)} = ${bad} where stack_id = ${stackId}`,
+  );
+  const thrown = await inTransaction((tx) =>
+    rejectionOf(() => resolveContradictionFinding(tx, stackId, FINDING.id, "keep_both")),
+  );
+  const [row] = await onDatabase((client) =>
+    client<ResolutionRow[]>`
+      select status, resolved_at, runs from kg_contradiction_findings where stack_id = ${stackId}`,
+  );
+  return { thrown, row };
+}
+
 /** One Stack's entity rows, as the database stores them: what an upgrade must not rewrite. */
 async function entityRows(stackId: string): Promise<readonly { id: string; name: string; type: string }[]> {
   return await onDatabase(async (client) =>
@@ -383,5 +429,19 @@ describe("the migration that creates the findings table", () => {
     // And the table the migration created is the one the store writes, so the whole path works.
     await persist(stackId, [FINDING], FINGERPRINT_ONE);
     expect(only(await stored(stackId)).findingId).toBe(FINDING.id);
+  });
+});
+
+describe("a stored row whose own column vocabulary cannot interpret", () => {
+  it.each([
+    ["threat", "CRITICAL"],
+    ["tier", "model-guess"],
+    ["class", "attribute"],
+  ])("refuses a bad %s before the resolution has written anything", async (column, bad) => {
+    const { thrown, row } = await refusedResolution(column, bad);
+    expect(thrown?.message).toContain(`kg_contradiction_findings.${column} holds "${bad}"`);
+    expect(row?.status).toBe("reported");
+    expect(row?.resolved_at).toBeNull();
+    expect(row?.runs).toBe(1);
   });
 });
