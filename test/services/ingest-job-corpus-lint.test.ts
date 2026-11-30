@@ -19,7 +19,7 @@
  * producer that threw on it would turn a wrong panel into a lost ingest. So it is an assertion in
  * this file, with the truncation pair tied to it, and it is asserted on the not-measured arm too —
  * the equation is arithmetic over the findings that were stamped, so it holds there as well, and it
- * holds as a FLOOR rather than as a completeness claim (see `DimensionFindingsPage.measurement`).
+ * holds as a FLOOR rather than as a completeness claim (see `DimensionLintState.measurement`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -34,7 +34,7 @@ import {
 } from "../fixtures/ingest-job-run.js";
 import type { DimensionDoubleOptions } from "../fixtures/ingest-job-run.js";
 import type {
-  DimensionFindingsPage,
+  DimensionLintState,
   JobLintState,
 } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import type { LintResult } from "../../packages/wiki/src/linter/types.js";
@@ -109,7 +109,10 @@ describe("a post-commit report lands on the wiki page (S4)", () => {
       "wiki.corpus-001",
       "wiki.document-rule",
     ]);
-    expect(page.measurement).toStrictEqual({ status: "complete" });
+    // The status is a member of the STATE that carries the count, never of the page: one measurement,
+    // one home, and the home is the object a panel reads.
+    expect(lint.byDimension?.wiki?.measurement).toStrictEqual({ status: "complete" });
+    expect(page).not.toHaveProperty("measurement");
     expectReconciles(lint, "wiki");
     // The wiki lane is not gated: `BLOCKING_DIMENSIONS` is `["kg"]`, and a corpus finding does not
     // change that. The input is non-vacuous — two corpus findings were reported and both are listed.
@@ -159,9 +162,13 @@ describe("a page that could not be measured says so, and keeps its floor (S5, S6
       afterCommitLint: TIMEOUT,
     });
     const page = requiredPage(lint, "wiki");
-    // NOT MEASURED CANNOT BE READ AS COMPLETE: a status member that is required, plus the finding
-    // the transaction produced. A reader that renders this as a clean page reads a floor as a total.
-    expect(page.measurement).toStrictEqual({ status: "not-measured", ...TIMEOUT.notMeasured });
+    // NOT MEASURED CANNOT BE READ AS COMPLETE: the status is on the object that carries the count
+    // the panel draws, and the page still lists the finding the transaction produced. A reader that
+    // renders this as a clean page reads a floor as a total.
+    expect(lint.byDimension?.wiki?.measurement).toStrictEqual({
+      status: "not-measured",
+      ...TIMEOUT.notMeasured,
+    });
     expect(page.findings.map((finding) => finding.rule)).toEqual(["malformed-claim-citation"]);
     // The invariant still holds here: it is arithmetic over the findings that were stamped.
     expectReconciles(lint, "wiki");
@@ -174,35 +181,43 @@ describe("a page that could not be measured says so, and keeps its floor (S5, S6
     // Present and empty, with a reason: never an empty page without one, and never a missing page
     // for a dimension that ran.
     expect(page.findings).toEqual([]);
-    expect(page.measurement).toStrictEqual({ status: "not-measured", ...FAILED.notMeasured });
+    expect(lint.byDimension?.wiki?.measurement).toStrictEqual({
+      status: "not-measured",
+      ...FAILED.notMeasured,
+    });
     expect("wiki" in (lint.findingsByDimension ?? {})).toBe(true);
     expectReconciles(lint, "wiki");
   }, 30_000);
 });
 
-describe("an absent measurement is UNKNOWN, never complete (S5)", () => {
-  it("accepts the page a record predates the member with, and reads it as UNKNOWN", async () => {
-    // A page literal written before `measurement` existed. It is LEGAL because the member is
-    // optional -- `wiki.ingest_job.payload` is persisted and never deleted, so a record like this
-    // exists and is read forever -- and the only honest reading of that absence is UNKNOWN. A
-    // client that answers `?? "complete"` here reports a measurement nobody made.
-    const predating: DimensionFindingsPage = { findings: [], truncated: false, omittedCount: 0 };
+describe("the measurement status sits BESIDE the count, in the same object (S5)", () => {
+  it("makes a floor visible to a reader of `byDimension.wiki.findingCount`, and completion too", async () => {
+    // The NOT MEASURED run: the number a panel draws and the status that qualifies it are members of
+    // ONE object, so a client that reads the count cannot draw a floor as if it were exact.
+    const floor = (await stateOf({
+      findings: [fixtureFinding("malformed-claim-citation")],
+      afterCommitLint: FAILED,
+    })).byDimension?.wiki;
+    expect(floor?.findingCount).toBe(1);
+    expect(floor?.measurement).toStrictEqual({ status: "not-measured", ...FAILED.notMeasured });
 
-    // The same reader over a page THIS build produced: the member is there, so it answers a status.
-    const lint = await stateOf({
+    // The MEASURED run reads the same member in the same object, and it says so.
+    const measured = (await stateOf({
       findings: [fixtureFinding("wiki.document-rule")],
       afterCommitLint: report(corpusFindings(1)),
-    });
-    const produced = requiredPage(lint, "wiki");
-
-    expect([predating.measurement?.status ?? "unknown", produced.measurement?.status]).toEqual([
-      "unknown",
-      "complete",
-    ]);
-    // Absence is a THIRD state, not the measured one: it is not `complete` and no field on the page
-    // makes it read as a clean result.
-    expect(predating.measurement?.status ?? "unknown").not.toBe("complete");
-    // And the optionality is about the record's AGE alone: the producer never omits it.
-    expect(produced).toHaveProperty("measurement", { status: "complete" });
+    })).byDimension?.wiki;
+    expect(measured?.findingCount).toBe(2);
+    expect(measured?.measurement).toStrictEqual({ status: "complete" });
   }, 30_000);
+
+  it("reads a state that predates the member as UNKNOWN, never as complete", () => {
+    // A state literal written before `measurement` existed. It is LEGAL because the member is
+    // optional -- `wiki.ingest_job.payload` is persisted and never deleted, so a record like this
+    // exists and is read forever -- and the only honest reading of that absence is UNKNOWN. A client
+    // that answers `?? "complete"` here reports a measurement nobody made.
+    const predating: DimensionLintState = { findingCount: 0, findingsByThreat: {}, blocked: false };
+    expect(Object.hasOwn(predating, "measurement")).toBe(false);
+    expect(predating.measurement?.status ?? "unknown").toBe("unknown");
+    expect(predating.measurement?.status ?? "unknown").not.toBe("complete");
+  });
 });

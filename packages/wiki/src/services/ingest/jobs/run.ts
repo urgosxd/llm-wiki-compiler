@@ -513,17 +513,23 @@ function findingsByDimensionOf(findings: readonly ReportedFinding[]): {
  * @param findings - The findings this dimension is stamped on.
  * @param outcome - The dimension's own report entry, or `undefined` for a dimension it does not name.
  * @param refused - Whether the record beside this entry blocked the run.
+ * @param notMeasured - Why this dimension's corpus lint could not complete, absent when it did.
  * @returns The entry the job carries for that dimension.
  */
 function dimensionLintStateOf(
   findings: readonly ReportedFinding[],
   outcome: DimensionOutcome | undefined,
   refused: boolean,
+  notMeasured?: DimensionNotMeasured,
 ): DimensionLintState {
   const skipped = findings.length === 0 && outcome?.status === "skipped" ? outcome.reason : undefined;
   return {
     findingCount: findings.length,
     findingsByThreat: findingsByThreatOf(findings),
+    // UNCONDITIONAL, for every dimension this build writes: a state this build produced never leaves
+    // the completeness of its own counts to be inferred from the member's absence, because absence is
+    // reserved for the RECORD's age (see `DimensionLintState.measurement`).
+    measurement: measurementOf(notMeasured),
     blocked: refused && eligibleOf(findings).length > 0,
     ...(skipped === undefined ? {} : { skippedReason: skipped }),
   };
@@ -541,21 +547,26 @@ function dimensionLintStateOf(
  * @param buckets - The findings grouped by the dimension stamped on them.
  * @param outcomes - The dimension report that settled beside this record, absent when none exists.
  * @param refused - Whether the record blocked the run.
+ * @param notMeasured - Why each dimension's corpus lint could not complete, keyed by dimension.
  * @returns One entry per dimension the report names, plus any dimension only the findings name.
  */
 function byDimensionOf(
   buckets: ReadonlyMap<DimensionName, readonly ReportedFinding[]>,
   outcomes: readonly DimensionOutcome[] | undefined,
   refused: boolean,
+  notMeasured: Readonly<Partial<Record<DimensionName, DimensionNotMeasured>>>,
 ): Readonly<Partial<Record<DimensionName, DimensionLintState>>> {
   const states: Partial<Record<DimensionName, DimensionLintState>> = {};
   for (const outcome of outcomes ?? []) {
     // A bucket carrying findings is emitted FROM those findings even when the report says the
     // dimension was skipped; see `dimensionLintStateOf` for why the stamp outranks the status.
-    states[outcome.name] = dimensionLintStateOf(buckets.get(outcome.name) ?? [], outcome, refused);
+    const bucket = buckets.get(outcome.name) ?? [];
+    // The completeness of THIS dimension's counts is stamped by the one function that builds a
+    // state, so a state never leaves it to be inferred from a member's absence.
+    states[outcome.name] = dimensionLintStateOf(bucket, outcome, refused, notMeasured[outcome.name]);
   }
   for (const [name, findings] of buckets) {
-    if (states[name] === undefined) states[name] = dimensionLintStateOf(findings, undefined, refused);
+    if (states[name] === undefined) states[name] = dimensionLintStateOf(findings, undefined, refused, notMeasured[name]);
   }
   return states;
 }
@@ -647,16 +658,18 @@ function compareJobLintFindings(left: JobLintFinding, right: JobLintFinding): nu
  *
  * No assertion lives here and none may be added: a producer that throws on a reporting
  * inconsistency turns a wrong panel into a lost ingest. The reconciliation against
- * `byDimension[d].findingCount` is asserted in the tests and in any client that reads the page.
+ * `byDimension[d].findingCount` is asserted in the tests and in any client that reads the page, and
+ * the completeness of that count — hence of this page — is stated once, on
+ * {@link DimensionLintState.measurement}, never here.
  *
  * @param findings - The findings this dimension is stamped on, in the run's own order.
  * @returns The page the job carries for that dimension.
  */
-function findingsPageOf(findings: readonly ReportedFinding[], notMeasured?: DimensionNotMeasured): DimensionFindingsPage {
+function findingsPageOf(findings: readonly ReportedFinding[]): DimensionFindingsPage {
   const ordered = findings.map(jobLintFindingOf).sort(compareJobLintFindings);
   const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
   const omittedCount = ordered.length - kept.length;
-  return { findings: kept, truncated: omittedCount > 0, omittedCount, measurement: measurementOf(notMeasured) };
+  return { findings: kept, truncated: omittedCount > 0, omittedCount };
 }
 
 /**
@@ -675,11 +688,10 @@ function findingsPageOf(findings: readonly ReportedFinding[], notMeasured?: Dime
 function findingsPagesOf(
   buckets: ReadonlyMap<DimensionName, readonly ReportedFinding[]>,
   byDimension: Readonly<Partial<Record<DimensionName, DimensionLintState>>>,
-  notMeasured: Readonly<Partial<Record<DimensionName, DimensionNotMeasured>>>,
 ): Partial<Record<DimensionName, DimensionFindingsPage>> {
   const pages: Partial<Record<DimensionName, DimensionFindingsPage>> = {};
   for (const [name, entry] of Object.entries(byDimension) as [DimensionName, DimensionLintState][]) {
-    if (entry.skippedReason === undefined) pages[name] = findingsPageOf(buckets.get(name) ?? [], notMeasured[name]);
+    if (entry.skippedReason === undefined) pages[name] = findingsPageOf(buckets.get(name) ?? []);
   }
   return pages;
 }
@@ -720,7 +732,9 @@ function lintStateFor(
   // make every producer of a lint result state a provenance it may not have.
   const stamped = mergeCorpusFindings(findings as readonly ReportedFinding[], corpusLint);
   const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
-  const byDimension = byDimensionOf(buckets, dimensions, blocked);
+  // Handed to the states, because the completeness of a count is a property of the STATE that
+  // carries it (S5): the pages beside it are derived from the same stamped set and claim nothing.
+  const byDimension = byDimensionOf(buckets, dimensions, blocked, corpusMeasurementOf(corpusLint));
   return {
     verdict: decision,
     findingsByThreat: findingsByThreatOf(stamped),
@@ -733,7 +747,7 @@ function lintStateFor(
     // arm this is built from `verdict.causes` (the blocking-eligible subset), so a dimension outside
     // the gate carries an EMPTY page here — empty by construction, not because it found nothing. See
     // `JobLintState.findingsByDimension`.
-    findingsByDimension: findingsPagesOf(buckets, byDimension, corpusMeasurementOf(corpusLint)),
+    findingsByDimension: findingsPagesOf(buckets, byDimension),
     // OMITTED rather than `0` when every finding carries a dimension — see `JobLintState`.
     ...(unstampedCount === 0 ? {} : { unstampedCount }),
   };

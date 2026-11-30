@@ -2,14 +2,14 @@
  * @file src/services/ingest/jobs/corpus-report.ts
  * @description How a dimension's POST-COMMIT lint report reaches the job record: the stamp, the
  * de-duplication against what the transaction already reported, and the measurement status of the
- * page it lands in.
+ * state it is counted in.
  *
  * ## Why this is a separate module and not three lines in `run.ts`
  *
  * `run.ts` is at the house rule's effective-line cap, and this is the one part of the assembly that
  * has a rule of its own to keep. Separating it keeps `MAX_FINDINGS_PER_DIMENSION`, the ordering and
- * the cap exactly where they were, and puts the only NEW decision — whether a page is a complete
- * measurement — in a module that can be read on its own.
+ * the cap exactly where they were, and puts the only NEW decision — whether a dimension's counts are
+ * a complete measurement — in a module that can be read on its own.
  *
  * ## Why the corpus findings are STAMPED here, exactly as committed ones are
  *
@@ -106,14 +106,17 @@ export function corpusMeasurementOf(
 }
 
 /**
- * The measurement status one page declares.
+ * The measurement status one dimension's STATE declares about its own counts.
  *
- * `complete` is the claim a page makes when its dimension's lint finished, and it is the ONLY way to
- * make it: an absent reason means the dimension measured, never that nobody checked. See
- * {@link DimensionFindingsPage.measurement} for why `not-measured` is not a `skippedReason`.
+ * `complete` is the claim a state makes when its dimension's lint finished, and it is the ONLY way to
+ * make it: an absent reason means the dimension measured, never that nobody checked. It sits beside
+ * `findingCount` and never on the page ({@link DimensionLintState.measurement}), because the page's
+ * findings are derived from the same stamped set as that count and a second member would be a second
+ * source of truth over one measurement. See that member for why `not-measured` is not a
+ * `skippedReason`.
  *
  * @param notMeasured - Why this dimension could not be measured, or `undefined` when it was.
- * @returns The status the page carries.
+ * @returns The status the state carries.
  */
 export function measurementOf(notMeasured: DimensionNotMeasured | undefined): DimensionMeasurement {
   return notMeasured === undefined ? { status: "complete" } : { status: "not-measured", ...notMeasured };

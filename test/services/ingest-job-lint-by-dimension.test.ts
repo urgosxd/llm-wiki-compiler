@@ -183,8 +183,20 @@ describe("the lint record splits by the dimension that produced it (S3.1)", () =
     // The split, by the stamp the fold put on each finding: the classifier's report is wiki-origin
     // and the `kg` double's own report is `kg`-origin, so neither bucket can be read off a rule name.
     expect(lint.byDimension).toEqual({
-      wiki: { findingCount: 1, findingsByThreat: { MEDIUM: 1 }, blocked: false },
-      kg: { findingCount: 1, findingsByThreat: { LOW: 1 }, blocked: false },
+      wiki: {
+        findingCount: 1,
+        findingsByThreat: { MEDIUM: 1 },
+        blocked: false,
+        measurement: { status: "complete" },
+      },
+      kg: {
+        findingCount: 1,
+        findingsByThreat: { LOW: 1 },
+        blocked: false,
+        // Every state this build writes states the completeness of its own counts, and these two are
+        // complete: nothing ran after the commit that could add to them.
+        measurement: { status: "complete" },
+      },
     });
     // Nothing was unstamped on this path, and the key is ABSENT rather than `0`: a zero would be a
     // measurement this record never made. The guard is then asserted with the key absent, so its
@@ -202,13 +214,15 @@ describe("a bucket states whether its dimension ran at all", () => {
     const lint = lintOf(jobOf(await runJob([dimensionNamed("wiki")])));
 
     expect(lint.byDimension?.kg).toEqual({
-      findingCount: 0,
-      findingsByThreat: {},
-      blocked: false,
+      findingCount: 0, findingsByThreat: {}, blocked: false,
       // `disabled` and NEVER `not-in-route`: the route is the constant `INGEST_DIMENSIONS`.
       skippedReason: "disabled",
+      // Those zero counts are FINAL, and the reason above is what a client renders, never this (S5).
+      measurement: { status: "complete" },
     });
-    expect(lint.byDimension?.wiki).toEqual({ findingCount: 0, findingsByThreat: {}, blocked: false });
+    expect(lint.byDimension?.wiki).toEqual({
+      findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" },
+    });
     // The distinction stated through KEY PRESENCE, which is what a renderer branches on.
     expect("skippedReason" in (lint.byDimension?.kg ?? {})).toBe(true);
     expect("skippedReason" in (lint.byDimension?.wiki ?? {})).toBe(false);
@@ -374,6 +388,9 @@ describe("a stamped finding proves its dimension contributed (S2)", () => {
       findingCount: 1,
       findingsByThreat: { MEDIUM: 1 },
       blocked: false,
+      // The count is this build's, so its completeness is stated beside it: no post-commit lint
+      // completed a corpus for a dimension the switch excluded, and nothing else will add to this.
+      measurement: { status: "complete" },
     });
     // The rule the fix rests on, stated for every bucket at once: a reason means "it did not run" and
     // therefore comes with zero counts, never beside a finding it would contradict.

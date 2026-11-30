@@ -145,9 +145,11 @@ describe("a settled job carries the findings themselves (S1, S7)", () => {
       ],
       truncated: false,
       omittedCount: 0,
-      // The kg lane measured: its lint finished, so the page is a complete measurement.
-      measurement: { status: "complete" },
     });
+    // The kg lane measured: its lint finished, so the STATE that carries the count says so. The
+    // completeness claim lives with the count and never on the page beside it.
+    expect(lint.byDimension?.kg?.measurement).toStrictEqual({ status: "complete" });
+    expect(lint.byDimension?.wiki?.measurement).toStrictEqual({ status: "complete" });
     expect(pageOf(lint, "wiki")?.findings.map((entry) => entry.rule)).toEqual([
       "fixture-classifier-threat",
     ]);
@@ -347,8 +349,9 @@ describe("the refusal arm is asymmetric by construction (S6)", () => {
       findings: [],
       truncated: false,
       omittedCount: 0,
-      measurement: { status: "complete" },
     });
+    // The claim that page makes is on its BUCKET, which is the object a panel reads.
+    expect(lint.byDimension?.wiki?.measurement).toStrictEqual({ status: "complete" });
     expect(pageOf(lint, "kg")?.findings.map((entry) => entry.rule)).toEqual(["fixture-kg-threat"]);
     assertPagesReconcile(lint);
   }, 30_000);
@@ -363,13 +366,12 @@ describe("a dimension that did not run has no page at all (S2)", () => {
     expect(pageOf(lint, "kg")).toBeUndefined();
     expect("kg" in (lint.findingsByDimension ?? {})).toBe(false);
     // The OTHER claim keeps its own spelling: the wiki RAN and found nothing, so it has a page and
-    // that page is empty because there is nothing to list.
-    expect(pageOf(lint, "wiki")).toStrictEqual({
-      findings: [],
-      truncated: false,
-      omittedCount: 0,
-      measurement: { status: "complete" },
-    });
+    // that page is empty because there is nothing to list -- and its bucket says it WAS measured,
+    // which is the member a panel reads beside the count.
+    expect([pageOf(lint, "wiki"), lint.byDimension?.wiki?.measurement]).toStrictEqual([
+      { findings: [], truncated: false, omittedCount: 0 },
+      { status: "complete" },
+    ]);
     expect(pageKeys(lint)).toEqual(["wiki"]);
   }, 30_000);
 

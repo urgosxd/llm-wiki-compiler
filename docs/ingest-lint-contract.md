@@ -270,7 +270,7 @@ stackId?: string; retract?: unknown }`. Two branches, and only one of them is as
   void runIngestJob({ root, registry, job, compile, stackId, dimensionsPort });
 ```
 
-  The `202` body is `IngestJobAccepted` (`packages/wiki/src/services/ingest/jobs/types.ts:709`):
+  The `202` body is `IngestJobAccepted` (`packages/wiki/src/services/ingest/jobs/types.ts:747`):
   `{ jobId, status, stage, ingest, compile }`.
 - default (no `async`) → **synchronous `200`**, `packages/api/src/host/api.ts:455` and `:460`:
 
@@ -956,7 +956,7 @@ forward (`job-store.ts:112-114`: `where ingest_job.updated_at <= excluded.update
 **Per-dimension lint *counts* are persisted, and — since `findingsByDimension` — a TRIMMED, CAPPED
 page of the findings themselves.** What is written is the aggregate scalars plus, additively, one
 count-bearing entry per dimension and one bounded page per dimension,
-`packages/wiki/src/services/ingest/jobs/run.ts:703-738`:
+`packages/wiki/src/services/ingest/jobs/run.ts:715-752`:
 
 ```ts
 function lintStateFor(
@@ -968,38 +968,43 @@ function lintStateFor(
 ): JobLintState {
   const stamped = mergeCorpusFindings(findings as readonly ReportedFinding[], corpusLint);
   const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
-  const byDimension = byDimensionOf(buckets, dimensions, blocked);
+  const byDimension = byDimensionOf(buckets, dimensions, blocked, corpusMeasurementOf(corpusLint));
   return {
     verdict: decision,
     findingsByThreat: findingsByThreatOf(stamped),
     findingCount: stamped.length,
     blocked,
     byDimension,
-    findingsByDimension: findingsPagesOf(buckets, byDimension, corpusMeasurementOf(corpusLint)),
+    findingsByDimension: findingsPagesOf(buckets, byDimension),
     ...(unstampedCount === 0 ? {} : { unstampedCount }),
   };
 }
 ```
 
+The completeness of each dimension's OWN counts is stamped by `dimensionLintStateOf` (`:519`), the
+one function that builds a `DimensionLintState`: `byDimensionOf` hands each one its not-measured
+reason, and the page constructor beside it sets no status of its own.
+
 `corpusLint` is the POST-COMMIT report — see "The corpus lint runs at `afterCommit`", below — and it
 is `undefined` on every path that ran none, in which case `mergeCorpusFindings` returns the very array
 it was given and every count above is what it was before the field existed.
 
-`JobLintState` (`types.ts:462-603`): `verdict: LintDecision`; `findingsByThreat:
+`JobLintState` (`types.ts:500-641`): `verdict: LintDecision`; `findingsByThreat:
 Readonly<Partial<Record<Threat, number>>>`; `findingCount: number`; `blocked: boolean`; and, added
 beside those four and not changing any of them, `byDimension?: Readonly<Partial<Record<DimensionName,
 DimensionLintState>>>`, `unstampedCount?: number` and `findingsByDimension?: Readonly<Partial<Record<
 DimensionName, DimensionFindingsPage>>>`. An absent threat level means **not observed**,
-never zero (`types.ts:475`, and the field it documents), and the record's presence versus absence is the only way to tell
-"lint ran and found nothing" from "lint did not run" (`types.ts:434-459`).
+never zero (`types.ts:528`, and the field it documents), and the record's presence versus absence is the only way to tell
+"lint ran and found nothing" from "lint did not run" (`types.ts:472-497`).
 
 **`byDimension`, exactly as measured:**
 
 - Both new members are **optional**, and they were added beside the four aggregate members, whose
   meaning is unchanged, so an old client reads this record as it always did.
-- `DimensionLintState` (`types.ts:259-270`) is `{ findingCount, findingsByThreat, blocked,
-  skippedReason? }`. There is **no per-dimension `verdict`**, and there will not be one: it does not
-  exist in the process.
+- `DimensionLintState` (`types.ts:259-351`) is `{ findingCount, findingsByThreat, measurement?,
+  blocked, skippedReason? }`. There is **no per-dimension `verdict`**, and there will not be one: it
+  does not exist in the process. `measurement` is where a dimension's OWN counts say whether they are
+  a complete measurement (see the section below); it is the only completeness claim on this record.
 - `byDimension` **absent** = the build predates the field. `byDimension: {}` = the record measured no
   dimension at all, which is what the file-authority ingest reports — it has no dimension report to
   measure (`packages/wiki/src/services/ingest/service.ts:485-496`).
@@ -1028,10 +1033,17 @@ never zero (`types.ts:475`, and the field it documents), and the record's presen
 
 The field that answers the question the counts cannot. `byDimension` says how much a dimension found;
 this says WHICH findings — and it arrives BESIDE the buckets rather than widening them, so every
-count keeps the meaning above. `DimensionFindingsPage` (`types.ts:346-416`) is `{ findings,
-truncated, omittedCount, measurement? }`.
+count keeps the meaning above. `DimensionFindingsPage` (`types.ts:447-454`) is `{ findings,
+truncated, omittedCount }`.
 
-- `findings` is the list, in the trimmed shape `JobLintFinding` (`types.ts:309-322`): `rule`,
+**There is no completeness member on this type, and that is a decision.** `findings` and
+`omittedCount` are derived from the SAME stamped set as `byDimension[d].findingCount`, so a page is
+complete exactly when the count beside it is: the status lives ONCE, on `byDimension[d]`, beside the
+number a panel draws, and a second copy here would be two sources of truth that can disagree about
+one measurement. The consequence is stated rather than hidden: **a page read in isolation carries no
+completeness claim**, and a client holding only a page reads the state it belongs to.
+
+- `findings` is the list, in the trimmed shape `JobLintFinding` (`types.ts:390-403`): `rule`,
   `severity`, `threat`, `message`, `file` and an optional `line` — ONE substrate and no more. A graph
   finding's substrate arrives PACKED into `file` as `class:subject`, because that is what the port
   produces (`portFindings`, `packages/wiki/src/dimensions/kg/index.ts:883`), so a consumer holding a
@@ -1053,11 +1065,11 @@ truncated, omittedCount, measurement? }`.
   where the truth is that nothing looked. A dimension that ran and found nothing keeps its page, and
   it is empty because there is nothing to list.
 - **Ordering happens in the PRODUCER, before the cap, and the two are one operation**
-  (`findingsPageOf`, `run.ts:655-661`): threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule`
+  (`findingsPageOf`, `run.ts:668-674`): threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule`
   ascending, then `file` ascending, every comparison by CODE UNIT and never by
   `localeCompare`. A client that sorts a capped list is not showing the most severe N — it is showing
   the first N that arrived, then sorted, and the rest were dropped before anything could order them.
-- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `run.ts:573`), applied to the head of
+- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `run.ts:584`), applied to the head of
   the ORDERED list, and it is the only bound on what a single job can add to `wiki.ingest_job.payload`:
   that table has no TTL, no row cap and no byte cap (`job-store.ts`, `reaper.ts`). 200 rather than 50
   because the real job that motivated the field carries 118 findings, which must arrive whole.
@@ -1104,7 +1116,8 @@ after the commit. A route that composes no runner is not silently tolerated: the
 **Neither failure mode may cost the ingest** (`packages/wiki/src/dimensions/wiki/corpus-lint.ts`): a
 `lint()` that THROWS is caught, and one that outlives its wall-clock budget is ABANDONED
 (`lintCorpusAfterCommit`, `:206`, over the race in `settleWithin`, `:139`). In both cases the job
-settles exactly as it would have and the dimension's page declares itself **NOT MEASURED** instead of
+settles exactly as it would have and the dimension's STATE declares its own counts **NOT MEASURED**
+instead of
 claiming a clean corpus. Abandoning means "stop waiting and discard the result": CPU work is not
 interruptible in this runtime, so the budget bounds how long a caller waits, never how much CPU a
 pathological corpus consumes.
@@ -1144,8 +1157,13 @@ default absorbs a corpus ~7,5x larger than the measured one. **That figure is a 
 ceiling** — see the caveat in `odd/tasks/wiki-corpus-lint-after-compile.md` — so a real corpus CAN
 exhaust this budget, which is why it is overridable.
 
-**`measurement` is the representation, and it has THREE states.** It is `DimensionMeasurement`
-(`types.ts:430-432`):
+**`measurement` is the representation, and it has THREE states.** It is a member of
+`byDimension[d]` — `DimensionLintState.measurement` (`types.ts:342`) — and it sits there BESIDE
+`findingCount` and `findingsByThreat` because those are the numbers it qualifies: a panel reads
+`byDimension[d].findingCount` and never touches a page, so a status that lived on the page would be
+read by nobody who draws the count, and a floor could be drawn as if it were exact. The page derives
+its `findings`/`omittedCount` from the SAME stamped set, so one member states the completeness of
+both. Its type is `DimensionMeasurement` (`types.ts:468-470`):
 
 ```ts
 export type DimensionMeasurement =
@@ -1156,16 +1174,21 @@ export type DimensionMeasurement =
 with `DimensionNotMeasured` = `{ reason: "lint-failed" | "lint-timeout"; detail: string }`
 (`packages/wiki/src/dimensions/outcome.ts:69-83`). It is **not** a `skippedReason`, and the two are
 different unions on purpose: `skippedReason` means the dimension DID NOT RUN, so a skipped dimension
-carries no page at all, while `not-measured` means the dimension RAN, committed, kept its page, and
-its linter did not complete. Folding it into the skip union would state a falsehood ("this dimension
-never ran") and would re-use an operator vocabulary whose every member already means something else.
-`detail` is bounded and carries the caught message or the exhausted budget, never a stack trace.
+carries no page at all and its zero counts come from nothing looking, while `not-measured` means the
+dimension RAN, committed, kept its findings, and its linter did not complete. Folding it into the
+skip union would state a falsehood ("this dimension never ran") and would re-use an operator
+vocabulary whose every member already means something else. `detail` is bounded and carries the
+caught message or the exhausted budget, never a stack trace.
 
-The member on the page is OPTIONAL — `readonly measurement?: DimensionMeasurement;`
-(`DimensionFindingsPage`, `types.ts:346-416`) — and the three states, with what a client renders for
+Where a `skippedReason` and a `measurement` coexist on one state — a dimension that did not run still
+gets a state from this build — **the reason is what a client renders**: the status only says those
+zero counts are final.
+
+The member on the state is OPTIONAL — `readonly measurement?: DimensionMeasurement;`
+(`DimensionLintState`, `types.ts:259-351`) — and the three states, with what a client renders for
 each:
 
-| `measurement` on the page | what it states | what a client renders |
+| `measurement` on `byDimension[d]` (`DimensionLintState`) | what it states | what a client renders |
 | --- | --- | --- |
 | ABSENT | the record PREDATES the field. UNKNOWN: nothing here answers the question | an unknown measurement — never "complete", never a clean page |
 | `{ status: "complete" }` | the dimension's lint finished; the counts are a full measurement | the counts, as a measurement |
@@ -1181,8 +1204,11 @@ measurement nobody made.
 deletes." — so a record written before this member existed is read forever. A REQUIRED member would
 make this type lie about those records or make reading one produce an invalid value, and both are
 worse than the failure the required member was guarding against. The member is optional because OLD
-records never carry it, never because a record THIS build writes may omit it: every page the producer
-stamps carries it (`findingsPageOf`, `run.ts:659`, through `measurementOf`, `corpus-report.ts:118`).
+records never carry it, never because a record THIS build writes may omit it: every state the
+producer builds carries it (`dimensionLintStateOf`, `run.ts:519`, which stamps
+`measurement: measurementOf(notMeasured)` at `:532` for every dimension it writes), through
+`measurementOf` (`corpus-report.ts:121`). The page constructor beside it (`findingsPageOf`,
+`run.ts:668`) sets no status at all, which is why there is exactly one home.
 
 The danger a required member guarded against is real, and the three-state shape is what makes it
 survivable across old records rather than the requirement: a client that ignores a member it does not
@@ -1196,24 +1222,24 @@ discriminant is the only way to reach a reason: a reader that handles `complete`
 that member, and one that handles `not-measured` must carry the reason instead of inventing a clean
 page.
 
-**What a `not-measured` page's counts mean: a FLOOR.** Its `findings` and
-`findingsByDimension[d].findingCount` carry only the findings that were actually produced (the
+**What a `not-measured` state's counts mean: a FLOOR.** `byDimension[d].findingCount` and the page
+that lists the same stamped set carry only the findings that were actually produced (the
 document-scoped classifier findings committed with the write), so a LOWER count is not an absence of
-findings and the corpus was not searched for more. A client must render such a page as NOT MEASURED
+findings and the corpus was not searched for more. A client must render those counts as NOT MEASURED
 rather than as a clean or complete result.
 
 **The invariant, and its precondition, stated explicitly.**
 `findings.length + omittedCount === byDimension[d].findingCount` is arithmetic over the findings the
 producer stamped, so it holds on a NOT MEASURED page too — that page's `findingCount` is the count of
 what was actually produced, not a corpus total. It is therefore a reconciliation of the record with
-itself and **is not a completeness claim about the corpus**; completeness is what `measurement` states,
-and nothing else on the wire does. The equation is asserted in the tests and belongs in any client
+itself and **is not a completeness claim about the corpus**; completeness is what
+`byDimension[d].measurement` states, and nothing else on the wire does. The equation is asserted in the tests and belongs in any client
 that reads the page. It is never asserted, thrown or repaired in the producer.
 
 **Where the post-commit reports come from.** `runProjections` collects one `AfterCommitLintOutcome`
 per dimension that returned one and `IngestOutcome.corpusLint` carries them as a LIST — merging them
 would drop a second dimension's outcome. They reach the record through
-`ingested.corpusLint` → `observedLintStateOf` → `lintStateFor` (`run.ts:825`, `:703`), where
+`ingested.corpusLint` → `observedLintStateOf` → `lintStateFor` (`run.ts:839`, `:715`), where
 `mergeCorpusFindings` (`packages/wiki/src/services/ingest/jobs/corpus-report.ts:71`) stamps each one
 with the dimension that produced it and DROPS an exact duplicate of a finding the transaction already
 reported — keyed on `rule` + `file` + `line` + `message` + `threat`, because the corpus walk runs the
@@ -1358,7 +1384,7 @@ Blocks: a cancel button. Correct behaviour: do not draw one.
 optional field, per-dimension threat-class counts, with no new route, no schema migration and no new
 transaction. The other shape the earlier note sketched, a per-rule `byRule` count, is the addition
 still worth making: it is what turns "lint ran" into "which rules fired", and it would be populated
-from data the code already has in hand at `run.ts:579-586`. Everything else on this list is a
+from data the code already has in hand at `run.ts:590-597`. Everything else on this list is a
 flow-skeleton nicety.
 
 ---

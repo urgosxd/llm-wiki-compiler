@@ -178,7 +178,8 @@ describe("the corpus lint runs after the commit (S1)", () => {
     const job = jobOf(await runJobWith(dimensions({}, true)));
     const lint = lintOf(job);
     const page = requiredPage(lint, "wiki");
-    expect(page.measurement).toStrictEqual({ status: "complete" });
+    // The completeness claim is on the STATE that carries the count, never on the page (S5).
+    expect(lint.byDimension?.wiki?.measurement).toStrictEqual({ status: "complete" });
     // The corpus page this suite seeded is what the walk judged: the rule reached the page through
     // the real linter, so its presence is the evidence that `afterCommit` invoked it at all.
     const corpus = page.findings.filter((finding) => finding.rule === MALFORMED_RULE);
@@ -223,7 +224,7 @@ describe("a throwing lint cannot fail the job (S2)", () => {
   it("settles the ingest and states lint-failed with the thrown message", async () => {
     const job = await throwingJob();
     await expectIngestLanded(job);
-    expect(requiredPage(lintOf(job), "wiki").measurement).toStrictEqual({
+    expect(lintOf(job).byDimension?.wiki?.measurement).toStrictEqual({
       status: "not-measured",
       reason: "lint-failed",
       detail: "the corpus reader exploded",
@@ -235,10 +236,10 @@ describe("a throwing lint cannot fail the job (S2)", () => {
     await expectIngestLanded(job);
     const lint = lintOf(job);
     const page = requiredPage(lint, "wiki");
-    // NOT MEASURED CANNOT BE READ AS COMPLETE: the page says so in `measurement`, AND it still
-    // carries the document-scoped finding the transaction produced. So a shorter list here is an
-    // unsearched corpus, never an absence of findings.
-    expect(page.measurement?.status).toBe("not-measured");
+    // NOT MEASURED CANNOT BE READ AS COMPLETE: the STATE that carries the count says so, AND the
+    // page still carries the document-scoped finding the transaction produced. So a shorter list
+    // here is an unsearched corpus, never an absence of findings.
+    expect(lint.byDimension?.wiki?.measurement?.status).toBe("not-measured");
     expect(rulesOf(page)).toContain(MALFORMED_RULE);
     expectReconciles(lint, "wiki");
   }, 30_000);
@@ -255,7 +256,7 @@ describe("a throwing lint cannot fail the job (S2)", () => {
     expect(stub.counted.transactions).toBeGreaterThan(0);
     const lint = lintOf(job);
     const page = requiredPage(lint, "wiki");
-    expect(page.measurement).toStrictEqual({
+    expect(lint.byDimension?.wiki?.measurement).toStrictEqual({
       status: "not-measured",
       reason: "lint-failed",
       detail: RUNNER_REJECTION,
@@ -273,7 +274,7 @@ describe("a value-less rejection is a failure, never a measurement (S2, S5)", ()
     // A rejection carrying NOTHING is still a failure, and it settles the same way: the rows landed
     // and the page states a reason, because the absence of a message is not the absence of a fault.
     await expectIngestLanded(job);
-    const measurement = requiredPage(lintOf(job), "wiki").measurement;
+    const measurement = lintOf(job).byDimension?.wiki?.measurement;
     expect(measurement).toStrictEqual({
       status: "not-measured",
       reason: "lint-failed",
@@ -294,7 +295,7 @@ describe("the budget abandons work the caller would otherwise wait for (S3)", ()
     const job = jobOf(await runJobWith(dimensions(env, false)));
     // Nothing was rolled back behind the abandoned lint, and the page the run measured still exists.
     await expectIngestLanded(job);
-    expect(requiredPage(lintOf(job), "wiki").measurement).toStrictEqual({
+    expect(lintOf(job).byDimension?.wiki?.measurement).toStrictEqual({
       status: "not-measured",
       reason: "lint-timeout",
       detail: "the corpus lint exceeded its 20 ms budget",
