@@ -30,7 +30,7 @@
  * `runQuiet` (`packages/wiki/src/sdk/core.ts:59`, applied `:96`-`:212`), so no public SDK
  * operation emits whether or not a quiet scope is open, and a duplicate
  * `AsyncLocalStorage` would therefore pass any stream assertion. The property that can be
- * checked and would actually break is the quiet scope's OWNERSHIP: `var quietScope =
+ * checked and would actually break is the quiet scope's OWNERSHIP: `quietScope =
  * new AsyncLocalStorage()` must be constructed once per bundle (`dist/index.js`,
  * `dist/api.js`) and `dist/compiler-sdk.js` must construct none at all, because with
  * `splitting: false` it would inline a second copy and quiet entered through the subpath
@@ -43,6 +43,18 @@
  * construct several scopes for unrelated reasons (`quietScope`, `verboseScope`, the
  * prompt-modifier stack), and base measurements are 2 in `dist/index.js` and 6 in
  * `dist/api.js`. The invariant is the quiet scope's OWNER, not a total.
+ *
+ * ## Why the probe is keyed on the construction, and why a zero needs a positive control
+ *
+ * esbuild does not emit `var quietScope = new AsyncLocalStorage()`; it hoists the name into a
+ * declarator list (`var …, quietScope, …;`, `dist/index.js:60`) and constructs it at a second site
+ * (`quietScope = new AsyncLocalStorage();`, `dist/index.js:72`). A probe keyed on a declarator
+ * keyword therefore matches nothing, and a probe that matches nothing returns `0` — the very number
+ * these assertions want. That happened here: `(?:var|let|const)\s+quietScope\d*\s*=` held vacuously
+ * for `toBe(0)` and `toBeLessThanOrEqual(1)` while `owners` came back `[]` instead of `["dist"]`.
+ * The detector now lives in `quiet-scope-detector.ts`, keyed on the `AsyncLocalStorage` construction,
+ * and the assertion about `dist/compiler-sdk.js` counts a bundle KNOWN to construct the scope first:
+ * a zero is evidence only after the probe has been seen to see.
  *
  * ## Why the artefact reader lives in `artifact-text.ts`
  *
@@ -63,6 +75,7 @@ import { describe, expect, it } from "vitest";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { ARTIFACT_REPO_ROOT as REPO_ROOT, readArtifactText } from "./artifact-text.js";
+import { countQuietScopeConstructions } from "./quiet-scope-detector.js";
 
 /** The bundle the published library entry resolves to, and the subject of S3. */
 const ROOT_BUNDLE = "dist/index.js";
@@ -94,9 +107,6 @@ const ENGINE_SYMBOLS: readonly string[] = ["resolveDimensions", "createDimension
 
 /** The exported-function declaration that makes an engine symbol real in its source. */
 const SOURCE_DECLARATION = "export function";
-
-/** The quiet scope's storage construction, as a bundled ESM output emits it. */
-const QUIET_SCOPE_PATTERN = "(?:var|let|const)\\s+quietScope\\d*\\s*=";
 
 /**
  * Every `.js` file under a directory, recursively, with its repository-relative path.
@@ -144,11 +154,6 @@ async function bundleDirectories(): Promise<string[]> {
     if (isDirectory) present.push(candidate);
   }
   return present;
-}
-
-/** How many times a bundle constructs the quiet scope; more than one is a second copy. */
-function quietScopeConstructions(bundleText: string): number {
-  return bundleText.match(new RegExp(QUIET_SCOPE_PATTERN, "g"))?.length ?? 0;
 }
 
 /**
@@ -212,15 +217,23 @@ describe("the quiet scope has one owner", () => {
     // SECOND AsyncLocalStorage. `withQuiet` entered through it would then be invisible to
     // the engine in `dist/index.js` — silently, which is what S4 exists to prevent.
     const bundle = await readArtifactText(COMPILER_SDK_BUNDLE);
+    // Positive control FIRST: this bundle does construct the quiet scope, so the zero below is a
+    // measurement of the subpath rather than of a detector that matches nothing. Removing it would
+    // restore exactly the dead-probe failure this file was repaired for.
     expect(
-      quietScopeConstructions(bundle),
+      countQuietScopeConstructions(await readArtifactText(ROOT_BUNDLE)),
+      `${ROOT_BUNDLE} is the positive control: it must construct the quiet scope exactly once,`
+        + " so a zero in the subpath is a measurement rather than a dead probe",
+    ).toBe(1);
+    expect(
+      countQuietScopeConstructions(bundle),
       `${COMPILER_SDK_BUNDLE} must re-export the engine's quiet scope, never construct another`,
     ).toBe(0);
   });
 
   it("is constructed at most once inside each shipped bundle", async () => {
     for (const artifact of [ROOT_BUNDLE, LAUNCHER_BUNDLE]) {
-      const constructions = quietScopeConstructions(await readArtifactText(artifact));
+      const constructions = countQuietScopeConstructions(await readArtifactText(artifact));
       expect(constructions, `${artifact} must carry one quiet scope, not a second copy of the output module`).toBeLessThanOrEqual(1);
     }
   });
@@ -228,7 +241,7 @@ describe("the quiet scope has one owner", () => {
   it("is defined by the root package's bundles and no other package's", async () => {
     const owners: string[] = [];
     for (const directory of await bundleDirectories()) {
-      const definesIt = (await bundlesUnder(directory)).some(bundle => quietScopeConstructions(bundle.text) > 0);
+      const definesIt = (await bundlesUnder(directory)).some(bundle => countQuietScopeConstructions(bundle.text) > 0);
       if (definesIt) owners.push(directory);
     }
     expect(
