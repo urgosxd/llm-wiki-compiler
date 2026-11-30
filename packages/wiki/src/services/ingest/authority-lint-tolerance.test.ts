@@ -31,6 +31,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DimensionName } from "../../dimensions/types.js";
+import type { LintRun } from "./jobs/types.js";
 import type { LintResult } from "../../linter/types.js";
 import { ingestSourceWithDimensions, type IngestSourceOutcome } from "./service.js";
 import { makeProject, okWikiDimension, portOf, removeScratch } from "./service.fixtures.js";
@@ -43,6 +44,15 @@ const CLEAN = "A document long enough to clear the ingest floor. Prose. Nothing 
 
 /** What a clean pass reports on BOTH authorities: no classifier findings, so nothing to judge. */
 const CLEAN_LINT = '{"decision":"proceed","findings":[]}';
+
+/**
+ * The one ledger row a clean pass on the FILE authority records about itself.
+ *
+ * The file authority classifies the document in `writeAsFiles`, so that run records its own row: the
+ * classifier's scope, its single entry, nothing found, and `completed`. Named here rather than
+ * inlined because both halves of the divergence below read it.
+ */
+const FILE_AUTHORITY_RUN = { scope: "threat-classifier", rulesRun: 1, findings: 0, outcome: "completed" } as const;
 
 /** The slug the row authority's wiki double answers with, which is the artifact it reports. */
 const SLUG = "tolerance-doc";
@@ -66,19 +76,28 @@ const answersNothing = (): readonly LintResult[] => undefined as unknown as read
  *
  * One helper rather than two spellings: the requirement is that a caller's breach is tolerated the
  * same way on both routes, and a second copy of this comparison would be a second definition of what
- * "a clean pass" reports. What is specific to one authority — where the write landed, what committed
- * — stays in that authority's own case.
+ * "a clean pass" reports. What is specific to one authority — where the write landed, what committed,
+ * and which ledger row the run recorded — stays in that authority's own case.
+ *
+ * `lintRuns` is DESTRUCTURED OUT of the byte comparison and returned instead, because it is the one
+ * member that cannot be equal: a row carries the real clock pair of the run that wrote it, and the
+ * two authorities record at different sites (the file authority's `writeAsFiles`, the row
+ * authority's wiki dimension). Each case asserts its own half, so the divergence is a stated fact
+ * rather than a field this helper stopped looking at.
  *
  * @param outcome - What one authority answered for the clean document.
+ * @returns The ledger rows that authority recorded, for the caller to assert.
  */
-function expectCleanPass(outcome: IngestSourceOutcome): void {
+function expectCleanPass(outcome: IngestSourceOutcome): readonly LintRun[] | undefined {
+  const { lintRuns, ...rest } = outcome.lint ?? {};
   // The observation a clean pass carries, byte for byte: `undefined` folded to `[]`, nothing else.
-  expect(JSON.stringify(outcome.lint)).toBe(CLEAN_LINT);
+  expect(JSON.stringify(rest)).toBe(CLEAN_LINT);
   expect(outcome.lint?.decision).toBe("proceed");
   expect(outcome.lint?.findings).toEqual([]);
   // The write a clean pass makes, at the path the run reports, under the document's own name.
   expect(outcome.result.writeStatus).toBe("created");
   expect(outcome.result.filename).toBe(`${SLUG}.md`);
+  return lintRuns;
 }
 
 describe("a classifier that answers `undefined` is tolerated (S5)", () => {
@@ -91,7 +110,11 @@ describe("a classifier that answers `undefined` is tolerated (S5)", () => {
       classifyThreats: answersNothing,
     });
 
-    expectCleanPass(outcome);
+    const runs = expectCleanPass(outcome);
+    // The ledger half: the FILE authority classifies before it writes, so it records that run itself.
+    expect(runs?.map((run) => ({ scope: run.scope, rulesRun: run.rulesRun, findings: run.findings, outcome: run.outcome }))).toEqual([
+      FILE_AUTHORITY_RUN,
+    ]);
     // Exactly one artifact, at the path the run reported, holding the document that was ingested.
     expect(await readdir(path.join(root, "sources"))).toEqual([outcome.result.filename]);
     expect(await readFile(path.join(root, "sources", outcome.result.filename), "utf-8")).toContain(
@@ -115,7 +138,12 @@ describe("a classifier that answers `undefined` is tolerated (S5)", () => {
       { classifyThreats: answersNothing },
     );
 
-    expectCleanPass(outcome);
+    const runs = expectCleanPass(outcome);
+    // The ledger half on THIS authority: its `wiki` dimension is the double from
+    // `./service.fixtures.ts`, and a double writes no row, so nothing is recorded. A fixture that
+    // started writing rows would fail here rather than pass silently. The row route's OWN row is
+    // pinned end to end in `test/services/ingest-job-lint-runs.test.ts`.
+    expect(runs).toBeUndefined();
     // The commit a clean pass makes, exactly once, and the report that says so. The report is read
     // for the `wiki` entry only: which OTHER dimensions this machine's `LLMWIKI_DIMENSIONS` disables
     // is not this case's subject, and pinning that would fail on a differently configured host.

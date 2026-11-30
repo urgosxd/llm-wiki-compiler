@@ -83,9 +83,9 @@ No push, no merge into `main`, no `--no-verify`, no baseline edit, no migration.
 | T4 | S3.2,S4 | KG corpus-lint recording site | done |
 | T5 | S3.3,S4 | wiki `afterCommit` corpus-lint recording site | done |
 | T6 | S11 | extend whole-record `toEqual` pins with observed values | done |
-| T7 | S8 | empirical reconciliation measurement on a real job | pending |
-| T8 | S8,S9 | reconciliation test + RED leg A (one site removed) + RED leg B (budget skip and failure) | pending |
-| T9 | S11 | gates per commit + broad run population at final HEAD | pending |
+| T7 | S8 | empirical reconciliation measurement on a real job | done |
+| T8 | S8,S9 | reconciliation test + RED leg A (one site removed) + RED leg B (budget skip and failure) | done |
+| T9 | S11 | gates per commit + broad run population at final HEAD | done |
 
 Commit 1 = T2–T6. Commit 2 = T8–T9.
 
@@ -143,3 +143,131 @@ L5 — Manager approval (received during commit 1), authorizing four surfaces th
 - **C** `test/services/ingest-job-dimensions.test.ts` — extend the four whole-record `toEqual` pins with the OBSERVED value (`lintRuns: []`, because these suites compose dimension doubles that write no row).
 - **D** `test/services/ingest-job-lint-by-dimension.test.ts` — add `lintRuns` to the whole-key-set pin at the refusal case.
 - Also required, on the manager's rule: no `toMatchObject`, no weakening of an existing pin, no baseline edit. The port bump stands because nothing consumes the number.
+
+L6 — Commit 2: the review's defect fixed, both RED legs, the reconciliation measured, and every
+advisory resolved.
+
+**Defect 1 (fixed).** On the file-authority route the classifier ran and nothing recorded it:
+`packages/wiki/src/services/ingest/service.ts:507` called `threatClassifierOf(runOptions)(input)`,
+`packages/wiki/src/dimensions/coordinator.ts:978-980` built the observation through
+`observationOf(...)` with its default `lintRuns = []` (`:952`), and
+`packages/wiki/src/services/ingest/jobs/run.ts:786` therefore persisted `lintRuns: []`. Per
+`types.ts:617-620` an empty array states "lint did not run", which was false there. The fix: that site
+now reads its own clock pair around the call, builds the row with `lintRunOf` (scope
+`threat-classifier`, `rulesRun: 1`, `dimension: CLASSIFIER_DIMENSION`, `findings` = the length of what
+the call returned, `outcome: completed`) and threads it through `classifierLintObservation` into
+`observationOf`, so it lands where `run.ts:786` already reads it. No job-runner special case.
+
+**S8 verdict — the invariant is NOT shipped.** Measured on three real jobs
+(`test/services/lint-run-reconciliation.test.ts`): with both doors reporting one malformed citation the
+sum is `5` and the bucket is `5`, yet the wiki page lists `malformed-claim-citation` twice — **the
+invariant is satisfied and the data is wrong**. A caller-supplied `classifyThreats` breaks it in the
+other direction: that hook is a lint that records no row (the coordinator runs it before any dimension
+commits, outside S3's three sites), so measured `Σ = 1` against a bucket of `2`. The predicted
+file-authority break was MEASURED AND REFUTED: `byDimension` is built from the findings, so that route
+carries `Σ = 1` and a bucket of `1`; the empty `{}` appears only when nothing was found. The doc
+comment (`jobs/types.ts`) and the test state all of this with the numbers, and the test asserts the
+documented relationship case by case instead of an equality that cannot hold.
+
+**Advisory 1 — the guard is KEPT, because removal breaks real suites.** Removing the `try/catch` at
+`packages/wiki/src/dimensions/kg/index.ts` and reading `KG_LINT_RULES_RUN` directly failed 7 cases:
+`test/dimensions/kg-dimension.test.ts` (5: "takes the document id Postgres assigns instead of inventing
+one", "writes both node kinds in one transaction and reports the counts", "reports partially failed
+extraction in the summary instead of hiding it", "prefers an explicit database url over the vendored
+config default", "joins the coordinator's transaction instead of opening its own connection") and
+`test/dimensions/kg-core-ontology-flow.test.ts` (2: "keeps the summary clean when nothing was rejected",
+"reports rejections in the commit summary instead of hiding them"), every one with
+`Error: [vitest] No "KG_LINT_RULES_RUN" export is defined on the "@repo/kg" mock. Did you forget to
+return it from "vi.mock"?`. So a named binding mocked away is NOT `undefined`: vitest's mock proxy
+throws on access. The guard is therefore live protection for exactly the case the advisory predicted it
+could not be, and the doc comment now records that measurement. The dynamic import in
+`corpus-lint.ts:300-310` stays for its own reason (a rejected import).
+
+**Advisory 3 (fixed).** `packages/llmwiki-kg/ts/src/core/lint/lint-stack.ts:83`: the doc comment above
+`export interface KgLintResult {` is back on its own lines; nothing else in that file changed.
+
+**Tests landed.** `test/services/ingest-job-lint-runs.test.ts` (T8a: one real ingest, the shipped wiki
+dimension and the shipped kg dimension each writing their own row — `threat-classifier`/`1`,
+`kg`/`corpus`/`KG_LINT_RULES_RUN`, `wiki`/`corpus`/`DISPATCHED_RULE_ENTRY_COUNT`, plus real clock pairs
+and no `reason` on `completed`); `test/dimensions/lint-run-outcome.test.ts` (T8c: `skipped-budget` with
+a reason naming the budget, `failed` with the thrown message, and `completed` with the `reason` KEY
+absent); `test/services/lint-run-reconciliation.test.ts` (T8d, above); and the file-authority pin in
+`test/services/ingest-job-dimensions.test.ts`, which now carries the row's literal clock pair under a
+frozen `Date` (only `Date` faked, so the corpus lint's budget stays real) rather than a `toMatchObject`.
+
+**RED legs, both restored before commit.** Leg A: with `corpus-lint.ts`'s recording replaced by a plain
+`return outcome`, T8a failed with the wiki corpus row missing from the ledger (the kg row and the
+classifier row still present) — quoted in the commit body. Leg B: with `lintRunSettlementOf`'s mapping
+neutralised to `{ outcome: "completed", findings: 0 }`, the budget skip failed
+(`expected 'completed' to be 'skipped-budget'`) and the thrown lint failed
+(`expected 'completed' to be 'failed'`). Both sites were restored with `git diff` confirming
+`corpus-lint.ts` clean, and the suites re-ran green.
+
+L7 — Owner approval received after L6, and the scope it added. Verbatim on the decision:
+
+> **Approved: option 1 — the two files are added to your surfaces** (packages/wiki/src/services/ingest/authority-lint-parity.test.ts, packages/wiki/src/services/ingest/authority-lint-tolerance.test.ts), **with one addition below.** Nothing else joins the list; if a third file turns out to be needed, stop and ask.
+
+The blocking evidence: Fix 1 gives the file-authority observation a ledger row, and four existing
+cases in those two files compared the two authorities' lint payloads BYTE FOR BYTE, so they failed on
+`lintRuns` alone (`file={"decision":"proceed","findings":[],"lintRuns":[{"dimension":"wiki","scope":
+"threat-classifier","rulesRun":1,…}]}` vs `row={"decision":"proceed","findings":[]}` — the row side's
+dimension there is a double that writes no row). The owner's reasoning, recorded because it is the
+rule this and any future parity pin must follow: *"byte-parity over a field that carries a real clock
+pair is a guarantee that can never hold. A test whose assertion is impossible is not stricter, it is
+dead — same class of defect as an invariant that cannot hold."*
+
+The three required parts, all applied in both files:
+1. `lintRuns` is DESTRUCTURED OUT explicitly (`const { lintRuns: fileRuns, ...fileRest } = …`), so the
+   exclusion is visible in the diff instead of looking like a field that never existed;
+2. every remaining assertion stays exactly as strict as before — verdict, findings, ids, ordering,
+   write effects — and the pre-existing lines are unchanged apart from the member under discussion;
+3. one POSITIVE assertion per file states the divergence by construction: the file authority records
+   exactly one row (`scope: "threat-classifier"`, `rulesRun: 1`, and on the marked document
+   `findings: 1`), and the row authority's double records none (`lintRuns` absent). A fixture that
+   started writing rows now goes red instead of being absorbed silently, and each comment points at
+   `test/services/ingest-job-lint-runs.test.ts` as where the row route's OWN row is pinned end to end.
+
+One further in-surface failure, fixed in-surface: the vocabulary scan at
+`packages/llmwiki-kg/ts/src/core/lint/lint-verdict.test.ts:218-219` forbids, among others,
+`\blintKgStack\b` in either ingest tree. The doc comment I had written for the new
+`kgDispatchedRuleEntries` accessor in `packages/wiki/src/dimensions/kg/index.ts` named that identifier
+("… the constant `@repo/kg` derives from the array `lintKgStack` walks"); it now reads "… the constant
+`@repo/kg` derives from `LINT_DETECTORS`, the array the Stack lint dispatches". The statement is MORE
+precise than before rather than removed, `foundation/src/lint-verdict.ts` and its test file were not
+touched, and the scan passes (10/10 in that suite).
+
+L8 — Independent acceptance review, one advisory: the S8 doc comment cites numbers no assertion pins.
+
+**The advisory.** `packages/wiki/src/services/ingest/jobs/types.ts:637-653` states this case's measured
+numbers (`sum 5, bucket 5`, and `sum 1, bucket 2` for the caller-classifier case), but
+`test/services/lint-run-reconciliation.test.ts` case (a) asserted only `rows[1].findings > 0` (`:161`)
+and `bucket === sum` (`:165`). An independent reproduction confirmed the run really does execute
+`[{threat-classifier,1},{corpus,4}] SUм 5 BUCKET 5 MALFORMED_COUNT 2`, yet a drift to `3/3` would still
+have passed that pair of assertions — the doc's `5` would then be a claim about an older build.
+
+**The fix, in `test/services/lint-run-reconciliation.test.ts` only.** The `Measurement` row type
+(`:112`) now carries `rulesRun`, `measured()` fills it from the run itself, and case (a) pins the two
+rows as VALUES in one `toEqual` — `{ scope: "threat-classifier", findings: 1, rulesRun: 1 }` and
+`{ scope: "corpus", findings: 4, rulesRun: DISPATCHED_RULE_ENTRY_COUNT }` — plus the totals in one
+more: `{ sum: measuredRun.sum, bucket: measuredRun.bucket }` against `{ sum: 5, bucket: 5 }`.
+`DISPATCHED_RULE_ENTRY_COUNT` is imported from `packages/wiki/src/linter/index.js`, so the corpus row
+pins the DERIVED constant and never the literal `17`. The existing `toHaveLength(2)` on
+`malformed-claim-citation` stays where it was. Cases (b) and (c) were not touched: the review
+confirmed both already pin their own numbers.
+
+**Why a structured pin rather than six scalar `toBe`s.** The first draft added one `toBe` per number
+and the ratchet refused it: `max-lines-per-function Arrow function has too many lines (43). Maximum
+alowed is 39. (test/services/lint-run-reconciliation.test.ts max-lines-per-function: 1 exceeds
+baseline 0; no frozen allowance ...)`. The describe callback's budget is 39 body lines with comments
+and blanks skipped (`eslint.config.mjs:278`), so the same numbers are pinned in two value assertions
+instead — stronger diagnostics than a scalar on drift, and the ratchet passes with no baseline entry
+and no disable. The removed scalar was the tautological `sum === rows[0] + rows[1]` (that is how
+`measured()` computes it); the pinned rows and the pinned sum enforce the same thing about the RECORD.
+
+**Non-vacuity, RED then GREEN, quoted.** With the expected sum changed `5` → `6`:
+`AssertionError: expected { sum: 5, bucket: 5 } to deeply equal { sum: 6, bucket: 5 }`
+(`+ "sum": 5` against `- "sum": 6`) and `Tests  1 failed | 2 passed (3)`. Restored to `5`:
+`Test Files  1 passed (1)` / `Tests  3 passed (3)`. The committed state is the restored one.
+
+**Delivery.** Folded into commit 2 by `git commit --amend` — the delivery stays at exactly two commits,
+`d9b5df68` was not rewritten and no third commit was added. No source file was touched.

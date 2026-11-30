@@ -973,11 +973,16 @@ function observationOf(reviewed: ReviewedFindings, lintRuns: readonly LintRun[] 
  * `stack-authority.ts` refuses to create.
  *
  * @param findings - The classifier's report over this run's own document, in its own order.
+ * @param lintRuns - The ledger row the CALLER's classifier site wrote about its own run, or absent
+ *   when that site recorded nothing. Passed through rather than rebuilt: the row's clock, count and
+ *   outcome belong to the site that measured them, and this function's job is only to hand them to
+ *   the same assembly the row-backed path uses. When it is absent the observation is byte-identical
+ *   to what this route answered before the ledger existed.
  * @returns The observation the run carries, `proceed` or not, always present.
  */
-export function classifierLintObservation(findings: readonly LintResult[]): IngestLintObservation {
+export function classifierLintObservation(findings: readonly LintResult[], lintRuns: readonly LintRun[] = []): IngestLintObservation {
   const report = stampClassifierFindings(findings);
-  return observationOf({ findings: report, eligible: eligibleOf(report), stamped: undefined });
+  return observationOf({ findings: report, eligible: eligibleOf(report), stamped: undefined }, lintRuns);
 }
 
 /**

@@ -129,14 +129,24 @@ async function sourcesOf(root: string): Promise<readonly string[]> {
  * `LintResult[]`, the `id` is a stamp the row-backed path adds at runtime, and a comparison that
  * only compiles one way would be a comparison of types rather than of payloads.
  *
+ * `lintRuns` is removed with the SAME explicitness, and it is a second field that cannot be equal
+ * rather than a field this comparison stopped caring about: a ledger row carries the real clock pair
+ * of the run that wrote it (`services/ingest/jobs/types.ts`), so two runs of the SAME authority
+ * differ there, and the two authorities record at different sites by construction -- the file
+ * authority's own `writeAsFiles` versus the row authority's wiki dimension. Every case that removes
+ * it asserts what each side's `lintRuns` actually is, so the divergence stays a stated fact instead
+ * of an omission.
+ *
  * @param outcome - What one authority reported.
- * @returns The observation's JSON, with any `id` field removed from every finding.
+ * @returns The observation's JSON, minus every finding `id` and minus `lintRuns`.
  */
 function withoutStackScopedId(outcome: IngestSourceOutcome): string {
-  const payload = JSON.parse(JSON.stringify(outcome.lint ?? null)) as
-    | { decision?: string; findings: { id?: string }[] }
-    | null;
-  for (const finding of payload?.findings ?? []) delete finding.id;
+  const { lintRuns: _runs, ...payload } = (JSON.parse(JSON.stringify(outcome.lint ?? null)) ?? {}) as {
+    decision?: string;
+    findings: { id?: string }[];
+    lintRuns?: unknown;
+  };
+  for (const finding of payload.findings ?? []) delete finding.id;
   return JSON.stringify(payload);
 }
 
@@ -146,14 +156,27 @@ describe("one document, two authorities, one observation (S2)", () => {
 
     const fileOutcome = await ingestAsFile(fileRoot, clean);
     const { outcome: rowOutcome, commits } = await ingestAsRow(rowRoot, clean);
-    const filePayload = JSON.stringify(fileOutcome.lint);
+    // The per-run ledger is DESTRUCTURED OUT here rather than ignored: it cannot be equal, because a
+    // row carries the real clock pair of the run that wrote it and the two authorities record at
+    // different sites. What each side's ledger IS is asserted below, so this exclusion states a fact.
+    const { lintRuns: fileRuns, ...fileRest } = fileOutcome.lint ?? {};
+    const { lintRuns: rowRuns, ...rowRest } = rowOutcome.lint ?? {};
+    const filePayload = JSON.stringify(fileRest);
 
     // Both authorities REPORTED an observation: the file route used to report none at all.
     expect(fileOutcome.lint, `file=${filePayload}`).toBeDefined();
-    expect(filePayload, `file=${filePayload}\nrow=${JSON.stringify(rowOutcome.lint)}`).toBe(
-      JSON.stringify(rowOutcome.lint),
-    );
+    expect(filePayload, `file=${JSON.stringify(fileRest)}\nrow=${JSON.stringify(rowRest)}`).toBe(JSON.stringify(rowRest));
     expect(filePayload).toBe('{"decision":"proceed","findings":[]}');
+    // THE DIVERGENCE, asserted instead of absorbed. The file authority classifies the document
+    // itself, so it records that run: one row, the classifier's own scope and its single entry.
+    expect(fileRuns?.map((run) => ({ scope: run.scope, rulesRun: run.rulesRun }))).toEqual([
+      { scope: "threat-classifier", rulesRun: 1 },
+    ]);
+    // The row authority's dimension here is a DOUBLE in `./service.fixtures.ts`, and a double writes
+    // no row -- so its ledger is absent, which is what an ingest whose sites wrote nothing records.
+    // A fixture that started writing rows would fail HERE rather than pass silently. Where the row
+    // route's OWN row is pinned end to end: `test/services/ingest-job-lint-runs.test.ts`.
+    expect(rowRuns).toBeUndefined();
     expect(await sourcesOf(fileRoot)).toHaveLength(1);
     expect(commits).toEqual(["wiki"]);
   }, 60_000);
@@ -172,6 +195,13 @@ describe("one document, two authorities, one observation (S2)", () => {
     expect(withoutStackScopedId(fileOutcome), `file=${JSON.stringify(fileOutcome.lint)}`).toBe(
       withoutStackScopedId(rowOutcome),
     );
+    // The ledger halves again, on the case where the payload is NOT empty: the file authority records
+    // its own classifier run with the count of what it found, and the row authority's double records
+    // nothing. Same divergence, same reason, asserted rather than dropped.
+    expect(fileOutcome.lint?.lintRuns?.map((run) => ({ scope: run.scope, findings: run.findings }))).toEqual([
+      { scope: "threat-classifier", findings: 1 },
+    ]);
+    expect(rowOutcome.lint?.lintRuns).toBeUndefined();
     // The withheld field is withheld from ONE side only: a minted id on either side, or a missing
     // one on the row side, fails here instead of passing as a tidy comparison.
     expect(JSON.stringify(rowOutcome.lint)).toContain('"id":"wf:');
@@ -235,8 +265,18 @@ describe("a classifier that answers undefined (S5 regression pin)", () => {
     );
 
     // The whole observable payload, so "did not throw" is not the only claim: the run COMPLETED.
-    expect(JSON.stringify(tolerated.lint)).toBe(JSON.stringify(empty.lint));
-    expect(JSON.stringify(tolerated.lint)).toBe('{"decision":"proceed","findings":[]}');
+    // `lintRuns` is destructured out because its clock pair is a real measurement of two different
+    // runs, and asserted below instead: BOTH sides classify, so both record one classifier row.
+    const { lintRuns: toleratedRuns, ...toleratedRest } = tolerated.lint ?? {};
+    const { lintRuns: emptyRuns, ...emptyRest } = empty.lint ?? {};
+    expect(JSON.stringify(toleratedRest)).toBe(JSON.stringify(emptyRest));
+    expect(JSON.stringify(toleratedRest)).toBe('{"decision":"proceed","findings":[]}');
+    expect(toleratedRuns?.map((run) => ({ scope: run.scope, findings: run.findings }))).toEqual([
+      { scope: "threat-classifier", findings: 0 },
+    ]);
+    expect(emptyRuns?.map((run) => ({ scope: run.scope, findings: run.findings }))).toEqual([
+      { scope: "threat-classifier", findings: 0 },
+    ]);
     expect(tolerated.result.writeStatus).toBe(empty.result.writeStatus);
     expect(await sourcesOf(toleratedRun.root)).toHaveLength(1);
   }, 60_000);

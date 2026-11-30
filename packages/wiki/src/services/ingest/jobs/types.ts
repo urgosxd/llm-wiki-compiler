@@ -685,13 +685,30 @@ export interface JobLintState {
    * `findingsByThreat` or from a dimension list -- that inference is precisely the fact nobody can
    * derive today, and a site that cannot say what it ran writes NO row rather than a guessed one.
    *
-   * ## The reconciliation that does NOT hold by construction
+   * ## The reconciliation that does NOT hold, MEASURED
    *
-   * `Σ lintRuns[d].findings === byDimension[d].findingCount` is NOT asserted anywhere in the producer,
-   * and it does not hold in general: `mergeCorpusFindings` drops exact duplicates across runs (one
-   * malformed citation reaches the record from both the classifier and the corpus walk), so a
-   * dimension's findings across its runs can exceed what the record counted. Each row states what its
-   * own run produced; the record's count states what survived de-duplication.
+   * `Σ lintRuns[d].findings === byDimension[d].findingCount` is NOT an invariant of this record, it is
+   * asserted nowhere, and it must not be: three real ingests were measured
+   * (`test/services/lint-run-reconciliation.test.ts`).
+   *
+   *   - A caller-supplied `classifyThreats` is a lint that records NO row -- the coordinator asks it
+   *     before any dimension commits, and it is not one of the three sites above -- so its findings are
+   *     in the bucket and absent from the sum. Measured: sum `1`, bucket `2`. THE SUM IS LESS, and this
+   *     is the case that breaks the equality.
+   *   - One malformed citation reaches the record from two doors, the document-scoped classifier and the
+   *     corpus walk, and nothing collapses them: `mergeCorpusFindings` drops only findings whose rule,
+   *     file, line, message and threat all match, and the two doors report different files. Measured:
+   *     sum `5`, bucket `5`, with `malformed-claim-citation` listed twice on the wiki page. **The
+   *     invariant is satisfied and the data is wrong** -- the panel counts one malformed citation as
+   *     two, which is the defect class an equality of totals structurally cannot detect.
+   *   - The file-authority route does NOT break it, although it was expected to: `byDimension` is built
+   *     FROM the findings (`byDimensionOf`), so a route whose classifier found something carries the
+   *     matching bucket. Measured: sum `1`, bucket `1`.
+   *
+   * What a reader may rely on instead: each row states what ITS OWN run produced, and the bucket states
+   * what the record counted after folding, which only ever removes findings. So the sum is a LOWER floor
+   * on nothing -- it is a per-run measurement -- and a sum below the bucket means a lint ran outside the
+   * recorded sites, never that a row is wrong.
    */
   readonly lintRuns?: readonly LintRun[];
 }

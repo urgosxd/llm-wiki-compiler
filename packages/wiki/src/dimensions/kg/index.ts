@@ -895,11 +895,18 @@ function portFindings(findings: readonly KgIdentifiedFinding[]): readonly LintRe
 /**
  * How many detectors one Stack lint dispatches, or `undefined` when the registry cannot answer.
  *
- * Guarded because a LEDGER ROW IS A REPORT and a report may never be the reason an ingest fails: a
- * read that threw here would fail a commit whose graph rows were already written, turning a `kg`
- * finding-count into a lost ingest. `@repo/kg` always exports this (`lint-stack.ts` derives it from the
- * array it walks), so the guard only fires for a caller that replaced the module wholesale -- and such
- * a caller gets NO row rather than a fabricated count.
+ * Guarded, and the guard is NOT protection against a throw from the `@repo/kg` registry: `lint-stack.ts`
+ * derives this from the array it walks, so a live binding is a plain number. It protects the ONE case
+ * that matters here, MEASURED rather than assumed -- a suite that replaces `@repo/kg` wholesale with a
+ * factory omitting this name. Vitest's mock proxy THROWS on an export the factory did not return
+ * (`No "KG_LINT_RULES_RUN" export is defined on the "@repo/kg" mock`), it does not answer `undefined`,
+ * so removing this `try/catch` failed seven cases across `test/dimensions/kg-dimension.test.ts` and
+ * `test/dimensions/kg-core-ontology-flow.test.ts` -- see `odd/tasks/lint-run-ledger.md` L6.
+ *
+ * A LEDGER ROW IS A REPORT and a report may never be the reason an ingest fails: a read that threw here
+ * would fail a commit whose graph rows were already written, turning a `kg` finding-count into a lost
+ * ingest. Such a caller gets NO row rather than a fabricated count, and the findings and the report are
+ * unaffected.
  *
  * @returns The dispatched-entry count, or `undefined` when it could not be read.
  */
@@ -910,6 +917,22 @@ function dispatchedRuleEntries(): number | undefined {
     return undefined;
   }
 }
+
+/**
+ * How many rule entries one Stack lint dispatches, for a reader that may not name `@repo/kg`.
+ *
+ * DERIVED, never written as a number: it answers {@link dispatchedRuleEntries}, which reads the
+ * constant `@repo/kg` derives from `LINT_DETECTORS`, the array the Stack lint dispatches. Exposed
+ * because the ledger row's
+ * `rulesRun` is this dimension's own fact, and a wiki-side consumer (a test under `test/`, which the
+ * boundary gate forbids from naming the KG package at all) must compare against the derivation
+ * instead of pinning a literal that drifts the first time a detector is added.
+ *
+ * An ACCESSOR and not a re-exported constant, MEASURED: a module-scope `export const ... =
+ * KG_LINT_RULES_RUN` throws for every caller that replaces `@repo/kg` wholesale, because vitest's mock
+ * proxy raises on an absent export at ACCESS time -- the same failure the guard above documents.
+ */
+export const kgDispatchedRuleEntries = dispatchedRuleEntries;
 
 /**
  * The findings this dimension's own lint reports over the state its compile just wrote.
@@ -1041,9 +1064,7 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
         // would be a timestamp around a no-op. Also ABSENT when the detector count could not be read.
         // `completed` with no reason, because a stack lint cannot outlive a budget and a throw here
         // fails the run instead of settling it.
-        ...(findings === undefined || rulesRun === undefined
-          ? {}
-          : { lintRun: lintRunOf({ dimension: "kg", scope: "corpus", rulesRun }, lintStartedAt, { outcome: "completed", findings: findings.length }) }),
+        ...(findings === undefined || rulesRun === undefined ? {} : { lintRun: lintRunOf({ dimension: "kg", scope: "corpus", rulesRun }, lintStartedAt, { outcome: "completed", findings: findings.length }) }),
       };
     },
 

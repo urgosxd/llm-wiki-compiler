@@ -175,16 +175,50 @@ const OBSERVED_NOTHING = {
 } as const;
 
 /**
+ * The instant the file-authority case freezes `Date` at, so its ledger row is a literal.
+ *
+ * Only `Date` is faked (`vi.useFakeTimers({ toFake: ["Date"] })`), so the run's own timers -- the
+ * corpus lint's budget among them -- stay real. A frozen instant is what keeps the whole-record pin
+ * EXACT: the alternative, a timestamp read from the record and compared against itself, asserts
+ * nothing.
+ */
+const FILES_ROUTE_INSTANT = "2024-05-01T10:00:00.000Z";
+
+/**
  * The same aggregate on the FILE authority, whose `byDimension` is EMPTY.
  *
  * That route runs no dimension and reports none (`writeAsFiles` answers a `lint` and no dimension
  * report), so no dimension has a measurement here. An absent key means UNKNOWN - never "did not
  * run": a route that knows a dimension did not run says so with `skippedReason` on a present key.
+ *
+ * `lintRuns` is NOT inherited from {@link OBSERVED_NOTHING}: the classifier on this route records
+ * itself (`writeAsFiles`), so the record carries the one row that run wrote. The case below freezes
+ * the clock at {@link FILES_ROUTE_INSTANT} and the row is pinned member for member, because a
+ * varying timestamp is what would turn this whole-record `toEqual` into a `toMatchObject`.
  */
 const OBSERVED_NOTHING_AS_FILES = {
   ...OBSERVED_NOTHING,
   byDimension: {},
   findingsByDimension: {},
+  lintRuns: [
+    {
+      // The classifier's own dimension: `CLASSIFIER_DIMENSION`, which is why this row is `wiki` and
+      // why its finding could never form a verdict.
+      dimension: "wiki",
+      scope: "threat-classifier",
+      // ONE dispatched rule entry: the classifier is one pass, not a list.
+      rulesRun: 1,
+      startedAt: FILES_ROUTE_INSTANT,
+      endedAt: FILES_ROUTE_INSTANT,
+      // Zero because the clock is frozen, and a real subtraction either way: `lintRunOf` reads the
+      // exit instant itself, so this is `endedAt - startedAt` from one pair and never a constant.
+      durationMs: 0,
+      // Nothing was found over this document, which is a measurement and not an omission.
+      findings: 0,
+      outcome: "completed",
+      // No `reason`: only a run that did not complete carries one.
+    },
+  ],
 } as const;
 
 beforeEach(() => {
@@ -194,6 +228,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   // Every scratch root this suite created, removed here so no run leaves state in the temp dir.
   await releaseScratchRoots();
@@ -383,6 +418,28 @@ function expectReportedRun(
   });
 }
 
+/**
+ * The ledger row the FILE-AUTHORITY route owes, asserted member by member.
+ *
+ * The classifier ran over the document, so the ledger has to carry its run: an EMPTY `lintRuns`
+ * states "lint did not run" (`types.ts`), which is the one thing this route proves false. Exactly
+ * one row, because this route invokes one lint -- stated as the expected list rather than as a
+ * length, so a second row would name itself in the failure.
+ *
+ * @param settled - The settled job, whose `lint` the case above has already pinned.
+ */
+function expectClassifierRunOf(settled: IngestJob | undefined): void {
+  const runs = settled?.lint?.lintRuns ?? [];
+  expect(
+    runs.map((run) => ({ dimension: run.dimension, scope: run.scope, rulesRun: run.rulesRun })),
+  ).toEqual([{ dimension: "wiki", scope: "threat-classifier", rulesRun: 1 }]);
+  // The row's own report of its run: nothing was found over this document, which is a measurement and
+  // not an omission, and a completed run carries no reason at all.
+  expect(
+    runs.map((run) => ({ findings: run.findings, outcome: run.outcome, reason: "reason" in run })),
+  ).toEqual([{ findings: 0, outcome: "completed", reason: false }]);
+}
+
 describe("the lint phase a settled job carries (S2)", () => {
   it("records the refusing verdict, its threat counts and that it blocked", async () => {
     const commits: DimensionName[] = [];
@@ -431,12 +488,17 @@ describe("the lint phase a settled job carries (S2)", () => {
   it("carries the observation the file-authority route made", async () => {
     // No database configured, so the source lands on disk through `ingestAsFiles` and no dimension
     // runs -- and that route classifies too, so the record carries what it saw over the document
-    // instead of leaving a write path nobody looked at.
+    // instead of leaving a write path nobody looked at. AND it records that run: the classifier on
+    // this route writes its own ledger row, because `lintRuns: []` would state that lint did not run
+    // here, which is the one thing this case proves false.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(FILES_ROUTE_INSTANT));
     const { registry, jobId } = await runJob([dimensionNamed("wiki")], undefined, "file");
     const settled = registry.get(jobId);
 
     expect(settled?.ingest.status).toBe("succeeded");
     expect(settled?.lint).toEqual(OBSERVED_NOTHING_AS_FILES);
+    expectClassifierRunOf(settled);
   }, 30_000);
 });
 
