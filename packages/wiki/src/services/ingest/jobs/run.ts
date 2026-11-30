@@ -528,8 +528,10 @@ function dimensionLintStateOf(
     findingsByThreat: findingsByThreatOf(findings),
     // UNCONDITIONAL, for every dimension this build writes: a state this build produced never leaves
     // the completeness of its own counts to be inferred from the member's absence, because absence is
-    // reserved for the RECORD's age (see `DimensionLintState.measurement`).
-    measurement: measurementOf(notMeasured),
+    // reserved for the RECORD's age (see `DimensionLintState.measurement`). The skip decision travels
+    // WITH the not-measured outcome so the branch can tell "did not run" from "ran and measured" —
+    // passing the not-measured outcome alone answered `complete` for a skipped dimension.
+    measurement: measurementOf({ skipped, notMeasured }),
     blocked: refused && eligibleOf(findings).length > 0,
     ...(skipped === undefined ? {} : { skippedReason: skipped }),
   };

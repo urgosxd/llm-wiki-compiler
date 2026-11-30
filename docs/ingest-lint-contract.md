@@ -1001,7 +1001,7 @@ never zero (`types.ts:528`, and the field it documents), and the record's presen
 
 - Both new members are **optional**, and they were added beside the four aggregate members, whose
   meaning is unchanged, so an old client reads this record as it always did.
-- `DimensionLintState` (`types.ts:259-351`) is `{ findingCount, findingsByThreat, measurement?,
+- `DimensionLintState` (`types.ts:259-354`) is `{ findingCount, findingsByThreat, measurement?,
   blocked, skippedReason? }`. There is **no per-dimension `verdict`**, and there will not be one: it
   does not exist in the process. `measurement` is where a dimension's OWN counts say whether they are
   a complete measurement (see the section below); it is the only completeness claim on this record.
@@ -1065,11 +1065,11 @@ completeness claim**, and a client holding only a page reads the state it belong
   where the truth is that nothing looked. A dimension that ran and found nothing keeps its page, and
   it is empty because there is nothing to list.
 - **Ordering happens in the PRODUCER, before the cap, and the two are one operation**
-  (`findingsPageOf`, `run.ts:668-674`): threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule`
+  (`findingsPageOf`, `run.ts:670-675`): threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule`
   ascending, then `file` ascending, every comparison by CODE UNIT and never by
   `localeCompare`. A client that sorts a capped list is not showing the most severe N — it is showing
   the first N that arrived, then sorted, and the rest were dropped before anything could order them.
-- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `run.ts:584`), applied to the head of
+- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `run.ts:586`), applied to the head of
   the ORDERED list, and it is the only bound on what a single job can add to `wiki.ingest_job.payload`:
   that table has no TTL, no row cap and no byte cap (`job-store.ts`, `reaper.ts`). 200 rather than 50
   because the real job that motivated the field carries 118 findings, which must arrive whole.
@@ -1157,42 +1157,50 @@ default absorbs a corpus ~7,5x larger than the measured one. **That figure is a 
 ceiling** — see the caveat in `odd/tasks/wiki-corpus-lint-after-compile.md` — so a real corpus CAN
 exhaust this budget, which is why it is overridable.
 
-**`measurement` is the representation, and it has THREE states.** It is a member of
-`byDimension[d]` — `DimensionLintState.measurement` (`types.ts:342`) — and it sits there BESIDE
+**`measurement` is the representation, and it has FOUR states.** It is a member of
+`byDimension[d]` — `DimensionLintState.measurement` (`types.ts:349`) — and it sits there BESIDE
 `findingCount` and `findingsByThreat` because those are the numbers it qualifies: a panel reads
 `byDimension[d].findingCount` and never touches a page, so a status that lived on the page would be
 read by nobody who draws the count, and a floor could be drawn as if it were exact. The page derives
 its `findings`/`omittedCount` from the SAME stamped set, so one member states the completeness of
-both. Its type is `DimensionMeasurement` (`types.ts:468-470`):
+both. Its type is `DimensionMeasurement` (`types.ts:482-485`):
 
 ```ts
 export type DimensionMeasurement =
   | { readonly status: "complete" }
-  | ({ readonly status: "not-measured" } & DimensionNotMeasured);
+  | ({ readonly status: "not-measured" } & DimensionNotMeasured)
+  | { readonly status: "not-run" };
 ```
 
 with `DimensionNotMeasured` = `{ reason: "lint-failed" | "lint-timeout"; detail: string }`
-(`packages/wiki/src/dimensions/outcome.ts:69-83`). It is **not** a `skippedReason`, and the two are
-different unions on purpose: `skippedReason` means the dimension DID NOT RUN, so a skipped dimension
-carries no page at all and its zero counts come from nothing looking, while `not-measured` means the
-dimension RAN, committed, kept its findings, and its linter did not complete. Folding it into the
-skip union would state a falsehood ("this dimension never ran") and would re-use an operator
+(`packages/wiki/src/dimensions/outcome.ts:69-83`), `detail` REQUIRED: a `not-measured` state without
+one would be an empty page without a stated reason. `not-measured` is **not** a `skippedReason`, and
+the two are different unions on purpose: `skippedReason` means the dimension DID NOT RUN, so a skipped
+dimension carries no page at all and its zero counts come from nothing looking, while `not-measured`
+means the dimension RAN, committed, kept its findings, and its linter did not complete. Folding it
+into the skip union would state a falsehood ("this dimension never ran") and would re-use an operator
 vocabulary whose every member already means something else. `detail` is bounded and carries the
 caught message or the exhausted budget, never a stack trace.
 
-Where a `skippedReason` and a `measurement` coexist on one state — a dimension that did not run still
-gets a state from this build — **the reason is what a client renders**: the status only says those
-zero counts are final.
+**`not-run` carries NO reason and NO detail.** `skippedReason` is a member of the SAME state
+(`DimensionLintState`), so a reason repeated here would be the second place answering one question —
+the duplicate this shape exists to remove. The arm states one thing: the dimension did not run, so do
+not read the counts beside it as a measurement. One reason, one place.
 
 The member on the state is OPTIONAL — `readonly measurement?: DimensionMeasurement;`
-(`DimensionLintState`, `types.ts:259-351`) — and the three states, with what a client renders for
+(`DimensionLintState`, `types.ts:259-354`) — and the FOUR states, with what a client renders for
 each:
 
 | `measurement` on `byDimension[d]` (`DimensionLintState`) | what it states | what a client renders |
 | --- | --- | --- |
-| ABSENT | the record PREDATES the field. UNKNOWN: nothing here answers the question | an unknown measurement — never "complete", never a clean page |
-| `{ status: "complete" }` | the dimension's lint finished; the counts are a full measurement | the counts, as a measurement |
+| ABSENT | the record PREDATES the field. UNKNOWN: nothing here answers the question. It NEVER means "did not run" | an unknown measurement — never "complete", never a clean page |
+| `{ status: "not-run" }` | the dimension did NOT RUN; `skippedReason` on this same state says why | did not run, with the `skippedReason` — never a measured zero |
+| `{ status: "complete" }` | the dimension RAN and its lint finished; the counts are a full measurement | the counts, as a measurement |
 | `{ status: "not-measured", reason, detail }` | the dimension RAN and its corpus measurement did not complete; the counts are a FLOOR | NOT MEASURED, with `reason` and `detail` |
+
+`complete` is reachable only from a run that HAPPENED: the branch that builds this member takes the
+skip decision as well as the not-measured outcome (`measurementOf`, `corpus-report.ts:144`), and a
+skipped dimension short-circuits to `not-run` before either counting arm is reached.
 
 **Absence is its own state, not a missing value.** An absent `measurement` is the same kind of
 statement as an absent `byDimension` on the same record: **this record PREDATES the field, not this
@@ -1206,21 +1214,22 @@ make this type lie about those records or make reading one produce an invalid va
 worse than the failure the required member was guarding against. The member is optional because OLD
 records never carry it, never because a record THIS build writes may omit it: every state the
 producer builds carries it (`dimensionLintStateOf`, `run.ts:519`, which stamps
-`measurement: measurementOf(notMeasured)` at `:532` for every dimension it writes), through
-`measurementOf` (`corpus-report.ts:121`). The page constructor beside it (`findingsPageOf`,
-`run.ts:668`) sets no status at all, which is why there is exactly one home.
+`measurement: measurementOf({ skipped, notMeasured })` at `:534` for every dimension it writes),
+through `measurementOf` (`corpus-report.ts:144`). The page constructor beside it (`findingsPageOf`,
+`run.ts:670`) sets no status at all, which is why there is exactly one home.
 
-The danger a required member guarded against is real, and the three-state shape is what makes it
+The danger a required member guarded against is real, and the four-state shape is what makes it
 survivable across old records rather than the requirement: a client that ignores a member it does not
-know drops the status, and a dropped status reads as a measured page. With three states, no `complete`
+know drops the status, and a dropped status reads as a measured page. With four states, no `complete`
 claim exists where none was made, and the count beside an absent member is documented above as a
 floor. What no shape can do is decide for a reader who chooses not to look, which is why ABSENT is
 spelled UNKNOWN here, in those words.
 
-**`{ status: "complete" }` is the only spelling of "this dimension measured"**, and the `status`
-discriminant is the only way to reach a reason: a reader that handles `complete` cannot read one off
-that member, and one that handles `not-measured` must carry the reason instead of inventing a clean
-page.
+**`{ status: "complete" }` is the only spelling of "this dimension measured"**, it is reachable ONLY
+from a run that happened (a skipped dimension is `not-run`), and the `status` discriminant is the only
+way to reach a reason: a reader that handles `complete` cannot read one off that member, one that
+handles `not-measured` must carry the reason instead of inventing a clean page, and one that handles
+`not-run` must render the `skippedReason` beside it.
 
 **What a `not-measured` state's counts mean: a FLOOR.** `byDimension[d].findingCount` and the page
 that lists the same stamped set carry only the findings that were actually produced (the

@@ -280,19 +280,22 @@ export interface DimensionLintState {
    * dimension never ran, which is false, and it would re-use a union whose every member already has a
    * meaning that would then be wrong.
    *
-   * ## Where it coexists with `skippedReason`, the reason is read FIRST
+   * ## A dimension that did not run says `not-run`, and `skippedReason` is the ONE reason
    *
-   * A dimension that did not run still gets a state from this build, so a `skippedReason` can sit
-   * beside a `{ status: "complete" }` here: no post-commit lint runs for a dimension that ran
-   * nothing, so its counts (zero) are final, and finality is all `complete` claims. It claims nothing
-   * about a corpus — a dimension that did not run searched none — so the REASON is what a client
-   * renders, and it is on this same object, where the count and the status already are.
+   * A dimension that did not run still gets a state from this build, and its `skippedReason` says
+   * why. The status beside it is `not-run` and can never be `complete`: `complete` is reserved for a
+   * run that HAPPENED, so a skipped dimension cannot be rendered as "measured, 0 findings" — the
+   * exact inversion this arm removes. The `not-run` arm carries NO reason and NO detail, because
+   * `skippedReason` is already on this same object: one reason, one place, and duplicating it here
+   * would be the second source of truth this shape exists to remove. The status only says *do not
+   * read the counts beside it as a measurement*.
    *
-   * ## `detail` is bounded, and is never a stack trace
+   * ## `detail` is bounded, is never a stack trace, and is REQUIRED on its arm
    *
    * It is the caught message or the exhausted budget, reduced to one bounded line: this record
    * travels in a job payload with no size bound, and a stack is the part of an error nobody acts on
-   * from there.
+   * from there. It is required, not optional: a `not-measured` state without a detail would be an
+   * empty page without a stated reason, which the requirement forbids.
    *
    * ## On a `not-measured` state the counts above are a FLOOR, not a corpus measurement
    *
@@ -306,14 +309,17 @@ export interface DimensionLintState {
    *
    * An absent `measurement` is THE SAME KIND OF STATEMENT AS AN ABSENT `byDimension` -- this record
    * PREDATES THE FIELD, not this page is clean. It is a fact about the record's AGE and never about
-   * the dimension the member would have qualified. So this member has three states, and a renderer
+   * the dimension the member would have qualified. So this member has FOUR states, and a renderer
    * must not spell them alike:
    *
    *   - ABSENT: the build that wrote the record predates the member, so nothing on it answers this
    *     question. It is UNKNOWN. Rendering it as `{ status: "complete" }`, or as a count worth
-   *     trusting, claims a measurement nobody made.
-   *   - `{ status: "complete" }`: the dimension's lint finished, and the counts beside it are a full
-   *     measurement.
+   *     trusting, claims a measurement nobody made. Absence never means "did not run": that is
+   *     spelled below, precisely because a reader cannot decide it from a missing member.
+   *   - `{ status: "not-run" }`: the dimension did not run, and `skippedReason` on this same state
+   *     says why. The counts beside it are zeros nothing looked for.
+   *   - `{ status: "complete" }`: the dimension RAN and its lint finished, so the counts beside it
+   *     are a full measurement. This arm is reachable only from a run that happened.
    *   - `{ status: "not-measured", reason, detail }`: the dimension ran and its corpus measurement
    *     did not complete, so the counts beside it are a FLOOR.
    *
@@ -327,17 +333,18 @@ export interface DimensionLintState {
    *
    * The danger a required member guarded against has not gone away -- an OPTIONAL member is what a
    * client that ignores unknown members drops, and a dropped status reads as a measured count -- and
-   * the three-state shape is what makes that danger SURVIVABLE across old records: a consumer that
+   * the four-state shape is what makes that danger SURVIVABLE across old records: a consumer that
    * ignores the member sees no `complete` claim where none was made, and the count beside it is
    * already documented as a floor rather than a corpus total. What no shape can do is decide for a
    * reader who chooses not to look, which is why ABSENT is spelled UNKNOWN here, in those words.
    *
    * ## Closed by `status`, so a state cannot be misread once one is present
    *
-   * `{ status: "complete" }` is the only spelling of "this dimension measured", and the `status`
-   * discriminant is the only way to reach a reason: a reader that handles `complete` cannot read one
-   * off that member, and one that handles `not-measured` must carry the reason instead of inventing a
-   * clean count.
+   * `{ status: "complete" }` is the only spelling of "this dimension measured", and it is reachable
+   * only from a run that happened — a skipped dimension is `not-run`, so the counting arm cannot be
+   * reached by omission. The `status` discriminant is also the only way to reach a reason: a reader
+   * that handles `complete` cannot read one off that member, and one that handles `not-measured`
+   * must carry the reason instead of inventing a clean count.
    */
   readonly measurement?: DimensionMeasurement;
   /**
@@ -454,20 +461,28 @@ export interface DimensionFindingsPage {
 }
 
 /**
- * Whether one dimension's page is a complete measurement, or why it could not be one.
+ * Whether one dimension's counts are a complete measurement, why they are a floor, or why nothing was
+ * measured at all.
  *
  * Closed by `status`, so a reader that handles `complete` cannot accidentally read a reason off it and
- * one that handles `not-measured` must carry the reason instead of inventing a clean page. The
+ * one that handles `not-measured` must carry the reason instead of inventing a clean count. The
  * `not-measured` arm is {@link DimensionNotMeasured} intersected with the discriminant, so the wire
- * vocabulary for WHY it is missing has exactly one home (`dimensions/outcome.ts`).
+ * vocabulary for WHY a measurement is missing has exactly one home (`dimensions/outcome.ts`), and its
+ * `detail` stays REQUIRED.
  *
- * An ABSENT member is a third state this union does not spell, because every arm here is something a
- * producer WRITES: absence is a fact about the RECORD's age, and it is documented on
- * {@link DimensionLintState.measurement} as UNKNOWN.
+ * ## `not-run` carries no reason and no detail, on purpose
+ *
+ * `skippedReason` is already a member of the state that carries this union
+ * ({@link DimensionLintState}), so a reason here would be the second place that answers one question
+ * — the defect this whole shape exists to remove. The arm states one thing only: this dimension did
+ * not run, so do not read the counts beside it as a measurement. WHY it did not run is on
+ * `skippedReason`, and the status outranks it in one direction only: when a dimension did not run,
+ * `not-run` wins over any not-measured report, because a dimension that ran nothing measured nothing.
  */
 export type DimensionMeasurement =
   | { readonly status: "complete" }
-  | ({ readonly status: "not-measured" } & DimensionNotMeasured);
+  | ({ readonly status: "not-measured" } & DimensionNotMeasured)
+  | { readonly status: "not-run" };
 
 /**
  * The lint phase's own outcome, carried on a job whenever a classifier OBSERVED the run.

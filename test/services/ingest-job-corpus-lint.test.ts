@@ -221,3 +221,25 @@ describe("the measurement status sits BESIDE the count, in the same object (S5)"
     expect(predating.measurement?.status ?? "unknown").not.toBe("complete");
   });
 });
+
+describe("every state this build writes carries the member, skipped or not (S5)", () => {
+  it("stamps `measurement` on each state the run writes, including a dimension that did not run", async () => {
+    // The producer stamps UNCONDITIONALLY, and a probe that reads one dimension cannot show it. This
+    // reads every state the run wrote: the one that ran and the one the switch excluded. Under
+    // `not-run` that unconditional stamp is honest — the skipped state says it did not measure — which
+    // is why the stamp and the fourth state are the same decision.
+    vi.stubEnv("LLMWIKI_DIMENSIONS", "wiki");
+    const lint = lintOf(jobOf(await runJob([dimensionNamed("wiki")])));
+    const states = Object.entries(lint.byDimension ?? {}) as [string, DimensionLintState][];
+
+    // One state per known dimension, so the loop below is not vacuous.
+    expect(states.length).toBeGreaterThan(1);
+    for (const [name, entry] of states) {
+      expect(Object.hasOwn(entry, "measurement"), name).toBe(true);
+      expect(entry.measurement, name).toBeDefined();
+    }
+    // The skipped state is the arm this probe exists for, and it states the absence of a measurement.
+    expect(lint.byDimension?.kg?.skippedReason).toBe("disabled");
+    expect(lint.byDimension?.kg?.measurement).toStrictEqual({ status: "not-run" });
+  }, 30_000);
+});

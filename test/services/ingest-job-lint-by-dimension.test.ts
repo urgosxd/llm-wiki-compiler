@@ -50,6 +50,10 @@ import type {
   JobLintState,
 } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import type { DimensionName } from "../../packages/wiki/src/dimensions/types.js";
+import { measurementOf } from "../../packages/wiki/src/services/ingest/jobs/corpus-report.js";
+
+/** A measurement the dimension ran and did not complete — the arm a skip must OUTRANK (S5). */
+const LOST_MEASUREMENT = { reason: "lint-failed" as const, detail: "the corpus reader exploded" };
 
 /** The lint record a settled job carries, or a named failure instead of a vague one. */
 function lintOf(job: IngestJob | undefined): JobLintState {
@@ -217,8 +221,11 @@ describe("a bucket states whether its dimension ran at all", () => {
       findingCount: 0, findingsByThreat: {}, blocked: false,
       // `disabled` and NEVER `not-in-route`: the route is the constant `INGEST_DIMENSIONS`.
       skippedReason: "disabled",
-      // Those zero counts are FINAL, and the reason above is what a client renders, never this (S5).
-      measurement: { status: "complete" },
+      // `not-run`, and the reason above is the ONE place it is spelled (S5). This pin previously
+      // recorded `{ status: "complete" }` here, AS OBSERVED — which was observation of a claim that is
+      // now judged FALSE: a dimension that ran nothing measured nothing, and `complete` is reserved
+      // for a run that happened.
+      measurement: { status: "not-run" },
     });
     expect(lint.byDimension?.wiki).toEqual({
       findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" },
@@ -259,6 +266,79 @@ describe("a bucket states whether its dimension ran at all", () => {
     expect(Object.keys(lint.byDimension ?? {})).toEqual([]);
     expect(lint).not.toHaveProperty("unstampedCount");
     assertReconciles(lint);
+  }, 30_000);
+});
+
+/**
+ * The S5 rule, read over EVERY state a record carries rather than off the one arm a reader expects.
+ *
+ * A skip reason and a measurement claim may not sit on one state: a dimension that ran nothing
+ * measured nothing, so its status is `not-run` and the reason beside it is the one place it is spelled.
+ *
+ * @param state - The lint record a job carries.
+ */
+function expectSkippedStatesDoNotMeasure(state: JobLintState): void {
+  const skipped = Object.entries(state.byDimension ?? {}).filter(
+    ([, entry]) => entry?.skippedReason !== undefined,
+  );
+  // Non-vacuity: a record with no skipped state would pass the loop below by never entering it.
+  expect(skipped.map(([name]) => name)).toEqual(["kg"]);
+  for (const [name, entry] of skipped) {
+    expect(entry?.measurement, name).not.toBeUndefined();
+    expect(entry?.measurement?.status, name).not.toBe("complete");
+    expect(entry?.measurement, name).toStrictEqual({ status: "not-run" });
+  }
+}
+
+/**
+ * The lint record of a run whose switch excludes `kg`, so one state carries a skip reason.
+ *
+ * @returns The record, whose `kg` bucket is `disabled` and whose `wiki` bucket ran.
+ */
+async function wikiOnlyLint(): Promise<JobLintState> {
+  vi.stubEnv("LLMWIKI_DIMENSIONS", "wiki");
+  return lintOf(jobOf(await runJob([dimensionNamed("wiki")])));
+}
+
+describe("a dimension that did not run does not claim it measured (S5)", () => {
+  it("states `not-run`, never `complete`, beside the reason on the wire", async () => {
+    // The arm this producer can emit today: `kg` excluded by the switch. The state is still written
+    // for it — the stamp is unconditional — and BEFORE this case existed it carried
+    // `{ status: "complete" }`: a dimension that ran nothing claiming a measurement, which is the
+    // false claim a reader of `findingCount` renders as "measured, 0 findings".
+    const lint = await wikiOnlyLint();
+    expect(lint.byDimension?.kg?.skippedReason).toBe("disabled");
+
+    expectSkippedStatesDoNotMeasure(lint);
+    // The other side of the rule, so this case cannot pass by never reaching the skipped arm: the
+    // dimension that DID run states a complete measurement.
+    expect(lint.byDimension?.wiki?.measurement).toStrictEqual({ status: "complete" });
+  }, 30_000);
+
+  it("answers `not-run` for every skip arm the branch can be given", () => {
+    // `disabled` is the only arm today's job reaches (`types.ts:581`: this route is the constant
+    // `INGEST_DIMENSIONS`, so `not-in-route` never arrives, and `not-attempted`/`declined` reach a
+    // REPORT on paths that write no lint record). The union is four members wide and ONE branch
+    // decides all four, so every member is asserted here rather than only the reachable one.
+    for (const skipped of ["disabled", "not-attempted", "declined", "not-in-route"] as const) {
+      const measurement = measurementOf({ skipped, notMeasured: undefined });
+      expect(measurement.status, skipped).not.toBe("complete");
+      expect(measurement, skipped).toStrictEqual({ status: "not-run" });
+    }
+    // A skip OUTRANKS a not-measured report: a dimension that ran nothing measured nothing, whatever
+    // else is true of it.
+    expect(
+      measurementOf({ skipped: "disabled", notMeasured: LOST_MEASUREMENT }),
+    ).toStrictEqual({ status: "not-run" });
+    // And `complete` is reachable only when BOTH are absent, which is a run that happened.
+    expect(measurementOf({ skipped: undefined, notMeasured: undefined })).toStrictEqual({
+      status: "complete",
+    });
+    // The not-measured arm keeps its reason and its REQUIRED detail, unchanged by the fourth state.
+    expect(measurementOf({ skipped: undefined, notMeasured: LOST_MEASUREMENT })).toStrictEqual({
+      status: "not-measured",
+      ...LOST_MEASUREMENT,
+    });
   }, 30_000);
 });
 

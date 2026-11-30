@@ -31,7 +31,7 @@
 import { threatOf } from "@repo/foundation";
 import type { DimensionName } from "../../../dimensions/types.js";
 import type { AfterCommitLintOutcome } from "../../../dimensions/types.js";
-import type { DimensionNotMeasured } from "../../../dimensions/outcome.js";
+import type { DimensionNotMeasured, DimensionSkipReason } from "../../../dimensions/outcome.js";
 import type { LintResult } from "../../../linter/types.js";
 import type { DimensionMeasurement } from "./types.js";
 
@@ -106,18 +106,43 @@ export function corpusMeasurementOf(
 }
 
 /**
+ * Everything the measurement decision needs about one dimension, in one value.
+ *
+ * Both halves travel together because the three-way branch is only honest when BOTH are visible at the
+ * call site: a signature that took the not-measured outcome alone could not tell a skipped dimension
+ * from a measured one, and answered `complete` for a dimension that ran nothing. Required members
+ * rather than optional ones, so a caller must SAY that a dimension was skipped — omitting the fact is
+ * not the same statement as declaring it absent.
+ */
+export interface MeasurementInput {
+  /** Why the dimension did not run, or `undefined` when it ran. */
+  readonly skipped: DimensionSkipReason | undefined;
+  /** Why the dimension's corpus lint did not complete, or `undefined` when it did (or never ran). */
+  readonly notMeasured: DimensionNotMeasured | undefined;
+}
+
+/**
  * The measurement status one dimension's STATE declares about its own counts.
  *
- * `complete` is the claim a state makes when its dimension's lint finished, and it is the ONLY way to
- * make it: an absent reason means the dimension measured, never that nobody checked. It sits beside
- * `findingCount` and never on the page ({@link DimensionLintState.measurement}), because the page's
- * findings are derived from the same stamped set as that count and a second member would be a second
- * source of truth over one measurement. See that member for why `not-measured` is not a
- * `skippedReason`.
+ * The branch order is the decision, and each arm wins for its own reason:
  *
- * @param notMeasured - Why this dimension could not be measured, or `undefined` when it was.
+ *   1. `skipped !== undefined` -> `{ status: "not-run" }`. A dimension that did not run measured
+ *      nothing, whatever else is true of it, so this arm wins over everything. Note that it carries
+ *      NO reason: {@link DimensionLintState.skippedReason} is on the same object and is the one place
+ *      a client reads WHY.
+ *   2. else `notMeasured !== undefined` -> `{ status: "not-measured", ...notMeasured }`. The dimension
+ *      ran and its corpus lint did not complete, so its counts are a FLOOR.
+ *   3. else -> `{ status: "complete" }`. `complete` is the claim a state makes when its dimension RAN
+ *      and its lint finished, so this arm is reachable only from a run that happened — which is the
+ *      point of the branch, and the reason a skipped dimension can no longer claim it.
+ *
+ * See {@link DimensionLintState.measurement} for why `not-measured` is not a `skippedReason`.
+ *
+ * @param input - Whether this dimension was skipped, and why its measurement is missing if it was not.
  * @returns The status the state carries.
  */
-export function measurementOf(notMeasured: DimensionNotMeasured | undefined): DimensionMeasurement {
-  return notMeasured === undefined ? { status: "complete" } : { status: "not-measured", ...notMeasured };
+export function measurementOf({ skipped, notMeasured }: MeasurementInput): DimensionMeasurement {
+  if (skipped !== undefined) return { status: "not-run" };
+  if (notMeasured !== undefined) return { status: "not-measured", ...notMeasured };
+  return { status: "complete" };
 }
