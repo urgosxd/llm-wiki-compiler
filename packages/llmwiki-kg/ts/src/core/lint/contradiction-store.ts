@@ -161,8 +161,9 @@ export type ContradictionResolutionStatus = (typeof RESOLUTION_STATUSES)[number]
  *
  * Structurally satisfied by `KgIdentifiedFinding` (`core/lint/findings.ts`), which is what the rule
  * produces, so the caller passes its findings unchanged: the `id` becomes `finding_id`, and the
- * threat axis is resolved by {@link threatOf} rather than read directly, because an absent `threat`
- * means "the default for my severity" and the column is `not null`.
+ * threat axis is read through {@link threatOf} rather than resolved here. The column is `not null`,
+ * so a finding that declares no threat is REFUSED at the write rather than stored under a default
+ * nobody assigned (see `storedThreat`).
  */
 export interface ContradictionFindingInput {
   /** `kgf:` and sixteen hex characters, from `deriveFindingId` (`core/lint/finding-id.ts`). */
@@ -172,7 +173,7 @@ export interface ContradictionFindingInput {
   /** How bad it is if true, in the linter's vocabulary. */
   readonly severity: KgSeverity;
   /** The blocking class, when the rule declares one; `HIGH` for a contradiction. */
-  readonly threat?: Threat | undefined;
+  readonly threat?: Threat;
   /** Where the finding came from: a contradiction is `provider-judgement`. */
   readonly tier: KgTier;
   /** Which table the finding is about. */
@@ -323,18 +324,30 @@ function asStoredFinding(row: StoredFindingRow): StoredContradictionFinding {
 }
 
 /**
- * The blocking class to store: the rule's own when it declared one, otherwise the axis's default.
+ * The blocking class to store: exactly what the finding DECLARED.
  *
- * `threatOf` (`@repo/foundation`) is the ONE door to that axis — an absent `threat` means "the
- * default for my severity", never "no class" — so it is called rather than re-derived, and it is
- * called with the severity alone because `exactOptionalPropertyTypes` makes an optional property
- * holding `undefined` a different type from an absent one.
+ * `threatOf` (`@repo/foundation`) is the ONE door to that axis and it fills nothing: an absent
+ * `threat` means *no tier was assigned*, never "the default for my severity", because the default
+ * table it used to consult is gone.
+ *
+ * The column is `not null`, so "no tier" cannot be stored in it. Inventing one is the defect this
+ * change removes, so a finding that declares nothing is REFUSED here instead of being written under
+ * a tier nobody chose. No production path reaches that refusal: the only caller is the contradiction
+ * write, whose findings are semantic judgements and always declare `HIGH` or `MEDIUM`
+ * (`semantic-judgement.ts`).
  *
  * @param finding - The finding whose blocking class is wanted.
- * @returns The declared threat, or the severity's default.
+ * @returns The threat the finding declared.
+ * @throws When the finding declares no threat, which the `not null` column cannot hold.
  */
 function storedThreat(finding: ContradictionFindingInput): Threat {
-  return finding.threat ?? threatOf({ severity: finding.severity });
+  const declared = threatOf(finding);
+  if (declared === undefined) {
+    throw new Error(
+      `kg_contradiction_findings.threat cannot hold the finding ${finding.id} (rule ${finding.rule}): it declares no threat, and this column has no default`,
+    );
+  }
+  return declared;
 }
 
 /**

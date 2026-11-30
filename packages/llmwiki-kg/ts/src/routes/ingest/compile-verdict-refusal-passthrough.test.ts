@@ -162,11 +162,11 @@ describe.skipIf(skipReason !== false)("only a HIGH threat blocks: deterministic 
     await compiled(app, stackId, first, ANSWER).then((seeded) => expect(seeded.status).toBe(200));
 
     // The graph now carries REAL findings from REAL rules — A8's `warning` direction over stored
-    // types the declaration never names. None is `HIGH`, and every one is `LOW`, so the case below
-    // cannot pass by having nothing to block on.
+    // types the declaration never names. None is `HIGH`, and every one declares NO tier at all, so
+    // the case below cannot pass by having nothing to block on.
     const findings = await realFindings(stackId);
     expect(findings.length).toBeGreaterThan(0);
-    expect(findings.map((finding) => threatOf(finding))).toContain("LOW");
+    expect(new Set(findings.map((finding) => threatOf(finding)))).toEqual(new Set([undefined]));
     expect(findings.filter((finding) => threatOf(finding) === "HIGH")).toEqual([]);
 
     // A second document, whose entity names share none with the first, compiled over THAT graph: the

@@ -169,7 +169,7 @@ async function threeFindingsOneUnstamped(): Promise<JobLintState> {
     unstampedCount: 1,
     byDimension: {
       ...lint.byDimension,
-      wiki: { findingCount: 1, findingsByThreat: { MEDIUM: 1 }, blocked: false },
+      wiki: { findingCount: 1, findingsByThreat: { MEDIUM: 1 }, untieredCount: 0, blocked: false },
     },
   };
 }
@@ -190,12 +190,14 @@ describe("the lint record splits by the dimension that produced it (S3.1)", () =
       wiki: {
         findingCount: 1,
         findingsByThreat: { MEDIUM: 1 },
+        untieredCount: 0,
         blocked: false,
         measurement: { status: "complete" },
       },
       kg: {
         findingCount: 1,
         findingsByThreat: { LOW: 1 },
+        untieredCount: 0,
         blocked: false,
         // Every state this build writes states the completeness of its own counts, and these two are
         // complete: nothing ran after the commit that could add to them.
@@ -218,7 +220,7 @@ describe("a bucket states whether its dimension ran at all", () => {
     const lint = lintOf(jobOf(await runJob([dimensionNamed("wiki")])));
 
     expect(lint.byDimension?.kg).toEqual({
-      findingCount: 0, findingsByThreat: {}, blocked: false,
+      findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false,
       // `disabled` and NEVER `not-in-route`: the route is the constant `INGEST_DIMENSIONS`.
       skippedReason: "disabled",
       // `not-run`, and the reason above is the ONE place it is spelled (S5). This pin previously
@@ -228,7 +230,7 @@ describe("a bucket states whether its dimension ran at all", () => {
       measurement: { status: "not-run" },
     });
     expect(lint.byDimension?.wiki).toEqual({
-      findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" },
+      findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false, measurement: { status: "complete" },
     });
     // The distinction stated through KEY PRESENCE, which is what a renderer branches on.
     expect("skippedReason" in (lint.byDimension?.kg ?? {})).toBe(true);
@@ -246,7 +248,7 @@ describe("a bucket states whether its dimension ran at all", () => {
       unstampedCount: 1,
       byDimension: {
         ...lint.byDimension,
-        wiki: { findingCount: 0, findingsByThreat: {}, blocked: false },
+        wiki: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false },
       },
     };
 
@@ -349,13 +351,14 @@ describe("the invariant is a guard, not a sentence (S3.2)", () => {
     expect(() => assertReconciles(lint)).not.toThrow();
 
     // (a) a finding DROPPED from the `kg` bucket: the totals no longer meet.
-    const dropped = withKgBucket(lint, { findingCount: 0, findingsByThreat: {}, blocked: false });
+    const dropped = withKgBucket(lint, { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false });
     expect(() => assertReconciles(dropped)).toThrow();
 
     // (b) one finding DOUBLE-COUNTED into the same bucket.
     const doubled = withKgBucket(lint, {
       findingCount: 2,
       findingsByThreat: { LOW: 2 },
+      untieredCount: 0,
       blocked: false,
     });
     expect(() => assertReconciles(doubled)).toThrow();
@@ -379,10 +382,10 @@ describe("the invariant is a guard, not a sentence (S3.2)", () => {
         ...lint,
         byDimension: {
           ...lint.byDimension,
-          wiki: { findingCount: 0, findingsByThreat: {}, blocked: false },
+          wiki: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false },
         },
       },
-      { findingCount: 1, findingsByThreat: { MEDIUM: 1 }, blocked: false, skippedReason: "disabled" },
+      { findingCount: 1, findingsByThreat: { MEDIUM: 1 }, untieredCount: 0, blocked: false, skippedReason: "disabled" },
     );
     const summed = bucketsOf(moved).reduce((total, entry) => total + entry.findingCount, 0);
     expect(summed).toBe(moved.findingCount);
@@ -405,6 +408,7 @@ describe("the per-threat sum is EXACT when nothing is unstamped (S3.2)", () => {
     const wrongLevel = withKgBucket(lint, {
       findingCount: 1,
       findingsByThreat: { MEDIUM: 1 },
+      untieredCount: 0,
       blocked: false,
     });
     const contributed = bucketsOf(wrongLevel).reduce((total, entry) => total + entry.findingCount, 0);
@@ -435,6 +439,7 @@ describe("the per-threat sum relaxes only while something is unstamped (S3.2)", 
     const overCount = withKgBucket(relaxed, {
       findingCount: 1,
       findingsByThreat: { LOW: 1, HIGH: 1 },
+      untieredCount: 0,
       blocked: false,
     });
     expect(() => assertReconciles(overCount)).toThrow(
@@ -467,6 +472,7 @@ describe("a stamped finding proves its dimension contributed (S2)", () => {
     expect(lint.byDimension?.wiki).toEqual({
       findingCount: 1,
       findingsByThreat: { MEDIUM: 1 },
+      untieredCount: 0,
       blocked: false,
       // The count is this build's, so its completeness is stated beside it: no post-commit lint
       // completed a corpus for a dimension the switch excluded, and nothing else will add to this.
@@ -512,6 +518,7 @@ describe("the aggregate keeps the meaning it already had (S4)", () => {
       "findingsByDimension",
       "findingsByThreat",
       "lintRuns",
+      "untieredCount",
       "verdict",
     ]);
   }, 30_000);

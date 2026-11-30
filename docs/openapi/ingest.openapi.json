@@ -1824,12 +1824,13 @@
       "JobLintState": {
         "type": "object",
         "description": "The lint phase, as the job observes it — on a pass and on a refusal alike.\n\nWHAT IT CARRIES, AND THE ONE DISTINCTION IT EXISTS TO DRAW. `verdict` is the decision the gate acted on — `proceed` on every run the gate let through, `review` on the run it refused — with `findingsByThreat` counting the findings that decision was computed from, `findingCount` their total, and `blocked` stating whether lint refused this run. The record is PRESENT whenever a classifier observed the run and ABSENT when none did, and that key presence is the distinction the old refusal-only shape could not draw: absent means lint did not run, present-with-an-empty-map means lint ran and observed nothing at this gate's level. Never a zero-valued key — a level the run did not observe is left out of the map rather than promised at 0.\n\nTWO PATHS CLASSIFY A RUN'S FINDINGS, AND BOTH ARE COUNTED HERE NOW. The caller's own findings come from `options.classifyThreats?.(input) ?? []` at packages/wiki/src/dimensions/coordinator.ts:967 — the wiki ingest service supplies its own document classifier there by default (packages/wiki/src/services/ingest/service.ts:592), so this is a production path — and they are folded INTO the transaction with each dimension's own rather than decided ahead of it. judgeCompiledState (packages/wiki/src/dimensions/coordinator.ts:932) is the ONE decision: it runs from the commit's own attempt (packages/wiki/src/dimensions/coordinator.ts:559), throws (:911) when the verdict refuses, and otherwise returns the observation this record is built from (:912). Both refusals are the same IngestBlockedByThreat, and one reducer counts both, so a client reads one shape either way. A WIKI-ORIGIN finding is REPORTED here and can never form the refusal: only a `kg`-origin HIGH does (BLOCKING_DIMENSIONS, packages/wiki/src/dimensions/blocking-eligibility.ts:40).\n\nWHY THE CLASSIFIER THIS SERVICE RUNS CANNOT YIELD `review`. No shipped wiki rule declares a HIGH threat, and a wiki-origin finding could not form a verdict even if one did (blocking-eligibility.ts:40), so every verdict THIS dimension's classifier can produce is `proceed`. That says nothing about the blocking branch, which DOES fire in production on the KG dimension's structural cause kg.relationship-required-missing (packages/llmwiki-kg/ts/src/core/rdf/rules.ts): its refusal carries verdict `review`, rolls BOTH dimensions back and mints no token (packages/wiki/src/dimensions/coordinator.ts:1044, :1023-1027) — so `review` is documented AND emitted, just never by this classifier.",
-        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:274",
+        "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:554",
         "x-source-anchor": "export interface JobLintState {",
         "required": [
           "verdict",
           "findingsByThreat",
           "findingCount",
+          "untieredCount",
           "blocked"
         ],
         "properties": {
@@ -1841,45 +1842,51 @@
               "dismiss"
             ],
             "description": "What the verdict decided. `proceed` is what a run the gate let through carries, and it is carried rather than omitted: a PRESENT record with `proceed` says lint RAN and found nothing at this gate's level, while an ABSENT `lint` key says lint did not run — the two facts the refusal-only shape conflated. `review` is what a refusal carries; `dismiss` belongs to the review store that does not exist yet, declared so a client branching on the vocabulary is right about the values it can receive.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:283",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:563",
             "x-source-anchor": "readonly verdict: LintDecision;"
           },
           "findingsByThreat": {
             "type": "object",
-            "description": "How many findings the run OBSERVED, per threat class — and only the levels it observed: an absent level means not reported, never \"no finding of that class\", so a level the run did not produce is OMITTED rather than written as 0. The difference matters because a client that renders 0 as \"no medium finding exists\" states something false: a promised zero is a positive claim and the observation behind this record never made it, which is why the empty case is a PRESENT map with no keys rather than a key at 0. Counted through `threatOf` and never from `LintResult.threat` directly, because an absent threat means \"the default for MY severity\" and the raw field would call every shipped error finding threatless. The findings themselves are not carried here; a client that must show them calls POST /api/lint.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
+            "description": "How many findings the run OBSERVED, per threat class — and only the levels it observed: an absent level means not reported, never \"no finding of that class\", so a level the run did not produce is OMITTED rather than written as 0. The difference matters because a client that renders 0 as \"no medium finding exists\" states something false: a promised zero is a positive claim and the observation behind this record never made it, which is why the empty case is a PRESENT map with no keys rather than a key at 0. Counted over the findings that CARRY a threat and nothing else: a finding whose producer assigned no tier contributes NO key here, because nothing is derived from a severity any more (the fabricated `LOW` this map used to publish is gone) and such a finding is counted in `untieredCount` instead. A finding itself carries an optional `threat`, and an absent one means NO TIER WAS ASSIGNED \u2014 never LOW. The findings themselves are not carried here; a client that must show them calls POST /api/lint.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:584",
             "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;",
             "properties": {
               "HIGH": {
                 "type": "integer",
                 "description": "Findings the run observed in the blocking class. Only the KG may declare a HIGH threat, so the shipped wiki classifier never puts a count here \u2014 and a wiki-origin HIGH would still be COUNTED, with `blocked` false, because a wiki finding is reported and never refuses — and absence means NOT REPORTED, never \"none found\".",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:584",
                 "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               },
               "MEDIUM": {
                 "type": "integer",
-                "description": "Findings the run observed in the yellow class, present only when it observed at least one. The shipped wiki classifier reports here: `threatForSeverity` maps an `error` finding to MEDIUM, and a MEDIUM never blocks, so a document with one settles succeeded carrying { MEDIUM: 1 } in this map with blocked false, and a clean document carries an empty map.",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
+                "description": "Findings the run observed in the yellow class, present only when it observed at least one. Only a producer that DECLARES the tier reports here \u2014 a semantic judgement, today \u2014 and a MEDIUM never blocks, so a document carrying one settles succeeded with { MEDIUM: 1 } in this map and blocked false, while a clean or threat-less document carries an empty map.",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:584",
                 "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               },
               "LOW": {
                 "type": "integer",
                 "description": "Findings the run observed in the informational class, present only when it observed at least one. Absence means NOT REPORTED rather than \"none found\", for the same reason as MEDIUM.",
-                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:302",
+                "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:584",
                 "x-source-anchor": "readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;"
               }
             }
           },
           "findingCount": {
             "type": "integer",
-            "description": "How many findings the run observed in total: the sum of findingsByThreat. 0 on a run that observed nothing, which is a measurement rather than an omission.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:308",
+            "description": "How many findings the run observed in total: the sum of findingsByThreat values plus untieredCount. 0 on a run that observed nothing, which is a measurement rather than an omission.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:593",
             "x-source-anchor": "readonly findingCount: number;"
+          },
+          "untieredCount": {
+            "type": "integer",
+            "description": "How many of this run's findings carried NO `threat` at all, so that `\u03a3 findingsByThreat.values + untieredCount === findingCount` holds. 0 IS a measurement here: every finding the run observed declared a tier. REQUIRED on records written from now on, and a reader of an OLDER row must treat it as UNKNOWN rather than 0. wiki.ingest_job.payload is never deleted and reads are typed access with no runtime schema, so a record written before this member existed carries no `untieredCount` at all while this document declares it present. Those older records also keep the fabricated `LOW` counts on `findingsByThreat` forever: there is no migration, and the meaning of these counts changes only for records written from now on. A reader comparing an old job with a new one therefore sees `{ LOW: n }` where the new one shows `untieredCount: n` \u2014 that difference is the correction, not a regression.",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:615",
+            "x-source-anchor": "readonly untieredCount: number;"
           },
           "blocked": {
             "type": "boolean",
             "description": "Whether lint refused this run: true on the refusal and false on the pass, stated rather than left to be derived from `verdict` because \"did lint block this\" is the question a client renders first, and the status it would otherwise read does not answer it — `ingest.status: failed` is also what an unreadable source settles.",
-            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:317",
+            "x-source": "packages/wiki/src/services/ingest/jobs/types.ts:624",
             "x-source-anchor": "readonly blocked: boolean;"
           }
         }

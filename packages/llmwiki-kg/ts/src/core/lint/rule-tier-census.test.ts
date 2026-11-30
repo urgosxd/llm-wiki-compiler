@@ -15,15 +15,15 @@
  *
  * ## Why the threat is the axis worth pinning
  *
- * `threatForSeverity` (`packages/foundation/src/lint-threat.ts#threat-for-severity`) answers `LOW`
- * at every severity and has no `HIGH` arm — so `MEDIUM` and `HIGH` are reachable only by a producer
- * that WRITES one. The default used to answer `MEDIUM` for `warning` and `error`, and
- * `odd/tasks/high-blocks-and-quarantine.md` S1 inverted it: the axis states WHO must act, and a
- * rule that decided from stored rows has already been answered. That move is the one a census
- * exists for — it rewrote the class of eight rows at once, which no single-rule case would notice.
- * Each row therefore states the EFFECTIVE threat — the written one when the rule writes one,
- * `threatOf`'s default when it does not — so a rule that stops writing a threat, or starts, moves a
- * count here.
+ * The axis has NO default any more (`odd/tasks/untiered-findings.md` S1, S4): `threatOf` answers the
+ * DECLARED tier and `undefined` when a rule declared none, because the `severity -> threat` table it
+ * used to consult mapped `info`, `warning` and `error` to one answer and published it as though a
+ * rule had chosen it. So `MEDIUM` and `HIGH` are reachable only by a producer that WRITES one, and a
+ * row with no threat is a rule that asks nobody — which is the honest state of a finding decided
+ * from stored rows. The census used to read seven such rows as `LOW`; that is the change a census
+ * exists for, because it rewrote the class of most rows at once and no single-rule case would notice.
+ * Each row therefore states the EFFECTIVE threat — the written one, and `undefined` when the rule
+ * writes none — so a rule that stops writing a threat, or starts, moves a count here.
  *
  * ## Why it is observed as well as declared
  *
@@ -106,7 +106,8 @@ import {
 interface CensusEntry {
   readonly severity: KgSeverity;
   readonly tier: KgTier;
-  readonly threat: Threat;
+  /** The tier the rule DECLARES, or `undefined` when it declares none — never a filled-in default. */
+  readonly threat: Threat | undefined;
 }
 
 /** The relationship type the fixture declares acyclic; every edge of its cycle carries it. */
@@ -134,12 +135,12 @@ const ALL_RULES: readonly string[] = [
 ];
 
 /**
- * The row a rule's own constants declare, with the effective threat filled by `threatOf`.
+ * The row a rule's own constants declare, with the threat read through `threatOf`.
  *
- * An `undefined` threat is the rule's DECLARATION that it writes none: its builder then omits the
- * field, `threatForSeverity` decides, and handing `threatOf` the severity alone reproduces exactly
- * that. Passing a `undefined` through a spread instead would put an own `threat: undefined` key on
- * the finding, which is a different object from one that omits the field.
+ * An `undefined` threat is the rule's DECLARATION that it writes none, and nothing fills it in: the
+ * row states `undefined` too, because that IS the effective tier of a finding that assigns none.
+ * Passing `undefined` through a spread instead would put an own `threat: undefined` key on the
+ * finding, which is a different object from one that omits the field.
  *
  * @param severity - The `…_SEVERITY` constant the rule exports.
  * @param tier - The `…_TIER` constant the rule exports.
@@ -150,6 +151,8 @@ function declared(severity: KgSeverity, tier: KgTier, threat: Threat | undefined
   return {
     severity,
     tier,
+    // Through the seam, with the severity alone when the rule writes none: `threatOf` is the ONE
+    // door to the axis, and it now answers exactly what was declared — nothing, in that case.
     threat: threatOf(threat === undefined ? { severity } : { severity, threat }),
   };
 }
@@ -210,7 +213,7 @@ const CENSUS: Readonly<Record<string, CensusEntry>> = {
 };
 
 /**
- * The census's answer for one finding: its severity, its tier, and the threat `threatOf` fills.
+ * The census's answer for one finding: its severity, its tier, and the threat `threatOf` reads.
  *
  * @param finding - Any KG finding.
  * @returns Its census row.
@@ -292,6 +295,34 @@ async function lintCensusStack(): Promise<readonly KgFinding[]> {
   });
 }
 
+/**
+ * The rules that declare no threat, written out: seven rows, which is every rule the axis has no
+ * tier for. Spelled as a list rather than derived from the table, for the reason the census exists:
+ * a rule that starts or stops declaring a tier has to be moved HERE, in the same commit.
+ */
+const UNTIERED_RULES: readonly string[] = [
+  KG_MISSING_RELATION_RULE,
+  KG_ONTOLOGY_ACYCLICITY_RULE,
+  KG_ORPHAN_ENTITY_RULE,
+  KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
+  KG_RELATIONSHIP_UNATTRIBUTED_RULE,
+  KG_TYPE_UNDECLARED_RULE,
+  KG_TYPE_UNUSED_RULE,
+];
+
+/**
+ * The rules of a measured table whose row declares no tier, sorted so the answer is a set.
+ *
+ * @param rows - The census rows, keyed by rule id.
+ * @returns The rule ids whose effective threat is `undefined`.
+ */
+function untieredRules(rows: Readonly<Record<string, CensusEntry>>): readonly string[] {
+  return Object.entries(rows)
+    .filter(([, row]) => row.threat === undefined)
+    .map(([rule]) => rule)
+    .sort();
+}
+
 describe("the KG rule census — ten rules, each row read from the code that emits it", () => {
   it("covers exactly the ten rules, and pins every column of the table", async () => {
     const rows = censusRows();
@@ -305,15 +336,14 @@ describe("the KG rule census — ten rules, each row read from the code that emi
       Object.values(rows).filter(
         (row) => row.severity === value || row.tier === value || row.threat === value,
       ).length;
-    // The merged truth of the census, one column at a time. S1 of `high-blocks-and-quarantine`
-    // inverted the default: a finding whose rule writes no threat reads LOW, so MEDIUM holds only
-    // the ONE rule that writes it (`kg.relationship-cycle`) and HIGH holds the two producers that
-    // declare it. `kg.relationship-required-missing` (S2 of
-    // `ontology-cardinality-requirements`) is the second of them, which is what moved the counts
-    // from `[HIGH 1, MEDIUM 1, LOW 7]` to `[2, 1, 7]`, the severities from `[1, 4, 4]` to
-    // `[2, 4, 4]` and the tiers from `[8, 1, 0]` to `[9, 1, 0]`: one deterministic `error` row
-    // joined the table, and no warning, info or judged row moved.
-    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([2, 1, 7]);
+    // The merged truth of the census, one column at a time. With no default left on the axis
+    // (`odd/tasks/untiered-findings.md` S4) a threat count is a count of DECLARATIONS: MEDIUM holds
+    // the one rule that writes it (`kg.relationship-cycle`), HIGH holds the two producers that
+    // declare it, and LOW holds NONE — no KG rule assigns one. That zero is the whole change stated
+    // as a number: the seven rows that used to read LOW now read no tier at all, and the assertion
+    // right below names them so the zero cannot be read as an oversight.
+    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([2, 1, 0]);
+    expect(untieredRules(rows)).toEqual(UNTIERED_RULES);
     expect([count("error"), count("warning"), count("info")]).toEqual([2, 4, 4]);
     expect([count("deterministic"), count("provider-judgement"), count("derived-view")]).toEqual([
       9, 1, 0,
@@ -336,16 +366,17 @@ describe("the KG rule census — ten rules, each row read from the code that emi
     expect(CENSUS[KG_RELATIONSHIP_CYCLE_RULE]?.threat).toBe("MEDIUM");
   });
 
-  it("derives no HIGH from any severity, so a rule cannot reach the blocking class by accident", async () => {
+  it("derives no tier from any severity, so a rule cannot reach the blocking class by accident", async () => {
     const rows = censusRows();
     for (const [rule, row] of Object.entries(rows)) {
-      // The shared default table is the thing S1 inverted and still may not widen: no severity
-      // reaches the blocking class, and none reaches MEDIUM either.
-      expect(threatOf({ severity: row.severity }), rule).toBe("LOW");
+      // No severity implies any tier at all any more, which is the strongest form of the fence the
+      // old default was already too weak to be: a severity alone reaches neither `HIGH` nor `MEDIUM`,
+      // and it does not reach `LOW` either, because nothing may be inferred from loudness.
+      expect(threatOf({ severity: row.severity }), rule).toBeUndefined();
     }
-    expect(threatOf({ severity: "info" })).toBe("LOW");
-    expect(threatOf({ severity: "warning" })).toBe("LOW");
-    expect(threatOf({ severity: "error" })).toBe("LOW");
+    expect(threatOf({ severity: "info" })).toBeUndefined();
+    expect(threatOf({ severity: "warning" })).toBeUndefined();
+    expect(threatOf({ severity: "error" })).toBeUndefined();
   });
 });
 

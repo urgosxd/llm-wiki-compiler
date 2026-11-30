@@ -458,8 +458,9 @@ comments (`index.ts:58`, `tiers.ts:16`).
 - Its one rule id: `"malformed-claim-citation"` (`rules-citations.ts:28`).
 - **What it is not:** it is not the whole wiki linter. It opens no root, needs no corpus, no
   `SchemaConfig`, no Stack id (`classify-document.ts` header, "Why exactly this producer"); it
-  reports findings that carry no `threat` and therefore default to `LOW`
-  (`packages/foundation/src/lint-threat.ts:108-116`).
+  reports findings that carry no `threat` and therefore carry **no tier at all** — the axis has no
+  `severity -> threat` default (`packages/foundation/src/lint-threat.ts`), and the job record counts
+  those findings in `untieredCount` rather than publishing a `LOW` nobody assigned.
 - Defaulted only on the authority that runs no dimension,
   `packages/wiki/src/services/ingest/service.ts:678-679`:
 
@@ -687,9 +688,9 @@ comments that sit between them in source are elided for length):
 - **message**: `message: string`.
 - **location**: `file: string` **required**, `line?: number` **optional**. No node id, no subject.
 - **threat**: `readonly threat?: Threat`, optional, and **absent on every shipped wiki rule**. Read
-  it only through `threatOf` (`packages/foundation/src/lint-threat.ts:154`); an absent value means
-  "the default for my severity", and the default table answers `LOW` at all three severities
-  (`lint-threat.ts:108-116`).
+  it only through `threatOf` (`packages/foundation/src/lint-threat.ts`); an absent value means **no
+  tier was assigned** — never `LOW` — because the `severity -> threat` table that used to answer
+  `LOW` at all three severities was deleted with its only caller.
 - **no tier on the finding**: the tier is declared per *rule* in the registry
   (`linter/index.ts:90-131`), not per finding. `ThreatBearing.tier` is optional and a plain `string`
   for exactly this reason (`lint-threat.ts:136-141`).
@@ -969,10 +970,12 @@ function lintStateFor(
   const stamped = mergeCorpusFindings(findings as readonly ReportedFinding[], corpusLint);
   const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
   const byDimension = byDimensionOf(buckets, dimensions, blocked, corpusMeasurementOf(corpusLint));
+  const { counts, untieredCount } = findingsByThreatOf(stamped);
   return {
     verdict: decision,
-    findingsByThreat: findingsByThreatOf(stamped),
+    findingsByThreat: counts,
     findingCount: stamped.length,
+    untieredCount,
     blocked,
     byDimension,
     findingsByDimension: findingsPagesOf(buckets, byDimension),
@@ -990,12 +993,21 @@ is `undefined` on every path that ran none, in which case `mergeCorpusFindings` 
 it was given and every count above is what it was before the field existed.
 
 `JobLintState` (`types.ts:500-641`): `verdict: LintDecision`; `findingsByThreat:
-Readonly<Partial<Record<Threat, number>>>`; `findingCount: number`; `blocked: boolean`; and, added
-beside those four and not changing any of them, `byDimension?: Readonly<Partial<Record<DimensionName,
+Readonly<Partial<Record<Threat, number>>>`; `findingCount: number`; `untieredCount: number`;
+`blocked: boolean`; and, added beside those five and not changing any of them, `byDimension?:
+Readonly<Partial<Record<DimensionName,
 DimensionLintState>>>`, `unstampedCount?: number` and `findingsByDimension?: Readonly<Partial<Record<
 DimensionName, DimensionFindingsPage>>>`. An absent threat level means **not observed**,
 never zero (`types.ts:528`, and the field it documents), and the record's presence versus absence is the only way to tell
 "lint ran and found nothing" from "lint did not run" (`types.ts:472-497`).
+
+**`untieredCount` is REQUIRED on records written from now on, and an OLD row does not carry it at
+all.** `wiki.ingest_job.payload` is never deleted and reads are typed access with no runtime schema,
+so the declaration describes what this build writes: a reader of an older row must treat
+`untieredCount` as UNKNOWN, never as `0`. Those older rows keep the fabricated `LOW` counts on
+`findingsByThreat` forever — there is no migration, and these counts change meaning only for records
+written from now on — so a reader comparing an old job with a new one sees `{ LOW: n }` where the new
+one shows `untieredCount: n`. That difference is the correction, not a regression.
 
 **`byDimension`, exactly as measured:**
 
@@ -1028,6 +1040,11 @@ never zero (`types.ts:528`, and the field it documents), and the record's presen
 - Reconciliation: `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount`, and the
   same sum per threat bucket for the STAMPED findings (an unstamped finding's own class is not on the
   wire). `unstampedCount` is omitted when nothing is unstamped, never written as `0`.
+- Reconciliation, per dimension and on the aggregate:
+  `Σ findingsByThreat.values + untieredCount === findingCount`. Both numbers come out of ONE pass over
+  the same list (`findingsByThreatOf`, `lint-findings.ts`), so the equality is structural: a finding
+  either carries a `threat` and is counted under that level, or carries none and is counted in
+  `untieredCount`.
 
 **`findingsByDimension`, exactly as measured:**
 
@@ -1050,9 +1067,10 @@ completeness claim**, and a client holding only a page reads the state it belong
   graph finding cannot tell its table from a path without parsing that string. `subject` and `class`
   are NOT declared beside it on purpose: nothing populates them across this port, and an unpopulated
   field is a promise the wire does not keep — separating them is the named follow-up FU1
-  (`odd/tasks/job-lint-findings-detail.md`). `threat` is MATERIALIZED
-  through `threatOf` (`@repo/foundation`), never copied raw, so a reader never fills the default a
-  finding's severity implies. Dropped on purpose and staying dropped: `engine`, `assumption`,
+  (`odd/tasks/job-lint-findings-detail.md`). `threat` is COPIED, and OMITTED when the finding
+  declares none — the key is absent, never `threat: undefined` and never a filled-in default — so an
+  absent key means *no tier was assigned*, exactly as it does on a `LintResult`. Dropped on purpose
+  and staying dropped: `engine`, `assumption`,
   `confidence`, `classification`, `severityBand`, `explanation`, `id`, `tier` — a list needs none of
   them.
 - `truncated` says the cap dropped something; `omittedCount` says how much, and it is `0` — a
@@ -1065,18 +1083,20 @@ completeness claim**, and a client holding only a page reads the state it belong
   where the truth is that nothing looked. A dimension that ran and found nothing keeps its page, and
   it is empty because there is nothing to list.
 - **Ordering happens in the PRODUCER, before the cap, and the two are one operation**
-  (`findingsPageOf`, `run.ts:670-675`): threat descending (`HIGH`, `MEDIUM`, `LOW`), then `rule`
-  ascending, then `file` ascending, every comparison by CODE UNIT and never by
-  `localeCompare`. A client that sorts a capped list is not showing the most severe N — it is showing
+  (`findingsPageOf`, `lint-findings.ts`): threat descending (`HIGH`, `MEDIUM`, `LOW`) with an
+  UNTIERED finding last, then `rule` ascending, then `file` ascending, every comparison by CODE UNIT
+  and never by `localeCompare`. A client that sorts a capped list is not showing the most severe N — it is showing
   the first N that arrived, then sorted, and the rest were dropped before anything could order them.
-- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `run.ts:586`), applied to the head of
+- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `lint-findings.ts:137`), applied to the head of
   the ORDERED list, and it is the only bound on what a single job can add to `wiki.ingest_job.payload`:
   that table has no TTL, no row cap and no byte cap (`job-store.ts`, `reaper.ts`). 200 rather than 50
   because the real job that motivated the field carries 118 findings, which must arrive whole.
 - **Measured, not estimated** — `JSON.stringify` of the page the real producer emitted, counted with
   `Buffer.byteLength` in the test process (`test/services/ingest-job-lint-findings.test.ts`): **50
-  findings → 6,540 B; 118 → 15,399 B; 200 → 26,141 B.** About 131 B per finding, on the larger of the
-  two substrates (the measured findings carry a `line`; a graph row carries none).
+  findings → 5,790 B; 118 → 13,629 B; 200 → 23,141 B.** About 116 B per finding for a batch whose
+  findings declare NO tier, which is the shape the wiki corpus produces today: one key less per
+  finding than a page whose findings all declare one, and one key more than a graph row (which
+  carries no `line`).
 - Reconciliation: `findings.length + omittedCount === byDimension[d].findingCount`, for every page
   present. It is ASSERTED in the tests and belongs in any client that reads the page. It is never
   asserted, thrown or repaired in the producer: a producer that throws on a reporting inconsistency

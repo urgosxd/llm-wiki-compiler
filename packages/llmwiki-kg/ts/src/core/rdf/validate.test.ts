@@ -433,33 +433,32 @@ describe("S1 — the adapter reads and does not write", () => {
 });
 
 describe("S1 — the tier `kg.relationship-domain-range` derives, by value", () => {
-  it("answers LOW through `threatOf`, named by the rule id it reports under", async () => {
+  it("answers NO tier through `threatOf`, named by the rule id it reports under", async () => {
     const { findings } = await validateWithShapes({
       quads: stackQuads([["REQUIRES", "PERSON", "SYSTEM"]]),
       ontology: validateOntology(CORPUS_ONTOLOGY),
     });
 
-    // The rule declares `warning` and NO `threat`, so its class is DERIVED. The value is read
-    // through `threatOf` — the one place that derivation is filled, and the call the ingest gate
-    // itself makes — so a table where a `warning` stopped reading LOW fails HERE, on the rule id it
-    // names, instead of in somebody's refusal. No second copy of the table lives in this assertion,
-    // which would let it disagree with the one that ships.
+    // The rule declares `warning` and NO `threat`, and nothing is derived from the severity: there
+    // is no table left to fill it (`odd/tasks/untiered-findings.md` S4). The value is read through
+    // `threatOf`, the call the ingest gate itself makes, so this fails HERE, on the rule id it
+    // names, if that rule ever starts claiming a tier nobody assigned it.
     expect(findings.map((finding) => [finding.rule, threatOf(finding)])).toEqual([
-      [RULE, "LOW"],
+      [RULE, undefined],
     ]);
   });
 });
 
 describe("S1 — the tier `kg.relationship-unattributed-result` derives, by value", () => {
-  it("answers LOW through `threatOf`, named by the rule id it reports under", async () => {
+  it("answers NO tier through `threatOf`, named by the rule id it reports under", async () => {
     const { namedNode, quad } = DataFactory;
     const edge = relationshipIri("r-unattributed");
     const typed = entityIri("e-typed");
     const untyped = entityIri("e-untyped");
     const { findings } = await validateWithShapes({
       // `ex:from` names an entity this projection states no type for, so the adapter cannot state
-      // the pair A9 states and reports the node under its own rule. Same derivation, same door: a
-      // second rule reading LOW through `severity` alone is what this case holds.
+      // the pair A9 states and reports the node under its own rule. Same answer, same door: a
+      // second rule claiming no tier through `severity` alone is what this case holds.
       quads: [
         quad(typed, namedNode(RDF_TYPE_IRI), entityTypeIri("SYSTEM")),
         quad(edge, namedNode(RDF_TYPE_IRI), relationshipTypeIri("REQUIRES")),
@@ -470,7 +469,7 @@ describe("S1 — the tier `kg.relationship-unattributed-result` derives, by valu
     });
 
     expect(findings.map((finding) => [finding.rule, threatOf(finding)])).toEqual([
-      [UNATTRIBUTED_RULE, "LOW"],
+      [UNATTRIBUTED_RULE, undefined],
     ]);
   });
 });

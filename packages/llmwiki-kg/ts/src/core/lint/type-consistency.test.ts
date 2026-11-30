@@ -113,12 +113,12 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
       },
     ]);
 
-    // The tier, by value: this rule declares `warning` and NO `threat`, so its class is DERIVED.
-    // `threatOf` is the one place that derivation is filled — the call the ingest gate makes — so a
-    // table where a `warning` stopped reading LOW fails here, beside the severity assertion above
-    // rather than in place of it.
+    // The tier, by value: this rule declares `warning` and NO `threat`, and nothing is derived from
+    // the severity any more (`odd/tasks/untiered-findings.md` S4). `threatOf` is the call the ingest
+    // gate makes, so what a consumer reads for this rule is asserted here beside the severity
+    // assertion above rather than in place of it: an untiered finding, never a fabricated `LOW`.
     expect(fixture.findings.filter((f) => f.rule === "kg.type-undeclared").map(threatOf)).toEqual([
-      "LOW",
+      undefined,
     ]);
   });
 });

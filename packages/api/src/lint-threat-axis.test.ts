@@ -73,8 +73,10 @@
  * `threatOf` is imported from `@repo/foundation`, which is where both linters take it: the module
  * is the declaration and the entry is the door. Importing the file by path would make every later
  * consumer copy this test's private route into the package's internals, which is how one
- * declaration quietly becomes two. The default table is asserted THROUGH that constructor rather
- * than through a second export of the table, so these cases read the same value a consumer gets.
+ * declaration quietly becomes two. What the axis answers for a finding is asserted THROUGH that
+ * constructor rather than through a second door, so these cases read the same value a consumer
+ * gets — and since `odd/tasks/untiered-findings.md` S4 that value is the DECLARED tier alone, with
+ * `undefined` for a finding that assigns none.
  *
  * ## Why the source scan is a test and not a grep
  *
@@ -167,16 +169,15 @@ const KG_FINDING: KgFinding = {
   assumption: "closed-world",
 };
 
-describe("the default table is one table, and nothing in it is a threat to an ingest", () => {
-  it("maps every severity to LOW, because provenance and not loudness decides", () => {
-    expect(threatOf({ ...WIKI_FINDING, severity: "info" })).toBe("LOW");
-    expect(threatOf({ ...WIKI_FINDING, severity: "warning" })).toBe("LOW");
-    expect(threatOf({ ...WIKI_FINDING, severity: "error" })).toBe("LOW");
-  });
-
+describe("no severity derives a threat, and none reaches the blocking class", () => {
+  // The case that used to stand here asserted `info`, `warning` and `error` all mapped to `LOW`,
+  // which was the axis's `severity -> threat` table stated as three expectations. The table is
+  // deleted (`odd/tasks/untiered-findings.md` S4) and so is that case: a test of a removed default
+  // is a test that can only be repaired into its own opposite.
   it("never promotes error to HIGH, which is the ruling this unit rests on", () => {
-    // Asserted twice on purpose: once as the positive value above, once as the explicit refusal,
-    // because `error -> HIGH` is the one default that would make a shipped rule blocking.
+    // `error -> HIGH` is the one derivation that would make a shipped rule blocking, and with the
+    // table gone nothing is derived at all — stated here as the explicit refusal, which is the
+    // shape that stays true either way.
     expect(threatOf({ ...WIKI_FINDING, severity: "error" })).not.toBe("HIGH");
     for (const severity of SEVERITIES) {
       expect(threatOf({ ...WIKI_FINDING, severity })).not.toBe("HIGH");
@@ -184,26 +185,28 @@ describe("the default table is one table, and nothing in it is a threat to an in
   });
 });
 
-describe("the wiki result takes the default, and an explicit declaration overrides it", () => {
-  it("yields LOW for a finding that declares no threat", () => {
+describe("the wiki result carries only what a rule declares", () => {
+  it("answers NO tier for a finding that declares none", () => {
     expect(Object.hasOwn(WIKI_FINDING, "threat")).toBe(false);
-    expect(threatOf(WIKI_FINDING)).toBe("LOW");
+    // Not `LOW`: an absent declaration is a finding no tier was assigned to, and the axis no longer
+    // dresses that in a default.
+    expect(threatOf(WIKI_FINDING)).toBeUndefined();
   });
 
   it("yields HIGH for the same finding once a rule declares it", () => {
     expect(threatOf({ ...WIKI_FINDING, threat: "HIGH" })).toBe("HIGH");
   });
 
-  it("keeps the severity's own default when the declaration is MEDIUM or LOW", () => {
-    expect(threatOf({ ...WIKI_FINDING, severity: "info" })).toBe("LOW");
+  it("keeps the DECLARATION whatever the severity, and invents none beside it", () => {
+    expect(threatOf({ ...WIKI_FINDING, severity: "info" })).toBeUndefined();
     expect(threatOf({ ...WIKI_FINDING, severity: "info", threat: "MEDIUM" })).toBe("MEDIUM");
   });
 });
 
 describe("the KG finding behaves identically, through the same constructor", () => {
-  it("yields LOW for a finding that declares no threat", () => {
+  it("answers NO tier for a finding that declares none", () => {
     expect(Object.hasOwn(KG_FINDING, "threat")).toBe(false);
-    expect(threatOf(KG_FINDING)).toBe("LOW");
+    expect(threatOf(KG_FINDING)).toBeUndefined();
   });
 
   it("yields HIGH for the same finding once a rule declares it", () => {
@@ -211,18 +214,20 @@ describe("the KG finding behaves identically, through the same constructor", () 
   });
 });
 
-describe("one severity is one threat, in both dimensions (S10)", () => {
-  it("yields the same threat for a finding of each severity from each dimension", () => {
+describe("one severity is one non-answer, in both dimensions (S10)", () => {
+  it("answers NO tier for a finding of each severity from each dimension", () => {
     const rows = SEVERITIES.map((severity) => ({
       severity,
       wiki: threatOf({ ...WIKI_FINDING, severity }),
       kg: threatOf({ ...KG_FINDING, severity }),
     }));
 
+    // The two dimensions answer alike because both go through one door, and the answer is that a
+    // severity implies nothing: a tier reaches this record only from a declaration.
     expect(rows).toEqual([
-      { severity: "info", wiki: "LOW", kg: "LOW" },
-      { severity: "warning", wiki: "LOW", kg: "LOW" },
-      { severity: "error", wiki: "LOW", kg: "LOW" },
+      { severity: "info", wiki: undefined, kg: undefined },
+      { severity: "warning", wiki: undefined, kg: undefined },
+      { severity: "error", wiki: undefined, kg: undefined },
     ]);
   });
 
