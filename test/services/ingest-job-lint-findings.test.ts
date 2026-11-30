@@ -31,6 +31,8 @@ import {
   dimensionNamed,
   fixtureFinding,
   jobOf,
+  lintOf,
+  pageOf,
   releaseScratchRoots,
   runJob,
 } from "../fixtures/ingest-job-run.js";
@@ -41,17 +43,6 @@ import type {
 } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import type { DimensionName } from "../../packages/wiki/src/dimensions/types.js";
 import type { LintResult } from "../../packages/wiki/src/linter/types.js";
-
-/** The lint record a settled job carries, or a named failure instead of a vague one. */
-function lintOf(job: IngestJob | undefined): JobLintState {
-  expect(job?.lint, JSON.stringify(job)).toBeDefined();
-  return job?.lint as JobLintState;
-}
-
-/** One dimension's page, or `undefined` when the record carried no key for it. */
-function pageOf(state: JobLintState, dimension: DimensionName): DimensionFindingsPage | undefined {
-  return state.findingsByDimension?.[dimension];
-}
 
 /** The page keys the record carries, so absence is stated as a key set and not only as `undefined`. */
 function pageKeys(state: JobLintState): readonly string[] {

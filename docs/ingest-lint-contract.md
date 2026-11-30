@@ -1103,7 +1103,7 @@ after the commit. A route that composes no runner is not silently tolerated: the
 
 **Neither failure mode may cost the ingest** (`packages/wiki/src/dimensions/wiki/corpus-lint.ts`): a
 `lint()` that THROWS is caught, and one that outlives its wall-clock budget is ABANDONED
-(`lintCorpusAfterCommit`, `:209`, over the race in `settleWithin`, `:142`). In both cases the job
+(`lintCorpusAfterCommit`, `:206`, over the race in `settleWithin`, `:139`). In both cases the job
 settles exactly as it would have and the dimension's page declares itself **NOT MEASURED** instead of
 claiming a clean corpus. Abandoning means "stop waiting and discard the result": CPU work is not
 interruptible in this runtime, so the budget bounds how long a caller waits, never how much CPU a
@@ -1113,7 +1113,7 @@ pathological corpus consumes.
 whose promise resolves with `undefined`, or with an object that carries no `results` array, has
 measured nothing; answering it with zero findings would render a NOT MEASURED page as a clean one, the
 same forbidden reading as counting a value-less rejection as a measurement. `lintCorpusAfterCommit`
-checks the resolved value (`resolvedResults`, `:190`) and reports `not-measured` / `lint-failed` with
+checks the resolved value (`resolvedResults`, `:187`) and reports `not-measured` / `lint-failed` with
 the fixed sentence `the corpus lint resolved without a result`
 (`RESOLVED_WITHOUT_RESULT_DETAIL`, `not-measured-detail.ts:90`), which is the same convention
 `rejectionDetail` (`:74`) states for a rejection that carried nothing: the words stand in for a
@@ -1130,13 +1130,13 @@ where "never a lost ingest" would leak: an unhandled rejection would escape `aft
 already committed. The guard is defence at the composition boundary, not a replacement for the
 runner's own handling, which the RED leg proves separately.
 
-**The budget** is `CORPUS_LINT_BUDGET_MS = 5_000` (`corpus-lint.ts:65`), overridable through
-`LLMWIKI_CORPUS_LINT_BUDGET_MS` (`:75`), resolved by `corpusLintBudgetMs` (`:114`) which falls back to
+**The budget** is `CORPUS_LINT_BUDGET_MS = 5_000` (`corpus-lint.ts:64`), overridable through
+`LLMWIKI_CORPUS_LINT_BUDGET_MS` (`:73`), resolved by `corpusLintBudgetMs` (`:111`) which falls back to
 the constant on an absent, garbage or non-positive value rather than throwing. The answer is bounded
 at BOTH ends of what a Node timer accepts: a fractional override between 0 and 1 is clamped UP to
 `1`, never floored to `0`, because a zero budget would abandon every lint before it started and
 report a healthy corpus as `lint-timeout`; and an override past `2_147_483_647` (`MAX_TIMER_DELAY_MS`,
-`:86`) is capped there, because `setTimeout` stores its delay in a 32-bit signed integer and Node
+`:84`) is capped there, because `setTimeout` stores its delay in a 32-bit signed integer and Node
 fires an overflowing delay after **1 ms** — the same abandonment by another route. The measured
 full-corpus lint of 200 pages took `187,80 ms`; 5 000 is ~26,6x that, and the fitted
 `t ~= -5,10 + 0,612n + 0,001764n^2` predicts ~2,37 s at 1 000 pages and ~4,88 s at 1 500, so the

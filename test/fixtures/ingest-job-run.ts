@@ -26,14 +26,23 @@
  * makes the real lock take an advisory lock over the database it names, which would connect to a
  * host that does not exist. Lock contention has its own suite.
  */
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { DimensionsPort, Threat } from "@repo/foundation";
 import type { JobRegistry } from "../../packages/wiki/src/services/ingest/jobs/registry.js";
-import type { IngestJob } from "../../packages/wiki/src/services/ingest/jobs/types.js";
-import type { Dimension, DimensionInput, DimensionName } from "../../packages/wiki/src/dimensions/types.js";
+import type {
+  DimensionFindingsPage,
+  IngestJob,
+  JobLintState,
+} from "../../packages/wiki/src/services/ingest/jobs/types.js";
+import type {
+  AfterCommitLintOutcome,
+  Dimension,
+  DimensionInput,
+  DimensionName,
+} from "../../packages/wiki/src/dimensions/types.js";
 import type { LintResult } from "../../packages/wiki/src/linter/types.js";
 
 /**
@@ -107,6 +116,15 @@ export interface DimensionDoubleOptions {
   readonly commits?: DimensionName[];
   readonly findings?: readonly LintResult[];
   readonly artifactPath?: string;
+  /**
+   * The post-commit corpus lint this double reports, verbatim, from its `afterCommit`.
+   *
+   * A case that needs a corpus report on the wire without paying for a real corpus walk declares it
+   * here. It is the REPORT and not a runner: what a real dimension composes, invokes and stamps is
+   * measured by the suite that drives `createWikiStoreDimension`; this double only carries the
+   * outcome that layer would have produced, so the record's assembly can be judged on its own.
+   */
+  readonly afterCommitLint?: AfterCommitLintOutcome;
 }
 
 /**
@@ -120,8 +138,21 @@ export function dimensionNamed(
   name: DimensionName,
   options: DimensionDoubleOptions = {},
 ): Dimension {
-  const { commitError, commits, findings, artifactPath } = options;
+  const { commitError, commits, findings, artifactPath, afterCommitLint } = options;
   const artifact = artifactPath ?? (name === "wiki" ? ARTIFACT_PATH : undefined);
+  // `afterCommit` exists when this double has anything to report from it. A `kg` double with neither
+  // an artifact nor a corpus report keeps the shape it had before this fixture grew the second
+  // member, which is what keeps the existing record pins honest about what a dimension returns.
+  const afterCommit =
+    artifact === undefined && afterCommitLint === undefined
+      ? {}
+      : {
+          afterCommit: async () => ({
+            ...(artifact === undefined ? {} : { artifactPath: artifact }),
+            writeStatus: "created" as const,
+            ...(afterCommitLint === undefined ? {} : { lint: afterCommitLint }),
+          }),
+        };
   return {
     name,
     prepare: async () => ({ unchanged: false, handle: {} }),
@@ -132,9 +163,7 @@ export function dimensionNamed(
         idempotencyKey: `${name}:key`,
         summary: `${name} committed`,
         ...(findings === undefined ? {} : { findings }),
-        ...(artifact === undefined
-          ? {}
-          : { afterCommit: async () => ({ artifactPath: artifact, writeStatus: "created" as const }) }),
+        ...afterCommit,
       };
     },
     discard: async () => {},
@@ -212,6 +241,26 @@ export async function runJob(
   classifyThreats?: (input: DimensionInput) => readonly LintResult[],
   authority: "stack" | "file" = "stack",
 ): Promise<JobSettlement> {
+  return runJobWith(() => dimensions, classifyThreats, authority);
+}
+
+/**
+ * Run one job whose dimensions are built FROM the scratch root the run uses.
+ *
+ * A dimension that reads or writes the project tree (`createWikiStoreDimension`, whose post-commit
+ * corpus lint walks it) cannot be built before that root exists, and a case that needs a corpus on
+ * disk has to seed it before the run. Both are the same need, so the builder receives the root.
+ *
+ * @param build - What to resolve into the port, given the run's scratch root.
+ * @param classifyThreats - The classifier seam, or omitted for the default path.
+ * @param authority - `stack` for the row authority, `file` for the no-database one.
+ * @returns The registry holding the job and the job's identity.
+ */
+export async function runJobWith(
+  build: (root: string) => readonly Dimension[] | Promise<readonly Dimension[]>,
+  classifyThreats?: (input: DimensionInput) => readonly LintResult[],
+  authority: "stack" | "file" = "stack",
+): Promise<JobSettlement> {
   const { createJobRegistry } = await import(
     "../../packages/wiki/src/services/ingest/jobs/registry.js"
   );
@@ -228,10 +277,58 @@ export async function runJob(
     job,
     compile: true,
     ...(authority === "file" ? {} : { stackId: STACK_ID }),
-    dimensionsPort: portOf(dimensions),
+    dimensionsPort: portOf(await build(root)),
     ...(classifyThreats === undefined ? {} : { classifyThreats }),
   });
   return { registry, jobId: job.id };
+}
+
+/** The lint record a settled job carries, or a named failure instead of a vague one. */
+export function lintOf(job: IngestJob | undefined): JobLintState {
+  expect(job?.lint, JSON.stringify(job)).toBeDefined();
+  return job?.lint as JobLintState;
+}
+
+/** One dimension's page, or `undefined` when the record carried no key for it. */
+export function pageOf(
+  state: JobLintState,
+  dimension: DimensionName,
+): DimensionFindingsPage | undefined {
+  return state.findingsByDimension?.[dimension];
+}
+
+/**
+ * One dimension's page, as a value, for a case that asserts a page MUST be there.
+ *
+ * The distinction is the point: `pageOf` answering `undefined` is a fact about a record, and a case
+ * that means "this dimension ran and its page exists" has to say so rather than arithmetic on
+ * `undefined`. Absence fails here, with the record in the message.
+ *
+ * @param state - The lint record a job carries.
+ * @param dimension - The dimension whose page the case requires.
+ * @returns The page.
+ */
+export function requiredPage(state: JobLintState, dimension: DimensionName): DimensionFindingsPage {
+  const page = state.findingsByDimension?.[dimension];
+  expect(page, JSON.stringify(state.findingsByDimension)).toBeDefined();
+  return page as DimensionFindingsPage;
+}
+
+/**
+ * The reconciliation one dimension's page owes its own bucket's count.
+ *
+ * The invariant `findings.length + omittedCount === byDimension[d].findingCount` is a READER's check
+ * and lives here for that reason: a producer that threw on a reporting inconsistency would turn a
+ * wrong panel into a lost ingest. It is arithmetic over the findings that were stamped, so it holds
+ * on a `not-measured` page too — where it is a floor and not a completeness claim.
+ *
+ * @param state - The lint record a job carries.
+ * @param dimension - The dimension whose page is reconciled.
+ */
+export function expectReconciles(state: JobLintState, dimension: DimensionName): void {
+  const page = requiredPage(state, dimension);
+  const counted = state.byDimension?.[dimension]?.findingCount;
+  expect(page.findings.length + page.omittedCount, JSON.stringify(page)).toBe(counted);
 }
 
 /**

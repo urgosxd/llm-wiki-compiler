@@ -61,7 +61,6 @@ import { RESOLVED_WITHOUT_RESULT_DETAIL, rejectionDetail } from "./not-measured-
  */
 // Exported as part of this feature's own contract: the budget and its override name are what an
 // operator and a test pin, and nothing in production reads them except the resolver below.
-// fallow-ignore-next-line unused-export
 export const CORPUS_LINT_BUDGET_MS = 5_000;
 
 /**
@@ -71,7 +70,6 @@ export const CORPUS_LINT_BUDGET_MS = 5_000;
  * dimension was built with is the run's environment and an operator changing the budget should not
  * have to restart the process to have it noticed.
  */
-// fallow-ignore-next-line unused-export
 export const CORPUS_LINT_BUDGET_ENV = "LLMWIKI_CORPUS_LINT_BUDGET_MS";
 
 /**
@@ -110,7 +108,6 @@ type TimedSettlement<T> =
  * @returns The budget in milliseconds, bounded to `[1, 2_147_483_647]` -- never a delay a Node timer
  *   would overflow into firing after one millisecond.
  */
-// fallow-ignore-next-line unused-export
 export function corpusLintBudgetMs(env: NodeJS.ProcessEnv): number {
   const parsed = Number(env[CORPUS_LINT_BUDGET_ENV]);
   // Bounded at BOTH ends, because both ends collapse to the same failure: a delay a 32-bit timer
