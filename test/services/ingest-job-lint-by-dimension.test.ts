@@ -499,15 +499,19 @@ describe("the aggregate keeps the meaning it already had (S4)", () => {
     expect(lint.blocked).toBe(true);
     expect(lint.findingCount).toBe(1);
     expect(lint.findingsByThreat).toEqual({ HIGH: 1 });
-    // ADDITIVE, stated as the whole key set: nothing else arrived beside the two new members, and
-    // `findingsByDimension` is the second of them — the pages themselves, asserted in
-    // `test/services/ingest-job-lint-findings.test.ts`, are present on this refusal too.
+    // ADDITIVE, stated as the whole key set: nothing else arrived beside the added members, and each is
+    // named here — `findingsByDimension` is the pages themselves, asserted in
+    // `test/services/ingest-job-lint-findings.test.ts` and present on this refusal too, and `lintRuns` is
+    // the per-run ledger, EMPTY here because the dimensions this suite composes are doubles that write
+    // no row. Naming the key in the set is the statement that the field is additive: a member that
+    // starts arriving unannounced fails here.
     expect(Object.keys(lint).sort()).toEqual([
       "blocked",
       "byDimension",
       "findingCount",
       "findingsByDimension",
       "findingsByThreat",
+      "lintRuns",
       "verdict",
     ]);
   }, 30_000);

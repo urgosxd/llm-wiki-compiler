@@ -653,6 +653,207 @@ export interface JobLintState {
    * `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount` true.
    */
   readonly unstampedCount?: number;
+  /**
+   * Every lint invocation this run performed: one row per run, each written by the run itself.
+   *
+   * ## The fact nothing else on this record can state
+   *
+   * {@link JobLintState.byDimension} answers how much each dimension FOUND. Nothing here answered
+   * WHICH lint ran, how many rule entries it dispatched, when it ran, how long it took, or how it
+   * ended -- and that fact is derivable from no other member: a finding count cannot say how many
+   * rules produced it, and a threat map cannot say whether a lint FAILED or ran and found nothing.
+   *
+   * ## Absent means AGE, never "no lint ran"
+   *
+   * Optional, and read with the same key-presence rule as {@link JobLintState.byDimension} and
+   * {@link DimensionFindingsPage.measurement}: an ABSENT `lintRuns` means the record PREDATES the
+   * field. `wiki.ingest_job.payload` is persisted and never deleted (`reaper.ts`: it SETTLES, it
+   * never deletes), so a row written before this member existed is read forever. Every record THIS
+   * build writes carries the member, and "lint did not run" is therefore expressed by an EMPTY array
+   * -- or by a dimension's absence from `byDimension` -- and never by an absent key.
+   *
+   * ## One row per run, up to three, and never reconstructed from counts
+   *
+   * An ingest performs at most three lints: the document-scoped threat classifier inside the write
+   * transaction, the `kg` dimension's own stack lint on that same transaction, and the wiki corpus
+   * lint at `afterCommit`. So this array carries 0 to 3 rows depending on which dimensions are
+   * active, in the order the runs happened, and NOTHING here caps it below three.
+   *
+   * Each row is written by the site that performed the run, about that run: the dimension's `commit`
+   * writes its own into {@link CommittedWrite.lintRun}, and the post-commit lint writes its own onto
+   * the report it returns. No aggregator infers a row from counts, from `byDimension`, from
+   * `findingsByThreat` or from a dimension list -- that inference is precisely the fact nobody can
+   * derive today, and a site that cannot say what it ran writes NO row rather than a guessed one.
+   *
+   * ## The reconciliation that does NOT hold by construction
+   *
+   * `Σ lintRuns[d].findings === byDimension[d].findingCount` is NOT asserted anywhere in the producer,
+   * and it does not hold in general: `mergeCorpusFindings` drops exact duplicates across runs (one
+   * malformed citation reaches the record from both the classifier and the corpus walk), so a
+   * dimension's findings across its runs can exceed what the record counted. Each row states what its
+   * own run produced; the record's count states what survived de-duplication.
+   */
+  readonly lintRuns?: readonly LintRun[];
+}
+
+/**
+ * The scope one lint invocation measured.
+ *
+ * `threat-classifier` is the document-scoped pass a dimension runs over the input it just wrote;
+ * `corpus` is a lint that walks the whole corpus (`page-local` is the third arm the ledger's shape
+ * declares for a linter that judges one page alone). No site produces `page-local` today, and it is
+ * kept because the arm is a real scope the ledger must be able to name rather than a value to invent
+ * at a site that measured something else.
+ */
+export type LintRunScope = "page-local" | "corpus" | "threat-classifier";
+
+/**
+ * How one lint invocation ended.
+ *
+ * The three values are this ledger's own vocabulary and map from what the run already knows (see
+ * {@link LintRun}): `completed` for a lint that finished, `skipped-budget` for one that outlived its
+ * wall-clock budget, `failed` for one that threw. `skipped-budget` is NEW spelling in this package --
+ * the budget arm used to be reported only as `DimensionNotMeasuredReason` `"lint-timeout"`, which
+ * said how the measurement was lost but existed only inside a dimension's page. Nothing outside this
+ * ledger uses the value.
+ */
+export type LintRunOutcome = "completed" | "skipped-budget" | "failed";
+
+/**
+ * One lint invocation, as the run that performed it recorded it about itself.
+ *
+ * ## `rulesRun` counts DISPATCHED RULE ENTRIES, never rule ids
+ *
+ * One dispatched entry can emit several ids: the wiki corpus linter dispatches 17 entries today
+ * (`linter/index.ts`: 15 without schema + 1 schema-aware + 1 freshness-aware) while those entries can
+ * emit 26 DIFFERENT rule ids, because `checkEventChain` alone reports 8. So this number answers "how
+ * much did the run actually execute" and must never be compared against a count of distinct ids a
+ * report happened to show. The document-scoped threat classifier answers `1`: one classifier pass,
+ * and its single entry is the pass itself.
+ *
+ * Derived at each site from the list that is DISPATCHED, never written as a literal -- a literal
+ * drifts silently the first time somebody adds a rule, and a number that drifts is worse than none.
+ *
+ * ## `outcome`, and the reason two of its three values must carry
+ *
+ * `completed` is a lint that finished, including one that finished with nothing to report: an empty
+ * `findings` beside `completed` is a measurement, not an omission. `skipped-budget` is a lint that
+ * outlived its wall-clock budget and `failed` is one that threw, and BOTH must carry a non-empty
+ * {@link LintRun.reason} -- a run that did not complete has to say why, exactly as a dimension's
+ * `measurement` does, because "did not complete" and "ran and found nothing" are different claims
+ * and the reason is the only member that tells them apart. `completed` OMITS the reason rather than
+ * writing `undefined`.
+ *
+ * The two failure values map from what the run already records: `"lint-timeout"` (the existing
+ * {@link DimensionNotMeasuredReason}) becomes `skipped-budget`, `"lint-failed"` becomes `failed`, and
+ * the bounded `detail` that accompanied either becomes this row's `reason` unchanged.
+ *
+ * ## The clock is real, and `durationMs` exists so nobody subtracts date strings
+ *
+ * `startedAt` and `endedAt` are one `Date.now()` pair read at the site, one on entry and one on exit,
+ * and `durationMs` is the difference of THOSE two reads -- never a second measurement, never a
+ * constant, never derived from the strings. A consumer that needs the span reads `durationMs`; the
+ * ISO strings are the same two reads and exist so a human can place the run in time.
+ *
+ * ## Nothing here gates anything
+ *
+ * No `blockingEligible`, no verdict, no `blocked`. Eligibility derives from `BLOCKING_DIMENSIONS` and
+ * the verdict lives on the job record; a second place for either is the defect this member must not
+ * create. A reader must never take a row here as evidence about whether a run was refused.
+ */
+export interface LintRun {
+  /** Which dimension ran this lint. */
+  readonly dimension: DimensionName;
+  /** What it measured: this document alone, the whole corpus, or the threat classifier. */
+  readonly scope: LintRunScope;
+  /** How many rule ENTRIES it dispatched -- not distinct rule ids; see the interface docs. */
+  readonly rulesRun: number;
+  /** ISO-8601 instant the run started, from the same clock read `durationMs` is computed from. */
+  readonly startedAt: string;
+  /** ISO-8601 instant the run settled, from the same clock read `durationMs` is computed from. */
+  readonly endedAt: string;
+  /** `endedAt - startedAt` in milliseconds, so no consumer ever subtracts date strings. */
+  readonly durationMs: number;
+  /** How many findings this run itself produced. `0` beside `completed` is a measurement. */
+  readonly findings: number;
+  /** How the run ended. See the interface docs for the reason each value carries. */
+  readonly outcome: LintRunOutcome;
+  /** Why the run did not complete; required for `skipped-budget`/`failed`, absent for `completed`. */
+  readonly reason?: string;
+}
+
+/** What one site says about its own run before the clock settles it. */
+export interface LintRunSite {
+  /** Which dimension is running this lint. */
+  readonly dimension: DimensionName;
+  /** What the run measures. */
+  readonly scope: LintRunScope;
+  /** How many rule entries it dispatches, derived from the dispatched list at the site. */
+  readonly rulesRun: number;
+}
+
+/**
+ * How a run settled, as the site observed it.
+ *
+ * Closed so a run that did not complete cannot be built without a reason: the `completed` arm has no
+ * `reason` member to read, and both failure arms require one.
+ */
+export type LintRunSettlement =
+  | { readonly outcome: "completed"; readonly findings: number }
+  | {
+      readonly outcome: Exclude<LintRunOutcome, "completed">;
+      readonly findings: number;
+      readonly reason: string;
+    };
+
+/**
+ * Build one ledger row from the site's own clock pair.
+ *
+ * The exit clock read happens HERE and nowhere else, so the two instant strings and `durationMs`
+ * always come from one measurement: a site passes the instant it started and what its run settled
+ * with, and cannot hand in a timestamp it did not read.
+ *
+ * @param site - Which dimension, which scope, and how many entries it dispatched.
+ * @param startedAtMs - The instant the site measured on entry, from `Date.now()`.
+ * @param settlement - How the run ended, with the reason the two failure arms require.
+ * @returns The row, ready to be carried by the port or the post-commit report.
+ */
+export function lintRunOf(
+  site: LintRunSite,
+  startedAtMs: number,
+  settlement: LintRunSettlement,
+): LintRun {
+  const endedAtMs = Date.now();
+  return {
+    dimension: site.dimension,
+    scope: site.scope,
+    rulesRun: site.rulesRun,
+    startedAt: new Date(startedAtMs).toISOString(),
+    endedAt: new Date(endedAtMs).toISOString(),
+    durationMs: endedAtMs - startedAtMs,
+    findings: settlement.findings,
+    outcome: settlement.outcome,
+    ...(settlement.outcome === "completed" ? {} : { reason: settlement.reason }),
+  };
+}
+
+/**
+ * Collect the ledger rows the sites wrote, in the order the runs happened.
+ *
+ * The ONE collection rule: concatenate records that runs produced. An `undefined` entry is a site
+ * that could not say what it ran -- a lint with no transaction to read on, a dimension with no
+ * linter of its own -- and it contributes NOTHING rather than a placeholder, because a filled-in row
+ * for a run nobody made is the inference this ledger exists to make unnecessary.
+ *
+ * @param inTransaction - The rows the transaction's own lints wrote, in commit order.
+ * @param postCommit - The rows the post-commit lints wrote, in projection order.
+ * @returns Every row that was actually written, in run order.
+ */
+export function lintRunsOf(
+  inTransaction: readonly (LintRun | undefined)[],
+  postCommit: readonly (LintRun | undefined)[] = [],
+): readonly LintRun[] {
+  return [...inTransaction, ...postCommit].filter((row): row is LintRun => row !== undefined);
 }
 
 /** A complete job, as the wire sees it. Immutable: every transition replaces it. */

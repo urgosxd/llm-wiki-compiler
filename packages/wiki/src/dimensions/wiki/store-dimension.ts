@@ -71,6 +71,7 @@ import { classifyDocumentThreats } from "../../services/ingest/classify-document
 import { saveSourceDocument } from "./source-documents-store.js";
 import { projectSourceMarkdown } from "./source-projection.js";
 import { rejectionDetail } from "./not-measured-detail.js";
+import { lintRunOf } from "../../services/ingest/jobs/types.js";
 import type { WriteStatus } from "../../utils/types.js";
 import type {
   AfterCommitHooks,
@@ -87,6 +88,15 @@ import type { DatabaseHandle } from "@repo/foundation";
 
 /** Directory compiled concept pages live in. */
 const CONCEPTS_DIRECTORY = "concepts";
+
+/**
+ * How many rule entries the document-scoped threat classifier dispatches: one, the pass itself.
+ *
+ * A constant rather than a literal at the call, so the ledger row and the comment that explains it
+ * cannot drift apart. Unlike a corpus lint this count is not derived from an array, because the
+ * classifier is ONE call (`classifyDocumentThreats`) and its entries have no list to count.
+ */
+const THREAT_CLASSIFIER_RULES_RUN = 1;
 
 /**
  * The post-commit report this dimension can make, from the capability the caller composed.
@@ -450,6 +460,11 @@ export function createWikiStoreDimension(options: WikiStoreDimensionOptions): Di
       // no lock time inside the caller's transaction, and `lint()` -- the corpus-wide walker -- is
       // never called from the ingest path at all. Reported, never deciding: the coordinator stamps
       // this as wiki-origin, and the wiki has no blocking tier.
+      // THE CLOCK, read HERE and not in a helper the coordinator owns: this is the only place that
+      // knows when THIS document's classifier ran, and the ledger row is this site's own account of
+      // its own run. The exit read happens inside `lintRunOf` and nowhere else, so the two instants and
+      // `durationMs` come from one measurement.
+      const classifierStartedAt = Date.now();
       const findings = classifyDocumentThreats(handle.input);
 
       return {
@@ -459,6 +474,15 @@ export function createWikiStoreDimension(options: WikiStoreDimensionOptions): Di
         // Present even when empty: `[]` is "the lint ran over this document and found nothing", a
         // fact the run's observation has to keep distinct from "no linter ran".
         findings,
+        // The same run, as the run states it about itself: one entry dispatched, a real clock pair,
+        // and `completed` with no reason because a classifier over an in-memory document cannot outlive
+        // a budget and cannot throw here. Carries no verdict (see `LintRun`): the gate is the
+        // coordinator's and the wiki has no blocking tier.
+        lintRun: lintRunOf(
+          { dimension: "wiki", scope: "threat-classifier", rulesRun: THREAT_CLASSIFIER_RULES_RUN },
+          classifierStartedAt,
+          { outcome: "completed", findings: findings.length },
+        ),
         // `artifactPath` is deliberately ABSENT: the real one comes from the
         // PROJECTION below, which runs after the commit because no ordering makes a
         // writeFile participate in a COMMIT. Setting it here would be a second,

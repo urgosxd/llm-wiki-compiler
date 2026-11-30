@@ -131,6 +131,27 @@ const RULES_WITH_FRESHNESS: ReadonlyArray<{ rule: FreshnessLintRule; tier: LintT
 ];
 
 /**
+ * How many rule ENTRIES one corpus lint dispatches, derived from the three registries above.
+ *
+ * ## Entries, not ids, and the difference is not cosmetic
+ *
+ * These registries hold 17 entries today (15 + 1 + 1) and those entries can emit 26 DIFFERENT rule
+ * ids, because one entry may report several: `checkEventChain` alone emits 8 (`event-chain-broken`
+ * plus the seven `event-store-*` arms). So this number answers "how much does one lint actually
+ * execute" and is never comparable with a count of distinct ids a report happened to show.
+ *
+ * ## Why it is a sum and not the number
+ *
+ * Written as the three lengths so it cannot drift the first time a rule is registered: a literal 17
+ * would keep answering the old number silently, and the only thing that would change is a ledger row
+ * nobody diffs. Every entry is dispatched by {@link lint}'s fan-out exactly once, so the sum of the
+ * registries IS the dispatched count -- including the `provider-judgement` and `derived-view` tiers,
+ * which are dispatched on every run and differ only in how their findings are grouped.
+ */
+export const DISPATCHED_RULE_ENTRY_COUNT =
+  RULES_WITHOUT_SCHEMA.length + RULES_WITH_SCHEMA.length + RULES_WITH_FRESHNESS.length;
+
+/**
  * Count occurrences of a specific severity level in the results.
  */
 function countBySeverity(

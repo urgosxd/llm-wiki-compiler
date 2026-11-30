@@ -36,6 +36,8 @@
  */
 
 import type { LintResult, LintSummary } from "../../linter/types.js";
+import { lintRunOf } from "../../services/ingest/jobs/types.js";
+import type { LintRunSettlement } from "../../services/ingest/jobs/types.js";
 import type { AfterCommitLintOutcome } from "../types.js";
 import { RESOLVED_WITHOUT_RESULT_DETAIL, rejectionDetail } from "./not-measured-detail.js";
 
@@ -208,7 +210,35 @@ export async function lintCorpusAfterCommit(
   env: NodeJS.ProcessEnv,
 ): Promise<AfterCommitLintOutcome> {
   const budgetMs = corpusLintBudgetMs(env);
+  // THE LEDGER'S ENTRY CLOCK, read here because no other frame knows when THIS run started. The exit
+  // read happens inside `lintRunOf`, so the two instants and `durationMs` are one measurement and no
+  // consumer ever subtracts the strings.
+  const startedAt = Date.now();
   const settlement = await settleWithin(lintCorpus(root, env), budgetMs);
+  const outcome = outcomeOf(settlement, budgetMs);
+  const rulesRun = await dispatchedRuleEntries();
+  // The run records ITSELF, at the site that measured it: which lint, how many entries it dispatched,
+  // its clock pair, and how it ended. Nothing downstream infers any of that from the findings.
+  return rulesRun === undefined
+    ? outcome
+    : {
+        ...outcome,
+        lintRun: lintRunOf(
+          { dimension: "wiki", scope: "corpus", rulesRun },
+          startedAt,
+          lintRunSettlementOf(outcome),
+        ),
+      };
+}
+
+/**
+ * How the budgeted attempt reads as a report, which is also the shape the ledger row is mapped from.
+ *
+ * @param settlement - What the budgeted race produced.
+ * @param budgetMs - The budget it ran under, named in the timeout sentence.
+ * @returns The report, complete or explicitly not measured.
+ */
+function outcomeOf(settlement: TimedSettlement<LintSummary>, budgetMs: number): AfterCommitLintOutcome {
   switch (settlement.kind) {
     case "timeout":
       return {
@@ -232,5 +262,49 @@ export async function lintCorpusAfterCommit(
           }
         : { dimension: "wiki", findings: results };
     }
+  }
+}
+
+/**
+ * The ledger's settlement for one report, mapped off the outcome this run produced.
+ *
+ * The two failure spellings are this source's and the ledger's respectively: `lint-timeout` -- the
+ * existing {@link DimensionNotMeasuredReason} for a run that outlived its budget -- becomes
+ * `skipped-budget`, `lint-failed` becomes `failed`, and the bounded `detail` each already carries
+ * becomes the row's `reason` unchanged, so a cause is never restated in a second wording. A completed
+ * lint reports how many findings it produced and NO reason, because `completed` is the one value that
+ * must not claim one.
+ *
+ * @param outcome - The report this run is about to carry.
+ * @returns The settlement the ledger row is built from.
+ */
+function lintRunSettlementOf(outcome: AfterCommitLintOutcome): LintRunSettlement {
+  if (outcome.notMeasured === undefined) {
+    return { outcome: "completed", findings: outcome.findings?.length ?? 0 };
+  }
+  const { reason, detail } = outcome.notMeasured;
+  return { outcome: reason === "lint-timeout" ? "skipped-budget" : "failed", findings: 0, reason: detail };
+}
+
+/**
+ * How many rule entries the corpus lint dispatches, derived in the registry from its own lists.
+ *
+ * Read through the same LAZY import {@link lintCorpus} uses, for the same cycle reason: a static edge
+ * to `linter/index.ts` makes `activation.js` un-importable from a suite that mocks it. The run that
+ * just settled already loaded that module, so this is a cache hit and never a second evaluation.
+ *
+ * @returns The dispatched-entry count, which is 17 on the registries shipped today but is never
+ *   written as that number here. Entries, not ids: one entry may report several ids. `undefined` when
+ *   the registry could not be read, which drops the ledger row instead of inventing a count.
+ */
+async function dispatchedRuleEntries(): Promise<number | undefined> {
+  try {
+    const linter = await import("../../linter/index.js");
+    return linter.DISPATCHED_RULE_ENTRY_COUNT;
+  } catch {
+    // A LEDGER ROW IS A REPORT, and a report may never be the reason an ingest fails: this lint
+    // deliberately cannot reject, and a registry that cannot answer (a caller that replaced the
+    // module wholesale) gets NO row rather than a fabricated count. The report itself is unaffected.
+    return undefined;
   }
 }

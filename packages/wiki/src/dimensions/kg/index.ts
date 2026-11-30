@@ -91,6 +91,7 @@ import {
   findExtractionCredentialProblem,
   kgConfig,
   forgetDocumentRows,
+  KG_LINT_RULES_RUN,
   prepareChatBackend,
   prepareEmbeddingBackend,
   readFindingsOnTransaction,
@@ -115,6 +116,7 @@ import {
 import type { ExtractionOutcome, ExtractionResult, Ontology, KgIdentifiedFinding } from "@repo/kg";
 
 import { createLedgerReader, recordExtractedChunkHashes } from "./chunk-reuse.js";
+import { lintRunOf } from "../../services/ingest/jobs/types.js";
 import type { ExtractedChunkHashesReader } from "./chunk-reuse.js";
 import { summaryFor } from "./summary-note.js";
 import type { DryRunReport, RejectedRowCounts } from "./summary-note.js";
@@ -891,6 +893,25 @@ function portFindings(findings: readonly KgIdentifiedFinding[]): readonly LintRe
 }
 
 /**
+ * How many detectors one Stack lint dispatches, or `undefined` when the registry cannot answer.
+ *
+ * Guarded because a LEDGER ROW IS A REPORT and a report may never be the reason an ingest fails: a
+ * read that threw here would fail a commit whose graph rows were already written, turning a `kg`
+ * finding-count into a lost ingest. `@repo/kg` always exports this (`lint-stack.ts` derives it from the
+ * array it walks), so the guard only fires for a caller that replaced the module wholesale -- and such
+ * a caller gets NO row rather than a fabricated count.
+ *
+ * @returns The dispatched-entry count, or `undefined` when it could not be read.
+ */
+function dispatchedRuleEntries(): number | undefined {
+  try {
+    return KG_LINT_RULES_RUN;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The findings this dimension's own lint reports over the state its compile just wrote.
  *
  * Read on the CALLER's transaction and nothing else (S1.1): a read on a second connection runs at
@@ -1003,14 +1024,26 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
       // LAST, and on the transaction the write above joined: the lint judges the graph the compile
       // produced, not the one that was stored before it. Read AFTER the write because that is the
       // only order in which the rows exist, and inside the same transaction because a second
-      // snapshot could not see them at all.
+      // snapshot could not see them at all. The clock is read HERE, one instant before the read this
+      // row describes: no other frame knows when this lint ran.
+      const lintStartedAt = Date.now();
       const findings = await readOwnFindings(options, scope);
+      const rulesRun = dispatchedRuleEntries();
       return {
         // Keyed on the real row id, so the outbox replay targets the same document
         // rather than the label it was prepared under.
         idempotencyKey: `kg:${handle.documentId}`,
         summary: summaryFor("commit", handle),
         ...(findings === undefined ? {} : { findings }),
+        // The run's OWN account of itself, written HERE because this is the site that knows when the
+        // lint started and how many detectors it dispatched. ABSENT with `findings` when no
+        // transaction was supplied: a lint that could not read anything did not run, and a row for it
+        // would be a timestamp around a no-op. Also ABSENT when the detector count could not be read.
+        // `completed` with no reason, because a stack lint cannot outlive a budget and a throw here
+        // fails the run instead of settling it.
+        ...(findings === undefined || rulesRun === undefined
+          ? {}
+          : { lintRun: lintRunOf({ dimension: "kg", scope: "corpus", rulesRun }, lintStartedAt, { outcome: "completed", findings: findings.length }) }),
       };
     },
 

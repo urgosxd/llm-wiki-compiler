@@ -111,6 +111,12 @@ const REFUSED_LINT = {
   findingsByThreat: { HIGH: 1 },
   findingCount: 1,
   blocked: true,
+  // PRESENT and empty, and that empty is the OBSERVED value rather than a placeholder: the dimensions
+  // this suite composes are doubles whose `commit` returns no `lintRun`, so no site recorded a run. The
+  // member is written by every record this build produces, which is what keeps an ABSENT `lintRuns`
+  // meaning "this row predates the field" and never "no lint ran here". A refused run still carries the
+  // rows of the lints that preceded the refusal, and this arm has none to carry.
+  lintRuns: [],
   byDimension: {
     wiki: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
     kg: { findingCount: 1, findingsByThreat: { HIGH: 1 }, blocked: true, measurement: { status: "complete" } },
@@ -152,6 +158,9 @@ const OBSERVED_NOTHING = {
   findingsByThreat: {},
   findingCount: 0,
   blocked: false,
+  // The same observed empty as {@link REFUSED_LINT}: the suite's dimensions are doubles that write no
+  // ledger row, so the member is present with nothing in it.
+  lintRuns: [],
   byDimension: {
     wiki: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
     kg: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
@@ -342,6 +351,8 @@ function expectReportedRun(
     findingsByThreat: { [level]: 1 },
     findingCount: 1,
     blocked: false,
+    // OBSERVED, not chosen: these dimensions are doubles, so no site wrote a row.
+    lintRuns: [],
     // Both dimensions report, and the classifier's one finding is the WIKI bucket's: `classifyThreats`
     // is a wiki-origin producer (`CLASSIFIER_DIMENSION`), so its finding is stamped `wiki` and can
     // never be read as the KG's - which is the whole point of this pin for the wiki-origin `HIGH`.
