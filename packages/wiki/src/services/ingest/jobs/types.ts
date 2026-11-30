@@ -716,13 +716,13 @@ export interface JobLintState {
 /**
  * The scope one lint invocation measured.
  *
- * `threat-classifier` is the document-scoped pass a dimension runs over the input it just wrote;
- * `corpus` is a lint that walks the whole corpus (`page-local` is the third arm the ledger's shape
- * declares for a linter that judges one page alone). No site produces `page-local` today, and it is
- * kept because the arm is a real scope the ledger must be able to name rather than a value to invent
- * at a site that measured something else.
+ * Two arms, each produced by a site that exists: `threat-classifier` is the document-scoped pass a
+ * dimension runs over the input it just wrote, and `corpus` is a lint that walks the whole corpus.
+ * There is no third arm, and no finer-grained one: a scope no site produces is a promise the wire does
+ * not keep, because a value nothing can write is indistinguishable to a reader from a run that never
+ * happened. Add the arm when a site produces it, in the commit that produces it.
  */
-export type LintRunScope = "page-local" | "corpus" | "threat-classifier";
+export type LintRunScope = "corpus" | "threat-classifier";
 
 /**
  * How one lint invocation ended.
@@ -781,7 +781,7 @@ export type LintRunOutcome = "completed" | "skipped-budget" | "failed";
 export interface LintRun {
   /** Which dimension ran this lint. */
   readonly dimension: DimensionName;
-  /** What it measured: this document alone, the whole corpus, or the threat classifier. */
+  /** What it measured: the whole corpus, or the threat classifier. See {@link LintRunScope}. */
   readonly scope: LintRunScope;
   /** How many rule ENTRIES it dispatched -- not distinct rule ids; see the interface docs. */
   readonly rulesRun: number;
@@ -803,7 +803,7 @@ export interface LintRun {
 export interface LintRunSite {
   /** Which dimension is running this lint. */
   readonly dimension: DimensionName;
-  /** What the run measures. */
+  /** What the run measures. See {@link LintRunScope}. */
   readonly scope: LintRunScope;
   /** How many rule entries it dispatches, derived from the dispatched list at the site. */
   readonly rulesRun: number;

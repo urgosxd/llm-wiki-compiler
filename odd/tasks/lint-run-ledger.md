@@ -16,7 +16,7 @@ readonly lintRuns?: readonly LintRun[];
 
 interface LintRun {
   readonly dimension: DimensionName;
-  readonly scope: "page-local" | "corpus" | "threat-classifier";
+  readonly scope: "corpus" | "threat-classifier";
   readonly rulesRun: number;
   readonly startedAt: string;
   readonly endedAt: string;
@@ -271,3 +271,51 @@ and no disable. The removed scalar was the tautological `sum === rows[0] + rows[
 
 **Delivery.** Folded into commit 2 by `git commit --amend` — the delivery stays at exactly two commits,
 `d9b5df68` was not rewritten and no third commit was added. No source file was touched.
+
+L9 — Owner correction after independent review, plus the rebase instruction. Verbatim, and authoritative
+over S2 (which is rewritten here and nowhere else; L1–L8 stand byte-identical):
+
+> Remove `scope: "page-local"` from the union. You declared it and nothing produces it. **An arm
+> nothing produces is a promise the wire does not keep** — the same rule that removed `subject`/`class`
+> and the per-dimension `verdict` today. I put it in the shape; I was wrong. The union becomes
+> `"corpus" | "threat-classifier"`.
+
+> **Rebase onto `b9439a47`.** `main` moved: `feat/wiki-lint-after-compile` merged as `b9439a47`, which
+> contains your base `e8e9bfe0` **plus** `0b55cbb8` and `fa4dbcaa`. Your branch is therefore behind
+> `main` and must be rebased onto it, not merged.
+
+What changed, and why it is a post-review correction rather than a new task:
+
+- **S2 only**: the `scope` member of the `interface LintRun` block now reads
+  `"corpus" | "threat-classifier"`. Every other spec is byte-identical, no task is added or reopened,
+  and no task row changes state. This is the arm removal, recorded here so the document does not claim
+  a three-arm union the code no longer declares.
+- **`pages/wiki/src/services/ingest/jobs/types.ts`**: `LintRunScope` is
+  `"corpus" | "threat-classifier"`, and the paragraph that justified keeping the unused arm — "the arm
+  is a real scope the ledger must be able to name" — is gone rather than reworded into a defence. The
+  two `scope` member docs that spelled the page-local reading ("this document alone") now name the two
+  arms the type declares and point at {@link LintRunScope}, so no comment survives about a value that
+  no longer exists.
+- **Nothing consumed it.** A whole-repository grep for `page-local` found four hits before the edit:
+  the type's own doc paragraph (`types.ts:720`), the justification line (`types.ts:721`), the union
+  (`types.ts:725`), and this document's S2 block (`odd/tasks/lint-run-ledger.md:19`). No test, no
+  fixture, no `docs/` file and no producer referenced it, so nothing had to be reported as asserting a
+  value nothing writes — the existential risk the instruction named did not materialize.
+- **The general rule, stated because it outlives this arm**: a member is added by the commit that
+  produces it, and an arm no site can write is removed even when a spec asked for it. The spec was
+  wrong; the wire is the contract.
+
+The rebase, recorded as a separate operation from the arm removal:
+
+- `git rebase b9439a47` replayed both feature commits onto the merge commit with **no conflicts**: the
+  new base's changes to `DimensionLintState`/`DimensionMeasurement` (`measurement` moved onto the state,
+  plus the `not-run` fourth arm) landed in regions this branch's additive hunks never touched, so the
+  base's shape survived untouched and nothing of `0b55cbb8`/`fa4dbcaa` was reverted or dropped.
+- **No pin broke.** The instruction expected `REFUSED_LINT`, `OBSERVED_NOTHING`,
+  `OBSERVED_NOTHING_AS_FILES`, `expectReportedRun`, the key-set pin and the reconciliation numbers to
+  fail against the new base's types. None did: the extended literals carry `lintRuns` BESIDE the
+  members the new base moved, so each whole-record `toEqual` still matches the observed record and the
+  measured reconciliation numbers are unchanged. No assertion was loosened, so there was nothing to
+  re-tighten.
+- Result is linear: `git log --oneline b9439a47..HEAD` lists only this feature's commits and
+  `git merge-base --is-ancestor b9439a47 HEAD` exits 0.

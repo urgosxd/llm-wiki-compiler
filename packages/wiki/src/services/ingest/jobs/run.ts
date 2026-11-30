@@ -776,10 +776,7 @@ function lintStateFor(
  *   ran and the ones it never reached.
  * @returns What the job records, or `undefined` when the verdict refused nothing.
  */
-function lintStateOf(
-  error: IngestBlockedByThreat,
-  dimensions: readonly DimensionOutcome[],
-): JobLintState | undefined {
+function lintStateOf(error: IngestBlockedByThreat, dimensions: readonly DimensionOutcome[]): JobLintState | undefined {
   const { verdict } = error;
   if (verdict.decision === "proceed") return undefined;
   return lintStateFor(verdict.decision, verdict.causes, true, dimensions, undefined, error.lintRuns);
