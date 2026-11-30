@@ -261,9 +261,11 @@ export interface VerdictRefusalCause {
    *
    * `HIGH` is the only tier a `review` verdict is produced for — `lintVerdict` blocks on nothing
    * else — so this field is what lets a refusal SAY that it is red instead of only that it is a
-   * refusal. It is the one field of a cause that is resolved rather than copied: {@link causeOf}
-   * fills it through `threatOf`, the one place a finding's undeclared tier takes the default its
-   * severity implies.
+   * refusal. It is the one field of a cause that is READ rather than copied verbatim from the
+   * finding, so it goes through `threatOf` (`@repo/foundation`) — the one door to the axis, which
+   * now fills nothing: a finding that declares no tier has none. A cause is by CONSTRUCTION a finding
+   * the verdict blocked on, and `blocks` is `threatOf(finding) === "HIGH"`, so the declaration is
+   * there and {@link refusalThreatOf} reads it instead of restating the constant.
    *
    * Required, and required rather than optional because a cause that could omit it is exactly the
    * defect this field exists to remove: a refusal carries the tier or it is not a cause this system
@@ -345,6 +347,27 @@ export function verdictRefusalDetail(
 }
 
 /**
+ * The tier a refusal is raised for: the one the verdict actually blocked on.
+ *
+ * A cause is by CONSTRUCTION a finding whose declared threat is `HIGH` — `blocks`
+ * (`packages/foundation/src/lint-verdict.ts`), the only test a `review` is formed by — so this reads
+ * the declaration instead of restating the constant, and a cause can never claim a tier its finding
+ * does not carry. Naming no tier is a broken invariant rather than a quiet case: the refusal is loud
+ * here, because the alternative is a block that cannot say what it is blocking for.
+ *
+ * @param finding - The finding the verdict named as a cause.
+ * @returns The threat that finding declares.
+ * @throws When the finding declares no threat, which cannot be a blocking cause.
+ */
+function refusalThreatOf(finding: KgIdentifiedFinding): Threat {
+  const threat = threatOf(finding);
+  if (threat === undefined) {
+    throw new Error(`the verdict named ${finding.id} as a cause, and ${finding.rule} declares no threat`);
+  }
+  return threat;
+}
+
+/**
  * Projects a blocking finding onto the payload a refusal carries.
  *
  * @param finding - The finding the verdict named as a cause.
@@ -356,9 +379,9 @@ function causeOf(finding: KgIdentifiedFinding): VerdictRefusalCause {
     rule: finding.rule,
     subject: finding.subject,
     message: finding.message,
-    // Resolved, not copied: a rule that declares no threat takes the default its severity implies,
-    // and reading the raw field here would report `undefined` for every one of them.
-    threat: threatOf(finding),
+    // Read, not restated: a cause carries the tier its own finding declares, and the finding that
+    // reaches here declared the one `blocks` tested for.
+    threat: refusalThreatOf(finding),
   };
 }
 

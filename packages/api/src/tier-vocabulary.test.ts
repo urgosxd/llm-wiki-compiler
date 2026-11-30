@@ -60,8 +60,9 @@ const CONFIDENT = 0.95;
 /**
  * One deterministic wiki finding, with a severity and NO declared threat.
  *
- * `threat` is omitted rather than set to `undefined` on purpose: an absent field is what
- * `threatOf` fills, so these fixtures read the default table rather than a declaration of it.
+ * `threat` is omitted rather than set to `undefined` on purpose: an absent field is the state a
+ * shipped rule produces, and since `odd/tasks/untiered-findings.md` S4 `threatOf` answers exactly
+ * that absence instead of filling it.
  *
  * @param severity - How loudly the rule speaks, which is no longer what decides a block.
  * @returns A finding shaped exactly like a shipped wiki rule's.
@@ -97,26 +98,6 @@ function kgFinding(threat?: Threat, tier: KgTier = "deterministic"): KgIdentifie
   };
   return { ...finding, id: "kgf:0123456789abcdef" };
 }
-
-describe("a deterministic finding is LOW, whatever it sounds like (S1)", () => {
-  it("carries LOW on an error, which used to carry MEDIUM", () => {
-    const finding = wikiFinding("error");
-
-    // The absence is asserted first: if this fixture ever declared a threat, the case below would be
-    // reading a declaration instead of the table, which is the whole subject of this describe.
-    expect(Object.hasOwn(finding, "threat")).toBe(false);
-    expect(threatOf(finding)).toBe("LOW");
-    expect(threatOf(finding)).not.toBe("MEDIUM");
-  });
-
-  it("carries LOW on a warning, which used to carry MEDIUM", () => {
-    expect(threatOf(wikiFinding("warning"))).toBe("LOW");
-  });
-
-  it("carries LOW on an info, as it always did", () => {
-    expect(threatOf(wikiFinding("info"))).toBe("LOW");
-  });
-});
 
 describe("a semantic judgement is graded by the model's own band (S1)", () => {
   it("carries HIGH when the model called the loss grave and was confident about it", () => {

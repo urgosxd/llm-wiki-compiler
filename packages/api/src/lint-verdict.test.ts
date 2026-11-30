@@ -185,10 +185,10 @@ describe("a finding set with no HIGH proceeds, whatever its severity says", () =
     const verdict = lintVerdict([WIKI_INFO, WIKI_LOW]);
 
     // The fixture is the deterministic tier, measured rather than assumed: an `error` severity
-    // carries LOW, because provenance and not loudness decides who must act. If this ever reads
-    // HIGH, the case below is dead.
+    // carries NO tier at all, because nothing is inferred from loudness any more. If this ever
+    // reads HIGH, the case below is dead.
     expect(WIKI_LOW.severity).toBe("error");
-    expect(threatOf(WIKI_LOW)).toBe("LOW");
+    expect(threatOf(WIKI_LOW)).toBeUndefined();
     expect(verdict.decision).toBe("proceed");
     expect(verdict.causes).toEqual([]);
   });

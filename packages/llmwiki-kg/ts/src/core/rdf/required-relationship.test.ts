@@ -142,10 +142,11 @@ describe("S2 — an entity that does not carry the declared requirement", () => 
       assumption: "closed-world",
       threat: "HIGH",
     });
-    // The tier is DECLARED by the rule, not inherited: `threatForSeverity` fills only what a rule
-    // left absent, so nothing about `error` could have supplied this value.
+    // The tier is DECLARED by the rule, not inherited: nothing is filled in for a rule that leaves
+    // the field absent, so no `error` severity could have supplied this value — the bare severity
+    // answers no tier at all.
     expect(threatOf(finding)).toBe("HIGH");
-    expect(threatOf({ severity: finding.severity })).toBe("LOW");
+    expect(threatOf({ severity: finding.severity })).toBeUndefined();
   });
 });
 

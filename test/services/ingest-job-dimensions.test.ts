@@ -110,6 +110,7 @@ const REFUSED_LINT = {
   verdict: "review",
   findingsByThreat: { HIGH: 1 },
   findingCount: 1,
+  untieredCount: 0,
   blocked: true,
   // PRESENT and empty, and that empty is the OBSERVED value rather than a placeholder: the dimensions
   // this suite composes are doubles whose `commit` returns no `lintRun`, so no site recorded a run. The
@@ -118,8 +119,8 @@ const REFUSED_LINT = {
   // rows of the lints that preceded the refusal, and this arm has none to carry.
   lintRuns: [],
   byDimension: {
-    wiki: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
-    kg: { findingCount: 1, findingsByThreat: { HIGH: 1 }, blocked: true, measurement: { status: "complete" } },
+    wiki: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
+    kg: { findingCount: 1, findingsByThreat: { HIGH: 1 }, untieredCount: 0, blocked: true, measurement: { status: "complete" } },
   },
   findingsByDimension: {
     // Neither dimension ran a post-commit lint on the REFUSAL arm — the transaction rolled back — so
@@ -157,13 +158,14 @@ const OBSERVED_NOTHING = {
   verdict: "proceed",
   findingsByThreat: {},
   findingCount: 0,
+  untieredCount: 0,
   blocked: false,
   // The same observed empty as {@link REFUSED_LINT}: the suite's dimensions are doubles that write no
   // ledger row, so the member is present with nothing in it.
   lintRuns: [],
   byDimension: {
-    wiki: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
-    kg: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
+    wiki: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
+    kg: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
   },
   // Both dimensions RAN on this route, so both carry a page - and each is empty because there is
   // nothing to list. A dimension that did not run carries no page at all, which its `skippedReason`
@@ -385,6 +387,7 @@ function expectReportedRun(
     verdict: "proceed",
     findingsByThreat: { [level]: 1 },
     findingCount: 1,
+    untieredCount: 0,
     blocked: false,
     // OBSERVED, not chosen: these dimensions are doubles, so no site wrote a row.
     lintRuns: [],
@@ -393,8 +396,8 @@ function expectReportedRun(
     // never be read as the KG's - which is the whole point of this pin for the wiki-origin `HIGH`.
     // `kg` committed and reported nothing, which is a `0` it measured, not a missing reason.
     byDimension: {
-      wiki: { findingCount: 1, findingsByThreat: { [level]: 1 }, blocked: false, measurement: { status: "complete" } },
-      kg: { findingCount: 0, findingsByThreat: {}, blocked: false, measurement: { status: "complete" } },
+      wiki: { findingCount: 1, findingsByThreat: { [level]: 1 }, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
+      kg: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
     },
     // The page the record owes beside those buckets: the classifier's finding, in the trimmed shape
     // a list needs, and an empty page for the dimension that ran and found nothing. The measurement
@@ -510,20 +513,22 @@ describe("a job whose only findings are MEDIUM succeeds (S3)", () => {
     expectReportedRun(await runJobClassified(FIXTURE_MEDIUM_THREAT, "MEDIUM"), "MEDIUM", FIXTURE_MEDIUM_THREAT);
   }, 30_000);
 
-  it("takes the default threat for an error-severity finding, which is LOW", async () => {
+  it("leaves a finding that declares no threat UNTIERED, instead of taking a default", async () => {
     // No `threat` field at all: every shipped wiki rule looks like this, so a default that
-    // blocked would refuse every ingest in production. Since
-    // `odd/tasks/high-blocks-and-quarantine.md` S1 the default is `LOW` at every severity, because
-    // the axis says who must act and a deterministic finding asks nobody.
+    // blocked would refuse every ingest in production — and a default that did not block is
+    // still a tier nobody assigned, which is what `odd/tasks/untiered-findings.md` S1 removes.
     const { settled, commits } = await runJobClassified(FIXTURE_MEDIUM_THREAT);
 
     expect(settled?.ingest.status).toBe("succeeded");
     expect(commits).toEqual(["wiki", "kg"]);
-    // The level the record carries is the level `threatOf` answered, not `LintResult.threat`, which
-    // every shipped wiki rule leaves absent.
+    // The record carries what the finding DECLARED, which is nothing, and counts it in
+    // `untieredCount` rather than publishing a class the rule never chose.
     expect(settled?.lint?.verdict).toBe("proceed");
     expect(settled?.lint?.blocked).toBe(false);
-    expect(settled?.lint?.findingsByThreat).toEqual({ LOW: 1 });
+    expect(settled?.lint?.findingsByThreat).toEqual({});
+    expect(settled?.lint?.untieredCount).toBe(1);
+    // The reconciliation a reader may rely on, measured on a record this build produced.
+    expect(settled?.lint?.findingCount).toBe(1);
   }, 30_000);
 });
 

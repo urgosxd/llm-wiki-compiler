@@ -1,7 +1,7 @@
 /**
  * @file packages/foundation/src/lint-threat.ts
- * @description The threat axis both linters classify on: three values, one STORED field beside
- * the severity, and the one table that fills it when a rule declares nothing.
+ * @description The threat axis both linters classify on: three values and one STORED field beside
+ * the severity, with NO default — a finding that declares no tier carries none.
  *
  * ## What the axis is, and why it is not `class`
  *
@@ -22,24 +22,33 @@
  *
  * The tempting design is a pure `severity -> threat` function, with no field at all. It fails on
  * one requirement: a producer that knows better than its severity does has to be able to say so.
- * So the value is stored on the finding, an absent value means "the default for my severity", and
- * {@link threatOf} is the ONE place that default is filled; a second copy of the table in the wiki
- * linter and a third in the KG linter would be three tables free to disagree about one document.
+ * So the value is stored on the finding, and an absent value means **no tier was assigned** — it
+ * never means "the default for my severity", because this axis has no default and needs none.
  *
- * ## Who must act: the default is `LOW`, and loudness implies no threat at all
+ * ## Who must act: a tier is a DECLARATION, and loudness implies none
  *
- * The mapping is `info -> LOW`, `warning -> LOW`, `error -> LOW`. One answer for three severities
- * is not an oversight — it is this axis's definition. The axis no longer answers "how loud is
- * this" (that is `severity`, and it still says `error` about a broken wikilink) but WHO must act
- * before a run may proceed, and a finding a rule decided from stored rows has already been
- * answered by the deterministic engine: nobody has to be consulted. `MEDIUM` and `HIGH` are left
+ * The axis does not answer "how loud is this" (that is `severity`, and it still says `error` about
+ * a broken wikilink) but WHO must act before a run may proceed. A finding a rule decided from
+ * stored rows has already been answered by the deterministic engine: nobody has to be consulted,
+ * and the honest record of that is a finding carrying NO tier at all. `MEDIUM` and `HIGH` are left
  * to the producers that must ask a human — a semantic judgement (`MEDIUM` when the model called
  * the loss mild, `HIGH` when it called it grave and was confident about it,
  * `packages/llmwiki-kg/ts/src/core/lint/semantic-judgement.ts`) and any later rule that knows
  * better than its severity does.
  *
- * The user's model, verbatim, and the reason one table serves both dimensions: "deteriministico =
- * low , semantico leve = medium, semantico grave = high = bloquea".
+ * ## What a `severity -> threat` table cost, and why it is gone
+ *
+ * This module used to fill an absent tier through `threatForSeverity`, a three-arm switch mapping
+ * `info`, `warning` AND `error` to `LOW`. Three inputs and one output is not a mapping, and
+ * publishing its answer as if a rule had declared it turned "no tier was assigned" into a tier —
+ * for the observed 889 wiki corpus findings, `{ LOW: 889 }`, which does not report a tier; it
+ * reports that there was none, dressed as one. The table and its only caller's `??` were removed
+ * together: a helper whose sole purpose is a default nobody decided is dead code, and a `??` left
+ * in a helper nobody looks at is how the default comes back.
+ *
+ * What survives is the ruling the table never had: no severity yields `HIGH`. A finding reaches the
+ * blocking class only when something WROTE `threat`, and the producers that can write it are the
+ * ones that ask a human.
  *
  * ## What this inverted, and what it kept
  *
@@ -50,12 +59,12 @@
  * rules (`packages/wiki/src/linter/rules-events.ts`). A foundation that changes four shipped
  * rules' behaviour on arrival is a product decision smuggled into a shared layer.
  *
- * That consideration still holds, and holds harder: the default moved DOWN, so no shipped rule can
- * block by inheriting a severity. What survives intact is the other half of the old ruling — `HIGH`
- * is never inferred from a severity, at all. A finding reaches the blocking class only when
- * something WROTE `threat`, and the one producer that can write it today is a grave semantic
- * judgement. That is why {@link threatOf} resolves a declaration first and consults this table only
- * for what a producer left absent.
+ * That consideration still holds, and holds harder now that nothing is inferred at all: no shipped
+ * rule can block by inheriting a severity, because no tier is inherited. What survives intact is
+ * the other half of the old ruling — `HIGH` is never inferred from a severity. A finding reaches
+ * the blocking class only when something WROTE `threat`, and the one producer that can write it
+ * today is a grave semantic judgement. That is why {@link threatOf} reads a declaration and answers
+ * nothing when there is none.
  *
  * ## Why this file imports nothing
  *
@@ -81,36 +90,9 @@ export type Threat = "HIGH" | "MEDIUM" | "LOW";
  *
  * Both dimensions already declare this union — the wiki inline in its finding shape, the KG as a
  * named type, held equal by a compatibility test in `@repo/api` — and this declaration is what
- * lets the default table below be stated without naming either of them.
+ * lets {@link ThreatBearing} state its contract without naming either of them.
  */
 export type Severity = "info" | "warning" | "error";
-
-/**
- * The default threat for a finding that declares none: `LOW`, at every one of the three severities.
- *
- * Read this as the counterpart of the ruling in the file header, not as a severity ranking — the
- * three arms below are grouped because they give ONE answer, and they are still written out as a
- * switch so a fourth severity is a compile error here rather than a value nobody decided.
- *
- * Nothing about this table can reach `HIGH`: the blocking class is a judgement about meaning, and a
- * rule that decided from stored rows is not making one.
- *
- * Deliberately NOT published: {@link threatOf} is the one door to this axis, and a second export of
- * the table would be a second way to read a threat while skipping the stored override a rule
- * declares. It is exported no further than this module, which `scripts/fallow-ci.sh` holds to.
- *
- * @param severity - The finding's severity.
- * @returns The threat class that severity implies when nothing more specific was declared.
- */
-function threatForSeverity(severity: Severity): Threat {
-  // @cite-anchor: threat-for-severity
-  switch (severity) {
-    case "info":
-    case "warning":
-    case "error":
-      return "LOW";
-  }
-}
 
 /**
  * Anything both lint findings already are: a severity, an optional declared threat, and — when the
@@ -141,15 +123,23 @@ export type ThreatBearing = {
 };
 
 /**
- * The threat one finding carries, with the declared value winning and the default filling absence.
+ * The threat one finding carries: exactly what was DECLARED, and `undefined` when nothing was.
  *
- * This is the ONE place the default is filled: a consumer that reads `finding.threat` directly
- * reads `undefined` on every finding a shipped rule produces, which is not the same statement as
- * "no threat". `HIGH` therefore stays reachable only by an explicit declaration, and the default
- * table is consulted rather than duplicated per dimension.
+ * The one documented seam for the key-presence rule this axis follows everywhere — an absent
+ * `threat` means *no tier was assigned*, never `LOW` — and it is kept rather than inlined at the
+ * four call sites that consume it, so that rule has one home instead of four copies.
  *
- * @param finding - A finding of either dimension, or any shape carrying a severity.
- * @returns The declared threat, or the default for the finding's severity.
+ * It fills nothing. There is no `severity -> threat` table behind it to fill from, and the one this
+ * module used to carry was removed with its reasoning (see the file header). A consumer that treats
+ * `undefined` as a tier reintroduces the fabricated `LOW` this function exists to stop, so the
+ * return type says so: `Threat | undefined`, and a caller must handle the absent case itself.
+ *
+ * `HIGH` stays reachable only by an explicit declaration, and `blocks`
+ * (`packages/foundation/src/lint-verdict.ts`) is unaffected by the change: `undefined === "HIGH"`
+ * is false, exactly as `"LOW" === "HIGH"` was, so an untiered finding is outside the verdict path
+ * by construction rather than by a rule somebody has to remember.
+ *
+ * @param finding - A finding of either dimension, or any shape carrying an optional threat.
+ * @returns The declared threat, or `undefined` when the finding declares none.
  */
-export const threatOf = <T extends ThreatBearing>(finding: T): Threat =>
-  finding.threat ?? threatForSeverity(finding.severity);
+export const threatOf = <T extends ThreatBearing>(finding: T): Threat | undefined => finding.threat;

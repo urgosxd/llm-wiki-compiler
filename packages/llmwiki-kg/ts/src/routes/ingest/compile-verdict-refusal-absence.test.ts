@@ -69,11 +69,11 @@ describe.skipIf(skipReason !== false)("the block rests on the declaration, never
     expect(findings.filter((finding) => finding.rule === KG_RELATIONSHIP_CYCLE_RULE)).toEqual([]);
     // The absence is REPORTED, not converted into a finding about the graph: the silence about
     // acyclicity gets its own record — an `info` declaring no tier of its own, which the foundation
-    // reads as the non-blocking `LOW` — and the cycle finding is the only thing the emptied
-    // declaration removed.
+    // reads as NOTHING rather than as a non-blocking class — and the cycle finding is the only thing
+    // the emptied declaration removed.
     const absence = findings.filter((finding) => finding.rule === KG_ONTOLOGY_ACYCLICITY_RULE);
     expect(absence.map((finding) => finding.subject)).toEqual([ACYCLICITY_SUBJECT]);
-    expect(absence.map((finding) => threatOf(finding))).toEqual(["LOW"]);
+    expect(absence.map((finding) => threatOf(finding))).toEqual([undefined]);
 
     // And the compile is admitted — the absence of the declaration does not refuse anything by
     // itself, which is the half of S1 a status can still state now that the cycle cannot.

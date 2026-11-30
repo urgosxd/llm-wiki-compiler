@@ -260,6 +260,34 @@ export interface DimensionLintState {
   readonly findingCount: number;
   readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
   /**
+   * How many of this dimension's findings carried NO `threat` at all.
+   *
+   * `0` IS a measurement here — every finding this dimension produced declared a tier — unlike an
+   * absent key in {@link DimensionLintState.findingsByThreat}, which means that level was not
+   * observed. A threat-less finding is not "informational": it is a finding whose producer assigned
+   * no tier, and this is the member that says so.
+   *
+   * ## The reconciliation this member exists to close
+   *
+   * Per dimension: `Σ findingsByThreat.values + untieredCount === findingCount`.
+   * `findingsByThreat` counts ONLY the findings that CARRY a `threat` (`findingsByThreatOf`, in
+   * `lint-findings.ts`), so without this member a threat-less finding would be counted nowhere and
+   * the total beside it would be unaccounted for. Both numbers come out of ONE pass over the same
+   * list as `findingCount`, which is what makes the equality structural instead of a promise.
+   *
+   * ## Required on new records, and what an OLD record holds instead
+   *
+   * `wiki.ingest_job.payload` is never deleted (`reaper.ts`: "It SETTLES. It never deletes.") and
+   * reads are typed access with no runtime schema. So a record written before this member existed
+   * carries NO `untieredCount` at all while this type declares it present: the declaration describes
+   * records written from now on, and a reader of an older row must treat the member as UNKNOWN —
+   * never as `0`. The old row's fabricated `LOW` counts are on `findingsByThreat` and stay there
+   * forever: there is no migration, and the meaning of these counts changes only for records written
+   * from now on. A reader comparing an old job with a new one therefore sees `{ LOW: n }` where the
+   * new one shows `untieredCount: n` — that difference is this fix, not a regression.
+   */
+  readonly untieredCount: number;
+  /**
    * Whether the counts above are a complete measurement, and why not when they are not.
    *
    * ## The marker lives HERE, beside the counts it qualifies
@@ -388,19 +416,29 @@ export interface DimensionLintState {
  * (`odd/tasks/job-lint-findings-detail.md`, FU1). Absent means the finding states no substrate at
  * all, never "empty": no key is written with an `undefined` value.
  *
- * ## `threat` is always here, and is never the raw field
+ * ## `threat` is COPIED, and is ABSENT when the finding declared none
  *
- * Materialized through `threatOf` (`@repo/foundation`), the one place an absent `threat` takes the
- * default its severity implies — so a consumer of this record never has to know that rule, and
- * never sees a finding with no threat class at all.
+ * Materialized from `threatOf` (`@repo/foundation`), which is the bare declared read: a finding
+ * whose producer assigned no tier arrives here with NO `threat` key — never filled in with a
+ * default, and never written as `threat: undefined`. An absent key means *no tier was assigned*,
+ * which is a statement this record can make and a fabricated `LOW` is not; the ones that carry no
+ * key are counted in {@link DimensionLintState.untieredCount}.
  */
 export interface JobLintFinding {
   /** The rule's stable id, e.g. `A6` or `kg.type-undeclared`. */
   readonly rule: string;
   /** How loud the finding is. Not how grave: see {@link JobLintFinding.threat}. */
   readonly severity: "error" | "warning" | "info";
-  /** How much it threatens the ingest, materialized; required, so no reader resolves the default. */
-  readonly threat: Threat;
+  /**
+   * How much it threatens the ingest, when the producer DECLARED a tier — ABSENT when it declared
+   * none. Absent means *no tier was assigned*, never `LOW`; see the interface docs.
+   *
+   * A reader must therefore branch on PRESENCE. A threat-less finding is outside the verdict path
+   * rather than merely quiet: `HIGH` is the only tier a `review` verdict is formed from, and
+   * `threatOf(finding) === "HIGH"` is false for an absent value exactly as it was for the fabricated
+   * `LOW` this record used to carry, so the verdict a run settles with did not move with this change.
+   */
+  readonly threat?: Threat;
   /** What the rule found, in its own sentence. */
   readonly message: string;
   /** The page this finding judged — the wiki substrate, and the graph's packed `class:subject`. */
@@ -506,8 +544,9 @@ export type DimensionMeasurement =
  *     takes it, because the service supplies the wiki classifier on both of its authorities.
  *     Nothing here can be claimed about a phase that did not execute.
  *   - PRESENT and empty — `{ verdict: "proceed", findingsByThreat: {}, findingCount: 0,
- *     blocked: false }` — lint ran over this document and found nothing at this gate's level. The
- *     empty object IS the fact, and it is why the block is carried rather than omitted.
+ *     untieredCount: 0, blocked: false }` — lint ran over this document and found nothing at this
+ *     gate's level. The empty object IS the fact, and it is why the block is carried rather than
+ *     omitted.
  *
  * The counts, the levels, and why `blocked` is stated rather than derived are documented on the
  * fields themselves.
@@ -531,22 +570,49 @@ export interface JobLintState {
    * at zero reads to a client as a positive claim — "no medium finding exists" — that the
    * observation behind this record never made.
    *
-   * Counted through `threatOf` and never from `LintResult.threat`: an absent `threat` on a finding
-   * means "the default for MY severity", so a reader that took the raw field would call every
-   * shipped `error` finding threatless. That default has exactly one home and this record goes
-   * through it.
+   * Counted over the findings that CARRY a `threat` and nothing else, through `threatOf`
+   * (`@repo/foundation`), which answers the declared tier or `undefined`. A finding whose producer
+   * assigned none contributes NO key here and is counted in
+   * {@link JobLintState.untieredCount} instead — it never takes a default, because there is no
+   * `severity -> threat` table any more and a fabricated `LOW` is not a tier this record may
+   * publish. See that member for what an OLD record holds in its place.
    *
-   * Typed over the WHOLE `Threat` vocabulary because the observed set is not narrowed to one
-   * level: the shipped wiki classifier produces `LOW` (`threatForSeverity` reads every severity as
-   * `LOW`, since provenance and not loudness decides), and only the KG may declare a `HIGH`.
+   * Typed over the WHOLE `Threat` vocabulary because the observed set is not narrowed to one level:
+   * a semantic judgement may declare `MEDIUM` or `HIGH` (`packages/llmwiki-kg/ts/src/core/lint/
+   * semantic-judgement.ts`), and only a `HIGH` can form a refusal.
    */
   readonly findingsByThreat: Readonly<Partial<Record<Threat, number>>>;
   /**
-   * How many findings the run observed in total; the sum of
-   * {@link JobLintState.findingsByThreat}. `0` on a run that observed nothing, which is a
-   * measurement rather than an omission.
+   * How many findings the run observed in total: `Σ findingsByThreat.values + untieredCount`.
+   * `0` on a run that observed nothing, which is a measurement rather than an omission.
+   *
+   * The sum is stated in those terms rather than as "the sum of findingsByThreat" because a
+   * threat-less finding is counted ONLY in {@link JobLintState.untieredCount}: the two members
+   * together account for every finding, and that is the reconciliation a reader may rely on.
    */
   readonly findingCount: number;
+  /**
+   * How many of this run's findings carried NO `threat` at all.
+   *
+   * The aggregate counterpart of {@link DimensionLintState.untieredCount}, and required for the same
+   * reason it is required there: this record publishes `findingCount` and `findingsByThreat`, so an
+   * aggregate without it would report a total it cannot account for. `0` is a MEASUREMENT — every
+   * finding the run observed declared a tier.
+   *
+   * ## Required on new records, and what an OLD record holds instead
+   *
+   * `wiki.ingest_job.payload` is never deleted and reads are typed access with no runtime schema, so
+   * a record written before this member existed carries NO `untieredCount` at all while this type
+   * declares it present. The declaration describes records written from now on; a reader of an
+   * older row must treat the member as UNKNOWN, never as `0`.
+   *
+   * The fabricated counts those records DO carry stay on `findingsByThreat` forever: old records
+   * carry the `LOW` no producer assigned, there is no migration, and the field's meaning changes
+   * only for records written from now on. A reader comparing an old job with a new one will see
+   * `{ LOW: n }` where the new one shows `untieredCount: n`. That difference is the correction, not
+   * a regression, and no panel should read it as one.
+   */
+  readonly untieredCount: number;
   /**
    * Whether lint refused this run.
    *

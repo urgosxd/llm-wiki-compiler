@@ -31,7 +31,7 @@
 
 import { LockBusyError } from "../../../utils/lock.js";
 import { compileAndReport } from "../../../compiler/index.js";
-import { threatOf, type DimensionsPort, type LintDecision, type Threat } from "@repo/foundation";
+import { type DimensionsPort, type LintDecision } from "@repo/foundation";
 import { IngestDimensionFailure } from "../../../dimensions/index.js";
 import { eligibleOf } from "../../../dimensions/blocking-eligibility.js";
 import { IngestBlockedByThreat } from "../../../dimensions/coordinator.js";
@@ -49,6 +49,7 @@ import { INGEST_DIMENSIONS, ingestSourceWithDimensions } from "../service.js";
 import { buildIngestEnv } from "../ingest-env.js";
 import { recordJobFailure } from "./failure-log.js";
 import { corpusMeasurementOf, measurementOf, mergeCorpusFindings, type ReportedFinding } from "./corpus-report.js";
+import { findingsByDimensionOf, findingsByThreatOf, findingsPagesOf } from "./lint-findings.js";
 import type { JobRegistry } from "./registry.js";
 import { lintRunsOf } from "./types.js";
 import type {
@@ -417,72 +418,6 @@ async function runCompileHalf(
 }
 
 /**
- * Count a run's findings by the threat level `threatOf` answers for each.
- *
- * The ONE reducer both lint readers below go through, and there is one because the alternative is
- * two copies that drift: a refusal counts the verdict's CAUSES and a pass counts the observation's
- * findings, and "what does a count here mean" must have a single answer.
- *
- * An absent `threat` on a finding means "the default for my severity", so reading
- * `LintResult.threat` directly would call every shipped `error` finding threatless.
- *
- * The counts carry ONLY the levels the findings have. A level nothing produced stays absent instead
- * of being written as `0`: `MEDIUM: 0` is read by a client as "no medium finding exists", and a
- * level guaranteed zero is a field that is empty in production. Zero findings answer `{}`, an empty
- * object that is PRESENT -- see `JobLintState.findingsByThreat`.
- *
- * @param findings - The findings the record reports, in the run's own order.
- * @returns One count per level present, and no key at all for a level absent.
- */
-function findingsByThreatOf(findings: readonly LintResult[]): Partial<Record<Threat, number>> {
-  const counts: Partial<Record<Threat, number>> = {};
-  for (const finding of findings) {
-    const level = threatOf(finding);
-    counts[level] = (counts[level] ?? 0) + 1;
-  }
-  return counts;
-}
-
-/**
- * Group a record's findings by the dimension each one carries, and count the ones carrying none.
- *
- * This only GROUPS, it never infers: the stamp is already on every finding the fold produced —
- * `recordCommit` stamps a dimension's own report with its `name`, `stampClassifierFindings` stamps
- * the classifier's with `CLASSIFIER_DIMENSION` — so a bucket here is the provenance the run itself
- * recorded. A finding with NO stamp is counted in `unstamped` and enters no bucket: redistributing it
- * would invent the provenance the gate needs, and dropping it would lose a finding the run reported.
- *
- * The unstamped branch is defensively tolerant rather than presently reachable. The refusal arm's
- * findings are `verdict.causes`, which `eligibleOf` (`dimensions/blocking-eligibility.ts`) already
- * filtered by a stamped dimension, so a cause is always stamped; the settle arm's report is the
- * coordinator's own stamped report. What would break that is a suppression hook answering with
- * objects it rebuilt from nothing: `reconcileWithReport` (`dimensions/provenance.ts`) keeps such a
- * survivor EXACTLY as the hook returned it, provenance included — no provenance — and it is still
- * reported. Losing it here would be silent, which is what this branch prevents.
- *
- * @param findings - The record's findings, in the run's own order, each stamped or not.
- * @returns One bucket per stamped dimension, in first-seen order, and the unstamped count.
- */
-function findingsByDimensionOf(findings: readonly ReportedFinding[]): {
-  readonly buckets: ReadonlyMap<DimensionName, readonly ReportedFinding[]>;
-  readonly unstampedCount: number;
-} {
-  const buckets = new Map<DimensionName, ReportedFinding[]>();
-  let unstampedCount = 0;
-  for (const finding of findings) {
-    const dimension = finding.dimension;
-    if (dimension === undefined) {
-      unstampedCount += 1;
-      continue;
-    }
-    const bucket = buckets.get(dimension);
-    if (bucket === undefined) buckets.set(dimension, [finding]);
-    else bucket.push(finding);
-  }
-  return { buckets, unstampedCount };
-}
-
-/**
  * One dimension's lint state, from the findings it contributed and the entry its report settled with.
  *
  * ## A STAMPED FINDING OUTRANKS THE SKIP STATUS, and that precedence is the whole point
@@ -525,9 +460,14 @@ function dimensionLintStateOf(
   notMeasured?: DimensionNotMeasured,
 ): DimensionLintState {
   const skipped = findings.length === 0 && outcome?.status === "skipped" ? outcome.reason : undefined;
+  // The counts and the untiered total come out of ONE pass over ONE list, so
+  // `Σ findingsByThreat + untieredCount === findingCount` holds here by construction rather than by
+  // two reducers agreeing — see `DimensionLintState.untieredCount`.
+  const { counts, untieredCount } = findingsByThreatOf(findings);
   return {
     findingCount: findings.length,
-    findingsByThreat: findingsByThreatOf(findings),
+    findingsByThreat: counts,
+    untieredCount,
     // UNCONDITIONAL, for every dimension this build writes: a state this build produced never leaves
     // the completeness of its own counts to be inferred from the member's absence, because absence is
     // reserved for the RECORD's age (see `DimensionLintState.measurement`). The skip decision travels
@@ -576,131 +516,6 @@ function byDimensionOf(
 }
 
 /**
- * How many findings one dimension's page keeps before the rest are counted instead.
- *
- * 200 rather than 50 because the real job that motivated this field carries 118 findings, and a
- * bound the observed case cannot fit under would clip the panel the field exists for.
- *
- * Why a cap exists at all: `wiki.ingest_job.payload` has no size bound — no TTL, no row cap, no byte
- * cap (`job-store.ts`, `reaper.ts`) — so this cap is the ONLY bound on what a single job can add to
- * that table.
- */
-const MAX_FINDINGS_PER_DIMENSION = 200;
-
-/**
- * How threats rank when a page is ordered: `HIGH` first, `LOW` last.
- *
- * A tuple rather than a derived comparison, because the order is a decision about gravity and not
- * about spelling — code-unit order would put `HIGH` after `LOW`.
- */
-const THREAT_ORDER: readonly Threat[] = ["HIGH", "MEDIUM", "LOW"];
-
-/**
- * Compare two strings by CODE UNIT, so a page's order is a property of the data, never of a locale.
- *
- * @param left - First string.
- * @param right - Second string.
- * @returns A negative, zero or positive number, as a comparator requires.
- */
-const compareText = (left: string, right: string): number =>
-  left === right ? 0 : left < right ? -1 : 1;
-
-/**
- * One finding as a job's page carries it: the trimmed shape, with every optional key PRESENT or ABSENT.
- *
- * ## Why the substrate is COPIED and never decomposed
- *
- * `file` is the whole substrate this record carries, and for a graph finding it arrives already packed
- * as `class:subject` by the port (`dimensions/kg/index.ts`, `portFindings`). This function neither
- * parses that string into `subject`/`class` nor invents one from a rule name or an id: a list records
- * what it was handed, and separating the two is the follow-up named in `JobLintFinding`'s doc comment,
- * not a transcription this layer may perform on the way through.
- *
- * `threat` is the one member that is RESOLVED rather than copied: an absent value means "the default
- * for my severity", so a page reading the raw field would call every shipped finding threatless.
- *
- * @param finding - One finding of the record's report.
- * @returns Its trimmed shape, with no key whose value is `undefined`.
- */
-function jobLintFindingOf(finding: LintResult): JobLintFinding {
-  return {
-    rule: finding.rule,
-    severity: finding.severity,
-    threat: threatOf(finding),
-    message: finding.message,
-    ...(typeof finding.file === "string" ? { file: finding.file } : {}),
-    ...(typeof finding.line === "number" ? { line: finding.line } : {}),
-  };
-}
-
-/**
- * Order two findings for a page: threat descending, then rule, then file.
- *
- * Every comparison is code unit. A finding carrying no `file` falls to the empty string rather than
- * being treated as unsortable: the two keys before it have already decided, and an empty key keeps
- * the order deterministic instead of leaving it to the input's own sequence.
- *
- * @param left - First finding.
- * @param right - Second finding.
- * @returns A negative, zero or positive number, as a comparator requires.
- */
-function compareJobLintFindings(left: JobLintFinding, right: JobLintFinding): number {
-  return (
-    THREAT_ORDER.indexOf(left.threat) - THREAT_ORDER.indexOf(right.threat) ||
-    compareText(left.rule, right.rule) ||
-    compareText(left.file ?? "", right.file ?? "")
-  );
-}
-
-/**
- * One dimension's page: its findings, ordered FIRST and capped second.
- *
- * Ordering and capping are ONE operation and must live together, because a client that sorts a
- * capped list is not showing the fifty most severe — it is showing the first fifty that arrived,
- * then sorted. The cap keeps the head of the ORDERED list, so what it drops is always the least
- * grave of what the dimension found, and `omittedCount` is the exact size of that loss.
- *
- * No assertion lives here and none may be added: a producer that throws on a reporting
- * inconsistency turns a wrong panel into a lost ingest. The reconciliation against
- * `byDimension[d].findingCount` is asserted in the tests and in any client that reads the page, and
- * the completeness of that count — hence of this page — is stated once, on
- * {@link DimensionLintState.measurement}, never here.
- *
- * @param findings - The findings this dimension is stamped on, in the run's own order.
- * @returns The page the job carries for that dimension.
- */
-function findingsPageOf(findings: readonly ReportedFinding[]): DimensionFindingsPage {
-  const ordered = findings.map(jobLintFindingOf).sort(compareJobLintFindings);
-  const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
-  const omittedCount = ordered.length - kept.length;
-  return { findings: kept, truncated: omittedCount > 0, omittedCount };
-}
-
-/**
- * The findings pages a record carries, one per dimension that RAN.
- *
- * The report's own order is the iteration order, inherited from {@link byDimensionOf} so this record
- * invents no second order beside it. A dimension carrying `skippedReason` gets NO page at all: an
- * empty page beside a reason would be a present key claiming "nothing was found" where the truth is
- * that nothing looked. A dimension that RAN and found nothing keeps its page, and it is empty
- * because there is nothing to list.
- *
- * @param buckets - The findings grouped by the dimension stamped on them.
- * @param byDimension - The buckets this record already carries, whose presence rules the pages.
- * @returns One page per dimension that ran, and no key for one that did not.
- */
-function findingsPagesOf(
-  buckets: ReadonlyMap<DimensionName, readonly ReportedFinding[]>,
-  byDimension: Readonly<Partial<Record<DimensionName, DimensionLintState>>>,
-): Partial<Record<DimensionName, DimensionFindingsPage>> {
-  const pages: Partial<Record<DimensionName, DimensionFindingsPage>> = {};
-  for (const [name, entry] of Object.entries(byDimension) as [DimensionName, DimensionLintState][]) {
-    if (entry.skippedReason === undefined) pages[name] = findingsPageOf(buckets.get(name) ?? []);
-  }
-  return pages;
-}
-
-/**
  * One lint record, from the decision a gate acted on and the findings it acted on.
  *
  * The aggregate members keep the meaning they already had (S4): the same reducer, the same total, the
@@ -737,18 +552,22 @@ function lintStateFor(
   // make every producer of a lint result state a provenance it may not have.
   const stamped = mergeCorpusFindings(findings as readonly ReportedFinding[], corpusLint);
   const { buckets, unstampedCount } = findingsByDimensionOf(stamped);
+  // ONE pass yields both the map and the untiered total, so the aggregate satisfies the same
+  // reconciliation its per-dimension states do: `Σ findingsByThreat + untieredCount === findingCount`.
+  const { counts, untieredCount } = findingsByThreatOf(stamped);
   // Handed to the states, because the completeness of a count is a property of the STATE that
   // carries it (S5): the pages beside it are derived from the same stamped set and claim nothing.
   const byDimension = byDimensionOf(buckets, dimensions, blocked, corpusMeasurementOf(corpusLint));
   return {
     verdict: decision,
-    findingsByThreat: findingsByThreatOf(stamped),
+    findingsByThreat: counts,
     findingCount: stamped.length,
+    untieredCount,
     blocked,
     // Emitted whenever this aggregator ran: its presence is what marks a build that writes the field,
     // so it is never omitted as a stand-in for "no dimension reported".
     byDimension,
-    // The findings themselves, page by page, ordered and capped by `findingsPageOf`. On the REFUSAL
+    // The findings themselves, page by page, ordered and capped by `findingsPagesOf`. On the REFUSAL
     // arm this is built from `verdict.causes` (the blocking-eligible subset), so a dimension outside
     // the gate carries an EMPTY page here — empty by construction, not because it found nothing. See
     // `JobLintState.findingsByDimension`.

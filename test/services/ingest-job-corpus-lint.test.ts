@@ -215,7 +215,11 @@ describe("the measurement status sits BESIDE the count, in the same object (S5)"
     // optional -- `wiki.ingest_job.payload` is persisted and never deleted, so a record like this
     // exists and is read forever -- and the only honest reading of that absence is UNKNOWN. A client
     // that answers `?? "complete"` here reports a measurement nobody made.
-    const predating: DimensionLintState = { findingCount: 0, findingsByThreat: {}, blocked: false };
+    // Cast rather than annotated: this value is a ROW as an old payload holds it, not a value the
+    // type can build any more. `untieredCount` is required on every record this build writes, so an
+    // annotation would force a `0` into a row that carries no such member — the very reading
+    // `DimensionLintState.untieredCount` forbids for a record older than the field.
+    const predating = { findingCount: 0, findingsByThreat: {}, blocked: false } as DimensionLintState;
     expect(Object.hasOwn(predating, "measurement")).toBe(false);
     expect(predating.measurement?.status ?? "unknown").toBe("unknown");
     expect(predating.measurement?.status ?? "unknown").not.toBe("complete");

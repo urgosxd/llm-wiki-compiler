@@ -26,6 +26,18 @@
  * keeping the FIRST occurrence (the committed one, which is the copy the verdict already judged) makes
  * that one finding again. The key is the whole content, so two findings that differ anywhere both
  * stay: this collapses a duplicate, never a family.
+ *
+ * ## The threat component is the DECLARED one, and `""` is how "no tier" is spelled
+ *
+ * `threatOf` answers `undefined` for a finding whose producer assigned no tier, and joining that
+ * would spell the string `"undefined"` — a value that could collide with a rule legitimately naming
+ * such a threat, and one that reads as a tier in a debugging session. The absent case is therefore
+ * its own empty component: no severity is consulted, no default is filled, and two findings that both
+ * carry no tier still share a key. What this costs is stated rather than hidden: an untiered finding
+ * and an otherwise identical finding that DECLARES `LOW` are now different keys where the fabricated
+ * default used to make them the same. That is correct — they are different statements — and it is
+ * unreachable in practice, because the two doors that meet here (the document classifier and the
+ * corpus walk) both come from rules that declare no threat at all.
  */
 
 import { threatOf } from "@repo/foundation";
@@ -57,7 +69,7 @@ export type ReportedFinding = LintResult & { readonly dimension?: DimensionName 
  * @returns The key two occurrences must share to be the same finding.
  */
 function duplicateKeyOf(finding: LintResult): string {
-  return [finding.rule, finding.file ?? "", String(finding.line ?? ""), finding.message, threatOf(finding)].join("\u0000");
+  return [finding.rule, finding.file ?? "", String(finding.line ?? ""), finding.message, threatOf(finding) ?? ""].join("\u0000");
 }
 
 /**

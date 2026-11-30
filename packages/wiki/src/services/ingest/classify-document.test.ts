@@ -23,8 +23,8 @@
  *
  * There is no test that a `HIGH` blocks, because no wiki rule produces one (S4) and this unit does
  * not invent one to make a green test. The absence is pinned instead: across every fixture the
- * declared `threat` stays `undefined` and `threatOf` never answers `HIGH`, and the resulting set —
- * every finding `LOW`, since `odd/tasks/high-blocks-and-quarantine.md` S1 made provenance the axis —
+ * declared `threat` stays `undefined`, `threatOf` answers exactly that absence, and the resulting set
+ * — every finding UNTIERED, since `odd/tasks/untiered-findings.md` S1 removed the fabricated `LOW` —
  * is pinned to PROCEED (S3) rather than merely "not blocked".
  */
 import { describe, expect, it } from "vitest";
@@ -55,14 +55,16 @@ const CLEAN = inputOf("Prose. ^[source.md]\n");
 const FIXTURES: readonly DimensionInput[] = [MALFORMED, CLEAN];
 
 describe("classifyDocumentThreats", () => {
-  it("reports one LOW malformed-claim-citation finding naming the source", () => {
+  it("reports one UNTIERED malformed-claim-citation finding naming the source", () => {
     const findings = classifyDocumentThreats(MALFORMED);
 
     expect(findings).toHaveLength(1);
     expect(findings[0]?.rule).toBe(MALFORMED_RULE);
     expect(findings[0]?.severity).toBe("error");
     expect(findings[0]?.file).toBe(MALFORMED.source);
-    expect(threatOf(findings[0]!)).toBe("LOW");
+    // No tier is ASSIGNED by this producer, and nothing fills one in: the finding is `error` by
+    // severity and carries no threat class at all (`odd/tasks/untiered-findings.md` S1, S4).
+    expect(threatOf(findings[0]!)).toBeUndefined();
   });
 
   it("reports nothing for a clean document", () => {

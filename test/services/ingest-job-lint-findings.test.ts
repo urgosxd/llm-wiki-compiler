@@ -18,8 +18,9 @@
  * bottom is what proves this is a guard and not a sentence.
  *
  * The rest is the producer's own contract: ordering before capping (a client that sorts a capped
- * list shows the first fifty that arrived, then sorted), `threat` materialized through `threatOf`,
- * and a page key that is ABSENT — never an empty page — for a dimension that did not run.
+ * list shows the first fifty that arrived, then sorted), `threat` COPIED when the finding declares
+ * one and ABSENT when it declares none (never a filled-in default), and a page key that is ABSENT —
+ * never an empty page — for a dimension that did not run.
  *
  * ## The harness comes from one fixture
  *
@@ -39,6 +40,7 @@ import {
 import type {
   DimensionFindingsPage,
   IngestJob,
+  JobLintFinding,
   JobLintState,
 } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import type { DimensionName } from "../../packages/wiki/src/dimensions/types.js";
@@ -81,7 +83,7 @@ function finding(rule: string, extra: Partial<LintResult> = {}): LintResult {
  *
  * @param count - How many findings the double reports.
  * @param severeAt - The index raised to `MEDIUM`, or `-1` for none.
- * @returns The findings, all of them `LOW` unless the index names one.
+ * @returns The findings, all of them UNTIERED unless the index names one.
  */
 function manyFindings(count: number, severeAt = -1): readonly LintResult[] {
   return Array.from({ length: count }, (_unused, index) =>
@@ -90,6 +92,20 @@ function manyFindings(count: number, severeAt = -1): readonly LintResult[] {
       ...(index === severeAt ? { threat: "MEDIUM" } : {}),
     }),
   );
+}
+
+/**
+ * Assert the trimmed shape a page carries for a finding that declares NO tier.
+ *
+ * The key set is the assertion that cannot go vacuous as the type shrinks, which is what a
+ * `"subject" in entry` check did: `threat` is ABSENT here because the finding assigned none, and
+ * absence is the statement this record makes rather than a filled-in default.
+ *
+ * @param entry - One finding the producer emitted into a page.
+ */
+function expectNoThreatKey(entry: JobLintFinding): void {
+  expect(Object.hasOwn(entry, "threat")).toBe(false);
+  expect(Object.keys(entry).sort()).toEqual(["file", "message", "rule", "severity"]);
 }
 
 /** The page the real producer emits for a `kg` bucket holding exactly these findings. */
@@ -155,13 +171,22 @@ describe("a settled job carries the findings themselves (S1, S7)", () => {
     ]);
     assertPagesReconcile(lint);
   }, 30_000);
+});
 
-  it("materializes threat on a finding that declared none", async () => {
-    // The default lives in one place (`threatOf`), so an `error` finding with no declared threat
-    // arrives as `LOW` — never threatless, and never a copied `undefined`.
-    const page = await kgPageOf([finding("kg.severity-only")]);
-    expect(page.findings[0]?.threat).toBe("LOW");
-    expect(Object.keys(page.findings[0] ?? {})).toContain("threat");
+describe("a finding that declares no tier is COUNTED, never dressed in one", () => {
+  it("omits the threat key and accounts for the finding in untieredCount", async () => {
+    // The pin this case used to be asserted the opposite of: an `error` finding with no declared
+    // threat arrived as `LOW`, which is a tier no rule chose. It now arrives with NO key at all —
+    // never `threat: undefined` — and the record accounts for it in `untieredCount` instead.
+    const lint = lintOf(
+      jobOf(await runJob([dimensionNamed("wiki"), dimensionNamed("kg", { findings: [finding("kg.severity-only")] })])),
+    );
+    expectNoThreatKey((pageOf(lint, "kg") as DimensionFindingsPage).findings[0] ?? {});
+    // Counted, not dropped: the bucket's map has no key at all, which is what says no tier was
+    // observed, and the finding is accounted for in the untiered total beside it.
+    expect(lint.byDimension?.kg?.findingsByThreat).toEqual({});
+    expect(lint.byDimension?.kg?.untieredCount).toBe(1);
+    expect(lint.byDimension?.kg?.findingCount).toBe(1);
   }, 30_000);
 });
 
@@ -192,13 +217,7 @@ describe("the producer orders before it caps (S3)", () => {
     // The trimmed shape, stated as its whole key set: there is no third substrate member that could
     // be absent, because the record declares none. A key set is the assertion that cannot go vacuous
     // as the type shrinks, which is what a `"subject" in entry` check did.
-    expect(Object.keys(page.findings[0] ?? {}).sort()).toEqual([
-      "file",
-      "message",
-      "rule",
-      "severity",
-      "threat",
-    ]);
+    expectNoThreatKey(page.findings[0] ?? {});
   }, 30_000);
 });
 
@@ -211,13 +230,7 @@ describe("the substrate the wire carries (S1)", () => {
     // key is invented from it.
     const page = await kgPageOf([finding("kg.type-undeclared", { file: "entity:Ada Lovelace" })]);
     expect(page.findings[0]?.file).toBe("entity:Ada Lovelace");
-    expect(Object.keys(page.findings[0] ?? {}).sort()).toEqual([
-      "file",
-      "message",
-      "rule",
-      "severity",
-      "threat",
-    ]);
+    expectNoThreatKey(page.findings[0] ?? {});
   }, 30_000);
 });
 
@@ -403,9 +416,11 @@ describe("the page's serialized size is MEASURED, not estimated (S9)", () => {
       const page = await kgPageOf(manyFindings(count));
       expect(page.findings.length).toBe(count);
       expect(page.truncated, `page of ${count}`).toBe(false);
-      // The measured shape HAS the materialized threat and a `line`, so it is the larger of the two
-      // substrates: a KG row carries no line, which is why the real numbers can only be smaller.
-      expect(page.findings[0]?.threat).toBe("LOW");
+      // The measured shape carries an optional `line` and NO `threat`, because nothing in this batch
+      // declares a tier — which is the shape the wiki corpus produces today. A page whose findings DO
+      // declare a tier is larger by one key, and a KG row carries no line, so the real numbers can only
+      // be smaller than the bound asserted below.
+      expect(Object.hasOwn(page.findings[0] ?? {}, "threat")).toBe(false);
       expect(page.findings[0]?.line).toBe(1);
       measured[count] = Buffer.byteLength(JSON.stringify(page), "utf8");
       // Generous and still falsifiable: a shape carrying kilobytes per finding is not trimmed.
