@@ -35,6 +35,7 @@ import {
   runJob,
 } from "../fixtures/ingest-job-run.js";
 import type { Threat } from "@repo/foundation";
+import { MAX_FINDINGS_PER_DIMENSION } from "../../packages/wiki/src/services/ingest/jobs/lint-findings.js";
 import type { JobLintState } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import type {
   AfterCommitContradictionFinding,
@@ -157,15 +158,21 @@ describe("every HIGH travels as its own question, each with its own token", () =
     expect(questions[0]).toMatchObject({ rule: first.rule, subject: first.subject, message: first.message, threat: "HIGH" });
   }, 30_000);
 
-  it("lists ALL of them when the HIGH count is past the 200 cap the reported list takes", async () => {
-    // 240 rather than 201: a delivery that reused `MAX_FINDINGS_PER_DIMENSION` for this list would
-    // keep the first 200 and drop 40, and 201 would not distinguish a cap of 200 from one of 201.
-    const state = kgOf(await contradictionRecordOf(kindOf(240, "HIGH"))).contradictions;
+  it(`lists ALL of them when the HIGH count is past the ${MAX_FINDINGS_PER_DIMENSION} cap the reported list takes`, async () => {
+    // FORTY past the cap rather than one: a delivery that reused `MAX_FINDINGS_PER_DIMENSION` for
+    // this list would keep the first `MAX_FINDINGS_PER_DIMENSION` and drop 40, and one past the cap
+    // would not distinguish a cap of N from one of N+1. The batch is derived from the constant, so
+    // the case keeps crossing the cap when the constant moves.
+    const state = kgOf(
+      await contradictionRecordOf(kindOf(MAX_FINDINGS_PER_DIMENSION + 40, "HIGH")),
+    ).contradictions;
 
     // UNCAPPED: every HIGH is a question, and not one of them was dropped — a capped list would leave
-    // the 201st blocking forever with nobody told it exists.
-    expect(state?.questions).toHaveLength(240);
-    expect(new Set(state?.questions.map((question) => question.token)).size).toBe(240);
+    // the one past the cap blocking forever with nobody told it exists.
+    expect(state?.questions).toHaveLength(MAX_FINDINGS_PER_DIMENSION + 40);
+    expect(new Set(state?.questions.map((question) => question.token)).size).toBe(
+      MAX_FINDINGS_PER_DIMENSION + 40,
+    );
     expect(state?.omittedCount).toBe(0);
   }, 30_000);
 });
@@ -200,13 +207,15 @@ function kindOf(count: number, threat: Threat): readonly AfterCommitContradictio
 }
 
 describe("the reported list takes the deterministic page's cap", () => {
-  it("keeps 200 non-grave contradictions and counts the rest", async () => {
-    const state = kgOf(await contradictionRecordOf(kindOf(240, "MEDIUM"))).contradictions;
-    expect(state?.reported).toHaveLength(200);
+  it(`keeps ${MAX_FINDINGS_PER_DIMENSION} non-grave contradictions and counts the rest`, async () => {
+    const state = kgOf(
+      await contradictionRecordOf(kindOf(MAX_FINDINGS_PER_DIMENSION + 40, "MEDIUM")),
+    ).contradictions;
+    expect(state?.reported).toHaveLength(MAX_FINDINGS_PER_DIMENSION);
     expect(state?.omittedCount).toBe(40);
     // Ordering happens BEFORE the cap, exactly as the findings page does it: a client that sorted a
-    // capped list would be showing the first 200 that arrived, then sorted. Within one rule the key is
-    // the subject, by code unit.
+    // capped list would be showing the first entries that arrived, then sorted. Within one rule the
+    // key is the subject, by code unit.
     const subjects = state?.reported.map((entry) => entry.subject) ?? [];
     expect(subjects).toEqual([...subjects].sort());
     expect(state?.reported[0]?.subject).toBe("subject-of-kgf_medium_0");

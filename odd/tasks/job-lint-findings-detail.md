@@ -176,3 +176,5 @@ Re-measured (not carried over), `JSON.stringify` of a produced page, same test:
 50 findings → 6,540 B, 118 → 15,399 B, 200 → 26,141 B. UNCHANGED, and the reason is visible in the
 code: the two keys were never emitted — the accessor found no producer carrying them — so the wire
 never changed and only the TYPE advertised them. No drop was invented.
+
+L2 — the cap was raised from 200 to **1000** (`MAX_FINDINGS_PER_DIMENSION`, now exported and read by the truncation tests instead of a spelled literal); S4 above is left as written because this Log is append-only, and the ordering, `truncated` and `omittedCount` arithmetic are unchanged.

@@ -37,6 +37,7 @@ import {
   releaseScratchRoots,
   runJob,
 } from "../fixtures/ingest-job-run.js";
+import { MAX_FINDINGS_PER_DIMENSION } from "../../packages/wiki/src/services/ingest/jobs/lint-findings.js";
 import type {
   DimensionFindingsPage,
   IngestJob,
@@ -56,7 +57,7 @@ function pageKeys(state: JobLintState): readonly string[] {
  *
  * TEST-LOCAL, and never in the producer (S5): the invariant is a reader's check. `truncated` is
  * tied to `omittedCount` here too, because a page that says it dropped something without saying how
- * much cannot render "showing 200 of N".
+ * much cannot render "showing the kept count of N".
  *
  * @param state - The record a job carries, or a deliberately corrupted copy of one.
  */
@@ -76,6 +77,21 @@ function finding(rule: string, extra: Partial<LintResult> = {}): LintResult {
 }
 
 /**
+ * The rule name `manyFindings` gives the finding at `index`.
+ *
+ * Zero-padded to FOUR digits because the cap is four digits: a three-digit pad stops sorting
+ * numerically the moment a fixture crosses 999 findings, and every ordering assertion in this suite
+ * reads that order. A case builds its expected names through this function rather than spelling
+ * them, so the width and the cap move together.
+ *
+ * @param index - The finding's position in the generated batch.
+ * @returns The rule name that position carries.
+ */
+function ruleOf(index: number): string {
+  return `kg.finding-${String(index).padStart(4, "0")}`;
+}
+
+/**
  * `count` findings over one `kg` double, one rule each, zero-padded so code-unit order is numeric.
  *
  * `severeAt` is the index of the one finding declared more grave than its severity, and a case puts
@@ -87,7 +103,7 @@ function finding(rule: string, extra: Partial<LintResult> = {}): LintResult {
  */
 function manyFindings(count: number, severeAt = -1): readonly LintResult[] {
   return Array.from({ length: count }, (_unused, index) =>
-    finding(`kg.finding-${String(index).padStart(3, "0")}`, {
+    finding(ruleOf(index), {
       line: index + 1,
       ...(index === severeAt ? { threat: "MEDIUM" } : {}),
     }),
@@ -108,12 +124,34 @@ function expectNoThreatKey(entry: JobLintFinding): void {
   expect(Object.keys(entry).sort()).toEqual(["file", "message", "rule", "severity"]);
 }
 
-/** The page the real producer emits for a `kg` bucket holding exactly these findings. */
+/**
+ * The record a run produces for a `kg` bucket holding exactly these findings.
+ *
+ * @param findings - The findings the `kg` double reports.
+ * @returns The settled job's lint record.
+ */
+async function kgLintOf(findings: readonly LintResult[]): Promise<JobLintState> {
+  return lintOf(jobOf(await runJob([dimensionNamed("wiki"), dimensionNamed("kg", { findings })])));
+}
+
+/**
+ * The record a run produces for a `kg` batch of `count` generated findings.
+ *
+ * @param count - How many findings to generate.
+ * @returns The settled job's lint record.
+ */
+async function kgLintOfCount(count: number): Promise<JobLintState> {
+  return kgLintOf(manyFindings(count));
+}
+
+/**
+ * The page the real producer emits for a `kg` bucket holding exactly these findings.
+ *
+ * @param findings - The findings the `kg` double reports.
+ * @returns The page the record carries for `kg`.
+ */
 async function kgPageOf(findings: readonly LintResult[]): Promise<DimensionFindingsPage> {
-  const lint = lintOf(
-    jobOf(await runJob([dimensionNamed("wiki"), dimensionNamed("kg", { findings })])),
-  );
-  return pageOf(lint, "kg") as DimensionFindingsPage;
+  return pageOf(await kgLintOf(findings), "kg") as DimensionFindingsPage;
 }
 
 /** The page the real producer emits for a `wiki` bucket holding exactly these findings. */
@@ -247,13 +285,20 @@ describe("the substrate the wire carries (S1)", () => {
 describe("the cap drops the tail of the ORDER, never the tail of the arrival (S4)", () => {
   it("keeps the 5 HIGH findings that arrived LAST, which a slice-then-sort would drop", async () => {
     // The severity is in the TAIL of the input array, so a page built by `slice` before `sort` loses
-    // every one of them: the cap would be keeping fifty least-grave of what happened to arrive first.
+    // every one of them: the cap would be keeping the least grave of what happened to arrive first.
     // The WIKI bucket is used because it can hold a `HIGH` without refusing the run.
-    const declared = manyFindings(250).map((entry, index) =>
-      index < 245 ? entry : { ...entry, threat: "HIGH" as const },
+    // The batch is derived from the cap — 50 past it — so the dropped tail stays a NON-ZERO number
+    // this case asserts, instead of a page that fits and truncates nothing.
+    const batch = MAX_FINDINGS_PER_DIMENSION + 50;
+    const declared = manyFindings(batch).map((entry, index) =>
+      index < batch - 5 ? entry : { ...entry, threat: "HIGH" as const },
     );
     const page = await wikiPageOf(declared);
-    expect([page.findings.length, page.omittedCount, page.truncated]).toEqual([200, 50, true]);
+    expect([page.findings.length, page.omittedCount, page.truncated]).toEqual([
+      MAX_FINDINGS_PER_DIMENSION,
+      50,
+      true,
+    ]);
     expect(page.findings.slice(0, 5).map((entry) => entry.threat)).toEqual([
       "HIGH",
       "HIGH",
@@ -262,19 +307,19 @@ describe("the cap drops the tail of the ORDER, never the tail of the arrival (S4
       "HIGH",
     ]);
     expect(page.findings.slice(0, 5).map((entry) => entry.rule)).toEqual([
-      "kg.finding-245",
-      "kg.finding-246",
-      "kg.finding-247",
-      "kg.finding-248",
-      "kg.finding-249",
+      ruleOf(batch - 5),
+      ruleOf(batch - 4),
+      ruleOf(batch - 3),
+      ruleOf(batch - 2),
+      ruleOf(batch - 1),
     ]);
   }, 60_000);
 });
 
-describe("the cap flips at exactly 200 (S4)", () => {
+describe(`the cap flips at exactly ${MAX_FINDINGS_PER_DIMENSION} (S4)`, () => {
   it("flips exactly at the cap boundary, with the invariant holding on both", async () => {
     // The boundary is asserted on both sides, because an off-by-one in either direction still reads
-    // as "capped" on the far side: 200 must arrive WHOLE, and 201 must lose exactly one.
+    // as "capped" on the far side: the cap must arrive WHOLE, and one more must lose exactly one.
     const runOf = async (count: number) =>
       lintOf(
         jobOf(
@@ -288,60 +333,51 @@ describe("the cap flips at exactly 200 (S4)", () => {
       const page = pageOf(state, "kg") as DimensionFindingsPage;
       return [page.findings.length, page.omittedCount, page.truncated];
     };
-    const atCap = await runOf(200);
-    const overCap = await runOf(201);
-    expect(shape(atCap)).toEqual([200, 0, false]);
-    expect(shape(overCap)).toEqual([200, 1, true]);
+    const atCap = await runOf(MAX_FINDINGS_PER_DIMENSION);
+    const overCap = await runOf(MAX_FINDINGS_PER_DIMENSION + 1);
+    expect(shape(atCap)).toEqual([MAX_FINDINGS_PER_DIMENSION, 0, false]);
+    expect(shape(overCap)).toEqual([MAX_FINDINGS_PER_DIMENSION, 1, true]);
     assertPagesReconcile(atCap);
     assertPagesReconcile(overCap);
   }, 90_000);
 
-  it("keeps the most severe 200 of 250, capped AFTER ordering", async () => {
+  it(`keeps the most severe ${MAX_FINDINGS_PER_DIMENSION} of ${MAX_FINDINGS_PER_DIMENSION + 50}, capped AFTER ordering`, async () => {
     // The `MEDIUM` is LAST by insertion order and FIRST by rank: a cap applied before ordering
     // would drop it, which is the defect this case exists to catch.
-    const page = await kgPageOf(manyFindings(250, 249));
-    expect(page.findings.length).toBe(200);
+    const page = await kgPageOf(manyFindings(MAX_FINDINGS_PER_DIMENSION + 50, MAX_FINDINGS_PER_DIMENSION + 49));
+    expect(page.findings.length).toBe(MAX_FINDINGS_PER_DIMENSION);
     expect(page.truncated).toBe(true);
     expect(page.omittedCount).toBe(50);
-    expect(page.findings[0]?.rule).toBe("kg.finding-249");
-    expect(page.findings[1]?.rule).toBe("kg.finding-000");
-    // The 201st of the ordered list, which the cap dropped — and it is NOT the severe one.
-    expect(page.findings.at(-1)?.rule).toBe("kg.finding-198");
+    expect(page.findings[0]?.rule).toBe(ruleOf(MAX_FINDINGS_PER_DIMENSION + 49));
+    expect(page.findings[1]?.rule).toBe(ruleOf(0));
+    // The last entry the cap KEPT of the ordered list — and it is NOT the severe one.
+    expect(page.findings.at(-1)?.rule).toBe(ruleOf(MAX_FINDINGS_PER_DIMENSION - 2));
   }, 60_000);
 });
 
 describe("the page reconciles with its own count (S5)", () => {
   it("holds on a page that fits, where omittedCount is 0", async () => {
-    const lint = lintOf(
-      jobOf(
-        await runJob([
-          dimensionNamed("wiki"),
-          dimensionNamed("kg", { findings: manyFindings(3) }),
-        ]),
-      ),
-    );
+    const lint = await kgLintOfCount(3);
     expect(pageOf(lint, "kg")?.omittedCount).toBe(0);
     expect(pageOf(lint, "kg")?.truncated).toBe(false);
     assertPagesReconcile(lint);
   }, 30_000);
 
   it("holds on a page over the cap and states the pair a client renders", async () => {
-    const lint = lintOf(
-      jobOf(await runJob([dimensionNamed("wiki"), dimensionNamed("kg", { findings: manyFindings(250) })])),
-    );
+    const lint = await kgLintOfCount(MAX_FINDINGS_PER_DIMENSION + 50);
     const page = pageOf(lint, "kg") as DimensionFindingsPage;
-    // "Showing 200 of 250": the two members and the authoritative count, asserted together so a
-    // page that fits alone cannot satisfy this case.
+    // "Showing the kept count of N": the two members and the authoritative count, asserted together
+    // so a page that fits alone cannot satisfy this case.
     expect([page.findings.length, page.omittedCount, lint.byDimension?.kg?.findingCount]).toEqual([
-      200, 50, 250,
+      MAX_FINDINGS_PER_DIMENSION,
+      50,
+      MAX_FINDINGS_PER_DIMENSION + 50,
     ]);
     assertPagesReconcile(lint);
   }, 60_000);
 
   it("goes RED when a page drops an entry without adjusting omittedCount", async () => {
-    const lint = lintOf(
-      jobOf(await runJob([dimensionNamed("wiki"), dimensionNamed("kg", { findings: manyFindings(250) })])),
-    );
+    const lint = await kgLintOfCount(MAX_FINDINGS_PER_DIMENSION + 50);
     // The uncorrupted record passes, so the RED below is the corruption and not a broken guard.
     expect(() => assertPagesReconcile(lint)).not.toThrow();
     const page = pageOf(lint, "kg") as DimensionFindingsPage;
@@ -350,7 +386,9 @@ describe("the page reconciles with its own count (S5)", () => {
       ...lint,
       findingsByDimension: { ...lint.findingsByDimension, kg: broken },
     };
-    expect(() => assertPagesReconcile(corrupted)).toThrow(/kg: 199 \+ 50/);
+    expect(() => assertPagesReconcile(corrupted)).toThrow(
+      new RegExp(`kg: ${MAX_FINDINGS_PER_DIMENSION - 1} \\+ 50`),
+    );
   }, 60_000);
 });
 
@@ -420,9 +458,11 @@ describe("a dimension that did not run has no page at all (S2)", () => {
 });
 
 describe("the page's serialized size is MEASURED, not estimated (S9)", () => {
-  it("states the real byte length at 50, 118 and 200 findings", async () => {
+  it(`states the real byte length at 50, 118 and ${MAX_FINDINGS_PER_DIMENSION} findings`, async () => {
     const measured: Record<string, number> = {};
-    for (const count of [50, 118, 200]) {
+    // The last point IS the cap, read from the constant: the number a client's payload bound needs
+    // is the one at the cap, and a spelled literal would stop measuring it the moment the cap moves.
+    for (const count of [50, 118, MAX_FINDINGS_PER_DIMENSION]) {
       const page = await kgPageOf(manyFindings(count));
       expect(page.findings.length).toBe(count);
       expect(page.truncated, `page of ${count}`).toBe(false);

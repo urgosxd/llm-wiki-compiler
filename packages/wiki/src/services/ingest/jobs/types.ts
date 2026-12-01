@@ -562,8 +562,8 @@ export interface JobLintFinding {
  *
  * `truncated` alone says something was dropped, which is not enough to render anything honest;
  * `omittedCount` alone makes a reader compare against a count that lives in another field. Together
- * they let a client write "showing 200 of N" without recomputing `N`, and the pair is asserted
- * against `byDimension[d].findingCount` in the tests and in any client that reads this page.
+ * they let a client write "showing the kept count of N" without recomputing `N`, and the pair is
+ * asserted against `byDimension[d].findingCount` in the tests and in any client that reads this page.
  *
  * ## `omittedCount: 0` when nothing was dropped
  *
