@@ -809,7 +809,7 @@ job-driven ingest — which writes through the dimensions port instead — judge
 record now carries the judgement on `byDimension.kg.contradictions`
 (`docs/ingest-lint-contract.md`): one UNCAPPED question per `HIGH`, each with its `kgf:` finding id
 and, while the block is open, the `res_` token `resolve_contradiction_block` takes; and the
-non-grave judgements capped at 200 with `omittedCount` beside them. Nothing about RESOLUTION moved:
+non-grave judgements capped at 1000 with `omittedCount` beside them. Nothing about RESOLUTION moved:
 there is still no HTTP route and no job action, and the two MCP tools above are still the only way
 to answer a finding or close a block. The rows are the SAME `kg_contradiction_findings` rows this
 tool reads — the assessment persists them before the job record is built — so a client that has a

@@ -61,3 +61,5 @@ Semantic contradiction findings become visible in the ingest job; HIGH keeps its
 ## Log
 
 - L1 (user, verbatim): "en el job se deben ver, tambien se podran resorver via mcp pero es a futuro no se hara ahora, ademas el high bloquea la transacion en la forma en que ya esta, el high de pregunta y si no respondes se cancela ambias compilaciones de wiki y KG", "el engine tambien produce deterministic medium, y tambien produce high errors, son en los highs que se dispara un flujo donde pregunta al user si permite o no permite si no permite se aborta las 2 compilaciones de las dimensiones", "se deben hacer una lista de preguntas para cada high", "cada high es una pregunta individual y estos deben ir todos no solo 200 como maximo a diferencia de medium".
+
+- L2 (cap raise, appended — S10 untouched above, this record is append-only): `MAX_FINDINGS_PER_DIMENSION` was raised from 200 to **1000**, so `reported` is capped at 1000 with `omittedCount` beside it; S3-bis is unchanged and `questions` stays UNCAPPED, one entry per `HIGH`.

@@ -1123,8 +1123,8 @@ completeness claim**, and a client holding only a page reads the state it belong
   `confidence`, `classification`, `severityBand`, `explanation`, `id`, `tier` — a list needs none of
   them.
 - `truncated` says the cap dropped something; `omittedCount` says how much, and it is `0` — a
-  MEASUREMENT, not an omission — on a page that fits. Together they let a client render "showing 200
-  of N" from `byDimension[d].findingCount`, without recomputing N.
+  MEASUREMENT, not an omission — on a page that fits. Together they let a client render "showing the
+  kept count of N" from `byDimension[d].findingCount`, without recomputing N.
 - **Key presence follows `byDimension`, with one addition.** `findingsByDimension` **absent** = the
   build predates the field, never "empty". Inside a present record a dimension gets a page when it
   RAN, and **no key at all** when it did not: a page of `{ findings: [], truncated: false,
@@ -1136,16 +1136,21 @@ completeness claim**, and a client holding only a page reads the state it belong
   UNTIERED finding last, then `rule` ascending, then `file` ascending, every comparison by CODE UNIT
   and never by `localeCompare`. A client that sorts a capped list is not showing the most severe N — it is showing
   the first N that arrived, then sorted, and the rest were dropped before anything could order them.
-- **The cap is 200 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `lint-findings.ts:137`), applied to the head of
+- **The cap is 1000 per dimension** (`MAX_FINDINGS_PER_DIMENSION`, `lint-findings.ts:151`), applied to the head of
   the ORDERED list, and it is the only bound on what a single job can add to `wiki.ingest_job.payload`:
-  that table has no TTL, no row cap and no byte cap (`job-store.ts`, `reaper.ts`). 200 rather than 50
-  because the real job that motivated the field carries 118 findings, which must arrive whole.
+  that table has no TTL, no row cap and no byte cap (`job-store.ts`, `reaper.ts`). 1000 rather than 50
+  — the value was raised from 200 — because the real job that motivated the field carries 118
+  findings, which must arrive whole. Raising the value moves the BOUND alone: the ordering, the
+  `truncated` flag and the `omittedCount` arithmetic are the same operation they were at 200.
 - **Measured, not estimated** — `JSON.stringify` of the page the real producer emitted, counted with
   `Buffer.byteLength` in the test process (`test/services/ingest-job-lint-findings.test.ts`): **50
-  findings → 5,790 B; 118 → 13,629 B; 200 → 23,141 B.** About 116 B per finding for a batch whose
+  findings → 5,890 B; 118 → 13,865 B; 1000 → 117,942 B.** About 118 B per finding for a batch whose
   findings declare NO tier, which is the shape the wiki corpus produces today: one key less per
   finding than a page whose findings all declare one, and one key more than a graph row (which
-  carries no `line`).
+  carries no `line`). The three figures are measured at the current cap, and the per-finding size is
+  two bytes larger than the first measurement taken at 200 because the fixture's zero-padded rule
+  names grew a digit when the batch crossed 999 (the rule is carried twice, in `rule` and in
+  `message`).
 - Reconciliation: `findings.length + omittedCount === byDimension[d].findingCount`, for every page
   present. It is ASSERTED in the tests and belongs in any client that reads the page. It is never
   asserted, thrown or repaired in the producer: a producer that throws on a reporting inconsistency
@@ -1176,7 +1181,7 @@ omittedCount }` (`packages/wiki/src/services/ingest/jobs/types.ts`).
   handle `resolve_contradiction_block` takes, collected by the write that stored the finding and
   present only while the block is open. The finding travels with it — `message` quotes BOTH stored
   assertions verbatim, and `subject` is the pair's order-independent identity.
-- **`reported` carries the non-grave judgements, capped at the same 200**
+- **`reported` carries the non-grave judgements, capped at the same 1000**
   (`MAX_FINDINGS_PER_DIMENSION`, `lint-findings.ts`) with `omittedCount` beside it and `0` when
   nothing was dropped. Ordering is threat descending, then `rule`, then `subject`, all by code unit,
   and it happens BEFORE the cap for the reason the findings page documents.
@@ -1364,7 +1369,7 @@ for: every commit to `engine`/`assumption`/`tier`, every `confidence`/`classific
 every `explanation`, every finding `id` (the handle a resolution surface names one finding by, and
 resolution does not exist on this record), and the `causes` tuple of any verdict. What survives: **the
 verdict string, counts per threat level, a total, a boolean, a count per dimension since
-`byDimension`, and — since `findingsByDimension` — the findings themselves, trimmed and capped at 200
+`byDimension`, and — since `findingsByDimension` — the findings themselves, trimmed and capped at 1000
 per dimension.**
 
 The only per-rule / per-file aggregate that ever persists is the *whole-corpus lint cache*, and it
@@ -1458,7 +1463,7 @@ denominator exists, the attempt list, and a post-hoc per-dimension outcome plus 
 The per-dimension breakdown now exists: one entry per dimension with that dimension's own
 `findingCount` and `findingsByThreat` (documented in §5). What `byDimension` cannot say is *which
 rule* fired — it carries counts, not a rule list — and that half is closed additively by
-`findingsByDimension` (§5): the findings themselves, ordered, capped at 200 per dimension, each
+`findingsByDimension` (§5): the findings themselves, ordered, capped at 1000 per dimension, each
 naming its rule. There is still **no per-dimension `verdict`**, deliberately: nothing in the process
 computes one.
 

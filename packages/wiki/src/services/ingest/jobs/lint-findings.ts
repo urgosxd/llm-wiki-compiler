@@ -135,14 +135,20 @@ export function findingsByDimensionOf(findings: readonly ReportedFinding[]): Dim
 /**
  * How many findings one dimension's page keeps before the rest are counted instead.
  *
- * 200 rather than 50 because the real job that motivated this field carries 118 findings, and a
- * bound the observed case cannot fit under would clip the panel the field exists for.
+ * 1000 rather than 50, and raised from 200: the real job that motivated this field carries 118
+ * findings, and a bound the observed case cannot fit under would clip the panel the field exists
+ * for. Raising the value moves the BOUND and nothing else — the ordering, the `truncated` flag and
+ * the `omittedCount` arithmetic are the same operation they were at 200.
+ *
+ * Exported so the tests that prove truncation build their fixtures from this number instead of
+ * spelling it: a case that pins the literal stops proving truncation the moment the value moves,
+ * because it passes by never crossing the cap at all.
  *
  * Why a cap exists at all: `wiki.ingest_job.payload` has no size bound — no TTL, no row cap, no byte
  * cap (`job-store.ts`, `reaper.ts`) — so this cap is the ONLY bound on what a single job can add to
  * that table.
  */
-const MAX_FINDINGS_PER_DIMENSION = 200;
+export const MAX_FINDINGS_PER_DIMENSION = 1000;
 
 /**
  * How threats rank when a page is ordered: `HIGH` first, `LOW` last.
@@ -301,7 +307,8 @@ function compareJobContradictions(
  * ## The asymmetry is the whole function, so it is stated once here
  *
  * Every `HIGH` becomes a QUESTION and the list is never capped; every non-grave judgement is REPORTED
- * and takes the same 200 bound (and the same `omittedCount`) the findings page takes. Capping the
+ * and takes the same {@link MAX_FINDINGS_PER_DIMENSION} bound (and the same `omittedCount`) the
+ * findings page takes — one constant, so the two lists can never drift apart. Capping the
  * questions would be a question never asked: a human answers the ones they were shown and a later
  * `HIGH` blocks forever with nobody told it exists. The engine answers `HIGH` or `MEDIUM`
  * (`semantic-judgement.ts`), so `reported` holds the `MEDIUM` judgements — and a `HIGH` never appears

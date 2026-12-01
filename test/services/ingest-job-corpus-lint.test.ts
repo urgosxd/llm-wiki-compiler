@@ -10,8 +10,8 @@
  * (`packages/wiki/src/dimensions/wiki/corpus-lint-after-commit.test.ts`), where the point is that
  * `afterCommit` invokes it. The point HERE is the record's assembly: the stamp, the de-duplication,
  * the ordering, the cap and the measurement status. All of those read a report, so a case states the
- * report — the double carries it verbatim, and 250 findings of a fabricated rule cost nothing while
- * proving the cap exactly.
+ * report — the double carries it verbatim, and a batch generated past the cap of a fabricated rule
+ * costs nothing while proving the cap exactly.
  *
  * ## Why the invariant is asserted here and never in the producer
  *
@@ -33,6 +33,7 @@ import {
   runJob,
 } from "../fixtures/ingest-job-run.js";
 import type { DimensionDoubleOptions } from "../fixtures/ingest-job-run.js";
+import { MAX_FINDINGS_PER_DIMENSION } from "../../packages/wiki/src/services/ingest/jobs/lint-findings.js";
 import type {
   DimensionLintState,
   JobLintState,
@@ -119,12 +120,20 @@ describe("a post-commit report lands on the wiki page (S4)", () => {
     expect(lint.byDimension?.wiki?.blocked).toBe(false);
   }, 30_000);
 
-  it("caps 250 corpus findings at 200 and declares the 50 it dropped", async () => {
-    const lint = await stateOf({ afterCommitLint: report(corpusFindings(250)) });
+  it(`caps ${MAX_FINDINGS_PER_DIMENSION + 50} corpus findings at ${MAX_FINDINGS_PER_DIMENSION} and declares the 50 it dropped`, async () => {
+    // The batch is derived from the cap — 50 past it — so the case still crosses the boundary when
+    // the cap moves, instead of quietly asserting a page that fits.
+    const batch = MAX_FINDINGS_PER_DIMENSION + 50;
+    const lint = await stateOf({ afterCommitLint: report(corpusFindings(batch)) });
     const page = requiredPage(lint, "wiki");
-    expect([page.findings.length, page.omittedCount, page.truncated]).toEqual([200, 50, true]);
-    // "Showing 200 of 250", with the authoritative count taken from the bucket and not recomputed.
-    expect(lint.byDimension?.wiki?.findingCount).toBe(250);
+    expect([page.findings.length, page.omittedCount, page.truncated]).toEqual([
+      MAX_FINDINGS_PER_DIMENSION,
+      50,
+      true,
+    ]);
+    // "Showing the kept count of N", with the authoritative count taken from the bucket and not
+    // recomputed.
+    expect(lint.byDimension?.wiki?.findingCount).toBe(batch);
     expectReconciles(lint, "wiki");
   }, 60_000);
 });
