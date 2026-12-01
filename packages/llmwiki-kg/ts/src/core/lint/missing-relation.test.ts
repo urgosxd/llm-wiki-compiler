@@ -130,8 +130,9 @@ describe("A6 — a pair that shares a chunk and carries no relationship", () => 
     expect(fixture.findings).toEqual([
       {
         rule: "kg.missing-relation",
-        severity: "info",
         tier: "deterministic",
+        threat: "LOW",
+        severity: "info",
         class: "relationship",
         subject: "'Billing Service' and 'Ledger'",
         message: messageOf(fixture.documentId, "Billing Service", "Ledger", 0),

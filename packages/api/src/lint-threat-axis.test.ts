@@ -282,7 +282,8 @@ const DECLARED_HIGH = /threat\s*:\s*["']HIGH["']|THREAT\s*(?::\s*Threat\s*)?=\s*
  * The demoted rule states it as a typed constant its own finding reads (`graph-cycles.ts:123`, read
  * at `:150`), so the control matches the DECLARATION rather than a field literal no rule writes any
  * more. It proves the scan can see a tier declaration at all, which is what makes the answer above a
- * statement about the tier instead of about a broken reader.
+ * statement about the tier instead of about a broken reader. Since every deterministic rule declares
+ * a tier, four modules answer this pattern, and the list below names each one.
  */
 const DECLARED_MEDIUM = /THREAT\s*(?::\s*Threat\s*)?=\s*["']MEDIUM["']/;
 
@@ -359,9 +360,20 @@ describe("the production producers of HIGH: two shipped modules, declared (S1)",
     expect(KG_RELATIONSHIP_CYCLE_RULE).toBe("kg.relationship-cycle");
     const tolerable = await scanTrees(RULE_TREES, DECLARED_MEDIUM);
     expect(tolerable.matching).toEqual([
-      // `kg.relationship-cycle`, demoted to `MEDIUM` (`graph-cycles.ts:123`): the one rule in either
-      // tree that declares a tolerable tier, so this file is the whole control population.
+      // `kg.relationship-cycle`, demoted to `MEDIUM` (`graph-cycles.ts:123`): the rule this control
+      // was originally written for, and one of the four modules that now declare a tolerable tier.
       "packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts",
+      // `kg.orphan-entity-rejected-only` (`KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT`): a stale-only
+      // entity is reported, never refused, so an ingest that would otherwise pass is untouched.
+      "packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts",
+      // TWO rules in one module: `kg.type-undeclared` (`KG_TYPE_UNDECLARED_THREAT`, the graph
+      // contradicting its own type model) and `kg.ontology-acyclicity-undeclared`
+      // (`KG_ONTOLOGY_ACYCLICITY_THREAT`, held at `MEDIUM` deliberately — `HIGH` is the tier that
+      // refuses an ingest and this one fires on the common case, so the ruling lives in the constant).
+      "packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts",
+      // `kg.relationship-domain-range` (`KG_RELATIONSHIP_DOMAIN_RANGE_THREAT`): the same module that
+      // declares the `HIGH` producer above declares this rule's tolerable tier.
+      "packages/llmwiki-kg/ts/src/core/rdf/rules.ts",
     ]);
     const [declaring] = tolerable.matching;
     if (declaring === undefined) throw new Error("the control scan named no declaring rule");

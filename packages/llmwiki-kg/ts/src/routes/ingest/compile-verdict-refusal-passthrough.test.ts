@@ -54,18 +54,31 @@ import {
 
 useDomainPrefix("verdict-passthrough");
 
-/** The prose of a document that yields one relationship and one extra entity. */
-const BODY = "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook.";
+/**
+ * The prose of a document that yields one relationship and one extra entity.
+ *
+ * Stated once in this file rather than shared: the case below needs the extraction fixture and
+ * nothing else, and a helper module for two constants would be a seam nobody asked for.
+ */
+const BODY =
+  "El runbook deja sin efecto la política anterior. El coordinador revisa el runbook. El comité no interviene.";
+
+/**
+ * The one triplet the extraction model answers with for {@link BODY}.
+ *
+ * Named on its own because this case reads the TRIPLET's endpoint types as well as the answer's
+ * shape: the declared ontology below names none of them, which is what puts real A8 findings on the
+ * graph the verdict is then measured over.
+ */
+const TRIPLET = {
+  subject: { type: "document", name: "runbook" },
+  relation: { type: "deja sin efecto" },
+  object: { type: "policy", name: "política anterior" },
+};
 
 /** What the extraction model answers for {@link BODY}. */
 const ANSWER = {
-  triplets: [
-    {
-      subject: { type: "document", name: "runbook" },
-      relation: { type: "deja sin efecto" },
-      object: { type: "policy", name: "política anterior" },
-    },
-  ],
+  triplets: [TRIPLET],
   entities: [{ type: "role", name: "coordinador" }],
 };
 
@@ -162,12 +175,13 @@ describe.skipIf(skipReason !== false)("only a HIGH threat blocks: deterministic 
     await compiled(app, stackId, first, ANSWER).then((seeded) => expect(seeded.status).toBe(200));
 
     // The graph now carries REAL findings from REAL rules — A8's `warning` direction over stored
-    // types the declaration never names. None is `HIGH`, and every one declares NO tier at all, so
-    // the case below cannot pass by having nothing to block on.
+    // types the declaration never names. None is `HIGH`, and each one carries the tolerable tier its
+    // own rule declares (`rule-catalog.ts`), so the case below cannot pass by having nothing to
+    // block on: there ARE findings, they ARE tiered, and the verdict still admits the document.
     const findings = await realFindings(stackId);
     expect(findings.length).toBeGreaterThan(0);
-    expect(new Set(findings.map((finding) => threatOf(finding)))).toEqual(new Set([undefined]));
     expect(findings.filter((finding) => threatOf(finding) === "HIGH")).toEqual([]);
+    expect(findings.every((finding) => threatOf(finding) !== undefined)).toBe(true);
 
     // A second document, whose entity names share none with the first, compiled over THAT graph: the
     // gate lets it through and the rows land.

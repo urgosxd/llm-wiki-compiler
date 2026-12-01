@@ -324,20 +324,19 @@ async function lintCensusStack(): Promise<readonly KgFinding[]> {
 }
 
 /**
- * The rules that declare no threat, written out: seven rows, which is every rule the axis has no
- * tier for. Spelled as a list rather than derived from the table, for the reason the census exists:
- * a rule that starts or stops declaring a tier has to be moved HERE, in the same commit.
+ * The rules that declare no threat, and the answer is now EMPTY.
+ *
+ * Every finding this lint can fire is produced either by a deterministic rule, whose tier is a
+ * property of the rule and is therefore declared in `rule-catalog.ts`, or by the semantic engine,
+ * which states one per finding. So there is no rule left that asks nobody, and this list is the
+ * statement of that: an id that APPEARED here again would be a rule whose findings are published
+ * untiered, which is the defect (`untieredCount === findingCount` on 100% of production findings)
+ * this list was rewritten to close.
+ *
+ * Spelled as a list rather than derived from the table, for the reason the census exists: a rule
+ * that stops declaring a tier has to be moved HERE, in the same commit.
  */
-const UNTIERED_RULES: readonly string[] = [
-  KG_MISSING_RELATION_RULE,
-  KG_ONTOLOGY_ACYCLICITY_RULE,
-  KG_ORPHAN_ENTITY_RULE,
-  KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
-  KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
-  KG_RELATIONSHIP_UNATTRIBUTED_RULE,
-  KG_TYPE_UNDECLARED_RULE,
-  KG_TYPE_UNUSED_RULE,
-];
+const UNTIERED_RULES: readonly string[] = [];
 
 /**
  * The rules of a measured table whose row declares no tier, sorted so the answer is a set.
@@ -365,13 +364,17 @@ describe("the KG rule census — eleven rules, each row read from the code that 
       Object.values(rows).filter(
         (row) => row.severity === value || row.tier === value || row.threat === value,
       ).length;
-    // The merged truth of the census, one column at a time. With no default left on the axis
-    // (`odd/tasks/untiered-findings.md` S4) a threat count is a count of DECLARATIONS: MEDIUM holds
-    // the one rule that writes it (`kg.relationship-cycle`), HIGH holds the two producers that
-    // declare it, and LOW holds NONE — no KG rule assigns one. That zero is the whole change stated
-    // as a number: the seven rows that used to read LOW now read no tier at all, and the assertion
-    // right below names them so the zero cannot be read as an oversight.
-    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([2, 1, 0]);
+    // The merged truth of the census, one column at a time, now that every deterministic rule
+    // DECLARES its tier (`rule-catalog.ts`). A threat count is still a count of declarations, and
+    // after this change it is a count over the whole table: HIGH holds the two producers whose
+    // remedy needs a human ruling before a run may proceed (the unmet declared requirement and the
+    // semantic contradiction), MEDIUM holds the five that report a graph denying its own model or a
+    // structural check that cannot run (a cycle in an acyclic type, an undeclared type, an
+    // out-of-domain edge, an entity whose only edges were refused, and the missing acyclicity
+    // declaration), and LOW holds the four that assert nothing false — the two observations of
+    // absence, the declaration ahead of the corpus, and the projection's own coverage diagnostic.
+    // Every row was moved by the constant its rule exports, and read back from the table.
+    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([2, 5, 4]);
     expect(untieredRules(rows)).toEqual(UNTIERED_RULES);
     // The fifth `warning` is `kg.orphan-entity-rejected-only`: an orphan is an observation and
     // stays `info`, while an entity whose every edge the ontology refused is a connection the
@@ -384,11 +387,13 @@ describe("the KG rule census — eleven rules, each row read from the code that 
 
   it("names every producer of the blocking class, and no other", async () => {
     const rows = censusRows();
-    // S3: the blocking class is reachable only where a rule WROTE it, and after the merge TWO rules
-    // write it. This is the assertion that must not pass by accident: it names the producers rather
-    // than counting them, so a third HIGH producer reappearing fails here by NAME even when the
-    // counts above still add up. The cycle rule was another one until `main` demoted it to MEDIUM;
-    // it is listed beside the counts as the negative case it now is.
+    // S3: the blocking class is reachable only where a rule WROTE it, and TWO rules write it. This
+    // is the assertion that must not pass by accident: it names the producers rather than counting
+    // them, so a third HIGH producer reappearing fails here by NAME even when the counts above still
+    // add up. `kg.ontology-acyclicity-undeclared` was a candidate for the class and was NOT promoted:
+    // in this system `HIGH` refuses an ingest, and its remedy is not in the document being ingested
+    // (see that constant's doc). `kg.relationship-cycle` was another producer until `main` demoted
+    // it; both are named in the counts above as the negative cases they now are.
     expect(
       Object.entries(rows)
         .filter(([, row]) => row.threat === "HIGH")

@@ -119,7 +119,7 @@ describe("the composed lint — one detector, one set of findings, one measureme
     }
   });
 
-  it("serves every key it already served, plus the engine and the assumption, and still no threat", async () => {
+  it("serves every key it already served, plus the engine, the assumption and the declared tier", async () => {
     const result = await lintOneOrphanStack("lint-stack-fields");
     const [finding] = result.findings;
     if (finding === undefined) throw new Error("the fixture stored no finding");
@@ -134,8 +134,10 @@ describe("the composed lint — one detector, one set of findings, one measureme
     expect(finding.message).toBe('entity "Ledger" has no relationship in this index');
     expect(finding.id).toMatch(/^kgf:[0-9a-f]{16}$/);
     // The whole key set, which is what a serialiser hands a consumer: the six content keys, the
-    // id, and the two S3 fields. `threat` stays ABSENT, because an absent threat means "the
-    // default for my severity" and no rule here declares one.
+    // id, the two S3 fields, and `threat` — which is now PRESENT because this rule DECLARES `LOW`
+    // (`rule-catalog.ts`). It is absent only on a finding whose rule declares no tier, and this
+    // rule is deterministic, so its gravity is a property of the rule and not of this instance.
+    expect(finding.threat).toBe("LOW");
     expect(Object.keys(finding).sort()).toEqual([
       "assumption",
       "class",
@@ -145,6 +147,7 @@ describe("the composed lint — one detector, one set of findings, one measureme
       "rule",
       "severity",
       "subject",
+      "threat",
       "tier",
     ]);
   });

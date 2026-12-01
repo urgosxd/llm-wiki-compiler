@@ -109,8 +109,10 @@ describe("the graph dimension reports what its own lint read on the caller's tra
       // ever answer zero, which is the silent clean bill this change exists to remove.
       expect(observed.entitiesOnTransaction).toBe(1);
       expect(observed.findings?.map((finding) => finding.rule)).toContain("kg.orphan-entity");
-      // An orphan finding writes no threat: only `kg.relationship-cycle` declares `HIGH` today (S4).
-      expect(observed.findings?.every((finding) => finding.threat === undefined)).toBe(true);
+      // An orphan finding declares `LOW` (`rule-catalog.ts`): a gap in the graph, never the
+      // blocking class, which no deterministic rule except `kg.relationship-required-missing`ever
+      // reaches. So the dimension reports findings a reader can weigh, not a flat tierless list.
+      expect(observed.findings?.every((finding) => finding.threat === "LOW")).toBe(true);
     });
   });
 

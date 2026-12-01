@@ -688,13 +688,61 @@ comments that sit between them in source are elided for length):
 - **rule code**: `rule: string` — a free string; the literals are the 26 ids in §2.
 - **message**: `message: string`.
 - **location**: `file: string` **required**, `line?: number` **optional**. No node id, no subject.
-- **threat**: `readonly threat?: Threat`, optional, and **absent on every shipped wiki rule**. Read
-  it only through `threatOf` (`packages/foundation/src/lint-threat.ts`); an absent value means **no
-  tier was assigned** — never `LOW` — because the `severity -> threat` table that used to answer
-  `LOW` at all three severities was deleted with its only caller.
+- **threat**: `readonly threat?: Threat`, optional, and **absent except on a finding produced by a
+  deterministic registered rule**, which stamps the tier it declares. Read it only through `threatOf`
+  (`packages/foundation/src/lint-threat.ts`); an absent value means **no tier was assigned** — never
+  `LOW` — because the `severity -> threat` table that used to answer `LOW` at all three severities
+  was deleted with its only caller.
 - **no tier on the finding**: the tier is declared per *rule* in the registry
   (`linter/index.ts:90-131`), not per finding. `ThreatBearing.tier` is optional and a plain `string`
   for exactly this reason (`lint-threat.ts:136-141`).
+
+### which rule declares which tier, and why
+
+The tier is a property of a RULE, so it is declared once per rule in both dimensions —
+`packages/wiki/src/linter/rule-threats.ts` (keyed by rule id, read by the registry) and
+`packages/llmwiki-kg/ts/src/core/lint/rule-catalog.ts` (a `Record<DeterministicRuleId, Threat>`).
+Registering a deterministic rule without a tier is a **compile error** in both: the wiki registry's
+entry type requires `threat` exactly when `tier` is `"deterministic"`, and the KG map is total over
+the ids its tuple names.
+
+The criterion, applied identically on both sides:
+
+- **`HIGH`** — a finding whose remedy requires a HUMAN RULING before an ingest may proceed. In this
+  system `HIGH` is the tier that refuses a run (`BLOCKING_DIMENSIONS = ["kg"]`,
+  `dimensions/blocking-eligibility.ts:40`), so it is a product decision about who stops the run and
+  never merely a statement about how bad the graph looks.
+- **`MEDIUM`** — the graph asserts something its own model denies, or a structural check the
+  declaration would have enabled cannot run at all.
+- **`LOW`** — information about the model or the corpus, asserting nothing false.
+
+| rule id | tier | why |
+| --- | --- | --- |
+| `kg.ontology-acyclicity-undeclared` | `MEDIUM` | with no type declared acyclic, NO cycle can be judged — the check is INAPPLICABLE rather than a verdict, and it fires on the common case, so `HIGH` would refuse every such ingest over a declaration no ruling on the document could fix |
+| `kg.relationship-required-missing` | `HIGH` | the Stack's own declaration states a count and the graph does not meet it |
+| `kg.type-undeclared` | `MEDIUM` | rows carry a class the declaration defines nowhere |
+| `kg.relationship-domain-range` | `MEDIUM` | a row connects classes its own type does not permit |
+| `kg.relationship-cycle` | `MEDIUM` | a cycle exists in a type the declaration calls acyclic |
+| `kg.orphan-entity-rejected-only` | `MEDIUM` | the graph claims a connection and every stored fact under the claim was refused |
+| `kg.orphan-entity` | `LOW` | a gap in the graph, asserting nothing false |
+| `kg.missing-relation` | `LOW` | two entities co-occur unchained: a possibility, not a false claim |
+| `kg.type-unused` | `LOW` | the declaration is ahead of the corpus |
+| `kg.relationship-unattributed-result` | `LOW` | a coverage diagnostic about the projection |
+| `broken-wikilink` | `MEDIUM` | the page asserts a link that does not resolve |
+| `broken-citation` | `MEDIUM` | the page cites a source the corpus does not hold |
+| `schema-cross-link-minimum` | `MEDIUM` | the page is below the minimum its own schema declares |
+| `journal-health` | `MEDIUM` | the journal states a history its store cannot substantiate |
+| `event-chain-broken` | `MEDIUM` | the same, over the event store's nine integrity states |
+| `orphaned-page`, `missing-summary`, `duplicate-concept`, `empty-page`, `orphan-concept`, `missing-link`, `malformed-claim-citation` | `LOW` | observations about the corpus or the model |
+
+The KG semantic rules (`kg.semantic-contradiction`, `kg.semantic-node-conflict`,
+`kg.semantic-type-mismatch`) declare **no default and are absent from the map**: their tier is the
+engine's per-finding judgement. The wiki `provider-judgement` and `derived-view` entries declare
+none either — a model's verdict belongs to the model, and a lagging derived view has no gravity to
+state — so their findings stay untiered and are counted in `untieredCount`. For the same reason a
+`malformed-claim-citation` finding produced by the classifier (`classifyDocumentThreats`) carries no
+threat: that producer calls the rule directly, outside the registry that stamps it.
+
 
 ### wiki aggregate — `LintSummary`
 

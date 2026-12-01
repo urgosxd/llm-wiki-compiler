@@ -619,8 +619,16 @@ describe("the declarations state the blocking tier the code now has", () => {
     expect(tolerable.scanned).toEqual(high.scanned);
     expect(tolerable.matching).toEqual([
       // `kg.relationship-cycle`, demoted to `MEDIUM` (`graph-cycles.ts:123`): the rule the sentence
-      // names, declaring a tolerable tier in a real file.
+      // names, declaring a tolerable tier in a real file — one of four modules that now do, since
+      // every deterministic rule declares a tier.
       "packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts",
+      // `kg.orphan-entity-rejected-only` (`KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT`).
+      "packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts",
+      // `kg.type-undeclared` and `kg.ontology-acyclicity-undeclared`, two rules in one module.
+      "packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts",
+      // `kg.relationship-domain-range` (`KG_RELATIONSHIP_DOMAIN_RANGE_THREAT`), declared in the same
+      // module as the `HIGH` producer above.
+      "packages/llmwiki-kg/ts/src/core/rdf/rules.ts",
     ]);
     expect(high.scanned).toContain(path.join(RULE_TREES[0], "rules.ts"));
     expect(high.scanned.filter((file) => file.endsWith(".test.ts"))).toEqual([]);
