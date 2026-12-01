@@ -142,3 +142,24 @@ export interface DimensionOutcomeInput {
    */
   readonly attempted?: boolean;
 }
+
+/**
+ * Collect what each dimension that reported a commit said about itself.
+ *
+ * A dimension whose commit never returned has nothing to report, and is skipped rather than given an
+ * empty summary: an entry here means work landed. Structurally typed so the projection lives beside
+ * the record it feeds and not beside the transaction machinery that produced it.
+ *
+ * @param runs - Dimensions this ingest attempted, each carrying the write it committed, if any.
+ * @returns Summaries keyed by dimension name.
+ */
+export function commitSummariesOf(
+  runs: readonly { readonly dimension: { readonly name: DimensionName }; readonly committed: { readonly summary: string } | null }[],
+): Map<string, string> {
+  const summaries = new Map<string, string>();
+  for (const run of runs) {
+    if (run.committed === null) continue;
+    summaries.set(run.dimension.name, run.committed.summary);
+  }
+  return summaries;
+}

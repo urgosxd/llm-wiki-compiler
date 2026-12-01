@@ -780,6 +780,7 @@ async function settleAfterSequence(run: {
   recordReport(registry, input.job.id, ingested.dimensions, now);
   const compiled = await runCompileHalf(
     { registry, job: input.job, root, compile: input.compile }, now, env, ingested.dimensions, observer,
+    ingested.dimensionCompiles,
   );
   // THE WIKI'S OWN LINT, after its compile: this is the placement the whole change turns on.
   const wikiLint = await lintWikiAfterCompile(observer, root, env, compiled, ingested.dimensions, now);

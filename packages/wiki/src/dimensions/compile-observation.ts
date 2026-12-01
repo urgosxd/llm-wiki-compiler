@@ -5,12 +5,12 @@
  *
  * ## Why this is its own module
  *
- * The coordinator performs the KG's compile (its graph write, inside the caller's transaction) and
- * reports nothing else; the job runner performs the wiki's compile (the compiler walk) and reports
- * that. Both need the same three facts — this dimension started, it is in this step, it settled — and
- * both must not hold a second copy of the vocabulary. Declaring the contract here gives the two
- * performers ONE interface and ONE set of stage names, and keeps the coordinator inside the size its
- * lint budget allows.
+ * The coordinator performs the KG's own COMPILE phase -- its graph write, in a transaction the phase
+ * opens itself, after the ingest's write has landed -- and reports it through this contract; the job
+ * runner performs the wiki's compile (the compiler walk) and reports that. Both need the same three
+ * facts — this dimension started, it is in this step, it settled — and both must not hold a second
+ * copy of the vocabulary. Declaring the contract here gives the two performers ONE interface and ONE
+ * set of stage names, and keeps the coordinator inside the size its lint budget allows.
  *
  * ## `stage` is a plain string, deliberately
  *
@@ -25,15 +25,15 @@ import { runProjections, type ProjectedReports } from "./projections.js";
 import type { CommittedWrite } from "./types.js";
 
 /**
- * The dimension whose own compile IS its own write.
+ * The dimension whose own compile phase is performed by the coordinator.
  *
- * The KG writes its graph during ingest, inside the caller's transaction (the asymmetry
- * `docs/ingest-dimension-observability.md` records: "The wiki has a compile PHASE and the KG does
- * not"). Its compile therefore STARTS when it is prepared and ENDS when its commit lands; no later
- * phase exists to report it. The wiki's compile is the compiler's walk, which the job runner reports
- * because that is where it runs.
+ * The KG's compile is the graph-producing phase: extraction (the paid half, in `prepare`), the graph
+ * write, and the classification that judges it. It opens its own transaction AFTER the ingest's has
+ * committed (`odd/tasks/kg-compile-phase.md` S3.b), which is why an entry exists for it at all -- and
+ * why `ingest: succeeded` beside a failed KG compile is a legal pair. The wiki's compile is the
+ * compiler's walk, which the job runner reports because that is where it runs.
  */
-export const COMMIT_COMPILE_DIMENSION: DimensionName = "kg";
+const COMMIT_COMPILE_DIMENSION: DimensionName = "kg";
 
 /**
  * The KG's compile steps, quoted from the KG's OWN audit vocabulary.
@@ -46,7 +46,6 @@ export const COMMIT_COMPILE_DIMENSION: DimensionName = "kg";
  * here.
  */
 const KG_EXTRACTION_STAGE = "extraction";
-const KG_GRAPH_STAGE = "ontology";
 
 /**
  * Observe ONE dimension's own compile, as the coordinator performs it.
@@ -159,14 +158,26 @@ export function reportCompileStart(dimension: DimensionName, observe: CompileObs
 }
 
 /**
- * Report the step the dimension's own compile has reached, before the write that fills it.
+ * Report the step a dimension's own compile has reached, before the work that fills it.
  *
- * @param dimension - The dimension the coordinator is about to commit.
+ * The step is passed through rather than chosen here: the vocabulary is the DIMENSION's (its own audit
+ * keys), and this module's job is only to route it to whichever observer the caller supplied. This is
+ * the seam the compile's own body reaches the record through -- the KG reports `ontology` before its
+ * graph write and `classification` before the findings that judge it, and it names those two itself,
+ * next to the write that fills them. `extraction`, the step the phase STARTS in, is stated here once
+ * because the coordinator is what reports the start.
+ *
+ * @param dimension - The dimension whose compile is being reported.
+ * @param stage - The step it just entered, in that dimension's own vocabulary.
  * @param observe - The caller's observation bundle.
  */
-export function reportCompileStep(dimension: DimensionName, observe: CompileObservation): void {
+export function reportCompileStage(
+  dimension: DimensionName,
+  stage: string,
+  observe: CompileObservation,
+): void {
   if (dimension === COMMIT_COMPILE_DIMENSION) {
-    observe.dimensionCompile?.stage(dimension, KG_GRAPH_STAGE, observe.now());
+    observe.dimensionCompile?.stage(dimension, stage, observe.now());
   }
 }
 

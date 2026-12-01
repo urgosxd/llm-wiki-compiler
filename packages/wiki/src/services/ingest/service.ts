@@ -263,7 +263,7 @@ interface IngestWriteOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" |
  * classifier ran -- and that does not read inline. It is exported so a caller that stores the value
  * has something to name.
  */
-export interface IngestSourceOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions"> {
+export interface IngestSourceOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions" | "dimensionCompiles"> {
   /** The half of a run that every caller already reads. */
   readonly result: IngestResult;
   /** The per-dimension report, absent in the file-authority mode. */
@@ -775,6 +775,7 @@ async function ingestIntoStack(
     ...(outcome.writeStatus === undefined ? {} : { writeStatus: outcome.writeStatus }),
     ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
     ...(outcome.corpusLint === undefined ? {} : { corpusLint: outcome.corpusLint }),
+    ...(outcome.dimensionCompiles === undefined ? {} : { dimensionCompiles: outcome.dimensionCompiles }),
     ...(outcome.contradictions === undefined ? {} : { contradictions: outcome.contradictions }),
     dimensions: describeDimensionOutcomes({
       // The CEILING this service composes, never widened: calling a dimension the route

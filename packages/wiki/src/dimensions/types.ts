@@ -148,8 +148,17 @@ export type DimensionName = "wiki" | "kg";
  * looks like silence. Optional for the reason every member here is: a dimension with no linter of its
  * own keeps building its report unchanged, and the coordinator's collection of rows is a concatenation
  * of what sites wrote, never a reconstruction from counts.
+ *
+ * v7 added {@link Dimension.compile}: a phase a dimension performs AFTER the ingest's write has
+ * committed, in a transaction OF ITS OWN. Until v6 the port could describe every part of a dimension's
+ * work except the one some dimensions actually have -- the KG wrote its graph inside the ingest's
+ * transaction, which made "the source is stored" and "the graph exists" one fact and one failure
+ * (`odd/tasks/kg-compile-phase.md` S3.b). A port that cannot express a phase its dimension has is a
+ * port that lies about that dimension, so the member exists and the KG is its first implementor. It is
+ * OPTIONAL for the reason every member here is: a dimension without a compile phase keeps compiling
+ * nothing, and the coordinator must never mistake an absent phase for one that ran.
  */
-export const DIMENSION_PORT_VERSION = 6 as const;
+export const DIMENSION_PORT_VERSION = 7 as const;
 
 /**
  * Where a document comes from and what it is called. Dimensions receive the
@@ -196,6 +205,22 @@ export interface PreparedWrite {
 export interface CommitScope {
   /** Opaque transaction handle, narrowed by each implementation. */
   readonly tx: unknown;
+}
+
+/**
+ * What a dimension's own compile may report while it runs.
+ *
+ * Two members and no more, because these are the only two facts the phase owns: WHICH step it has
+ * reached, and WHEN. The step is a plain string for the reason `compile-observation.ts` gives -- the
+ * dimension knows its own vocabulary and must not learn the job record's -- and the clock is handed
+ * in rather than read here, so every instant a record carries comes from one source a caller
+ * controls.
+ */
+export interface CompilePhaseObservation {
+  /** Report the step this compile has reached, BEFORE the work that fills it. */
+  readonly stage: (stage: string) => void;
+  /** The ISO-8601 clock this compile's instants are read from. */
+  readonly now: () => string;
 }
 
 /**
@@ -502,6 +527,43 @@ export interface Dimension {
    * red instead of discovering the interaction in production.
    */
   commit(prepared: PreparedWrite, scope?: CommitScope): Promise<CommittedWrite>;
+
+  /**
+   * Perform this dimension's own COMPILE phase, in a transaction it opens itself.
+   *
+   * ## Why this is not a fourth member of the write
+   *
+   * `prepare`/`commit` describe ONE transaction's worth of work: the write that lands with the
+   * ingest. A compile is a later phase over the SAME prepared handle, and the separation is the
+   * point rather than a formality -- the source can be stored while the compile fails, and that pair
+   * is the shape `odd/tasks/kg-compile-phase.md` S6 exists to represent. Folding it into `commit`
+   * would make "the source landed" and "the compile produced its output" one fact again, which is
+   * exactly what the phase was introduced to separate.
+   *
+   * ## The transaction is the dimension's own
+   *
+   * Unlike {@link commit}, this takes NO {@link CommitScope}: the phase opens its own transaction,
+   * writes in it, decides in it, and commits or rolls back as a unit. A caller cannot hand it one,
+   * and that is deliberate -- an ingest transaction that could reach the compile's write would make
+   * the two failure classes one again.
+   *
+   * ## What it may decide, and what it may not
+   *
+   * A compile MAY refuse itself: a finding over the state this phase just produced, at a tier the
+   * dimension is allowed to block on, rolls back ITS OWN transaction and is reported as a failed
+   * compile. It may NOT refuse the ingest -- the source is already stored, and nothing here runs on
+   * a handle that could undo it. The assessment a dimension bills for stays OUTSIDE this
+   * transaction, in `afterCommit` on the returned {@link CommittedWrite}, exactly as it does for
+   * `commit`: no vendor call holds a connection.
+   *
+   * MUST be idempotent in the same sense as {@link commit}: a re-run of the same prepared handle
+   * must not duplicate rows.
+   *
+   * @param prepared - The handle {@link prepare} returned for this document.
+   * @param observe - Where this phase reports its steps and its clock.
+   * @returns What the compile produced, including its findings and its post-commit step.
+   */
+  compile?(prepared: PreparedWrite, observe: CompilePhaseObservation): Promise<CommittedWrite>;
 
   /**
    * Undo a prepared-but-uncommitted write.

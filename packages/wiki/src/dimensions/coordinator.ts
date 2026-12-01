@@ -96,10 +96,12 @@ import type {
 } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
 import {
-  COMMIT_COMPILE_DIMENSION, compileObservationOf, reportCompileSettled, reportCompileStart, reportCompileStep,
-  projectWithLintStep, reportLintTriggered,
+  compileObservationOf, reportCompileSettled, reportCompileStart,
+  projectWithLintStep,
   type CompileObservation, type DimensionCompileObserver, type DimensionLintObserver,
 } from "./compile-observation.js";
+import { commitSummariesOf } from "./outcome.js";
+import { compileEveryDimension, type DimensionCompileReport } from "./compile-phase.js";
 
 import type { DimensionRunReport } from "./report.js";
 import {
@@ -152,6 +154,23 @@ interface DimensionRun {
    * transaction attempt so a retry that succeeds leaves no stale failure behind.
    */
   failure: string | undefined;
+  /**
+   * What this dimension's own COMPILE phase produced, once it ran and landed.
+   *
+   * Kept apart from {@link committed} because they are two different transactions and two different
+   * facts: `committed` is what landed with the ingest, this is what the phase produced afterwards.
+   * `null` means the phase did not land -- it threw, it refused itself, or the dimension has no phase
+   * -- and a `null` here is why the ingest can be `succeeded` while the compile `failed`
+   * (`odd/tasks/kg-compile-phase.md` S6).
+   */
+  compiled: CommittedWrite | null;
+  /**
+   * Message of the error this dimension's own compile threw, once it threw one.
+   *
+   * Separate from {@link failure}, which is the INGEST's failure and rolls the ingest back. A value
+   * here left the source stored: the compile's own transaction rolled back and nothing else moved.
+   */
+  compileFailure: string | undefined;
 }
 
 /**
@@ -309,6 +328,19 @@ export interface IngestOutcome {
    * the callers that already read it.
    */
   readonly dimensionRuns: readonly DimensionRunReport[];
+  /**
+   * What each dimension's own COMPILE phase did, for the dimensions that have one.
+   *
+   * ABSENT when no dimension on this run has a phase, which is the file-authority route and every run
+   * composed of dimensions that finish at their commit. Present otherwise, one entry per phase that
+   * RAN -- a phase that never started (an ingest that failed) has no entry, and that absence is the
+   * fact, exactly as it is for {@link lint}.
+   *
+   * This is the field that makes the four-fact shape readable: `dimensionRuns` says what the INGEST
+   * wrote, this says what the COMPILE produced, and a run may carry `committed` in the first beside
+   * `failed` in the second (`odd/tasks/kg-compile-phase.md` S6).
+   */
+  readonly dimensionCompiles?: readonly DimensionCompileReport[];
   /**
    * What the lint gate decided about this run, and the findings it decided on.
    *
@@ -554,8 +586,6 @@ async function commitInOneTransaction(
     for (const run of runs) {
       // `prepare` assigns before this loop, so the guard is defensive.
       if (run.prepared === null) continue;
-      // THE STEP THIS DIMENSION'S COMPILE IS IN, reported BEFORE the write it names.
-      reportCompileStep(run.dimension.name, observe);
       try {
         recordCommit(run, await run.dimension.commit(run.prepared, scope));
       } catch (error) {
@@ -602,10 +632,6 @@ async function attemptWithRetry(
   judge: () => Promise<IngestLintObservation | undefined>,
 ): Promise<IngestLintObservation | undefined> {
   let lastError: unknown;
-  // Reported only when the run actually composed this dimension: a compile nobody ran gets no entry.
-  const commitCompiled = runs.some((run) => run.dimension.name === COMMIT_COMPILE_DIMENSION);
-  const settleCompileOf = (status: "succeeded" | "failed"): void =>
-    commitCompiled ? reportCompileSettled(COMMIT_COMPILE_DIMENSION, status, observe) : undefined;
   for (let attempt = 1; attempt <= MAX_TX_ATTEMPTS; attempt += 1) {
     // A failed attempt leaves partial `committed` values behind; clearing them
     // keeps the post-mortem honest about what actually landed (nothing). The
@@ -619,14 +645,12 @@ async function attemptWithRetry(
     try {
       const observed = await commitInOneTransaction(db, stackId, runs, judge, observe);
       attempts?.attemptSettled(attempt, observe.now());
-      // AFTER the transaction returned, never inside it: a compile whose rows rolled back did not
-      // land, and an entry written before COMMIT would claim a graph that does not exist.
-      settleCompileOf("succeeded");
-      reportLintTriggered(COMMIT_COMPILE_DIMENSION, observe);
+      // NOTHING IS SETTLED FOR THE COMPILE HERE ANY MORE. The KG's graph write left this transaction
+      // (`odd/tasks/kg-compile-phase.md` S3.b), so this attempt landing says the INGEST succeeded and
+      // says nothing about any compile. The phase reports its own settle where it runs.
       return observed;
     } catch (error) {
       attempts?.attemptSettled(attempt, observe.now(), errorMessageOf(error));
-      settleCompileOf("failed");
       if (error instanceof IngestReviewRefusal) throw error;
       lastError = error;
     }
@@ -1094,28 +1118,6 @@ async function blockOnVerdict(
 }
 
 /**
- * Collect what each dimension that reported a commit said about itself.
- *
- * A dimension whose commit never returned has nothing to report, and is skipped
- * rather than given an empty summary: an entry here means work landed.
- *
- * Kept exactly as it was after the per-run record arrived: it is one field of the
- * outcome beside {@link IngestOutcome.dimensionRuns}, not a thing the report is
- * derived from, and its readers keep their shape.
- *
- * @param runs - Dimensions this ingest attempted.
- * @returns Summaries keyed by dimension name.
- */
-function summariesOf(runs: readonly DimensionRun[]): Map<string, string> {
-  const summaries = new Map<string, string>();
-  for (const run of runs) {
-    if (run.committed === null) continue;
-    summaries.set(run.dimension.name, run.committed.summary);
-  }
-  return summaries;
-}
-
-/**
  * Canonical position of one dimension.
  *
  * A name this build does not know sorts last, which keeps the order total without
@@ -1176,6 +1178,35 @@ function runReportsOf(runs: readonly DimensionRun[]): DimensionRunReport[] {
 }
 
 /**
+ * The fold the ingest's verdict is computed from, assembled in one place.
+ *
+ * THE LINT PHASE EXISTS WHENEVER A LINTER RAN, and on this path one ran in either of two ways: a
+ * classifier the caller supplied, or the `wiki` dimension itself — which reports its document's lint
+ * from its own `commit`, after its compile (S1). Reading only the classifier would DROP that report:
+ * `judgeCompiledState` answers `undefined` when this is false, so a wiki finding measured on the
+ * transaction would be reviewed and then discarded. The dimension NAME is the honest question here
+ * because the wiki dimension is the one that always lints.
+ *
+ * @param findings - What the caller's classifier reported, already stamped.
+ * @param runs - Dimensions this ingest ran, in canonical order.
+ * @param options - The caller's hooks.
+ * @returns The fold `commitOrReport` hands the judge.
+ */
+function verdictFoldOf(
+  findings: readonly DimensionFinding[],
+  runs: readonly DimensionRun[],
+  options: IngestDimensionsOptions,
+): VerdictFold {
+  return {
+    classifierFindings: findings,
+    lintRan:
+      options.classifyThreats !== undefined || runs.some((run) => run.dimension.name === "wiki"),
+    suppressResolved: options.suppressResolved,
+    holdForReview: options.holdForReview,
+  };
+}
+
+/**
  * Run one ingest across the supplied dimensions, atomically and in canonical order.
  *
  * @param db - Tenant-bound database handle; RLS decides which rows are visible.
@@ -1215,6 +1246,8 @@ export async function ingestDimensions(
     dimension,
     prepared: null,
     committed: null,
+    compiled: null,
+    compileFailure: undefined,
     reported: [],
     failure: undefined,
   }));
@@ -1232,27 +1265,17 @@ export async function ingestDimensions(
   // dimension.
   const findings = await classifyFindingsOf(input, options, runs);
 
-  const lint = await commitOrReport(db, stackId, runs, input, options.attempts, {
-    classifierFindings: findings,
-    // THE LINT PHASE EXISTS WHENEVER A LINTER RAN, and on this path one ran in either of two ways:
-    // a classifier the caller supplied, or the `wiki` dimension itself — which reports its
-    // document's lint from its own `commit`, after its compile (S1). Reading only the classifier
-    // would DROP that report: `judgeCompiledState` answers `undefined` when this is false, so a wiki
-    // finding measured on the transaction would be reviewed and then discarded. The dimension NAME
-    // is the honest question here because the wiki dimension is the one that always lints.
-    lintRan:
-      options.classifyThreats !== undefined ||
-      runs.some((run) => run.dimension.name === "wiki"),
-    suppressResolved: options.suppressResolved,
-    holdForReview: options.holdForReview,
-  }, observe);
+  const lint = await commitOrReport(db, stackId, runs, input, options.attempts, verdictFoldOf(findings, runs, options), observe);
 
-  // The KG's own lint executes in the post-commit projections (its contradiction assessment over the
-  // graph it just wrote). The step brackets that phase and stops there: what it FOUND is the settle's.
-  const projected = await projectWithLintStep(runs, observe);
+  // THE COMPILE PHASE, in its own transactions, after the ingest's has committed (`compile-phase.ts`).
+  const compiles = await compileEveryDimension(runs, observe);
+
+  // The KG's own lint executes in the post-commit projections, over the graph its compile wrote.
+  const projected = await projectWithLintStep(runs.map((run) => ({ committed: run.compiled ?? run.committed })), observe);
   return {
-    summaries: summariesOf(runs),
+    summaries: commitSummariesOf(runs),
     dimensionRuns: runReportsOf(runs),
+    ...(compiles.length === 0 ? {} : { dimensionCompiles: compiles }),
     ...(lint === undefined ? {} : { lint }),
     ...(projected.writeStatus === undefined ? {} : { writeStatus: projected.writeStatus }),
     ...(projected.artifactPath === undefined ? {} : { artifactPath: projected.artifactPath }),
