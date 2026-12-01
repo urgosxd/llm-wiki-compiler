@@ -44,12 +44,16 @@ import {
 } from "../../../dimensions/activation.js";
 import type { DimensionNotMeasured, DimensionOutcome, DimensionRunReport } from "../../../dimensions/outcome.js";
 import { describeDimensionMessage, describeDimensionOutcomes } from "../../../dimensions/report.js";
-import type { AfterCommitLintOutcome, DimensionName } from "../../../dimensions/types.js";
+import type {
+  AfterCommitContradictionOutcome,
+  AfterCommitLintOutcome,
+  DimensionName,
+} from "../../../dimensions/types.js";
 import { INGEST_DIMENSIONS, ingestSourceWithDimensions } from "../service.js";
 import { buildIngestEnv } from "../ingest-env.js";
 import { recordJobFailure } from "./failure-log.js";
 import { corpusMeasurementOf, measurementOf, mergeCorpusFindings, type ReportedFinding } from "./corpus-report.js";
-import { findingsByDimensionOf, findingsByThreatOf, findingsPagesOf } from "./lint-findings.js";
+import { contradictionsStateOf, findingsByDimensionOf, findingsByThreatOf, findingsPagesOf } from "./lint-findings.js";
 import type { JobRegistry } from "./registry.js";
 import { lintRunsOf } from "./types.js";
 import type {
@@ -458,6 +462,7 @@ function dimensionLintStateOf(
   outcome: DimensionOutcome | undefined,
   refused: boolean,
   notMeasured?: DimensionNotMeasured,
+  contradictions?: AfterCommitContradictionOutcome,
 ): DimensionLintState {
   const skipped = findings.length === 0 && outcome?.status === "skipped" ? outcome.reason : undefined;
   // The counts and the untiered total come out of ONE pass over ONE list, so
@@ -476,6 +481,12 @@ function dimensionLintStateOf(
     measurement: measurementOf({ skipped, notMeasured }),
     blocked: refused && eligibleOf(findings).length > 0,
     ...(skipped === undefined ? {} : { skippedReason: skipped }),
+    // BESIDE the counts and never inside them: a judged contradiction is a disjoint set from the
+    // deterministic findings without one, so counting it here would move `findingCount` and the
+    // reconciliation that number owes. ABSENT means UNKNOWN (no assessment ran, or the record
+    // predates the member) and never "consistent" -- a present state with empty lists is how this
+    // build says the graph was judged and nothing was found.
+    ...(contradictions === undefined ? {} : { contradictions: contradictionsStateOf(contradictions) }),
   };
 }
 
@@ -499,7 +510,11 @@ function byDimensionOf(
   outcomes: readonly DimensionOutcome[] | undefined,
   refused: boolean,
   notMeasured: Readonly<Partial<Record<DimensionName, DimensionNotMeasured>>>,
+  contradictions: readonly AfterCommitContradictionOutcome[] = [],
 ): Readonly<Partial<Record<DimensionName, DimensionLintState>>> {
+  // Keyed by the dimension the assessment STAMPED itself with, never by position: the list carries
+  // one report per run and a reader must not have to infer whose judgement it is.
+  const assessed = new Map(contradictions.map((outcome) => [outcome.dimension, outcome]));
   const states: Partial<Record<DimensionName, DimensionLintState>> = {};
   for (const outcome of outcomes ?? []) {
     // A bucket carrying findings is emitted FROM those findings even when the report says the
@@ -507,10 +522,32 @@ function byDimensionOf(
     const bucket = buckets.get(outcome.name) ?? [];
     // The completeness of THIS dimension's counts is stamped by the one function that builds a
     // state, so a state never leaves it to be inferred from a member's absence.
-    states[outcome.name] = dimensionLintStateOf(bucket, outcome, refused, notMeasured[outcome.name]);
+    states[outcome.name] = dimensionLintStateOf(
+      bucket,
+      outcome,
+      refused,
+      notMeasured[outcome.name],
+      assessed.get(outcome.name),
+    );
   }
   for (const [name, findings] of buckets) {
-    if (states[name] === undefined) states[name] = dimensionLintStateOf(findings, undefined, refused, notMeasured[name]);
+    if (states[name] === undefined) {
+      states[name] = dimensionLintStateOf(
+        findings,
+        undefined,
+        refused,
+        notMeasured[name],
+        assessed.get(name),
+      );
+    }
+  }
+  // A dimension that ASSESSED but is named by neither the report nor a bucket still gets an entry:
+  // the judgement is evidence that it ran, and dropping it would publish a record whose own panel
+  // cannot show a finding the run produced.
+  for (const [name, outcome] of assessed) {
+    if (states[name] === undefined) {
+      states[name] = dimensionLintStateOf([], undefined, refused, undefined, outcome);
+    }
   }
   return states;
 }
@@ -538,6 +575,7 @@ function lintStateFor(
   dimensions: readonly DimensionOutcome[] | undefined,
   corpusLint?: readonly AfterCommitLintOutcome[],
   lintRuns?: readonly LintRun[],
+  contradictions: readonly AfterCommitContradictionOutcome[] = [],
 ): JobLintState {
   // The one place this aggregator has to see a provenance `LintResult` does not declare. The fold
   // stamped it before the record was built, and `StampedFinding` is the shape that says so while
@@ -557,7 +595,13 @@ function lintStateFor(
   const { counts, untieredCount } = findingsByThreatOf(stamped);
   // Handed to the states, because the completeness of a count is a property of the STATE that
   // carries it (S5): the pages beside it are derived from the same stamped set and claim nothing.
-  const byDimension = byDimensionOf(buckets, dimensions, blocked, corpusMeasurementOf(corpusLint));
+  const byDimension = byDimensionOf(
+    buckets,
+    dimensions,
+    blocked,
+    corpusMeasurementOf(corpusLint),
+    contradictions,
+  );
   return {
     verdict: decision,
     findingsByThreat: counts,
@@ -613,9 +657,22 @@ function lintStateOf(error: IngestBlockedByThreat, dimensions: readonly Dimensio
  * @param dimensions - The dimension report that settled beside it, absent when none exists.
  * @returns What the job records, or `undefined` when lint did not run.
  */
-function observedLintStateOf(observation: IngestLintObservation | undefined, dimensions: readonly DimensionOutcome[] | undefined, corpusLint?: readonly AfterCommitLintOutcome[]): JobLintState | undefined {
+function observedLintStateOf(
+  observation: IngestLintObservation | undefined,
+  dimensions: readonly DimensionOutcome[] | undefined,
+  corpusLint?: readonly AfterCommitLintOutcome[],
+  contradictions?: readonly AfterCommitContradictionOutcome[],
+): JobLintState | undefined {
   if (observation === undefined) return undefined;
-  return lintStateFor(observation.decision, observation.findings, false, dimensions, corpusLint, lintRunsOf(observation.lintRuns ?? [], (corpusLint ?? []).map((outcome) => outcome.lintRun)));
+  return lintStateFor(
+    observation.decision,
+    observation.findings,
+    false,
+    dimensions,
+    corpusLint,
+    lintRunsOf(observation.lintRuns ?? [], (corpusLint ?? []).map((outcome) => outcome.lintRun)),
+    contradictions ?? [],
+  );
 }
 
 /**
@@ -659,7 +716,7 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
     );
     recordReport(registry, job.id, ingested.dimensions, now);
     // The lint phase a passing run observed rides the settle, exactly as a refusal's does below.
-    const observed = observedLintStateOf(ingested.lint, ingested.dimensions, ingested.corpusLint);
+    const observed = observedLintStateOf(ingested.lint, ingested.dimensions, ingested.corpusLint, ingested.contradictions);
     settleIngestFromResult(registry, job.id, ingested.result.writeStatus, observed, now());
     await runCompileHalf(input, now, env, ingested.dimensions);
   } catch (error) {
