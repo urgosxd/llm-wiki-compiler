@@ -450,8 +450,14 @@ export interface JobContradictionQuestion extends JobContradictionFinding {
   readonly findingId: string;
   /** The `res_` block token while the block is open; absent once a human answered it. */
   readonly token?: string;
-  /** A question is only ever asked about a grave judgement. */
-  readonly threat: "HIGH";
+  /**
+   * A question is only ever asked about a grave judgement.
+   *
+   * Narrowed through `Extract<Threat, "HIGH">` rather than by re-spelling the literal: this package
+   * declares no `HIGH` of its own — `cross-dimension-lint-order.test.ts` pins that no shipped wiki
+   * module spells one — and this member only NARROWS the tier a KG judgement already declared.
+   */
+  readonly threat: Extract<Threat, "HIGH">;
 }
 
 /**

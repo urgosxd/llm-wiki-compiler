@@ -343,8 +343,10 @@ export function contradictionsStateOf(
     questions.push({
       findingId: finding.findingId,
       ...(token === undefined ? {} : { token }),
+      // The narrowed tier the branch above established, COPIED rather than re-spelled: this package
+      // mints no `HIGH` of its own, and the judgement already declared one.
       ...listed,
-      threat: "HIGH",
+      threat: finding.threat,
     });
   }
   const ordered = reported.sort(compareJobContradictions);
