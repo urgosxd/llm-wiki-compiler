@@ -25,13 +25,12 @@ import { readContradictionFindings } from "./contradiction-store.js";
 import { contradictionAnswer } from "../contradiction/contradiction-test-fixtures.js";
 import { parseContradictionEngineConfig } from "../contradiction/engine-config.js";
 import type { TransactionRunner } from "../../db.js";
-import type { KgAxisFixture } from "../../testing/kg-axis-suite.js";
-import { idOf, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
+import { withCollidingStack, COLLISION_TYPE } from "../../testing/contradiction-collision.js";
 import { contradictionRuntime } from "./contradiction-runtime.js";
 import { assessCommittedGraphChange } from "./committed-graph-assessment.js";
 
 /** The relationship type the subject asserts twice, about two different objects. */
-const TYPE = "MENTIONS";
+const TYPE = COLLISION_TYPE;
 
 /** The environment a deployment that switched the engine ON would carry, credential included. */
 const CONFIGURED_ENV: Readonly<Record<string, string>> = {
@@ -60,32 +59,6 @@ function probedRun(run: TransactionRunner): { run: TransactionRunner; open: () =
     }
   };
   return { run: wrapped, open: () => open };
-}
-
-/**
- * Store the collision shape: one subject asserting one predicate of two different objects.
- *
- * @param slug - Names the fixture Stack.
- * @param body - The case, given the fixture and the entity ids it stored.
- * @returns Whatever `body` answers.
- */
-async function withCollidingStack<T>(
-  slug: string,
-  body: (fixture: KgAxisFixture, ids: ReadonlyMap<string, string>) => Promise<T>,
-): Promise<T> {
-  return await withKgAxisFixture(slug, async (fixture) => {
-    await fixture.ontology({ entityTypes: ["PERSON"], relationshipTypes: [TYPE] });
-    const ids = await fixture.namedEntities([
-      { name: "ada", type: "PERSON" },
-      { name: "grace", type: "PERSON" },
-      { name: "alan", type: "PERSON" },
-    ]);
-    await fixture.relationships([idOf(ids, "ada"), idOf(ids, "grace"), idOf(ids, "alan")], [
-      [TYPE, 0, 1],
-      [TYPE, 0, 2],
-    ]);
-    return await body(fixture, ids);
-  });
 }
 
 /**

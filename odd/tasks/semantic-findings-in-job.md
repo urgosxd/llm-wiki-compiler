@@ -28,11 +28,30 @@ Semantic contradiction findings become visible in the ingest job; HIGH keeps its
 
 ## Tasks
 
-- T1 (all S) — this document. Route: inline. Commit: <pending>.
-- T2 (S2, S9) — the engine's assessment wired into the job's KG compile stage, outside any transaction. Route: inline. Commit: <pending>.
-- T3 (S1, S3-bis, S6, S8, S10) — the payload member: `questions` (uncapped, one per HIGH, with token and finding) + `reported` (MEDIUM/LOW capped at 200 with `omittedCount`), beside `findingCount` and never inside it. Route: inline. Commit: <pending>.
-- T4 (S7) — `MEDIUM_IS_MCP_ONLY` re-registration plus the `docs/kg-mcp.md` and `docs/ingest-lint-contract.md` rows. Route: inline. Commit: <pending>.
-- T5 (gates) — `tsc --noEmit`, `tsc -p packages/llmwiki-kg/ts/tsconfig.json --noEmit`, `typecheck:tests`, `typecheck:kg`, `lint`, both fallow at `FALLOW_BASE=3d7c751d`, focused suites, one `vitest related --run`. Route: inline. Commit: <pending>.
+- T1 (all S) — this document. Route: inline. Commit: `430af867`.
+- T2 (S2, S9) — the engine's assessment wired into the job's KG compile stage, outside any transaction: `assessCommittedGraphChange` / `committedAssessmentAfterCommit` in `packages/llmwiki-kg/ts/src/core/lint/committed-graph-assessment.ts`, called from `createKgDimension`'s `commit` as an `afterCommit` step; the coordinator collects it in `dimensions/projections.ts`. Route: inline. Commit: `785cfcc6`.
+- T3 (S1, S3-bis, S6, S8, S10) — the payload member: `questions` (uncapped, one per HIGH, with finding id, token and the finding) + `reported` (non-grave capped at 200 with `omittedCount`), beside `findingCount` and never inside it. Route: inline. Commit: `6040b1ef`.
+- T4 (S7) — `MEDIUM_IS_MCP_ONLY` re-registration plus the `docs/kg-mcp.md` and `docs/ingest-lint-contract.md` rows. Route: inline. Commit: `c04f7120`.
+- T5 (gates) — `tsc --noEmit`, `tsc -p packages/llmwiki-kg/ts/tsconfig.json --noEmit`, `typecheck:tests`, `typecheck:kg`, `lint`, both fallow at `FALLOW_BASE=3d7c751d`, focused suites, one `vitest related --run`. Route: inline. Commit: <this record>.
+
+## Evidence
+
+- RED (base `3d7c751d` in a scratch worktree, the new tests copied in, `/tmp/sem-job-base` since removed):
+  - `test/services/ingest-job-contradictions.test.ts` — the MEDIUM-leg assertion read
+    `{"findingCount":1,"findingsByThreat":{},"untieredCount":1,...}: expected undefined to be defined`:
+    the base record carried NO member at all (NO TRAESTA EN EL PAYLOAD); two HIGHs answered
+    `expected [] to have a length of 2 but got +0`; 240 HIGHs `Target cannot be null or undefined`.
+  - `test/dimensions/kg-dimension.test.ts` — the wiring case failed at base: `afterCommit` was absent.
+  - `packages/llmwiki-kg/ts/src/core/lint/committed-graph-assessment.test.ts` — `Cannot find module
+    './committed-graph-assessment.js'`: the seam did not exist.
+  - The "no member when nothing assessed" case PASSED at base, which is why it is the PRESERVE pin.
+- GREEN (this branch): the 16 focused suites, 115 tests, all green; `test/dimensions/kg-dimension.test.ts`
+  15/15 and `committed-graph-assessment.test.ts` 4/4 against a real per-run database.
+- PRESERVE: `contradiction-wiki-path.test.ts` (the `lintKgStack` arity and no-composition pin) unchanged
+  and green; `ingest-job-untiered-findings.test.ts` unchanged and green.
+- Gates: `tsc --noEmit` 0; `tsc -p packages/llmwiki-kg/ts/tsconfig.json --noEmit` 0; `typecheck:tests`
+  no regression (234 baselined); `typecheck:kg` no regression; `lint` no regression (552 baselined);
+  `fallow:ci` at `FALLOW_BASE=3d7c751d` pass (0/0/0 introduced); `fallow:kg` at the same base pass.
 
 ## Log
 
