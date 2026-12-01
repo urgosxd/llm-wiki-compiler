@@ -484,8 +484,9 @@ function dimensionLintStateOf(
     // BESIDE the counts and never inside them: a judged contradiction is a disjoint set from the
     // deterministic findings without one, so counting it here would move `findingCount` and the
     // reconciliation that number owes. ABSENT means UNKNOWN (no assessment ran, or the record
-    // predates the member) and never "consistent" -- a present state with empty lists is how this
-    // build says the graph was judged and nothing was found.
+    // predates the member) and never "consistent" -- a present state whose `status` is `evaluated`
+    // with empty lists is how this build says the graph was judged and nothing was found, and a
+    // `failed` status is how it says nobody judged it at all.
     ...(contradictions === undefined ? {} : { contradictions: contradictionsStateOf(contradictions) }),
   };
 }

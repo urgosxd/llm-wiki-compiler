@@ -75,6 +75,8 @@ import { compareText } from "./findings.js";
 import type { KgFinding, KgIdentifiedFinding } from "./findings.js";
 import type { Threat } from "@repo/foundation";
 import { judgedThreat } from "./semantic-judgement.js";
+import { assessmentFailureCauseOf } from "./assessment-failure-cause.js";
+import type { ContradictionFailureCause } from "./assessment-failure-cause.js";
 import type { ContradictionVerdictInput } from "./contradiction-verdict-store.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { SeverityGateRecord } from "../contradiction/severity.js";
@@ -570,6 +572,16 @@ export interface ContradictionNotAssessed {
   readonly reason: ContradictionNotAssessedReason;
   /** The failure text or the budget arithmetic; absent when the reason needs no detail. */
   readonly detail?: string;
+  /**
+   * The CAUSE CLASS behind {@link ContradictionNotAssessed.reason}, when there is one to name.
+   *
+   * `reason` says which arm of this seam stopped the assessment; this says which class of problem
+   * that arm was, in the words a caller publishes. They are two facts on purpose: the tag is stable
+   * enough to branch on and is already a wire value of the compile route, while the class is the
+   * operator's question. ABSENT only for {@link CONTRADICTION_ENGINE_UNCONFIGURED}, which is not a
+   * failure at all — nobody asked the engine to run.
+   */
+  readonly cause?: ContradictionFailureCause;
 }
 
 /** What one ingest-path assessment produced: the findings, or the reason there are none. */
@@ -650,6 +662,9 @@ export async function assessCommittedContradictions(
         kind: "not-assessed",
         reason: "budget-exhausted",
         detail: budgetDetail(truncation, nodeTruncation),
+        // A ceiling is a configuration to raise, not a vendor outage: it says nothing was JUDGED,
+        // which is a different claim from a provider that answered badly.
+        cause: "budget-exhausted",
       };
     }
     return {
@@ -662,8 +677,27 @@ export async function assessCommittedContradictions(
     };
   } catch (error) {
     // Every failure on this stage is REPORTED: never rethrown, and never read as zero findings.
-    return { kind: "not-assessed", reason: "assessment-failed", detail: failureDetail(error) };
+    return failedAssessmentOf(error);
   }
+}
+
+/**
+ * The `not-assessed` answer a caught failure becomes, in the ONE shape both its tag and its class use.
+ *
+ * Split out of the catch because the two facts are one statement — a failure is `assessment-failed`
+ * AND it has a cause class — and a second site that reports a failure must not be able to state one
+ * without the other.
+ *
+ * @param error - What the assessment caught.
+ * @returns The not-assessed outcome, the vendor's text bounded beside the class that explains it.
+ */
+function failedAssessmentOf(error: unknown): ContradictionNotAssessed {
+  return {
+    kind: "not-assessed",
+    reason: "assessment-failed",
+    detail: failureDetail(error),
+    cause: assessmentFailureCauseOf(error),
+  };
 }
 
 /**

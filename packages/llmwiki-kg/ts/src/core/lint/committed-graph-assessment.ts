@@ -30,17 +30,21 @@
  *
  * ## What a caller learns, and what absence means
  *
- * A report is answered only when the engine RAN and produced a result. An unconfigured deployment
- * (`contradictionRuntime()` answering `undefined`), a budget that removed every candidate, and a
- * failure on either side all answer `undefined` — and `undefined` means NOT MEASURED, never "the graph
- * disagrees nowhere". A caller that receives `{ findings: [] }` instead is receiving a measurement
- * ("judged and clear"), which is a different claim and is spelled differently on purpose.
+ * A report is answered only when the engine RAN and produced a result, or when it could not and the
+ * cause class is known. An unconfigured deployment (`contradictionRuntime()` answering `undefined`)
+ * and a graph this seam could not even connect to answer `undefined` — NOT MEASURED, never "the graph
+ * disagrees nowhere". Every OTHER failure answers the `failed` arm of
+ * {@link CommittedGraphAssessmentReport}, carrying the cause class its reason names: a vendor that
+ * refused the credential, one that outlived its budget, an exhausted ceiling, or a step of this seam
+ * that could not complete. A caller that receives `{ findings: [] }` instead is receiving a
+ * measurement ("judged and clear"), which is a different claim and is spelled differently on purpose.
  *
  * ## A failure here never fails the caller's commit
  *
  * This runs AFTER the caller's transaction committed, so its rows are real. Throwing would turn a
  * committed write into a failed ingest over a reporting extension, so both the connection and the
- * assessment are guarded and a failure answers `undefined`.
+ * assessment are guarded — and a guarded failure is REPORTED as such rather than answering silence
+ * that a reader cannot tell from a clean graph.
  */
 import type { Database } from "../../db.js";
 import { createClient, createDatabase, createTransactionRunner } from "../../db.js";
@@ -50,6 +54,8 @@ import type { OpenContradictionBlock } from "./contradiction-store.js";
 import { contradictionRuntime } from "./contradiction-runtime.js";
 import type { ContradictionRuntime } from "./contradiction-runtime.js";
 import { assessCommittedContradictions } from "./semantic-contradiction.js";
+import { CONTRADICTION_ENGINE_UNCONFIGURED } from "./semantic-contradiction.js";
+import { failureReasonOf } from "./assessment-failure-cause.js";
 import type { ContradictionFindingRecord } from "./semantic-contradiction.js";
 import type { TransactionRunner } from "../../db.js";
 import { graphChangeFromCompile } from "../contradiction/changeset.js";
@@ -83,18 +89,46 @@ export interface CommittedContradictionFinding {
 }
 
 /**
- * What one assessment reported: the findings it kept, and the blocks a grave one left OPEN.
+ * An assessment that RAN: the findings it kept, and the blocks a grave one left OPEN.
  *
  * The two travel together because they are one run. A finding with no block is not "not blocking" —
  * it may be a `MEDIUM`, or a `HIGH` a human already answered — so a reader pairs them by `findingId`
  * rather than reading the block list as a severity axis.
  */
-export interface CommittedGraphAssessmentReport {
+export interface CommittedGraphAssessmentFindings {
+  /** The engine ran to a result. Empty lists here mean judged and CLEAR, never "not looked at". */
+  readonly status: "evaluated";
   /** Every finding the assessment kept. An empty list means judged and CLEAR. */
   readonly findings: readonly CommittedContradictionFinding[];
   /** The open blocks of its grave judgements; empty when nothing is waiting for a human. */
   readonly openBlocks: readonly OpenContradictionBlock[];
 }
+
+/**
+ * An assessment that could not produce a judgement, and the cause class that stopped it.
+ *
+ * A separate arm rather than an empty findings list, because the two are opposite facts about the
+ * same graph: `evaluated` with nothing is a VERIFIED clear, and this is a graph nobody looked at.
+ * `reason` is one bounded line naming the class — never a stack and never vendor text (see
+ * `assessment-failure-cause.ts`).
+ */
+export interface CommittedGraphAssessmentFailure {
+  /** No judgement was produced. The lists this report would carry do not exist. */
+  readonly status: "failed";
+  /** One bounded line naming the cause class: `credentials`, `timeout`, `provider-error`, etc. */
+  readonly reason: string;
+}
+
+/**
+ * What one assessment answers: the judgement it produced, or why it produced none.
+ *
+ * `undefined` — the absence of either arm — keeps its meaning: NOT MEASURED, because the deployment
+ * configured no engine or this seam could not reach the graph at all. A CONFIGURED engine that failed
+ * is the `failed` arm, so "nobody told me" is no longer an answer this seam can give about a failure.
+ */
+export type CommittedGraphAssessmentReport =
+  | CommittedGraphAssessmentFindings
+  | CommittedGraphAssessmentFailure;
 
 /** What one assessment needs: whose graph, what changed, the vocabulary, and the runtime. */
 export interface CommittedGraphAssessmentRequest {
@@ -175,8 +209,13 @@ export async function assessCommittedGraphChange(
  * `dimension` is minted HERE and not by the caller because this report IS the `kg` dimension's own
  * judgement; a caller that had to add the stamp would be re-stating a fact this module knows.
  */
+export type CommittedAssessmentContradictions =
+  | (CommittedGraphAssessmentFindings & { readonly dimension: "kg" })
+  | (CommittedGraphAssessmentFailure & { readonly dimension: "kg" });
+
+/** What the post-commit step resolves to, or `undefined` when nothing was measured. */
 export type CommittedAssessmentAfterCommit = () => Promise<
-  { readonly contradictions: { readonly dimension: "kg" } & CommittedGraphAssessmentReport } | undefined
+  { readonly contradictions: CommittedAssessmentContradictions } | undefined
 >;
 
 /**
@@ -187,7 +226,7 @@ export type CommittedAssessmentAfterCommit = () => Promise<
  * handle to give it.
  *
  * @param request - The change set, the vocabulary, the Stack and the connection it writes to.
- * @returns A step that assesses when called, and answers NOT MEASURED when it cannot.
+ * @returns A step that assesses when called, and answers NOT MEASURED only when nothing was asked.
  */
 export function committedAssessmentAfterCommit(
   request: Omit<CommittedGraphAssessmentRequest, "run" | "runtime">,
@@ -202,11 +241,16 @@ export function committedAssessmentAfterCommit(
 }
 
 /**
- * Run {@link assessOn}, turning ANY failure into NOT MEASURED.
+ * Run {@link assessOn}, turning a failure of THIS seam's own steps into a reported failure.
+ *
+ * The catch is not allowed to answer silence any more. A throw here comes from the projection or the
+ * store write — the judgement may well exist — and `undefined` would read to every consumer as "no
+ * engine configured", which is the one confusion the status exists to end. `assessOn`'s OWN
+ * not-measured answers still pass through untouched: only a throw is a failure.
  *
  * @param request - What to assess.
  * @param run - How a short transaction opens.
- * @returns The report, or `undefined` when the assessment could not answer.
+ * @returns The report, or the failure this seam could not complete.
  */
 async function guarded(
   request: CommittedGraphAssessmentRequest,
@@ -215,7 +259,7 @@ async function guarded(
   try {
     return await assessOn(request, run);
   } catch {
-    return undefined;
+    return { status: "failed", reason: failureReasonOf("assessment-failed") };
   }
 }
 
@@ -224,7 +268,7 @@ async function guarded(
  *
  * @param request - What to assess.
  * @param run - How a short transaction opens.
- * @returns The report, or `undefined` when nothing was measured.
+ * @returns The report, the failure it could not complete, or `undefined` when nothing was measured.
  */
 async function assessOn(
   request: CommittedGraphAssessmentRequest,
@@ -236,9 +280,14 @@ async function assessOn(
     ...(request.runtime === undefined ? {} : { runtime: request.runtime }),
     classVocabulary: request.classVocabulary ?? defaultOntology(),
   });
-  // NOT MEASURED, and never "clear": the arms behind this share one shape because none of them
-  // produced a judgement a caller may publish.
-  if (assessment.kind !== "assessed") return undefined;
+  if (assessment.kind !== "assessed") {
+    // NOT MEASURED is reserved for the deployment that asked nothing: an unconfigured engine is a
+    // fact about the environment and absence already states it. Every OTHER arm produced no
+    // judgement over a diff this deployment DID wire, and answering silence for it is the residue
+    // this status closes.
+    if (assessment.reason === CONTRADICTION_ENGINE_UNCONFIGURED) return undefined;
+    return { status: "failed", reason: failureReasonOf(assessment.cause ?? "assessment-failed") };
+  }
   const closed =
     assessment.findings.length === 0
       ? { persisted: 0, openBlocks: [] as readonly OpenContradictionBlock[] }
@@ -251,5 +300,9 @@ async function assessOn(
             request.documentId,
           ),
         );
-  return { findings: assessment.findings.map(portFinding), openBlocks: closed.openBlocks };
+  return {
+    status: "evaluated",
+    findings: assessment.findings.map(portFinding),
+    openBlocks: closed.openBlocks,
+  };
 }
