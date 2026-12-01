@@ -53,6 +53,7 @@ import { createKgDimension } from "../../packages/wiki/src/dimensions/kg/index.j
 import { createKgReader } from "../../packages/wiki/src/dimensions/kg/reader.js";
 import { setToolFailure, setToolResponse, toolCalls } from "@repo/kg/core/extraction-harness";
 import { createKgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { compileWith } from "../fixtures/kg-compile-document.js";
 import { testDatabaseUrl } from "../fixtures/test-database.js";
 
 const harness = await createKgPostgresHarness("kg-e2e");
@@ -122,18 +123,24 @@ describe("the kg dimension end to end", () => {
   it.skipIf(!reachable)("collects the extracted entities into rows and reports the counts", async () => {
     setToolResponse([EXTRACTION]);
     const prepared = await dimension().prepare(input(SOURCE, "E2E"));
-    const committed = await dimension().commit(prepared);
+    await dimension().commit(prepared);
+    // THE GRAPH IS THE COMPILE'S since `odd/tasks/kg-compile-phase.md` S3.b: `commit` reports what
+    // it prepared and writes no row, so a case that reads entities must drive the phase that owns
+    // them. The summary still describes this document, and now counts the rows that really landed.
+    const compiled = await compileWith(dimension(), prepared);
 
     // Three nodes: both triplet endpoints, plus the standalone entity.
     expect(await entityNames()).toEqual(["Gateway", "Nomic Embed", "Rate Limiting"]);
-    expect(committed.summary).toBe("kg:1 chunks, 3 entities");
+    expect(compiled.summary).toBe("kg:1 chunks, 3 entities");
     // The edge resolved, which only happens after both endpoints are consolidated.
     expect((await rowsWritten()).edges).toBe(1);
   }, 60_000);
 
   it.skipIf(!reachable)("is idempotent: a re-ingest of identical bytes adds no rows", async () => {
     const before = await rowsWritten();
-    await dimension().commit(await dimension().prepare(input(SOURCE, "E2E")));
+    const prepared = await dimension().prepare(input(SOURCE, "E2E"));
+    await dimension().commit(prepared);
+    await compileWith(dimension(), prepared);
 
     // `unique_hash_per_stack` collapses the document and consolidation upserts by
     // name, so a replay must not fork a second copy of the graph.
@@ -208,6 +215,7 @@ describe("the kg dimension end to end keeps Stacks apart", () => {
         input(`https://e2e.test/other-${other.stackId}.md`, "Other"),
       );
       await otherDimension.commit(prepared);
+      await compileWith(otherDimension, prepared);
 
       const foreign = (await other.db.execute(
         `select name from ontology_entities where stack_id = '${other.stackId}' order by name`,
@@ -237,8 +245,9 @@ async function statusSummary(source: string, payload: unknown): Promise<string> 
     databaseUrl: testDatabaseUrl(),
   });
   const prepared = await statusDimension.prepare(input(source, "Status"));
-  const committed = await statusDimension.commit(prepared);
-  return committed.summary;
+  await statusDimension.commit(prepared);
+  const compiled = await compileWith(statusDimension, prepared);
+  return compiled.summary;
 }
 
 /**

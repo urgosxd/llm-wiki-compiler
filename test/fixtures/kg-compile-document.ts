@@ -22,6 +22,8 @@ import { createKgDimension } from "../../packages/wiki/src/dimensions/kg/index.j
 import type { CommittedGraphAssessor } from "../../packages/wiki/src/dimensions/kg/index.js";
 import type {
   CommitScope,
+  CommittedWrite,
+  CompilePhaseObservation,
   Dimension,
   DimensionInput,
   PreparedWrite,
@@ -95,9 +97,44 @@ export function compilePrepared(source: string = COMPILE_INPUT.source): Prepared
 type CommittedAssessment = ReturnType<ReturnType<CommittedGraphAssessor>>;
 
 /**
- * The shipped graph dimension with its provider stage replaced by {@link compilePrepared}.
+ * A compile-phase observation that records nothing, for a suite asserting on the RESULT.
  *
- * @param harness - The provisioned Stack this dimension writes to.
+ * The phase requires one: `stage` reports which step it reached and `now` is the clock its
+ * instants are read from, so the record a caller builds has one source for both. A case that
+ * asserts rows and counts has nothing to say about either, and a recording double here would
+ * only be a second place those facts could go stale.
+ *
+ * @returns An observation that answers a fresh instant and discards every stage.
+ */
+export function silentObservation(): CompilePhaseObservation {
+  return { stage: () => undefined, now: () => new Date().toISOString() };
+}
+
+/**
+ * Run one prepared handle through the dimension's COMPILE phase.
+ *
+ * Since `odd/tasks/kg-compile-phase.md` S3.b the graph is written HERE and no longer by `commit`:
+ * a suite that drove `prepare` + `commit` and then read rows measured a phase that writes nothing.
+ * The port declares `compile` optional, so the absence is refused loudly rather than papered over
+ * with a cast -- a dimension without the phase cannot satisfy a case that asks for its output.
+ *
+ * @param dimension - The dimension to compile with.
+ * @param prepared - The handle `prepare` returned for this document.
+ * @returns What the compile produced, including the summary and the findings it decided on.
+ * @throws When the dimension implements no compile phase at all.
+ */
+export async function compileWith(
+  dimension: Dimension,
+  prepared: PreparedWrite,
+): Promise<CommittedWrite> {
+  const phase = dimension.compile;
+  if (phase === undefined) throw new Error("the dimension implements no compile phase");
+  return await phase.call(dimension, prepared, silentObservation());
+}
+
+/**
+ * The shipped graph dimension with its provider stage replaced by {@link compilePrepared}.
+ * * @param harness - The provisioned Stack this dimension writes to.
  * @param stackName - The name the extraction prompt would have been contextualised with.
  * @param assess - The post-commit assessment to build, so a suite observes it without paying.
  *   Typed from the port's own aliases instead of restating the report shape: the answer is either

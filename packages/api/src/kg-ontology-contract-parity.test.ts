@@ -275,7 +275,14 @@ async function viaDimension(): Promise<string> {
   if (kg === undefined) throw new Error("the kg dimension did not resolve");
   setToolResponse([{ triplets: TRIPLETS }]);
   const source = `parity/${stackId}.md`;
-  await kg.commit(await kg.prepare({ source, title: "Parity", document: BODY, body: BODY }));
+  const prepared = await kg.prepare({ source, title: "Parity", document: BODY, body: BODY });
+  await kg.commit(prepared);
+  // THE WRITE IS THE COMPILE'S since `odd/tasks/kg-compile-phase.md` S3.b. Parity is between the two
+  // ways a graph gets written, and after the split the dimension's way is `prepare` + `commit` +
+  // `compile` -- stopping at `commit` would compare the route against a dimension that wrote nothing.
+  const phase = kg.compile;
+  if (phase === undefined) throw new Error("the kg dimension implements no compile phase");
+  await phase.call(kg, prepared, { stage: () => undefined, now: () => new Date().toISOString() });
   return stackId;
 }
 

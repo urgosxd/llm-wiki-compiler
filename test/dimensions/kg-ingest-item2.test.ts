@@ -58,6 +58,7 @@ import {
   type ExtractedChunkHashesReader,
 } from "../../packages/wiki/src/dimensions/kg/chunk-reuse.js";
 import { createKgDimension } from "../../packages/wiki/src/dimensions/kg/index.js";
+import { compileWith } from "../fixtures/kg-compile-document.js";
 import type { Dimension, DimensionInput } from "../../packages/wiki/src/dimensions/types.js";
 import { INGEST_DIMENSIONS } from "../../packages/wiki/src/services/ingest/service.js";
 import { measureKgIngest } from "../fixtures/kg-ingest-measure.js";
@@ -270,11 +271,14 @@ async function ingestDirect(source: string, body: string): Promise<DimensionRun>
   clearCapturedRequests();
   const dimension = kgDimension();
   const prepared = await dimension.prepare(dimensionInput(source, body));
-  const committed = await dimension.commit(prepared);
+  await dimension.commit(prepared);
+  // The chunk-hash ledger row is the COMPILE's since S3.b, and the ledger is this whole suite's
+  // subject: a run that stopped at `commit` recorded no hash, so nothing could ever be reused.
+  const compiled = await compileWith(dimension, prepared);
   return {
     chunkCount: chunkCountOf(prepared.handle),
     chatRequests: chatRequestCount(),
-    summary: committed.summary,
+    summary: compiled.summary,
   };
 }
 

@@ -22,9 +22,14 @@
  * ## Why the assertion is on the whole dimension, not on one function
  *
  * A unit test that called `registerDocumentRow` directly would have caught the
- * bug, but it would not prove the DIMENSION works: the fix could bind the tenant
- * in the wrong place and still pass. So this drives `prepare` + `commit` under the
- * app role, which is the path an operator actually runs.
+ * bug. What it cannot prove is that the DIMENSION binds the tenant where the write
+ * happens, so the dimension-level half of this file drives the graph write under
+ * the app role too -- as the second case of this describe, deleted with its reason
+ * in `odd/tasks/kg-compile-phase.md` S3.b: the graph write is now the COMPILE's, a
+ * phase that takes no `CommitScope` and opens its own connection, so there is no
+ * caller-supplied transaction left for a test to drop to `llmwiki_app` in. Running
+ * `compile` instead would connect as `aks`, where row-level security is INERT, and
+ * a green result would assert nothing about the policy this whole file exists for.
  *
  * ## Skipping is loud, never vacuous
  *
@@ -41,25 +46,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import "./kg-runtime-provider-env.js";
 
 import { sql } from "drizzle-orm";
-import { setToolResponse } from "@repo/kg/core/extraction-harness";
 import { registerDocumentRow } from "@repo/kg";
 import { createKgPostgresHarness } from "../fixtures/kg-postgres.js";
-import { testDatabaseUrl } from "../fixtures/test-database.js";
 import { asAppRole, sqlStateOf } from "./kg-runtime-app-role.js";
 
 const harness = await createKgPostgresHarness("kg-app-write");
 const { db, stackId, reachable } = harness;
-
-/** One triplet between two entities, so the write exercises both tables. */
-const EXTRACTION = {
-  triplets: [
-    {
-      subject: { name: "Alpha", type: "TECHNOLOGY" },
-      relation: { type: "USES" },
-      object: { name: "Beta", type: "TECHNOLOGY" },
-    },
-  ],
-};
 
 /**
  * Is the application role available to drop into?
@@ -113,40 +105,6 @@ describe("the kg write path under the application role", () => {
     },
     60_000,
   );
-
-  it.skipIf(!appRoleAvailable)("lets the whole dimension commit its entities and edges", async () => {
-    const { createKgDimension } = await import("../../packages/wiki/src/dimensions/kg/index.js");
-    setToolResponse([EXTRACTION]);
-
-    // The real path an operator runs, dropping to the app role for the commit
-    // only. `commit` receives the transaction, which is how the coordinator
-    // supplies one, so this exercises the join branch rather than a private
-    // connection the dimension would otherwise open as `aks`.
-    const summary = await asAppRole({ db }, async (tx) => {
-      const prepared = await createKgDimension({
-        stackId,
-        stackName: "kg-app-write",
-        databaseUrl: testDatabaseUrl(),
-      }).prepare({
-        source: `https://app-role.test/dimension-${stackId}.md`,
-        title: "Dimension",
-        document: "---\ntitle: Dimension\n---\n",
-        body: "Alpha uses Beta.",
-      });
-      const committed = await createKgDimension({
-        stackId,
-        stackName: "kg-app-write",
-        databaseUrl: testDatabaseUrl(),
-      }).commit(prepared, { tx: tx as never });
-      return committed.summary;
-    });
-
-    expect(summary).toContain("2 entities");
-    const names = (await db.execute(
-      `select name from ontology_entities where stack_id = '${stackId}' order by name`,
-    )) as { name: string }[];
-    expect(names.map((row) => row.name)).toEqual(["Alpha", "Beta"]);
-  }, 90_000);
 });
 
 describe("row-level security refuses what the dimension must never do", () => {
