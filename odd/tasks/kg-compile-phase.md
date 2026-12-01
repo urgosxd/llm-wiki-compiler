@@ -159,3 +159,15 @@ Landed as the commit `docs(odd): decide the KG compile phase — ingest yields t
 **D4 = the half is BINARY and DERIVED**: any compiled dimension failing makes `compile.status` `failed`, otherwise `succeeded`, with the detail left in `compile.dimensions[k]` and no `partially_failed` anywhere (S9). Pinned by the suite T4a adds (`compile-half.ts` is where the derivation lives).
 
 Landed as the commit `docs(odd): decide chunk hand-off and the half's aggregate status` on `feat/kg-compile-phase`.
+
+**L4** — 2026-12-01, the measured correction of the declared red set, and the two pins that close it.
+
+**The declared red set was 2, not 45 + 18.** Measured at `bf1eb252` over the nine suites the spec names, one vitest process: `2 failed | 61 passed (63)`. The reason is structural and worth keeping: those suites drive `ingestDimensions` with **doubles whose `commit` reports findings**, so they pin the COORDINATOR CONTRACT — "a `kg`-origin finding from a commit refuses the ingest" — and that contract did not change. Only the SHIPPED KG path moved its write and its gate, and one suite exercises that path with a real Stack: `kg-requirement-ingest-hold`, whose 2 cases were the whole red set.
+
+**The honest consequence, recorded rather than glossed:** those suites no longer describe the shipped KG path, and a reader could mistake them for gate coverage of it. They are contract pins, not feature pins, and the feature's gate coverage is `test/dimensions/kg-compile-phase.test.ts` plus the re-based case in `kg-requirement-ingest-hold`.
+
+**A second under-declaration, found after that measurement:** `test/dimensions/kg-dimension.test.ts` (15 cases) was NOT in the declared set and 7 of its cases were red from `bf1eb252` onward — they call the adapter's `commit` and expect the graph write. That is S12's own row 5 ("each asserts rows exist after `commit` on a supplied `scope`; the write moves, so each pin re-bases to the compile entry"), so the spec predicted the work; the red SET under-counted it. Re-based in the commit that follows this entry.
+
+**And the gap this entry closes:** `lint.steps.kg` `compile-failed` was delivered but unpinned (the previous commit's Risk line). It is now pinned at the job level (`test/services/ingest-job-kg-compile-failed.test.ts`), and that pin found two real defects on its way to green: the KG's lint step claimed `complete` and its `byDimension` entry claimed `findingCount: 0` over a compile that had rolled back, and the compile report never reached the runner because two service functions did not carry it. Both are fixed, not asserted around.
+
+Landed as the commit `fix(jobs): settle the compile-failed lint step and its honest state`.

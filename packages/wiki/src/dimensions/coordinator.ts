@@ -96,11 +96,12 @@ import type {
 } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
 import {
-  compileObservationOf, reportCompileSettled, reportCompileStart,
+  COMMIT_COMPILE_DIMENSION, compileObservationOf, reportCompileSettled, reportCompileStart,
   projectWithLintStep,
   type CompileObservation, type DimensionCompileObserver, type DimensionLintObserver,
 } from "./compile-observation.js";
 import { commitSummariesOf } from "./outcome.js";
+import { reportIngestFailure } from "./ingest-failure.js";
 import { compileEveryDimension, type DimensionCompileReport } from "./compile-phase.js";
 
 import type { DimensionRunReport } from "./report.js";
@@ -632,6 +633,16 @@ async function attemptWithRetry(
   judge: () => Promise<IngestLintObservation | undefined>,
 ): Promise<IngestLintObservation | undefined> {
   let lastError: unknown;
+  // A dimension WITHOUT a phase of its own still gets an entry, settled where its commit settled: its
+  // compile IS the commit, because it has nothing later to run. A dimension WITH a phase is settled by
+  // the phase itself (`compile-phase.ts`), so settling it here would claim a compile that only starts
+  // after this transaction.
+  const settlesHere = runs.filter(
+    (run) => run.dimension.name === COMMIT_COMPILE_DIMENSION && run.dimension.compile === undefined,
+  );
+  const settleCompileOf = (status: "succeeded" | "failed"): void => {
+    if (settlesHere.length > 0) reportCompileSettled(COMMIT_COMPILE_DIMENSION, status, observe);
+  };
   for (let attempt = 1; attempt <= MAX_TX_ATTEMPTS; attempt += 1) {
     // A failed attempt leaves partial `committed` values behind; clearing them
     // keeps the post-mortem honest about what actually landed (nothing). The
@@ -645,12 +656,15 @@ async function attemptWithRetry(
     try {
       const observed = await commitInOneTransaction(db, stackId, runs, judge, observe);
       attempts?.attemptSettled(attempt, observe.now());
-      // NOTHING IS SETTLED FOR THE COMPILE HERE ANY MORE. The KG's graph write left this transaction
-      // (`odd/tasks/kg-compile-phase.md` S3.b), so this attempt landing says the INGEST succeeded and
-      // says nothing about any compile. The phase reports its own settle where it runs.
+      // A phase-less dimension's compile ends HERE; a dimension with a phase reports its own settle,
+      // because this attempt landing says the INGEST committed and says nothing about a compile that
+      // starts after it (`odd/tasks/kg-compile-phase.md` S3.b).
+      settleCompileOf("succeeded");
       return observed;
     } catch (error) {
       attempts?.attemptSettled(attempt, observe.now(), errorMessageOf(error));
+      // The run is over and this phase-less dimension's compile never separated from it.
+      settleCompileOf("failed");
       if (error instanceof IngestReviewRefusal) throw error;
       lastError = error;
     }
@@ -666,41 +680,6 @@ async function attemptWithRetry(
  */
 function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * Report a rolled-back ingest as ONE structured line on stderr.
- *
- * This replaces the `failed` outbox row, which was written after the rollback for
- * exactly this purpose and then read by nobody. The same facts go to stderr as one
- * JSON object per line so an operator can grep for the source that never appeared.
- *
- * Must not throw: the caller is already handling the real failure, and replacing it
- * with a logging error would hide the cause. A line that cannot be written costs
- * the diagnostic, not the error.
- *
- * @param input - Source identity the dimensions were given.
- * @param runs - Dimensions this ingest attempted, in commit order.
- * @param reason - The last attempt's error message.
- */
-function reportIngestFailure(
-  input: DimensionInput,
-  runs: readonly DimensionRun[],
-  reason: string,
-): void {
-  const line = JSON.stringify({
-    event: INGEST_FAILED_EVENT,
-    outcome: "failed",
-    source: input.source,
-    dimensions: runs.map((run) => run.dimension.name),
-    attempts: MAX_TX_ATTEMPTS,
-    error: reason,
-  });
-  try {
-    process.stderr.write(`${line}\n`);
-  } catch {
-    // Intentionally swallowed; see the doc comment.
-  }
 }
 
 /**
@@ -1271,7 +1250,9 @@ export async function ingestDimensions(
   const compiles = await compileEveryDimension(runs, observe);
 
   // The KG's own lint executes in the post-commit projections, over the graph its compile wrote.
-  const projected = await projectWithLintStep(runs.map((run) => ({ committed: run.compiled ?? run.committed })), observe);
+  const projected = await projectWithLintStep(
+    runs.map((run) => ({ name: run.dimension.name, committed: run.compiled ?? run.committed })), observe, compiles,
+  );
   return {
     summaries: commitSummariesOf(runs),
     dimensionRuns: runReportsOf(runs),

@@ -33,7 +33,7 @@ import type { CommittedWrite } from "./types.js";
  * why `ingest: succeeded` beside a failed KG compile is a legal pair. The wiki's compile is the
  * compiler's walk, which the job runner reports because that is where it runs.
  */
-const COMMIT_COMPILE_DIMENSION: DimensionName = "kg";
+export const COMMIT_COMPILE_DIMENSION: DimensionName = "kg";
 
 /**
  * The KG's compile steps, quoted from the KG's OWN audit vocabulary.
@@ -210,11 +210,32 @@ export function reportCompileSettled(
  * @returns What the projections reported.
  */
 export async function projectWithLintStep(
-  runs: readonly { readonly committed: CommittedWrite | null }[],
+  runs: readonly { readonly name: DimensionName; readonly committed: CommittedWrite | null }[],
   observe: CompileObservation,
+  compiles: readonly DimensionCompileOutcome[] = [],
 ): Promise<ProjectedReports> {
+  // THE STEP IS CLAIMED ONLY WHEN THE COMPILE THAT OWNS IT EXISTED (`odd/tasks/kg-compile-phase.md`
+  // S5 class 2). A compile that FAILED produced no graph, so its assessment never ran and reporting
+  // `running`/`arrived` would tell a reader a lint completed over rows that were rolled back. The
+  // guard is narrow on purpose: a route whose KG has no compile phase at all keeps the behaviour it
+  // had, because there the step measured what the projection did.
+  const failed = compiles.some(
+    (compile) => compile.name === COMMIT_COMPILE_DIMENSION && compile.state === "failed",
+  );
+  if (failed) return await runProjections(runs);
   reportLintRunning(observe);
   const projected = await runProjections(runs);
   reportLintArrived(observe);
   return projected;
+}
+
+/**
+ * The one fact this module needs about a compile phase: whose it is, and whether it failed.
+ *
+ * Structural rather than the report type, so the observation module does not learn a caller's
+ * bookkeeping, and so a caller that already holds the reports does not have to narrow them.
+ */
+export interface DimensionCompileOutcome {
+  readonly name: DimensionName;
+  readonly state: "succeeded" | "failed";
 }

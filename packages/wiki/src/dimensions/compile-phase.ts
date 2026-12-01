@@ -27,6 +27,7 @@
 
 import type { CompileObservation } from "./compile-observation.js";
 import { reportCompileSettled, reportCompileStage, reportLintTriggered } from "./compile-observation.js";
+import type { DimensionNotMeasured } from "./outcome.js";
 import type { DimensionFinding } from "./provenance.js";
 import type {
   CommittedWrite,
@@ -139,3 +140,27 @@ function stampFindings(name: DimensionName, findings: readonly LintResultRow[]):
 
 /** One finding in the port's shared shape, as the compile report carries it. */
 type LintResultRow = NonNullable<CommittedWrite["findings"]>[number];
+
+/**
+ * Why each dimension's own lint could not complete, from the compile phases that failed.
+ *
+ * A compile that failed produced no output, so its lint never ran -- and a state that reported
+ * `complete` with `findingCount: 0` would be drawing "found nothing" over a graph that was rolled
+ * back. `lint-failed` is the reason the vocabulary already carries for exactly this case.
+ *
+ * @param compiles - Each phase's report, or absent when no phase ran.
+ * @returns The map `byDimension` derives each state's `measurement` from, empty when nothing failed.
+ */
+export function notMeasuredOf(
+  compiles: readonly DimensionCompileReport[] | undefined,
+): Readonly<Partial<Record<DimensionName, DimensionNotMeasured>>> {
+  const notMeasured: Partial<Record<DimensionName, DimensionNotMeasured>> = {};
+  for (const compile of compiles ?? []) {
+    if (compile.state !== "failed") continue;
+    notMeasured[compile.name] = {
+      reason: "lint-failed",
+      detail: compile.error ?? "this dimension's own compile failed, so its lint never ran",
+    };
+  }
+  return notMeasured;
+}

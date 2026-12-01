@@ -97,6 +97,29 @@ function observerInto(recorded: {
 }
 
 /**
+ * How many OTHER backends have a transaction open on this database right now.
+ *
+ * The technique the KG's own assessment suite uses, applied where this adapter's connection can be
+ * seen: that suite counts the transactions its injected runner has open at the instant the billed
+ * call leaves, and this adapter owns its connection outright, so the same question is asked of the
+ * server -- `xact_start is not null` on a backend that is not this one is exactly "a transaction is
+ * open somewhere else".
+ *
+ * @param harness - The provisioned Stack's database handle.
+ * @returns The count, or `-1` when the read answered nothing.
+ */
+async function openTransactionsOn(harness: KgPostgresHarness): Promise<number> {
+  const rows = await harness.db.execute<{ n: number }>(sql`
+    select count(*)::int as n
+      from pg_stat_activity
+     where datname = current_database()
+       and pid <> pg_backend_pid()
+       and xact_start is not null
+  `);
+  return (rows[0] as { n?: number } | undefined)?.n ?? -1;
+}
+
+/**
  * Run one case against a scratch project root, removed whatever the body does.
  *
  * @param body - The case, given the root the wiki dimension writes under.
@@ -195,6 +218,38 @@ describe("S4 — the compile's stage vocabulary", () => {
           { dimension: "kg", stage: "ontology" },
           { dimension: "kg", stage: "classification" },
         ]);
+      });
+    });
+  });
+});
+
+describe("S7 — the billed assessment runs outside the compile's transaction", () => {
+  it("sees no open transaction and the graph already committed when it runs", async () => {
+    await withStack("kg-compile-phase-assessment", async (harness) => {
+      await withRoot(async (root) => {
+        // Sampled INSIDE the assessment, at the instant the billed call would leave.
+        let scope: unknown = "the-assessment-never-ran";
+        let rowsVisible = -1;
+        let openTransactions = -1;
+        const wiki = createWikiStoreDimension({ db: harness.db, stackId: harness.stackId, root });
+        const kg = graphDimensionFor(harness, "kg-compile-phase", () => async (handed: unknown) => {
+          scope = handed;
+          // Read over the FIXTURE's connection, not the compile's: uncommitted rows are invisible to
+          // it, so a non-zero count is the proof that the compile had already committed.
+          rowsVisible = await countOf(harness, "ontology_entities");
+          openTransactions = await openTransactionsOn(harness);
+          return {};
+        });
+        await declare(harness, SATISFIED);
+        await ingestDimensions(harness.db, harness.stackId, COMPILE_INPUT, [wiki, kg], {});
+
+        // THE PORT'S OWN GUARANTEE: the coordinator hands the assessment no transaction at all.
+        expect(scope).toEqual({ tx: undefined });
+        // AND THE SERVER'S: while it ran, no other backend held a transaction open.
+        expect(openTransactions).toBe(0);
+        // The graph was already committed and readable from ANOTHER connection. A refactor that moved
+        // the assessment inside the transaction would fail all three: uncommitted rows are invisible.
+        expect(rowsVisible).toBe(1);
       });
     });
   });
