@@ -51,7 +51,12 @@ Semantic contradiction findings become visible in the ingest job; HIGH keeps its
   and green; `ingest-job-untiered-findings.test.ts` unchanged and green.
 - Gates: `tsc --noEmit` 0; `tsc -p packages/llmwiki-kg/ts/tsconfig.json --noEmit` 0; `typecheck:tests`
   no regression (234 baselined); `typecheck:kg` no regression; `lint` no regression (552 baselined);
-  `fallow:ci` at `FALLOW_BASE=3d7c751d` pass (0/0/0 introduced); `fallow:kg` at the same base pass.
+  `fallow:ci` at `FALLOW_BASE=3d7c751d` pass (0/0/0 introduced); `fallow:kg` at the same base pass;
+  one `vitest related --run` over every changed source file: 574 files, 3389 tests, green.
+- LATER FIX the gates caught: `cross-dimension-lint-order.test.ts` pins that no shipped wiki module
+  spells a `HIGH` of its own, and the payload member spelled one twice. The tier is now
+  `Extract<Threat, "HIGH">` on the type and a copy of the judgement's own value in the reducer
+  (`3e908ef9`).
 
 ## Log
 
