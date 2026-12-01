@@ -88,7 +88,7 @@
  * severity implies and reading the raw field would report `undefined` for every shipped rule.
  */
 // @cite-anchor: unreadable-declaration-exemption
-import type { LintVerdict, Threat } from "@repo/foundation";
+import type { LintVerdict, Threat, ThreatBearing } from "@repo/foundation";
 import { lintVerdict, threatOf } from "@repo/foundation";
 
 import type { KgIdentifiedFinding } from "../../core/lint/findings.js";
@@ -407,4 +407,26 @@ export function refuseUnlessClear(
   // @cite-anchor: refuse-unless-clear
   if (outcome.kind !== "evaluated" || outcome.verdict.decision !== "review") return;
   throw new IngestBlockedByVerdict(outcome.verdict.causes.map(causeOf), stackId, documentId);
+}
+
+/**
+ * The findings a compile's OWN transaction must be refused for, or none.
+ *
+ * The compiler's `kg` dimension writes a graph and judges it on the SAME transaction, so it needs
+ * the decision this module owns and must not restate the fold. `lintVerdict` and the blocking class
+ * stay here, which is the confinement `core/lint/lint-verdict.test.ts` pins BY NAME: a dimension
+ * that folded the verdict itself was the violation that pin was re-raised for.
+ *
+ * The caller keeps its own refusal type, so this answers WHICH findings refuse the compile and
+ * says nothing about how a caller should report one. Generic over the finding for the same reason
+ * `lintVerdict` is: this package names no dimension's finding shape, and the caller's own type
+ * travels back to it unchanged.
+ *
+ * @param findings - The findings the compile's lint produced, already filtered to the ones this
+ *   Stack may block on.
+ * @returns The blocking findings, in input order; empty means the compile proceeds.
+ */
+export function refusalForFindings<T extends ThreatBearing>(findings: readonly T[]): readonly T[] {
+  const verdict = lintVerdict(findings);
+  return verdict.decision === "review" ? verdict.causes : [];
 }

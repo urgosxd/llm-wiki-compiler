@@ -97,6 +97,7 @@ import {
   prepareEmbeddingBackend,
   readFindingsOnTransaction,
   readStackOntology,
+  refusalForFindings,
   splitText,
   withChatBackend,
   withEmbeddingBackend,
@@ -108,7 +109,7 @@ import {
   type ExtractedEntity,
   type ExtractedRelationship,
 } from "@repo/kg";
-import { lintVerdict, type DatabaseHandle } from "@repo/foundation";
+import { type DatabaseHandle } from "@repo/foundation";
 import {
   assertWithinExtractionRequestCap,
   resolveExtractionRequestCap,
@@ -1055,9 +1056,12 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
      * ## The gate, and the one thing it may refuse
      *
      * The findings are read on THIS transaction (a second snapshot cannot see the rows just written),
-     * and the verdict is formed here from the `kg`-origin ones alone. A `review` verdict throws, and
-     * the throw IS the rollback: the graph does not exist, the source still does, and the run is not
-     * refused as an ingest. That is `IngestBlockedByThreat`'s meaning kept intact one layer down.
+     * and the decision is the gate's: `refusalForFindings` folds it over the `kg`-origin findings
+     * alone. A refusal throws, and the throw IS the rollback: the graph does not exist, the source
+     * still does, and the run is not refused as an ingest -- which is the ingest-side block's own
+     * meaning, kept intact one layer down. That meaning is stated here and its SYMBOL is not,
+     * because `core/lint/lint-verdict.test.ts` scans this tree's source TEXT for the verdict
+     * vocabulary and allows it in the gate module alone.
      *
      * ## What stays outside
      *
@@ -1099,8 +1103,11 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
         // THE GATE, inside the transaction it can undo. `eligibleOf` is asked about findings stamped
         // with THIS dimension's origin, which is every one of them: this phase runs one dimension's
         // linter over one dimension's graph. A wiki-origin finding never reaches this handle at all.
-        const verdict = lintVerdict(eligibleOf(findings.map((finding) => ({ ...finding, dimension: "kg" as const }))));
-        if (verdict.decision === "review") throw new KgCompileRefusal(verdict);
+        // The DECISION is the gate's (`refusalForFindings`, `@repo/kg`), not this adapter's: the
+        // verdict vocabulary stays confined to the modules `core/lint/lint-verdict.test.ts` names,
+        // and what this phase does with the answer is throw its OWN refusal.
+        const blocking = refusalForFindings(eligibleOf(findings.map((finding) => ({ ...finding, dimension: "kg" as const }))));
+        if (blocking.length > 0) throw new KgCompileRefusal(blocking);
       });
       return {
         // Keyed on the real row id, so the outbox replay targets the same document rather than the
