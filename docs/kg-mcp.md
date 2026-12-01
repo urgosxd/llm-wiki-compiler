@@ -802,6 +802,26 @@ contradiction-free Stack that is not there. Over HTTP that refusal is the siblin
 an id that is not a UUID is the router's `422`. No LLM call is made on either transport and nothing
 is written.
 
+**The ingest job shows them too, and that is VISIBILITY, not a second surface to resolve on.** The
+engine used to run only on the graph's own compile route (`routes/ingest/compile-chunks.ts`), so a
+job-driven ingest — which writes through the dimensions port instead — judged the change
+(`packages/wiki/src/dimensions/kg/contradictions.ts`) and then reported nothing about it. The job
+record now carries the judgement on `byDimension.kg.contradictions`
+(`docs/ingest-lint-contract.md`): one UNCAPPED question per `HIGH`, each with its `kgf:` finding id
+and, while the block is open, the `res_` token `resolve_contradiction_block` takes; and the
+non-grave judgements capped at 200 with `omittedCount` beside them. Nothing about RESOLUTION moved:
+there is still no HTTP route and no job action, and the two MCP tools above are still the only way
+to answer a finding or close a block. The rows are the SAME `kg_contradiction_findings` rows this
+tool reads — the assessment persists them before the job record is built — so a client that has a
+job and a client that has `list_contradictions` are looking at one store.
+
+**The billed call stays where it was.** The assessment is report-once-and-forget: one vendor
+judgement at the compile, with no transaction open across it (`core/lint/compile-lint.ts:21`), and
+every reader afterwards — this tool, the job record, the resolution flow — reads the rows it stored.
+Widening the visibility therefore bought no extra request per read, which is the constraint the
+MEDIUM exclusion in `packages/llmwiki-kg/ts/src/mcp/flow-surface.ts` (`MEDIUM_IS_MCP_ONLY`) was
+registered to protect.
+
 #### `list_contradiction_verdicts`: what the engine was billed for
 
 `list_contradiction_verdicts` answers the contradiction **evaluations** one Stack has stored, as a
