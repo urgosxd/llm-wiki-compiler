@@ -230,4 +230,15 @@ describe("Tr6 — the structural message", () => {
     // PRESERVE: the prose line stays prose. Structure travels in the fields above, never in this.
     expect(typeof at(job, "compile", "message")).toBe("string");
   }, 30_000);
+
+  it("zeroes NO dimension that did not count anything: an absent `counts` is not a zero", async () => {
+    const job = projected(jobOf(await runJob([dimensionNamed("wiki"), dimensionNamed("kg")])));
+
+    // The KG's own compile is its graph write, which counts nothing: a `counts` of zeros there would
+    // be a measurement nobody made, so the member is ABSENT and a reader can tell the two apart.
+    const kg = at(job, "compile", "dimensions", "kg");
+    expect(kg, "compile.dimensions.kg").toBeDefined();
+    expect(Object.hasOwn(kg as Projected, "counts"), "kg.counts must be absent").toBe(false);
+    expect(at(kg, "counts")).toBeUndefined();
+  }, 30_000);
 });

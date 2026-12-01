@@ -55,7 +55,7 @@ import { recordJobFailure } from "./failure-log.js";
 import { corpusMeasurementOf, measurementOf, mergeCorpusFindings, type ReportedFinding } from "./corpus-report.js";
 import { contradictionsStateOf, findingsByDimensionOf, findingsByThreatOf, findingsPagesOf } from "./lint-findings.js";
 import type { JobRegistry } from "./registry.js";
-import { dimensionCompileReporter } from "./dimension-compile.js";
+import { countsOf, dimensionCompileReporter } from "./dimension-compile.js";
 import { lintRunsOf } from "./types.js";
 import type {
   AttemptRecord,
@@ -437,7 +437,7 @@ async function runCompileHalf(
       settleCompile(registry, job.id, "busy", "Another compile holds the lock; retry.", now());
       return undefined;
     }
-    observer.dimensionCompile.settled(COMPILER_DIMENSION, "succeeded", now().toISOString());
+    observer.dimensionCompile.settled(COMPILER_DIMENSION, "succeeded", now().toISOString(), countsOf(result));
     settleCompile(registry, job.id, "succeeded", compiledMessageOf(dimensions), now());
     return undefined;
   } catch (error) {

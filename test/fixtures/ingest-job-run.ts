@@ -67,8 +67,22 @@ vi.mock("../../packages/wiki/src/dimensions/activation.js", async (importOrigina
   return { ...actual, createDimensionsDatabase: () => ({ db: stub.db, close: async () => {} }) };
 });
 
+/**
+ * The compile, replaced by one that ran and had nothing to do.
+ *
+ * It answers the FULL `CompileResult` shape, zeros included: a compile that ran and changed nothing
+ * is a MEASUREMENT, and the job record publishes what it counted. A double answering only
+ * `{ busy: false }` would leave every count on the record as a value nobody measured.
+ */
 vi.mock("../../packages/wiki/src/compiler/index.js", () => ({
-  compileAndReport: async () => ({ busy: false }),
+  compileAndReport: async () => ({
+    compiled: 0,
+    skipped: 0,
+    deleted: 0,
+    concepts: [],
+    pages: [],
+    errors: [],
+  }),
 }));
 
 vi.mock("../../packages/wiki/src/utils/activity-log.js", () => ({ appendLog: async () => {} }));

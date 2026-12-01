@@ -18,7 +18,8 @@
  */
 
 import type { DimensionName } from "../../../dimensions/types.js";
-import type { DimensionCompileReporter, JobCompileDimension } from "./types.js";
+import type { CompileResult } from "../../../utils/types.js";
+import type { CompileCounts, DimensionCompileReporter, JobCompileDimension } from "./types.js";
 
 /** Publish the whole accumulated map, in the shape the record's `compile.dimensions` member takes. */
 export type PublishDimensions = (
@@ -58,7 +59,7 @@ export function dimensionCompileReporter(publish: PublishDimensions): DimensionC
       dimensions.set(dimension, { dimension, state: { ...current.state, stage } });
       publishAll();
     },
-    settled(dimension, status, at) {
+    settled(dimension, status, at, counts) {
       const current = dimensions.get(dimension);
       dimensions.set(dimension, {
         dimension,
@@ -67,8 +68,32 @@ export function dimensionCompileReporter(publish: PublishDimensions): DimensionC
           status,
           endedAt: at,
         },
+        // ABSENT, never zeroed: a dimension that did not compile has no counts, and a caller that
+        // passed none (a `busy` half) is exactly that case.
+        ...(counts === undefined ? {} : { counts }),
       });
       publishAll();
     },
+  };
+}
+
+/**
+ * The numbers a compile returned, as the record's own fields.
+ *
+ * Reduced from `CompileResult` and from nothing else: the three lists become their lengths here, so
+ * the persisted record carries counts rather than arrays nobody asked for, and the compile line stays
+ * prose. It lives beside the reporter because the reporter is the only writer of the member it fills.
+ *
+ * @param result - What `compileAndReport` returned on a run that compiled.
+ * @returns The six counts that dimension's entry carries.
+ */
+export function countsOf(result: CompileResult): CompileCounts {
+  return {
+    compiled: result.compiled,
+    skipped: result.skipped,
+    deleted: result.deleted,
+    concepts: result.concepts.length,
+    pages: result.pages.length,
+    errors: result.errors.length,
   };
 }

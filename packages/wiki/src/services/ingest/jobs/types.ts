@@ -204,6 +204,41 @@ export interface JobCompileDimension {
   readonly dimension: DimensionName;
   /** That dimension's compile state, in its own step vocabulary. */
   readonly state: JobCompileStepState;
+  /**
+   * What that compile COUNTED, as numbers rather than as a sentence.
+   *
+   * `compile.message` keeps its prose (`Compiled wiki. kg: failed.`) and stays prose: a summary a
+   * reader has to parse is data pretending not to be. The counts travel HERE, and they are the same
+   * numbers the compile pipeline itself counted -- `compiled`/`skipped`/`deleted` as it counted them,
+   * `concepts`/`pages`/`errors` as the lengths of the lists it returned.
+   *
+   * ABSENT, never zeroed, on a dimension that did not compile (a skipped route, a `busy` half, a run
+   * whose compile never started): a zero count is a MEASUREMENT ("it compiled and changed nothing"),
+   * and only a compile that ran may claim one. Zeros beside a compile that ran are therefore present
+   * and are a measurement, which is the same rule {@link DimensionLintState.findingCount} follows.
+   */
+  readonly counts?: CompileCounts;
+}
+
+/**
+ * The per-dimension compile numbers, in the shape `CompileResult` counts them.
+ *
+ * The three list members of that result are reduced to their lengths here and nowhere else, so a
+ * reader never receives an array it did not ask for on a record that is persisted whole.
+ */
+export interface CompileCounts {
+  /** Sources this dimension's compile compiled. */
+  readonly compiled: number;
+  /** Sources it skipped. */
+  readonly skipped: number;
+  /** Sources it deleted. */
+  readonly deleted: number;
+  /** Concept pages it wrote. */
+  readonly concepts: number;
+  /** Pages it generated. */
+  readonly pages: number;
+  /** Errors it collected, without failing the run. */
+  readonly errors: number;
 }
 
 /**
@@ -327,8 +362,8 @@ export interface DimensionCompileReporter {
   started(dimension: DimensionName, stage: JobCompileStep | undefined, at: string): void;
   /** Advance this dimension's compile to the step it just entered. */
   stage(dimension: DimensionName, stage: JobCompileStep): void;
-  /** Record that this dimension's compile settled, and how. */
-  settled(dimension: DimensionName, status: JobCompileStatus, at: string): void;
+  /** Record that this dimension's compile settled, how, and what it counted. */
+  settled(dimension: DimensionName, status: JobCompileStatus, at: string, counts?: CompileCounts): void;
 }
 
 /** How a DIMENSION's own compile settled. Never a verdict: nothing here judges anything. */
