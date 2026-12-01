@@ -282,6 +282,26 @@ describe("the substrate the wire carries (S1)", () => {
   }, 30_000);
 });
 
+describe("the cap VALUE is pinned, so moving it is a decision and never a drift (S10, S3-bis)", () => {
+  it("pins MAX_FINDINGS_PER_DIMENSION to 1000, the one constant both capped lists read", () => {
+    // ONE assertion covers BOTH capped lists, and that is a reading of the producer rather than a
+    // hope: `findingsPageOf` caps the findings page at `lint-findings.ts:253` and
+    // `contradictionsStateOf` caps the non-grave `reported` list at `lint-findings.ts:372`, and each
+    // reads THIS constant — there is no second `reported` cap to pin beside it.
+    //
+    // The teeth are FUTURE-facing: 1000 holds today, so this passes on arrival. What it buys is that a
+    // change to the cap turns RED, which is the moment three other places owe an update — the spec
+    // (S10 and S3-bis in `odd/tasks/semantic-findings-in-job.md`) and the byte cost stated in
+    // `docs/ingest-lint-contract.md` — so the edit is deliberate instead of a quiet drift.
+    //
+    // Every other case in this suite builds its fixtures FROM this constant instead of spelling the
+    // number, which is what keeps the truncation cases actually crossing the cap when it moves. That
+    // property is exactly why this assertion has to exist: nothing else here would notice the value
+    // changing, and nothing else would refuse the change that forgets its documents.
+    expect(MAX_FINDINGS_PER_DIMENSION).toBe(1000);
+  });
+});
+
 describe("the cap drops the tail of the ORDER, never the tail of the arrival (S4)", () => {
   it("keeps the 5 HIGH findings that arrived LAST, which a slice-then-sort would drop", async () => {
     // The severity is in the TAIL of the input array, so a page built by `slice` before `sort` loses
