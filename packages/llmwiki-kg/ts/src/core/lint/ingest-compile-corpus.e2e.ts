@@ -43,6 +43,7 @@ import type { Sql } from "postgres";
 import { describe, expect, it } from "vitest";
 
 import { createTransactionRunner } from "../../db.js";
+import { freshDatabaseUrl } from "../../schema-open-classification-harness.js";
 import { kgAxisStack } from "../../testing/kg-axis-suite.js";
 import type { KgAxisFixture } from "../../testing/kg-axis-suite.js";
 import { withClient } from "../../testing/per-run-database.js";
@@ -82,9 +83,11 @@ async function seed(fixture: KgAxisFixture, arm: (typeof ARMS)[number]): Promise
     { name: first, type: "componente" },
     { name: second, type: "insumo" },
   ]);
+  // A triple is `[type, from index, to index]` into the ids just stored, in that order — the
+  // subject is row 0, so both edges leave it toward rows 1 and 2.
   await fixture.relationships(ids, [
-    { from: arm.subject, to: first, type: TYPE },
-    { from: arm.subject, to: second, type: TYPE },
+    [TYPE, 0, 1],
+    [TYPE, 0, 2],
   ]);
   const names = [arm.subject, first, second];
   return new Map(names.map((name, index) => [name, ids[index] as string]));
@@ -119,7 +122,7 @@ async function assessArm(
 
 describe("the acceptance corpus against the REAL vendor (opt-in, billed)", () => {
   it("the contradictory arm is judged grave at least once in three, and never outside the union", async () => {
-    await withClient(async (client: Sql) => {
+    await withClient(freshDatabaseUrl(), async (client: Sql) => {
       const fixture = await kgAxisStack(client, "corpus-contradictory");
       const entityIds = await seed(fixture, CONTRADICTORY);
       const observed: Array<{ tiers: readonly string[]; findings: number }> = [];
@@ -137,7 +140,7 @@ describe("the acceptance corpus against the REAL vendor (opt-in, billed)", () =>
   }, 240_000);
 
   it("the compatible arm answers inside the union, and its contradiction floor is not required", async () => {
-    await withClient(async (client: Sql) => {
+    await withClient(freshDatabaseUrl(), async (client: Sql) => {
       const fixture = await kgAxisStack(client, "corpus-compatible");
       const entityIds = await seed(fixture, COMPATIBLE);
       for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {

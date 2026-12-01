@@ -56,7 +56,7 @@ describe("a refused KG compile, as the settled job record carries it", () => {
 
     // THE LINT STEP: it never ran, and the step SAYS WHY. `no-ejecutado` is the third fact --
     // "aún no llegó" is `pendiente`, and a result is `complete` with counts beside it.
-    const step = job?.lint.steps?.kg;
+    const step = job?.lint?.steps?.kg;
     expect(step).toEqual({ status: "no-ejecutado", reason: "compile-failed", detail: REFUSAL });
 
     // THE ABSENCE THAT GIVES IT MEANING: a step carries no count member at all, so a lint that never

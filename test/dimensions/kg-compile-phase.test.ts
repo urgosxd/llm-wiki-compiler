@@ -154,7 +154,7 @@ async function run(
     harness.db,
     harness.stackId,
     COMPILE_INPUT,
-    [wiki, graphDimensionFor(harness, "kg-compile-phase", () => async () => ({}))],
+    [wiki, graphDimensionFor(harness, "kg-compile-phase", () => async () => undefined)],
     { dimensionCompile: observerInto(recorded) },
   );
 }
@@ -232,13 +232,15 @@ describe("S7 — the billed assessment runs outside the compile's transaction", 
         let rowsVisible = -1;
         let openTransactions = -1;
         const wiki = createWikiStoreDimension({ db: harness.db, stackId: harness.stackId, root });
-        const kg = graphDimensionFor(harness, "kg-compile-phase", () => async (handed: unknown) => {
+        const kg = graphDimensionFor(harness, "kg-compile-phase", () => async (handed?: unknown) => {
           scope = handed;
           // Read over the FIXTURE's connection, not the compile's: uncommitted rows are invisible to
           // it, so a non-zero count is the proof that the compile had already committed.
           rowsVisible = await countOf(harness, "ontology_entities");
           openTransactions = await openTransactionsOn(harness);
-          return {};
+          // NOT MEASURED: this case reads the caller's scope and the committed rows, never the
+          // report, and `undefined` is the port's own answer for "nothing was measured".
+          return undefined;
         });
         await declare(harness, SATISFIED);
         await ingestDimensions(harness.db, harness.stackId, COMPILE_INPUT, [wiki, kg], {});

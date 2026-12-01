@@ -19,7 +19,9 @@
  */
 import type { KgPostgresHarness } from "./kg-postgres.js";
 import { createKgDimension } from "../../packages/wiki/src/dimensions/kg/index.js";
+import type { CommittedGraphAssessor } from "../../packages/wiki/src/dimensions/kg/index.js";
 import type {
+  CommitScope,
   Dimension,
   DimensionInput,
   PreparedWrite,
@@ -84,17 +86,31 @@ export function compilePrepared(source: string = COMPILE_INPUT.source): Prepared
 }
 
 /**
+ * What the port's after-commit thunk resolves to: the report, or `undefined` for NOT MEASURED.
+ *
+ * `CommittedGraphAssessor` is `(request) => thunk`, so the thunk is one `ReturnType` and the value
+ * it resolves to is the second. Derived here rather than imported from the KG package, which a
+ * `wiki`-side fixture may not reach (`no-restricted-imports`, "wiki must not import kg").
+ */
+type CommittedAssessment = ReturnType<ReturnType<CommittedGraphAssessor>>;
+
+/**
  * The shipped graph dimension with its provider stage replaced by {@link compilePrepared}.
  *
  * @param harness - The provisioned Stack this dimension writes to.
  * @param stackName - The name the extraction prompt would have been contextualised with.
  * @param assess - The post-commit assessment to build, so a suite observes it without paying.
+ *   Typed from the port's own aliases instead of restating the report shape: the answer is either
+ *   the report or `undefined` for NOT MEASURED, and a local restatement is what let this fixture
+ *   drift from the port. The thunk also takes the `CommitScope` the coordinator hands it when it
+ *   invokes `afterCommit` (`packages/wiki/src/dimensions/projections.ts:60`), which is what the
+ *   sampling suites read; it is optional because the port's published type declares no parameter.
  * @returns A dimension whose `prepare` is a fixture and whose every other member is shipped.
  */
 export function graphDimensionFor(
   harness: KgPostgresHarness,
   stackName: string,
-  assess: () => () => Promise<Record<string, never>>,
+  assess: () => (scope?: CommitScope) => CommittedAssessment,
 ): Dimension {
   const shipped = createKgDimension({
     stackId: harness.stackId,
