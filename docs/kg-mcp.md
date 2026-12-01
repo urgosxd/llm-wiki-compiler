@@ -819,8 +819,14 @@ job and a client that has `list_contradictions` are looking at one store.
 judgement at the compile, with no transaction open across it (`core/lint/compile-lint.ts:21`), and
 every reader afterwards — this tool, the job record, the resolution flow — reads the rows it stored.
 Widening the visibility therefore bought no extra request per read, which is the constraint the
-MEDIUM exclusion in `packages/llmwiki-kg/ts/src/mcp/flow-surface.ts` (`MEDIUM_IS_MCP_ONLY`) was
-registered to protect.
+old MEDIUM exclusion was registered to protect. **That exclusion is WITHDRAWN** (2026-12-01, "todo
+viaja al job"): a MEDIUM contradiction now travels on the ingest job's record as a question beside
+the HIGHs, at its own declared tier, so a reader must not believe MEDIUM is MCP-only. The two tiers
+are bounded differently ("HIGH sin cap, MEDIUM con cap"): every HIGH travels because it is rare and
+blocks a run, while the frequent tier is capped at `MAX_FINDINGS_PER_DIMENSION` and what the cap
+withholds is counted in `byDimension.kg.contradictions.omittedQuestions` — never silently dropped. The constant in
+`packages/llmwiki-kg/ts/src/mcp/flow-surface.ts` keeps the sentence as superseded text, and what
+still holds is narrower: no HTTP route serves a MEDIUM **resolution**.
 
 #### `list_contradiction_verdicts`: what the engine was billed for
 

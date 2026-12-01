@@ -584,13 +584,16 @@ export interface JobContradictionQuestion extends JobContradictionFinding {
   /** The `res_` block token while the block is open; absent once a human answered it. */
   readonly token?: string;
   /**
-   * A question is only ever asked about a grave judgement.
+   * The tier the judgement DECLARED, copied rather than narrowed.
    *
-   * Narrowed through `Extract<Threat, "HIGH">` rather than by re-spelling the literal: this package
-   * declares no `HIGH` of its own — `cross-dimension-lint-order.test.ts` pins that no shipped wiki
-   * module spells one — and this member only NARROWS the tier a KG judgement already declared.
+   * It used to be `Extract<Threat, "HIGH">`, because a question was only ever asked about a grave
+   * judgement. That reading is WITHDRAWN ("todo viaja al job", 2026-12-01): every judged
+   * contradiction is asked about, and this member is what says at which tier. It stays the CLOSED
+   * `Threat` union — no new token is admitted, and the reader's closed order is unchanged — and it
+   * is still copied from the judgement rather than spelled here, so this package declares no tier of
+   * its own.
    */
-  readonly threat: Extract<Threat, "HIGH">;
+  readonly threat: Threat;
 }
 
 /**
@@ -600,12 +603,27 @@ export interface JobContradictionQuestion extends JobContradictionFinding {
  * is `status` that says whether an empty list is a verified clear or a graph nobody looked at.
  */
 interface JobContradictionLists {
-  /** One entry per `HIGH` the assessment kept, uncapped, in the assessment's own order. */
+  /**
+   * One entry per JUDGED contradiction the assessment kept, at its declared tier.
+   *
+   * Every HIGH travels — the grave tier is rare and a HIGH nobody is asked about blocks a run — while
+   * the frequent tier is bounded by `MAX_FINDINGS_PER_DIMENSION` so a large ingest cannot post a
+   * thousand questions. What the bound withholds is counted in {@link omittedQuestions}.
+   */
   readonly questions: readonly JobContradictionQuestion[];
   /** The non-grave contradictions, ordered and capped like a findings page. */
   readonly reported: readonly JobContradictionFinding[];
   /** How many the cap dropped from `reported`; `0` when it dropped none. */
   readonly omittedCount: number;
+  /**
+   * How many MEDIUM judgements `questions` dropped at its cap — a SECOND count, never folded.
+   *
+   * The two counts measure different lists, and one shared number would make "what was left out of
+   * the payload" ambiguous at exactly the moment a reader needs it. `HIGH sin cap, MEDIUM con cap`
+   * is the decision this member makes measurable: the grave tier always travels, the frequent tier
+   * is bounded and its withheld rows are counted here, so nothing disappears without a total.
+   */
+  readonly omittedQuestions: number;
 }
 
 /**

@@ -62,6 +62,13 @@ export interface ProbeTimings {
 export interface Probe {
   /** The two freshly seeded Stacks. */
   readonly seed: Seed;
+  /**
+   * The probe's own client, so a case can write the row the shared seed deliberately lacks.
+   *
+   * The seed connects every entity it writes, and a lint case needs the opposite shape; writing
+   * it here keeps one client and one teardown rather than a second connection per case.
+   */
+  readonly sql: Sql;
   /** The observer between the MCP server and the API. */
   readonly proxy: CountingProxy;
   /** The real KG API child. */
@@ -134,7 +141,7 @@ async function bringUp(undo: Undo): Promise<Standing> {
   undo.push(() => proxy.stop());
 
   const handshakeStarted = Date.now();
-  const mcp = await startKgMcp(proxy.baseUrl);
+  const mcp = await startKgMcp(proxy.baseUrl, postgresFixture.url);
   undo.push(() => mcp.stop());
   const mcpHandshakeMs = Date.now() - handshakeStarted;
 
@@ -171,6 +178,7 @@ export async function startProbe(): Promise<Probe> {
     const standing = await bringUp(undo);
     return {
       seed: standing.seed,
+      sql: standing.sql,
       proxy: standing.proxy,
       api: standing.api,
       mcp: standing.mcp,

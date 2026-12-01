@@ -19,17 +19,13 @@
  * counters before and after, which is S6's "rejected input changes nothing".
  */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { CONTRACT_STACK_KEYS } from "@repo/kg/mcp-harness";
-import { dockerAvailable } from "../fixtures/ephemeral-postgres.js";
 import { textOf } from "./kg-mcp-child.js";
 import type { SeededStack } from "./probe-database.js";
-import { startProbe } from "./probe-harness.js";
 import type { Probe } from "./probe-harness.js";
-
-/** Standing the stack up includes a package build, so the default 60 s is not enough. */
-const HOOK_TIMEOUT_MS = 240_000;
+import { useProbe } from "./probe-lifecycle.js";
 
 /** A tool call crosses five processes; 30 s would be a flake waiting to happen. */
 const TEST_TIMEOUT_MS = 40_000;
@@ -101,17 +97,8 @@ function contractEntry(stack: SeededStack, description: string | null): Record<s
   };
 }
 
-let probe: Probe | undefined;
-let dockerProblem = "docker info did not succeed";
-
 /** The probe, or a skip naming the capability that is missing. */
-function requireProbe(ctx: { skip: (note?: string) => void }): Probe {
-  if (probe === undefined) {
-    ctx.skip(dockerProblem);
-    throw new Error("unreachable: ctx.skip() throws");
-  }
-  return probe;
-}
+const requireProbe = useProbe("kg-mcp-e2e");
 
 /**
  * Drive every listed call and prove each one was refused HERE, before the network.
@@ -138,22 +125,6 @@ async function expectEveryCallRefused(
     expect(requests().slice(seenBefore), `${name} must not reach the API`).toHaveLength(0);
   }
 }
-
-beforeAll(async () => {
-  if (!(await dockerAvailable())) {
-    dockerProblem = "docker daemon is not reachable from this process (`docker info` failed)";
-    return;
-  }
-  probe = await startProbe();
-}, HOOK_TIMEOUT_MS);
-
-afterAll(async () => {
-  if (probe !== undefined) {
-    const { timings } = probe;
-    console.log(`kg-mcp-e2e timings (ms): ${JSON.stringify(timings)}`);
-  }
-  await probe?.stop();
-}, HOOK_TIMEOUT_MS);
 
 describe("KG MCP probe: real Postgres, real API, real stdio handshake", () => {
   it("advertises stackId as required on every graph tool", async (ctx) => {

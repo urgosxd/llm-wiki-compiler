@@ -480,11 +480,12 @@ function byDimensionOf(
   outcomes: readonly DimensionOutcome[] | undefined,
   refused: boolean,
   notMeasured: Readonly<Partial<Record<DimensionName, DimensionNotMeasured>>>,
-  contradictions: readonly AfterCommitContradictionOutcome[] = [],
+  contradictions: readonly AfterCommitContradictionOutcome[] | undefined,
 ): Readonly<Partial<Record<DimensionName, DimensionLintState>>> {
   // Keyed by the dimension the assessment STAMPED itself with, never by position: the list carries
-  // one report per run and a reader must not have to infer whose judgement it is.
-  const assessed = new Map(contradictions.map((outcome) => [outcome.dimension, outcome]));
+  // one report per run and a reader must not infer whose judgement it is. An ABSENT list yields an
+  // empty map and nothing else — this map is a lookup, not a claim.
+  const assessed = new Map((contradictions ?? []).map((outcome) => [outcome.dimension, outcome]));
   const states: Partial<Record<DimensionName, DimensionLintState>> = {};
   for (const outcome of outcomes ?? []) {
     // A bucket carrying findings is emitted FROM those findings even when the report says the
@@ -543,9 +544,12 @@ function lintStateFor(
   findings: readonly LintResult[],
   blocked: boolean,
   dimensions: readonly DimensionOutcome[] | undefined,
-  corpusLint?: readonly AfterCommitLintOutcome[],
-  lintRuns?: readonly LintRun[],
-  contradictions: readonly AfterCommitContradictionOutcome[] = [],
+  corpusLint: readonly AfterCommitLintOutcome[] | undefined,
+  lintRuns: readonly LintRun[] | undefined,
+  // REQUIRED, never defaulted to `[]`: a default ANSWERS a question the caller never answered — "a
+  // KG assessment ran and found nothing" — where nothing could have assessed anything. Absence is
+  // the only honest spelling of UNKNOWN, so the COMPILER asks every caller which one it means.
+  contradictions: readonly AfterCommitContradictionOutcome[] | undefined,
 ): JobLintState {
   // The one place this aggregator has to see a provenance `LintResult` does not declare. The fold
   // stamped it before the record was built, and `StampedFinding` is the shape that says so while
@@ -612,7 +616,9 @@ function lintStateFor(
 function lintStateOf(error: IngestBlockedByThreat, dimensions: readonly DimensionOutcome[]): JobLintState | undefined {
   const { verdict } = error;
   if (verdict.decision === "proceed") return undefined;
-  return lintStateFor(verdict.decision, verdict.causes, true, dimensions, undefined, error.lintRuns);
+  // `undefined` on purpose: a refusal is thrown before the post-commit projections run
+  // (`coordinator.ts:1069-1093` against `:1256-1262`), so the record leaves the member OUT.
+  return lintStateFor(verdict.decision, verdict.causes, true, dimensions, undefined, error.lintRuns, undefined);
 }
 
 /**
@@ -641,7 +647,8 @@ function observedLintStateOf(
     dimensions,
     corpusLint,
     lintRunsOf(observation.lintRuns ?? [], (corpusLint ?? []).map((outcome) => outcome.lintRun)),
-    contradictions ?? [],
+    // Absent stays absent: `?? []` stated the same fabricated judgement on the pass arm.
+    contradictions,
   );
 }
 

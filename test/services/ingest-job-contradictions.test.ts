@@ -140,9 +140,11 @@ describe("a judged contradiction is visible in the job beside the deterministic 
         threat: "MEDIUM",
       },
     ]);
-    // A MEDIUM is never asked about: it does not block, so it is reported and the question list is
-    // empty. The cap dropped nothing, and `0` here is a measurement.
-    expect(state?.questions).toEqual([]);
+    // A MEDIUM IS asked about, and that is the widening this suite now pins: "todo viaja al job"
+    // (human, 2026-12-01) moved every judged contradiction onto `questions`, at its own tier. The
+    // capped `reported` side keeps its definition, so the same judgement is on both sides on purpose.
+    expect(state?.questions).toHaveLength(1);
+    expect(state?.questions?.[0]).toMatchObject({ findingId: medium.findingId, threat: "MEDIUM" });
     expect(state?.omittedCount).toBe(0);
   }, 30_000);
 });
@@ -179,6 +181,27 @@ describe("every HIGH travels as its own question, each with its own token", () =
       MAX_FINDINGS_PER_DIMENSION + 40,
     );
     expect(state?.omittedCount).toBe(0);
+  }, 30_000);
+});
+
+describe("the frequent tier is bounded, and every dropped MEDIUM is counted", () => {
+  it(`keeps ${MAX_FINDINGS_PER_DIMENSION} MEDIUMs and counts the rest in \`omittedQuestions\``, async () => {
+    // Human decision: "HIGH sin cap, MEDIUM con cap: respeta la naturaleza de cada tier". The batch is
+    // derived from the constant, so the case keeps crossing the cap when the constant moves — and it
+    // crosses it by 40 rather than by one so a cap of N cannot be confused with N+1.
+    const dropped = 40;
+    const state = kgOf(await contradictionRecordOf(kindOf(MAX_FINDINGS_PER_DIMENSION + dropped, "MEDIUM")))
+      .contradictions;
+
+    // BOUNDED: the frequent tier travels up to the cap and no further.
+    expect(state?.questions).toHaveLength(MAX_FINDINGS_PER_DIMENSION);
+    // NOTHING IS SILENTLY LOST: what the cap dropped is a number on the record, named for the list it
+    // was dropped from so it cannot be read as the `reported` cap's total.
+    expect(state?.omittedQuestions).toBe(dropped);
+    // The capped side keeps its own definition and its own count: the same MEDIUMs, bounded by the
+    // same constant, with `omittedCount` measuring THAT list alone.
+    expect(state?.reported).toHaveLength(MAX_FINDINGS_PER_DIMENSION);
+    expect(state?.omittedCount).toBe(dropped);
   }, 30_000);
 });
 
@@ -285,8 +308,10 @@ describe("the counts keep their meaning, and contradictions stay outside them", 
     expect(threatTotal(kg.findingsByThreat) + kg.untieredCount).toBe(kg.findingCount);
     // And the same three facts on the aggregate, which the record also publishes.
     expect(threatTotal(lint.findingsByThreat) + lint.untieredCount).toBe(lint.findingCount);
-    // Visible all the same — on their own member.
-    expect(kg.contradictions?.questions).toHaveLength(1);
+    // Visible all the same — on their own member, and BOTH judgements are now asked about: the
+    // uncapped side is every judged contradiction, which is what the withdrawal of
+    // `MEDIUM_IS_MCP_ONLY` means. The capped side still lists the non-grave one alone.
+    expect(kg.contradictions?.questions).toHaveLength(2);
     expect(kg.contradictions?.reported).toHaveLength(1);
   }, 30_000);
 });

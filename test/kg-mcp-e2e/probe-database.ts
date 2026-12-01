@@ -48,8 +48,16 @@ async function insertStack(sql: Sql, row: SeededStack, description: string | nul
   `;
 }
 
-/** One entity, inserted with the confidence the assertion expects to read back. */
-async function insertEntity(
+/**
+ * One entity, inserted with the confidence the assertion expects to read back.
+ *
+ * Exported because the shared seed is deliberately connected: every entity it writes is named
+ * by an ACCEPTED edge, which is the one shape the orphan rule stays silent about. A case that
+ * wants to know the lint CAN report an orphan has to write the row the seed does not, and it
+ * writes it through this function so a new entity keeps every invariant the four seeded ones
+ * keep (`probe-extractor`, `document`, `probe-pipeline`).
+ */
+export async function insertEntity(
   sql: Sql,
   stackId: string,
   name: string,

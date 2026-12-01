@@ -105,21 +105,29 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Pr
 /**
  * Spawn the KG MCP server and complete a protocol handshake with it.
  *
+ * `databaseUrl` is the probe's own container, and it is a parameter rather than an inherited
+ * variable for the same reason the endpoint is: `lint_kg` reads stored rows instead of calling
+ * the API, so the child's pool must point at the database the seed wrote. Absent a value the
+ * child would fall back to `DEFAULT_DATABASE_URL` and lint a graph nobody seeded — an empty
+ * report that reads exactly like a clean one.
+ *
  * @param baseUrl - The counting proxy's base URL, which the child sees as `AKS_BASE_URL`.
+ * @param databaseUrl - Connection string of the probe's database, seen as `DATABASE_URL`.
  * @returns The connected client; `stop()` ends the session and its child.
  */
-export async function startKgMcp(baseUrl: string): Promise<McpProbe> {
+export async function startKgMcp(baseUrl: string, databaseUrl: string): Promise<McpProbe> {
   const stderrLines: string[] = [];
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: ["--input-type=module", "--eval", runStdioProgram()],
-    // Nothing inherited that could silently supply a different endpoint or key:
-    // the child's whole environment is the four values below.
+    // Nothing inherited that could silently supply a different endpoint, key or database:
+    // the child's whole environment is the five values below.
     env: {
       PATH: process.env["PATH"] ?? "",
       HOME: process.env["HOME"] ?? "",
       AKS_BASE_URL: baseUrl,
       AKS_API_KEY: "",
+      DATABASE_URL: databaseUrl,
     },
     stderr: "pipe",
   });

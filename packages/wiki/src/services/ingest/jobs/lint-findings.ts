@@ -341,20 +341,62 @@ export function contradictionsStateOf(
   outcome: AfterCommitContradictionOutcome,
 ): JobContradictionState {
   if (outcome.status === "failed") {
-    return { status: "failed", reason: outcome.reason, questions: [], reported: [], omittedCount: 0 };
+    return {
+      status: "failed",
+      reason: outcome.reason,
+      questions: [],
+      reported: [],
+      omittedCount: 0,
+      omittedQuestions: 0,
+    };
   }
-  const findings = outcome.findings ?? [];
+  const { questions, reported, omittedQuestions } = splitJudgements(outcome);
+  const ordered = reported.sort(compareJobContradictions);
+  const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
+  return {
+    status: "evaluated",
+    questions,
+    omittedQuestions,
+    reported: kept,
+    omittedCount: ordered.length - kept.length,
+  };
+}
+
+/**
+ * The two lists one assessment's findings divide into, and how many the questions bound withheld.
+ *
+ * THE TIERS ARE BOUNDED DIFFERENTLY, and that asymmetry is the decision: "HIGH sin cap, MEDIUM con
+ * cap — el grave es raro y siempre viaja; el frecuente es acotado y contado". A HIGH that missed the
+ * list would block a run nobody is asked about, so every HIGH travels; the frequent tier is what the
+ * cap is FOR, and each MEDIUM it withholds increments the count beside the list it bounds. A token is
+ * present where the store minted an open block; resolution stays HIGH-only, so a MEDIUM question
+ * carries the judgement and no handle.
+ *
+ * @param outcome - What the dimension's post-commit assessment reported.
+ * @returns The questions, the non-grave list, and the MEDIUMs the bound withheld.
+ */
+function splitJudgements(
+  outcome: Extract<AfterCommitContradictionOutcome, { status: "evaluated" }>,
+): {
+  questions: JobContradictionQuestion[];
+  reported: JobContradictionFinding[];
+  omittedQuestions: number;
+} {
   const tokens = new Map((outcome.openBlocks ?? []).map((block) => [block.findingId, block.token]));
   const questions: JobContradictionQuestion[] = [];
   const reported: JobContradictionFinding[] = [];
-  for (const finding of findings) {
+  let omittedQuestions = 0;
+  let askedFrequent = 0;
+  for (const finding of outcome.findings ?? []) {
     const listed: JobContradictionFinding = {
       rule: finding.rule,
       subject: finding.subject,
       message: finding.message,
       threat: finding.threat,
     };
-    if (finding.threat !== "HIGH") {
+    const frequent = finding.threat !== "HIGH";
+    if (frequent && askedFrequent >= MAX_FINDINGS_PER_DIMENSION) {
+      omittedQuestions += 1;
       reported.push(listed);
       continue;
     }
@@ -362,18 +404,15 @@ export function contradictionsStateOf(
     questions.push({
       findingId: finding.findingId,
       ...(token === undefined ? {} : { token }),
-      // The narrowed tier the branch above established, COPIED rather than re-spelled: this package
-      // mints no `HIGH` of its own, and the judgement already declared one.
       ...listed,
       threat: finding.threat,
     });
+    // The capped side keeps the definition it had: the NON-GRAVE judgements, ordered and capped. A
+    // MEDIUM is therefore on both sides on purpose — listed (bounded) and asked about (bounded).
+    if (frequent) {
+      askedFrequent += 1;
+      reported.push(listed);
+    }
   }
-  const ordered = reported.sort(compareJobContradictions);
-  const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
-  return {
-    status: "evaluated",
-    questions,
-    reported: kept,
-    omittedCount: ordered.length - kept.length,
-  };
+  return { questions, reported, omittedQuestions };
 }

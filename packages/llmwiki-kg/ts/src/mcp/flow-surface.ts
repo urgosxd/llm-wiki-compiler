@@ -186,8 +186,19 @@ export interface FlowSurfaceRegister {
 }
 
 /**
- * The product decision, as the reason for every MEDIUM operation's missing HTTP route — RE-REGISTERED
- * by `odd/tasks/semantic-findings-in-job.md` S7, not withdrawn.
+ * WITHDRAWN on 2026-12-01 by the human's decision: "2 cambiar, está mal ese diseño, todo viaja al
+ * job". A MEDIUM contradiction now travels on the ingest job's record as a QUESTION, exactly as a
+ * HIGH does (`services/ingest/jobs/lint-findings.ts`, `contradictionsStateOf`), so the sentence below
+ * no longer describes this build. It is recorded rather than deleted, in the same mold as the S5.a
+ * withdrawal: the decision was real, it shaped the register, and a reader who finds the old reading
+ * in a stale note has to be able to see that it was retired on purpose. The change commit is
+ * `fix(jobs): every judged contradiction travels to the job`.
+ *
+ * What survives from it, and is still true: no HTTP route serves a MEDIUM **resolution**, and the
+ * billed judgement is still taken once at the compile. What was withdrawn is the claim that a MEDIUM
+ * resolves *nowhere but over MCP* as a statement about visibility — visibility is the job's.
+ *
+ * Superseded text, kept verbatim — RE-REGISTERED by `odd/tasks/semantic-findings-in-job.md` S7.
  *
  * Quoted rather than paraphrased, because it is a decision and not an observation: a reviewer has to
  * be able to check the exclusion against the sentence that produced it. The re-registration changes
