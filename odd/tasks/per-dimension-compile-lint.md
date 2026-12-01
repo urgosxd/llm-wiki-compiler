@@ -58,6 +58,8 @@ Consequences, all of them binding:
 - **Spec-with-cost before the first commit.** This document, with the cost estimates below, lands before any implementation commit.
 - **A's mixed state is MANDATORY:** `ingest.settled` and the per-dimension compile state are TWO FACTS IN TWO FIELDS. The job never derives one from the other, and no field merges them.
 
+  **The scenario the two fields answer:** a job SETTLED with documents written and NO KG graph. The reader cannot deduce the graph's state from the ingest's state, and whoever reads only `ingest.status` will believe everything is complete. That is why the two facts never merge: `ingest.status` says the documents are written; `compile.dimensions.kg.state` says whether the graph exists.
+
 **S5 — the wire this document declares (design, not implementation).**
 
 The implementation phase types these; Phase 1 only states them, so the REDs assert concrete member paths.
@@ -70,6 +72,10 @@ The implementation phase types these; Phase 1 only states them, so the REDs asse
    - `JobLintStep = { status: "pendiente"; startedAt?: string } | { status: "running"; startedAt: string } | { status: "complete"; endedAt: string } | { status: "no-ejecutado"; reason: "compile-failed" | "dimension-skipped"; detail?: string }`.
    - Written at two transitions per dimension: the trigger (that dimension's compile end → `pendiente`, then `running` when its linter is invoked) and the arrival (→ `complete`, or `no-ejecutado` when that dimension's compile failed or the dimension was skipped).
    - Terminal value is part of the settled record. The findings themselves stay where they are today, written at settle.
+
+**S5.a — a failed KG compile is DERIVED, never a new status.**
+
+**Derivation rule — the settled job with a failed KG compile.** The wire adds NO new status for this: `ingest.status = "succeeded"` (the documents ARE written; the ingest did its job), `compile.status = "failed"`, `compile.dimensions.kg.state.status = "failed"`, `lint.steps.kg = "no-ejecutado"` with `reason: "compile-failed"`. A job with ANY dimension `failed` is NEVER rendered as a plain success — the panel derives the failed dimension into the foreground. Derivation, documented and tested — never a new field for a state that can be derived. **PROHIBITED: a `partially_failed`-style status on the wire** — exactly the class of field someone later fills in.
 
 **S6 — what settles when, in one table (the correction's own consequence).**
 
@@ -149,3 +155,7 @@ The one fixture change is additive: `runJobWith`'s builder receives a second arg
 - **Preserve instead of rewrite.** Because the correction keeps findings at settle, no existing suite is edited: the six suites listed in Tr4 keep every assertion, and the score this change owes them is zero. Rejected alternative: rewriting them to a new settle story — the cost the earlier shape carried and this one does not.
 
 **L7** — Phase 1's slice boundary, recorded because the delivery notice measured it: **404 authored changed lines in one commit (`dc82b732`) on `feat/per-dimension-compile-lint`**, against the ~400-line work-unit slice. It is ONE deliverable by construction — a document plus the RED suite that holds it — and splitting it would leave the REDs without their declared shape or the shape without its anti-vacuity. The boundary for Phase 2 is therefore stated here: **Tr1 and Tr2 may share one commit** (they write one object: the per-dimension compile entry), **Tr3 and Tr4 must not** (Tr3 moves the lint invocation in the coordinator; Tr4 changes when the settle may be written), and **Tr5 and Tr6 get their own commits** because each adds wire vocabulary a reader of the other does not need. No feature work has started.
+
+**L8** — Manager's Chief ruling, recorded so neither gap is re-litigated inside implementation: **gap (a)** — S4's "A's mixed state is MANDATORY" was a rule without its reason, so the scenario it answers (a job SETTLED with documents written and NO KG graph) is now written beside it, and S4 can no longer read as ceremony. **gap (b)** — the KG-compile failure of a settled job is DECIDED here, by the Chief: it is DERIVED from `ingest.status` + `compile.status` + `compile.dimensions.kg.state.status` + `lint.steps.kg`, it is documented and tested, and it adds NO wire field — `partially_failed`-style statuses are PROHIBITED. Neither gap is left for the implementer to choose.
+
+The render-side pin of this derivation belongs to AgentDocumentor (assigned via peer message, 2026-12-01).
