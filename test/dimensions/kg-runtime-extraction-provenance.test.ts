@@ -32,6 +32,7 @@
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { createKgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { compileWith } from "../fixtures/kg-compile-document.js";
 import { testDatabaseUrl } from "../fixtures/test-database.js";
 
 const harness = await createKgPostgresHarness("kg-provenance");
@@ -242,11 +243,15 @@ describe("the kg dimension records the model that produced each row", () => {
           describeChatBackend: () => CHAT,
         });
 
-      const committed = await dimension().commit(
-        await dimension().prepare(input(`https://provenance.test/${stackId}/injected.md`, "Injected")),
+      const prepared = await dimension().prepare(
+        input(`https://provenance.test/${stackId}/injected.md`, "Injected"),
       );
+      await dimension().commit(prepared);
+      // `extracted_by_model` is stamped by the graph WRITE, which S3.b moved into the compile:
+      // a run that stopped at `commit` stamped no row at all, so both columns read null.
+      const compiled = await compileWith(dimension(), prepared);
 
-      expect(committed.summary).toContain("2 entities");
+      expect(compiled.summary).toContain("2 entities");
 
       // The wire, so the recorded value has something independent to match.
       const chat = captured.find((entry) => entry.url.endsWith("/chat/completions"));
@@ -283,9 +288,11 @@ describe("the kg dimension records the model that produced each row", () => {
           describeEmbeddingBackend: () => undefined,
         });
 
-      await dimension().commit(
-        await dimension().prepare(input(`https://provenance.test/${stackId}/env.md`, "Env")),
+      const prepared = await dimension().prepare(
+        input(`https://provenance.test/${stackId}/env.md`, "Env"),
       );
+      await dimension().commit(prepared);
+      await compileWith(dimension(), prepared);
 
       // The KG side named its own backend, so nothing was injected and the
       // configured model is what the wire and the rows must carry.

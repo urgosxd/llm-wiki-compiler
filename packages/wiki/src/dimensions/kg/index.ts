@@ -97,6 +97,7 @@ import {
   prepareEmbeddingBackend,
   readFindingsOnTransaction,
   readStackOntology,
+  refusalForFindings,
   splitText,
   withChatBackend,
   withEmbeddingBackend,
@@ -108,7 +109,7 @@ import {
   type ExtractedEntity,
   type ExtractedRelationship,
 } from "@repo/kg";
-import type { DatabaseHandle } from "@repo/foundation";
+import { type DatabaseHandle } from "@repo/foundation";
 import {
   assertWithinExtractionRequestCap,
   resolveExtractionRequestCap,
@@ -116,6 +117,7 @@ import {
 import type { CompileChangeInput, ExtractionOutcome, ExtractionResult, KgIdentifiedFinding, Ontology } from "@repo/kg";
 
 import { createLedgerReader, recordExtractedChunkHashes } from "./chunk-reuse.js";
+import { KgCompileRefusal } from "./compile-refusal.js";
 import { lintRunOf } from "../../services/ingest/jobs/types.js";
 import type { ExtractedChunkHashesReader } from "./chunk-reuse.js";
 import { dryRunReportFor, summaryFor } from "./summary-note.js";
@@ -124,13 +126,36 @@ import type { DryRunReport, RejectedRowCounts } from "./summary-note.js";
 import { getEmbeddingProvider } from "../../utils/embedding-provider.js";
 import { getProvider } from "../../utils/provider.js";
 import type { LintResult } from "../../linter/types.js";
+import { eligibleOf } from "../blocking-eligibility.js";
 import type {
   AfterCommitContradictionOutcome, CommittedWrite,
-  CommitScope,
+  CompilePhaseObservation,
   Dimension,
   DimensionInput,
   PreparedWrite,
 } from "../types.js";
+
+/**
+ * The KG's first compile step: the model work, quoted from `EXTRACTION_AUDIT_KEY`.
+ *
+ * Reported by the coordinator when the phase STARTS, because on this dimension the extraction is the
+ * paid half and it runs in `prepare` -- before any transaction exists to write into.
+ */
+const KG_EXTRACTION_STAGE = "extraction";
+
+/** The graph step, quoted from `ONTOLOGY_AUDIT_KEY`: what the write below fills. */
+const KG_GRAPH_STAGE = "ontology";
+
+/**
+ * The decision step, quoted from `CLASSIFICATION_AUDIT_KEY`.
+ *
+ * The third member of the published `KgCompileStage` union, ADMITTED since that union existed and
+ * written by NOBODY on this path until now: the wiki-side compile observation emitted `extraction`
+ * and `ontology` and stopped there. A compile that really classifies is that member's first writer --
+ * a first USE of a published name, never a new member.
+ */
+const KG_DECISION_STAGE = "classification";
+
 
 /**
  * How this dimension obtains the semantic assessment of the graph change it just committed.
@@ -520,39 +545,6 @@ function afterCommitOf(options: KgDimensionOptions, handle: KgHandle): ReturnTyp
 }
 
 /**
- * Write the extracted graph into Postgres inside one transaction.
- *
- * The document row is registered FIRST, in the same transaction as the
- * consolidation, for two reasons: `entity_source_documents.document_id` is a
- * foreign key onto `stack_documents`, so the parent must exist before any
- * contribution row; and sharing the transaction means a failed consolidation
- * leaves no orphan document behind.
- *
- * @param options - Stack binding and connection override.
- * @param handle - Prepared chunks and extraction; gains the assigned document id.
- * @param callerTx - Coordinator's transaction to join, when it owns one.
- * @returns Nothing; `handle.documentId` carries the id back to `commit`.
- */
-async function writeGraph(
-  options: KgDimensionOptions,
-  handle: KgHandle,
-  callerTx?: DatabaseHandle,
-): Promise<void> {
-  // JOINING IS THE WHOLE POINT. A commit that received a scope and opened its own
-  // connection instead would commit the graph separately from the wiki, and a
-  // later failure would leave exactly the half state atomic ingest removes. Both
-  // commits succeed, so the break is silent -- this is the one rule the port's
-  // `commit` documentation calls out.
-  if (callerTx !== undefined) {
-    await writeGraphRows(callerTx, options, handle);
-    return;
-  }
-  await withGraphTransaction(options.databaseUrl ?? kgConfig.DATABASE_URL, (tx) =>
-    writeGraphRows(tx, options, handle),
-  );
-}
-
-/**
  * The graph statements themselves, on whichever handle carries the transaction.
  *
  * Split out so the connection decision above and the write below cannot drift: the
@@ -893,15 +885,6 @@ async function extractPendingChunks(
 }
 
 /**
- * The transaction handle the finding read accepts, as the vendored core declares it.
- *
- * Taken from the function's own signature rather than named: the `Database` type it wants is the
- * vendored core's, and this file may not introduce a fourth `@repo/kg` import declaration to reach
- * it (the lint ratchet counts declarations, not specifiers).
- */
-type FindingReadHandle = Parameters<typeof readFindingsOnTransaction>[0];
-
-/**
  * How a graph finding travels on the dimension port.
  *
  * A graph row has no file, so the finding's SUBJECT — the identity a reader recognises: the type
@@ -971,32 +954,6 @@ function dispatchedRuleEntries(): number | undefined {
 export const kgDispatchedRuleEntries = dispatchedRuleEntries;
 
 /**
- * The findings this dimension's own lint reports over the state its compile just wrote.
- *
- * Read on the CALLER's transaction and nothing else (S1.1): a read on a second connection runs at
- * its own READ COMMITTED snapshot, which cannot see the rows this commit wrote, so it would answer
- * a clean bill over a graph that is about to land. With no transaction there is nothing to see, so
- * nothing is reported rather than read somewhere else.
- *
- * @param options - Stack binding: whose rows are judged.
- * @param scope - The coordinator's transaction, when it supplied one.
- * @returns The reported findings, or `undefined` when there is no transaction to read them on.
- * @throws {OntologyError} When this Stack's stored declaration is present but malformed: a lint
- *   that skipped an unreadable declaration would report a clean graph it never compared.
- */
-async function readOwnFindings(
-  options: KgDimensionOptions,
-  scope: CommitScope | undefined,
-): Promise<readonly LintResult[] | undefined> {
-  if (scope === undefined) return undefined;
-  const findings = await readFindingsOnTransaction(
-    scope.tx as FindingReadHandle,
-    options.stackId,
-  );
-  return portFindings(findings);
-}
-
-/**
  * Build the graph dimension.
  *
  * @param options - Stack binding and an optional database override.
@@ -1064,50 +1021,110 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
       return { unchanged: chunks.length === 0, handle };
     },
 
-    async commit(prepared: PreparedWrite, scope?: CommitScope): Promise<CommittedWrite> {
+    async commit(prepared: PreparedWrite): Promise<CommittedWrite> {
+      const handle = prepared.handle as KgHandle;
+      // THE INGEST'S HALF IS OVER AT THE SOURCE (`odd/tasks/kg-compile-phase.md` S3.b): this
+      // dimension's contribution to the ingest transaction is now NOTHING -- the chunking and the
+      // extraction happened in `prepare`, which is where the money was already spent, and the graph
+      // is the compile phase's. So the commit reports what it prepared and writes no row.
+      //
+      // It keeps a summary and an idempotency key because the port requires both, and the summary is
+      // still true: it describes the work this dimension DID on this document, which is the
+      // extraction the compile is about to write. `afterCommit` is absent on purpose -- the
+      // assessment bills against a graph, and there is no graph until the compile produced one.
+      return {
+        idempotencyKey: `kg:${handle.documentId}`,
+        summary:
+          options.dryRun === true || handle.chunks.length === 0
+            ? summaryFor("dry-run", handle)
+            : summaryFor("commit", handle),
+      };
+    },
+
+    /**
+     * The KG's own COMPILE phase: the graph write, the lint over it, and the refusal it may reach.
+     *
+     * ## Why the transaction is opened HERE
+     *
+     * The ingest's transaction has already committed by the time this runs, and that separation is
+     * the feature: `ingest.status` says whether the SOURCE is stored, this phase's status says
+     * whether the GRAPH exists, and neither is derived from the other (S6). One transaction, opened
+     * by the phase, holding the document registration, the entity and relationship consolidation, the
+     * chunk-hash ledger row and the finding read -- so a refusal or a throw rolls the whole graph back
+     * and leaves the stored source exactly where it is (S8.a, option (ii)).
+     *
+     * ## The gate, and the one thing it may refuse
+     *
+     * The findings are read on THIS transaction (a second snapshot cannot see the rows just written),
+     * and the decision is the gate's: `refusalForFindings` folds it over the `kg`-origin findings
+     * alone. A refusal throws, and the throw IS the rollback: the graph does not exist, the source
+     * still does, and the run is not refused as an ingest -- which is the ingest-side block's own
+     * meaning, kept intact one layer down. That meaning is stated here and its SYMBOL is not,
+     * because `core/lint/lint-verdict.test.ts` scans this tree's source TEXT for the verdict
+     * vocabulary and allows it in the gate module alone.
+     *
+     * ## What stays outside
+     *
+     * The assessment. `afterCommit` travels on the returned write and the coordinator invokes it after
+     * the projections, with no transaction open -- the billed-call rule (S7), which this move must not
+     * break, and which is why the returned write is built only once this transaction has committed.
+     */
+    async compile(prepared: PreparedWrite, observe: CompilePhaseObservation): Promise<CommittedWrite> {
       const handle = prepared.handle as KgHandle;
       if (options.dryRun === true || handle.chunks.length === 0) {
+        // Nothing to write and nothing to judge: a detect-only handle holds no chunks, and an empty
+        // one produced no entities. Reported as the dry-run line it always was, and NOT as a graph.
+        observe.stage(KG_GRAPH_STAGE);
+        observe.stage(KG_DECISION_STAGE);
         return { idempotencyKey: `kg:${handle.documentId}`, summary: summaryFor("dry-run", handle) };
       }
-      // `writeGraph` replaces the placeholder with the id Postgres assigned, and
-      // stamps `extracted_by_model` from the same override the extraction used,
-      // so the descriptor has to be installed for the WRITE as well: the scope in
-      // `prepare` is closed by now, and a row stamped with the configured default
-      // names a model that never ran (L15). Re-resolved here rather than carried
-      // on the handle, so no credential outlives the call that needed it;
-      // `prepare` already refused any unusable backend, so a problem at this
-      // point leaves today's env-derived path in place.
-      const writeRun = resolveChatBackendRun(options);
-      await withChatBackend(writeRun.backend, () =>
-        writeGraph(options, handle, scope?.tx as DatabaseHandle | undefined),
-      );
-      // LAST, and on the transaction the write above joined: the lint judges the graph the compile
-      // produced, not the one that was stored before it. Read AFTER the write because that is the
-      // only order in which the rows exist, and inside the same transaction because a second
-      // snapshot could not see them at all. The clock is read HERE, one instant before the read this
-      // row describes: no other frame knows when this lint ran.
-      const lintStartedAt = Date.now();
-      const findings = await readOwnFindings(options, scope);
-      const rulesRun = dispatchedRuleEntries();
+      let findings: readonly LintResult[] = [];
+      let rulesRun: number | undefined;
+      let lintStartedAt = Date.now();
+      await withGraphTransaction(options.databaseUrl ?? kgConfig.DATABASE_URL, async (tx) => {
+        // THE STEP BEFORE the work that fills it: `ontology` names the graph write below, which is
+        // the ontology section the write fills.
+        observe.stage(KG_GRAPH_STAGE);
+        // `writeGraphRows` replaces the placeholder with the id Postgres assigned and stamps
+        // `extracted_by_model` from the same override the extraction used. The descriptor has to be
+        // installed for the WRITE as well: the scope in `prepare` is closed by now, and a row stamped
+        // with the configured default names a model that never ran (L15). Re-resolved here rather
+        // than carried on the handle, so no credential outlives the call that needed it; `prepare`
+        // already refused any unusable backend, so a problem at this point leaves today's env-derived
+        // path in place.
+        const writeRun = resolveChatBackendRun(options);
+        await withChatBackend(writeRun.backend, () => writeGraphRows(tx, options, handle));
+        // THE DECISION STEP, reported before the read that performs it, and read on THIS transaction
+        // because that is the only snapshot that can see the rows above.
+        observe.stage(KG_DECISION_STAGE);
+        lintStartedAt = Date.now();
+        findings = portFindings(await readFindingsOnTransaction(tx, options.stackId));
+        rulesRun = dispatchedRuleEntries();
+        // THE GATE, inside the transaction it can undo. `eligibleOf` is asked about findings stamped
+        // with THIS dimension's origin, which is every one of them: this phase runs one dimension's
+        // linter over one dimension's graph. A wiki-origin finding never reaches this handle at all.
+        // The DECISION is the gate's (`refusalForFindings`, `@repo/kg`), not this adapter's: the
+        // verdict vocabulary stays confined to the modules `core/lint/lint-verdict.test.ts` names,
+        // and what this phase does with the answer is throw its OWN refusal.
+        const blocking = refusalForFindings(eligibleOf(findings.map((finding) => ({ ...finding, dimension: "kg" as const }))));
+        if (blocking.length > 0) throw new KgCompileRefusal(blocking);
+      });
       return {
-        // Keyed on the real row id, so the outbox replay targets the same document
-        // rather than the label it was prepared under.
+        // Keyed on the real row id, so the outbox replay targets the same document rather than the
+        // label it was prepared under. Read AFTER the transaction, because that is the write which
+        // assigns it -- computing it before the write named the placeholder label instead.
         idempotencyKey: `kg:${handle.documentId}`,
         summary: summaryFor("commit", handle),
-        ...(findings === undefined ? {} : { findings }),
+        findings,
         // The run's OWN account of itself, written HERE because this is the site that knows when the
-        // lint started and how many detectors it dispatched. ABSENT with `findings` when no
-        // transaction was supplied: a lint that could not read anything did not run, and a row for it
-        // would be a timestamp around a no-op. Also ABSENT when the detector count could not be read.
-        // `completed` with no reason, because a stack lint cannot outlive a budget and a throw here
-        // fails the run instead of settling it.
-        ...(findings === undefined || rulesRun === undefined ? {} : { lintRun: lintRunOf({ dimension: "kg", scope: "corpus", rulesRun }, lintStartedAt, { outcome: "completed", findings: findings.length }) }),
-        // THE ASSESSMENT, and the only place on this surface that can run it: it happens AFTER the
+        // lint started and how many detectors it dispatched. `completed` with no reason, because a
+        // stack lint cannot outlive a budget and a throw here fails the compile instead of settling
+        // it. ABSENT when the detector count could not be read.
+        ...(rulesRun === undefined ? {} : { lintRun: lintRunOf({ dimension: "kg", scope: "corpus", rulesRun }, lintStartedAt, { outcome: "completed", findings: findings.length }) }),
+        // THE ASSESSMENT, and the only place on this surface that can run it: it happens AFTER this
         // transaction committed, which is what `afterCommit` IS. The coordinator hands it
-        // `{ tx: undefined }`, so the billed request cannot be inside a transaction — the rule
-        // `compile-lint.ts:21` states for the compile route holds here by construction rather than by
-        // discipline. The findings are already visible; what it adds is the judgement stored in
-        // `kg_contradiction_findings`, and the blocks a grave one leaves for a human.
+        // `{ tx: undefined }`, so the billed request cannot be inside a transaction -- the rule
+        // `compile-lint.ts:21` states holds here by construction rather than by discipline.
         afterCommit: afterCommitOf(options, handle),
       };
     },

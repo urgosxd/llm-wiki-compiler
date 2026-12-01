@@ -230,6 +230,15 @@ export type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from ".
 
 export { buildCandidateSpans, candidateEvidence } from "./routes/ingest/candidates.js";
 export type { CandidateSpan } from "./routes/ingest/candidates.js";
+
+// The gate's ONE decision, for the caller that judges a graph on the transaction it just wrote.
+//
+// The compiler's `kg` dimension is that caller, and it must not fold a verdict itself: the
+// confinement pin (`core/lint/lint-verdict.test.ts`) names every ingest-path file allowed to spell
+// the verdict vocabulary, and a second folder of it is the violation that pin exists to catch.
+// Publishing the fold here keeps `lintVerdict` and the blocking class inside `verdict-gate.ts` while
+// the dimension keeps only the refusal it throws.
+export { refusalForFindings } from "./routes/ingest/verdict-gate.js";
 export { classifyCandidates } from "./core/classify/index.js";
 export type {
   CandidateEvidence,

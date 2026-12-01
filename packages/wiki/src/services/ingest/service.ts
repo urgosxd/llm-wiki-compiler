@@ -209,44 +209,37 @@ interface IngestDocumentInput { title: string; source: string; document: string;
  * One shape for both modes rather than a union the caller branches on: the file-authority
  * mode simply reports no {@link dimensions}, because it performs no dimension commit at all.
  */
-interface WrittenSource {
-  /** Path the source landed at: projected by the file mode, reported by a dimension.
-   * Absent only on a row-backed run where no dimension reported one, which the caller
-   * treats as a defect rather than a result. */
+interface WrittenSource extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions" | "dimensionCompiles"> {
   readonly artifactPath?: string;
   /** Created / updated / unchanged, when the writer reports it. */
   readonly writeStatus?: WriteStatus;
-  /**
-   * The per-dimension report, when dimensions ran.
-   *
-   * ABSENT in the file-authority mode, and deliberately: that mode writes `sources/<slug>.md`
-   * and no dimension commits anything, so a report would have to invent a reason for each
-   * dimension. "No report was recorded" is the honest answer there.
-   */
   readonly dimensions?: readonly DimensionOutcome[];
-  /**
-   * The lint observation this run carried, when a classifier produced one.
-   *
-   * ABSENT whenever no classifier ran, for the reason it is absent from `IngestOutcome`: "lint did
-   * not run" must not look like "lint found nothing". PRESENT on BOTH authorities, because the
-   * file-authority branch classifies its document through the same derivation the row-backed fold
-   * uses; this is no longer a field only one of them can fill.
-   */
-  readonly lint?: NonNullable<IngestOutcome["lint"]>;
-  /**
-   * What the dimensions' POST-COMMIT lint reported, when any ran one.
-   *
-   * ABSENT in the file-authority mode, for the same reason {@link dimensions} is: that mode runs no
-   * dimension, so nothing measured a corpus. Inside a present list, each entry names its own
-   * dimension, because every run contributes its own report and merging two would lose one.
-   */
-  readonly corpusLint?: NonNullable<IngestOutcome["corpusLint"]>;
-  /** The dimensions' post-commit semantic assessments, absent when no dimension ran one. */
-  readonly contradictions?: NonNullable<IngestOutcome["contradictions"]>;
+}
+
+
+/**
+ * The side records a run carries out of the coordinator, spread in ONE place.
+ *
+ * Both the write half and the ingest half answer with these, and copying the four spreads into each
+ * is what made them drift the first time a member was added: a field present in one answer and absent
+ * from the other reads as "this run did not measure it".
+ *
+ * @param outcome - What the coordinator reported.
+ * @returns The members that are PRESENT, and nothing for the ones it did not measure.
+ */
+function sideRecordsOf(
+  outcome: Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions" | "dimensionCompiles">,
+): Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions" | "dimensionCompiles"> {
+  return {
+    ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
+    ...(outcome.corpusLint === undefined ? {} : { corpusLint: outcome.corpusLint }),
+    ...(outcome.dimensionCompiles === undefined ? {} : { dimensionCompiles: outcome.dimensionCompiles }),
+    ...(outcome.contradictions === undefined ? {} : { contradictions: outcome.contradictions }),
+  };
 }
 
 /** What the ingest writes: where the source landed, how, and the per-dimension report. */
-interface IngestWriteOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions"> {
+interface IngestWriteOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions" | "dimensionCompiles"> {
   /** Path the source landed at. */
   readonly savedPath: string;
   /** Created / updated / unchanged, never absent: a caller always reported something. */
@@ -263,7 +256,7 @@ interface IngestWriteOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" |
  * classifier ran -- and that does not read inline. It is exported so a caller that stores the value
  * has something to name.
  */
-export interface IngestSourceOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions"> {
+export interface IngestSourceOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions" | "dimensionCompiles"> {
   /** The half of a run that every caller already reads. */
   readonly result: IngestResult;
   /** The per-dimension report, absent in the file-authority mode. */
@@ -648,9 +641,7 @@ async function writeToDimensions(
     savedPath: outcome.artifactPath,
     writeStatus: outcome.writeStatus ?? "created",
     ...(outcome.dimensions === undefined ? {} : { dimensions: outcome.dimensions }),
-    ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
-    ...(outcome.corpusLint === undefined ? {} : { corpusLint: outcome.corpusLint }),
-    ...(outcome.contradictions === undefined ? {} : { contradictions: outcome.contradictions }),
+    ...sideRecordsOf(outcome),
   };
 }
 
@@ -773,9 +764,7 @@ async function ingestIntoStack(
   return {
     ...(outcome.artifactPath === undefined ? {} : { artifactPath: outcome.artifactPath }),
     ...(outcome.writeStatus === undefined ? {} : { writeStatus: outcome.writeStatus }),
-    ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
-    ...(outcome.corpusLint === undefined ? {} : { corpusLint: outcome.corpusLint }),
-    ...(outcome.contradictions === undefined ? {} : { contradictions: outcome.contradictions }),
+    ...sideRecordsOf(outcome),
     dimensions: describeDimensionOutcomes({
       // The CEILING this service composes, never widened: calling a dimension the route
       // cannot run anything but `not-in-route` would be a different, false claim.
@@ -867,28 +856,26 @@ export async function ingestSourceWithDimensions(
   const result = enforceCharLimit(content);
   enforceMinContent(result.content);
   const document = buildDocument(title, source, result, sourceType);
-  const { savedPath, writeStatus, dimensions, lint, corpusLint, contradictions } = await writeToDimensions(root, {
+  const written = await writeToDimensions(root, {
     title,
     source,
     document,
     body: result.content,
   }, observer, env, stack.stackId, port, runOptions);
-  verbose(`saved: ${savedPath} (${result.content.length} chars extracted)`);
+  verbose(`saved: ${written.savedPath} (${result.content.length} chars extracted)`);
 
   // Journal only real writes — a no-op re-ingest must not append a log line.
-  if (writeStatus !== "unchanged") {
+  if (written.writeStatus !== "unchanged") {
     observer?.ingest.stage("journaling");
     // The SAME environment the dimensions wrote with, so the entry names the tenant
     // whose pages were just written rather than the deployment this process runs in.
-    await journalIngest(root, title, source, savedPath, result.content.length, env);
+    await journalIngest(root, title, source, written.savedPath, result.content.length, env);
   }
 
   return {
-    result: ingestResultOf(savedPath, result, { source, sourceType }, writeStatus),
-    ...(dimensions === undefined ? {} : { dimensions }),
-    ...(lint === undefined ? {} : { lint }),
-    ...(corpusLint === undefined ? {} : { corpusLint }),
-    ...(contradictions === undefined ? {} : { contradictions }),
+    result: ingestResultOf(written.savedPath, result, { source, sourceType }, written.writeStatus),
+    ...(written.dimensions === undefined ? {} : { dimensions: written.dimensions }),
+    ...sideRecordsOf(written),
   };
 }
 

@@ -296,19 +296,20 @@ const NO_PAGE_OVERRIDE_STORE =
   " route exists on any transport of either dimension to write one.";
 
 /**
- * What a `HIGH` block now costs, and what the three resolution operations below rest on.
+ * What a `HIGH` block costs, and what the three resolution operations below rest on.
  *
  * Warning and error are `MEDIUM` (packages/foundation/src/lint-threat.ts:94-96), and exactly one
  * production rule declares `HIGH` — `kg.relationship-cycle`, when a type the Stack's ontology
  * declares acyclic carries stored edges closing a cycle
- * (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129). A `HIGH` block requires human review,
- * and it arrives two ways: the KG's own compile refuses it
- * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386), and a KG ingest folds the same
- * finding, stamped as `kg` (packages/wiki/src/dimensions/coordinator.ts:156), into the
- * coordinator's review refusal (packages/wiki/src/dimensions/coordinator.ts:1042), whose service
- * supplies a hold hook (packages/wiki/src/services/ingest/service.ts:604) — so a durable hold IS
- * now possible on that path, and it has been DRIVEN: `reachableToday: true` below rests on the case
- * the sentence names, not on the code being able to support it.
+ * (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129) — and it declares that tier `MEDIUM`
+ * on this branch, so nothing shipped produces the tier at all. A `HIGH` block requires human review
+ * and the refusal LIVES IN THE COMPILE: the KG's own compile refuses it
+ * (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386) by rolling back the transaction
+ * that produced the rows, which is why it keeps no record and why no ingest mints a token. The hold
+ * MACHINERY keeps its coverage with a fixture dimension
+ * (`packages/wiki/src/dimensions/cross-dimension-lint-order.test.ts`); what the proof case drives
+ * end to end is the ADMITTED half, and `reachableToday: true` below says the routes exist on some
+ * transport, never that a case drove them.
  */
 const THE_HIGH_BLOCK_AND_ITS_HOLD =
   "A HIGH block requires human review, and the blocking tier has no production producer today:" +
@@ -317,21 +318,21 @@ const THE_HIGH_BLOCK_AND_ITS_HOLD =
   " declares acyclic at MEDIUM (packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:129), because" +
   " nothing in this tree assumes the declared acyclicity, so a cycle is reported and never refuses" +
   " an ingest. The contradiction engine is the rule being wired to become the sole HIGH producer." +
-  " The hold path that tier drives is still driven end to end: the KG's own compile refuses a HIGH" +
-  " finding (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386) and keeps no" +
-  " record, because that verdict is the rollback of the transaction that produced the rows; a KG" +
-  " ingest instead folds the same finding into the coordinator's review refusal" +
-  " (packages/wiki/src/dimensions/coordinator.ts:1042, stamped as kg at :200) whose service supplies" +
-  " a hold hook (packages/wiki/src/services/ingest/service.ts:604), so the WIKI ingest keeps a" +
-  " durable record a human can answer: POST /api/ingest answers 409 ingest_blocked_by_threat" +
-  " carrying a res_ token, GET /api/ingest/resolutions lists it while it waits, POST /api/ingest/resolutions/:token/justify accepts it - after which the same ingest answers" +
-  " 200 and its rows land - and POST /api/ingest/resolutions/:token/reject refuses it, after which" +
-  " the same ingest is refused again with nothing stored. All three are driven end to end on the" +
-  " HTTP transport by packages/api/src/host/wiki-hold-path-proof.test.ts:267-343, over a world whose" +
-  " dimension port lifts the cycle finding's threat to HIGH and moves nothing else, and that HTTP" +
-  " transport is the only one this verdict rests on: the MCP tools named beside these operations (list_pending_resolutions, resolve_pending_resolution) are registered" +
-  " (packages/wiki/src/mcp/resolution-tools.ts) but were NOT driven by that case, so they are a declared exclusion rather than a verified surface. Nothing here claims the KG compile path" +
-  " keeps a record: it keeps none, which is what NO_GRAPH_RESOLUTION_STORE states for the absent transports beside these operations.";
+  " The refusal that tier produces lives in the COMPILE and not in an ingest: the KG's own compile" +
+  " refuses a HIGH finding (packages/llmwiki-kg/ts/src/routes/ingest/verdict-gate.ts:386) by" +
+  " rolling back the transaction that produced the rows, which is also why it keeps no record and" +
+  " why no ingest mints a token, and after the commit/compile split no dimension's commit reports a" +
+  " finding an ingest could refuse on (packages/wiki/src/dimensions/blocking-eligibility.ts, whose" +
+  " BLOCKING_DIMENSIONS is kg alone). The three resolution operations beside this sentence are" +
+  " therefore REGISTERED and NOT driven end to end: their routes and tools exist, and nothing in" +
+  " this tree makes one fire. The hold machinery itself keeps its coverage, with a fixture" +
+  " dimension reporting a HIGH from its commit, in" +
+  " packages/wiki/src/dimensions/cross-dimension-lint-order.test.ts. What IS driven end to end on" +
+  " the HTTP transport is the admitted half:" +
+  " packages/api/src/host/wiki-hold-path-proof.test.ts:87-97 answers 200 on the world's own host," +
+  " mints no pending record, lists none, and stores the rows, over a world whose cycle finding is" +
+  " MEDIUM and moves nothing else. The MCP tools named beside these operations (list_pending_resolutions, resolve_pending_resolution) are registered" +
+  " (packages/wiki/src/mcp/resolution-tools.ts) and were NOT driven either, so they are a declared exclusion rather than a verified surface.";
 
 /** Freeze one declared list and its elements, whichever transport declared it. */
 function frozenList<T>(items: readonly T[]): void {
@@ -431,10 +432,10 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
     },
     {
       // DECLARED REACHABLE on the product's own definition ("on any transport", see
-      // `FlowDeclaration.reachableToday`), and DRIVEN on THIS dimension's HTTP transport:
-      // `packages/api/src/host/wiki-hold-path-proof.test.ts:201-277` lists the record this
-      // dimension's hold mints while it waits. The `mcp` tool beside it is registered but was NOT
-      // driven, which the evidence sentence states rather than implies.
+      // `FlowDeclaration.reachableToday`): the route exists. Nothing in this tree DRIVES it, because
+      // after the commit/compile split no dimension's commit reports a finding an ingest could hold
+      // on -- see the evidence sentence. The `mcp` tool beside it is registered and was NOT driven
+      // either, which the sentence states rather than implies.
       id: "pending_resolution_list",
       tier: "HIGH",
       reachableToday: true,
@@ -443,8 +444,8 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       mcp: { kind: "present", tools: ["list_pending_resolutions"] },
     },
     {
-      // DRIVEN, not inferred: the same case justifies this token over HTTP and observes the SAME
-      // ingest then answer 200 with its rows stored. MCP was not driven; see the evidence sentence.
+      // REGISTERED, not driven: the route exists, and nothing in this tree mints a token to justify
+      // -- see the evidence sentence. MCP was not driven either.
       id: "pending_resolution_justify",
       tier: "HIGH",
       reachableToday: true,
@@ -456,9 +457,8 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
       mcp: { kind: "present", tools: ["resolve_pending_resolution"] },
     },
     {
-      // DRIVEN, not inferred, and NOT on the strength of justify sharing a handler: the same case
-      // rejects a token over HTTP, reads the RejectOutcome back, and shows the re-issued ingest
-      // STILL refused with the stored rows unchanged. MCP was not driven.
+      // REGISTERED, not driven, and NOT on the strength of sharing a handler with justify: the route
+      // exists, and no case rejects a token. MCP was not driven either.
       id: "pending_resolution_reject",
       tier: "HIGH",
       reachableToday: true,

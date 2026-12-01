@@ -22,6 +22,7 @@ import { compileAndReport } from "../../../compiler/index.js";
 import { lintCorpusAfterCommit } from "../../../dimensions/wiki/corpus-lint.js";
 import { describeDimensionMessage } from "../../../dimensions/report.js";
 import type { DimensionName } from "../../../dimensions/types.js";
+import type { DimensionCompileReport } from "../../../dimensions/compile-phase.js";
 import type { DimensionOutcome } from "../../../dimensions/outcome.js";
 import type { AfterCommitLintOutcome } from "../../../dimensions/types.js";
 import type { IngestJob, IngestJobObserver } from "./types.js";
@@ -52,6 +53,33 @@ export interface CompileHalfInput {
   readonly root: string;
   /** Whether the run was asked to compile at all. */
   readonly compile: boolean;
+}
+
+/**
+ * The dimensions whose OWN compile phase failed, as the half's aggregate must read them.
+ *
+ * @param compiles - Every phase report the ingest half produced, or absent when none ran.
+ * @returns Those that failed, in canonical order.
+ */
+function failedCompilesOf(
+  compiles: readonly DimensionCompileReport[] | undefined,
+): readonly DimensionCompileReport[] {
+  return (compiles ?? []).filter((compile) => compile.state === "failed");
+}
+
+/**
+ * The line a half that any dimension failed reports.
+ *
+ * NAMES the dimensions, because the aggregate is the CONJUNCTION and the detail lives per dimension
+ * (`odd/tasks/kg-compile-phase.md` S12.a, D4): a reader told only "compile failed" cannot tell which
+ * half of the run to retry, and a reader told a status with no subject will guess wrong.
+ *
+ * @param failed - The phases that failed, in canonical order.
+ * @returns One bounded sentence naming them.
+ */
+function failedCompileMessageOf(failed: readonly DimensionCompileReport[]): string {
+  const names = failed.map((compile) => compile.name).join(", ");
+  return `Compile failed for ${names}.`;
 }
 
 /** Record a compile outcome on the compile dimension. */
@@ -91,6 +119,62 @@ function compiledMessageOf(dimensions: readonly DimensionOutcome[] | undefined):
 }
 
 /**
+ * Record a run that was told not to compile, and say why no lint follows it.
+ *
+ * @param registry - The registry the job lives in.
+ * @param jobId - The job whose compile is settling.
+ * @param observer - The run's observer, so the skipped lint step names its cause.
+ * @param now - The run's clock.
+ * @returns Always `"skipped"`, the status the caller returns unchanged.
+ */
+function compileSkippedOnRequest(
+  registry: JobRegistry,
+  jobId: string,
+  observer: IngestJobObserver,
+  now: () => Date,
+): CompileHalfStatus {
+  registry.patchCompile(
+    jobId,
+    { status: "skipped", progress: null, message: "Compile skipped on request." },
+    now(),
+  );
+  skipWikiLint(observer, "the run was told not to compile, so this corpus was never recompiled", now);
+  return "skipped";
+}
+
+/**
+ * Settle a half whose own walk succeeded while another dimension's phase failed.
+ *
+ * The aggregate is the CONJUNCTION (S12.a, D4), so this writes `failed` and names the dimension that
+ * failed, while the dimension that DID compile keeps its own entry and its own lint. No
+ * `partially_failed` exists to reach for.
+ *
+ * @param registry - The registry the job lives in.
+ * @param jobId - The job whose compile half is settling.
+ * @param failed - The phases that failed, in canonical order.
+ * @param observer - The run's observer, so each failed dimension's lint step says WHY it never ran.
+ * @param now - The run's clock.
+ */
+function settleHalfOnFailedCompile(
+  registry: JobRegistry,
+  jobId: string,
+  failed: readonly DimensionCompileReport[],
+  observer: IngestJobObserver,
+  now: Date,
+): void {
+  const at = now.toISOString();
+  for (const compile of failed) {
+    observer.dimensionLint.skipped(
+      compile.name,
+      "compile-failed",
+      at,
+      compile.error ?? "this dimension's own compile failed, so its lint was never triggered",
+    );
+  }
+  settleCompile(registry, jobId, "failed", failedCompileMessageOf(failed), now, failed[0]?.error);
+}
+
+/**
  * Run the compile half and record its outcome, including the `busy` case.
  *
  * `busy` is not a failure: the compile never started because another mutation holds
@@ -105,17 +189,10 @@ export async function runCompileHalf(
   env: NodeJS.ProcessEnv,
   dimensions: readonly DimensionOutcome[] | undefined,
   observer: IngestJobObserver,
+  compiles?: readonly DimensionCompileReport[],
 ): Promise<CompileHalfStatus> {
   const { registry, job, root } = input;
-  if (!input.compile) {
-    registry.patchCompile(
-      job.id,
-      { status: "skipped", progress: null, message: "Compile skipped on request." },
-      now(),
-    );
-    skipWikiLint(observer, "the run was told not to compile, so this corpus was never recompiled", now);
-    return "skipped";
-  }
+  if (!input.compile) return compileSkippedOnRequest(registry, job.id, observer, now);
   // The wiki's compile BEGINS here: the compiler walk is this dimension's own compile, and its first
   // step is reported by `observer.compile.stage` as the pipeline enters it.
   observer.dimensionCompile.started(COMPILER_DIMENSION, undefined, now().toISOString());
@@ -132,6 +209,15 @@ export async function runCompileHalf(
     observer.dimensionCompile.settled(COMPILER_DIMENSION, "succeeded", now().toISOString(), countsOf(result));
     // THE TRIGGER (S1): this dimension's compile ended, so its OWN lint is pending from here.
     observer.dimensionLint.triggered(COMPILER_DIMENSION, now().toISOString());
+    // THE HALF IS THE CONJUNCTION OF ITS DIMENSIONS (S12.a, D4): this walk succeeded and the half can
+    // still read `failed` when another dimension's own phase did.
+    const failed = failedCompilesOf(compiles);
+    if (failed.length > 0) {
+      settleHalfOnFailedCompile(registry, job.id, failed, observer, now());
+      // Returning the WIKI's status rather than the derived half is what lets its own lint reach its
+      // own pages: the record carries the aggregate, this value carries the dimension.
+      return "succeeded";
+    }
     settleCompile(registry, job.id, "succeeded", compiledMessageOf(dimensions), now());
     return "succeeded";
   } catch (error) {

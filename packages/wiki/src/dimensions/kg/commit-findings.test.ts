@@ -76,38 +76,45 @@ function prepared(entities: readonly unknown[], chunks: readonly unknown[]): Pre
 }
 
 /**
- * Commit one prepared write on a transaction a caller owns, as the coordinator does.
+ * Run one COMPILE, and answer what its own lint reported over the rows it wrote.
+ *
+ * RE-BASED by `odd/tasks/kg-compile-phase.md` S3.b: the graph write and its lint left the ingest's
+ * transaction and now live in the compile phase, which opens a transaction of its own. The property
+ * both eras share is the one worth pinning -- the read happens on the SAME transaction as the write,
+ * so it can see rows a second connection could not -- and an `kg.orphan-entity` finding is the proof:
+ * it can only be derived by reading the row that transaction had just written.
  *
  * @param harness - The provisioned Stack.
- * @returns The committed write, and the entity count read on the SAME transaction.
+ * @returns The compile's findings, and the entity count read afterwards from a SECOND connection.
  */
-async function commitOnCallerTransaction(harness: KgPostgresHarness): Promise<{
+async function compileWithFindings(harness: KgPostgresHarness): Promise<{
   findings: readonly { rule: string; threat?: string }[] | undefined;
-  entitiesOnTransaction: number;
+  entitiesStored: number;
 }> {
   const dimension = createKgDimension({
     stackId: harness.stackId,
     stackName: "kg-commit-findings",
     databaseUrl: harness.url,
   });
-  return await harness.db.transaction(async (tx) => {
-    await tx.execute(sql`select set_config('app.stack_id', ${harness.stackId}, true)`);
-    const write = await dimension.commit(prepared([ORPHAN_ENTITY], [CHUNK]), { tx });
-    const rows = await tx.execute<{ n: number }>(sql`
-      select count(*)::int as n from ontology_entities where stack_id = ${harness.stackId}
-    `);
-    const findings = write.findings as readonly { rule: string; threat?: string }[] | undefined;
-    return { findings, entitiesOnTransaction: rows[0]?.n ?? 0 };
+  const write = await dimension.compile!(prepared([ORPHAN_ENTITY], [CHUNK]), {
+    stage: () => undefined,
+    now: () => new Date().toISOString(),
   });
+  const rows = await harness.db.execute<{ n: number }>(sql`
+    select count(*)::int as n from ontology_entities where stack_id = ${harness.stackId}
+  `);
+  const findings = write.findings as readonly { rule: string; threat?: string }[] | undefined;
+  return { findings, entitiesStored: rows[0]?.n ?? 0 };
 }
 
-describe("the graph dimension reports what its own lint read on the caller's transaction", () => {
+describe("the graph dimension reports what its own lint read on the compile's transaction", () => {
   it("reports the findings over the rows its compile just wrote", async () => {
     await withStack("kg-commit-findings", async (harness) => {
-      const observed = await commitOnCallerTransaction(harness);
-      // The read saw the compile's own uncommitted row: a read on a second connection could only
-      // ever answer zero, which is the silent clean bill this change exists to remove.
-      expect(observed.entitiesOnTransaction).toBe(1);
+      const observed = await compileWithFindings(harness);
+      // The row landed, read afterwards from a second connection...
+      expect(observed.entitiesStored).toBe(1);
+      // ...and the finding is the one only a same-transaction read could derive: an orphan is a row
+      // with no edge, and a second snapshot would have seen no row at all.
       expect(observed.findings?.map((finding) => finding.rule)).toContain("kg.orphan-entity");
       // An orphan finding declares `LOW` (`rule-catalog.ts`): a gap in the graph, never the
       // blocking class, which no deterministic rule except `kg.relationship-required-missing`ever
@@ -116,7 +123,7 @@ describe("the graph dimension reports what its own lint read on the caller's tra
     });
   });
 
-  it("reports no findings when no transaction is supplied", async () => {
+  it("reports no findings from the ingest's half, because its lint is the compile's", async () => {
     await withStack("kg-commit-findings-noscope", async (harness) => {
       const dimension = createKgDimension({
         stackId: harness.stackId,
@@ -124,8 +131,9 @@ describe("the graph dimension reports what its own lint read on the caller's tra
         databaseUrl: harness.url,
       });
       const write = await dimension.commit(prepared([ORPHAN_ENTITY], [CHUNK]));
-      // A commit that owns its own connection has no transaction for the caller to fold, so it
-      // reports nothing rather than reading on a snapshot nobody shares.
+      // The commit writes nothing and lints nothing (S3.b): a report here would be a lint over a
+      // graph that does not exist yet, and folding it into the ingest's verdict is the coupling the
+      // compile phase removed.
       expect(write.findings).toBeUndefined();
     });
   });

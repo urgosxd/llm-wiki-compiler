@@ -48,10 +48,10 @@ import {
   STACK_ID,
 } from "../fixtures/ingest-job-run.js";
 import { createKgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { compileWith } from "../fixtures/kg-compile-document.js";
 
 import type { Dimension, DimensionInput } from "../../packages/wiki/src/dimensions/types.js";
 import type {
-  CommittedWrite,
   PreparedWrite,
 } from "../../packages/wiki/src/dimensions/types.js";
 import type { LintRun } from "../../packages/wiki/src/services/ingest/jobs/types.js";
@@ -193,10 +193,15 @@ describe("an ingest's own record carries the rows its sites wrote (S3, S5)", () 
 });
 
 describe("the kg Stack lint records itself where its read is real (S3, S4)", () => {
-  it.skipIf(!harness.reachable)("writes its own corpus row on the caller's transaction", async () => {
+  it.skipIf(!harness.reachable)(
+    "writes its own corpus row on the compile's transaction, beside the report it counts",
+    async () => {
     const shipped = createKgDimension({
       stackId: harness.stackId,
       stackName: "Ledger Stack",
+      // The compile opens its OWN connection, so the dimension needs the real one: joining a
+      // caller's transaction is what made this case URL-free before S3.b.
+      databaseUrl: harness.url,
       // Injected resolvers, as the kg suites supply them: this run reads no stored declaration and
       // remembers no chunk hashes, because extraction is not what this case measures.
       loadOntology: async () => undefined,
@@ -211,14 +216,14 @@ describe("the kg Stack lint records itself where its read is real (S3, S4)", () 
       body: CLEAN,
     });
 
-    // The coordinator's own shape: ONE transaction, and the dimension's commit joins it, so the graph
-    // write and the lint that judges it see the same rows.
-    const committed = await harness.db.transaction((tx) =>
-      shipped.commit(prepared, { tx: tx as unknown }) as Promise<CommittedWrite>,
-    );
+    // The phase's OWN shape since S3.b: the graph write, the read that judges it and the corpus row
+    // that records the judgement share ONE transaction -- the compile's, which takes no scope from
+    // any caller. `commit` now writes no row and reports no lint at all, so a case that reads a
+    // `lintRun` must drive the phase that produces one.
+    const compiled = await compileWith(shipped, prepared);
 
-    const run = committed.lintRun;
-    expect(run, JSON.stringify(committed)).toBeDefined();
+    const run = compiled.lintRun;
+    expect(run, JSON.stringify(compiled)).toBeDefined();
     // The site states its own name, its own scope, and the count of detectors the lint DISPATCHED --
     // read from the same definition `@repo/kg` derives from the array it walks, never a literal here.
     expect(siteOf(run as LintRun)).toEqual({
@@ -228,6 +233,6 @@ describe("the kg Stack lint records itself where its read is real (S3, S4)", () 
     });
     // The row counts what ITS OWN read returned, and the report beside it carries the same findings:
     // a row that disagreed with the report would be a second, wrong answer to one question.
-    expectMeasuredRun(run as LintRun, committed.findings?.length ?? 0);
+    expectMeasuredRun(run as LintRun, compiled.findings?.length ?? 0);
   }, 60_000);
 });

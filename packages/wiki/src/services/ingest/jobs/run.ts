@@ -42,6 +42,8 @@ import {
   enabledDimensionNames,
 } from "../../../dimensions/activation.js";
 import type { DimensionNotMeasured, DimensionOutcome, DimensionRunReport } from "../../../dimensions/outcome.js";
+import { notMeasuredOf } from "../../../dimensions/compile-phase.js";
+import type { DimensionCompileReport } from "../../../dimensions/compile-phase.js";
 import { describeDimensionOutcomes } from "../../../dimensions/report.js";
 import type {
   AfterCommitContradictionOutcome,
@@ -550,6 +552,10 @@ function lintStateFor(
   // KG assessment ran and found nothing" — where nothing could have assessed anything. Absence is
   // the only honest spelling of UNKNOWN, so the COMPILER asks every caller which one it means.
   contradictions: readonly AfterCommitContradictionOutcome[] | undefined,
+  // Why each dimension's own lint could not complete, keyed by dimension. A compile that FAILED
+  // produced no output to lint, so the state must say `not-measured` rather than draw the zero an
+  // empty bucket would draw (`odd/tasks/kg-compile-phase.md` S5 class 2).
+  notMeasured: Readonly<Partial<Record<DimensionName, DimensionNotMeasured>>> = {},
 ): JobLintState {
   // The one place this aggregator has to see a provenance `LintResult` does not declare. The fold
   // stamped it before the record was built, and `StampedFinding` is the shape that says so while
@@ -573,7 +579,7 @@ function lintStateFor(
     buckets,
     dimensions,
     blocked,
-    corpusMeasurementOf(corpusLint),
+    { ...corpusMeasurementOf(corpusLint), ...notMeasured },
     contradictions,
   );
   return {
@@ -638,19 +644,25 @@ function observedLintStateOf(
   dimensions: readonly DimensionOutcome[] | undefined,
   corpusLint?: readonly AfterCommitLintOutcome[],
   contradictions?: readonly AfterCommitContradictionOutcome[],
+  compiles?: readonly DimensionCompileReport[],
 ): JobLintState | undefined {
   if (observation === undefined) return undefined;
   return lintStateFor(
     observation.decision,
-    observation.findings,
+    // THE COMPILE'S FINDINGS JOIN THE ONE SETTLE (`odd/tasks/kg-compile-phase.md` S10): the KG's lint
+    // runs in its compile phase now, so its report travels on the compile report rather than on the
+    // ingest's observation -- dropping it here would publish a record that measured the graph and
+    // then said nothing about what it found.
+    [...observation.findings, ...(compiles ?? []).flatMap((compile) => compile.findings ?? [])],
     false,
     dimensions,
     corpusLint,
     lintRunsOf(observation.lintRuns ?? [], (corpusLint ?? []).map((outcome) => outcome.lintRun)),
     // Absent stays absent: `?? []` stated the same fabricated judgement on the pass arm.
-    contradictions,
+    contradictions, notMeasuredOf(compiles),
   );
 }
+
 
 /**
  * Run one job end to end, updating its record as it goes.
@@ -780,6 +792,7 @@ async function settleAfterSequence(run: {
   recordReport(registry, input.job.id, ingested.dimensions, now);
   const compiled = await runCompileHalf(
     { registry, job: input.job, root, compile: input.compile }, now, env, ingested.dimensions, observer,
+    ingested.dimensionCompiles,
   );
   // THE WIKI'S OWN LINT, after its compile: this is the placement the whole change turns on.
   const wikiLint = await lintWikiAfterCompile(observer, root, env, compiled, ingested.dimensions, now);
@@ -788,6 +801,7 @@ async function settleAfterSequence(run: {
     ingested.dimensions,
     [...(ingested.corpusLint ?? []), ...(wikiLint === undefined ? [] : [wikiLint])],
     ingested.contradictions,
+    ingested.dimensionCompiles,
   );
   settleIngestFromResult(
     registry, input.job.id, ingested.result.writeStatus, observed, observer.lintSteps(), now(),
