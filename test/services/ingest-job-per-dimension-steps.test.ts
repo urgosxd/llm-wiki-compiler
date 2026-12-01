@@ -36,6 +36,7 @@ import {
   releaseScratchRoots,
   runJob,
   runJobWith,
+  stub,
   type JobRunContext,
 } from "../fixtures/ingest-job-run.js";
 import type { Dimension } from "../../packages/wiki/src/dimensions/types.js";
@@ -215,24 +216,42 @@ describe("D1 — the wiki's lint runs AFTER the wiki's compile", () => {
 });
 
 describe("Tr5 — the skip transitions", () => {
-  it("names a skipped lint when that dimension's compile failed, and records both facts", async () => {
-    const job = projected(
-      jobOf(
-        await runJob([
-          dimensionNamed("wiki"),
-          dimensionNamed("kg", { commitError: new Error("kg compile failed") }),
-        ]),
-      ),
-    );
+  it("settles a failed KG compile as a rollback, and names the lint that never ran", async () => {
+    const settlement = await runJob([
+      dimensionNamed("wiki"),
+      dimensionNamed("kg", { commitError: new Error("kg compile failed") }),
+    ]);
+    const job = projected(jobOf(settlement));
 
+    // S5.a as RESCOPED (doc L11): the reachable state is the ROLLBACK, and its facts are four.
+    // 1) the ingest failed — the transaction rolled back as a unit, so nothing was written;
+    expect(at(job, "ingest", "status")).toBe("failed");
+    // 2) that dimension is reported FAILED, never as having no changes;
+    const kg = (at(job, "dimensions") as readonly Projected[] | undefined)?.find(
+      (outcome) => at(outcome, "name") === "kg",
+    );
+    expect(at(kg, "status")).toBe("failed");
+    // 3) the compile half never started, and says so instead of staying `queued`;
+    expect(["skipped", "busy"]).toContain(at(job, "compile", "status"));
+    // 4) that dimension's own lint never ran, and the refusal is NAMED with its reason — never a
+    //    zero, never silence, and never `pendiente` on a job that is over.
     const step = at(job, "lint", "steps", "kg");
     expect(step, "lint.steps.kg").toBeDefined();
     expect(at(step, "status")).toBe("no-ejecutado");
-    expect(typeof at(step, "reason"), "lint.steps.kg.reason").toBe("string");
-    // Two facts, two fields: the compile failed AND the judgement was skipped, never one standing in
-    // for the other.
-    expect(at(job, "compile", "dimensions", "kg", "state", "status")).toBe("failed");
-    expect(at(job, "lint", "byDimension", "kg", "contradictions", "status")).toBe("failed");
+    expect(at(step, "reason")).toBe("compile-failed");
+
+    // THE FACT, NOT THE ABSENCE OF A THROW: the failure was a real rollback of a transaction that was
+    // attempted, not a run that quietly did nothing. `MAX_TX_ATTEMPTS` is 2, so a failure that was
+    // retried and then reported shows exactly two attempted transactions.
+    expect(stub.counted.transactions).toBe(2);
+    // ...and no dimension is reported as having written anything, which is what a rollback means.
+    const outcomes = (at(job, "dimensions") as readonly Projected[] | undefined) ?? [];
+    expect(outcomes.every((outcome) => at(outcome, "status") !== "succeeded")).toBe(true);
+    const kgState = at(job, "compile", "dimensions", "kg", "state");
+    expect(at(kgState, "status")).toBe("failed");
+    // NOT MEASURED HERE, by design: that the ingest's rows SURVIVE a failed KG compile is the
+    // DEFERRED feature's fact (a KG compile phase after the ingest, doc L10/L11). On this state the
+    // rows are rolled back with the transaction, so asserting survival here would assert a lie.
   }, 30_000);
 });
 

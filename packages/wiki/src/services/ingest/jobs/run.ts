@@ -691,6 +691,10 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
     // transition already carries it. See `failureReportOf` for which report each failure gets.
     const report = failureReportOf(error, env);
     recordReport(registry, job.id, report, now);
+    // NO STEP IS LEFT PENDING ON A SETTLED RECORD. The report already says what happened to each
+    // dimension, so the steps are closed FROM it rather than guessed: a dimension whose own compile
+    // failed says `compile-failed`, and one that never ran says `dimension-skipped`.
+    finishStepsFromReport(observer, report, now);
     // Lock contention is the caller's retry signal, not a failure of the source:
     // nothing was written, so `failed` with the reason is the honest record.
     const busy = error instanceof LockBusyError;
@@ -713,6 +717,34 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
     settleCompileWithoutIngest(registry, job.id, busy, now);
   }
   await recordIfFailed(root, registry, job.id);
+}
+
+/**
+ * Close every lint step a failed run left open, from the report that says what each dimension did.
+ *
+ * A settled record with a `pendiente` step would claim work still in flight on a job that is over —
+ * the precise confusion `S2` forbids. The reason travels with the step because the two blame
+ * different things: `compile-failed` is a dimension that tried and could not, `dimension-skipped` is
+ * one that never took part.
+ *
+ * @param observer - The run's observer.
+ * @param report - The per-dimension report the failure produced.
+ * @param now - The run's clock.
+ */
+function finishStepsFromReport(
+  observer: IngestJobObserver,
+  report: readonly DimensionOutcome[],
+  now: () => Date,
+): void {
+  for (const outcome of report) {
+    if (outcome.status === "succeeded") continue;
+    const at = now().toISOString();
+    if (outcome.status === "failed") {
+      observer.dimensionLint.skipped(outcome.name, "compile-failed", at, outcome.error);
+    } else {
+      observer.dimensionLint.skipped(outcome.name, "dimension-skipped", at, outcome.reason);
+    }
+  }
 }
 
 /**
