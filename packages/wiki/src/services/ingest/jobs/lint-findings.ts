@@ -325,12 +325,24 @@ function compareJobContradictions(
  * Nothing here is asserted or thrown: a producer that threw on a reporting inconsistency would turn a
  * wrong panel into a lost ingest, which is the rule every reducer in this module follows.
  *
+ * ## A FAILED assessment answers both empty lists AND the reason, and the status is what says which
+ *
+ * The one distinction this reducer may never lose is the one `status` exists for: a graph judged and
+ * clear and a graph nobody judged produce the SAME two empty lists, and a panel reading only those
+ * would render the second as `sin contradicciones (verificado)`. So the failure arm keeps the lists
+ * empty — nothing was judged, so nothing is listed — and travels with the `reason` the engine's own
+ * cause class produced. `omittedCount` is `0` there for the same reason it is `0` on a clean run:
+ * the cap dropped nothing, because there was nothing to drop.
+ *
  * @param outcome - What the dimension's post-commit assessment reported.
- * @returns The questions, the capped reported list, and how many the cap dropped.
+ * @returns The status, the questions, the capped reported list, and how many the cap dropped.
  */
 export function contradictionsStateOf(
   outcome: AfterCommitContradictionOutcome,
 ): JobContradictionState {
+  if (outcome.status === "failed") {
+    return { status: "failed", reason: outcome.reason, questions: [], reported: [], omittedCount: 0 };
+  }
   const findings = outcome.findings ?? [];
   const tokens = new Map((outcome.openBlocks ?? []).map((block) => [block.findingId, block.token]));
   const questions: JobContradictionQuestion[] = [];
@@ -358,5 +370,10 @@ export function contradictionsStateOf(
   }
   const ordered = reported.sort(compareJobContradictions);
   const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
-  return { questions, reported: kept, omittedCount: ordered.length - kept.length };
+  return {
+    status: "evaluated",
+    questions,
+    reported: kept,
+    omittedCount: ordered.length - kept.length,
+  };
 }

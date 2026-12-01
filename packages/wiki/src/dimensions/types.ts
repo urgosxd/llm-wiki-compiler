@@ -229,9 +229,12 @@ export interface AfterCommitEffect {
    * `Σ findingsByThreat + untieredCount === findingCount`. The job record carries these on a member
    * of their own, beside the counts rather than inside them.
    *
-   * ABSENT means this dimension ran no assessment -- never that the graph disagrees nowhere. The
-   * engine persists its own findings to `kg_contradiction_findings` before this value exists, so a
-   * caller that receives nothing has lost a REPORT and never the findings themselves.
+   * ABSENT means this dimension ran no assessment -- never that the graph disagrees nowhere. An
+   * engine that was configured and FAILED does not answer absence any more: it reports the `failed`
+   * arm of {@link AfterCommitContradictionOutcome}, so a reader can tell a deployment that asked
+   * nothing from an assessment nobody was told about. The engine persists its own findings to
+   * `kg_contradiction_findings` before this value exists, so a caller that receives nothing has lost
+   * a REPORT and never the findings themselves.
    */
   readonly contradictions?: AfterCommitContradictionOutcome;
 }
@@ -281,16 +284,40 @@ export interface AfterCommitContradictionBlock {
  * no block is not "not blocking" -- it may be a `MEDIUM`, or a `HIGH` a human already answered -- so
  * a reader pairs the two by `findingId` rather than reading the block list as a severity axis.
  *
- * The dimension names itself for the same reason {@link AfterCommitLintOutcome} does: the caller
- * collects one report per run and must not have to infer whose judgement it is holding.
+ * ## `status` is what tells a CLEAR graph from a graph nobody judged
+ *
+ * The two are the opposite facts an empty list cannot separate, so the report says which one it is:
+ * `evaluated` ran to a result (empty lists there mean VERIFIED clear), and `failed` produced no
+ * judgement and carries the one-line `reason` naming the cause class. The dimension names itself for
+ * the same reason {@link AfterCommitLintOutcome} does: the caller collects one report per run and
+ * must not have to infer whose judgement it is holding.
  */
-export interface AfterCommitContradictionOutcome {
-  /** Which dimension assessed. Today only `kg` has an engine. */
-  readonly dimension: DimensionName;
+export type AfterCommitContradictionOutcome =
+  | (AfterCommitContradictionEvaluated & { readonly dimension: DimensionName })
+  | (AfterCommitContradictionFailure & { readonly dimension: DimensionName });
+
+/** An assessment that ran: what it kept, and what it left waiting for a human. */
+export interface AfterCommitContradictionEvaluated {
+  /** The engine ran to a result. The lists beside this are its judgement, and empty means CLEAR. */
+  readonly status: "evaluated";
   /** Every finding the assessment kept. An empty list means assessed and CLEAR. */
   readonly findings?: readonly AfterCommitContradictionFinding[];
   /** The open blocks of its grave judgements; empty when nothing is waiting for a human. */
   readonly openBlocks?: readonly AfterCommitContradictionBlock[];
+}
+
+/**
+ * An assessment that produced no judgement, and the cause class that stopped it.
+ *
+ * Deliberately NOT `evaluated` with empty lists: that spelling is a verified clear, and a panel that
+ * rendered this state as "sin contradicciones (verificado)" would be publishing a judgement nobody
+ * made. `reason` is bounded to one line and never carries vendor text or a stack.
+ */
+export interface AfterCommitContradictionFailure {
+  /** No judgement exists: the engine could not run, or could not complete. */
+  readonly status: "failed";
+  /** One bounded line naming the cause class (`credentials`, `timeout`, `provider-error`, ...). */
+  readonly reason: string;
 }
 
 /**

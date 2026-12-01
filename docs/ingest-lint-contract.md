@@ -1163,8 +1163,8 @@ completeness claim**, and a client holding only a page reads the state it belong
 **`byDimension[d].contradictions`, exactly as measured:**
 
 The SEMANTIC contradictions one dimension's post-commit assessment judged, on a member of their own
-beside the counts and never inside them. `JobContradictionState` is `{ questions, reported,
-omittedCount }` (`packages/wiki/src/services/ingest/jobs/types.ts`).
+beside the counts and never inside them. `JobContradictionState` is `{ status, reason?, questions,
+reported, omittedCount }` (`packages/wiki/src/services/ingest/jobs/types.ts`).
 
 - **Why it is not a bucket of `findingsByThreat`.** The two sets are DISJOINT: the deterministic
   findings come from `lintKgStack` over the stored graph, and a judged contradiction comes from the
@@ -1185,10 +1185,20 @@ omittedCount }` (`packages/wiki/src/services/ingest/jobs/types.ts`).
   (`MAX_FINDINGS_PER_DIMENSION`, `lint-findings.ts`) with `omittedCount` beside it and `0` when
   nothing was dropped. Ordering is threat descending, then `rule`, then `subject`, all by code unit,
   and it happens BEFORE the cap for the reason the findings page documents.
+- **`status` says WHETHER the engine ran, and it is the only thing that does.** `evaluated` means the
+  assessment ran to a result: empty `questions` and `reported` there are a VERIFIED clear, and that is
+  the sentence a panel renders. `failed` means no judgement exists, the two lists are empty because
+  nothing was judged, and `reason` carries ONE bounded line naming the cause class (`credentials`,
+  `timeout`, `provider-error`, `budget-exhausted`, `assessment-failed`). Never a stack, never vendor
+  text: this record is rendered and never deleted (`assessment-failure-cause.ts` states the rule).
+  "sin contradicciones (verificado)" and "no se pudo evaluar" are therefore two different sentences,
+  read off two different values.
 - **Absence is UNKNOWN, never zero and never clear.** `wiki.ingest_job.payload` is never deleted, so
-  an absent member means the record PREDATES the field, or no assessment ran (an unconfigured engine,
-  or a failed one). A present member with empty `questions` and `reported` is how this build says it
-  was "judged and consistent".
+  an absent member means the record PREDATES the field, or no assessment ran (an engine the
+  deployment never configured). A member written before `status` existed is the durability case:
+  PRESENT, carrying the lists, and with NO status — it reads UNKNOWN, never `evaluated`, never clear.
+  The guarantee "this job says whether the algorithm ran" covers records written from the commit that
+  added `status` on.
 - **The job SHOWS; it does not resolve.** Resolution stays where it was: `resolve_contradiction` and
   `resolve_contradiction_block` over MCP, with no HTTP route and no job action.
 - **The cost is paid ONCE per ingest.** The assessment bills a vendor at the compile, outside any

@@ -401,9 +401,9 @@ export interface DimensionLintState {
    * `wiki.ingest_job.payload` is never deleted, so a record written before this member existed is
    * read forever. An ABSENT `contradictions` therefore means ONE of two things and a reader must not
    * tell them apart by guessing: the record PREDATES the field, or no assessment ran on this run (an
-   * engine the deployment never configured, or an assessment that failed). Both are UNKNOWN. The
-   * spelling of "assessed and consistent" is a PRESENT member with empty `questions` and `reported`,
-   * which is a measurement nobody can mistake for silence.
+   * engine the deployment never configured). Both are UNKNOWN. The spelling of "assessed and
+   * consistent" is a PRESENT member with `status: "evaluated"` and empty `questions` and
+   * `reported`, which is a measurement nobody can mistake for silence.
    */
   readonly contradictions?: JobContradictionState;
 }
@@ -461,23 +461,12 @@ export interface JobContradictionQuestion extends JobContradictionFinding {
 }
 
 /**
- * One dimension's semantic contradictions, as the job record carries them.
+ * The two lists a contradictions member carries, whatever the engine managed to do.
  *
- * ## `questions` is uncapped and `reported` is capped, and the asymmetry is the specification
- *
- * The two lists answer two different questions about the same assessment, and only one of them is a
- * decision owed by a human. A `HIGH` is asked about one at a time, so its list is bounded by the
- * assessment itself and never by this record — see {@link JobContradictionQuestion}. A `MEDIUM` is
- * reported and never blocks, so it takes the same bound the deterministic page takes
- * ({@link DimensionFindingsPage}: 200, the only size bound `wiki.ingest_job.payload` has) with the
- * same `omittedCount` beside it.
- *
- * ## `omittedCount` is a measurement, and it counts `reported` only
- *
- * `0` means the cap dropped nothing from the reported list. It never counts a question, because no
- * question is ever dropped.
+ * Present on EVERY arm — empty on a failed one — so a panel that renders the lists needs no branch: it
+ * is `status` that says whether an empty list is a verified clear or a graph nobody looked at.
  */
-export interface JobContradictionState {
+interface JobContradictionLists {
   /** One entry per `HIGH` the assessment kept, uncapped, in the assessment's own order. */
   readonly questions: readonly JobContradictionQuestion[];
   /** The non-grave contradictions, ordered and capped like a findings page. */
@@ -485,6 +474,53 @@ export interface JobContradictionState {
   /** How many the cap dropped from `reported`; `0` when it dropped none. */
   readonly omittedCount: number;
 }
+
+/**
+ * One dimension's semantic contradictions, as the job record carries them, and WHETHER they were
+ * judged at all.
+ *
+ * ## `questions` is uncapped and `reported` is capped, and the asymmetry is the specification
+ *
+ * The two lists answer two different questions about the same assessment, and only one of them is a
+ * decision owed by a human. A `HIGH` is asked about one at a time, so its list is bounded by the
+ * assessment itself and never by this record — see {@link JobContradictionQuestion}. A `MEDIUM` is
+ * reported and never blocks, so it takes the same bound the deterministic page takes
+ * ({@link DimensionFindingsPage}: 1000, the only size bound `wiki.ingest_job.payload` has) with the
+ * same `omittedCount` beside it.
+ *
+ * ## `omittedCount` is a measurement, and it counts `reported` only
+ *
+ * `0` means the cap dropped nothing from the reported list. It never counts a question, because no
+ * question is ever dropped.
+ *
+ * ## Three arms, and the third one is AGE, not a state this build writes
+ *
+ * `evaluated` means the engine RAN: empty lists there are a verified clear, and that is the sentence
+ * a panel renders for them. `failed` means no judgement exists and `reason` names the cause class
+ * (`credentials`, `timeout`, `provider-error`, `budget-exhausted`, `assessment-failed`) in one
+ * bounded line — never a stack, never vendor text, because this record is rendered and kept forever.
+ * The third arm is the durability fact: a member written BEFORE `status` existed carries the lists
+ * and NO status, and it reads **UNKNOWN** — never `evaluated`, never clear. The guarantee "this job
+ * says whether the algorithm ran" applies to records written from that commit on; what an older
+ * record owes a reader is this silence, spelled as absence so nobody has to guess what it meant.
+ */
+export type JobContradictionState =
+  | (JobContradictionLists & {
+      /** The engine ran to a result. Empty lists here mean VERIFIED clear, never "not looked at". */
+      readonly status: "evaluated";
+      readonly reason?: never;
+    })
+  | (JobContradictionLists & {
+      /** No judgement exists: the engine could not run, or could not complete. */
+      readonly status: "failed";
+      /** One bounded line naming the cause class. Required when `status` is `failed`. */
+      readonly reason: string;
+    })
+  | (JobContradictionLists & {
+      /** ABSENT on a record written before this member carried a status: UNKNOWN, never clear. */
+      readonly status?: undefined;
+      readonly reason?: never;
+    });
 
 /**
  * One finding, in the shape a LIST needs: what it is, how grave, where, and the sentence.

@@ -62,7 +62,12 @@ function assessed(
   findings: readonly AfterCommitContradictionFinding[],
   openBlocks: readonly { token: string; findingId: string }[] = [],
 ): AfterCommitContradictionOutcome {
-  return { dimension: "kg", findings, openBlocks };
+  return { dimension: "kg", status: "evaluated", findings, openBlocks };
+}
+
+/** One dimension's assessment that could NOT run, with the cause class as the engine reported it. */
+function notAssessed(reason: string): AfterCommitContradictionOutcome {
+  return { dimension: "kg", status: "failed", reason };
 }
 
 /** One dimension's lint state, as a value, so a case never does arithmetic on `undefined`. */
@@ -220,6 +225,40 @@ describe("the reported list takes the deterministic page's cap", () => {
     expect(subjects).toEqual([...subjects].sort());
     expect(state?.reported[0]?.subject).toBe("subject-of-kgf_medium_0");
   }, 30_000);
+});
+
+describe("the record says WHETHER the engine ran, and never conflates the two empty answers", () => {
+  it("carries `status: evaluated` with empty lists when the engine ran and found nothing", async () => {
+    // The scripted engine judged the diff and kept nothing: the "sin contradicciones (verificado)"
+    // case, which is a MEASUREMENT and must be readable as one.
+    const state = kgOf(await contradictionRecordOf([])).contradictions;
+
+    expect(state).toBeDefined();
+    expect(state?.status).toBe("evaluated");
+    // Empty lists AND the status that says the emptiness was verified.
+    expect(state?.questions).toEqual([]);
+    expect(state?.reported).toEqual([]);
+    expect(state?.omittedCount).toBe(0);
+  }, 30_000);
+
+  it("carries `status: failed` and the cause class when the assessment could not run", async () => {
+    const reason = "credentials: the provider refused the credential";
+    const lint = lintOf(
+      jobOf(await runJob([dimensionNamed("wiki"), dimensionNamed("kg", { contradictions: notAssessed(reason) })])),
+    );
+
+    const state = kgOf(lint).contradictions;
+    expect(state, JSON.stringify(kgOf(lint))).toBeDefined();
+    // THE DISTINCTION THIS MEMBER EXISTS FOR: the same two empty lists as a clear graph, and a status
+    // that says they are not one.
+    expect(state?.status).toBe("failed");
+    expect(state?.reason).toBe(reason);
+    expect(state?.questions).toEqual([]);
+    expect(state?.reported).toEqual([]);
+    // Two different sentences on screen, from two different values.
+    expect(state?.status).not.toBe("evaluated");
+  }, 30_000);
+
 });
 
 describe("the counts keep their meaning, and contradictions stay outside them", () => {
