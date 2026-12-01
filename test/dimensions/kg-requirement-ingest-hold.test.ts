@@ -1,26 +1,28 @@
 /**
  * @file test/dimensions/kg-requirement-ingest-hold.test.ts
- * @description S1, S2 and S3 of `odd/tasks/wiki-hold-structural-refusal.md`: what the WIKI ingest
- * does with the `HIGH` a DETERMINISTIC rule reports over an unmet requirement the Stack declares.
+ * @description S1, S2 and S3 of `odd/tasks/wiki-hold-structural-refusal.md`, RE-BASED by
+ * `odd/tasks/kg-compile-phase.md` S8.a option (ii): what a `HIGH` deterministic finding over an unmet
+ * requirement the Stack declares now does to a run.
  *
- * ## What the door used to answer, and what it answers now
+ * ## What the door used to answer, and what it answers after the compile moved
  *
- * The KG compile route refuses a structural finding tokenlessly (`odd/tasks/ontology-cardinality-
- * requirements.md` S7): the write is rolled back and there is nothing to resolve. The wiki door used
- * to mint a `res_` token for that SAME finding while also rolling both dimensions back, which
- * promised a stored record that did not exist — justifying it replayed the wiki artifact, published
- * the page, and left the graph rows unwritten, so the Stack still violated its declaration.
+ * The premise this file was written on was "a structural finding refuses the WIKI INGEST". The graph
+ * write moved out of the ingest transaction (`kg-compile-phase.md` S3.b) and the gate moved with the
+ * work (S8.a, option (ii)), so that premise is gone BY DECISION: the ingest is never refused, the
+ * SOURCE stays stored, and it is the COMPILE that refuses -- rolling back its own graph and nothing
+ * else.
  *
- * A held block therefore requires a PERSISTED JUDGEMENT (`tier: "provider-judgement"`), and a
- * finding a deterministic rule derived from stored rows gets the structural refusal instead: no
- * token, no pending record, nothing written. That is what these cases observe.
+ * What survives unchanged is the property the original cases were really about: a structural HIGH
+ * mints NO `res_` token, because there is no stored judgement a justify could replay. The token was
+ * never the ingest's to mint; it is the compile's refusal that has no answer surface, and this file
+ * now asserts that on the refusal that exists.
  *
  * ## Why the factory the coordinator holds is the PRODUCTION one
  *
- * Nothing is injected at the verdict: the graph dimension's shipped `commit` runs the real
- * `writeGraph` and the real whole-Stack lint on the coordinator's own transaction, so the finding is
- * the one `kg.relationship-required-missing` derives. Only `prepare` is replaced, because that is
- * where the provider spend lives. And the hold hook is the ingest service's own shape
+ * Nothing is injected at the verdict: the graph dimension's shipped `compile` runs the real graph write
+ * and the real whole-Stack lint on its own transaction, so the finding is the one
+ * `kg.relationship-required-missing` derives. Only `prepare` is replaced, because that is where the
+ * provider spend lives. And the hold hook is the ingest service's own shape
  * (`holdPendingResolution`, built here over `createPendingResolution`) rather than a recorder, so
  * "no pending record was written" is a fact about the store a justify would read.
  */
@@ -220,73 +222,63 @@ async function fingerprintOf(harness: KgPostgresHarness): Promise<readonly strin
 }
 
 /**
- * Drive one ingest of the declared-and-violating world and answer its refusal.
+ * Drive one ingest of the declared-and-violating world and answer its outcome.
+ *
+ * The run must NOT throw: a refused compile is not a failed ingest (S6), and the whole point of the
+ * decision this file was re-based on is that the stored source survives the refusal. A throw here is
+ * the regression.
  *
  * @param root - Scratch project root the pending records would live under.
  * @param harness - The provisioned Stack.
- * @returns The refusal, narrowed, so the cases assert on the payload rather than on a string.
- * @throws When the run did NOT refuse, which is the failure every case here exists for.
+ * @returns The outcome, so a case can read both halves off it.
  */
-async function structuralRefusal(root: string, harness: KgPostgresHarness): Promise<IngestBlockedByThreat> {
+async function refusedCompile(
+  root: string,
+  harness: KgPostgresHarness,
+): Promise<Awaited<ReturnType<typeof ingestDimensions>>> {
   const wiki = createWikiStoreDimension({ db: harness.db, stackId: harness.stackId, root });
-  const settled = await ingestDimensions(
+  return await ingestDimensions(
     harness.db,
     harness.stackId,
     INPUT,
     [wiki, graphDimension(harness)],
     { holdForReview: holding(root) },
-  ).then(
-    () => undefined,
-    (error: unknown) => error,
   );
-  if (!(settled instanceof IngestBlockedByThreat)) {
-    throw new Error(`expected an IngestBlockedByThreat, received ${String(settled)}`);
-  }
-  return settled;
 }
 
-describe("S2 — a structural finding at the wiki door mints no token", () => {
-  it("refuses with no pending payload, and writes neither rows nor a pending record", async () => {
+describe("S2, re-based — a structural finding refuses the COMPILE and mints no token", () => {
+  it("leaves the source stored, the graph absent, and no pending record behind", async () => {
     await withStack("kg-requirement-refusal", async (harness) => {
       await declare(harness);
       const root = await mkdtemp(path.join(tmpdir(), "kgreq-refusal-"));
       try {
         const before = await fingerprintOf(harness);
-        const blocked = await structuralRefusal(root, harness);
+        const outcome = await refusedCompile(root, harness);
 
-        // The token is the whole decision: this finding has no stored record to name, so a
-        // `res_` token would promise something a justify cannot deliver.
-        expect(blocked.pending?.token).toBeUndefined();
-        expect(blocked.pending).toBeUndefined();
-        // The sentence names the rule, its subject and every exit a client has.
-        expect(blocked.message).toContain(RULE);
-        expect(blocked.message).toContain("checkout");
-        expect(blocked.message).toContain("ontology declaration");
-        expect(blocked.message).toContain("accept_finding");
-        // Both dimensions rolled back: no entity row and a byte-identical Stack fingerprint.
+        // THE INGEST WAS NOT REFUSED: the run returned, and its dimension report says the write landed.
+        const kgRun = outcome.dimensionRuns.find((entry) => entry.name === "kg");
+        expect(kgRun?.state).toBe("committed");
+        // THE COMPILE WAS: one entry, failed, naming the rule the declaration's violation reaches.
+        expect(outcome.dimensionCompiles).toHaveLength(1);
+        expect(outcome.dimensionCompiles?.[0]).toMatchObject({
+          name: "kg",
+          state: "failed",
+          error: expect.stringContaining(RULE),
+        });
+        // THE SURVIVAL ASSERTION, and it is only honest across two transactions: the SOURCE is stored
+        // (`wiki.source_documents` is the ingest's row) while not one graph row exists. Asserting a
+        // surviving `stack_documents` here would assert the coupling this feature removed -- that table
+        // is the graph's own registration row, written inside the compile's transaction.
+        const sources = await harness.db.execute<{ n: number }>(sql`
+          select count(*)::int as n from wiki.source_documents where stack_id = ${harness.stackId}
+        `);
+        expect((sources[0] as { n?: number } | undefined)?.n).toBe(1);
+        // The graph half is byte-identical to before the run: no entity, no document, no evidence row.
         expect(await entitiesStored(harness)).toBe(0);
         expect(await fingerprintOf(harness)).toEqual(before);
-        // And the hold hook was never reached, so the store holds no record to list.
+        // And the hold hook was never reached, so the store holds no record to list: a structural
+        // cause has no stored judgement behind it, which is the property the token rule encodes.
         expect(await listPendingResolutions(root)).toEqual([]);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    });
-  }, 120_000);
-
-  it("leaves no token a client could resolve, so the publish path is unreachable", async () => {
-    await withStack("kg-requirement-unresolvable", async (harness) => {
-      await declare(harness);
-      const root = await mkdtemp(path.join(tmpdir(), "kgreq-unresolvable-"));
-      try {
-        const blocked = await structuralRefusal(root, harness);
-
-        // S3 from the other side: justifying is the ONLY publish path a blocked wiki ingest has,
-        // and it is entered by a token. With no record there is no token, so no client can reach
-        // the commit that would publish a page the graph dimension never wrote.
-        expect(blocked.verdict.decision).toBe("review");
-        expect(await listPendingResolutions(root)).toEqual([]);
-        expect(await entitiesStored(harness)).toBe(0);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
