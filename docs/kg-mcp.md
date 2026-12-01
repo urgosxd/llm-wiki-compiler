@@ -420,11 +420,12 @@ axiom or invokes a reasoner, so the value claimed a capability this system never
 is exactly the invented field the `x-source` pin forbids elsewhere. `jev` named a library rather
 than a reasoning system, and it folds into `semantic`.
 
-**Which engines exist today, and nothing more.** Six rules answer `deterministic` and say so —
-A5 orphan (`packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:130`), A6 missing relation
+**Which engines exist today, and nothing more.** Seven rules answer `deterministic` and say so —
+A5's two, the orphan and the rejected-only state (`packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:244`,
+`:272`), A6 missing relation
 (`packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:268`), A8's two rules and A10's two
 (`packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:108`,
-`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:125`) — and all six are
+`packages/llmwiki-kg/ts/src/core/lint/graph-cycles.ts:125`) — and all seven are
 `closed-world`, because every one of them treats a row nobody stored as a defect. A9 answers
 `deterministic` too (`packages/llmwiki-kg/ts/src/core/rdf/rules.ts:85`), `closed-world` as well,
 because a shape over the same declaration is the same engine expressed another way.
@@ -450,17 +451,19 @@ the **wide** graph — every ontology verdict class — and every label says so
 `packages/llmwiki-kg/ts/src/core/lint/type-consistency-axis.ts:68-70`), which is the same
 position the health report takes.
 
-**The eight rules, with the severity and the engine each ships.** One of these eight ships
+**The nine rules, with the severity and the engine each ships.** One of these nine ships
 `error`: `kg.relationship-required-missing`, which DECLARES its threat as `HIGH` because a Stack that
 does not meet a count its own declaration states refuses every compile until it does. The other
-seven are read-only: the three `warning`s describe a graph the declaration cannot describe, and the
-four `info`s are observations an agent can act on without a defect to name. The package's other
+eight are read-only: four `warning`s — three describing a graph the declaration cannot describe, and
+one naming connections the declaration refused — and four `info`s, observations an agent can act on
+without a defect to name. The package's other
 `error` rule is `kg.semantic-contradiction` — tier `provider-judgement`, the contradiction engine's —
 and it is not one of these eight; the rule-registry paragraph below names it.
 
 | Rule id | Severity | Engine | Class | Fires when | Declared at |
 | --- | --- | --- | --- | --- | --- |
-| `kg.orphan-entity` | `info` | `deterministic` | `entity` | an entity has no relationship row naming it on either side | `packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:59`, `:117-132` |
+| `kg.orphan-entity` | `info` | `deterministic` | `entity` | an entity has no relationship row naming it on either side | `packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:81`, `:231-247` |
+| `kg.orphan-entity-rejected-only` | `warning` | `deterministic` | `entity` | at least one relationship row names the entity and not one of them carries the `accepted` verdict, so its only connections are claims this ontology refused | `packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts:90`, `:261-277` |
 | `kg.missing-relation` | `info` | `deterministic` | `relationship` | two entities share a source chunk and no relationship connects them; one finding per pair per chunk | `packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:57`, `:253-270` |
 | `kg.type-undeclared` | `warning` | `deterministic` | the class of the value | a stored `type` is not declared in the index ontology | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:75`, `:191-200` |
 | `kg.type-unused` | `info` | `deterministic` | the class of the declaration | a declared type has no row using it | `packages/llmwiki-kg/ts/src/core/lint/type-consistency.ts:78`, `:210-219` |
@@ -550,7 +553,7 @@ vanished into a counter would be the dropped-row failure this projection exists 
 That id is deliberately not A9's: a caller filtering on `kg.relationship-domain-range` must be
 able to see that a coverage diagnostic is not a verdict about its declaration. It is a served
 finding like any other, so `accept_finding` records a decision about it: the rule registry
-classifies all twelve rules the lint can fire — this diagnostic, `kg.relationship-cycle`, the
+classifies all thirteen rules the lint can fire — this diagnostic, `kg.relationship-cycle`, the
 declared-requirement rule and the `kg.semantic-contradiction` the contradiction engine reports
 included — and the acceptance is keyed
 by finding id, so a rule whose subject names no stored row
@@ -643,16 +646,16 @@ transaction: the advisory lock is `pg_advisory_xact_lock` taken as that transact
 statement, so the lock and the insert are one handle and therefore one DSN by construction. The
 answer is `outcome: "accepted"`, and the detector never learns of it.
 
-**All nine rules the registry names are accept-capable, and a rule outside them is still refused
+**All thirteen rules the registry names are accept-capable, and a rule outside them is still refused
 by name.** The acceptance is keyed by finding id, so it needs no row to land on; what the rule
 registry records is which row anchor a rule would have needed — for `kg.relationship-cycle` a
 cycle key over the edges of a type the declaration calls acyclic, for
 `kg.relationship-unattributed-result` the focus node of a result this projection could not resolve,
-neither of which any single row carries. It is a total map over the nine rule constants — a rule
+neither of which any single row carries. It is a total map over the thirteen rule constants — a rule
 added to that union without an entry is a compile error
 (`packages/llmwiki-kg/ts/src/mcp/accept-finding.ts:210`) — and the totality is guarded by a test
 and not by that union alone: a case derives the exported `KG_*_RULE` constants from the package's
-own sources and requires the registry's keys to be exactly that set, so a tenth rule nobody
+own sources and requires the registry's keys to be exactly that set, so a fourteenth rule nobody
 registers fails at build time instead of refusing a served finding. A rule id the registry does not
 classify still answers `unsupported_finding_rule:<rule>` (`:135-137`) rather than being stored in
 silence. That guard sits on the registry and not on the report for one reason: a lint rule that
@@ -666,7 +669,7 @@ The refusals that remain, each an exact token with its own named constant
 | `finding_not_found` | no finding in this Stack's recomputed report carries the id — the data moved, or the id came from another Stack |
 | `malformed_finding_id:<id>` | the value is not a `kgf:` id and sixteen lowercase hex characters, so no finding could ever have carried it |
 | `unsupported_finding_rule:<rule>` | the finding matched a rule id the anchor registry does not classify — no rule the lint fires is in that state today, and the totality case above keeps it that way |
-| `subject_ambiguous` | the one row-anchored rule, `kg.orphan-entity`, names a subject that zero rows or more than one carry |
+| `subject_ambiguous` | a row-anchored rule — `kg.orphan-entity` and its rejected-only sibling, whose subjects are entity names — names a subject that zero rows or more than one carry |
 
 **The id is derived from the finding's own content, and nothing stores it.** `findingId` is
 `kgf:` plus the first sixteen hex characters of the sha256 over the canonical JSON array

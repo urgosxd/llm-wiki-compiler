@@ -28,13 +28,14 @@
  * ## Why it is observed as well as declared
  *
  * A constant can still drift from an emitted finding if a builder stops consuming it, so each of the
- * ten rows is ALSO compared against a real finding: the pure builders A9, the shapes adapter and the
- * cardinality rule publish, A6's builder over a pair that needs no store to name, the four rules a
- * stored fixture provokes, and the contradiction rule's own finding. Nine of the ten rows are
- * declared by their own constants; the tenth is the contradiction rule, whose severity and threat
- * are DERIVED from the model's band and confidence rather than written down, so its row is read from
- * the finding its own builder composes — `findingOf`, the same function production calls for every
- * pair the gate keeps — and asserted here beside the nine.
+ * eleven rows is ALSO compared against a real finding: the pure builders A9, the shapes adapter and
+ * the cardinality rule publish, A6's builder over a pair that needs no store to name, the four rules
+ * a stored fixture provokes, the entity state the orphan detector's second rule reports over a
+ * refused edge, and the contradiction rule's own finding. Ten of the eleven rows are declared by
+ * their own constants; the eleventh is the contradiction rule, whose severity and threat are DERIVED
+ * from the model's band and confidence rather than written down, so its row is read from the finding
+ * its own builder composes — `findingOf`, the same function production calls for every pair the gate
+ * keeps — and asserted here beside the ten.
  */
 import { threatOf } from "@repo/foundation";
 import type { Threat } from "@repo/foundation";
@@ -81,6 +82,10 @@ import {
   missingRelationFinding,
 } from "./missing-relation.js";
 import {
+  KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
+  KG_ORPHAN_ENTITY_REJECTED_ONLY_SEVERITY,
+  KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT,
+  KG_ORPHAN_ENTITY_REJECTED_ONLY_TIER,
   KG_ORPHAN_ENTITY_RULE,
   KG_ORPHAN_ENTITY_SEVERITY,
   KG_ORPHAN_ENTITY_THREAT,
@@ -120,11 +125,12 @@ const DECLARATION = {
   acyclicRelationshipTypes: [TYPE],
 };
 
-/** The ten rules the census covers, each id named by the constant its own module exports. */
+/** The eleven rules the census covers, each id named by the constant its own module exports. */
 const ALL_RULES: readonly string[] = [
   KG_MISSING_RELATION_RULE,
   KG_ONTOLOGY_ACYCLICITY_RULE,
   KG_ORPHAN_ENTITY_RULE,
+  KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
   KG_RELATIONSHIP_CYCLE_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
   KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
@@ -179,6 +185,11 @@ const CENSUS: Readonly<Record<string, CensusEntry>> = {
     KG_ORPHAN_ENTITY_SEVERITY,
     KG_ORPHAN_ENTITY_TIER,
     KG_ORPHAN_ENTITY_THREAT,
+  ),
+  [KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE]: declared(
+    KG_ORPHAN_ENTITY_REJECTED_ONLY_SEVERITY,
+    KG_ORPHAN_ENTITY_REJECTED_ONLY_TIER,
+    KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT,
   ),
   [KG_RELATIONSHIP_CYCLE_RULE]: declared(
     KG_RELATIONSHIP_CYCLE_SEVERITY,
@@ -237,14 +248,14 @@ function contradictionFinding(): KgFinding {
 }
 
 /**
- * The whole table: the nine declared rows, plus the row read from the contradiction rule.
+ * The whole table: the ten declared rows, plus the row read from the contradiction rule.
  *
  * The added rule's row is read from the finding its builder composed rather than from a constant
  * because the rule derives its severity and threat from the judgement it was handed. It is not a
  * literal either: the row in this table is what the rule emitted, and the expectation about it is
- * asserted beside the eight.
+ * asserted beside the ten.
  *
- * @returns The ten rows, keyed by rule id.
+ * @returns The eleven rows, keyed by rule id.
  */
 function censusRows(): Readonly<Record<string, CensusEntry>> {
   const added = contradictionFinding();
@@ -282,6 +293,23 @@ function requiredPairFinding(): KgFinding {
 }
 
 /**
+ * The findings the rejected-only rule emits for one Stack whose only edge is refused.
+ *
+ * The observed half of the eleventh row, and it needs a STORE: the state that rule names is "edges
+ * exist and none was accepted", which no builder can be handed without rows.
+ *
+ * @returns The findings of that rule, over two entities one refused edge names on both sides.
+ */
+async function rejectedOnlyFindings(): Promise<readonly KgFinding[]> {
+  return await withKgAxisFixture("rule-tier-census-rejected-only", async (fixture) => {
+    const ids = await fixture.entities([{ name: "service a" }, { name: "service b" }]);
+    await fixture.relationships([ids[0] ?? "", ids[1] ?? ""], [[TYPE, 0, 1, "rejected"]]);
+    const findings = (await lintKgStack(fixture.db, fixture.stackId)).findings;
+    return findings.filter((finding) => finding.rule === KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE);
+  });
+}
+
+/**
  * Lint one Stack holding an orphan, an undeclared type, an unused declared type and a cycle.
  *
  * @returns Every finding the composed lint reported over those rows.
@@ -304,6 +332,7 @@ const UNTIERED_RULES: readonly string[] = [
   KG_MISSING_RELATION_RULE,
   KG_ONTOLOGY_ACYCLICITY_RULE,
   KG_ORPHAN_ENTITY_RULE,
+  KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
   KG_TYPE_UNDECLARED_RULE,
@@ -323,8 +352,8 @@ function untieredRules(rows: Readonly<Record<string, CensusEntry>>): readonly st
     .sort();
 }
 
-describe("the KG rule census — ten rules, each row read from the code that emits it", () => {
-  it("covers exactly the ten rules, and pins every column of the table", async () => {
+describe("the KG rule census — eleven rules, each row read from the code that emits it", () => {
+  it("covers exactly the eleven rules, and pins every column of the table", async () => {
     const rows = censusRows();
     expect(Object.keys(rows).sort()).toEqual([...ALL_RULES].sort());
     // The table stated as counts, one column at a time: a SEVERITY, TIER or THREAT that moved in ANY
@@ -344,9 +373,12 @@ describe("the KG rule census — ten rules, each row read from the code that emi
     // right below names them so the zero cannot be read as an oversight.
     expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([2, 1, 0]);
     expect(untieredRules(rows)).toEqual(UNTIERED_RULES);
-    expect([count("error"), count("warning"), count("info")]).toEqual([2, 4, 4]);
+    // The fifth `warning` is `kg.orphan-entity-rejected-only`: an orphan is an observation and
+    // stays `info`, while an entity whose every edge the ontology refused is a connection the
+    // graph claims and its own declaration denies.
+    expect([count("error"), count("warning"), count("info")]).toEqual([2, 5, 4]);
     expect([count("deterministic"), count("provider-judgement"), count("derived-view")]).toEqual([
-      9, 1, 0,
+      10, 1, 0,
     ]);
   });
 
@@ -420,5 +452,14 @@ describe("the census as observed — every builder and a real lint agree with th
       tier: "provider-judgement",
       threat: "HIGH",
     });
+  });
+});
+
+describe("the census as observed — the rejected-only state, read off a stored refused edge", () => {
+  it("reports the rule with the row it declares, over both endpoints of one refused edge", async () => {
+    const observed = await rejectedOnlyFindings();
+    // One refused edge names both of its endpoints, so both entities are in the third state.
+    expect(observed).toHaveLength(2);
+    for (const finding of observed) expect(entryOf(finding)).toEqual(CENSUS[finding.rule]);
   });
 });

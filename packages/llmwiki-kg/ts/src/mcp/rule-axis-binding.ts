@@ -47,14 +47,17 @@
  * No sixth site exists: `core/lint/duplicate-entity-axis.ts` and
  * `core/lint/type-composition-axis.ts` declare no rule id at all, and the one remaining rule
  * filter in the package (`routes/ingest/compile-verdict-refusal-fixtures.ts:263`) builds a
- * fixture, not an axis. The three rules left over are the absences below.
+ * fixture, not an axis. The rules left over are the absences below, each with its reason.
  *
  * Read-only data: no statement, no handle, nothing that can differ between two runs.
  */
 import { MISSING_RELATION_AXIS, ORPHAN_ENTITY_AXIS } from "../core/lint/axis-identity.js";
 import { GRAPH_CYCLES_AXIS } from "../core/lint/cycle-axis.js";
 import { KG_MISSING_RELATION_RULE } from "../core/lint/missing-relation.js";
-import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
+import {
+  KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
+  KG_ORPHAN_ENTITY_RULE,
+} from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../core/lint/relationship-consistency.js";
 import { RELATIONSHIP_CONSISTENCY_AXIS } from "../core/lint/relationship-consistency-axis.js";
 import {
@@ -108,7 +111,7 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * `Record<RuleId, …>` rather than a `Partial`, so a new rule id is a compile error here until its
  * axis or its absence is declared.
  *
- * The six absences carry the reasons S2 requires, and each is grounded in the emitting code:
+ * The absences carry the reasons S2 requires, and each is grounded in the emitting code:
  *
  * `kg.relationship-unattributed-result` is emitted by the shapes adapter over a result it could
  * not resolve — the builder is `core/rdf/rules.ts:132` and the results are folded into
@@ -148,9 +151,30 @@ export type RuleAxisBinding = AxisBinding | AbsenceBinding;
  * the second names one entity, but the disagreement is with the catalog's definition of its class,
  * so the row it names is the thing to RECLASSIFY rather than a population an axis counts beside a
  * declaration.
+ *
+ * `kg.orphan-entity-rejected-only` is emitted by the SAME detector as `kg.orphan-entity`
+ * (`core/lint/orphan-entity.ts`) and is deliberately NOT counted into `A5-orphan-entity`: that
+ * record's numerator is the findings of the orphan rule and nothing else
+ * (`core/lint/orphan-entity-axis.ts`, the `finding.rule === KG_ORPHAN_ENTITY_RULE` filter), and
+ * its served population label states the question as entities "checked for a relationship row on
+ * either side" (`core/lint/axis-identity.ts`). This rule's subjects each carry at least one such
+ * row, so adding them to that count would silently redefine a record the health report already
+ * serves — a second answer to a question nobody asked. An axis of its own would need a population
+ * of "entities whose edges were all refused", which no shipped record measures.
  */
 export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
   [KG_ORPHAN_ENTITY_RULE]: { kind: "axis", axis: ORPHAN_ENTITY_AXIS },
+  [KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE]: {
+    kind: "absence",
+    reason:
+      "it is the same detector's SECOND state (core/lint/orphan-entity.ts, one read whose where " +
+      "clause is the existence test and whose select list discriminates the two rules), and " +
+      "A5-orphan-entity counts the findings of kg.orphan-entity alone " +
+      "(core/lint/orphan-entity-axis.ts, the rule filter) beside a population label that states " +
+      "the question as 'checked for a relationship row on either side' " +
+      "(core/lint/axis-identity.ts) — every subject of this rule carries at least one such row, so " +
+      "counting it into that numerator would redefine a record the health report already serves",
+  },
   [KG_MISSING_RELATION_RULE]: { kind: "axis", axis: MISSING_RELATION_AXIS },
   [KG_RELATIONSHIP_DOMAIN_RANGE_RULE]: { kind: "axis", axis: RELATIONSHIP_CONSISTENCY_AXIS },
   [KG_TYPE_UNDECLARED_RULE]: { kind: "axis", axis: TYPE_UNDECLARED_AXIS },

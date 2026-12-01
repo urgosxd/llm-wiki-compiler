@@ -496,7 +496,8 @@ selection, reached from `:599`.
 | id literal | source |
 |---|---|
 | `"kg.missing-relation"` | `packages/llmwiki-kg/ts/src/core/lint/missing-relation.ts:65` |
-| `"kg.orphan-entity"` | `core/lint/orphan-entity.ts:62` |
+| `"kg.orphan-entity"` | `core/lint/orphan-entity.ts:81` |
+| `"kg.orphan-entity-rejected-only"` | `core/lint/orphan-entity.ts:90` |
 | `"kg.type-undeclared"` | `core/lint/type-consistency.ts:88` |
 | `"kg.type-unused"` | `core/lint/type-consistency.ts:91` |
 | `"kg.ontology-acyclicity-undeclared"` | `core/lint/type-consistency.ts:100` |

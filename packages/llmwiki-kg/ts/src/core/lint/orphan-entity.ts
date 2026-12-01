@@ -1,16 +1,17 @@
 /**
  * @file packages/llmwiki-kg/ts/src/core/lint/orphan-entity.ts
- * @description A5's detector: every entity row of one Stack that no relationship row of the same
- * Stack names on EITHER side, reported as one finding per orphan naming the entity.
+ * @description A5's detector: every entity row of one Stack that no ACCEPTED relationship row of
+ * the same Stack names on EITHER side, reported as one finding per entity — the orphan rule when
+ * no row names it at all, the rejected-only rule when every row naming it was refused.
  *
  * ## Why this is a port and not a second idea
  *
  * The health report already answers this question as `A5-orphan-entity`, and this detector is now
- * its only home: the predicate — the `not exists` over `ontology_relationships` on both endpoint
- * columns, scoped to the same Stack — is the definition of an orphan, stated once. Only the OUTPUT
- * is new here: the report states a count with named items, the lint states findings, and the axis
- * record is re-derived from these findings rather than measured a second time (S7). One predicate,
- * one severity, one set of findings, one measurement.
+ * its only home: the predicate — the existence tests over `ontology_relationships` on both
+ * endpoint columns, scoped to the same Stack — is the definition of a connection, stated once.
+ * Only the OUTPUT is new here: the report states a count with named items, the lint states
+ * findings, and the axis record is re-derived from these findings rather than measured a second
+ * time (S7). One predicate, two rules over two states of it, one set of findings, one measurement.
  *
  * ## The two directions are the whole check
  *
@@ -21,31 +22,49 @@
  * down, turning every sink into an orphan while every source looks clean. The existence test
  * therefore takes a row on either side, and nothing else will do.
  *
- * ## Why neither side filters by verdict
+ * ## Why the verdict decides the STATE and never the population
  *
  * The graph reported here is the STORED graph: `ontology_entities` and `ontology_relationships`
- * as they are on disk, before any verdict filter. A refused row is a stored row, so an entity
- * whose only edge was refused is CONNECTED here and that refusal stays A4's finding; an entity
- * whose only problem is its own rejected verdict is still in this population and is an orphan
- * only when no row at all touches it. An axis that filtered its own population would put two
- * notions of "in the graph" into one report, and a reader could no longer tell which figure was
- * lying.
+ * as they are on disk. Every entity row of the Stack is the population, whatever its own verdict
+ * carries, and a refused edge is a stored edge — so the POPULATION has no verdict filter and must
+ * never grow one.
  *
- * ## Why the subject is the name, and why the severity is `info`
+ * What the verdict does decide is which of THREE mutually exclusive states an entity is in:
+ *
+ * 1. an `accepted` edge names it → connected, and the lint says nothing;
+ * 2. no edge names it at all → {@link KG_ORPHAN_ENTITY_RULE}, the orphan;
+ * 3. edges name it and NONE of them is accepted → {@link KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE}.
+ *
+ * Before the third state existed, the existence test asked only whether a row existed, so an
+ * entity whose every edge the ontology REFUSED was reported as connected — the graph claiming a
+ * connection out of facts its own ontology denies. The fix is not a filter on the population and
+ * not a redefinition of the orphan: it is a rule for the state that used to produce silence. The
+ * two rules PARTITION the entities no accepted edge names (state 2 is "no edge" and state 3 is
+ * "edges, none accepted"), so nothing falls in two states and nothing falls in none, and the
+ * orphan rule keeps reporting exactly the entities it always reported.
+ *
+ * ## Why the subject is the name, and why the two rules speak at two severities
  *
  * The name is what a reader recognizes and what an operator acts on; an opaque uuid would need a
  * second query to be useful, and the id is not part of the finding's identity anywhere in this
- * lint. The severity is `info` because an entity nothing links is an OBSERVATION, not a violation:
- * the graph is incomplete rather than wrong, and the health report's ruling on the same fact —
- * an observation, never a defect — is not re-litigated by giving it a louder voice here.
+ * lint. Both rules therefore take the entity's stored name as their subject.
  *
- * ## Why the message says "in this index"
+ * Their severities differ because their facts differ, and that is the whole reason the third state
+ * is a rule of its own. The orphan rule is `info`: an entity nothing links is an OBSERVATION — the
+ * graph is incomplete rather than wrong — and the health report's ruling on the same fact is not
+ * re-litigated by giving it a louder voice here. The rejected-only rule is `warning`: that graph
+ * CLAIMS a connection, and every stored fact under the claim is one the ontology refused. A reader
+ * who trusts it is misled, not merely under-informed. Neither rule declares a threat, so neither
+ * can reach the blocking class by being louder than the other.
+ *
+ * ## Why the messages scope the claim to this Stack
  *
  * The claim is about THIS Stack's rows. An edge stored under another Stack can name this Stack's
  * entity id, because the foreign key points at `ontology_entities(id)` and not at the
- * `(stack_id, id)` pair — and it must not count as a connection, which is why the predicate
- * carries `relationship.stack_id = entity.stack_id`. The message states the scope for the same
- * reason: a global claim would be false.
+ * `(stack_id, id)` pair — and it must not count as a connection, which is why both existence tests
+ * carry `relationship.stack_id = entity.stack_id`. The orphan's message states the scope as "in
+ * this index", and the rejected-only rule's as "this ontology": the declaration every refused row
+ * was judged against is the Stack's own, so either way a global claim is never made.
  *
  * Read-only and deterministic (S1): the statements are `select`s, and the result depends only on
  * the rows present.
@@ -62,6 +81,15 @@ import { sortFindings, type KgFinding, type KgSeverity, type KgTier } from "./fi
 export const KG_ORPHAN_ENTITY_RULE = "kg.orphan-entity";
 
 /**
+ * The third state's stable id: every edge naming this entity was refused by the ontology.
+ *
+ * Named as a variant of the orphan rule rather than as a new subject, because it is the same
+ * question — is this entity connected? — answered about a different set of rows, and the catalog's
+ * convention is `kg.<subject>-<qualifier>` (`kg.type-undeclared`, `kg.relationship-required-missing`).
+ */
+export const KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE = "kg.orphan-entity-rejected-only";
+
+/**
  * The severity A5's finding speaks at, and the ruling behind it: an OBSERVATION, not a violation.
  *
  * The graph is incomplete rather than wrong when nothing links an entity, and the health report's
@@ -73,6 +101,32 @@ export const KG_ORPHAN_ENTITY_SEVERITY: KgSeverity = "info";
 export const KG_ORPHAN_ENTITY_TIER: KgTier = "deterministic";
 
 /**
+ * The severity the rejected-only state speaks at, and the ruling behind it.
+ *
+ * An orphan is an OBSERVATION — the graph is incomplete — which is why that rule is `info` and
+ * stays `info`. This state is not incompleteness: the graph claims a connection and its own
+ * ontology denies every fact the claim rests on, so a reader who trusts the figure is MISLED
+ * rather than merely under-informed. That is the difference the two severities state, and it is
+ * fixed here, in the rule, like every other rule's severity: no caller chooses it.
+ *
+ * `info` was rejected for exactly that reason: this finding exists because silence was wrong.
+ */
+export const KG_ORPHAN_ENTITY_REJECTED_ONLY_SEVERITY: KgSeverity = "warning";
+
+/** The rejected-only rule's provenance: the stored verdicts decide it, reproducibly. */
+export const KG_ORPHAN_ENTITY_REJECTED_ONLY_TIER: KgTier = "deterministic";
+
+/**
+ * The threat the rejected-only rule writes, which is NONE.
+ *
+ * `warning` reaches no blocking class: `threatOf` answers only what a rule DECLARED
+ * (`packages/foundation/src/lint-threat.ts`), so this rule cannot refuse an ingest by being louder
+ * than the orphan rule. Typed `Threat | undefined` rather than omitted so the census reads the
+ * decision, and spread as the empty object for the reason A9's constant gives.
+ */
+export const KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT: Threat | undefined = undefined;
+
+/**
  * The threat A5 writes, which is NONE: `info` derives `LOW` through `threatForSeverity`.
  *
  * Typed `Threat | undefined` rather than omitted so the census reads the decision, and consumed by
@@ -81,25 +135,45 @@ export const KG_ORPHAN_ENTITY_TIER: KgTier = "deterministic";
 export const KG_ORPHAN_ENTITY_THREAT: Threat | undefined = undefined;
 
 /**
- * Name every entity of the Stack that no relationship row touches, on either side.
+ * One entity no ACCEPTED edge of the Stack names, and whether any edge names it at all.
+ *
+ * `connected` is the discriminator between the two rules: false is the orphan, true is the
+ * rejected-only state. It is read in the SAME statement as the filter, so the two findings can
+ * never disagree about which entities the population holds.
+ */
+interface UnacceptedEntity {
+  /** The entity's stored name. */
+  readonly name: string;
+  /** True when at least one LIVE edge names this entity on either side, whatever its verdict. */
+  readonly connected: boolean;
+}
+
+/**
+ * Name every entity of the Stack that no accepted relationship row touches, and say which of them
+ * any live edge names at all.
+ *
+ * The `where` clause is the ONE definition of the population these two rules partition: an entity
+ * no LIVE `accepted` edge names. The select list then asks the second question — does ANY live edge
+ * name it — and answers both states from one snapshot, so the partition cannot be broken by a write
+ * landing between two statements.
  *
  * `order by entity.name` so the row order PostgreSQL happens to return cannot reach the report
  * before the findings are sorted; the ordering inside SQL is the same courtesy the health module
- * pays its items. No verdict filter is applied, and the existence test names BOTH endpoint
- * columns of the SAME Stack. The existence test counts LIVE edges only, so the clause reaches
- * into the subquery too: a retired edge is not an edge.
+ * pays its items. Neither existence test filters by the ENTITY's verdict (the population is every
+ * row), both name BOTH endpoint columns of the SAME Stack, and both count LIVE edges only, so the
+ * clause reaches into each subquery too: a retired edge is not an edge.
  *
  * @param tx - Transaction or handle carrying the read.
  * @param stackId - The Stack whose entities are read; the population is that Stack's own.
- * @returns The orphaned entities' stored names, ascending.
+ * @returns Every entity no accepted edge names, ascending, with whether any edge names it.
  */
-async function readOrphanNames(tx: Database, stackId: string): Promise<readonly string[]> {
-  const rows = await tx.execute<{ name: string }>(sql`
-    select entity.name as name
-    from ontology_entities entity
-    where entity.stack_id = ${stackId}
-      ${retirementClause("entity")}
-      and not exists (
+async function readUnacceptedNames(
+  tx: Database,
+  stackId: string,
+): Promise<readonly UnacceptedEntity[]> {
+  const rows = await tx.execute<{ name: string; connected: boolean }>(sql`
+    select entity.name as name,
+      exists (
         select 1
         from ontology_relationships relationship
         where relationship.stack_id = entity.stack_id
@@ -108,10 +182,24 @@ async function readOrphanNames(tx: Database, stackId: string): Promise<readonly 
             relationship.from_entity_id = entity.id
             or relationship.to_entity_id = entity.id
           )
+      ) as connected
+    from ontology_entities entity
+    where entity.stack_id = ${stackId}
+      ${retirementClause("entity")}
+      and not exists (
+        select 1
+        from ontology_relationships relationship
+        where relationship.stack_id = entity.stack_id
+          ${retirementClause("relationship")}
+          and relationship.ontology_verdict = 'accepted'
+          and (
+            relationship.from_entity_id = entity.id
+            or relationship.to_entity_id = entity.id
+          )
       )
     order by entity.name, entity.id
   `);
-  return rows.map((row) => row.name);
+  return rows.map((row) => ({ name: row.name, connected: row.connected }));
 }
 
 /**
@@ -160,7 +248,37 @@ function orphanFinding(name: string): KgFinding {
 }
 
 /**
- * Detect every A5 finding for one Stack.
+ * The finding for one entity whose every stored edge the ontology refused, in the rule's words.
+ *
+ * The message says CONNECTED and says REFUSED, in that order, because that is the fact: the entity
+ * is not isolated — rows name it — and every one of those rows is a claim this ontology denies. A
+ * sentence that called it unconnected would be the same lie this rule exists to stop the graph from
+ * telling, only louder.
+ *
+ * @param name - The entity's stored name, quoted verbatim so a reader can find the row.
+ * @returns A `warning` in the entity class, subject the entity name.
+ */
+function rejectedOnlyFinding(name: string): KgFinding {
+  return {
+    rule: KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
+    severity: KG_ORPHAN_ENTITY_REJECTED_ONLY_SEVERITY,
+    tier: KG_ORPHAN_ENTITY_REJECTED_ONLY_TIER,
+    class: "entity",
+    subject: name,
+    message: `entity "${name}" is connected only by relationships this ontology rejected`,
+    // `deterministic` for the orphan rule's reason: one declared constraint, one closed set of
+    // stored rows. `closed-world` because the claim includes an absence — "not one accepted edge
+    // names it" — which is only evidence in a graph trusted to be complete about its own edges.
+    engine: "deterministic",
+    assumption: "closed-world",
+    ...(KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT === undefined
+      ? {}
+      : { threat: KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT }),
+  };
+}
+
+/**
+ * Detect every A5 finding for one Stack: the orphans, and the entities refused out of every edge.
  *
  * Findings only: this function builds no axis record, states no count and names no population —
  * `orphan-entity-axis.ts` measures what this returns, so one detector and one set of findings
@@ -168,15 +286,21 @@ function orphanFinding(name: string): KgFinding {
  *
  * @param tx - Transaction or handle carrying the reads. Nothing is written through it.
  * @param stackId - The Stack whose stored rows are judged.
- * @returns One finding per orphan, ordered by rule, class and subject; empty when every entity is
- *   named by at least one relationship row. A Stack with no entity row, and a Stack whose every
- *   entity is connected, both produce the same empty list — telling those two apart is the axis
- *   record's job, because it states the population beside the count.
+ * @returns One finding per entity no accepted edge names, ordered by rule, class and subject: the
+ *   orphan rule for an entity no edge names at all, the rejected-only rule for one whose edges are
+ *   all refused. Empty when every entity is named by at least one ACCEPTED relationship row. A
+ *   Stack with no entity row, and a Stack whose every entity is connected, both produce the same
+ *   empty list — telling those two apart is the axis record's job, because it states the population
+ *   beside the count.
  */
 export async function detectOrphanEntities(
   tx: Database,
   stackId: string,
 ): Promise<readonly KgFinding[]> {
-  const names = await readOrphanNames(tx, stackId);
-  return sortFindings(names.map((name) => orphanFinding(name)));
+  const entities = await readUnacceptedNames(tx, stackId);
+  return sortFindings(
+    entities.map((entity) =>
+      entity.connected ? rejectedOnlyFinding(entity.name) : orphanFinding(entity.name),
+    ),
+  );
 }
