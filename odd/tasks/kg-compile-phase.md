@@ -171,3 +171,15 @@ Landed as the commit `docs(odd): decide chunk hand-off and the half's aggregate 
 **And the gap this entry closes:** `lint.steps.kg` `compile-failed` was delivered but unpinned (the previous commit's Risk line). It is now pinned at the job level (`test/services/ingest-job-kg-compile-failed.test.ts`), and that pin found two real defects on its way to green: the KG's lint step claimed `complete` and its `byDimension` entry claimed `findingCount: 0` over a compile that had rolled back, and the compile report never reached the runner because two service functions did not carry it. Both are fixed, not asserted around.
 
 Landed as the commit `fix(jobs): settle the compile-failed lint step and its honest state`.
+
+**L5** — 2026-12-01, the acceptance test the human asked for, and what it measured.
+
+> "el test que verifique que en el ingest de KG se haga la compilación, se lance el linter, después en el linter se lance el engine, y que se hagan 2 ingestas: una que no produzca HIGH y otra que sí; se necesita el test E2E con vendors reales y un corpus que favorezca a esta tarea"
+
+Two lanes, because a vendor verdict cannot be a gate (`AGENTS.md:159-164`). **Layer 1** is the default lane (`packages/api/src/host/ingest-kg-compile-corpus.test.ts`): two arms through the REAL coordinator — real compile, real lint, the REAL assessment with only its socket scripted — and the settlement carried onto the REAL job pipeline. **Layer 2** is the opt-in vendor lane (`packages/llmwiki-kg/ts/src/core/lint/ingest-compile-corpus.e2e.ts`), collected only by `vitest.engine-e2e.config.ts`: structural assertions only, and the HIGH half a FLOOR over three attempts rather than an expectation about a model.
+
+**The corpus lives in the names**, because that path hands the model nothing but `"<fromName>" <TYPE> "<toName>"` (`semantic-contradiction.ts:125-129`). Contradictory arm: `servicio-pagos` requires `redis-obligatorio` and `redis-no-obligatorio`. Compatible arm: `servicio-checkout` requires `caché-de-sesión` and `caché-de-carrito`. One subject, two objects in DISTINCT classes (so the node pass adds no billed candidate), two accepted edges, one type.
+
+**Measured, not assumed** — three facts the first draft got wrong and the pins corrected: the engine is asked ONCE per arm (the pair, one question); the objects must be in distinct classes or the node pass pairs them and spends a second call; and the two arms share one Stack (the harness provisions one), so isolation is asserted on the message rather than on the tenant.
+
+Both anti-vacuity reds were observed: scripting `compatible` for the contradictory arm gives `expected [] to deeply equal [ 'HIGH' ]`, and giving that arm the compatible arm's names gives `expected 2 to be 1` — the shared Stack then retrieves both pairs.
