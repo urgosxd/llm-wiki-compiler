@@ -94,8 +94,8 @@ export {
 } from "./core/document-consolidation.js";
 export type { DocumentRegistration } from "./core/document-consolidation.js";
 
-export { createClient, createDatabase } from "./db.js";
-export type { Database } from "./db.js";
+export { createClient, createDatabase, createTransactionRunner } from "./db.js";
+export type { Database, TransactionRunner } from "./db.js";
 export { config as kgConfig, ConfigValidationError } from "./config.js";
 export type { Config as KgConfig } from "./config.js";
 
@@ -351,6 +351,52 @@ export type { KgIdentifiedFinding } from "./core/lint/findings.js";
 // derived in `lint-stack.ts` from the array it dispatches, so the only way to change the answer is to
 // change what actually runs.
 export { KG_LINT_RULES_RUN } from "./core/lint/lint-stack.js";
+
+// The semantic CONTRADICTION assessment, its store, and the change set it judges.
+//
+// Exported for the same reason the finding read above is: a caller that COMPILES a graph is the one
+// that has to assess what it committed, and the compiler's `kg` dimension is now such a caller, on
+// top of the graph's own compile route. `assessCommittedContradictions` bills a vendor outside any
+// transaction, `persistContradictionFindings` writes its findings to `kg_contradiction_findings` —
+// the ONE table `list_contradictions` reads — and `graphChangeFromCompile` is the diff projection the
+// assessment takes. A copy of either on the compiler side would be a second definition free to
+// disagree with this one about what was judged and where it was stored.
+export { assessCommittedContradictions } from "./core/lint/semantic-contradiction.js";
+export type {
+  CommittedAssessmentDeps,
+  ContradictionAssessment,
+  ContradictionFindingRecord,
+} from "./core/lint/semantic-contradiction.js";
+export { contradictionRuntime } from "./core/lint/contradiction-runtime.js";
+export type { ContradictionRuntime } from "./core/lint/contradiction-runtime.js";
+export { persistContradictionFindings } from "./core/lint/contradiction-store.js";
+export type {
+  OpenContradictionBlock,
+  PersistedContradictionFindings,
+} from "./core/lint/contradiction-store.js";
+export { contradictionEvidenceFingerprint } from "./core/lint/contradiction-evidence.js";
+export { graphChangeFromCompile } from "./core/contradiction/changeset.js";
+export type { CompileChangeInput } from "./core/contradiction/changeset.js";
+export type { GraphChange } from "./core/contradiction/types.js";
+
+// The post-commit assessment as ONE callable seam, for a caller that compiles the graph through the
+// dimensions port instead of the graph's own compile route.
+//
+// The compiler's `kg` dimension is that caller, and it cannot import this package's internals: the
+// topology keeps `wiki <-> kg` closed and the boundary ratchet counts every `@repo/kg` specifier per
+// file. Publishing the orchestration here is the same direction `postCommitLint` takes on the wiki
+// side — the caller composes a capability and the dimension decides when to invoke it, after its
+// transaction committed and with none open across the billed request.
+export {
+  assessCommittedGraphChange,
+  committedAssessmentAfterCommit,
+} from "./core/lint/committed-graph-assessment.js";
+export type {
+  CommittedAssessmentAfterCommit,
+  CommittedContradictionFinding,
+  CommittedGraphAssessmentReport,
+  CommittedGraphAssessmentRequest,
+} from "./core/lint/committed-graph-assessment.js";
 
 // The Stack-id rule both dimensions validate against (spec S1).
 //

@@ -75,6 +75,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { defaultOntology, loadStoredOntology } from "@repo/kg";
 import {
   chunkAndEmbed,
   ConfigValidationError,
@@ -83,7 +84,7 @@ import {
   consolidateEntityRows,
   consolidateRelationshipRows,
   registerDocumentRow,
-  createClient,
+  committedAssessmentAfterCommit, createClient,
   createDatabase,
   extractGraphFromChunks,
   findEmbeddingCredentialProblem,
@@ -107,30 +108,44 @@ import {
   type ExtractedEntity,
   type ExtractedRelationship,
 } from "@repo/kg";
-import { defaultOntology, loadStoredOntology } from "@repo/kg";
 import type { DatabaseHandle } from "@repo/foundation";
 import {
   assertWithinExtractionRequestCap,
   resolveExtractionRequestCap,
 } from "@repo/foundation/extraction-request-cap";
-import type { ExtractionOutcome, ExtractionResult, Ontology, KgIdentifiedFinding } from "@repo/kg";
+import type { CompileChangeInput, ExtractionOutcome, ExtractionResult, KgIdentifiedFinding, Ontology } from "@repo/kg";
 
 import { createLedgerReader, recordExtractedChunkHashes } from "./chunk-reuse.js";
 import { lintRunOf } from "../../services/ingest/jobs/types.js";
 import type { ExtractedChunkHashesReader } from "./chunk-reuse.js";
-import { summaryFor } from "./summary-note.js";
+import { dryRunReportFor, summaryFor } from "./summary-note.js";
 import type { DryRunReport, RejectedRowCounts } from "./summary-note.js";
 
 import { getEmbeddingProvider } from "../../utils/embedding-provider.js";
 import { getProvider } from "../../utils/provider.js";
 import type { LintResult } from "../../linter/types.js";
 import type {
-  CommittedWrite,
+  AfterCommitContradictionOutcome, CommittedWrite,
   CommitScope,
   Dimension,
   DimensionInput,
   PreparedWrite,
 } from "../types.js";
+
+/**
+ * How this dimension obtains the semantic assessment of the graph change it just committed.
+ *
+ * A port rather than a direct call, for the same reason {@link KgDimensionOptions.loadOntology} and
+ * {@link KgDimensionOptions.readExtractedChunkHashes} are ports: the production answer opens a graph
+ * connection and bills a vendor, and a suite that must observe the REPORT without paying for the
+ * engine hands in its own answer here. The port supplies EVIDENCE about a run that happened, never a
+ * decision, so no injected assessor can widen what the record claims.
+ *
+ * @param request - The change set, the Stack's vocabulary, the runtime and the Stack id.
+ * @param databaseUrl - The resolved connection this deployment writes the graph to.
+ * @returns What the assessment reported, or `undefined` when nothing was measured.
+ */
+export type CommittedGraphAssessor = (request: Parameters<typeof committedAssessmentAfterCommit>[0]) => ReturnType<typeof committedAssessmentAfterCommit>;
 
 /** One triplet rejection, derived from the core's own result shape. */
 type KgRejection = NonNullable<ExtractionResult["rejected"]>[number];
@@ -157,21 +172,10 @@ const NOTHING_REUSED: ReadonlySet<string> = new Set<string>();
  * produced no CHUNKS, which is a different fact from every chunk having been reused. `model`
  * and `pipeline` are empty because this run asked no model; nothing reads either field.
  */
-const NO_CHUNKS_EXTRACTED: ExtractionOutcome = {
-  entities: [], relationships: [], model: "", pipeline: "",
-};
+const NO_CHUNKS_EXTRACTED: ExtractionOutcome = { entities: [], relationships: [], model: "", pipeline: "" };
 
 /** Chars of a source digest kept in an in-memory chunk label. */
 const SOURCE_LABEL_CHARS = 32;
-
-/**
- * Embedding requests one document costs, however many chunks it has.
- *
- * `embedTexts` sends the whole chunk list in ONE HTTP round trip, so the per-document
- * count is always this — never one per chunk. The measured baseline states the same fact
- * from the other side: four chunks, one embedding request.
- */
-const EMBEDDING_REQUESTS_PER_BATCH = 1;
 
 /**
  * Stable per-source label for in-memory chunk metadata.
@@ -201,6 +205,24 @@ interface KgHandle {
   documentId: string;
   /** Source identity and body, kept so `commit` can register the row. */
   readonly registration: { readonly source: string; readonly body: string; readonly title: string };
+  /**
+   * The declaration `prepare` resolved, carried so the post-commit assessment judges classes against
+   * the SAME vocabulary the extraction was enforced against.
+   *
+   * Re-resolving it in `afterCommit` would read the Stack a second time, after the transaction
+   * committed, and could answer a different declaration than the one the rows were written under.
+   * Absent on a handle whose run wrote nothing (detect-only, cap refusal, everything reused), where
+   * there is no change set to assess either.
+   */
+  readonly ontology?: Ontology;
+  /**
+   * The change set this compile produced, assigned by `writeGraphRows`.
+   *
+   * It is the compile's OWN report — the folded name→id map the relationship write resolved its
+   * endpoints with, and the count that write reported — never a second query answering "which rows
+   * exist now". Absent on a run that wrote nothing, where there is nothing to assess either.
+   */
+  change?: CompileChangeInput;
   readonly chunks: readonly ChunkResult[];
   readonly entities: readonly ExtractedEntity[];
   readonly relationships: readonly ExtractedRelationship[];
@@ -334,6 +356,15 @@ export interface KgDimensionOptions {
    * independently replaceable — and independently observable.
    */
   readonly describeChatBackend?: () => ChatBackendDescriptor | undefined;
+  /**
+   * The post-commit semantic assessment this dimension builds, when a caller supplies one.
+   *
+   * Omitted means {@link committedAssessmentAfterCommit}: the real engine over the real graph, in
+   * transactions of its own, with no transaction open across the billed call and an unconfigured
+   * deployment answering NOT MEASURED at zero cost. Injected ONLY so a suite can observe what the
+   * surface reports — and what it is handed — without paying for a provider.
+   */
+  readonly assessAfterCommit?: CommittedGraphAssessor;
 }
 
 /**
@@ -397,24 +428,6 @@ function ontologyArgs(ontology: Ontology | undefined): [] | [Ontology] {
 function chunkCountFor(body: string): number {
   if (body.trim() === "") return 0;
   return splitText(body).filter((chunk) => chunk !== "").length;
-}
-
-/**
- * The report a detect-only run carries, from counts that cost nothing.
- *
- * @param chunks - Chunks the real path would produce.
- * @param cap - The resolved request cap this run was judged against.
- * @returns The would-be request counts and the cap.
- */
-function dryRunReportFor(chunks: number, cap: number): DryRunReport {
-  return {
-    chunks,
-    // Extraction is one chat request per chunk, sequentially: the count is the chunk count.
-    chatRequests: chunks,
-    // The whole chunk list goes to the provider in ONE batch, so this is not per chunk.
-    embeddingRequests: chunks === 0 ? 0 : EMBEDDING_REQUESTS_PER_BATCH,
-    cap,
-  };
 }
 
 /**
@@ -488,6 +501,25 @@ function detectOnlyHandle(
 }
 
 /**
+ * The post-commit step this commit hands the coordinator, built from the run it just made.
+ *
+ * The change set comes off the handle — `writeGraphRows` assigns it from the two writes that just
+ * happened, so it is the compile's OWN report of what it touched and never a second query answering
+ * "which rows exist now". The Stack's resolved declaration travels with it so the node rules judge
+ * classes against the SAME vocabulary the extraction was enforced against, and the engine's runtime is
+ * resolved INSIDE the step, at the moment it runs.
+ *
+ * @param options - Stack binding, connection and the optional injected assessment.
+ * @param handle - The run that just wrote, carrying its own change set.
+ * @returns The step the coordinator invokes after its transaction committed.
+ */
+function afterCommitOf(options: KgDimensionOptions, handle: KgHandle): ReturnType<typeof committedAssessmentAfterCommit> {
+  const change = handle.change ?? { entityIds: new Map<string, string>(), writtenRelationships: 0 };
+  const step = options.assessAfterCommit ?? committedAssessmentAfterCommit;
+  return step({ stackId: options.stackId, documentId: handle.documentId, change, databaseUrl: options.databaseUrl ?? kgConfig.DATABASE_URL, ...(handle.ontology === undefined ? {} : { classVocabulary: handle.ontology }) });
+}
+
+/**
  * Write the extracted graph into Postgres inside one transaction.
  *
  * The document row is registered FIRST, in the same transaction as the
@@ -552,6 +584,10 @@ async function writeGraphRows(
   const outcome = await consolidateRelationshipRows(
     tx, options.stackId, handle.relationships, nameToId,
   );
+  // THE CHANGE SET, off the two writes above: the rows this compile touched, and how much of it. Read
+  // here because this is the only frame that holds both answers, and stored on the handle because the
+  // post-commit assessment runs after this transaction is gone.
+  handle.change = { entityIds: nameToId, writtenRelationships: outcome.written };
   // Carried from the writes, for the summary in {@link summaryFor}: the class a collision
   // decided is only observable in the row Postgres returned, and an entity's class is decided
   // the same way. Both numbers are the graph's own, so a reader can check them against it.
@@ -1023,6 +1059,7 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
         reusedChunks: chunks.length - pendingChunks.length,
         extractedChunks: pendingChunks.length,
         extractedHashes: pendingChunks.map((chunk) => chunk.contentHash),
+        ontology,
       };
       return { unchanged: chunks.length === 0, handle };
     },
@@ -1065,6 +1102,13 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
         // `completed` with no reason, because a stack lint cannot outlive a budget and a throw here
         // fails the run instead of settling it.
         ...(findings === undefined || rulesRun === undefined ? {} : { lintRun: lintRunOf({ dimension: "kg", scope: "corpus", rulesRun }, lintStartedAt, { outcome: "completed", findings: findings.length }) }),
+        // THE ASSESSMENT, and the only place on this surface that can run it: it happens AFTER the
+        // transaction committed, which is what `afterCommit` IS. The coordinator hands it
+        // `{ tx: undefined }`, so the billed request cannot be inside a transaction — the rule
+        // `compile-lint.ts:21` states for the compile route holds here by construction rather than by
+        // discipline. The findings are already visible; what it adds is the judgement stored in
+        // `kg_contradiction_findings`, and the blocks a grave one leaves for a human.
+        afterCommit: afterCommitOf(options, handle),
       };
     },
 
