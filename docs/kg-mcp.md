@@ -821,7 +821,10 @@ every reader afterwards — this tool, the job record, the resolution flow — r
 Widening the visibility therefore bought no extra request per read, which is the constraint the
 old MEDIUM exclusion was registered to protect. **That exclusion is WITHDRAWN** (2026-12-01, "todo
 viaja al job"): a MEDIUM contradiction now travels on the ingest job's record as a question beside
-the HIGHs, at its own declared tier, so a reader must not believe MEDIUM is MCP-only. The constant in
+the HIGHs, at its own declared tier, so a reader must not believe MEDIUM is MCP-only. The two tiers
+are bounded differently ("HIGH sin cap, MEDIUM con cap"): every HIGH travels because it is rare and
+blocks a run, while the frequent tier is capped at `MAX_FINDINGS_PER_DIMENSION` and what the cap
+withholds is counted in `byDimension.kg.contradictions.omittedQuestions` — never silently dropped. The constant in
 `packages/llmwiki-kg/ts/src/mcp/flow-surface.ts` keeps the sentence as superseded text, and what
 still holds is narrower: no HTTP route serves a MEDIUM **resolution**.
 

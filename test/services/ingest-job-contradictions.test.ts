@@ -184,6 +184,27 @@ describe("every HIGH travels as its own question, each with its own token", () =
   }, 30_000);
 });
 
+describe("the frequent tier is bounded, and every dropped MEDIUM is counted", () => {
+  it(`keeps ${MAX_FINDINGS_PER_DIMENSION} MEDIUMs and counts the rest in \`omittedQuestions\``, async () => {
+    // Human decision: "HIGH sin cap, MEDIUM con cap: respeta la naturaleza de cada tier". The batch is
+    // derived from the constant, so the case keeps crossing the cap when the constant moves — and it
+    // crosses it by 40 rather than by one so a cap of N cannot be confused with N+1.
+    const dropped = 40;
+    const state = kgOf(await contradictionRecordOf(kindOf(MAX_FINDINGS_PER_DIMENSION + dropped, "MEDIUM")))
+      .contradictions;
+
+    // BOUNDED: the frequent tier travels up to the cap and no further.
+    expect(state?.questions).toHaveLength(MAX_FINDINGS_PER_DIMENSION);
+    // NOTHING IS SILENTLY LOST: what the cap dropped is a number on the record, named for the list it
+    // was dropped from so it cannot be read as the `reported` cap's total.
+    expect(state?.omittedQuestions).toBe(dropped);
+    // The capped side keeps its own definition and its own count: the same MEDIUMs, bounded by the
+    // same constant, with `omittedCount` measuring THAT list alone.
+    expect(state?.reported).toHaveLength(MAX_FINDINGS_PER_DIMENSION);
+    expect(state?.omittedCount).toBe(dropped);
+  }, 30_000);
+});
+
 /**
  * The record a `kg` assessment carrying `count` judgements of one class produces.
  *
