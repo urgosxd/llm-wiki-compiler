@@ -1067,13 +1067,12 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
      */
     async compile(prepared: PreparedWrite, observe: CompilePhaseObservation): Promise<CommittedWrite> {
       const handle = prepared.handle as KgHandle;
-      const idempotencyKey = `kg:${handle.documentId}`;
       if (options.dryRun === true || handle.chunks.length === 0) {
         // Nothing to write and nothing to judge: a detect-only handle holds no chunks, and an empty
         // one produced no entities. Reported as the dry-run line it always was, and NOT as a graph.
         observe.stage(KG_GRAPH_STAGE);
         observe.stage(KG_DECISION_STAGE);
-        return { idempotencyKey, summary: summaryFor("dry-run", handle) };
+        return { idempotencyKey: `kg:${handle.documentId}`, summary: summaryFor("dry-run", handle) };
       }
       let findings: readonly LintResult[] = [];
       let rulesRun: number | undefined;
@@ -1105,8 +1104,9 @@ export function createKgDimension(options: KgDimensionOptions): Dimension {
       });
       return {
         // Keyed on the real row id, so the outbox replay targets the same document rather than the
-        // label it was prepared under.
-        idempotencyKey,
+        // label it was prepared under. Read AFTER the transaction, because that is the write which
+        // assigns it -- computing it before the write named the placeholder label instead.
+        idempotencyKey: `kg:${handle.documentId}`,
         summary: summaryFor("commit", handle),
         findings,
         // The run's OWN account of itself, written HERE because this is the site that knows when the

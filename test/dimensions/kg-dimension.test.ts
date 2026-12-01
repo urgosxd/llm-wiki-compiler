@@ -78,6 +78,15 @@ function dimension(options: { dryRun?: boolean; databaseUrl?: string } = {}) {
   }) as unknown as ReturnType<typeof createKgDimension>;
 }
 
+/**
+ * What the compile phase observes, for the cases that drive it.
+ *
+ * Nothing is recorded here: these pins are about the adapter's sequencing, and the stage vocabulary
+ * has its own case in `kg-compile-phase.test.ts`. The clock is the phase's own contract, so it is
+ * supplied rather than read inside the adapter.
+ */
+const OBSERVE = { stage: () => undefined, now: () => new Date().toISOString() };
+
 /** A dimension input with distinct source and body, as an ingest would supply. */
 const INPUT = { source: "https://example.test/a", title: "A", document: "# A\nbody", body: "body" };
 
@@ -178,7 +187,7 @@ describe("the kg dimension adapter", () => {
 
   it("takes the document id Postgres assigns instead of inventing one", async () => {
     const prepared = await dimension().prepare(INPUT);
-    await dimension().commit(prepared);
+    await dimension().compile!(prepared, OBSERVE);
 
     // The foreign key `entity_source_documents.document_id` references this row, so
     // consolidation must receive the REAL id, not a digest that merely looks like a UUID.
@@ -217,7 +226,7 @@ describe("the kg dimension adapter", () => {
 
   it("writes both node kinds in one transaction and reports the counts", async () => {
     const prepared = await dimension().prepare(INPUT);
-    const committed = await dimension().commit(prepared);
+    const committed = await dimension().compile!(prepared, OBSERVE);
 
     expect(createClient).toHaveBeenCalledWith("postgres://from-config", expect.any(Number));
     // Parent row first: the FK rejects a contribution row for a missing document.
@@ -252,7 +261,7 @@ describe("the kg dimension adapter", () => {
     });
 
     const prepared = await dimension().prepare(INPUT);
-    const committed = await dimension().commit(prepared);
+    const committed = await dimension().compile!(prepared, OBSERVE);
 
     expect(committed.summary).toContain("2 chunks failed extraction");
     // The entities it DID extract are still written.
@@ -261,46 +270,46 @@ describe("the kg dimension adapter", () => {
 
   it("prefers an explicit database url over the vendored config default", async () => {
     const prepared = await dimension({ databaseUrl: "postgres://explicit" }).prepare(INPUT);
-    await dimension({ databaseUrl: "postgres://explicit" }).commit(prepared);
+    await dimension({ databaseUrl: "postgres://explicit" }).compile!(prepared, OBSERVE);
 
     expect(createClient).toHaveBeenCalledWith("postgres://explicit", expect.any(Number));
   });
 
   /**
-   * THE RULE ATOMIC INGEST DEPENDS ON, previously untested on this dimension.
+   * THE SEPARATION THE COMPILE PHASE INTRODUCED, where the atomic-join rule used to be.
    *
-   * Every other case here calls `commit(prepared)` with NO scope, which exercises the
-   * standalone path -- the one that opens its own client. The coordinator's path,
-   * `commit(prepared, { tx })`, had no test against the shipped dimension at all:
-   * `ingest-atomicity.test.ts` proves the cross-dimension property with a graph
-   * DOUBLE, so `writeGraph`'s `if (callerTx !== undefined)` branch was unmeasured.
-   *
-   * The assertion that matters is the NEGATIVE one. A scoped commit that quietly
-   * opened its own connection would commit the graph outside the coordinator's
-   * transaction, and both commits would succeed, so the break would be SILENT --
-   * exactly the failure mode atomic ingest exists to remove.
+   * This case used to assert that a SCOPED commit joined the coordinator's transaction, because the
+   * graph write lived in it. The write moved (`odd/tasks/kg-compile-phase.md` S3.b), so `commit`
+   * accepts no scope at all and writes nothing -- and the rule that replaces it is the negative one:
+   * a compile inside a caller's transaction is exactly the coupling the phase removed, so the compile
+   * opens its own client, its own transaction, and never touches a handle it was not given.
    */
-  it("joins the coordinator's transaction instead of opening its own connection", async () => {
+  it("writes nothing at commit, and compiles on a transaction of its own", async () => {
     const prepared = await dimension().prepare(INPUT);
     const coordinatorTx = { name: "coordinator-tx", ...fakeGraphTx() };
 
-    await dimension().commit(prepared, { tx: coordinatorTx });
+    await dimension().commit(prepared);
 
+    // THE INGEST'S HALF: no connection opened, no row written, nothing to undo.
     expect(createClient).not.toHaveBeenCalled();
-    expect(createDatabase).not.toHaveBeenCalled();
-    // And every write landed on the handle it was GIVEN, not on a fresh one. The
-    // document row is the one the foreign key depends on, so it is the one worth
-    // pinning.
+    expect(registerDocumentRow).not.toHaveBeenCalled();
+
+    await dimension().compile!(prepared, OBSERVE);
+
+    // THE COMPILE'S HALF: its OWN client and transaction, and every write on THAT handle.
+    expect(createClient).toHaveBeenCalledWith("postgres://from-config", expect.any(Number));
     expect(registerDocumentRow).toHaveBeenCalledWith(
-      coordinatorTx,
+      GRAPH_TX,
       expect.objectContaining({ stackId: "stack-1", source: INPUT.source }),
     );
     expect(consolidateEntityRows).toHaveBeenCalledWith(
-      coordinatorTx, "stack-1", "row-id-from-postgres", [ENTITY],
+      GRAPH_TX, "stack-1", "row-id-from-postgres", [ENTITY],
     );
     expect(consolidateRelationshipRows).toHaveBeenCalledWith(
-      coordinatorTx, "stack-1", [RELATIONSHIP], expect.any(Map),
+      GRAPH_TX, "stack-1", [RELATIONSHIP], expect.any(Map),
     );
+    // And the caller's handle was never written through.
+    expect(coordinatorTx.execute).not.toHaveBeenCalled();
   });
 
   it("closes the database client even when the transaction fails", async () => {
@@ -309,7 +318,7 @@ describe("the kg dimension adapter", () => {
     createDatabase.mockReturnValue({ transaction: () => Promise.reject(new Error("consolidation failed")) });
     const prepared = await dimension().prepare(INPUT);
 
-    await expect(dimension().commit(prepared)).rejects.toThrow("consolidation failed");
+    await expect(dimension().compile!(prepared, OBSERVE)).rejects.toThrow("consolidation failed");
     expect(end).toHaveBeenCalled();
   });
 
@@ -362,9 +371,9 @@ describe("the kg dimension adapter", () => {
     });
     const { subject, observed } = assessmentSubject(() => open);
     const prepared = await subject.prepare(INPUT);
-    const committed = await subject.commit(prepared);
+    const committed = await subject.compile!(prepared, OBSERVE);
 
-    // Nothing runs at commit time: the assessment is a POST-commit step.
+    // Nothing runs while the compile's transaction is open: the assessment is a POST-commit step.
     expect(observed).toHaveLength(0);
     expect(committed.afterCommit).toBeDefined();
     const effect = await committed.afterCommit?.({ tx: undefined });
