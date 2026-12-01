@@ -51,6 +51,14 @@ vi.mock("@repo/kg", async () => {
     // Stubbed for the same reason the rest of the core is replaced wholesale: this suite measures
     // the adapter's sequencing, and the real read would query a transaction handle it does not have.
     readFindingsOnTransaction: vi.fn(async () => []),
+    // The GATE `compile` asks after that read, forwarded REAL rather than stubbed. The decision is
+    // the package's (`verdict-gate.ts:429`), and this adapter deliberately does not restate the
+    // fold -- `kg/index.ts:1105-1108` confines the verdict vocabulary to `@repo/kg` -- so a stub
+    // here would let the suite pass while the shipped gate was never consulted. Forwarded for the
+    // same reason `findEmbeddingCredentialProblem` is: a gate is not a stub. No case in this file
+    // reaches the blocking branch, because the read above always answers `[]`; a non-empty block
+    // throws `KgCompileRefusal`, and no suite in this repository asserts that throw today.
+    refusalForFindings: core.refusalForFindings,
     ...prepareCoreExports(core, "postgres://from-config"),
   };
 });
