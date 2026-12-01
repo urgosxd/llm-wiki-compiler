@@ -48,6 +48,7 @@ import {
   type IngestDimensionState,
   type IngestJob,
   type JobLintState,
+  type JobLintSteps,
 } from "./types.js";
 
 /** How many jobs are retained before the oldest settled one is evicted. */
@@ -190,7 +191,7 @@ export type IngestPatch = Partial<IngestDimensionState> & {
    * patch that omits it leaves whatever the record already carries untouched — a job never loses
    * its lint state to a later transition.
    */
-  readonly lint?: JobLintState;
+  readonly lint?: JobLintSteps | JobLintState;
 };
 
 /** Apply a partial patch to a job record, always advancing `updatedAt`. */
@@ -200,7 +201,7 @@ function withPatch(
     ingest?: Partial<IngestDimensionState>;
     compile?: Partial<CompileDimensionState>;
     dimensions?: readonly DimensionOutcome[];
-    lint?: JobLintState;
+    lint?: JobLintSteps | JobLintState;
   },
   now: Date,
 ): IngestJob {

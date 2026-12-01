@@ -22,7 +22,10 @@
 import { describe, expect, it } from "vitest";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { silentDimensionCompile } from "./fixtures/silent-dimension-compile.js";
+import {
+  silentDimensionCompile,
+  silentDimensionLint,
+} from "./fixtures/silent-dimension-compile.js";
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import type { JobProgress } from "../packages/wiki/src/services/ingest/jobs/types.js";
 import { mockReconciliationProvider, useReconciliationProject } from "./fixtures/reconciliation-project.js";
@@ -73,6 +76,7 @@ describe("ingest job progress", () => {
         attempts: { attemptStarted: () => undefined, attemptSettled: () => undefined },
         // This suite measures the compiler's progress bars, not the per-dimension compile entries.
         dimensionCompile: silentDimensionCompile,
+        dimensionLint: silentDimensionLint,
         compile: {
           stage: () => undefined,
           progress: (value) => {

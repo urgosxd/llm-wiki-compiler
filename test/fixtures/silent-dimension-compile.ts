@@ -7,11 +7,22 @@
  * copies of the same three no-ops is the duplication the delivery gate refuses, and a no-op that
  * silently DRIFTED from the interface would be a suite that stops type-checking for the wrong reason.
  */
-import type { DimensionCompileReporter } from "../../packages/wiki/src/services/ingest/jobs/types.js";
+import type {
+  DimensionCompileReporter,
+  DimensionLintReporter,
+} from "../../packages/wiki/src/services/ingest/jobs/types.js";
 
 /** Accepts every per-dimension compile step and records none of them. */
 export const silentDimensionCompile: DimensionCompileReporter = {
   started: () => undefined,
   stage: () => undefined,
   settled: () => undefined,
+};
+
+/** Accepts every per-dimension lint step and records none of them. */
+export const silentDimensionLint: DimensionLintReporter = {
+  triggered: () => undefined,
+  running: () => undefined,
+  arrived: () => undefined,
+  skipped: () => undefined,
 };

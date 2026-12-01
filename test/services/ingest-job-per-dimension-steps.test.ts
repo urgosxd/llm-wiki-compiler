@@ -196,6 +196,24 @@ describe("Tr4 — the lint arrival lands before the settle", () => {
   }, 30_000);
 });
 
+describe("D1 — the wiki's lint runs AFTER the wiki's compile", () => {
+  it("finishes the wiki's lint only once that dimension's compile has ended", async () => {
+    const job = projected(jobOf(await runJob([dimensionNamed("wiki"), dimensionNamed("kg")])));
+
+    const compileEndedAt = at(job, "compile", "dimensions", "wiki", "state", "endedAt");
+    const lintEndedAt = at(job, "lint", "steps", "wiki", "endedAt");
+    expect(typeof compileEndedAt, "compile.dimensions.wiki.state.endedAt").toBe("string");
+    expect(typeof lintEndedAt, "lint.steps.wiki.endedAt").toBe("string");
+    // THE ORDER, and the reason this case exists: the wiki's own linter must judge the pages this
+    // run's compile produced. A regression to the old site (the ingest transaction's `afterCommit`)
+    // finishes the walk BEFORE the compile ends, and this comparison is what fails.
+    expect(
+      Date.parse(String(lintEndedAt)) >= Date.parse(String(compileEndedAt)),
+      `lint ended ${String(lintEndedAt)}, compile ended ${String(compileEndedAt)}`,
+    ).toBe(true);
+  }, 30_000);
+});
+
 describe("Tr5 — the skip transitions", () => {
   it("names a skipped lint when that dimension's compile failed, and records both facts", async () => {
     const job = projected(

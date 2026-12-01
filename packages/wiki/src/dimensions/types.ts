@@ -321,38 +321,6 @@ export interface AfterCommitContradictionFailure {
 }
 
 /**
- * A post-commit corpus lint, as a CAPABILITY the caller composes and the dimension invokes.
- *
- * It is injected rather than imported, and that is the one structural constraint this seam has: the
- * linter orchestrator reaches the dimension FACTORIES (`linter/index.ts` -> the page seams ->
- * `activation.ts`), so a dimension module that imported it would close an import cycle — which is
- * exactly what happened on the first attempt, in production code that could not be mocked and in
- * `fallow`'s zero-cycle gate. The direction is therefore caller -> dimension, and the dimension
- * decides WHEN to call it, which is what keeps the invocation at {@link CommittedWrite.afterCommit}.
- *
- * @param root - Project root to lint.
- * @param env - The run's environment, which the linter resolves its own tenant from.
- * @returns The report, complete or explicitly not measured. It must not reject.
- */
-export type CorpusLintRunner = (
-  root: string,
-  env: NodeJS.ProcessEnv,
-) => Promise<AfterCommitLintOutcome>;
-
-/**
- * What the caller composed for the post-commit phase, handed to {@link CommittedWrite.afterCommit}.
- *
- * ABSENT `lintCorpus` means this route composed no corpus lint. A dimension that would have run one
- * must then report itself NOT MEASURED rather than omit the report: an omitted report reads to a
- * client exactly like a completed lint that found nothing, which is the one confusion
- * {@link AfterCommitLintOutcome} exists to prevent.
- */
-export interface AfterCommitHooks {
-  /** The corpus lint this run may invoke, or absent when the route composed none. */
-  readonly lintCorpus?: CorpusLintRunner;
-}
-
-/**
  * One dimension's post-commit lint report: what it found, or why it could not be measured.
  *
  * ## Both halves travel, and exactly one of them is populated
@@ -472,10 +440,7 @@ export interface CommittedWrite {
    *
    * Omitted by a dimension whose whole write joined the transaction.
    */
-  readonly afterCommit?: (
-    scope: CommitScope,
-    hooks?: AfterCommitHooks,
-  ) => Promise<AfterCommitEffect | void>;
+  readonly afterCommit?: (scope: CommitScope) => Promise<AfterCommitEffect | void>;
 }
 
 /**

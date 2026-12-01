@@ -70,7 +70,6 @@ import ingestImage from "../../ingest/image.js";
 import ingestTranscript from "../../ingest/transcript.js";
 import { buildDocument, enforceCharLimit, enforceMinContent } from "./document.js";
 import { classifyDocumentThreats } from "./classify-document.js";
-import { lintCorpusAfterCommit } from "../../dimensions/wiki/corpus-lint.js";
 import { detectSourceType } from "./source-detection.js";
 import { lintRunOf, type IngestJobObserver } from "./jobs/types.js";
 import type { IngestResult, SourceType, WriteStatus } from "../../utils/types.js";
@@ -683,13 +682,8 @@ function coordinatorOptions(
     // EACH DIMENSION'S OWN COMPILE, forwarded from the bundle the job runner already supplies: this
     // layer owns no step of its own, so it forwards the observer and nothing else. Absent on every
     // caller that renders nothing, which is the CLI, the MCP server and the sync route.
-    ...(observer === undefined ? {} : { dimensionCompile: observer.dimensionCompile }),
+    ...(observer === undefined ? {} : { dimensionCompile: observer.dimensionCompile, dimensionLint: observer.dimensionLint }),
     holdForReview: holdPendingResolution(root),
-    // THE corpus lint, composed HERE because this layer is the one that owns the run's root and
-    // environment, and INJECTED because the wiki dimension must not import the linter (it would close
-    // an import cycle through `activation.ts`). The dimension decides when to call it: from its
-    // `afterCommit`, which is after the transaction has committed.
-    postCommitLint: lintCorpusAfterCommit,
     // S5: the other half of the same ownership. This layer owns the acceptance store, so it is the
     // one that can answer "was this contradiction already justified"; the coordinator stamps the
     // report and runs the verdict on what comes back, so an accepted finding stops refusing an

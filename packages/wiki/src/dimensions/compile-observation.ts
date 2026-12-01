@@ -21,6 +21,8 @@
  */
 
 import type { DimensionName } from "./types.js";
+import { runProjections, type ProjectedReports } from "./projections.js";
+import type { CommittedWrite } from "./types.js";
 
 /**
  * The dimension whose own compile IS its own write.
@@ -63,6 +65,22 @@ export interface DimensionCompileObserver {
 }
 
 /**
+ * Observe ONE dimension's own LINT STEP, as the coordinator performs it.
+ *
+ * No findings cross this boundary: the coordinator reports that a dimension's lint was triggered, is
+ * running, or arrived — never what it found. Findings keep the path they already had, written once at
+ * the settle, because the lint is not live.
+ */
+export interface DimensionLintObserver {
+  /** That dimension's compile ended, so its own lint is triggered and has nothing yet. */
+  triggered(dimension: DimensionName, at: string): void;
+  /** That dimension's linter is executing. */
+  running(dimension: DimensionName, at: string): void;
+  /** That dimension's lint produced its result. */
+  arrived(dimension: DimensionName, at: string): void;
+}
+
+/**
  * What a compile observation needs: the observer, and the ONE clock its instants come from.
  *
  * Bundled rather than threaded as two parameters because every site that reports an instant needs
@@ -71,6 +89,7 @@ export interface DimensionCompileObserver {
  */
 export interface CompileObservation {
   readonly dimensionCompile?: DimensionCompileObserver;
+  readonly dimensionLint?: DimensionLintObserver;
   readonly now: () => string;
 }
 
@@ -83,12 +102,44 @@ export interface CompileObservation {
  */
 export function compileObservationOf(
   dimensionCompile: DimensionCompileObserver | undefined,
+  dimensionLint: DimensionLintObserver | undefined,
   now: () => string,
 ): CompileObservation {
   return {
     ...(dimensionCompile === undefined ? {} : { dimensionCompile }),
+    ...(dimensionLint === undefined ? {} : { dimensionLint }),
     now,
   };
+}
+
+/**
+ * Report the dimension's lint TRIGGER, fired by that dimension's own compile ending.
+ *
+ * @param dimension - The dimension whose compile just ended.
+ * @param observe - The caller's observation bundle.
+ */
+export function reportLintTriggered(dimension: DimensionName, observe: CompileObservation): void {
+  if (dimension === COMMIT_COMPILE_DIMENSION) {
+    observe.dimensionLint?.triggered(dimension, observe.now());
+  }
+}
+
+/**
+ * Report that the dimension's own lint is executing.
+ *
+ * @param observe - The caller's observation bundle.
+ */
+function reportLintRunning(observe: CompileObservation): void {
+  observe.dimensionLint?.running(COMMIT_COMPILE_DIMENSION, observe.now());
+}
+
+/**
+ * Report that the dimension's own lint produced its result.
+ *
+ * @param observe - The caller's observation bundle.
+ */
+function reportLintArrived(observe: CompileObservation): void {
+  observe.dimensionLint?.arrived(COMMIT_COMPILE_DIMENSION, observe.now());
 }
 
 /**
@@ -134,4 +185,25 @@ export function reportCompileSettled(
   if (dimension === COMMIT_COMPILE_DIMENSION) {
     observe.dimensionCompile?.settled(dimension, status, observe.now());
   }
+}
+
+/**
+ * The post-commit projections, bracketed by the KG's own lint step.
+ *
+ * The step is the KG's because its contradiction assessment runs there, over the graph its own
+ * compile wrote; the two report calls exist so a reader sees `running` while it executes and
+ * `complete` when its result is in hand — never a count, which the settle owns.
+ *
+ * @param runs - Dimensions whose commits reported an `afterCommit` effect.
+ * @param observe - The caller's observation bundle.
+ * @returns What the projections reported.
+ */
+export async function projectWithLintStep(
+  runs: readonly { readonly committed: CommittedWrite | null }[],
+  observe: CompileObservation,
+): Promise<ProjectedReports> {
+  reportLintRunning(observe);
+  const projected = await runProjections(runs);
+  reportLintArrived(observe);
+  return projected;
 }

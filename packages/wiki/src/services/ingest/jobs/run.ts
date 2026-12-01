@@ -30,7 +30,6 @@
  */
 
 import { LockBusyError } from "../../../utils/lock.js";
-import { compileAndReport } from "../../../compiler/index.js";
 import { type DimensionsPort, type LintDecision } from "@repo/foundation";
 import { IngestDimensionFailure } from "../../../dimensions/index.js";
 import { eligibleOf } from "../../../dimensions/blocking-eligibility.js";
@@ -43,7 +42,7 @@ import {
   enabledDimensionNames,
 } from "../../../dimensions/activation.js";
 import type { DimensionNotMeasured, DimensionOutcome, DimensionRunReport } from "../../../dimensions/outcome.js";
-import { describeDimensionMessage, describeDimensionOutcomes } from "../../../dimensions/report.js";
+import { describeDimensionOutcomes } from "../../../dimensions/report.js";
 import type {
   AfterCommitContradictionOutcome,
   AfterCommitLintOutcome,
@@ -55,7 +54,9 @@ import { recordJobFailure } from "./failure-log.js";
 import { corpusMeasurementOf, measurementOf, mergeCorpusFindings, type ReportedFinding } from "./corpus-report.js";
 import { contradictionsStateOf, findingsByDimensionOf, findingsByThreatOf, findingsPagesOf } from "./lint-findings.js";
 import type { JobRegistry } from "./registry.js";
-import { countsOf, dimensionCompileReporter } from "./dimension-compile.js";
+import { dimensionCompileReporter } from "./dimension-compile.js";
+import { dimensionLintReporter, type LintSteps } from "./dimension-lint.js";
+import { lintWikiAfterCompile, runCompileHalf } from "./compile-half.js";
 import { lintRunsOf } from "./types.js";
 import type {
   AttemptRecord,
@@ -67,6 +68,7 @@ import type {
   IngestStageReporter,
   JobLintFinding,
   JobLintState,
+  JobLintSteps,
   LintRun,
 } from "./types.js";
 
@@ -144,12 +146,16 @@ function jobObserverFor(
   registry: JobRegistry,
   jobId: string,
   clock: () => Date,
-): IngestJobObserver {
+): IngestJobObserver & { readonly lintSteps: () => LintSteps } {
   const attempts: AttemptRecord[] = [];
   // Each dimension's OWN compile, accumulated by the reporter and written whole on every change; see
   // `dimension-compile.ts` for why the map travels whole and why the registry merges it by key.
   const dimensionCompile = dimensionCompileReporter((dimensions) =>
     guarded(() => registry.patchCompile(jobId, { dimensions }, clock())));
+  // The lint step, published as the steps-only member: NO counts, no verdict, nothing a panel could
+  // read as a measurement. The findings arrive once, at the settle (S1.a).
+  const { reporter: dimensionLint, steps: lintSteps } = dimensionLintReporter((steps) =>
+    guarded(() => registry.patchIngest(jobId, { lint: { steps } }, clock())));
 
   const ingest: IngestStageReporter = {
     stage(stage) {
@@ -178,6 +184,10 @@ function jobObserverFor(
     ingest,
     compile,
     dimensionCompile,
+    dimensionLint,
+    // The settle's own reader: the steps it writes are the LAST ones this reporter saw, so the
+    // settled record still says which dimensions linted and which never did.
+    lintSteps,
     attempts: {
       attemptStarted(attempt, at) {
         guarded(() => {
@@ -212,6 +222,7 @@ function settleIngestFromResult(
   jobId: string,
   writeStatus: string | undefined,
   lint: JobLintState | undefined,
+  steps: LintSteps,
   now: Date,
 ): void {
   const unchanged = writeStatus === "unchanged";
@@ -223,34 +234,33 @@ function settleIngestFromResult(
       message: unchanged ? "Content unchanged; nothing was written." : "Source ingested.",
       // The lint phase rides the SAME transition as the status it explains, exactly as the refusal
       // path does: a job that settled without saying what lint decided is the silence this field
-      // was added to remove. Omitted rather than set to `undefined` when no classifier ran, so a
-      // job that observed nothing keeps NO key.
-      ...(lint === undefined ? {} : { lint }),
+      // was added to remove. The STEPS travel with it, so the settled record still answers "which
+      // dimensions linted" after the run is over; a run that observed nothing and linted nowhere
+      // keeps NO key at all.
+      ...settledLintOf(lint, steps),
     },
     now,
   );
 }
 
-/** Record a compile outcome on the compile dimension. */
-function settleCompile(
-  registry: JobRegistry,
-  jobId: string,
-  status: "succeeded" | "busy" | "failed",
-  message: string,
-  now: Date,
-  error?: string,
-): void {
-  registry.patchCompile(
-    jobId,
-    {
-      status,
-      endedAt: now.toISOString(),
-      progress: null,
-      message,
-      ...(error === undefined ? {} : { error }),
-    },
-    now,
-  );
+/**
+ * The lint member a settled job carries: the observation, and the steps beside it.
+ *
+ * The two are ONE member because a reader asks one question ("what did lint do on this run") and gets
+ * one answer. Absent when the run neither observed anything nor linted anywhere: an empty record
+ * would claim a phase that never existed.
+ *
+ * @param lint - The observation the fold produced, or `undefined` when nothing classified.
+ * @param steps - The last step each dimension's lint reached.
+ * @returns The member to spread into the settle patch, or an empty object to keep the key off.
+ */
+function settledLintOf(
+  lint: JobLintState | undefined,
+  steps: LintSteps,
+): { readonly lint?: JobLintSteps | JobLintState } {
+  const linted = Object.keys(steps).length > 0;
+  if (lint === undefined) return linted ? { lint: { steps } } : {};
+  return { lint: { ...lint, steps } };
 }
 
 /**
@@ -279,20 +289,6 @@ function recordReport(
 ): void {
   if (dimensions === undefined) return;
   registry.patchDimensions(jobId, dimensions, now());
-}
-
-/**
- * The compile line a settled run reports.
- *
- * Derived from the report whenever there is one; the constant survives only for a run that
- * recorded no report at all -- the file-authority mode, which performs no dimension commit.
- * A constant is what the operator reported, so it is the fallback and never the answer.
- *
- * @param dimensions - The report the ingest half produced, when it produced one.
- * @returns The derived line, or the historical constant when nothing was measured.
- */
-function compiledMessageOf(dimensions: readonly DimensionOutcome[] | undefined): string {
-  return dimensions === undefined ? "Wiki compiled." : describeDimensionMessage(dimensions);
 }
 
 /**
@@ -392,60 +388,6 @@ function failureReportOf(error: unknown, env: NodeJS.ProcessEnv): readonly Dimen
   return error instanceof IngestDimensionFailure
     ? failedReportOf(error)
     : notAttemptedReportOf(env);
-}
-
-/**
- * Run the compile half and record its outcome, including the `busy` case.
- *
- * `busy` is not a failure: the compile never started because another mutation holds
- * the lock, so the source IS ingested and only the compile needs a retry. Giving it
- * its own status is what stops a client from re-uploading a source that landed.
- *
- * @returns The error when the compile failed, otherwise `undefined`.
- */
-async function runCompileHalf(
-  input: RunJobInput,
-  now: () => Date,
-  env: NodeJS.ProcessEnv,
-  dimensions: readonly DimensionOutcome[] | undefined,
-): Promise<unknown> {
-  const { registry, job, root } = input;
-  if (!input.compile) {
-    registry.patchCompile(
-      job.id,
-      { status: "skipped", progress: null, message: "Compile skipped on request." },
-      now(),
-    );
-    return undefined;
-  }
-  // ONE bundle for the whole half, so the stage the compiler reports and the entry this dimension
-  // gets are written by the same reporter: a second `jobObserverFor` would hold a second, empty map.
-  const observer = jobObserverFor(registry, job.id, now);
-  // The wiki's compile BEGINS here: the compiler walk is this dimension's own compile, and its first
-  // step is reported by `observer.compile.stage` as the pipeline enters it.
-  observer.dimensionCompile.started(COMPILER_DIMENSION, undefined, now().toISOString());
-  try {
-    const result = await compileAndReport(root, {
-      jobObserver: observer,
-      // Same env as the ingest half. Without it the source lands in the requested
-      // Stack and its pages land in the bound one, which is the split this route
-      // exists to prevent.
-      env,
-    });
-    if (result.busy === true) {
-      observer.dimensionCompile.settled(COMPILER_DIMENSION, "busy", now().toISOString());
-      settleCompile(registry, job.id, "busy", "Another compile holds the lock; retry.", now());
-      return undefined;
-    }
-    observer.dimensionCompile.settled(COMPILER_DIMENSION, "succeeded", now().toISOString(), countsOf(result));
-    settleCompile(registry, job.id, "succeeded", compiledMessageOf(dimensions), now());
-    return undefined;
-  } catch (error) {
-    observer.dimensionCompile.settled(COMPILER_DIMENSION, "failed", now().toISOString());
-    const message = error instanceof Error ? error.message : String(error);
-    settleCompile(registry, job.id, "failed", "Compile failed.", now(), message);
-    return error;
-  }
 }
 
 /**
@@ -729,11 +671,12 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
   const { registry, job, root } = input;
   const env = buildIngestEnv(input.stackId);
   const now = () => new Date();
+  const observer = jobObserverFor(registry, job.id, now);
   try {
     const ingested = await ingestSourceWithDimensions(
       root,
       job.source,
-      jobObserverFor(registry, job.id, now),
+      observer,
       env,
       // The Stack travels in `env`, not as an argument: see `buildIngestEnv`.
       {},
@@ -742,11 +685,7 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
       // one a caller that says nothing takes. See `RunJobInput.classifyThreats`.
       input.classifyThreats === undefined ? {} : { classifyThreats: input.classifyThreats },
     );
-    recordReport(registry, job.id, ingested.dimensions, now);
-    // The lint phase a passing run observed rides the settle, exactly as a refusal's does below.
-    const observed = observedLintStateOf(ingested.lint, ingested.dimensions, ingested.corpusLint, ingested.contradictions);
-    settleIngestFromResult(registry, job.id, ingested.result.writeStatus, observed, now());
-    await runCompileHalf(input, now, env, ingested.dimensions);
+    await settleAfterSequence({ input, registry, root, env, ingested, observer, now });
   } catch (error) {
     // The report is recorded BEFORE the settle, so the durable mirror that persists the next
     // transition already carries it. See `failureReportOf` for which report each failure gets.
@@ -774,6 +713,46 @@ async function runIngestJobUnder(input: RunJobInput): Promise<void> {
     settleCompileWithoutIngest(registry, job.id, busy, now);
   }
   await recordIfFailed(root, registry, job.id);
+}
+
+/**
+ * The tail of a successful run: each dimension's compile→lint sequence, then ONE settle.
+ *
+ * ## The order is the feature
+ *
+ * The compile runs, the dimension that owns the compile's output lints it, and only then does the job
+ * settle — once. `ingest.status` therefore stays non-terminal until every dimension's sequence is
+ * over (`S1.a`), and nothing after this writes findings to the record: a post-settle update was
+ * removed by name, not by accident.
+ *
+ * @param run - The run in progress, the record its writes go to, and the clock they are stamped with.
+ * @returns Nothing; the settle is the last write.
+ */
+async function settleAfterSequence(run: {
+  readonly input: RunJobInput;
+  readonly registry: JobRegistry;
+  readonly root: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly ingested: Awaited<ReturnType<typeof ingestSourceWithDimensions>>;
+  readonly observer: IngestJobObserver & { readonly lintSteps: () => LintSteps };
+  readonly now: () => Date;
+}): Promise<void> {
+  const { input, registry, root, env, ingested, observer, now } = run;
+  recordReport(registry, input.job.id, ingested.dimensions, now);
+  const compiled = await runCompileHalf(
+    { registry, job: input.job, root, compile: input.compile }, now, env, ingested.dimensions, observer,
+  );
+  // THE WIKI'S OWN LINT, after its compile: this is the placement the whole change turns on.
+  const wikiLint = await lintWikiAfterCompile(observer, root, env, compiled, ingested.dimensions, now);
+  const observed = observedLintStateOf(
+    ingested.lint,
+    ingested.dimensions,
+    [...(ingested.corpusLint ?? []), ...(wikiLint === undefined ? [] : [wikiLint])],
+    ingested.contradictions,
+  );
+  settleIngestFromResult(
+    registry, input.job.id, ingested.result.writeStatus, observed, observer.lintSteps(), now(),
+  );
 }
 
 /**

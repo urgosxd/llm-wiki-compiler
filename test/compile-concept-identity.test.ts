@@ -22,7 +22,10 @@
 import { describe, expect, it } from "vitest";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { silentDimensionCompile } from "./fixtures/silent-dimension-compile.js";
+import {
+  silentDimensionCompile,
+  silentDimensionLint,
+} from "./fixtures/silent-dimension-compile.js";
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import type { JobProgress } from "../packages/wiki/src/services/ingest/jobs/types.js";
 import { parseFrontmatter } from "../packages/wiki/src/utils/markdown.js";
@@ -105,6 +108,7 @@ function recordingObserver(seen: JobProgress[]) {
     attempts: { attemptStarted: () => undefined, attemptSettled: () => undefined },
     // The per-dimension compile entries are not what this suite measures.
     dimensionCompile: silentDimensionCompile,
+    dimensionLint: silentDimensionLint,
     compile: {
       stage: () => undefined,
       progress: (value: JobProgress | null) => {

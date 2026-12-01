@@ -29,10 +29,8 @@
 import type {
   AfterCommitContradictionOutcome,
   AfterCommitEffect,
-  AfterCommitHooks,
   AfterCommitLintOutcome,
   CommittedWrite,
-  CorpusLintRunner,
 } from "./types.js";
 
 /** What the phase produced: one path, one write status, and one report per dimension that ran. */
@@ -47,24 +45,19 @@ export interface ProjectedReports {
  * Run the post-commit projections and merge what they report.
  *
  * @param runs - Dimensions whose commits reported an `afterCommit` effect.
- * @param lintCorpus - The corpus lint this run may invoke, or absent when the route composed none.
  * @returns The artifact path and write status the projections produced, plus every post-commit lint
  *   and contradiction report they returned, attributed by dimension.
  */
 export async function runProjections(
   runs: readonly { readonly committed: CommittedWrite | null }[],
-  lintCorpus: CorpusLintRunner | undefined,
 ): Promise<ProjectedReports> {
   const scope = { tx: undefined };
-  // Carried even when absent: `hooks.lintCorpus` then reads `undefined`, and a dimension that would
-  // have measured reports itself NOT MEASURED instead of staying silent.
-  const hooks: AfterCommitHooks = { lintCorpus };
   let artifactPath: string | undefined;
   let writeStatus: AfterCommitEffect["writeStatus"];
   const lint: AfterCommitLintOutcome[] = [];
   const contradictions: AfterCommitContradictionOutcome[] = [];
   for (const run of runs) {
-    const effect = await run.committed?.afterCommit?.(scope, hooks);
+    const effect = await run.committed?.afterCommit?.(scope);
     if (effect == null) continue;
     // Two channels, appended to their own lists: see the file header for why they never merge.
     if (effect.lint !== undefined) lint.push(effect.lint);

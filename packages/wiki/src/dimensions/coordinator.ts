@@ -91,15 +91,15 @@ import type { IdentifiedLintResult } from "../linter/finding-id.js";
 import { CLASSIFIER_DIMENSION, eligibleOf, structuralRefusalMessageOf } from "./blocking-eligibility.js";
 import { reconcileWithReport, stampedFindingsOf, type DimensionFinding } from "./provenance.js";
 import type {
-  AfterCommitContradictionOutcome, AfterCommitEffect, AfterCommitHooks, AfterCommitLintOutcome, CommittedWrite,
-  CorpusLintRunner, Dimension, DimensionInput, DimensionName, PreparedWrite,
+  AfterCommitContradictionOutcome, AfterCommitEffect, AfterCommitLintOutcome, CommittedWrite,
+  Dimension, DimensionInput, DimensionName, PreparedWrite,
 } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
 import {
   COMMIT_COMPILE_DIMENSION, compileObservationOf, reportCompileSettled, reportCompileStart, reportCompileStep,
-  type CompileObservation, type DimensionCompileObserver,
+  projectWithLintStep, reportLintTriggered,
+  type CompileObservation, type DimensionCompileObserver, type DimensionLintObserver,
 } from "./compile-observation.js";
-import { runProjections } from "./projections.js";
 
 import type { DimensionRunReport } from "./report.js";
 import {
@@ -203,14 +203,9 @@ export interface IngestDimensionsOptions {
   // @cite-anchor: classify-threats-option
   /** Observe the transaction's retry attempts. */
   readonly attempts?: AttemptReporter;
-  /**
-   * Observe each dimension's OWN compile (its start, the step it reached, its end).
-   *
-   * Absent on every caller that renders nothing, which is the CLI, the MCP server and the sync
-   * route: an observer that is not supplied changes no behavior at all. It cannot change the run's
-   * outcome either — an observer that throws is the observer's bug, and the composition boundary
-   * (`service.ts`) is what wraps every call.
-   */
+  /** Observe each dimension's OWN lint STEP (triggered, running, arrived). No findings cross it. */
+  readonly dimensionLint?: DimensionLintObserver;
+  /** Observe each dimension's OWN compile (its start, the step it reached, its end). */
   readonly dimensionCompile?: DimensionCompileObserver;
   /** ISO-8601 clock, injected so a test can pin attempt timestamps. */
   readonly now?: () => string;
@@ -288,7 +283,7 @@ export interface IngestDimensionsOptions {
    * ABSENT means this caller composed no corpus lint, and a dimension that would have run one
    * reports itself NOT MEASURED rather than staying silent.
    */
-  readonly postCommitLint?: CorpusLintRunner;
+
 }
 
 /** Result of a successful two-dimension ingest. */
@@ -627,6 +622,7 @@ async function attemptWithRetry(
       // AFTER the transaction returned, never inside it: a compile whose rows rolled back did not
       // land, and an entry written before COMMIT would claim a graph that does not exist.
       settleCompileOf("succeeded");
+      reportLintTriggered(COMMIT_COMPILE_DIMENSION, observe);
       return observed;
     } catch (error) {
       attempts?.attemptSettled(attempt, observe.now(), errorMessageOf(error));
@@ -1222,7 +1218,8 @@ export async function ingestDimensions(
     reported: [],
     failure: undefined,
   }));
-  const observe = compileObservationOf(options.dimensionCompile, options.now ?? (() => new Date().toISOString()));
+  const observe = compileObservationOf(options.dimensionCompile, options.dimensionLint,
+    options.now ?? (() => new Date().toISOString()));
 
   await prepareEveryDimension(runs, input, observe);
 
@@ -1250,7 +1247,9 @@ export async function ingestDimensions(
     holdForReview: options.holdForReview,
   }, observe);
 
-  const projected = await runProjections(runs, options.postCommitLint);
+  // The KG's own lint executes in the post-commit projections (its contradiction assessment over the
+  // graph it just wrote). The step brackets that phase and stops there: what it FOUND is the settle's.
+  const projected = await projectWithLintStep(runs, observe);
   return {
     summaries: summariesOf(runs),
     dimensionRuns: runReportsOf(runs),

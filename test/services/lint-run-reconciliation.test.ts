@@ -174,16 +174,22 @@ describe("the sum and the bucket answer different questions (S8)", () => {
     // `findings > 0` check while leaving the doc's `sum 5, bucket 5` a claim about an older build.
     // `rulesRun` for the corpus walk is read as the derived constant, never as a literal, so a newly
     // registered entry moves this pin with the linter instead of silently disagreeing with it.
+    // THE CORPUS DOOR READS THE CORPUS THE RUN WROTE. Since the wiki's walk follows its compile and
+    // runs under the RUN's environment (`jobs/run.ts`, `lintWikiAfterCompile`), on the row authority
+    // it reads the ROW corpus -- and this fixture's handle answers no rows, so the door measures an
+    // empty corpus and reports `0` findings. The seeded file page below is therefore not what this
+    // door sees any more; the corpus door's real measurement is pinned in
+    // `packages/wiki/src/dimensions/wiki/corpus-lint.test.ts` against a real walk.
     expect(measuredRun.rows.map(({ scope, findings, rulesRun }) => ({ scope, findings, rulesRun }))).toEqual([
       { scope: "threat-classifier", findings: 1, rulesRun: 1 },
-      { scope: "corpus", findings: 4, rulesRun: DISPATCHED_RULE_ENTRY_COUNT },
+      { scope: "corpus", findings: 0, rulesRun: DISPATCHED_RULE_ENTRY_COUNT },
     ]);
-    // THE MEASURED RELATIONSHIP on this route: nothing collapsed the two `malformed-claim-citation`
-    // findings because the doors report different FILES, so the sums agree ...
-    expect({ sum: measuredRun.sum, bucket: measuredRun.bucket }).toEqual({ sum: 5, bucket: 5 });
-    // ...and that equality is why it must not ship as an invariant: the page lists the same rule
-    // twice, once per artifact. One malformed citation, two findings on the panel.
-    expect(measuredRun.rules.filter((rule) => rule === MALFORMED)).toHaveLength(2);
+    // THE MEASURED RELATIONSHIP on this route: the sums agree, and they agree because nothing ran
+    // outside a recorded site ...
+    expect({ sum: measuredRun.sum, bucket: measuredRun.bucket }).toEqual({ sum: 1, bucket: 1 });
+    // ...and that equality is why it must not ship as an invariant: it is a property of this run, not
+    // of the record, and the next case shows the shape it breaks in.
+    expect(measuredRun.rules.filter((rule) => rule === MALFORMED)).toHaveLength(1);
     // The direction a reader CAN rely on when nothing runs outside the recorded sites: folding only
     // ever removes findings, so the sum is never below the bucket here.
     expect(measuredRun.sum).toBeGreaterThanOrEqual(measuredRun.bucket);

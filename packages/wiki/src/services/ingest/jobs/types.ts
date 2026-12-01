@@ -793,6 +793,80 @@ export type DimensionMeasurement =
   | { readonly status: "not-run" };
 
 /**
+ * Why a dimension's lint never ran.
+ *
+ * `compile-failed` — that dimension's own compile failed, so judging its output would judge a graph
+ * or a corpus that does not exist. `dimension-skipped` — the dimension did not run at all (the route
+ * excluded it, the switch disabled it, the run declined it), so there was nothing to lint. Two
+ * reasons, never one, because they blame different things.
+ */
+export type JobLintSkipReason = "compile-failed" | "dimension-skipped";
+
+/**
+ * One dimension's lint STEP, as the run performs it.
+ *
+ * ## This is a step, not a result
+ *
+ * No counts, no findings, no verdict: `pendiente` and `running` carry none by construction, so the
+ * provisional zero a panel draws from an empty list cannot be built out of this union. What the lint
+ * FOUND lands at settle, on {@link JobLintState}'s counts, exactly as it does today.
+ *
+ * ## The three named facts, and the two that are results
+ *
+ * `pendiente` is "triggered, no result yet"; `running` is "the linter is executing"; `complete` is
+ * "it ran to a result" — and the RESULT is read off the counts beside it, where `findingCount: 0`
+ * under `complete` is the measurement "found nothing". `no-ejecutado` is the third fact: it never
+ * ran, and `reason` says why. "Aún no llegó" is never `no-ejecutado`, and never a zero.
+ */
+export type JobLintStep =
+  | { readonly status: "pendiente"; readonly startedAt: string }
+  | { readonly status: "running"; readonly startedAt: string }
+  | { readonly status: "complete"; readonly endedAt: string }
+  | {
+      readonly status: "no-ejecutado";
+      readonly reason: JobLintSkipReason;
+      readonly detail?: string;
+    };
+
+/**
+ * The lint phase while its steps are still running: the step per dimension, and NO results.
+ *
+ * This is what a job carries DURING the run — `lint.steps[k]` says whether that dimension's lint is
+ * pending, running, complete or never ran. It is a member of {@link IngestJob.lint} beside
+ * {@link JobLintState}, and the two are distinguishable: a settled record has `verdict`, a running
+ * one has only `steps`.
+ */
+export interface JobLintSteps {
+  /**
+   * The step each dimension's own lint has reached, keyed by that dimension's name.
+   *
+   * OPTIONAL on the type and ALWAYS written by the settle: a value assembled by a path that reports
+   * findings without reporting steps (the refusal record, a record written before this member) must
+   * be able to say nothing rather than invent a step nobody observed. Absence is therefore "this
+   * value does not say", and every settled record this build writes says.
+   */
+  readonly steps?: Readonly<Partial<Record<DimensionName, JobLintStep>>>;
+}
+
+/**
+ * Record ONE dimension's lint step as it happens, for the caller that renders the job.
+ *
+ * Written at two transitions per dimension: the trigger (that dimension's own compile ended) and the
+ * arrival (its lint produced its result), plus the skip when it never ran. It carries no findings,
+ * because findings are the settle's business: the lint is not live, its STEPS are.
+ */
+export interface DimensionLintReporter {
+  /** That dimension's compile ended, so its lint is triggered and has nothing yet. */
+  triggered(dimension: DimensionName, at: string): void;
+  /** That dimension's linter is executing. */
+  running(dimension: DimensionName, at: string): void;
+  /** That dimension's lint produced its result. */
+  arrived(dimension: DimensionName, at: string): void;
+  /** That dimension's lint will never run, and why. */
+  skipped(dimension: DimensionName, reason: JobLintSkipReason, at: string, detail?: string): void;
+}
+
+/**
  * The lint phase's own outcome, carried on a job whenever a classifier OBSERVED the run.
  *
  * ## What presence means now, and what absence still means
@@ -821,7 +895,7 @@ export type DimensionMeasurement =
  * The counts, the levels, and why `blocked` is stated rather than derived are documented on the
  * fields themselves.
  */
-export interface JobLintState {
+export interface JobLintState extends JobLintSteps {
   /**
    * What the gate decided about this run.
    *
@@ -1233,7 +1307,7 @@ export interface IngestJob {
    * every row written before the field existed lacks the key and must read back as it always did —
    * and because the absent shapes above are real runs, not legacy ones.
    */
-  readonly lint?: JobLintState;
+  readonly lint?: JobLintSteps | JobLintState;
   /**
    * What EACH dimension did on this run: ran and succeeded, was skipped and why, or failed.
    *
@@ -1378,6 +1452,8 @@ export interface IngestJobObserver {
   readonly compile: CompileProgressReporter;
   /** Each dimension's OWN compile, which the half above cannot name. */
   readonly dimensionCompile: DimensionCompileReporter;
+  /** Each dimension's OWN lint step: pending, running, complete, or namelessly never run. */
+  readonly dimensionLint: DimensionLintReporter;
   readonly attempts: AttemptReporter;
 }
 

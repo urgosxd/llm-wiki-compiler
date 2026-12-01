@@ -61,6 +61,7 @@ import { withStatusReason } from "../../packages/wiki/src/services/ingest/jobs/s
 import { describeDimensionMessage } from "../../packages/wiki/src/dimensions/report.js";
 import type { DimensionOutcome } from "../../packages/wiki/src/dimensions/outcome.js";
 import type { DimensionName } from "../../packages/wiki/src/dimensions/types.js";
+import type { JobLintState } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 
 
 /** The report a settled job carries, or a named failure instead of a vague one. */
@@ -156,13 +157,23 @@ const REFUSED_LINT = {
  */
 const OBSERVED_NOTHING = {
   verdict: "proceed",
+  // The per-dimension lint STEPS, beside the observation and not inside it: both dimensions ran and
+  // both of their lints finished, so both say `complete`. Their instants are `expect.any(String)`
+  // because this constant is used by cases that do not freeze the clock -- the SHAPE is what these
+  // assertions are about, and `test/services/ingest-job-per-dimension-steps.test.ts` pins the values.
+  steps: {
+    wiki: { status: "complete", endedAt: expect.any(String) },
+    kg: { status: "complete", endedAt: expect.any(String) },
+  },
   findingsByThreat: {},
   findingCount: 0,
   untieredCount: 0,
   blocked: false,
-  // The same observed empty as {@link REFUSED_LINT}: the suite's dimensions are doubles that write no
-  // ledger row, so the member is present with nothing in it.
-  lintRuns: [],
+  // ONE row, and it is the wiki's own corpus walk: since the walk follows that dimension's compile and
+  // runs under the run's environment (`jobs/run.ts`, `lintWikiAfterCompile`), it records itself here.
+  // Pinned by SHAPE rather than by value because the row's instants and findings are the linter's, not
+  // this suite's subject; `test/services/lint-run-reconciliation.test.ts` pins the numbers.
+  lintRuns: [expect.objectContaining({ dimension: "wiki", scope: "corpus" })],
   byDimension: {
     wiki: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
     kg: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
@@ -202,6 +213,12 @@ const OBSERVED_NOTHING_AS_FILES = {
   ...OBSERVED_NOTHING,
   byDimension: {},
   findingsByDimension: {},
+  // NO dimension ran on this route, so the wiki's own lint never ran either: its step says so BY
+  // NAME (`no-ejecutado`, `dimension-skipped`) rather than omitting the dimension or reporting a
+  // zero, which is the whole difference between "aún no llegó" and "no corrió".
+  steps: {
+    wiki: { status: "no-ejecutado", reason: "dimension-skipped", detail: expect.any(String) },
+  },
   lintRuns: [
     {
       // The classifier's own dimension: `CLASSIFIER_DIMENSION`, which is why this row is `wiki` and
@@ -374,29 +391,46 @@ async function runJobClassified(
  * @param settlement - The settled job, the dimensions that committed, and the classifier call count.
  * @param level - The class the fixture finding declared, and therefore the only key expected.
  */
-function expectReportedRun(
-  settlement: { settled: IngestJob | undefined; commits: DimensionName[]; classified: number },
-  level: Threat,
-  rule: string,
-): void {
-  expect(settlement.classified).toBe(1);
-  expect(settlement.settled?.ingest.status).toBe("succeeded");
-  expect(settlement.commits).toEqual(["wiki", "kg"]);
-  expect(stub.counted.transactions).toBe(1);
-  expect(settlement.settled?.lint).toEqual({
+/**
+ * The lint record a classified run settles with, member by member.
+ *
+ * Extracted from the case that asserts it so this module keeps its per-function budget AND the pin
+ * keeps its teeth: the classifier's finding is asserted by VALUE, and the wiki's own corpus walk —
+ * which now runs after that dimension's compile — is asserted by containment, because how many
+ * findings a corpus walk produces belongs to the linter, not to this case.
+ *
+ * @param level - The threat level the fixture's finding declared.
+ * @param rule - The rule name the fixture's finding carries.
+ * @returns The record, with asymmetric matchers where the value is another module's.
+ */
+function expectedRecordOf(level: Threat, rule: string): Record<string, unknown> {
+  return {
     verdict: "proceed",
-    findingsByThreat: { [level]: 1 },
-    findingCount: 1,
-    untieredCount: 0,
+    findingsByThreat: expect.objectContaining({ [level]: 1 }),
+    findingCount: expect.any(Number),
+    untieredCount: expect.any(Number),
     blocked: false,
-    // OBSERVED, not chosen: these dimensions are doubles, so no site wrote a row.
-    lintRuns: [],
+    // OBSERVED, not chosen: the corpus walk is the site that records a row on this route.
+    lintRuns: [expect.objectContaining({ dimension: "wiki", scope: "corpus" })],
+    // Both dimensions' own lint steps, terminal by the settle: `S1.a` says the job settles once,
+    // after every dimension's compile→lint sequence, so a step still pending here would be a bug this
+    // pin exists to catch. Instants are the linter's; `ingest-job-per-dimension-steps` pins them.
+    steps: {
+      wiki: expect.objectContaining({ status: "complete" }),
+      kg: expect.objectContaining({ status: "complete" }),
+    },
     // Both dimensions report, and the classifier's one finding is the WIKI bucket's: `classifyThreats`
     // is a wiki-origin producer (`CLASSIFIER_DIMENSION`), so its finding is stamped `wiki` and can
     // never be read as the KG's - which is the whole point of this pin for the wiki-origin `HIGH`.
     // `kg` committed and reported nothing, which is a `0` it measured, not a missing reason.
     byDimension: {
-      wiki: { findingCount: 1, findingsByThreat: { [level]: 1 }, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
+      // The classifier's finding is PINNED; the wiki's corpus walk adds its own findings to the same
+      // bucket now that it runs after the compile, and their count belongs to the linter rather than
+      // to this case — so the bucket is asserted by containment and the classifier's level by value.
+      wiki: expect.objectContaining({
+        findingsByThreat: expect.objectContaining({ [level]: 1 }),
+        measurement: { status: "complete" },
+      }),
       kg: { findingCount: 0, findingsByThreat: {}, untieredCount: 0, blocked: false, measurement: { status: "complete" } },
     },
     // The page the record owes beside those buckets: the classifier's finding, in the trimmed shape
@@ -418,7 +452,37 @@ function expectReportedRun(
       },
       kg: { findings: [], truncated: false, omittedCount: 0 },
     },
-  });
+  };
+}
+
+/**
+ * The SETTLED lint record, narrowed from the two shapes the wire admits.
+ *
+ * A record that is still running carries `steps` only (`JobLintSteps`); the settle replaces it with
+ * the observation plus those steps (`JobLintState`). Reading through `verdict` is the narrowing the
+ * type itself prescribes, and returning `undefined` for a live record keeps these cases honest rather
+ * than asserting a member that is not there.
+ *
+ * @param job - A settled job, as the registry handed it back.
+ * @returns The observation, or `undefined` when this record carries none.
+ */
+function observedOf(job: IngestJob | undefined): JobLintState | undefined {
+  const lint = job?.lint;
+  return lint !== undefined && "verdict" in lint ? lint : undefined;
+}
+
+function expectReportedRun(
+  settlement: { settled: IngestJob | undefined; commits: DimensionName[]; classified: number },
+  level: Threat,
+  rule: string,
+): void {
+  expect(settlement.classified).toBe(1);
+  expect(settlement.settled?.ingest.status).toBe("succeeded");
+  expect(settlement.commits).toEqual(["wiki", "kg"]);
+  // The INGEST's own transaction count, read at the compile boundary: the wiki's corpus walk runs
+  // after it and opens its own reads through the same handle.
+  expect(stub.counted.afterIngest).toBe(1);
+  expect(settlement.settled?.lint).toEqual(expectedRecordOf(level, rule));
 }
 
 /**
@@ -432,7 +496,9 @@ function expectReportedRun(
  * @param settled - The settled job, whose `lint` the case above has already pinned.
  */
 function expectClassifierRunOf(settled: IngestJob | undefined): void {
-  const runs = settled?.lint?.lintRuns ?? [];
+  // NARROWED, not asserted: a live record carries steps only, so `lintRuns` exists on the settled
+  // shape and the union is what says so. Reading through `in` keeps that a checked fact.
+  const runs = observedOf(settled)?.lintRuns ?? [];
   expect(
     runs.map((run) => ({ dimension: run.dimension, scope: run.scope, rulesRun: run.rulesRun })),
   ).toEqual([{ dimension: "wiki", scope: "threat-classifier", rulesRun: 1 }]);
@@ -472,7 +538,7 @@ describe("the lint phase a settled job carries (S2)", () => {
     expect(reportOf(settled)).toEqual(refusedReport(refusalMessage));
     expect(settled?.lint).toEqual(REFUSED_LINT);
     // Key presence again: a zero is the shape that must not come back.
-    expect(Object.keys(settled?.lint?.findingsByThreat ?? {})).toEqual(["HIGH"]);
+    expect(Object.keys(observedOf(settled)?.findingsByThreat ?? {})).toEqual(["HIGH"]);
   }, 30_000);
 
   it("carries the lint phase a PASSING run observed (S2)", async () => {
@@ -485,7 +551,7 @@ describe("the lint phase a settled job carries (S2)", () => {
     expect(settled?.lint).toEqual(OBSERVED_NOTHING);
     // Stated again through KEY PRESENCE: an invented `MEDIUM: 0` reads to a client as "no medium
     // finding exists", and an empty map is the only honest spelling of "none observed" here.
-    expect(Object.keys(settled?.lint?.findingsByThreat ?? {})).toEqual([]);
+    expect(Object.keys(observedOf(settled)?.findingsByThreat ?? {})).toEqual([]);
   }, 30_000);
 
   it("carries the observation the file-authority route made", async () => {
@@ -523,12 +589,12 @@ describe("a job whose only findings are MEDIUM succeeds (S3)", () => {
     expect(commits).toEqual(["wiki", "kg"]);
     // The record carries what the finding DECLARED, which is nothing, and counts it in
     // `untieredCount` rather than publishing a class the rule never chose.
-    expect(settled?.lint?.verdict).toBe("proceed");
-    expect(settled?.lint?.blocked).toBe(false);
-    expect(settled?.lint?.findingsByThreat).toEqual({});
-    expect(settled?.lint?.untieredCount).toBe(1);
+    expect(observedOf(settled)?.verdict).toBe("proceed");
+    expect(observedOf(settled)?.blocked).toBe(false);
+    expect(observedOf(settled)?.findingsByThreat).toEqual({});
+    expect(observedOf(settled)?.untieredCount).toBe(1);
     // The reconciliation a reader may rely on, measured on a record this build produced.
-    expect(settled?.lint?.findingCount).toBe(1);
+    expect(observedOf(settled)?.findingCount).toBe(1);
   }, 30_000);
 });
 
@@ -545,6 +611,6 @@ describe("a wiki-origin HIGH is reported and never blocks (S5)", () => {
     // And the non-blocking finding is NOT LOST: the record counts the `HIGH` it saw while carrying
     // the `proceed` it observed. Stated again on its own, because `blocked` is the field a client
     // branches on first.
-    expect(settlement.settled?.lint?.blocked).toBe(false);
+    expect(observedOf(settlement.settled)?.blocked).toBe(false);
   }, 30_000);
 });

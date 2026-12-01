@@ -53,7 +53,13 @@ import type { LintResult } from "../../packages/wiki/src/linter/types.js";
  * show it at `0`, so a suite that asserts a write happened asserts against THIS counter.
  */
 export const stub = {
-  counted: { transactions: 0 },
+  /**
+   * `transactions` counts every `db.transaction` the run opened; `afterIngest` freezes that count at
+   * the instant the compile half begins, which is the boundary a case needs when it means "the INGEST
+   * opened one transaction" -- the wiki's corpus walk runs later and opens its own reads through the
+   * same handle, so the running total is no longer the ingest's alone.
+   */
+  counted: { transactions: 0, afterIngest: 0 },
   db: {
     transaction: async (body: (tx: { execute: () => Promise<unknown[]> }) => Promise<unknown>) => {
       stub.counted.transactions += 1;
@@ -75,14 +81,17 @@ vi.mock("../../packages/wiki/src/dimensions/activation.js", async (importOrigina
  * `{ busy: false }` would leave every count on the record as a value nobody measured.
  */
 vi.mock("../../packages/wiki/src/compiler/index.js", () => ({
-  compileAndReport: async () => ({
+  compileAndReport: async () => {
+    stub.counted.afterIngest = stub.counted.transactions;
+    return {
     compiled: 0,
     skipped: 0,
     deleted: 0,
-    concepts: [],
-    pages: [],
-    errors: [],
-  }),
+      concepts: [],
+      pages: [],
+      errors: [],
+    };
+  },
 }));
 
 vi.mock("../../packages/wiki/src/utils/activity-log.js", () => ({ appendLog: async () => {} }));
@@ -313,6 +322,7 @@ export async function runJobWith(
   const job = registry.create(path.join(root, "note.md"), new Date());
   // Reset before every run so a case reads only ITS OWN transactions.
   stub.counted.transactions = 0;
+  stub.counted.afterIngest = 0;
   if (authority === "file") vi.stubEnv("AKS_DATABASE_URL", "");
   await runIngestJob({
     root,
