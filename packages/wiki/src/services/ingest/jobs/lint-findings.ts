@@ -354,19 +354,22 @@ export function contradictionsStateOf(
       message: finding.message,
       threat: finding.threat,
     };
-    if (finding.threat !== "HIGH") {
-      reported.push(listed);
-      continue;
-    }
     const token = tokens.get(finding.findingId);
+    // EVERY judgement the engine produced is asked about, at whatever tier it declared — not only
+    // the grave ones. `questions` is the uncapped side and `threat` says which tier the question is,
+    // so widening the SET needed no new member: WITHDRAWN decision `MEDIUM_IS_MCP_ONLY`
+    // (`packages/llmwiki-kg/ts/src/mcp/flow-surface.ts`), retired because every judgement travels to
+    // the job ("todo viaja al job"). A token is present when the store minted an open block for the
+    // finding; resolution stays HIGH-only, so a MEDIUM question carries the judgement and no handle.
     questions.push({
       findingId: finding.findingId,
       ...(token === undefined ? {} : { token }),
-      // The narrowed tier the branch above established, COPIED rather than re-spelled: this package
-      // mints no `HIGH` of its own, and the judgement already declared one.
       ...listed,
       threat: finding.threat,
     });
+    // The capped side keeps the definition it had: the NON-GRAVE judgements, ordered and capped. A
+    // MEDIUM is therefore on both sides on purpose — listed (bounded) and asked about (unbounded).
+    if (finding.threat !== "HIGH") reported.push(listed);
   }
   const ordered = reported.sort(compareJobContradictions);
   const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);

@@ -140,9 +140,11 @@ describe("a judged contradiction is visible in the job beside the deterministic 
         threat: "MEDIUM",
       },
     ]);
-    // A MEDIUM is never asked about: it does not block, so it is reported and the question list is
-    // empty. The cap dropped nothing, and `0` here is a measurement.
-    expect(state?.questions).toEqual([]);
+    // A MEDIUM IS asked about, and that is the widening this suite now pins: "todo viaja al job"
+    // (human, 2026-12-01) moved every judged contradiction onto `questions`, at its own tier. The
+    // capped `reported` side keeps its definition, so the same judgement is on both sides on purpose.
+    expect(state?.questions).toHaveLength(1);
+    expect(state?.questions?.[0]).toMatchObject({ findingId: medium.findingId, threat: "MEDIUM" });
     expect(state?.omittedCount).toBe(0);
   }, 30_000);
 });
@@ -285,8 +287,10 @@ describe("the counts keep their meaning, and contradictions stay outside them", 
     expect(threatTotal(kg.findingsByThreat) + kg.untieredCount).toBe(kg.findingCount);
     // And the same three facts on the aggregate, which the record also publishes.
     expect(threatTotal(lint.findingsByThreat) + lint.untieredCount).toBe(lint.findingCount);
-    // Visible all the same — on their own member.
-    expect(kg.contradictions?.questions).toHaveLength(1);
+    // Visible all the same — on their own member, and BOTH judgements are now asked about: the
+    // uncapped side is every judged contradiction, which is what the withdrawal of
+    // `MEDIUM_IS_MCP_ONLY` means. The capped side still lists the non-grave one alone.
+    expect(kg.contradictions?.questions).toHaveLength(2);
     expect(kg.contradictions?.reported).toHaveLength(1);
   }, 30_000);
 });

@@ -584,13 +584,16 @@ export interface JobContradictionQuestion extends JobContradictionFinding {
   /** The `res_` block token while the block is open; absent once a human answered it. */
   readonly token?: string;
   /**
-   * A question is only ever asked about a grave judgement.
+   * The tier the judgement DECLARED, copied rather than narrowed.
    *
-   * Narrowed through `Extract<Threat, "HIGH">` rather than by re-spelling the literal: this package
-   * declares no `HIGH` of its own — `cross-dimension-lint-order.test.ts` pins that no shipped wiki
-   * module spells one — and this member only NARROWS the tier a KG judgement already declared.
+   * It used to be `Extract<Threat, "HIGH">`, because a question was only ever asked about a grave
+   * judgement. That reading is WITHDRAWN ("todo viaja al job", 2026-12-01): every judged
+   * contradiction is asked about, and this member is what says at which tier. It stays the CLOSED
+   * `Threat` union — no new token is admitted, and the reader's closed order is unchanged — and it
+   * is still copied from the judgement rather than spelled here, so this package declares no tier of
+   * its own.
    */
-  readonly threat: Extract<Threat, "HIGH">;
+  readonly threat: Threat;
 }
 
 /**
@@ -600,7 +603,7 @@ export interface JobContradictionQuestion extends JobContradictionFinding {
  * is `status` that says whether an empty list is a verified clear or a graph nobody looked at.
  */
 interface JobContradictionLists {
-  /** One entry per `HIGH` the assessment kept, uncapped, in the assessment's own order. */
+  /** One entry per JUDGED contradiction the assessment kept, uncapped, at its declared tier. */
   readonly questions: readonly JobContradictionQuestion[];
   /** The non-grave contradictions, ordered and capped like a findings page. */
   readonly reported: readonly JobContradictionFinding[];

@@ -158,7 +158,13 @@ export interface FlowSurfaceRegister {
 }
 
 /**
- * The product decision, as the reason for every MEDIUM operation's missing HTTP route.
+ * WITHDRAWN on 2026-12-01: "todo viaja al job" (human). A MEDIUM judgement now reaches the ingest
+ * job's record as a question beside the HIGHs, so "reported over MCP by product decision" is no
+ * longer the shape of this build. Recorded rather than deleted, like the S5.a withdrawal; the change
+ * commit is `fix(jobs): every judged contradiction travels to the job`.
+ *
+ * Superseded text, kept verbatim: the product decision, as the reason for every MEDIUM operation's
+ * missing HTTP route.
  *
  * Quoted rather than paraphrased, because it is a decision and not an observation: a reviewer has
  * to be able to check the exclusion against the sentence that produced it.
