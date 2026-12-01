@@ -55,6 +55,7 @@ import { recordJobFailure } from "./failure-log.js";
 import { corpusMeasurementOf, measurementOf, mergeCorpusFindings, type ReportedFinding } from "./corpus-report.js";
 import { contradictionsStateOf, findingsByDimensionOf, findingsByThreatOf, findingsPagesOf } from "./lint-findings.js";
 import type { JobRegistry } from "./registry.js";
+import { dimensionCompileReporter } from "./dimension-compile.js";
 import { lintRunsOf } from "./types.js";
 import type {
   AttemptRecord,
@@ -123,6 +124,15 @@ function guarded(work: () => void): void {
 }
 
 /**
+ * The dimension whose compile phase is the compiler's own `timeStage` walk.
+ *
+ * `compile.stage` is emitted by `src/compiler/index.ts` and by nothing else, so a stage reported on
+ * that channel IS this dimension's step — which is why one constant names it instead of every call
+ * site repeating the literal.
+ */
+const COMPILER_DIMENSION: DimensionName = "wiki";
+
+/**
  * Build the reporter bundle that writes observed progress into `job`'s record.
  *
  * @param registry - Store the job lives in.
@@ -136,6 +146,10 @@ function jobObserverFor(
   clock: () => Date,
 ): IngestJobObserver {
   const attempts: AttemptRecord[] = [];
+  // Each dimension's OWN compile, accumulated by the reporter and written whole on every change; see
+  // `dimension-compile.ts` for why the map travels whole and why the registry merges it by key.
+  const dimensionCompile = dimensionCompileReporter((dimensions) =>
+    guarded(() => registry.patchCompile(jobId, { dimensions }, clock())));
 
   const ingest: IngestStageReporter = {
     stage(stage) {
@@ -146,6 +160,9 @@ function jobObserverFor(
   const compile: CompileProgressReporter = {
     stage(stage) {
       guarded(() => registry.patchCompile(jobId, { status: "running", stage }, clock()));
+      // The same instant, on the per-dimension entry: the compiler's walk IS the wiki's compile, and
+      // a reader of the dimension's own state must see the step it is in, not only the half's.
+      dimensionCompile.stage(COMPILER_DIMENSION, stage);
     },
     progress(progress) {
       guarded(() => registry.patchCompile(jobId, { progress }, clock()));
@@ -160,6 +177,7 @@ function jobObserverFor(
   return {
     ingest,
     compile,
+    dimensionCompile,
     attempts: {
       attemptStarted(attempt, at) {
         guarded(() => {
@@ -400,21 +418,30 @@ async function runCompileHalf(
     );
     return undefined;
   }
+  // ONE bundle for the whole half, so the stage the compiler reports and the entry this dimension
+  // gets are written by the same reporter: a second `jobObserverFor` would hold a second, empty map.
+  const observer = jobObserverFor(registry, job.id, now);
+  // The wiki's compile BEGINS here: the compiler walk is this dimension's own compile, and its first
+  // step is reported by `observer.compile.stage` as the pipeline enters it.
+  observer.dimensionCompile.started(COMPILER_DIMENSION, undefined, now().toISOString());
   try {
     const result = await compileAndReport(root, {
-      jobObserver: jobObserverFor(registry, job.id, now),
+      jobObserver: observer,
       // Same env as the ingest half. Without it the source lands in the requested
       // Stack and its pages land in the bound one, which is the split this route
       // exists to prevent.
       env,
     });
     if (result.busy === true) {
+      observer.dimensionCompile.settled(COMPILER_DIMENSION, "busy", now().toISOString());
       settleCompile(registry, job.id, "busy", "Another compile holds the lock; retry.", now());
       return undefined;
     }
+    observer.dimensionCompile.settled(COMPILER_DIMENSION, "succeeded", now().toISOString());
     settleCompile(registry, job.id, "succeeded", compiledMessageOf(dimensions), now());
     return undefined;
   } catch (error) {
+    observer.dimensionCompile.settled(COMPILER_DIMENSION, "failed", now().toISOString());
     const message = error instanceof Error ? error.message : String(error);
     settleCompile(registry, job.id, "failed", "Compile failed.", now(), message);
     return error;

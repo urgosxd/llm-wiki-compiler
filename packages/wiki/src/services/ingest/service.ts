@@ -680,6 +680,10 @@ function coordinatorOptions(
   // @cite-anchor: coordinator-options
   return {
     attempts: observer?.attempts,
+    // EACH DIMENSION'S OWN COMPILE, forwarded from the bundle the job runner already supplies: this
+    // layer owns no step of its own, so it forwards the observer and nothing else. Absent on every
+    // caller that renders nothing, which is the CLI, the MCP server and the sync route.
+    ...(observer === undefined ? {} : { dimensionCompile: observer.dimensionCompile }),
     holdForReview: holdPendingResolution(root),
     // THE corpus lint, composed HERE because this layer is the one that owns the run's root and
     // environment, and INJECTED because the wiki dimension must not import the linter (it would close

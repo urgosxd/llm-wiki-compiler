@@ -243,6 +243,13 @@ function mergeCompile(
 ): CompileDimensionState {
   const merged = { ...current, ...patch };
   if ("detail" in patch && patch.detail === undefined) delete merged.detail;
+  // The per-dimension entries merge BY KEY, and that is not an optimization: each dimension's own
+  // compile is reported by whoever performs it -- the coordinator reports the KG's write, the job
+  // runner reports the compiler walk -- so two writers hold disjoint entries of one map. A whole-map
+  // replace would make the second writer erase the first dimension's compile from the record.
+  if (patch.dimensions !== undefined) {
+    merged.dimensions = { ...current.dimensions, ...patch.dimensions };
+  }
   return merged;
 }
 

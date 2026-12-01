@@ -123,12 +123,17 @@ export type CompileStatus =
   | "failed";
 
 /**
- * Ordered steps of a compile.
+ * Ordered steps of the COMPILER's own compile — the half-level `compile.stage`.
  *
  * Every value here is an existing `timeStage(...)` stage string in
  * `src/compiler/index.ts` (kebab-cased to snake_case for the wire). Naming them
  * from the pipeline rather than inventing a friendlier vocabulary is what keeps
  * the reported stage honest: a stage that is not measured cannot be reported.
+ *
+ * This union is the WIKI's compile vocabulary and stays closed: the KG has its own
+ * steps and they are quoted in {@link KgCompileStage}, which the per-dimension entry
+ * uses. Widening THIS union would have made the half's `compile.stage` claim a step the
+ * compiler never takes, and it would have moved the published HTTP contract with it.
  */
 export type CompileStage =
   | "detect_changes"
@@ -136,6 +141,70 @@ export type CompileStage =
   | "page_generation"
   | "finalize"
   | "embeddings";
+
+/**
+ * The KG's own compile steps, quoted from the KG's audit vocabulary.
+ *
+ * These are the three section keys the KG's ingest writes its account under
+ * (`packages/llmwiki-kg/ts/src/routes/ingest/audit.ts`: `EXTRACTION_AUDIT_KEY`,
+ * `ONTOLOGY_AUDIT_KEY`, `CLASSIFICATION_AUDIT_KEY`), so a stage name here is a name the
+ * KG already publishes about itself rather than a friendlier word invented at the wire.
+ *
+ * `extraction` is the same spelling the compiler's union uses, and that is not a collision:
+ * the DIMENSION an entry belongs to is the key it sits under AND the entry's own
+ * `dimension` member, so `compile.dimensions.kg.state.stage` can never be read as the
+ * wiki's extraction (see {@link JobCompileDimension}).
+ */
+export type KgCompileStage = "extraction" | "ontology" | "classification";
+
+/** One step name, whichever dimension's vocabulary it comes from. */
+export type JobCompileStep = CompileStage | KgCompileStage;
+
+/**
+ * One dimension's compile state, with THAT dimension's step vocabulary.
+ *
+ * `Omit` over the half's shape rather than a re-declaration: every other member (`status`,
+ * `startedAt`, `endedAt`, `progress`, `message`, `error`) means exactly what it means on the
+ * half, and only the step domain widens. A second interface with the same members would be
+ * the second place that answers one question.
+ */
+export type JobCompileStepState = Omit<CompileDimensionState, "stage"> & {
+  /** The step THIS dimension's compile reached, in its own vocabulary. */
+  readonly stage?: JobCompileStep;
+};
+
+/**
+ * One dimension's OWN compile, as the job record carries it.
+ *
+ * ## Why this exists beside the half-level `compile`
+ *
+ * `IngestJob.compile` is the compile HALF: it says a compile ran, never which dimension ran it,
+ * and on this route the half is the compiler's walk while the KG's compile is the graph write
+ * inside the ingest transaction. Those are two different facts about two different dimensions, and
+ * an operator who reads only the half cannot tell whether the graph exists at all — the exact
+ * confusion this member removes (`S4`, and the settled-with-documents-and-no-graph scenario it
+ * names).
+ *
+ * ## `dimension` is REQUIRED, and the key is not enough
+ *
+ * The entry is keyed by the dimension too, and that is deliberate redundancy on the one member a
+ * reader may copy out of the map: a stage name lifted out of context (`"ontology"`) must still say
+ * whose step it is, and a consumer that receives one entry must not have to receive its key with
+ * it. Nothing here derives one from the other — both are written at the same site from one name.
+ *
+ * ## Absent means the dimension did NOT compile
+ *
+ * A dimension that never reached its compile (a skipped route, a failed run, a nested half that
+ * answered `busy`) has NO entry: an entry with zero timings would claim a compile that never
+ * started. Optional and keyed, like `byDimension`, for the same reason — an older record predates
+ * the member.
+ */
+export interface JobCompileDimension {
+  /** Which dimension this entry belongs to. */
+  readonly dimension: DimensionName;
+  /** That dimension's compile state, in its own step vocabulary. */
+  readonly state: JobCompileStepState;
+}
 
 /**
  * A real, countable amount of work: `completed` of `total`.
@@ -234,7 +303,36 @@ export interface CompileDimensionState {
    * reads back unchanged.
    */
   readonly retryable?: boolean;
+  /**
+   * What EACH dimension's own compile did, keyed by that dimension's name.
+   *
+   * The half above is `compile`; these are the DIMENSIONS. The half says a compile ran, these say
+   * which dimension compiled and when — and a dimension that did not compile has no entry at all
+   * ({@link JobCompileDimension}). Absent on a record written before the member existed, which is
+   * why it is optional even though this build always writes it on a run that compiled something.
+   */
+  readonly dimensions?: Readonly<Partial<Record<DimensionName, JobCompileDimension>>>;
 }
+
+/**
+ * Record ONE dimension's compile as it happens, for the caller that renders the job.
+ *
+ * `started` and `settled` carry the instant from the site that measured it, exactly as
+ * {@link AttemptRecord} does: the reader gets the site's own clock read, never a second one taken
+ * on the way out. `stage` carries no instant because a step is a position, not a measurement — the
+ * span the record owes is `startedAt`..`endedAt`.
+ */
+export interface DimensionCompileReporter {
+  /** Record that this dimension's own compile began, at the step it begins in. */
+  started(dimension: DimensionName, stage: JobCompileStep | undefined, at: string): void;
+  /** Advance this dimension's compile to the step it just entered. */
+  stage(dimension: DimensionName, stage: JobCompileStep): void;
+  /** Record that this dimension's compile settled, and how. */
+  settled(dimension: DimensionName, status: JobCompileStatus, at: string): void;
+}
+
+/** How a DIMENSION's own compile settled. Never a verdict: nothing here judges anything. */
+export type JobCompileStatus = "succeeded" | "failed" | "busy";
 
 /**
  * Real cardinalities for a stage whose ratio cannot express them.
@@ -1243,6 +1341,8 @@ export interface AttemptReporter {
 export interface IngestJobObserver {
   readonly ingest: IngestStageReporter;
   readonly compile: CompileProgressReporter;
+  /** Each dimension's OWN compile, which the half above cannot name. */
+  readonly dimensionCompile: DimensionCompileReporter;
   readonly attempts: AttemptReporter;
 }
 

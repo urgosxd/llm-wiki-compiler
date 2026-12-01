@@ -92,10 +92,15 @@ import { CLASSIFIER_DIMENSION, eligibleOf, structuralRefusalMessageOf } from "./
 import { reconcileWithReport, stampedFindingsOf, type DimensionFinding } from "./provenance.js";
 import type {
   AfterCommitContradictionOutcome, AfterCommitEffect, AfterCommitHooks, AfterCommitLintOutcome, CommittedWrite,
-  CorpusLintRunner, Dimension, DimensionInput, PreparedWrite,
+  CorpusLintRunner, Dimension, DimensionInput, DimensionName, PreparedWrite,
 } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
+import {
+  COMMIT_COMPILE_DIMENSION, compileObservationOf, reportCompileSettled, reportCompileStart, reportCompileStep,
+  type CompileObservation, type DimensionCompileObserver,
+} from "./compile-observation.js";
 import { runProjections } from "./projections.js";
+
 import type { DimensionRunReport } from "./report.js";
 import {
   buildReviewHold,
@@ -198,6 +203,15 @@ export interface IngestDimensionsOptions {
   // @cite-anchor: classify-threats-option
   /** Observe the transaction's retry attempts. */
   readonly attempts?: AttemptReporter;
+  /**
+   * Observe each dimension's OWN compile (its start, the step it reached, its end).
+   *
+   * Absent on every caller that renders nothing, which is the CLI, the MCP server and the sync
+   * route: an observer that is not supplied changes no behavior at all. It cannot change the run's
+   * outcome either — an observer that throws is the observer's bug, and the composition boundary
+   * (`service.ts`) is what wraps every call.
+   */
+  readonly dimensionCompile?: DimensionCompileObserver;
   /** ISO-8601 clock, injected so a test can pin attempt timestamps. */
   readonly now?: () => string;
   /**
@@ -537,6 +551,7 @@ async function commitInOneTransaction(
   stackId: string,
   runs: readonly DimensionRun[],
   judge: () => Promise<IngestLintObservation | undefined>,
+  observe: CompileObservation,
 ): Promise<IngestLintObservation | undefined> {
   return db.transaction(async (tx) => {
     const scope = { tx: tx as unknown };
@@ -544,6 +559,8 @@ async function commitInOneTransaction(
     for (const run of runs) {
       // `prepare` assigns before this loop, so the guard is defensive.
       if (run.prepared === null) continue;
+      // THE STEP THIS DIMENSION'S COMPILE IS IN, reported BEFORE the write it names.
+      reportCompileStep(run.dimension.name, observe);
       try {
         recordCommit(run, await run.dimension.commit(run.prepared, scope));
       } catch (error) {
@@ -586,10 +603,14 @@ async function attemptWithRetry(
   stackId: string,
   runs: readonly DimensionRun[],
   attempts: AttemptReporter | undefined,
-  now: () => string,
+  observe: CompileObservation,
   judge: () => Promise<IngestLintObservation | undefined>,
 ): Promise<IngestLintObservation | undefined> {
   let lastError: unknown;
+  // Reported only when the run actually composed this dimension: a compile nobody ran gets no entry.
+  const commitCompiled = runs.some((run) => run.dimension.name === COMMIT_COMPILE_DIMENSION);
+  const settleCompileOf = (status: "succeeded" | "failed"): void =>
+    commitCompiled ? reportCompileSettled(COMMIT_COMPILE_DIMENSION, status, observe) : undefined;
   for (let attempt = 1; attempt <= MAX_TX_ATTEMPTS; attempt += 1) {
     // A failed attempt leaves partial `committed` values behind; clearing them
     // keeps the post-mortem honest about what actually landed (nothing). The
@@ -599,13 +620,17 @@ async function attemptWithRetry(
       clearCommit(run);
       run.failure = undefined;
     }
-    attempts?.attemptStarted(attempt, now());
+    attempts?.attemptStarted(attempt, observe.now());
     try {
-      const observed = await commitInOneTransaction(db, stackId, runs, judge);
-      attempts?.attemptSettled(attempt, now());
+      const observed = await commitInOneTransaction(db, stackId, runs, judge, observe);
+      attempts?.attemptSettled(attempt, observe.now());
+      // AFTER the transaction returned, never inside it: a compile whose rows rolled back did not
+      // land, and an entry written before COMMIT would claim a graph that does not exist.
+      settleCompileOf("succeeded");
       return observed;
     } catch (error) {
-      attempts?.attemptSettled(attempt, now(), errorMessageOf(error));
+      attempts?.attemptSettled(attempt, observe.now(), errorMessageOf(error));
+      settleCompileOf("failed");
       if (error instanceof IngestReviewRefusal) throw error;
       lastError = error;
     }
@@ -669,19 +694,21 @@ function reportIngestFailure(
  * @param input - Source identity every dimension is prepared for.
  * @throws The preparing dimension's own error, unwrapped: it is the diagnostic.
  */
-async function prepareEveryDimension(
-  runs: readonly DimensionRun[],
-  input: DimensionInput,
-): Promise<void> {
+async function prepareEveryDimension(runs: readonly DimensionRun[], input: DimensionInput, observe: CompileObservation): Promise<void> {
   let preparing: DimensionRun | undefined;
   try {
     for (const run of runs) {
       preparing = run;
+      // THE KG'S COMPILE BEGINS HERE: its own compile is the graph-producing work, from extraction on.
+      reportCompileStart(run.dimension.name, observe);
       run.prepared = await run.dimension.prepare(input);
     }
   } catch (error) {
     // The dimension that threw is the one to name; the others were only prepared.
-    if (preparing !== undefined) preparing.failure = errorMessageOf(error);
+    if (preparing !== undefined) {
+      preparing.failure = errorMessageOf(error);
+      reportCompileSettled(preparing.dimension.name, "failed", observe);
+    }
     await discardPreparedWrites(runs);
     throw error;
   }
@@ -713,14 +740,13 @@ async function commitOrReport(
   runs: readonly DimensionRun[],
   input: DimensionInput,
   attempts: AttemptReporter | undefined,
-  now: () => string,
   fold: VerdictFold,
+  observe: CompileObservation,
 ): Promise<IngestLintObservation | undefined> {
   // @cite-anchor: commit-or-report
   try {
-    return await attemptWithRetry(db, stackId, runs, attempts, now, () =>
-      judgeCompiledState(stackId, runs, fold),
-    );
+    return await attemptWithRetry(db, stackId, runs, attempts, observe,
+      () => judgeCompiledState(stackId, runs, fold));
   } catch (error) {
     if (error instanceof IngestReviewRefusal) {
       // The rollback already undid both dimensions, so nothing landed and no dimension may be
@@ -1196,9 +1222,9 @@ export async function ingestDimensions(
     reported: [],
     failure: undefined,
   }));
-  const now = options.now ?? (() => new Date().toISOString());
+  const observe = compileObservationOf(options.dimensionCompile, options.now ?? (() => new Date().toISOString()));
 
-  await prepareEveryDimension(runs, input);
+  await prepareEveryDimension(runs, input, observe);
 
   // No classifier means `[]`, and an empty report adds nothing to the fold. On the row path the
   // wiki dimension is the producer of this document's lint (it reports from its own `commit`, after
@@ -1209,7 +1235,7 @@ export async function ingestDimensions(
   // dimension.
   const findings = await classifyFindingsOf(input, options, runs);
 
-  const lint = await commitOrReport(db, stackId, runs, input, options.attempts, now, {
+  const lint = await commitOrReport(db, stackId, runs, input, options.attempts, {
     classifierFindings: findings,
     // THE LINT PHASE EXISTS WHENEVER A LINTER RAN, and on this path one ran in either of two ways:
     // a classifier the caller supplied, or the `wiki` dimension itself — which reports its
@@ -1222,7 +1248,7 @@ export async function ingestDimensions(
       runs.some((run) => run.dimension.name === "wiki"),
     suppressResolved: options.suppressResolved,
     holdForReview: options.holdForReview,
-  });
+  }, observe);
 
   const projected = await runProjections(runs, options.postCommitLint);
   return {

@@ -1,0 +1,137 @@
+/**
+ * @file src/dimensions/compile-observation.ts
+ * @description What a caller may observe about EACH DIMENSION's own compile, and the one clock those
+ * observations are stamped with.
+ *
+ * ## Why this is its own module
+ *
+ * The coordinator performs the KG's compile (its graph write, inside the caller's transaction) and
+ * reports nothing else; the job runner performs the wiki's compile (the compiler walk) and reports
+ * that. Both need the same three facts — this dimension started, it is in this step, it settled — and
+ * both must not hold a second copy of the vocabulary. Declaring the contract here gives the two
+ * performers ONE interface and ONE set of stage names, and keeps the coordinator inside the size its
+ * lint budget allows.
+ *
+ * ## `stage` is a plain string, deliberately
+ *
+ * The coordinator knows the KG's own step names because it performs the KG's compile; it must not
+ * learn the published wire vocabulary (that would make a module the CLI also loads depend on the job
+ * record's union). The published spelling lives where the wire lives —
+ * `services/ingest/jobs/types.ts` — and quotes the same names this file states.
+ */
+
+import type { DimensionName } from "./types.js";
+
+/**
+ * The dimension whose own compile IS its own write.
+ *
+ * The KG writes its graph during ingest, inside the caller's transaction (the asymmetry
+ * `docs/ingest-dimension-observability.md` records: "The wiki has a compile PHASE and the KG does
+ * not"). Its compile therefore STARTS when it is prepared and ENDS when its commit lands; no later
+ * phase exists to report it. The wiki's compile is the compiler's walk, which the job runner reports
+ * because that is where it runs.
+ */
+export const COMMIT_COMPILE_DIMENSION: DimensionName = "kg";
+
+/**
+ * The KG's compile steps, quoted from the KG's OWN audit vocabulary.
+ *
+ * `EXTRACTION_AUDIT_KEY` and `ONTOLOGY_AUDIT_KEY`
+ * (`packages/llmwiki-kg/ts/src/routes/ingest/audit.ts`): the graph this dimension writes is the
+ * ontology section that write fills, and the model work that produces it is the extraction section.
+ * The wire union that publishes these names is `KgCompileStage`
+ * (`services/ingest/jobs/types.ts`), which quotes the same two constants. No third name is invented
+ * here.
+ */
+const KG_EXTRACTION_STAGE = "extraction";
+const KG_GRAPH_STAGE = "ontology";
+
+/**
+ * Observe ONE dimension's own compile, as the coordinator performs it.
+ *
+ * Every member is observation only: it cannot change the run's outcome, and an observer that throws
+ * is the observer's bug — the composition boundary (`services/ingest/service.ts`) is what wraps
+ * every call.
+ */
+export interface DimensionCompileObserver {
+  /** Record that this dimension's own compile began, at the step it begins in. */
+  started(dimension: DimensionName, stage: string | undefined, at: string): void;
+  /** Advance this dimension's compile to the step it just entered. */
+  stage(dimension: DimensionName, stage: string, at: string): void;
+  /** Record that this dimension's compile settled, and how. */
+  settled(dimension: DimensionName, status: "succeeded" | "failed" | "busy", at: string): void;
+}
+
+/**
+ * What a compile observation needs: the observer, and the ONE clock its instants come from.
+ *
+ * Bundled rather than threaded as two parameters because every site that reports an instant needs
+ * both, and a site that had the observer without the clock would be the defect
+ * `IngestDimensionsOptions` names: timestamps from a source the caller cannot control.
+ */
+export interface CompileObservation {
+  readonly dimensionCompile?: DimensionCompileObserver;
+  readonly now: () => string;
+}
+
+/**
+ * Build the bundle from what a caller supplied, so the observer and its clock are never separable.
+ *
+ * @param dimensionCompile - The caller's observer, or `undefined` for a caller that renders nothing.
+ * @param now - The ISO-8601 clock every reported instant is read from.
+ * @returns The bundle the coordinator's sites take.
+ */
+export function compileObservationOf(
+  dimensionCompile: DimensionCompileObserver | undefined,
+  now: () => string,
+): CompileObservation {
+  return {
+    ...(dimensionCompile === undefined ? {} : { dimensionCompile }),
+    now,
+  };
+}
+
+/**
+ * Report that a dimension's own compile began, when that dimension's compile IS its own write.
+ *
+ * The guard lives here rather than at the call site: every caller asks the same question ("is this
+ * the dimension whose compile I perform?"), and a second spelling of that comparison is a second
+ * place that can disagree with {@link COMMIT_COMPILE_DIMENSION}.
+ *
+ * @param dimension - The dimension the coordinator is about to prepare.
+ * @param observe - The caller's observation bundle.
+ */
+export function reportCompileStart(dimension: DimensionName, observe: CompileObservation): void {
+  if (dimension === COMMIT_COMPILE_DIMENSION) {
+    observe.dimensionCompile?.started(dimension, KG_EXTRACTION_STAGE, observe.now());
+  }
+}
+
+/**
+ * Report the step the dimension's own compile has reached, before the write that fills it.
+ *
+ * @param dimension - The dimension the coordinator is about to commit.
+ * @param observe - The caller's observation bundle.
+ */
+export function reportCompileStep(dimension: DimensionName, observe: CompileObservation): void {
+  if (dimension === COMMIT_COMPILE_DIMENSION) {
+    observe.dimensionCompile?.stage(dimension, KG_GRAPH_STAGE, observe.now());
+  }
+}
+
+/**
+ * Report how one dimension's own compile settled.
+ *
+ * @param dimension - The dimension whose compile settled.
+ * @param status - How it settled. Never a verdict: this is a compile, and nothing here judges.
+ * @param observe - The caller's observation bundle.
+ */
+export function reportCompileSettled(
+  dimension: DimensionName,
+  status: "succeeded" | "failed" | "busy",
+  observe: CompileObservation,
+): void {
+  if (dimension === COMMIT_COMPILE_DIMENSION) {
+    observe.dimensionCompile?.settled(dimension, status, observe.now());
+  }
+}
