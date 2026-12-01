@@ -47,6 +47,37 @@ export interface DryRunReport {
 }
 
 /**
+ * Embedding requests one document costs, however many chunks it has.
+ *
+ * `embedTexts` sends the whole chunk list in ONE HTTP round trip, so the per-document count is always
+ * this — never one per chunk. It lives here because the only readers are the dry-run report below
+ * and the summary it renders, both of which are this module's.
+ */
+const EMBEDDING_REQUESTS_PER_BATCH = 1;
+
+/**
+ * The report a detect-only run carries, from counts that cost nothing.
+ *
+ * MOVED here from `./index.ts` unchanged: it needs nothing from the KG package (only counts and the
+ * constant above), and the adapter keeps room inside the house file-size ratchet by keeping prose and
+ * derivations of prose out of it.
+ *
+ * @param chunks - Chunks the real path would produce.
+ * @param cap - The resolved request cap this run was judged against.
+ * @returns The would-be request counts and the cap.
+ */
+export function dryRunReportFor(chunks: number, cap: number): DryRunReport {
+  return {
+    chunks,
+    // Extraction is one chat request per chunk, sequentially: the count is the chunk count.
+    chatRequests: chunks,
+    // The whole chunk list goes to the provider in ONE batch, so this is not per chunk.
+    embeddingRequests: chunks === 0 ? 0 : EMBEDDING_REQUESTS_PER_BATCH,
+    cap,
+  };
+}
+
+/**
  * How many rows the SAME ingest stored with class `rejected`, one number per table.
  *
  * Two numbers, not one, because they count two different tables and nothing makes them

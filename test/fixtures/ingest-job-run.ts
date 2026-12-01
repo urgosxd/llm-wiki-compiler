@@ -38,6 +38,7 @@ import type {
   JobLintState,
 } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import type {
+  AfterCommitContradictionOutcome,
   AfterCommitLintOutcome,
   Dimension,
   DimensionInput,
@@ -125,6 +126,15 @@ export interface DimensionDoubleOptions {
    * outcome that layer would have produced, so the record's assembly can be judged on its own.
    */
   readonly afterCommitLint?: AfterCommitLintOutcome;
+  /**
+   * The post-commit semantic assessment this double reports, verbatim, from its `afterCommit`.
+   *
+   * Declared as the REPORT rather than injected as an engine for the reason
+   * {@link DimensionDoubleOptions.afterCommitLint} is: what a real dimension composes, judges and
+   * persists is measured by the suites that drive the shipped dimension, and this double carries the
+   * outcome that layer would have produced so the RECORD's assembly can be judged on its own.
+   */
+  readonly contradictions?: AfterCommitContradictionOutcome;
 }
 
 /**
@@ -138,19 +148,20 @@ export function dimensionNamed(
   name: DimensionName,
   options: DimensionDoubleOptions = {},
 ): Dimension {
-  const { commitError, commits, findings, artifactPath, afterCommitLint } = options;
+  const { commitError, commits, findings, artifactPath, afterCommitLint, contradictions } = options;
   const artifact = artifactPath ?? (name === "wiki" ? ARTIFACT_PATH : undefined);
   // `afterCommit` exists when this double has anything to report from it. A `kg` double with neither
   // an artifact nor a corpus report keeps the shape it had before this fixture grew the second
   // member, which is what keeps the existing record pins honest about what a dimension returns.
   const afterCommit =
-    artifact === undefined && afterCommitLint === undefined
+    artifact === undefined && afterCommitLint === undefined && contradictions === undefined
       ? {}
       : {
           afterCommit: async () => ({
             ...(artifact === undefined ? {} : { artifactPath: artifact }),
             writeStatus: "created" as const,
             ...(afterCommitLint === undefined ? {} : { lint: afterCommitLint }),
+            ...(contradictions === undefined ? {} : { contradictions }),
           }),
         };
   return {

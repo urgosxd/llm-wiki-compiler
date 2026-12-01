@@ -186,13 +186,28 @@ export interface FlowSurfaceRegister {
 }
 
 /**
- * The product decision, as the reason for every MEDIUM operation's missing HTTP route.
+ * The product decision, as the reason for every MEDIUM operation's missing HTTP route — RE-REGISTERED
+ * by `odd/tasks/semantic-findings-in-job.md` S7, not withdrawn.
  *
- * Quoted rather than paraphrased, because it is a decision and not an observation: a reviewer has
- * to be able to check the exclusion against the sentence that produced it.
+ * Quoted rather than paraphrased, because it is a decision and not an observation: a reviewer has to
+ * be able to check the exclusion against the sentence that produced it. The re-registration changes
+ * what the exclusion COVERS (visibility moved to the ingest job's own record) and leaves what it
+ * FORBIDS intact (a MEDIUM still resolves nowhere but over MCP).
  */
 const MEDIUM_IS_MCP_ONLY =
-  "MEDIUM is reported over MCP by product decision; the resolution flow is HIGH-only";
+  "MEDIUM is reported over MCP by product decision; the resolution flow is HIGH-only. VISIBILITY" +
+  " moved: a MEDIUM contradiction judged on an ingest is now carried by the ingest job's own record" +
+  " (byDimension.kg.contradictions), so an operator watching a job sees it without an MCP session." +
+  " RESOLUTION did not move, and no HTTP route serves one. The exclusion is unchanged for the" +
+  " reasons it was registered with: the assessment is REPORT ONCE AND FORGET — the engine bills a" +
+  " vendor judgement at the compile and every reader after that reads the rows it stored" +
+  " (odd/tasks/contradiction-lint-wiring.md L9) — and the lint's readers must not pay for it: a" +
+  " lint that judged would place one billed System One call per candidate on every acceptance," +
+  " every listing and every ingest read (core/lint/stored-contradictions.ts:11-22). It also would" +
+  " widen a read path's arity contract, which a type-level pin holds at [Database, string]" +
+  " (core/lint/stored-contradictions.ts:56-60). The COST is therefore paid ONCE per ingest, at the" +
+  " compile, with no transaction open across it (core/lint/compile-lint.ts:21) — never per read, and" +
+  " never per HTTP request this register might have added.";
 
 /**
  * Why the graph dimension serves no MCP tool for ingest or compile.
@@ -390,8 +405,10 @@ export const KG_FLOW_SURFACE: FlowSurfaceRegister = {
       mcp: { kind: "present", tools: ["lint_kg"] },
     },
     {
-      // MEDIUM: reported over MCP only by the product decision, and now SERVED there by
-      // `list_findings` (packages/llmwiki-kg/ts/src/mcp/list-findings.ts).
+      // MEDIUM: reported over MCP only by the product decision, re-registered for S7 of
+      // `odd/tasks/semantic-findings-in-job.md`: the VISIBILITY of a judged contradiction moved to
+      // the ingest job's record, and the RESOLUTION stays MCP-only. Read the reason on
+      // {@link MEDIUM_IS_MCP_ONLY} — it quotes the decision and the readers it protects.
       id: "findings_list",
       tier: "MEDIUM",
       reachableToday: true,

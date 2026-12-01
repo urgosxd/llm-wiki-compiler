@@ -1,0 +1,255 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/lint/committed-graph-assessment.ts
+ * @description The post-commit semantic assessment as a CALLABLE seam: the engine over one
+ * compile's change set, its findings stored, and nothing held open across the billed request.
+ *
+ * ## Why this exists, and why it lives HERE
+ *
+ * The engine used to run on ONE surface — the graph's own compile route, through
+ * `core/lint/compile-lint.ts` — so an ingest that writes through the dimensions port (the async
+ * job, the MCP `ingest_source`) judged the change set NOWHERE and reported nothing about it.
+ *
+ * The compiler's `kg` dimension needs to run the same assessment after its commit, and it cannot
+ * import this package's internals: the topology keeps `wiki <-> kg` closed, and the boundary ratchet
+ * counts every `@repo/kg` specifier per file. So the orchestration lives with the engine it
+ * orchestrates and is published through the barrel as ONE function — the same direction the corpus
+ * lint takes, where the caller composes a capability and the dimension decides when to invoke it.
+ *
+ * ## No transaction is open across the billed call, and that is structural
+ *
+ * `compile-lint.ts:21` states the rule the compile route keeps: the billed assessment runs with NO
+ * transaction open, because a transaction held across a network request holds its connection and its
+ * locks for the whole round trip (S44). Here it is a property of the seam rather than a discipline:
+ *
+ *   1. the neighbourhood read the engine performs opens ONE short transaction on the runner and
+ *      closes it before the first request;
+ *   2. the persistence of the findings it kept is a second, separate write transaction.
+ *
+ * A caller passes the change set and a connection string; the two transactions are this module's, and
+ * no phase of it can hand the engine a transaction it opened itself.
+ *
+ * ## What a caller learns, and what absence means
+ *
+ * A report is answered only when the engine RAN and produced a result. An unconfigured deployment
+ * (`contradictionRuntime()` answering `undefined`), a budget that removed every candidate, and a
+ * failure on either side all answer `undefined` — and `undefined` means NOT MEASURED, never "the graph
+ * disagrees nowhere". A caller that receives `{ findings: [] }` instead is receiving a measurement
+ * ("judged and clear"), which is a different claim and is spelled differently on purpose.
+ *
+ * ## A failure here never fails the caller's commit
+ *
+ * This runs AFTER the caller's transaction committed, so its rows are real. Throwing would turn a
+ * committed write into a failed ingest over a reporting extension, so both the connection and the
+ * assessment are guarded and a failure answers `undefined`.
+ */
+import type { Database } from "../../db.js";
+import { createClient, createDatabase, createTransactionRunner } from "../../db.js";
+import { contradictionEvidenceFingerprint } from "./contradiction-evidence.js";
+import { persistContradictionFindings } from "./contradiction-store.js";
+import type { OpenContradictionBlock } from "./contradiction-store.js";
+import { contradictionRuntime } from "./contradiction-runtime.js";
+import type { ContradictionRuntime } from "./contradiction-runtime.js";
+import { assessCommittedContradictions } from "./semantic-contradiction.js";
+import type { ContradictionFindingRecord } from "./semantic-contradiction.js";
+import type { TransactionRunner } from "../../db.js";
+import { graphChangeFromCompile } from "../contradiction/changeset.js";
+import type { CompileChangeInput } from "../contradiction/changeset.js";
+import type { NodeClassVocabulary } from "../contradiction/node-candidates.js";
+import { defaultOntology } from "../default_ontology.js";
+import type { Threat } from "@repo/foundation";
+
+/** Seconds a graph connection may take to establish, matching the compiler dimension's own path. */
+const DB_CONNECT_TIMEOUT_SECONDS = 10;
+
+/**
+ * One judged contradiction, as a report carries it: the fields a list renders and nothing else.
+ *
+ * A projection of the engine's own record, never a re-derivation. `message` already quotes BOTH
+ * stored assertions verbatim (`statementOf` of each edge, sorted by code unit), so this seam neither
+ * parses it apart nor builds a second sentence a reader would have to reconcile with the stored one.
+ * `subject` is the pair's order-independent candidate key — the identity the two assertions share.
+ */
+export interface CommittedContradictionFinding {
+  /** The stable `kgf:` id of the stored row, and the handle a resolver names it by. */
+  readonly findingId: string;
+  /** The rule that raised it: `kg.semantic-contradiction` or a node rule. */
+  readonly rule: string;
+  /** The identity a reader recognizes: the subject the two assertions share. */
+  readonly subject: string;
+  /** The judged sentence, quoting both stored assertions. */
+  readonly message: string;
+  /** The blocking class the judgement declared. This engine answers `HIGH` or `MEDIUM`. */
+  readonly threat: Threat;
+}
+
+/**
+ * What one assessment reported: the findings it kept, and the blocks a grave one left OPEN.
+ *
+ * The two travel together because they are one run. A finding with no block is not "not blocking" —
+ * it may be a `MEDIUM`, or a `HIGH` a human already answered — so a reader pairs them by `findingId`
+ * rather than reading the block list as a severity axis.
+ */
+export interface CommittedGraphAssessmentReport {
+  /** Every finding the assessment kept. An empty list means judged and CLEAR. */
+  readonly findings: readonly CommittedContradictionFinding[];
+  /** The open blocks of its grave judgements; empty when nothing is waiting for a human. */
+  readonly openBlocks: readonly OpenContradictionBlock[];
+}
+
+/** What one assessment needs: whose graph, what changed, the vocabulary, and the runtime. */
+export interface CommittedGraphAssessmentRequest {
+  /** The Stack whose graph was written. */
+  readonly stackId: string;
+  /** The document row this compile produced, when the write assigned one. */
+  readonly documentId?: string;
+  /** What the write touched: folded entity name to row id, and how many relationships it wrote. */
+  readonly change: CompileChangeInput;
+  /**
+   * The Stack's resolved declaration, which the node rules judge classes against.
+   *
+   * Optional like the engine's own deps: absent means the class rules are not evaluated, which is
+   * honest for a caller holding no vocabulary — and an `Ontology` satisfies it as-is.
+   */
+  readonly classVocabulary?: NodeClassVocabulary | undefined;
+  /** The graph connection this deployment writes to, used only when the caller owns no runner. */
+  readonly databaseUrl: string;
+  /** The engine's runtime, or `undefined` when this deployment configured none. */
+  readonly runtime: ContradictionRuntime | undefined;
+  /**
+   * How a short transaction opens, when the caller already owns one.
+   *
+   * Production omits it: this module opens the connection and both transactions. It exists so a
+   * suite can hand in the fixture database's runner, which is the only way to observe that no
+   * transaction is open while the vendor is called.
+   */
+  readonly run?: TransactionRunner;
+}
+
+/**
+ * Project one engine record onto the shape a report carries.
+ *
+ * @param finding - One finding the assessment kept.
+ * @returns Its wire shape.
+ */
+function portFinding(finding: ContradictionFindingRecord): CommittedContradictionFinding {
+  return {
+    findingId: finding.id,
+    rule: finding.rule,
+    subject: finding.subject,
+    message: finding.message,
+    threat: finding.threat,
+  };
+}
+
+/**
+ * Assess one committed change set and store its findings.
+ *
+ * Pure orchestration: the engine decides what a contradiction is, the store decides how one is
+ * written, and this function only sequences them with the transaction boundaries the file header
+ * states.
+ *
+ * @param request - The change set, the vocabulary, the runtime and the runner.
+ * @returns The findings and the blocks still waiting for a human, or `undefined` when nothing was
+ *   measured (see the file header). Never rejects.
+ */
+export async function assessCommittedGraphChange(
+  request: CommittedGraphAssessmentRequest,
+): Promise<CommittedGraphAssessmentReport | undefined> {
+  if (request.run !== undefined) return await guarded(request, request.run);
+  // The connection is opened HERE and closed in the `finally`, so a vendor failure still releases it
+  // and a failure to connect still answers NOT MEASURED.
+  let client: ReturnType<typeof createClient> | undefined;
+  try {
+    client = createClient(request.databaseUrl, DB_CONNECT_TIMEOUT_SECONDS);
+    return await guarded(request, createTransactionRunner(createDatabase(client)));
+  } catch {
+    return undefined;
+  } finally {
+    await client?.end({ timeout: DB_CONNECT_TIMEOUT_SECONDS });
+  }
+}
+
+/**
+ * The shape a caller's post-commit step answers: the report, stamped with the dimension that made it.
+ *
+ * `dimension` is minted HERE and not by the caller because this report IS the `kg` dimension's own
+ * judgement; a caller that had to add the stamp would be re-stating a fact this module knows.
+ */
+export type CommittedAssessmentAfterCommit = () => Promise<
+  { readonly contradictions: { readonly dimension: "kg" } & CommittedGraphAssessmentReport } | undefined
+>;
+
+/**
+ * Build the post-commit step for one compile, so a caller can hand it straight to its own hook.
+ *
+ * The returned function opens its own connection and both transactions when it runs, which is what
+ * keeps the billed request outside every transaction: the caller invokes it AFTER its commit, with no
+ * handle to give it.
+ *
+ * @param request - The change set, the vocabulary, the Stack and the connection it writes to.
+ * @returns A step that assesses when called, and answers NOT MEASURED when it cannot.
+ */
+export function committedAssessmentAfterCommit(
+  request: Omit<CommittedGraphAssessmentRequest, "run" | "runtime">,
+): CommittedAssessmentAfterCommit {
+  return async () => {
+    const report = await assessCommittedGraphChange({
+      ...request,
+      runtime: contradictionRuntime(),
+    });
+    return report === undefined ? undefined : { contradictions: { dimension: "kg", ...report } };
+  };
+}
+
+/**
+ * Run {@link assessOn}, turning ANY failure into NOT MEASURED.
+ *
+ * @param request - What to assess.
+ * @param run - How a short transaction opens.
+ * @returns The report, or `undefined` when the assessment could not answer.
+ */
+async function guarded(
+  request: CommittedGraphAssessmentRequest,
+  run: TransactionRunner,
+): Promise<CommittedGraphAssessmentReport | undefined> {
+  try {
+    return await assessOn(request, run);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The assessment itself, on a runner this function may own.
+ *
+ * @param request - What to assess.
+ * @param run - How a short transaction opens.
+ * @returns The report, or `undefined` when nothing was measured.
+ */
+async function assessOn(
+  request: CommittedGraphAssessmentRequest,
+  run: TransactionRunner,
+): Promise<CommittedGraphAssessmentReport | undefined> {
+  const change = graphChangeFromCompile(request.change, request.stackId);
+  const assessment = await assessCommittedContradictions(change, {
+    run,
+    ...(request.runtime === undefined ? {} : { runtime: request.runtime }),
+    classVocabulary: request.classVocabulary ?? defaultOntology(),
+  });
+  // NOT MEASURED, and never "clear": the arms behind this share one shape because none of them
+  // produced a judgement a caller may publish.
+  if (assessment.kind !== "assessed") return undefined;
+  const closed =
+    assessment.findings.length === 0
+      ? { persisted: 0, openBlocks: [] as readonly OpenContradictionBlock[] }
+      : await run((tx: Database) =>
+          persistContradictionFindings(
+            tx,
+            request.stackId,
+            assessment.findings,
+            contradictionEvidenceFingerprint(change),
+            request.documentId,
+          ),
+        );
+  return { findings: assessment.findings.map(portFinding), openBlocks: closed.openBlocks };
+}

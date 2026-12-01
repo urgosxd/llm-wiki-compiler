@@ -42,6 +42,11 @@ export function prepareCoreExports(core: CoreModule, databaseUrl: string) {
     // undefined function and fail at runtime, not at the type level.
     loadStoredOntology: core.loadStoredOntology,
     defaultOntology: core.defaultOntology,
+    // The semantic assessment the dimension's `commit` reaches through the BARREL when a caller
+    // injects no port of its own. Forwarded for the same reason as the two above: a factory that
+    // omitted it would answer `undefined` at ACCESS time, so the production default has to exist
+    // even in a suite that always injects one.
+    committedAssessmentAfterCommit: core.committedAssessmentAfterCommit,
     // The credential and width doors are the SHIPPED ones: a suite that replaces
     // the provider layer must not also replace the rules that refuse a
     // configuration, or it would prove its own stub.

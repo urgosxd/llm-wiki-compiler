@@ -39,13 +39,13 @@ import type { GraphChange } from "../contradiction/types.js";
 import { scriptedJevClient } from "../jev/doubles.js";
 import type { TransactionRunner } from "../../db.js";
 import type { KgAxisFixture } from "../../testing/kg-axis-suite.js";
-import { idOf, withKgAxisFixture } from "../../testing/kg-axis-suite.js";
+import { COLLISION_TYPE, withCollidingStack } from "../../testing/contradiction-collision.js";
 import { readFindingsOnTransaction } from "./findings-on-transaction.js";
 import type { KgIdentifiedFinding } from "./findings.js";
 import { assessCommittedContradictions, KG_SEMANTIC_CONTRADICTION_RULE } from "./semantic-contradiction.js";
 
 /** The relationship type the subject asserts twice, about two different objects. */
-const TYPE = "MENTIONS";
+const TYPE = COLLISION_TYPE;
 
 /** The model id the scripted runtime carries; no case resolves it to anything. */
 const MODEL = "jev-test";
@@ -56,32 +56,6 @@ const CONFIGURED_ENV: Readonly<Record<string, string>> = {
   LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES: TYPE,
   TYPESAFE_API_KEY: "test-key-not-a-credential",
 };
-
-/**
- * Store the collision shape: one subject asserting one predicate of two different objects.
- *
- * @param slug - Names the fixture Stack.
- * @param body - The case: the fixture and the entity ids it stored.
- * @returns Whatever `body` answers.
- */
-async function withCollidingStack<T>(
-  slug: string,
-  body: (fixture: KgAxisFixture, ids: ReadonlyMap<string, string>) => Promise<T>,
-): Promise<T> {
-  return await withKgAxisFixture(slug, async (fixture) => {
-    await fixture.ontology({ entityTypes: ["PERSON"], relationshipTypes: [TYPE] });
-    const ids = await fixture.namedEntities([
-      { name: "ada", type: "PERSON" },
-      { name: "grace", type: "PERSON" },
-      { name: "alan", type: "PERSON" },
-    ]);
-    await fixture.relationships([idOf(ids, "ada"), idOf(ids, "grace"), idOf(ids, "alan")], [
-      [TYPE, 0, 1],
-      [TYPE, 0, 2],
-    ]);
-    return await body(fixture, ids);
-  });
-}
 
 /**
  * The change set that makes those rows the neighbourhood: every stored entity is touched.

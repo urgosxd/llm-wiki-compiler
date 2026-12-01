@@ -117,7 +117,16 @@ const FLOW_OPERATION_IDS = [
 /** The tier vocabulary is the product's `Threat` plus `ALL_TIERS`; nothing else is accepted. */
 const TIER_VALUES = new Set(["HIGH", "MEDIUM", "LOW", "ALL_TIERS"]);
 
-/** The product decision a MEDIUM operation's missing HTTP route must quote, verbatim. */
+/**
+ * The product decision a MEDIUM operation's missing HTTP route must quote, verbatim.
+ *
+ * The requirement is that the sentence APPEARS, unedited, at the head of the reason — not that it is
+ * the whole reason. `odd/tasks/semantic-findings-in-job.md` S7 RE-REGISTERS that decision for the
+ * graph dimension: the visibility of a judged contradiction moved to the ingest job's record, the
+ * resolution flow did not move, and the exclusion now carries the readers it protects and the cost
+ * statement beside the sentence it always carried. Deleting the sentence is what this pin forbids;
+ * extending it, in the terms the decision itself states, is what a re-registration IS.
+ */
 const MEDIUM_EXCLUSION =
   "MEDIUM is reported over MCP by product decision; the resolution flow is HIGH-only";
 
@@ -319,7 +328,7 @@ function mediumExclusionProblems(): string[] {
     for (const row of mediumRows) {
       const http = transportOf(row, "http");
       if (http.kind !== "absent") problems.push(`${label(row)}:http: MEDIUM must declare http absent`);
-      else if (http.reason !== MEDIUM_EXCLUSION) {
+      else if (!http.reason.startsWith(MEDIUM_EXCLUSION)) {
         problems.push(`${label(row)}:http: MEDIUM reason must be the product sentence verbatim`);
       }
     }

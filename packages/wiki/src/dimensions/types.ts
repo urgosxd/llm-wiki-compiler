@@ -96,6 +96,7 @@
  * gate with its own idea of what blocks.
  */
 
+import type { Threat } from "@repo/foundation";
 import type { LintResult } from "../linter/types.js";
 
 /**
@@ -219,6 +220,77 @@ export interface AfterCommitEffect {
    * clean.
    */
   readonly lint?: AfterCommitLintOutcome;
+  /**
+   * What this dimension's post-commit semantic assessment judged, when it ran one.
+   *
+   * A member of its own rather than a second kind of {@link AfterCommitEffect.lint}, and the
+   * separation is the specification: a semantic contradiction is a DISJOINT set from the
+   * deterministic findings the lint fold counts, and folding it there would move
+   * `Σ findingsByThreat + untieredCount === findingCount`. The job record carries these on a member
+   * of their own, beside the counts rather than inside them.
+   *
+   * ABSENT means this dimension ran no assessment -- never that the graph disagrees nowhere. The
+   * engine persists its own findings to `kg_contradiction_findings` before this value exists, so a
+   * caller that receives nothing has lost a REPORT and never the findings themselves.
+   */
+  readonly contradictions?: AfterCommitContradictionOutcome;
+}
+
+/**
+ * One judged contradiction, as a port carries it to the caller that builds the run's record.
+ *
+ * A structural projection of the store's own finding: the fields a list needs and nothing else, so
+ * the wiki side names no KG type. `message` quotes BOTH stored assertions verbatim -- it is built
+ * from `statementOf(touchedEdge)` and `statementOf(peerEdge)` in `semantic-contradiction.ts` -- and
+ * `subject` is the pair's order-independent candidate key, which is the identity the assertions
+ * share. `findingId` is the `kgf:` handle `resolve_contradiction` takes; it is carried rather than
+ * re-derived, because a re-mint is a second place one identity could stop agreeing.
+ */
+export interface AfterCommitContradictionFinding {
+  /** The stable `kgf:` id of the stored row, and the handle a resolver names it by. */
+  readonly findingId: string;
+  /** The rule that raised it: `kg.semantic-contradiction` or a node rule. */
+  readonly rule: string;
+  /** The identity a reader recognizes: the subject the two assertions share. */
+  readonly subject: string;
+  /** The judged sentence, quoting both stored assertions. */
+  readonly message: string;
+  /** The blocking class the judgement declared. Never `LOW` for this engine. */
+  readonly threat: Threat;
+}
+
+/**
+ * One block a grave judgement is still holding, as the store answered when it persisted it.
+ *
+ * The token is `res_`-prefixed and is the handle a resolver submits. It is COLLECTED from the write
+ * that stored the finding, never re-read afterwards, so the token here is the one the row was
+ * created with rather than a second answer to the same question.
+ */
+export interface AfterCommitContradictionBlock {
+  /** The `res_` token a resolver submits. */
+  readonly token: string;
+  /** The `kgf:` finding the block holds. */
+  readonly findingId: string;
+}
+
+/**
+ * One dimension's post-commit contradiction report.
+ *
+ * `findings` and `openBlocks` travel together because they are one assessment: the findings are what
+ * the engine judged, and the blocks are the subset a human still owes an answer to. A finding with
+ * no block is not "not blocking" -- it may be a `MEDIUM`, or a `HIGH` a human already answered -- so
+ * a reader pairs the two by `findingId` rather than reading the block list as a severity axis.
+ *
+ * The dimension names itself for the same reason {@link AfterCommitLintOutcome} does: the caller
+ * collects one report per run and must not have to infer whose judgement it is holding.
+ */
+export interface AfterCommitContradictionOutcome {
+  /** Which dimension assessed. Today only `kg` has an engine. */
+  readonly dimension: DimensionName;
+  /** Every finding the assessment kept. An empty list means assessed and CLEAR. */
+  readonly findings?: readonly AfterCommitContradictionFinding[];
+  /** The open blocks of its grave judgements; empty when nothing is waiting for a human. */
+  readonly openBlocks?: readonly AfterCommitContradictionBlock[];
 }
 
 /**

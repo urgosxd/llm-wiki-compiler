@@ -126,6 +126,38 @@ beforeEach(() => {
   registerDocumentRow.mockResolvedValue("row-id-from-postgres");
 });
 
+/** The one contradiction this suite's assessment port reports. */
+const ASSESSED = {
+  dimension: "kg" as const,
+  findings: [
+    { findingId: "kgf_1", rule: "kg.semantic-contradiction", subject: "ada|MENTIONS|grace|alan", message: "two assertions", threat: "HIGH" as const },
+  ],
+  openBlocks: [{ token: "res_1", findingId: "kgf_1" }],
+};
+
+/**
+ * The dimension under test with a SCRIPTED post-commit assessment.
+ *
+ * @param openNow - Reads how many transactions are open at the instant it is called.
+ * @returns The dimension, and every request its assessment port received.
+ */
+function assessmentSubject(openNow: () => number) {
+  const observed: { request: unknown; transactionsOpen: number }[] = [];
+  const subject = createKgDimension({
+    stackId: "stack-1",
+    stackName: "Stack One",
+    loadOntology: async () => undefined,
+    readExtractedChunkHashes: async () => new Set<string>(),
+    describeEmbeddingBackend: () => undefined,
+    // A FACTORY: it receives the request at commit time and answers the step to run afterwards.
+    assessAfterCommit: (request: unknown) => async () => {
+      observed.push({ request, transactionsOpen: openNow() });
+      return { contradictions: ASSESSED };
+    },
+  } as never);
+  return { subject, observed };
+}
+
 describe("the kg dimension adapter", () => {
   it("is named kg so the coordinator can order and key it", () => {
     expect(dimension().name).toBe("kg");
@@ -303,5 +335,70 @@ describe("the kg dimension adapter", () => {
 
     expect(createClient).not.toHaveBeenCalled();
     expect(consolidateEntityRows).not.toHaveBeenCalled();
+  });
+
+  /**
+   * THE SEMANTIC ASSESSMENT ON THE JOB SURFACE, which had no caller before it existed.
+   *
+   * The engine used to run only on the graph's own compile route, so an ingest through the
+   * dimensions port judged its change set nowhere. This case states the wiring that closes it: the
+   * commit hands the post-commit step the change set it JUST wrote, and the step runs AFTER the
+   * transaction committed, with `{ tx: undefined }` — so the billed request can never be inside one.
+   * The assessment itself is measured by its own suite, against a real graph and a recorded
+   * transport; here the port is injected and the question is only what it receives.
+   */
+  it("assesses the committed change set after the commit, with no transaction open", async () => {
+    // Every transaction this mocked graph database opens, counted while it is open.
+    let open = 0;
+    createDatabase.mockReturnValue({
+      transaction: async (fn: (tx: unknown) => Promise<void>) => {
+        open += 1;
+        try {
+          return await fn(GRAPH_TX);
+        } finally {
+          open -= 1;
+        }
+      },
+    });
+    const { subject, observed } = assessmentSubject(() => open);
+    const prepared = await subject.prepare(INPUT);
+    const committed = await subject.commit(prepared);
+
+    // Nothing runs at commit time: the assessment is a POST-commit step.
+    expect(observed).toHaveLength(0);
+    expect(committed.afterCommit).toBeDefined();
+    const effect = await committed.afterCommit?.({ tx: undefined });
+
+    expect(observed).toHaveLength(1);
+    // The change set is the write's OWN report: the folded name→id map it resolved endpoints with,
+    // and the count it wrote. Re-reading the graph here would answer "which rows exist now".
+    expect(observed[0]?.request).toMatchObject({
+      stackId: "stack-1",
+      documentId: "row-id-from-postgres",
+      change: { entityIds: new Map([["Alpha", "id-alpha"]]), writtenRelationships: 1 },
+      databaseUrl: "postgres://from-config",
+    });
+    // NO TRANSACTION OPEN while the assessment runs: the commit's transaction is closed by now.
+    expect(observed[0]?.transactionsOpen).toBe(0);
+    // And what the coordinator collects: the findings and the block that answers the grave one.
+    expect(effect).toEqual({ contradictions: ASSESSED });
+  });
+
+  it("reports NO contradictions member when the assessment measured nothing", async () => {
+    const subject = createKgDimension({
+      stackId: "stack-1",
+      stackName: "Stack One",
+      loadOntology: async () => undefined,
+      readExtractedChunkHashes: async () => new Set<string>(),
+      describeEmbeddingBackend: () => undefined,
+      // A FACTORY that answers a step reporting NOT MEASURED.
+      assessAfterCommit: () => async () => undefined,
+    });
+    const prepared = await subject.prepare(INPUT);
+    const committed = await subject.commit(prepared);
+
+    // `undefined` is NOT MEASURED. An empty `{ findings: [] }` would claim the graph was judged and
+    // found consistent, which nothing observed.
+    expect(await committed.afterCommit?.({ tx: undefined })).toBeUndefined();
   });
 });

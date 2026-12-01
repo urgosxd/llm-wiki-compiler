@@ -383,6 +383,107 @@ export interface DimensionLintState {
    */
   readonly blocked: boolean;
   readonly skippedReason?: DimensionSkipReason;
+  /**
+   * The semantic contradictions this dimension's own assessment judged, beside the counts and never
+   * inside them.
+   *
+   * ## Why this is a SEPARATE member and not a bucket of `findingsByThreat`
+   *
+   * A deterministic finding and a judged contradiction are DISJOINT sets: the first comes from
+   * `lintKgStack` over the stored graph, the second from the semantic engine over the change set the
+   * compile committed, and the engine persists its own rows to `kg_contradiction_findings` instead of
+   * composing them into the lint report (`stored-contradictions.ts`). Counting one in the other would
+   * move `findingCount` and the equality `Σ findingsByThreat + untieredCount === findingCount` that
+   * number owes, so the contradictions travel HERE — measured, visible, and outside the invariant.
+   *
+   * ## What absence means: UNKNOWN, never zero and never clear
+   *
+   * `wiki.ingest_job.payload` is never deleted, so a record written before this member existed is
+   * read forever. An ABSENT `contradictions` therefore means ONE of two things and a reader must not
+   * tell them apart by guessing: the record PREDATES the field, or no assessment ran on this run (an
+   * engine the deployment never configured, or an assessment that failed). Both are UNKNOWN. The
+   * spelling of "assessed and consistent" is a PRESENT member with empty `questions` and `reported`,
+   * which is a measurement nobody can mistake for silence.
+   */
+  readonly contradictions?: JobContradictionState;
+}
+
+/**
+ * One semantic contradiction, as a job's panel lists it.
+ *
+ * Trimmed to what a list renders, exactly as {@link JobLintFinding} is, and with the same substrate
+ * rule: `subject` is the identity the KG states for the pair (its order-independent candidate key) and
+ * `message` is the judged sentence, which quotes BOTH stored assertions verbatim. Nothing here parses
+ * that sentence apart: the two assertions reach a reader inside it, in the engine's own words.
+ */
+export interface JobContradictionFinding {
+  /** The rule that raised it: `kg.semantic-contradiction` or one of the node rules. */
+  readonly rule: string;
+  /** The identity a reader recognizes: the subject both assertions share. */
+  readonly subject: string;
+  /** The judged sentence, quoting both stored assertions. */
+  readonly message: string;
+  /** The blocking class the judgement declared. This engine answers `HIGH` or `MEDIUM`. */
+  readonly threat: Threat;
+}
+
+/**
+ * One question a grave judgement asks, and the handles that answer it.
+ *
+ * ## One entry per HIGH, and the list is UNCAPPED on purpose
+ *
+ * Every `HIGH` travels. Capping this list would produce a question that is never asked: a panel would
+ * show the first two hundred, a human would answer those, and the two-hundred-and-first would block
+ * forever with nobody told it exists. {@link JobContradictionState.reported} carries the cap instead,
+ * because a `MEDIUM` is reported and never asked.
+ *
+ * ## Two handles, both existing, neither invented here
+ *
+ * `findingId` is the `kgf:` id `resolve_contradiction` takes, and it is present on every question.
+ * `token` is the `res_` block handle a grave judgement is held by, present while the block is OPEN —
+ * the store collects it from the write that created the finding (`persistContradictionFindings`), so
+ * it is never a second read of the same question. A `HIGH` whose block a human already answered has
+ * NO token and stays listed: it is still a stored finding, and it is still answerable by id.
+ */
+export interface JobContradictionQuestion extends JobContradictionFinding {
+  /** The stable `kgf:` id of the stored finding: the handle `resolve_contradiction` names. */
+  readonly findingId: string;
+  /** The `res_` block token while the block is open; absent once a human answered it. */
+  readonly token?: string;
+  /**
+   * A question is only ever asked about a grave judgement.
+   *
+   * Narrowed through `Extract<Threat, "HIGH">` rather than by re-spelling the literal: this package
+   * declares no `HIGH` of its own — `cross-dimension-lint-order.test.ts` pins that no shipped wiki
+   * module spells one — and this member only NARROWS the tier a KG judgement already declared.
+   */
+  readonly threat: Extract<Threat, "HIGH">;
+}
+
+/**
+ * One dimension's semantic contradictions, as the job record carries them.
+ *
+ * ## `questions` is uncapped and `reported` is capped, and the asymmetry is the specification
+ *
+ * The two lists answer two different questions about the same assessment, and only one of them is a
+ * decision owed by a human. A `HIGH` is asked about one at a time, so its list is bounded by the
+ * assessment itself and never by this record — see {@link JobContradictionQuestion}. A `MEDIUM` is
+ * reported and never blocks, so it takes the same bound the deterministic page takes
+ * ({@link DimensionFindingsPage}: 200, the only size bound `wiki.ingest_job.payload` has) with the
+ * same `omittedCount` beside it.
+ *
+ * ## `omittedCount` is a measurement, and it counts `reported` only
+ *
+ * `0` means the cap dropped nothing from the reported list. It never counts a question, because no
+ * question is ever dropped.
+ */
+export interface JobContradictionState {
+  /** One entry per `HIGH` the assessment kept, uncapped, in the assessment's own order. */
+  readonly questions: readonly JobContradictionQuestion[];
+  /** The non-grave contradictions, ordered and capped like a findings page. */
+  readonly reported: readonly JobContradictionFinding[];
+  /** How many the cap dropped from `reported`; `0` when it dropped none. */
+  readonly omittedCount: number;
 }
 
 /**

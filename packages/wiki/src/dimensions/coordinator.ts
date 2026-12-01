@@ -91,10 +91,11 @@ import type { IdentifiedLintResult } from "../linter/finding-id.js";
 import { CLASSIFIER_DIMENSION, eligibleOf, structuralRefusalMessageOf } from "./blocking-eligibility.js";
 import { reconcileWithReport, stampedFindingsOf, type DimensionFinding } from "./provenance.js";
 import type {
-  AfterCommitEffect, AfterCommitHooks, AfterCommitLintOutcome, CommittedWrite, CorpusLintRunner,
-  Dimension, DimensionInput, PreparedWrite,
+  AfterCommitContradictionOutcome, AfterCommitEffect, AfterCommitHooks, AfterCommitLintOutcome, CommittedWrite,
+  CorpusLintRunner, Dimension, DimensionInput, PreparedWrite,
 } from "./types.js";
 import { KNOWN_DIMENSIONS } from "./activation.js";
+import { runProjections } from "./projections.js";
 import type { DimensionRunReport } from "./report.js";
 import {
   buildReviewHold,
@@ -324,6 +325,16 @@ export interface IngestOutcome {
    * second dimension's outcome on the floor.
    */
   readonly corpusLint?: readonly AfterCommitLintOutcome[];
+  /**
+   * What each dimension's POST-COMMIT semantic assessment judged, attributed by dimension, or omitted.
+   *
+   * Beside {@link corpusLint} and never inside it: a contradiction is a DISJOINT set from the
+   * findings the lint fold counts, and folding it there would move `findingCount` and the
+   * reconciliation that count owes. The job carries these on a member of their own.
+   *
+   * ABSENT means no dimension ran an assessment -- never that the graph disagrees nowhere.
+   */
+  readonly contradictions?: readonly AfterCommitContradictionOutcome[];
 }
 
 /**
@@ -645,46 +656,6 @@ function reportIngestFailure(
   } catch {
     // Intentionally swallowed; see the doc comment.
   }
-}
-
-/**
- * Run the post-commit projections and merge what they report.
- *
- * A projection failure is NOT an ingest failure in the sense of "nothing landed":
- * the transaction committed, so the rows are real. It is still thrown, because a
- * caller that received no saved path would otherwise believe the source is on disk.
- *
- * The scope handed to a projection carries `tx: undefined` on purpose: it runs after
- * the transaction committed, so there is no live handle to give it. A projection
- * that needs to write rows must say so and join the transaction instead; the one
- * shipped projection writes a file and ignores the scope.
- *
- * @param runs - Dimensions whose commits reported an `afterCommit` effect.
- * @returns The artifact path and write status the projections produced, plus every post-commit lint
- *   report they returned, attributed by dimension.
- */
-async function runProjections(
-  runs: readonly DimensionRun[],
-  lintCorpus: CorpusLintRunner | undefined,
-): Promise<Omit<AfterCommitEffect, "lint"> & { readonly lint: readonly AfterCommitLintOutcome[] }> {
-  const scope = { tx: undefined };
-  // Carried even when absent: `hooks.lintCorpus` then reads `undefined`, and a dimension that would
-  // have measured reports itself NOT MEASURED instead of staying silent.
-  const hooks: AfterCommitHooks = { lintCorpus };
-  let artifactPath: string | undefined;
-  let writeStatus: AfterCommitEffect["writeStatus"];
-  const lint: AfterCommitLintOutcome[] = [];
-  for (const run of runs) {
-    const effect = await run.committed?.afterCommit?.(scope, hooks);
-    if (effect == null) continue;
-    if (effect.lint !== undefined) lint.push(effect.lint);
-    artifactPath ??= effect.artifactPath;
-    writeStatus ??= effect.writeStatus;
-  }
-  // The two projection fields merge with `??=` because a caller reads ONE artifact path, and the lint
-  // reports do NOT: each belongs to the dimension that produced it. Absent and `undefined` are the
-  // same claim for those two -- every reader checks for `undefined` -- so they are written plainly.
-  return { artifactPath, writeStatus, lint };
 }
 
 /**
@@ -1261,5 +1232,6 @@ export async function ingestDimensions(
     ...(projected.writeStatus === undefined ? {} : { writeStatus: projected.writeStatus }),
     ...(projected.artifactPath === undefined ? {} : { artifactPath: projected.artifactPath }),
     ...(projected.lint.length === 0 ? {} : { corpusLint: projected.lint }),
+    ...(projected.contradictions.length === 0 ? {} : { contradictions: projected.contradictions }),
   };
 }

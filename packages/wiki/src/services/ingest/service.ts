@@ -242,20 +242,18 @@ interface WrittenSource {
    * dimension, because every run contributes its own report and merging two would lose one.
    */
   readonly corpusLint?: NonNullable<IngestOutcome["corpusLint"]>;
+  /** The dimensions' post-commit semantic assessments, absent when no dimension ran one. */
+  readonly contradictions?: NonNullable<IngestOutcome["contradictions"]>;
 }
 
 /** What the ingest writes: where the source landed, how, and the per-dimension report. */
-interface IngestWriteOutcome {
+interface IngestWriteOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions"> {
   /** Path the source landed at. */
   readonly savedPath: string;
   /** Created / updated / unchanged, never absent: a caller always reported something. */
   readonly writeStatus: NonNullable<IngestResult["writeStatus"]>;
   /** The per-dimension report, absent in the file-authority mode. */
   readonly dimensions?: readonly DimensionOutcome[];
-  /** The lint observation this run carried, when a classifier produced one. */
-  readonly lint?: NonNullable<IngestOutcome["lint"]>;
-  /** The dimensions' post-commit lint reports, absent in the file-authority mode. */
-  readonly corpusLint?: NonNullable<IngestOutcome["corpusLint"]>;
 }
 
 /**
@@ -266,15 +264,11 @@ interface IngestWriteOutcome {
  * classifier ran -- and that does not read inline. It is exported so a caller that stores the value
  * has something to name.
  */
-export interface IngestSourceOutcome {
+export interface IngestSourceOutcome extends Pick<IngestOutcome, "lint" | "corpusLint" | "contradictions"> {
   /** The half of a run that every caller already reads. */
   readonly result: IngestResult;
   /** The per-dimension report, absent in the file-authority mode. */
   readonly dimensions?: readonly DimensionOutcome[];
-  /** The lint observation, absent whenever no classifier ran. */
-  readonly lint?: NonNullable<IngestOutcome["lint"]>;
-  /** The dimensions' post-commit lint reports, absent when no dimension ran one. */
-  readonly corpusLint?: NonNullable<IngestOutcome["corpusLint"]>;
 }
 
 /**
@@ -657,6 +651,7 @@ async function writeToDimensions(
     ...(outcome.dimensions === undefined ? {} : { dimensions: outcome.dimensions }),
     ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
     ...(outcome.corpusLint === undefined ? {} : { corpusLint: outcome.corpusLint }),
+    ...(outcome.contradictions === undefined ? {} : { contradictions: outcome.contradictions }),
   };
 }
 
@@ -782,6 +777,7 @@ async function ingestIntoStack(
     ...(outcome.writeStatus === undefined ? {} : { writeStatus: outcome.writeStatus }),
     ...(outcome.lint === undefined ? {} : { lint: outcome.lint }),
     ...(outcome.corpusLint === undefined ? {} : { corpusLint: outcome.corpusLint }),
+    ...(outcome.contradictions === undefined ? {} : { contradictions: outcome.contradictions }),
     dimensions: describeDimensionOutcomes({
       // The CEILING this service composes, never widened: calling a dimension the route
       // cannot run anything but `not-in-route` would be a different, false claim.
@@ -873,7 +869,7 @@ export async function ingestSourceWithDimensions(
   const result = enforceCharLimit(content);
   enforceMinContent(result.content);
   const document = buildDocument(title, source, result, sourceType);
-  const { savedPath, writeStatus, dimensions, lint, corpusLint } = await writeToDimensions(root, {
+  const { savedPath, writeStatus, dimensions, lint, corpusLint, contradictions } = await writeToDimensions(root, {
     title,
     source,
     document,
@@ -894,6 +890,7 @@ export async function ingestSourceWithDimensions(
     ...(dimensions === undefined ? {} : { dimensions }),
     ...(lint === undefined ? {} : { lint }),
     ...(corpusLint === undefined ? {} : { corpusLint }),
+    ...(contradictions === undefined ? {} : { contradictions }),
   };
 }
 

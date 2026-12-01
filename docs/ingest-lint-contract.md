@@ -1155,6 +1155,41 @@ completeness claim**, and a client holding only a page reads the state it belong
   carries a `wiki` page that is EMPTY BY CONSTRUCTION, not because the wiki found nothing. A client
   must not render that page as "the wiki was clean" on a refusal.
 
+**`byDimension[d].contradictions`, exactly as measured:**
+
+The SEMANTIC contradictions one dimension's post-commit assessment judged, on a member of their own
+beside the counts and never inside them. `JobContradictionState` is `{ questions, reported,
+omittedCount }` (`packages/wiki/src/services/ingest/jobs/types.ts`).
+
+- **Why it is not a bucket of `findingsByThreat`.** The two sets are DISJOINT: the deterministic
+  findings come from `lintKgStack` over the stored graph, and a judged contradiction comes from the
+  semantic engine over the change set the compile committed, which persists its own rows to
+  `kg_contradiction_findings` instead of composing them into the lint report
+  (`stored-contradictions.ts` is a separate entry point, and `lintKgStack` still composes nothing).
+  Counting one in the other would move `findingCount` and the equality it owes, so a contradiction is
+  never counted there — the reconciliation `Σ findingsByThreat.values + untieredCount ===
+  findingCount` is unchanged by this member.
+- **`questions` is UNCAPPED, one entry per `HIGH`.** Capping it would be a question that is never
+  asked: a panel shows the first N, the human answers those, and the next `HIGH` blocks forever with
+  nobody told it exists. Each entry is `{ findingId, token?, rule, subject, message, threat }`:
+  `findingId` is the `kgf:` handle `resolve_contradiction` takes, and `token` is the `res_` block
+  handle `resolve_contradiction_block` takes, collected by the write that stored the finding and
+  present only while the block is open. The finding travels with it — `message` quotes BOTH stored
+  assertions verbatim, and `subject` is the pair's order-independent identity.
+- **`reported` carries the non-grave judgements, capped at the same 200**
+  (`MAX_FINDINGS_PER_DIMENSION`, `lint-findings.ts`) with `omittedCount` beside it and `0` when
+  nothing was dropped. Ordering is threat descending, then `rule`, then `subject`, all by code unit,
+  and it happens BEFORE the cap for the reason the findings page documents.
+- **Absence is UNKNOWN, never zero and never clear.** `wiki.ingest_job.payload` is never deleted, so
+  an absent member means the record PREDATES the field, or no assessment ran (an unconfigured engine,
+  or a failed one). A present member with empty `questions` and `reported` is how this build says it
+  was "judged and consistent".
+- **The job SHOWS; it does not resolve.** Resolution stays where it was: `resolve_contradiction` and
+  `resolve_contradiction_block` over MCP, with no HTTP route and no job action.
+- **The cost is paid ONCE per ingest.** The assessment bills a vendor at the compile, outside any
+  transaction (`compile-lint.ts:21`), and every reader after that reads the rows it stored. Moving
+  the VISIBILITY to this record therefore adds no billed call to any read path.
+
 ### The corpus lint runs at `afterCommit`, and what a NOT MEASURED page is
 
 **The wiki corpus lint is a POST-COMMIT report, and this is the fact a client must know before it

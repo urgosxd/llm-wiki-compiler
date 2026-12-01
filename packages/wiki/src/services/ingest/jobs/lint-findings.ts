@@ -23,9 +23,17 @@
 
 import { threatOf, type Threat } from "@repo/foundation";
 import type { DimensionName } from "../../../dimensions/types.js";
+import type { AfterCommitContradictionOutcome } from "../../../dimensions/types.js";
 import type { LintResult } from "../../../linter/types.js";
 import type { ReportedFinding } from "./corpus-report.js";
-import type { DimensionFindingsPage, DimensionLintState, JobLintFinding } from "./types.js";
+import type {
+  DimensionFindingsPage,
+  DimensionLintState,
+  JobContradictionFinding,
+  JobContradictionQuestion,
+  JobContradictionState,
+  JobLintFinding,
+} from "./types.js";
 
 /**
  * One run's findings by threat class, with the untiered ones counted beside the map.
@@ -263,4 +271,85 @@ export function findingsPagesOf(
     if (entry.skippedReason === undefined) pages[name] = findingsPageOf(buckets.get(name) ?? []);
   }
   return pages;
+}
+
+/**
+ * Order two contradictions for the reported list: threat descending, then rule, then subject.
+ *
+ * The same shape the findings page uses, with `subject` where that one has `file`: a contradiction's
+ * substrate IS its subject, and every comparison is code unit so the order is a property of the data
+ * rather than of a locale.
+ *
+ * @param left - First contradiction.
+ * @param right - Second contradiction.
+ * @returns A negative, zero or positive number, as a comparator requires.
+ */
+function compareJobContradictions(
+  left: JobContradictionFinding,
+  right: JobContradictionFinding,
+): number {
+  return (
+    threatRankOf(left.threat) - threatRankOf(right.threat) ||
+    compareText(left.rule, right.rule) ||
+    compareText(left.subject, right.subject)
+  );
+}
+
+/**
+ * One dimension's semantic contradictions, as the job records them.
+ *
+ * ## The asymmetry is the whole function, so it is stated once here
+ *
+ * Every `HIGH` becomes a QUESTION and the list is never capped; every non-grave judgement is REPORTED
+ * and takes the same 200 bound (and the same `omittedCount`) the findings page takes. Capping the
+ * questions would be a question never asked: a human answers the ones they were shown and a later
+ * `HIGH` blocks forever with nobody told it exists. The engine answers `HIGH` or `MEDIUM`
+ * (`semantic-judgement.ts`), so `reported` holds the `MEDIUM` judgements — and a `HIGH` never appears
+ * twice across the two lists.
+ *
+ * ## The token is PAIRED, never inferred
+ *
+ * The store collects each open block's `res_` token as it writes the finding
+ * (`persistContradictionFindings`), so pairing by `findingId` here is a lookup over what that write
+ * already answered. A `HIGH` with no open block — a human already answered it — keeps its question
+ * and omits the token: it is still stored, and it is still answerable by `findingId` through
+ * `resolve_contradiction`.
+ *
+ * Nothing here is asserted or thrown: a producer that threw on a reporting inconsistency would turn a
+ * wrong panel into a lost ingest, which is the rule every reducer in this module follows.
+ *
+ * @param outcome - What the dimension's post-commit assessment reported.
+ * @returns The questions, the capped reported list, and how many the cap dropped.
+ */
+export function contradictionsStateOf(
+  outcome: AfterCommitContradictionOutcome,
+): JobContradictionState {
+  const findings = outcome.findings ?? [];
+  const tokens = new Map((outcome.openBlocks ?? []).map((block) => [block.findingId, block.token]));
+  const questions: JobContradictionQuestion[] = [];
+  const reported: JobContradictionFinding[] = [];
+  for (const finding of findings) {
+    const listed: JobContradictionFinding = {
+      rule: finding.rule,
+      subject: finding.subject,
+      message: finding.message,
+      threat: finding.threat,
+    };
+    if (finding.threat !== "HIGH") {
+      reported.push(listed);
+      continue;
+    }
+    const token = tokens.get(finding.findingId);
+    questions.push({
+      findingId: finding.findingId,
+      ...(token === undefined ? {} : { token }),
+      // The narrowed tier the branch above established, COPIED rather than re-spelled: this package
+      // mints no `HIGH` of its own, and the judgement already declared one.
+      ...listed,
+      threat: finding.threat,
+    });
+  }
+  const ordered = reported.sort(compareJobContradictions);
+  const kept = ordered.slice(0, MAX_FINDINGS_PER_DIMENSION);
+  return { questions, reported: kept, omittedCount: ordered.length - kept.length };
 }
