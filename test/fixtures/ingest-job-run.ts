@@ -223,6 +223,21 @@ async function projectRoot(): Promise<string> {
   return root;
 }
 
+/**
+ * What a run knows about ITSELF while it runs.
+ *
+ * Handed to the builder that composes a run's dimensions, so a dimension double can read the LIVE
+ * record at the instant its own step runs. A settled record cannot answer that question: it shows
+ * the value the run ended with, never whether that value was ever different. Existing builders take
+ * one argument and are unaffected; the second parameter is additive.
+ */
+export interface JobRunContext {
+  /** Store the job lives in, as the run itself holds it. */
+  readonly registry: JobRegistry;
+  /** Identity of the job this run is writing. */
+  readonly jobId: string;
+}
+
 /** What one run settles into: the registry holding it, and its identity. */
 export interface JobSettlement {
   readonly registry: JobRegistry;
@@ -268,7 +283,10 @@ export async function runJob(
  * @returns The registry holding the job and the job's identity.
  */
 export async function runJobWith(
-  build: (root: string) => readonly Dimension[] | Promise<readonly Dimension[]>,
+  build: (
+    root: string,
+    context: JobRunContext,
+  ) => readonly Dimension[] | Promise<readonly Dimension[]>,
   classifyThreats?: (input: DimensionInput) => readonly LintResult[],
   authority: "stack" | "file" = "stack",
 ): Promise<JobSettlement> {
@@ -288,7 +306,7 @@ export async function runJobWith(
     job,
     compile: true,
     ...(authority === "file" ? {} : { stackId: STACK_ID }),
-    dimensionsPort: portOf(await build(root)),
+    dimensionsPort: portOf(await build(root, { registry, jobId: job.id })),
     ...(classifyThreats === undefined ? {} : { classifyThreats }),
   });
   return { registry, jobId: job.id };
