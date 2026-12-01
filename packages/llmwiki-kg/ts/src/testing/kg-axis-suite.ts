@@ -69,8 +69,21 @@ export interface EntityRow {
   readonly verdict?: "accepted" | "rejected";
 }
 
-/** One relationship row: its type, and its endpoints as indexes into the Stack's entity rows. */
-export type RelationshipTriple = readonly [string, number, number];
+/**
+ * One relationship row: its type, its endpoints as indexes into the Stack's entity rows, and the
+ * verdict the row carries.
+ *
+ * The verdict is OPTIONAL and defaults to the stored default, `accepted`, so every existing triple
+ * keeps the row it already stored. A `rejected` triple stores the reason beside the verdict, for
+ * the same reason a rejected ENTITY row does: `ontology_rejection_reason_requires_rejected`
+ * (`db/schema.sql:515-517`) refuses the verdict without one.
+ */
+export type RelationshipTriple = readonly [
+  string,
+  number,
+  number,
+  ("accepted" | "rejected")?,
+];
 
 /**
  * What a case wants stored before it measures.
@@ -251,7 +264,13 @@ async function insertDocument(client: Sql, stackId: string, slug: string): Promi
   return id;
 }
 
-/** Insert one relationship row per triple, resolving each endpoint by its entity index. */
+/**
+ * Insert one relationship row per triple, resolving each endpoint by its entity index.
+ *
+ * Two shapes, not two spellings: a triple that states no verdict (or `accepted`) stores the row the
+ * table's own default describes, and a `rejected` triple stores the verdict AND the reason the
+ * write-time guard requires.
+ */
 async function insertRelationships(
   client: Sql,
   stackId: string,
@@ -259,15 +278,23 @@ async function insertRelationships(
   triples: readonly RelationshipTriple[],
 ): Promise<readonly string[]> {
   const ids: string[] = [];
-  for (const [type, fromIndex, toIndex] of triples) {
+  for (const [type, fromIndex, toIndex, verdict = "accepted"] of triples) {
     const from = entityIds[fromIndex];
     const to = entityIds[toIndex];
     if (from === undefined || to === undefined) {
       throw new Error(`a fixture never inserted entity ${String(fromIndex)} or ${String(toIndex)}`);
     }
-    const rows = await client<{ id: string }[]>`
-      insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
-      values (${stackId}, ${from}, ${to}, ${type}) returning id`;
+    const rows =
+      verdict === "rejected"
+        ? await client<{ id: string }[]>`
+            insert into ontology_relationships
+              (stack_id, from_entity_id, to_entity_id, type, ontology_verdict,
+               ontology_rejection_reason)
+            values (${stackId}, ${from}, ${to}, ${type}, 'rejected',
+                    'UNKNOWN_RELATIONSHIP_TYPE') returning id`
+        : await client<{ id: string }[]>`
+            insert into ontology_relationships (stack_id, from_entity_id, to_entity_id, type)
+            values (${stackId}, ${from}, ${to}, ${type}) returning id`;
     const id = rows[0]?.id;
     if (id === undefined) throw new Error(`relationship insert lost the type ${type}`);
     ids.push(id);

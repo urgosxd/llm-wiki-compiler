@@ -35,18 +35,18 @@
  * ## Why the rule registry is ONE total map, and what it no longer decides
  *
  * `RULE_ANCHORS` is `Readonly<Record<RuleId, RuleAnchor>>`, keyed by the detectors' own exported
- * rule constants — ALL TWELVE of them, which is every rule this package's lint can fire, the three
+ * rule constants — ALL THIRTEEN of them, which is every rule this package's lint can fire, the three
  * the shapes engine raises included — so a rule added to that union without an entry here is a
  * COMPILE error. The union is hand-written, so that error only covers a rule somebody thought to
  * add to it; the runtime half is a test that derives the exported `KG_*_RULE` constants from the
- * package's own sources and requires this registry's key set to be exactly them, so a THIRTEENTH
+ * package's own sources and requires this registry's key set to be exactly them, so a FOURTEENTH
  * rule nobody registers fails loudly instead of refusing a served finding at runtime (S3).
  *
  * What the map does NOT do any more is decide whether an acceptance is possible. The store is keyed
  * by finding id and scoped by Stack (S1), so acceptance does not need a row to land on and every
  * rule the lint can fire is accept-capable. The entry therefore keeps its other job: it is the
  * record of which row anchor a rule would have needed, so a refusal can name a concrete anchor and
- * a reader can see why nine of the twelve have none. The THREE `rowAnchored` rules keep one
+ * a reader can see why nine of the thirteen have none. The FOUR `rowAnchored` rules keep one
  * CONSEQUENCE and no longer a precondition: their subjects are display NAMES that more than one row of
  * the Stack may carry, so this surface counts the rows that carry it and, when there are several,
  * says in the answer that the acceptance covers only the occurrence the finding names. The count
@@ -97,7 +97,10 @@ import type { KgIdentifiedFinding } from "../core/lint/findings.js";
 import { lintKgStackWithContradictions } from "../core/lint/stored-contradictions.js";
 import { retirementClause } from "../core/retirement-filter.js";
 import { KG_MISSING_RELATION_RULE } from "../core/lint/missing-relation.js";
-import { KG_ORPHAN_ENTITY_RULE } from "../core/lint/orphan-entity.js";
+import {
+  KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
+  KG_ORPHAN_ENTITY_RULE,
+} from "../core/lint/orphan-entity.js";
 import { KG_RELATIONSHIP_DOMAIN_RANGE_RULE } from "../core/lint/relationship-consistency.js";
 import {
   KG_ONTOLOGY_ACYCLICITY_RULE,
@@ -175,7 +178,7 @@ export interface RuleAnchor {
 }
 
 /**
- * The rule ids the anchor registry classifies: all TWELVE rules the lint can fire.
+ * The rule ids the anchor registry classifies: all THIRTEEN rules the lint can fire.
  *
  * Written as the rule constants' own literal types rather than as `string`, because that is what
  * makes {@link RULE_ANCHORS} a total record: a rule added to this union without an entry below is a
@@ -187,6 +190,7 @@ export interface RuleAnchor {
  */
 export type RuleId =
   | typeof KG_ORPHAN_ENTITY_RULE
+  | typeof KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE
   | typeof KG_MISSING_RELATION_RULE
   | typeof KG_RELATIONSHIP_DOMAIN_RANGE_RULE
   | typeof KG_RELATIONSHIP_REQUIRED_MISSING_RULE
@@ -203,7 +207,9 @@ export type RuleId =
  * The rule → anchor classification, declared once and read by every branch.
  *
  * Per rule: `kg.orphan-entity`'s subject is the entity NAME, which `ontology_entities` rows carry
- * — the one row-anchored rule. `kg.missing-relation`'s subject is two entity names plus the chunk
+ * — a row-anchored rule. So is `kg.orphan-entity-rejected-only`'s: it names the same kind of
+ * thing, the entity whose every edge the ontology refused, so an acceptance has to count the rows
+ * that name carries exactly as its sibling's does. `kg.missing-relation`'s subject is two entity names plus the chunk
  * they co-occur in, and no row records a missing edge. `kg.relationship-domain-range`'s subject is
  * a relationship TYPE, which many rows carry. `kg.type-undeclared`'s subject is a type VALUE, which
  * many rows share. `kg.type-unused`'s subject is a declared type NO row carries.
@@ -227,6 +233,11 @@ export const RULE_ANCHORS: Readonly<Record<RuleId, RuleAnchor>> = {
     rowAnchored: true,
     anchor: "an entity name that ontology_entities rows carry",
     why: "the subject names rows this Stack holds, so an acceptance names one occurrence of that name rather than the row itself",
+  },
+  [KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE]: {
+    rowAnchored: true,
+    anchor: "an entity name that ontology_entities rows carry",
+    why: "the subject names rows this Stack holds, so an acceptance names one occurrence of that name rather than the row itself — the same anchor as the orphan rule's, because the two rules differ in state and not in subject",
   },
   [KG_MISSING_RELATION_RULE]: {
     rowAnchored: false,
