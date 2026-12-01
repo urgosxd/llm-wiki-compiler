@@ -179,7 +179,10 @@ describe("S5 — the wiki's read stays silent even when the engine is configured
 
       expect(urls).toEqual([]);
       expect(findings.map((finding) => finding.rule)).not.toContain(KG_SEMANTIC_CONTRADICTION_RULE);
-      expect(findings.filter((finding) => threatOf(finding) === "HIGH")).toEqual([]);
+      // The missing acyclicity declaration fires on this Stack at `MEDIUM`, so the blocking class
+      // stays empty here: no vendor verdict, and no HIGH (`rule-catalog.ts`).
+      const blocked = findings.filter((finding) => threatOf(finding) === "HIGH").length;
+      expect(blocked).toBe(0);
     } finally {
       restore();
       vi.unstubAllGlobals();

@@ -110,49 +110,57 @@
       "file": "<ROOT>/wiki/concepts/orphan.md",
       "message": "Page is marked as orphaned",
       "rule": "orphaned-page",
-      "severity": "warning"
+      "severity": "warning",
+      "threat": "LOW"
     },
     {
       "file": "<ROOT>/wiki/concepts/empty-edge.md",
       "message": "Page has no summary in frontmatter",
       "rule": "missing-summary",
-      "severity": "warning"
+      "severity": "warning",
+      "threat": "LOW"
     },
     {
       "file": "<ROOT>/wiki/concepts/empty-edge.md",
       "message": "Page body is empty or too short (< 50 chars)",
       "rule": "empty-page",
-      "severity": "warning"
+      "severity": "warning",
+      "threat": "LOW"
     },
     {
       "file": "<ROOT>/wiki/concepts/orphan.md",
       "message": "Page body is empty or too short (< 50 chars)",
       "rule": "empty-page",
-      "severity": "warning"
+      "severity": "warning",
+      "threat": "LOW"
     },
     {
       "file": "<ROOT>/wiki/concepts/Foo Bar.md",
       "message": "Orphan concept — no wikilink to another concept page, and no other concept page links to it.",
       "rule": "orphan-concept",
-      "severity": "info"
+      "severity": "info",
+      "threat": "LOW"
     },
     {
       "file": "<ROOT>/wiki/concepts/empty-edge.md",
       "message": "Orphan concept — no wikilink to another concept page, and no other concept page links to it.",
       "rule": "orphan-concept",
-      "severity": "info"
+      "severity": "info",
+      "threat": "LOW"
     },
     {
       "file": "<ROOT>/wiki/concepts/orphan.md",
       "message": "Orphan concept — no wikilink to another concept page, and no other concept page links to it.",
       "rule": "orphan-concept",
-      "severity": "info"
+      "severity": "info",
+      "threat": "LOW"
     },
     {
       "file": "<ROOT>/wiki/concepts/研究.md",
       "message": "Orphan concept — no wikilink to another concept page, and no other concept page links to it.",
       "rule": "orphan-concept",
-      "severity": "info"
+      "severity": "info",
+      "threat": "LOW"
     },
     {
       "file": "<ROOT>/wiki/concepts/beta.md",

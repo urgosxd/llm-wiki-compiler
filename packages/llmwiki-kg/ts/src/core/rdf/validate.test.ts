@@ -432,25 +432,25 @@ describe("S1 — the adapter reads and does not write", () => {
   });
 });
 
-describe("S1 — the tier `kg.relationship-domain-range` derives, by value", () => {
-  it("answers NO tier through `threatOf`, named by the rule id it reports under", async () => {
+describe("S1 — the tier `kg.relationship-domain-range` declares, by value", () => {
+  it("answers `MEDIUM` through `threatOf`, named by the rule id it reports under", async () => {
     const { findings } = await validateWithShapes({
       quads: stackQuads([["REQUIRES", "PERSON", "SYSTEM"]]),
       ontology: validateOntology(CORPUS_ONTOLOGY),
     });
 
-    // The rule declares `warning` and NO `threat`, and nothing is derived from the severity: there
+    // The rule DECLARES `MEDIUM` (`rule-catalog.ts`) and nothing is derived from the severity: there
     // is no table left to fill it (`odd/tasks/untiered-findings.md` S4). The value is read through
     // `threatOf`, the call the ingest gate itself makes, so this fails HERE, on the rule id it
     // names, if that rule ever starts claiming a tier nobody assigned it.
     expect(findings.map((finding) => [finding.rule, threatOf(finding)])).toEqual([
-      [RULE, undefined],
+      [RULE, "MEDIUM"],
     ]);
   });
 });
 
-describe("S1 — the tier `kg.relationship-unattributed-result` derives, by value", () => {
-  it("answers NO tier through `threatOf`, named by the rule id it reports under", async () => {
+describe("S1 — the tier `kg.relationship-unattributed-result` declares, by value", () => {
+  it("answers `LOW` through `threatOf`, named by the rule id it reports under", async () => {
     const { namedNode, quad } = DataFactory;
     const edge = relationshipIri("r-unattributed");
     const typed = entityIri("e-typed");
@@ -469,7 +469,7 @@ describe("S1 — the tier `kg.relationship-unattributed-result` derives, by valu
     });
 
     expect(findings.map((finding) => [finding.rule, threatOf(finding)])).toEqual([
-      [UNATTRIBUTED_RULE, undefined],
+      [UNATTRIBUTED_RULE, "LOW"],
     ]);
   });
 });

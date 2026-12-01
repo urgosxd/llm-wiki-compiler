@@ -59,8 +59,9 @@ const EMPLOYS_ONTOLOGY = {
 /** The one finding S4 states, verbatim, for `EMPLOYS` joining a `PERSON` to a `COMPANY`. */
 const EMPLOYS_VIOLATION: KgFinding = {
   rule: "kg.relationship-domain-range",
-  severity: "warning",
   tier: "deterministic",
+  threat: "MEDIUM",
+  severity: "warning",
   class: "relationship",
   subject: "EMPLOYS",
   message:
@@ -228,8 +229,9 @@ describe("S1 — a result this projection cannot attribute is reported, never co
     expect(findings).toEqual([
       {
         rule: "kg.relationship-unattributed-result",
-        severity: "warning",
         tier: "deterministic",
+        threat: "LOW",
+        severity: "warning",
         class: "relationship",
         subject,
         message:

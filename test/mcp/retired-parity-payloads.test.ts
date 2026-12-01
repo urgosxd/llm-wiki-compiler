@@ -201,9 +201,26 @@ describe("payloads the retired parity captures used to freeze", () => {
     expect(summary.errors + summary.info + summary.warnings).toBe(summary.results.length);
     // Findings name a page, the rule that fired and its severity — the shape the
     // golden compared field by field.
+    // TWO shapes are legal now, and the frozen list names both: a finding produced by a
+    // deterministic rule carries `threat`, the tier that rule DECLARES
+    // (`packages/wiki/src/linter/rule-threats.ts`), while a `provider-judgement` or `derived-view`
+    // finding declares none — a model's verdict belongs to the model, and a lagging view has no
+    // gravity to state. Nothing else about the envelope moved.
+    const shared = ["file", "message", "rule", "severity"];
+    let tiered = 0;
     for (const finding of summary.results) {
-      expect(Object.keys(finding).sort()).toEqual(["file", "message", "rule", "severity"]);
+      const keys = Object.keys(finding).sort();
+      expect(keys, finding.rule).toEqual("threat" in finding ? [...shared, "threat"] : shared);
+      if ("threat" in finding) {
+        expect(["HIGH", "MEDIUM", "LOW"]).toContain(finding.threat);
+        tiered += 1;
+      }
     }
+    // Non-vacuity: the seeded corpus carries at least one deterministic finding, so the branch above
+    // is exercised rather than skipped by a corpus that happens to produce none.
+    expect(tiered).toBeGreaterThan(0);
+    // The corpus still names both derived-view findings it froze, which is why the shared shape
+    // above is a real branch and not a list this case never reaches.
     expect(summary.results).toContainEqual(
       expect.objectContaining({ rule: "stale-page", severity: "warning" }),
     );

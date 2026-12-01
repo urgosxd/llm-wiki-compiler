@@ -94,6 +94,8 @@ const ORPHAN_FINDING = {
   rule: "kg.orphan-entity",
   severity: "info",
   tier: "deterministic",
+  // The tier the rule DECLARES (`rule-catalog.ts`): an observation about the corpus, so `LOW`.
+  threat: "LOW",
   class: "entity",
   subject: "Ledger",
   message: 'entity "Ledger" has no relationship in this index',

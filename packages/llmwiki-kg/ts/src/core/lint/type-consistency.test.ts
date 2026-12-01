@@ -51,8 +51,9 @@ interface Spec {
 /** S5a's finding, verbatim: one per Stack, and the only finding a clean Stack produces. */
 const ACYCLICITY: KgFinding = {
   rule: "kg.ontology-acyclicity-undeclared",
-  severity: "info",
   tier: "deterministic",
+  threat: "MEDIUM",
+  severity: "info",
   class: "relationship",
   subject: "ontology:acyclicity",
   message: "no relationship type is declared acyclic, so cycle validation is unavailable",
@@ -63,8 +64,9 @@ const ACYCLICITY: KgFinding = {
 /** A8's undeclared entity type, verbatim: the one finding a declared-acyclicity Stack keeps. */
 const ALIEN_UNDECLARED: KgFinding = {
   rule: "kg.type-undeclared",
-  severity: "warning",
   tier: "deterministic",
+  threat: "MEDIUM",
+  severity: "warning",
   class: "entity",
   subject: "ALIEN_CONSTRUCT",
   message: 'entity type "ALIEN_CONSTRUCT" is not declared in the index ontology',
@@ -93,8 +95,9 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
       ACYCLICITY,
       {
         rule: "kg.type-undeclared",
-        severity: "warning",
         tier: "deterministic",
+        threat: "MEDIUM",
+        severity: "warning",
         class: "entity",
         subject: "ALIEN_CONSTRUCT",
         message: 'entity type "ALIEN_CONSTRUCT" is not declared in the index ontology',
@@ -103,8 +106,9 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
       },
       {
         rule: "kg.type-unused",
-        severity: "info",
         tier: "deterministic",
+        threat: "LOW",
+        severity: "info",
         class: "entity",
         subject: "COMPANY",
         message: 'ontology declares entity type "COMPANY" but no entity in this index uses it',
@@ -113,12 +117,13 @@ describe("A8 — a type the rows use and the ontology does not declare, entity c
       },
     ]);
 
-    // The tier, by value: this rule declares `warning` and NO `threat`, and nothing is derived from
-    // the severity any more (`odd/tasks/untiered-findings.md` S4). `threatOf` is the call the ingest
-    // gate makes, so what a consumer reads for this rule is asserted here beside the severity
-    // assertion above rather than in place of it: an untiered finding, never a fabricated `LOW`.
+    // The tier, by value: this rule DECLARES `MEDIUM` (`rule-catalog.ts`) and nothing is derived
+    // from the severity any more (`odd/tasks/untiered-findings.md` S4). `threatOf` is the call the
+    // ingest gate makes, so what a consumer reads for this rule is asserted here beside the
+    // severity assertion above rather than in place of it: a value the rule wrote, never a `LOW`
+    // inferred from `warning`.
     expect(fixture.findings.filter((f) => f.rule === "kg.type-undeclared").map(threatOf)).toEqual([
-      undefined,
+      "MEDIUM",
     ]);
   });
 });
@@ -135,8 +140,9 @@ describe("A8 — a type the rows use and the ontology does not declare, relation
       ACYCLICITY,
       {
         rule: "kg.type-undeclared",
-        severity: "warning",
         tier: "deterministic",
+        threat: "MEDIUM",
+        severity: "warning",
         class: "relationship",
         subject: "DRIVES",
         message: 'relationship type "DRIVES" is not declared in the index ontology',
@@ -145,8 +151,9 @@ describe("A8 — a type the rows use and the ontology does not declare, relation
       },
       {
         rule: "kg.type-unused",
-        severity: "info",
         tier: "deterministic",
+        threat: "LOW",
+        severity: "info",
         class: "relationship",
         subject: "SUPPLIES",
         message: 'ontology declares relationship type "SUPPLIES" but no relationship in this index uses it',
@@ -169,8 +176,9 @@ describe("A8 — a declared ENTITY type the rows never use", () => {
       ACYCLICITY,
       {
         rule: "kg.type-unused",
-        severity: "info",
         tier: "deterministic",
+        threat: "LOW",
+        severity: "info",
         class: "entity",
         subject: "COMPANY",
         message: 'ontology declares entity type "COMPANY" but no entity in this index uses it',
@@ -193,8 +201,9 @@ describe("A8 — a declared RELATIONSHIP type the rows never use", () => {
       ACYCLICITY,
       {
         rule: "kg.type-unused",
-        severity: "info",
         tier: "deterministic",
+        threat: "LOW",
+        severity: "info",
         class: "relationship",
         subject: "EMPLOYS",
         message: 'ontology declares relationship type "EMPLOYS" but no relationship in this index uses it',

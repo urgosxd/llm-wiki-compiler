@@ -112,12 +112,17 @@ export const KG_TYPE_UNDECLARED_SEVERITY: KgSeverity = "warning";
 export const KG_TYPE_UNDECLARED_TIER: KgTier = "deterministic";
 
 /**
- * The threat the undeclared direction writes, which is NONE: `warning` derives `LOW`.
+ * The threat the undeclared direction DECLARES, which is `MEDIUM`.
  *
- * Typed `Threat | undefined` rather than omitted so the census reads the decision, and consumed by
- * the builder through a spread of the empty object — see A9's constant for why not `undefined`.
+ * A stored `type` value the index ontology does not declare is the graph asserting a class its own
+ * model denies: every row keyed on that value claims to be something the declaration has no
+ * definition for. That is the band for a graph contradicting itself, and it is why this direction is
+ * louder here than the unused one below, which reports the opposite kind of fact.
+ *
+ * Typed `Threat` rather than `Threat | undefined` so a declared tier cannot be mistaken for the
+ * omission beside it, and consumed by the builder as an ordinary property.
  */
-export const KG_TYPE_UNDECLARED_THREAT: Threat | undefined = undefined;
+export const KG_TYPE_UNDECLARED_THREAT: Threat = "MEDIUM";
 
 /**
  * The severity the unused direction speaks at: nothing is wrong with the graph, the declaration is
@@ -129,12 +134,16 @@ export const KG_TYPE_UNUSED_SEVERITY: KgSeverity = "info";
 export const KG_TYPE_UNUSED_TIER: KgTier = "deterministic";
 
 /**
- * The threat the unused direction writes, which is NONE: `info` derives `LOW`.
+ * The threat the unused direction DECLARES, which is `LOW`.
  *
- * Same shape and same reason as the undeclared direction's: the census reads the decision, and the
- * builder spreads it.
+ * A declared type no row uses asserts nothing false about the graph: it reports that the declaration
+ * is ahead of the corpus. Information about the model, not a contradiction of it, which is the whole
+ * difference between this row and the undeclared direction above.
+ *
+ * Typed `Threat` rather than `Threat | undefined` so a declared tier cannot be mistaken for the
+ * omission beside it, and consumed by the builder as an ordinary property.
  */
-export const KG_TYPE_UNUSED_THREAT: Threat | undefined = undefined;
+export const KG_TYPE_UNUSED_THREAT: Threat = "LOW";
 
 /** The severity S5a's silence speaks at: a fact about the DECLARATION, so it is information. */
 export const KG_ONTOLOGY_ACYCLICITY_SEVERITY: KgSeverity = "info";
@@ -143,12 +152,31 @@ export const KG_ONTOLOGY_ACYCLICITY_SEVERITY: KgSeverity = "info";
 export const KG_ONTOLOGY_ACYCLICITY_TIER: KgTier = "deterministic";
 
 /**
- * The threat S5a's silence writes, which is NONE: `info` derives `LOW`.
+ * The threat S5a's silence DECLARES, which is `MEDIUM`.
  *
- * Same shape and same reason as the two directions above: the census reads the decision, and the
- * builder spreads it.
+ * ## The ruling, recorded because it corrects the band criterion
+ *
+ * The criterion this unit started from — `HIGH` is "a property that makes the whole graph
+ * untrustworthy" — was incomplete. In THIS system `HIGH` has a sharper meaning: it is the tier that
+ * REFUSES AN INGEST (`BLOCKING_DIMENSIONS = ["kg"]`,
+ * `packages/wiki/src/dimensions/blocking-eligibility.ts:40`), so writing `HIGH` on a rule is a
+ * product decision about who stops the run. This finding fires on the COMMON CASE — every Stack
+ * whose ontology declares no acyclic type — so `HIGH` would refuse every ingest into every such
+ * Stack until a human edits the ontology. That makes the product unusable, and the remedy is not in
+ * the document being ingested: no ruling on one ingest can fix a declaration. This rule reports that
+ * cycle validation is INAPPLICABLE to the Stack, and there is nothing for a run-blocking human to
+ * rule on.
+ *
+ * `MEDIUM` keeps it above its flat-list floor, which was the defect being fixed: it outranks
+ * `kg.orphan-entity`'s `LOW`, so a Stack with no structural validation no longer renders with the
+ * weight of an orphaned glossary term. `info` severity beside a `MEDIUM` threat is the correct
+ * pairing — the quietest voice at the gravest tier available to it, because loudness and gravity are
+ * independent axes (`packages/foundation/src/lint-threat.ts`).
+ *
+ * Typed `Threat` rather than `Threat | undefined` so a declared tier cannot be mistaken for the
+ * omission beside it, and consumed by the builder as an ordinary property.
  */
-export const KG_ONTOLOGY_ACYCLICITY_THREAT: Threat | undefined = undefined;
+export const KG_ONTOLOGY_ACYCLICITY_THREAT: Threat = "MEDIUM";
 
 /**
  * The engine and the assumption all three of A8's findings carry, stated once.
@@ -265,7 +293,7 @@ function undeclaredFinding(entityClass: KgFindingClass, type: string): KgFinding
     subject: type,
     message: `${entityClass} type "${type}" is not declared in the index ontology`,
     ...DECLARATION_ENGINE,
-    ...(KG_TYPE_UNDECLARED_THREAT === undefined ? {} : { threat: KG_TYPE_UNDECLARED_THREAT }),
+    threat: KG_TYPE_UNDECLARED_THREAT,
   };
 }
 
@@ -285,7 +313,7 @@ function unusedFinding(entityClass: KgFindingClass, type: string): KgFinding {
     subject: type,
     message: `ontology declares ${entityClass} type "${type}" but no ${entityClass} in this index uses it`,
     ...DECLARATION_ENGINE,
-    ...(KG_TYPE_UNUSED_THREAT === undefined ? {} : { threat: KG_TYPE_UNUSED_THREAT }),
+    threat: KG_TYPE_UNUSED_THREAT,
   };
 }
 
@@ -303,9 +331,7 @@ function acyclicityFinding(): KgFinding {
     subject: ACYCLICITY_SUBJECT,
     message: "no relationship type is declared acyclic, so cycle validation is unavailable",
     ...DECLARATION_ENGINE,
-    ...(KG_ONTOLOGY_ACYCLICITY_THREAT === undefined
-      ? {}
-      : { threat: KG_ONTOLOGY_ACYCLICITY_THREAT }),
+    threat: KG_ONTOLOGY_ACYCLICITY_THREAT,
   };
 }
 

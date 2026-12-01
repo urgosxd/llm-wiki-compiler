@@ -292,11 +292,19 @@ const PRODUCER_MODULE = "services/ingest/classify-document.ts";
  * The modules that may NAME the rule id without producing the finding.
  *
  * `linter/remediation.ts` maps every rule id to the sentence that tells a human how to fix it, so it
- * spells the id out and emits no `LintResult`. It is listed rather than filtered by a pattern
- * because the allowance is exactly this narrow, and a pattern broad enough to cover it would blanket
- * a real second producer.
+ * spells the id out and emits no `LintResult`. `linter/rule-threats.ts` is the catalogue of declared
+ * tiers: it keys the id to say which tier the rule declares, and constructs no finding either.
+ * `linter/index.ts` reads that catalogue to stamp the tier onto the finding the RULE already built,
+ * so it looks the id up and never produces one. All three are listed rather than filtered by a
+ * pattern because the allowance is exactly this narrow, and a pattern broad enough to cover them
+ * would blanket a real second producer.
  */
-const RULE_ID_ALLOWED_IN: readonly string[] = [RULE_MODULE, "linter/remediation.ts"];
+const RULE_ID_ALLOWED_IN: readonly string[] = [
+  RULE_MODULE,
+  "linter/remediation.ts",
+  "linter/rule-threats.ts",
+  "linter/index.ts",
+];
 
 /**
  * The two call shapes this pin counts, one per producer layer.

@@ -79,6 +79,9 @@ describe("S3 — the wiki's kg read reports no contradiction and no HIGH", () =>
 
     expect(findings.map((finding) => finding.rule)).toContain(KG_ORPHAN_ENTITY_RULE);
     expect(findings.map((finding) => finding.rule)).not.toContain(KG_SEMANTIC_CONTRADICTION_RULE);
+    // No acyclic type is declared here, so `kg.ontology-acyclicity-undeclared` fires — at `MEDIUM`,
+    // never at the blocking class (`rule-catalog.ts`): `HIGH` refuses an ingest, and its remedy is
+    // not in a document. So a graph with neither a contradiction nor a blocking threat answers none.
     expect(findings.filter((finding) => threatOf(finding) === "HIGH")).toEqual([]);
   });
 });

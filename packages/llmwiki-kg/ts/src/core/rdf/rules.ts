@@ -89,13 +89,17 @@ export const KG_RELATIONSHIP_DOMAIN_RANGE_SEVERITY: KgSeverity = "warning";
 export const KG_RELATIONSHIP_DOMAIN_RANGE_TIER: KgTier = "deterministic";
 
 /**
- * The threat A9 writes, which is NONE: `warning` derives `LOW` through `threatForSeverity`.
+ * The threat A9 DECLARES, which is `MEDIUM`.
  *
- * Typed `Threat | undefined` rather than omitted so the census can read the decision instead of
- * guessing it, and consumed by the builder below through a spread of the empty object — writing
- * `threat: undefined` would put an own key on the finding that the rule does not emit today.
+ * A relationship row whose endpoints fall outside the domain or range its own type is declared with
+ * is the graph asserting an edge its model denies: the declaration says which classes this type may
+ * connect, and the row connects others. That is the middle band by definition, and it is a property
+ * of the ROW, not a judgement about the corpus.
+ *
+ * Typed `Threat` rather than `Threat | undefined` so a declared tier cannot be mistaken for the
+ * omission beside it, and consumed by the builder as an ordinary property.
  */
-export const KG_RELATIONSHIP_DOMAIN_RANGE_THREAT: Threat | undefined = undefined;
+export const KG_RELATIONSHIP_DOMAIN_RANGE_THREAT: Threat = "MEDIUM";
 
 /**
  * The finding for one pair the declaration forbids, in A9's exact words.
@@ -128,9 +132,7 @@ export function relationshipDomainRangeFinding(
     // shape expressed it rather than this package's code is not a different reasoning system.
     engine: "deterministic",
     assumption: "closed-world",
-    ...(KG_RELATIONSHIP_DOMAIN_RANGE_THREAT === undefined
-      ? {}
-      : { threat: KG_RELATIONSHIP_DOMAIN_RANGE_THREAT }),
+    threat: KG_RELATIONSHIP_DOMAIN_RANGE_THREAT,
   };
 }
 
@@ -168,11 +170,16 @@ export const KG_RELATIONSHIP_UNATTRIBUTED_SEVERITY: KgSeverity = "warning";
 export const KG_RELATIONSHIP_UNATTRIBUTED_TIER: KgTier = "deterministic";
 
 /**
- * The threat this rule writes, which is NONE: `warning` derives `LOW` via `threatForSeverity`.
+ * The threat this rule DECLARES, which is `LOW`: a coverage diagnostic about the projection.
  *
- * Same shape and same reason as A9's: the census reads the decision, and the builder spreads it.
+ * The finding says a result could not be ATTRIBUTED to an edge, not that an edge is wrong, so it
+ * asserts nothing about the graph that the graph's model contradicts. It is information about what
+ * this projection could resolve — the same band as `kg.missing-relation`, for the same reason.
+ *
+ * Typed `Threat` rather than `Threat | undefined` so a declared tier cannot be mistaken for the
+ * omission beside it, and consumed by the builder as an ordinary property.
  */
-export const KG_RELATIONSHIP_UNATTRIBUTED_THREAT: Threat | undefined = undefined;
+export const KG_RELATIONSHIP_UNATTRIBUTED_THREAT: Threat = "LOW";
 
 /** The rule id for an entity that does not carry the relationship count its ontology requires. */
 export const KG_RELATIONSHIP_REQUIRED_MISSING_RULE = "kg.relationship-required-missing";
@@ -302,8 +309,6 @@ export function unattributedResultFinding(focusNode: string | undefined): KgFind
       "entity type in this Stack's projection",
     engine: "deterministic",
     assumption: "closed-world",
-    ...(KG_RELATIONSHIP_UNATTRIBUTED_THREAT === undefined
-      ? {}
-      : { threat: KG_RELATIONSHIP_UNATTRIBUTED_THREAT }),
+    threat: KG_RELATIONSHIP_UNATTRIBUTED_THREAT,
   };
 }

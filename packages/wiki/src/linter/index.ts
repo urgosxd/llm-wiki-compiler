@@ -31,6 +31,8 @@ import {
   tieredReport, type LintTierV1, type TieredLintReportV1, type TieredResultGroupV1,
 } from "./tiers.js";
 import { checkEventChain } from "./rules-events.js";
+import { WIKI_DETERMINISTIC_THREATS } from "./rule-threats.js";
+import type { Threat } from "@repo/foundation";
 import { collectAllPages, readLintPages, type PageScope } from "./rules-shared.js";
 import { corpusFromRawPages, withLintCorpus, type LintCorpus } from "./corpus.js";
 import {
@@ -83,28 +85,84 @@ type ScopedLintRule = (
  * {@link ScopedLintRule} (it simply ignores the arguments it never declares), so a bare
  * union of the two collapses to the wider type and the plain branch narrows to `never`.
  */
-type RegisteredPlainRule =
-  | { readonly rule: LintRule; readonly tier: LintTierV1; readonly scoped?: false }
-  | { readonly rule: ScopedLintRule; readonly tier: LintTierV1; readonly scoped: true };
+/**
+ * The threat a rule declares, which is REQUIRED exactly when the rule is deterministic.
+ *
+ * `tier` and `threat` answer different questions and are declared at the same granularity: `tier`
+ * says where the finding came from, `threat` says what a reader may conclude from it. Both are
+ * properties of the RULE, so both are stated once per registry entry.
+ *
+ * The union is the compile-time fence this change exists for. A new deterministic rule registered
+ * without `threat` fails to compile (the `deterministic` arm requires it), and a non-deterministic
+ * one that invents a default fails too (that arm forbids it, because a `provider-judgement` finding
+ * is judged per finding by the engine that judged it and a `derived-view` finding has no gravity to
+ * state). There is no third arm and no optional field, so neither mistake has a way to compile.
+ */
+type ThreatDeclaration =
+  | { readonly tier: "deterministic"; readonly threat: Threat }
+  | { readonly tier: Exclude<LintTierV1, "deterministic">; readonly threat?: undefined };
+
+type RegisteredPlainRule = (
+  | { readonly rule: LintRule; readonly scoped?: false }
+  | { readonly rule: ScopedLintRule; readonly scoped: true }
+) &
+  ThreatDeclaration;
 
 const RULES_WITHOUT_SCHEMA: ReadonlyArray<RegisteredPlainRule> = [
-  { rule: checkBrokenWikilinks, tier: "deterministic", scoped: true },
-  { rule: checkOrphanedPages, tier: "deterministic" },
-  { rule: checkMissingSummaries, tier: "deterministic" },
-  { rule: checkDuplicateConcepts, tier: "deterministic" },
-  { rule: checkEmptyPages, tier: "deterministic" },
-  { rule: checkBrokenCitations, tier: "deterministic" },
-  { rule: checkMalformedClaimCitations, tier: "deterministic" },
+  {
+    rule: checkBrokenWikilinks,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["broken-wikilink"],
+    scoped: true,
+  },
+  {
+    rule: checkOrphanedPages,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["orphaned-page"],
+  },
+  {
+    rule: checkMissingSummaries,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["missing-summary"],
+  },
+  {
+    rule: checkDuplicateConcepts,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["duplicate-concept"],
+  },
+  {
+    rule: checkEmptyPages,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["empty-page"],
+  },
+  {
+    rule: checkBrokenCitations,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["broken-citation"],
+  },
+  {
+    rule: checkMalformedClaimCitations,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["malformed-claim-citation"],
+  },
   // A model's assessment of a page, not a fact about it.
   { rule: checkLowConfidencePages, tier: "provider-judgement" },
   { rule: checkContradictedPages, tier: "provider-judgement" },
   { rule: checkInferredWithoutCitations, tier: "provider-judgement" },
-  { rule: checkJournalHealth, tier: "deterministic" },
+  {
+    rule: checkJournalHealth,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["journal-health"],
+  },
   // The event chain's own integrity: tamper-VISIBLE, not a judgement about a page.
   // It used to run inside the profile lint group, which made a security property
   // depend on a profile being installed. The chain survives the profile system, so
   // its check belongs here, beside the other store-health rules.
-  { rule: checkEventChain, tier: "deterministic" },
+  {
+    rule: checkEventChain,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["event-chain-broken"],
+  },
   // Embeddings not yet computed: a derived view is behind, nothing is wrong.
   { rule: checkPendingEmbeddings, tier: "derived-view" },
   // The maintenance checks of `odd/tasks/wiki-maintenance-checks.md` that are RULES: deterministic
@@ -115,17 +173,29 @@ const RULES_WITHOUT_SCHEMA: ReadonlyArray<RegisteredPlainRule> = [
   // `checkDuplicateConcepts` above already produces, because a second detector beside a shipped
   // one is the defect the owner ruled on (`odd/tasks/wiki-maintenance-checks.md` L12): one
   // detector, one severity, one set of findings, one measurement.
-  { rule: checkOrphanConcepts, tier: "deterministic" },
-  { rule: checkMissingLinks, tier: "deterministic" },
+  {
+    rule: checkOrphanConcepts,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["orphan-concept"],
+  },
+  {
+    rule: checkMissingLinks,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["missing-link"],
+  },
 ];
 
 /** Lint rules that need the resolved schema to know per-kind expectations. */
-const RULES_WITH_SCHEMA: ReadonlyArray<{ rule: SchemaAwareLintRule; tier: LintTierV1 }> = [
-  { rule: checkSchemaCrossLinks, tier: "deterministic" },
+const RULES_WITH_SCHEMA: ReadonlyArray<{ rule: SchemaAwareLintRule } & ThreatDeclaration> = [
+  {
+    rule: checkSchemaCrossLinks,
+    tier: "deterministic",
+    threat: WIKI_DETERMINISTIC_THREATS["schema-cross-link-minimum"],
+  },
 ];
 
 type FreshnessLintRule = (root: string, snapshot: FreshnessSnapshot) => Promise<LintResult[]>;
-const RULES_WITH_FRESHNESS: ReadonlyArray<{ rule: FreshnessLintRule; tier: LintTierV1 }> = [
+const RULES_WITH_FRESHNESS: ReadonlyArray<{ rule: FreshnessLintRule } & ThreatDeclaration> = [
   // A page whose sources moved on: regenerating fixes it.
   { rule: checkStalePages, tier: "derived-view" },
 ];
@@ -457,6 +527,36 @@ interface CollectedGroups {
 }
 
 /** The rule fan-out itself, run with a corpus already in scope. */
+/**
+ * Stamp a rule's DECLARED threat onto every finding that rule produced.
+ *
+ * One seam, at the only place a rule is dispatched, so no rule module has to know the axis exists
+ * and no caller can choose a finding's gravity: the value comes from the registry entry, which
+ * `ThreatDeclaration` makes compulsory for a deterministic rule and forbidden for any other.
+ *
+ * A non-deterministic entry's results are returned UNCHANGED, and that is the point of the axis
+ * having no default: `provider-judgement` findings are judged per finding by the engine that judged
+ * them, and `derived-view` findings state that a view lags, so neither has a rule-level gravity to
+ * copy. Filling one in here would be the fabricated `LOW` this axis removed
+ * (`packages/foundation/src/lint-threat.ts`). The findings therefore stay untiered, and the job
+ * record's `untieredCount` accounts for them.
+ *
+ * The result objects are COPIED rather than mutated: a rule returns the array it built, and a
+ * dispatch that wrote through it would edit a value another axis in the same run still reads.
+ *
+ * @param entry - The registry entry whose rule just ran, with its declared threat if it has one.
+ * @param results - The findings that rule returned, in the rule's own order.
+ * @returns The same findings, each carrying the rule's declared threat when it declares one.
+ */
+function withDeclaredThreat(
+  entry: ThreatDeclaration,
+  results: readonly LintResult[],
+): LintResult[] {
+  if (entry.tier !== "deterministic") return [...results];
+  const { threat } = entry;
+  return results.map((finding) => ({ ...finding, threat }));
+}
+
 async function collectGroupsInScope(
   root: string,
   scope: PageScope,
@@ -485,10 +585,10 @@ async function collectGroupsInScope(
   const [plain, schemaGroups, freshnessGroups] = await Promise.all([
     Promise.all(RULES_WITHOUT_SCHEMA.map(async (entry) => ({
       tier: entry.tier,
-      results: await (entry.scoped === true ? entry.rule(root, env, scope) : entry.rule(root)),
+      results: withDeclaredThreat(entry, await (entry.scoped === true ? entry.rule(root, env, scope) : entry.rule(root))),
     }))),
-    Promise.all(RULES_WITH_SCHEMA.map(async (entry) => ({ tier: entry.tier, results: await entry.rule(root, schema) }))),
-    Promise.all(RULES_WITH_FRESHNESS.map(async (entry) => ({ tier: entry.tier, results: await entry.rule(root, freshness) }))),
+    Promise.all(RULES_WITH_SCHEMA.map(async (entry) => ({ tier: entry.tier, results: withDeclaredThreat(entry, await entry.rule(root, schema)) }))),
+    Promise.all(RULES_WITH_FRESHNESS.map(async (entry) => ({ tier: entry.tier, results: withDeclaredThreat(entry, await entry.rule(root, freshness)) }))),
   ]);
   const defaultResults = [...plain, ...schemaGroups, ...freshnessGroups];
   // A4 and the three maintenance axes read the findings THIS run produced and the pages THIS run
@@ -550,6 +650,31 @@ export async function lint(
 export function declaredRuleTiers(): ReadonlyArray<{ rule: string; tier: LintTierV1 }> {
   return [...RULES_WITHOUT_SCHEMA, ...RULES_WITH_SCHEMA, ...RULES_WITH_FRESHNESS]
     .map((entry) => ({ rule: entry.rule.name, tier: entry.tier }));
+}
+
+/**
+ * Every registered rule with the threat its entry declares, `undefined` when it declares none.
+ *
+ * The runtime half of {@link ThreatDeclaration}: the entry TYPE makes a deterministic rule without
+ * a threat impossible to compile, and this accessor makes the wiring observable — a registry entry
+ * that carried a threat the dispatcher never read would still show up here, and the census test
+ * compares these values against the catalogue in `rule-threats.ts`.
+ *
+ * `undefined` is a DECISION here (a `provider-judgement` or `derived-view` rule assigns no gravity)
+ * and never a lookup failure: the map is keyed by the entry, not consulted by id.
+ *
+ * @returns One row per registered rule, in registry order.
+ */
+export function declaredRuleThreats(): ReadonlyArray<{
+  rule: string;
+  tier: LintTierV1;
+  threat: Threat | undefined;
+}> {
+  return [...RULES_WITHOUT_SCHEMA, ...RULES_WITH_SCHEMA, ...RULES_WITH_FRESHNESS].map((entry) => ({
+    rule: entry.rule.name,
+    tier: entry.tier,
+    threat: entry.threat,
+  }));
 }
 
 export async function lintByTier(

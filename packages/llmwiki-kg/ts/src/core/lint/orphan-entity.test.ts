@@ -55,6 +55,9 @@ function orphan(name: string): KgFinding {
     rule: PINNED_RULE,
     severity: "info",
     tier: "deterministic",
+    // The declared tier, pinned as a literal like every other field: this rule reports a gap, so it
+    // speaks at `LOW`, and a rule that started declaring something else has to move this line.
+    threat: "LOW",
     class: "entity",
     subject: name,
     message: `entity "${name}" has no relationship in this index`,
@@ -69,6 +72,9 @@ function rejectedOnly(name: string): KgFinding {
     rule: PINNED_REJECTED_ONLY_RULE,
     severity: "warning",
     tier: "deterministic",
+    // A connection the graph claims and every stored fact denies: the middle band, and the whole
+    // reason this rule is not the orphan's sibling in tier as well as in state.
+    threat: "MEDIUM",
     class: "entity",
     subject: name,
     message: `entity "${name}" is connected only by relationships this ontology rejected`,

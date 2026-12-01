@@ -76,12 +76,16 @@ export const KG_MISSING_RELATION_SEVERITY: KgSeverity = "info";
 export const KG_MISSING_RELATION_TIER: KgTier = "deterministic";
 
 /**
- * The threat A6 writes, which is NONE: `info` derives `LOW` through `threatForSeverity`.
+ * The threat A6 DECLARES, which is `LOW`: an absent edge is a possibility, never a false claim.
  *
- * Typed `Threat | undefined` rather than omitted so the census reads the decision, and consumed by
- * the builder through a spread of the empty object — see A9's constant for why not `undefined`.
+ * Two entities sharing a chunk is evidence that an edge MAY exist; the finding reports that none is
+ * stored, which is information about the corpus. Nothing in the graph asserts the opposite, so this
+ * rule cannot belong to the band for a graph denying its own declaration.
+ *
+ * Typed `Threat` rather than `Threat | undefined` so a declared tier cannot be mistaken for the
+ * omission beside it, and consumed by the builder as an ordinary property.
  */
-export const KG_MISSING_RELATION_THREAT: Threat | undefined = undefined;
+export const KG_MISSING_RELATION_THREAT: Threat = "LOW";
 
 /**
  * One resolved entity of one chunk: which chunk, and which entity its evidence named.
@@ -305,7 +309,7 @@ export function missingRelationFinding(unit: ChunkUnit, pair: Pair): KgFinding {
     // what A6 is for.
     engine: "deterministic",
     assumption: "closed-world",
-    ...(KG_MISSING_RELATION_THREAT === undefined ? {} : { threat: KG_MISSING_RELATION_THREAT }),
+    threat: KG_MISSING_RELATION_THREAT,
   };
 }
 

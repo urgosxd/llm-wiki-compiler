@@ -117,22 +117,37 @@ export const KG_ORPHAN_ENTITY_REJECTED_ONLY_SEVERITY: KgSeverity = "warning";
 export const KG_ORPHAN_ENTITY_REJECTED_ONLY_TIER: KgTier = "deterministic";
 
 /**
- * The threat the rejected-only rule writes, which is NONE.
+ * The threat the rejected-only rule DECLARES, which is `MEDIUM`.
  *
- * `warning` reaches no blocking class: `threatOf` answers only what a rule DECLARED
- * (`packages/foundation/src/lint-threat.ts`), so this rule cannot refuse an ingest by being louder
- * than the orphan rule. Typed `Threat | undefined` rather than omitted so the census reads the
- * decision, and spread as the empty object for the reason A9's constant gives.
+ * The middle band is "the graph asserts something its own model denies", and this finding is that
+ * sentence stated over a whole set of edges: the entity is named by stored relationships, so the
+ * graph CLAIMS it is connected, while every one of those rows carries the verdict its own ontology
+ * refused. Nothing about the claim survives contact with the declaration.
+ *
+ * It is deliberately NOT the `LOW` its sibling `{@link KG_ORPHAN_ENTITY_RULE}` declares, and the
+ * difference is the reason the two rules were split: an orphan is a graph that says nothing, this
+ * is a graph that says something false. It is also not `HIGH`: `HIGH` is a property that makes the
+ * WHOLE graph untrustworthy (`kg.ontology-acyclicity-undeclared` removes all structural
+ * validation), whereas this row is a claim about one entity that a reader can act on directly.
+ *
+ * Typed `Threat` rather than `Threat | undefined` so a declared tier cannot be mistaken for the
+ * omission beside it, and consumed by the builder as an ordinary property.
  */
-export const KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT: Threat | undefined = undefined;
+export const KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT: Threat = "MEDIUM";
 
 /**
- * The threat A5 writes, which is NONE: `info` derives `LOW` through `threatForSeverity`.
+ * The threat A5 DECLARES, which is `LOW`: an entity nothing names is a gap, not a false claim.
  *
- * Typed `Threat | undefined` rather than omitted so the census reads the decision, and consumed by
- * the builder through a spread of the empty object — see A9's constant for why not `undefined`.
+ *
+ * The band this rule belongs to is the one for information about the corpus: the graph is
+ * incomplete, and the finding asserts nothing the graph's own model denies. That is what separates
+ * it from `kg.type-undeclared` (which reports a value the declaration does not contain) and from
+ * `kg.ontology-acyclicity-undeclared` (which reports that no structural check can run at all).
+ *
+ * Typed `Threat` rather than `Threat | undefined` so a declared tier cannot be mistaken for the
+ * omission beside it, and consumed by the builder as an ordinary property.
  */
-export const KG_ORPHAN_ENTITY_THREAT: Threat | undefined = undefined;
+export const KG_ORPHAN_ENTITY_THREAT: Threat = "LOW";
 
 /**
  * One entity no ACCEPTED edge of the Stack names, and whether any edge names it at all.
@@ -243,7 +258,7 @@ function orphanFinding(name: string): KgFinding {
     // difference: one deterministic engine, two expressions of it.
     engine: "deterministic",
     assumption: "closed-world",
-    ...(KG_ORPHAN_ENTITY_THREAT === undefined ? {} : { threat: KG_ORPHAN_ENTITY_THREAT }),
+    threat: KG_ORPHAN_ENTITY_THREAT,
   };
 }
 
@@ -271,9 +286,7 @@ function rejectedOnlyFinding(name: string): KgFinding {
     // names it" — which is only evidence in a graph trusted to be complete about its own edges.
     engine: "deterministic",
     assumption: "closed-world",
-    ...(KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT === undefined
-      ? {}
-      : { threat: KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT }),
+    threat: KG_ORPHAN_ENTITY_REJECTED_ONLY_THREAT,
   };
 }
 
