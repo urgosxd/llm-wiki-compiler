@@ -11,284 +11,382 @@
   "listA": [
     {
       "path": "id",
-      "reason": "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value",
+      "rule": "job-id",
       "label": "measured",
+      "reason": "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "source",
-      "reason": "the absolute path of the per-run scratch project root; varies with every run and names no real document",
+      "rule": "absolute-path",
       "label": "measured",
+      "reason": "the absolute path of the per-run scratch project root; varies with every run and names no real document",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "createdAt",
-      "reason": "wall-clock instant of the run; a fixture cannot carry one and stay comparable",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant of the run; a fixture cannot carry one and stay comparable",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "updatedAt",
-      "reason": "wall-clock instant of the last transition, measured from the same clock as createdAt",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant of the last transition, measured from the same clock as createdAt",
       "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "stalledSince",
+      "rule": "instant",
+      "label": "derived from the redaction rule",
+      "reason": "attached by a status READ rather than written by the mirror, so a panel sees it on a read record and never in this fixture",
+      "normalised": true,
+      "presentInFixture": false,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "ingest.endedAt",
+      "rule": "instant",
+      "label": "measured",
       "reason": "wall-clock instant the ingest half settled",
-      "label": "measured",
       "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "ingest.attempts[].startedAt",
-      "reason": "wall-clock instant the coordinator's transaction attempt opened",
-      "label": "measured",
-      "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "ingest.attempts[].endedAt",
-      "reason": "wall-clock instant that attempt settled",
-      "label": "measured",
-      "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "ingest.startedAt",
-      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
+      "rule": "instant",
       "label": "derived from the redaction rule",
+      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
       "normalised": true,
+      "presentInFixture": false,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.attempts[].startedAt",
+      "rule": "instant",
+      "label": "measured",
+      "reason": "wall-clock instant the coordinator's transaction attempt opened",
+      "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.attempts[].endedAt",
+      "rule": "instant",
+      "label": "measured",
+      "reason": "wall-clock instant that attempt settled",
+      "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "compile.endedAt",
-      "reason": "wall-clock instant the compile half settled",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant the compile half settled",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "compile.startedAt",
-      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
+      "rule": "instant",
       "label": "derived from the redaction rule",
+      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
       "normalised": true,
+      "presentInFixture": false,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "compile.dimensions.*.state.startedAt",
-      "reason": "wall-clock instant that dimension's own compile began",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant that dimension's own compile began",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "compile.dimensions.*.state.endedAt",
-      "reason": "wall-clock instant that dimension's own compile settled",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant that dimension's own compile settled",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.steps.*.endedAt",
-      "reason": "wall-clock instant that dimension's lint produced its result",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant that dimension's lint produced its result",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.steps.*.startedAt",
-      "reason": "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed",
+      "rule": "instant",
       "label": "derived from the redaction rule",
+      "reason": "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed",
       "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "lint.byDimension.kg.contradictions.questions[].findingId",
-      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run",
-      "label": "measured",
-      "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "lint.byDimension.kg.contradictions.questions[].token",
-      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run",
-      "label": "measured",
-      "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "lint.byDimension.kg.contradictions.questions[].subject",
-      "reason": "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not",
-      "label": "measured",
-      "normalised": true,
+      "presentInFixture": false,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.lintRuns[].startedAt",
-      "reason": "wall-clock instant one lint invocation began",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant one lint invocation began",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.lintRuns[].endedAt",
-      "reason": "wall-clock instant that lint invocation settled",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant that lint invocation settled",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.lintRuns[].durationMs",
-      "reason": "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement",
+      "rule": "duration-ms",
       "label": "measured",
+      "reason": "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement",
       "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].findingId",
+      "rule": "finding-id",
+      "label": "measured",
+      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run",
+      "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].token",
+      "rule": "resolution-token",
+      "label": "measured",
+      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run",
+      "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].subject",
+      "rule": "judged-subject",
+      "label": "measured",
+      "reason": "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not",
+      "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     }
   ],
   "listB": [
     {
       "path": "id",
-      "reason": "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value",
+      "rule": "job-id",
       "label": "measured",
+      "reason": "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "source",
-      "reason": "the absolute path of the per-run scratch project root; varies with every run and names no real document",
+      "rule": "absolute-path",
       "label": "measured",
+      "reason": "the absolute path of the per-run scratch project root; varies with every run and names no real document",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "createdAt",
-      "reason": "wall-clock instant of the run; a fixture cannot carry one and stay comparable",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant of the run; a fixture cannot carry one and stay comparable",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "updatedAt",
-      "reason": "wall-clock instant of the last transition, measured from the same clock as createdAt",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant of the last transition, measured from the same clock as createdAt",
       "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "stalledSince",
+      "rule": "instant",
+      "label": "derived from the redaction rule",
+      "reason": "attached by a status READ rather than written by the mirror, so a panel sees it on a read record and never in this fixture",
+      "normalised": true,
+      "presentInFixture": false,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "ingest.endedAt",
+      "rule": "instant",
+      "label": "measured",
       "reason": "wall-clock instant the ingest half settled",
-      "label": "measured",
       "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "ingest.attempts[].startedAt",
-      "reason": "wall-clock instant the coordinator's transaction attempt opened",
-      "label": "measured",
-      "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "ingest.attempts[].endedAt",
-      "reason": "wall-clock instant that attempt settled",
-      "label": "measured",
-      "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "ingest.startedAt",
-      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
+      "rule": "instant",
       "label": "derived from the redaction rule",
+      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
       "normalised": true,
+      "presentInFixture": false,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.attempts[].startedAt",
+      "rule": "instant",
+      "label": "measured",
+      "reason": "wall-clock instant the coordinator's transaction attempt opened",
+      "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.attempts[].endedAt",
+      "rule": "instant",
+      "label": "measured",
+      "reason": "wall-clock instant that attempt settled",
+      "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "compile.endedAt",
-      "reason": "wall-clock instant the compile half settled",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant the compile half settled",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "compile.startedAt",
-      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
+      "rule": "instant",
       "label": "derived from the redaction rule",
+      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
       "normalised": true,
+      "presentInFixture": false,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "compile.dimensions.*.state.startedAt",
-      "reason": "wall-clock instant that dimension's own compile began",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant that dimension's own compile began",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "compile.dimensions.*.state.endedAt",
-      "reason": "wall-clock instant that dimension's own compile settled",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant that dimension's own compile settled",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.steps.*.endedAt",
-      "reason": "wall-clock instant that dimension's lint produced its result",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant that dimension's lint produced its result",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.steps.*.startedAt",
-      "reason": "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed",
+      "rule": "instant",
       "label": "derived from the redaction rule",
+      "reason": "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed",
       "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "lint.byDimension.kg.contradictions.questions[].findingId",
-      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run",
-      "label": "measured",
-      "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "lint.byDimension.kg.contradictions.questions[].token",
-      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run",
-      "label": "measured",
-      "normalised": true,
-      "panelMustTreatAsNotReal": true
-    },
-    {
-      "path": "lint.byDimension.kg.contradictions.questions[].subject",
-      "reason": "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not",
-      "label": "measured",
-      "normalised": true,
+      "presentInFixture": false,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.lintRuns[].startedAt",
-      "reason": "wall-clock instant one lint invocation began",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant one lint invocation began",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.lintRuns[].endedAt",
-      "reason": "wall-clock instant that lint invocation settled",
+      "rule": "instant",
       "label": "measured",
+      "reason": "wall-clock instant that lint invocation settled",
       "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.lintRuns[].durationMs",
-      "reason": "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement",
+      "rule": "duration-ms",
       "label": "measured",
+      "reason": "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement",
       "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].findingId",
+      "rule": "finding-id",
+      "label": "measured",
+      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run",
+      "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].token",
+      "rule": "resolution-token",
+      "label": "measured",
+      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run",
+      "normalised": true,
+      "presentInFixture": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].subject",
+      "rule": "judged-subject",
+      "label": "measured",
+      "reason": "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not",
+      "normalised": true,
+      "presentInFixture": true,
       "panelMustTreatAsNotReal": true
     }
   ],

@@ -1,55 +1,148 @@
 /**
  * @file test/fixtures/settled-record/normalise-settled-record.ts
- * @description The ONE normaliser the committed settled-record fixtures are compared through, on
- * BOTH sides of that comparison.
+ * @description The ONE normaliser the committed settled-record fixtures are compared through, plus
+ * the DECLARED data that drives it: a NAME-shaped rule table, a PATH-shaped provenance table, and the
+ * honesty note the panel reads.
  *
- * ## Why one function and not a "normalise the fresh one" step
+ * ## The shape is decided by NAMES, not by a list of members
  *
- * The fixture test asks whether a regenerated record equals a committed one. A helper that cleaned
- * only the fresh side would answer a different question — "does the fresh record survive my
- * cleaning?" — and would keep passing while the committed file said anything at all. So the same
- * function is applied to the parsed committed JSON and to the regenerated record, which makes the
- * two sides symmetric by construction rather than by discipline.
+ * The members that vary between runs are named alike: every wall-clock instant ends in `At`, the
+ * store's handles carry a prefix (`ing_`, `kgf:`, `res_`), a span ends in `Ms`, a filesystem path
+ * starts at `/`. So {@link ruleForName} maps a member's NAME to a rule and the walker applies it at
+ * every depth, which means a member these tables have never seen is normalised because of what it is
+ * CALLED, not because somebody remembered to add it. A new `queuedAt` or `retriedAt` costs ZERO lines
+ * here; the only line it costs at all is its provenance entry in {@link SETTLED_RECORD_MEMBERS},
+ * which is what the panel reads.
  *
- * ## What it replaces, and what it must never do
+ * `settled-record-contract.test.ts` pins that property: it adds a dummy instant member to a record in
+ * the test and asserts the comparison still treats it as an instant, without touching this file.
  *
- * ONLY values a panel does not need to be real: identity minted per run (`id`), the scratch path a
- * run happened to use (`source`), wall-clock instants, the store's own handles (`findingId`,
- * `token`), the entity ids embedded in a contradiction's `subject`, and a measured span
- * (`durationMs`). Every replacement KEEPS the member's key and its TYPE: an ISO instant becomes a
- * fixed ISO instant, a ULID-shaped job id becomes a ULID-shaped placeholder, a number stays a
- * number. Deleting a member or changing its type is how a renderer learns a false shape, and the
- * redacted value is therefore real in shape and unreal in value — which
- * `settled-record.meta.json` states per member, because a panel must not draw one as a fact.
+ * ## Two tables, and why they are not one
+ *
+ * {@link SETTLED_RECORD_NAME_RULES} is MECHANISM: a name → how its value is replaced.
+ * {@link SETTLED_RECORD_MEMBERS} is DISCLOSURE: a path → the per-member label and reason that ship in
+ * `settled-record.meta.json`, which is generated from it and asserted equal to it. Neither can be
+ * derived from the other: "every member whose name ends in At" is not a sentence a panel author can
+ * act on, and a rule table alone cannot tell that author which drawn value is unreal.
+ *
+ * ## A placeholder keeps every member's key and TYPE
+ *
+ * An ISO instant becomes a fixed ISO instant, a ULID-shaped job id becomes a ULID-shaped placeholder,
+ * a span stays a number. No member is deleted and none changes type, because deleting one is how a
+ * renderer learns a false shape. Every rule is TYPE-GUARDED as well: a member named `id` whose value
+ * is not `ing_`-shaped is left alone rather than made to look like a job id, so the name a value
+ * happens to carry can never change its type.
  *
  * ## Idempotence is a property, not a hope
  *
- * Applying this twice equals applying it once, because every placeholder is itself a value this
- * function maps to itself: the ISO placeholder is a well-formed instant, the job id and handle
- * placeholders carry the prefixes the producer mints, `0` is a number, and the `subject`
- * placeholders are UUID-shaped, distinct, and assigned in first-appearance order (so a second pass
- * reproduces the same order). The idempotence test pins that, which is the structural guarantee
- * that the two sides of the equality cannot silently diverge.
- *
- * The declaration is not a repository-wide sanitiser: it depends on `IngestJob` only, and a member
- * added to that record is normalised here when — and only when — a real run proves it varies.
+ * Every placeholder is itself a value this module maps to itself: the ISO placeholder is a
+ * well-formed instant, each handle keeps the prefix its rule requires, `0` is a number, and the
+ * `subject` placeholders are UUID-shaped, distinct, and assigned in first-appearance order. Applying
+ * the normaliser twice therefore equals applying it once, which is what makes the two sides of the
+ * fixture equality unable to diverge silently. The contract test asserts it.
  */
-import type { DimensionName } from "../../../packages/wiki/src/dimensions/types.js";
-import type {
-  AttemptRecord,
-  CompileDimensionState,
-  DimensionLintState,
-  IngestDimensionState,
-  IngestJob,
-  JobCompileDimension,
-  JobCompileStepState,
-  JobContradictionQuestion,
-  JobContradictionState,
-  JobLintState,
-  JobLintStep,
-  JobLintSteps,
-  LintRun,
-} from "../../../packages/wiki/src/services/ingest/jobs/types.js";
+import type { IngestJob } from "../../../packages/wiki/src/services/ingest/jobs/types.js";
+
+/** Every placeholder rule this module knows, as a closed vocabulary. */
+export const SETTLED_RECORD_RULES = [
+  "instant",
+  "job-id",
+  "finding-id",
+  "resolution-token",
+  "absolute-path",
+  "duration-ms",
+  "judged-subject",
+] as const;
+
+/** How one member's value is replaced. */
+export type SettledRecordRule = (typeof SETTLED_RECORD_RULES)[number];
+
+/** The two provenance labels a declared member may carry, and the only two the meta may use. */
+export const SETTLED_RECORD_LABELS = ["measured", "derived from the redaction rule"] as const;
+
+/** What a member's provenance rests on. */
+export type SettledRecordLabel = (typeof SETTLED_RECORD_LABELS)[number];
+
+/**
+ * The sentence a panel's author must read before drawing a normalised member.
+ *
+ * It ships as a FIELD of `settled-record.meta.json`, never as a comment: a comment is stripped by
+ * every parser, and the panel reads the file, not this file.
+ */
+export const SETTLED_RECORD_HONESTY_NOTE =
+  "a member marked normalised keeps its key and its type and carries an unreal value — do not draw it as fact.";
+
+/** One declared member: where it lives, how it is replaced, and what a panel owes it. */
+export interface SettledRecordMember {
+  /** Member path in the declared grammar: `.` between members, `[]` into an array, `*` into a keyed map. */
+  readonly path: string;
+  /** The rule its name resolves to; asserted equal to {@link ruleForName} by the contract test. */
+  readonly rule: SettledRecordRule;
+  /** What its normalisation rests on. */
+  readonly label: SettledRecordLabel;
+  /** One line a panel author can act on. */
+  readonly reason: string;
+  /** False when this record never carries the member, so no placeholder exists where nothing exists. */
+  readonly presentInFixture: boolean;
+}
+
+/**
+ * Every member this fixture DISCLOSES as normalised, in the order the meta lists them.
+ *
+ * `presentInFixture: false` is not a mistake and is never deleted: the rule still covers the member
+ * the day an arm writes it, and the flag says no placeholder stands in the committed file — a panel
+ * must not read the entry as if one did.
+ */
+export const SETTLED_RECORD_MEMBERS: readonly SettledRecordMember[] = [
+  { path: "id", rule: "job-id", label: "measured", presentInFixture: true, reason: "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value" },
+  { path: "source", rule: "absolute-path", label: "measured", presentInFixture: true, reason: "the absolute path of the per-run scratch project root; varies with every run and names no real document" },
+  { path: "createdAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant of the run; a fixture cannot carry one and stay comparable" },
+  { path: "updatedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant of the last transition, measured from the same clock as createdAt" },
+  { path: "stalledSince", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, reason: "attached by a status READ rather than written by the mirror, so a panel sees it on a read record and never in this fixture" },
+  { path: "ingest.endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant the ingest half settled" },
+  { path: "ingest.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, reason: "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary" },
+  { path: "ingest.attempts[].startedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant the coordinator's transaction attempt opened" },
+  { path: "ingest.attempts[].endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that attempt settled" },
+  { path: "compile.endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant the compile half settled" },
+  { path: "compile.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, reason: "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary" },
+  { path: "compile.dimensions.*.state.startedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that dimension's own compile began" },
+  { path: "compile.dimensions.*.state.endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that dimension's own compile settled" },
+  { path: "lint.steps.*.endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that dimension's lint produced its result" },
+  { path: "lint.steps.*.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, reason: "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed" },
+  { path: "lint.lintRuns[].startedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant one lint invocation began" },
+  { path: "lint.lintRuns[].endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that lint invocation settled" },
+  { path: "lint.lintRuns[].durationMs", rule: "duration-ms", label: "measured", presentInFixture: true, reason: "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement" },
+  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, reason: "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run" },
+  { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, reason: "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run" },
+  { path: "lint.byDimension.kg.contradictions.questions[].subject", rule: "judged-subject", label: "measured", presentInFixture: true, reason: "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not" },
+];
+
+/** One name-shaped rule: a member whose NAME matches is replaced, at any depth, by this rule. */
+export interface SettledRecordNameRule {
+  /** The member name this rule claims. */
+  readonly name: RegExp;
+  /** What a matching member's value becomes. */
+  readonly rule: SettledRecordRule;
+}
+
+/**
+ * The rules a member's NAME decides, in the order the first match wins.
+ *
+ * This is the table that makes the normaliser declarative: a member the disclosure table has never
+ * seen is still normalised when its name is one of these, so the producer may add a wall-clock
+ * member without touching this module. `stalledSince` is the one timestamp whose name is not
+ * `At`-shaped, which is exactly why it needs its own line.
+ */
+export const SETTLED_RECORD_NAME_RULES: readonly SettledRecordNameRule[] = [
+  { name: /At$/, rule: "instant" },
+  { name: /^stalledSince$/, rule: "instant" },
+  { name: /^id$/, rule: "job-id" },
+  { name: /^findingId$/, rule: "finding-id" },
+  { name: /^token$/, rule: "resolution-token" },
+  { name: /^source$/, rule: "absolute-path" },
+  { name: /Ms$/, rule: "duration-ms" },
+  { name: /^subject$/, rule: "judged-subject" },
+];
 
 /** The placeholder every ISO-8601 instant is replaced with: a well-formed instant, pinned to the epoch. */
 const ISO_PLACEHOLDER = "1970-01-01T00:00:00.000Z";
@@ -72,11 +165,21 @@ const DURATION_MS_PLACEHOLDER = 0;
 /** Lower-case UUIDs, the only identity shape a judged `subject` embeds. */
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gu;
 
+/** True when `value` is a plain object this walker may copy and re-key. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** True when `value` is a string carrying `prefix`, which is how a handle states which handle it is. */
+function prefixed(value: unknown, prefix: string): boolean {
+  return typeof value === "string" && value.startsWith(prefix);
+}
+
 /**
- * The placeholder that stands in for the `index`-th distinct UUID of one string.
+ * The placeholder that stands in for the `index`-th distinct UUID of one judged subject.
  *
  * A version-4-shaped UUID, so a consumer that parses the member still parses it, and it maps to
- * itself on a second pass, which is what makes {@link normaliseSubject} idempotent.
+ * itself on a second pass, which is what makes {@link subjectPlaceholder} idempotent.
  *
  * @param index - Zero-based position among the DISTINCT UUIDs of the string being normalised.
  * @returns The placeholder for that position.
@@ -96,7 +199,7 @@ function uuidPlaceholder(index: number): string {
  * @param subject - The judged identity, as the producer wrote it.
  * @returns The same identity with every UUID replaced.
  */
-function normaliseSubject(subject: string): string {
+function subjectPlaceholder(subject: string): string {
   const seen = new Map<string, string>();
   return subject.replace(UUID_PATTERN, (match: string) => {
     const known = seen.get(match);
@@ -108,185 +211,114 @@ function normaliseSubject(subject: string): string {
 }
 
 /**
- * Apply a transform to every present entry of a keyed-by-dimension map, keeping its keys and order.
+ * The transforms, one per rule, keyed by the closed vocabulary.
  *
- * @param entries - The map to transform, which may omit dimensions.
- * @param transform - What to do with each present entry.
- * @returns A new map with the same keys in the same order.
+ * This is DATA: each entry is a total function of a value, and every one of them is type-guarded, so
+ * a member whose VALUE is not the shape its NAME promises is returned unchanged instead of being
+ * coerced into a placeholder of another type.
  */
-function restampedEntries<T>(
-  entries: Readonly<Partial<Record<DimensionName, T>>>,
-  transform: (value: T) => T,
-): Readonly<Partial<Record<DimensionName, T>>> {
-  const out: Partial<Record<DimensionName, T>> = {};
-  for (const name of Object.keys(entries) as DimensionName[]) {
-    const value = entries[name];
-    if (value !== undefined) out[name] = transform(value);
+const PLACEHOLDER_TRANSFORMS: Readonly<Record<SettledRecordRule, (current: unknown) => unknown>> = {
+  instant: (current) => (typeof current === "string" ? ISO_PLACEHOLDER : current),
+  "job-id": (current) => (prefixed(current, "ing_") ? JOB_ID_PLACEHOLDER : current),
+  "finding-id": (current) => (prefixed(current, "kgf:") ? FINDING_ID_PLACEHOLDER : current),
+  "resolution-token": (current) => (prefixed(current, "res_") ? TOKEN_PLACEHOLDER : current),
+  "absolute-path": (current) => (prefixed(current, "/") ? SOURCE_PLACEHOLDER : current),
+  "duration-ms": (current) => (typeof current === "number" ? DURATION_MS_PLACEHOLDER : current),
+  "judged-subject": (current) => (typeof current === "string" ? subjectPlaceholder(current) : current),
+};
+
+/**
+ * The rule one member's NAME resolves to, or `undefined` when the name promises nothing.
+ *
+ * A member no rule claims is left byte-for-byte alone, which is the correct default: most of this
+ * record is data a panel draws, and a normaliser that touched an unknown member would be redacting
+ * something nobody declared.
+ *
+ * @param name - The member's own key, at whatever depth it sits.
+ * @returns The rule that claims it, or `undefined`.
+ */
+export function ruleForName(name: string): SettledRecordRule | undefined {
+  return SETTLED_RECORD_NAME_RULES.find((candidate) => candidate.name.test(name))?.rule;
+}
+
+/**
+ * One member's value, replaced by its rule when the name claims one.
+ *
+ * @param name - The member's key.
+ * @param value - Its value, as the producer wrote it.
+ * @returns The placeholder, or the value itself when no rule claims it or the guard refuses it.
+ */
+function valueUnderName(name: string, value: unknown): unknown {
+  const rule = ruleForName(name);
+  return rule === undefined ? value : PLACEHOLDER_TRANSFORMS[rule](value);
+}
+
+/**
+ * Walk one node, applying the name rules at every depth and leaving shapes untouched.
+ *
+ * Arrays keep their order and objects keep their key order, because `Object.entries` iterates
+ * insertion order and every copy here re-inserts in that order. A member claimed by a rule is
+ * replaced and NOT descended into: a placeholder is a leaf by construction.
+ *
+ * @param node - Any node of the record.
+ * @returns The same node with every rule-claimed member replaced.
+ */
+function normalised(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(normalised);
+  if (!isRecord(node)) return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    const replaced = valueUnderName(key, value);
+    out[key] = replaced === value ? normalised(value) : replaced;
   }
   return out;
 }
 
 /**
- * Restamp one transaction attempt's instants.
+ * The segments of a declared path: the ONE grammar every path in this fixture is written in.
  *
- * @param attempt - The attempt the coordinator recorded.
- * @returns The same attempt with both instants replaced.
+ * @param path - A declared member path.
+ * @returns Its segments, outermost first.
  */
-function normaliseAttempt(attempt: AttemptRecord): AttemptRecord {
-  return {
-    ...attempt,
-    startedAt: ISO_PLACEHOLDER,
-    ...(attempt.endedAt === undefined ? {} : { endedAt: ISO_PLACEHOLDER }),
-  };
+function segmentsOf(path: string): readonly string[] {
+  return path.split(".");
 }
 
 /**
- * Restamp the ingest half's instants, attempts included.
+ * The same record with ONE declared member replaced by `value` — the contract test's probe.
  *
- * @param state - The ingest half of the record.
- * @returns The same state with every wall-clock member replaced.
- */
-function normaliseIngestState(state: IngestDimensionState): IngestDimensionState {
-  return {
-    ...state,
-    ...(state.startedAt === undefined ? {} : { startedAt: ISO_PLACEHOLDER }),
-    ...(state.endedAt === undefined ? {} : { endedAt: ISO_PLACEHOLDER }),
-    attempts: state.attempts.map(normaliseAttempt),
-  };
-}
-
-/**
- * Restamp one dimension's own compile step state.
+ * Exported so that probe never re-implements the path grammar: a second walker in a test is a second
+ * definition of what a path means, and the two could disagree exactly where it matters. A member the
+ * record does not carry is left absent rather than created: injecting a value there would fabricate
+ * the member this fixture exists to prove is not being fabricated.
  *
- * @param state - The step state, with that dimension's step vocabulary.
- * @returns The same state with both instants replaced.
+ * @param record - Any node of the record.
+ * @param path - The declared member path to write at.
+ * @param value - The value to write at every node the path addresses.
+ * @returns The record with that member replaced, or the record unchanged when it is absent.
  */
-function normaliseStepState(state: JobCompileStepState): JobCompileStepState {
-  return {
-    ...state,
-    ...(state.startedAt === undefined ? {} : { startedAt: ISO_PLACEHOLDER }),
-    ...(state.endedAt === undefined ? {} : { endedAt: ISO_PLACEHOLDER }),
-  };
-}
-
-/**
- * Restamp one dimension's own compile entry.
- *
- * @param entry - The per-dimension compile entry.
- * @returns The same entry with its state's instants replaced.
- */
-function normaliseCompileDimension(entry: JobCompileDimension): JobCompileDimension {
-  return { ...entry, state: normaliseStepState(entry.state) };
-}
-
-/**
- * Restamp the compile half's instants, per-dimension entries included.
- *
- * @param state - The compile half of the record.
- * @returns The same state with every wall-clock member replaced.
- */
-function normaliseCompileState(state: CompileDimensionState): CompileDimensionState {
-  return {
-    ...state,
-    ...(state.startedAt === undefined ? {} : { startedAt: ISO_PLACEHOLDER }),
-    ...(state.endedAt === undefined ? {} : { endedAt: ISO_PLACEHOLDER }),
-    ...(state.dimensions === undefined
-      ? {}
-      : { dimensions: restampedEntries(state.dimensions, normaliseCompileDimension) }),
-  };
-}
-
-/**
- * Replace one question's run-minted handles, keeping the prefixes a consumer branches on.
- *
- * @param question - The question the record carried.
- * @returns The same question with its id, its token and its subject's UUIDs replaced.
- */
-function normaliseQuestion(question: JobContradictionQuestion): JobContradictionQuestion {
-  return {
-    ...question,
-    findingId: FINDING_ID_PLACEHOLDER,
-    ...(question.token === undefined ? {} : { token: TOKEN_PLACEHOLDER }),
-    subject: normaliseSubject(question.subject),
-  };
-}
-
-/**
- * Replace the handles inside one dimension's contradictions member, leaving its arms intact.
- *
- * @param state - The contradictions member, whichever arm it settled on.
- * @returns The same member with every question's handles replaced.
- */
-function normaliseContradictions(state: JobContradictionState): JobContradictionState {
-  const questions = state.questions.map(normaliseQuestion);
-  return { ...state, questions };
-}
-
-/**
- * Replace the handles inside one dimension's lint state.
- *
- * @param state - One dimension's lint contribution.
- * @returns The same state, with its contradictions member normalised when it carries one.
- */
-function normaliseDimensionLintState(state: DimensionLintState): DimensionLintState {
-  return {
-    ...state,
-    ...(state.contradictions === undefined
-      ? {}
-      : { contradictions: normaliseContradictions(state.contradictions) }),
-  };
-}
-
-/**
- * Restamp one lint step, on the arm that carries an instant.
- *
- * @param step - The step that dimension's lint reached.
- * @returns The same step with its instant replaced.
- */
-function normaliseLintStep(step: JobLintStep): JobLintStep {
-  switch (step.status) {
-    case "pendiente":
-    case "running":
-      return { ...step, startedAt: ISO_PLACEHOLDER };
-    case "complete":
-      return { ...step, endedAt: ISO_PLACEHOLDER };
-    case "no-ejecutado":
-      return step;
+export function withValueAtPath(record: unknown, path: string, value: unknown): unknown {
+  if (!isRecord(record)) return record;
+  const [head, ...rest] = segmentsOf(path);
+  if (head === undefined) return record;
+  const last = rest.length === 0;
+  const deeper = rest.join(".");
+  if (head === "*") {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(record)) {
+      out[key] = last ? value : withValueAtPath(child, deeper, value);
+    }
+    return out;
   }
-}
-
-/**
- * Restamp one lint ledger row.
- *
- * @param run - The row the run that performed the lint wrote.
- * @returns The same row with both instants and the derived span replaced.
- */
-function normaliseLintRun(run: LintRun): LintRun {
-  return {
-    ...run,
-    startedAt: ISO_PLACEHOLDER,
-    endedAt: ISO_PLACEHOLDER,
-    durationMs: DURATION_MS_PLACEHOLDER,
-  };
-}
-
-/**
- * Restamp the steps a lint phase reported, whichever half of its life it is in.
- *
- * @param lint - The record's lint member: steps only while running, results once settled.
- * @returns The same lint member with every run-dependent member replaced.
- */
-function normaliseLint(lint: JobLintSteps | JobLintState): JobLintSteps | JobLintState {
-  const steps = lint.steps === undefined ? {} : { steps: restampedEntries(lint.steps, normaliseLintStep) };
-  if (!("verdict" in lint)) return { ...lint, ...steps };
-  return {
-    ...lint,
-    ...steps,
-    ...(lint.byDimension === undefined
-      ? {}
-      : { byDimension: restampedEntries(lint.byDimension, normaliseDimensionLintState) }),
-    ...(lint.lintRuns === undefined ? {} : { lintRuns: lint.lintRuns.map(normaliseLintRun) }),
-  };
+  const listKey = head.endsWith("[]") ? head.slice(0, -2) : undefined;
+  if (listKey !== undefined) {
+    const list = record[listKey];
+    if (!Array.isArray(list)) return record;
+    const items = list as readonly unknown[];
+    return { ...record, [listKey]: items.map((item) => (last ? value : withValueAtPath(item, deeper, value))) };
+  }
+  if (!(head in record)) return record;
+  return { ...record, [head]: last ? value : withValueAtPath(record[head], deeper, value) };
 }
 
 /**
@@ -299,14 +331,5 @@ function normaliseLint(lint: JobLintSteps | JobLintState): JobLintSteps | JobLin
  * @returns A new record: same members, same order, same types, run-dependent values replaced.
  */
 export function normaliseSettledRecord(record: IngestJob): IngestJob {
-  return {
-    ...record,
-    id: JOB_ID_PLACEHOLDER,
-    source: SOURCE_PLACEHOLDER,
-    createdAt: ISO_PLACEHOLDER,
-    updatedAt: ISO_PLACEHOLDER,
-    ingest: normaliseIngestState(record.ingest),
-    compile: normaliseCompileState(record.compile),
-    ...(record.lint === undefined ? {} : { lint: normaliseLint(record.lint) }),
-  };
+  return normalised(record) as IngestJob;
 }
