@@ -140,3 +140,75 @@ the existing pending-resolution machinery carry it? Either answer changes the in
 needs its own RED, its own decision and its own cost estimate. **No estimate is given here.** It is
 deliberately outsized from the claim-force slice, because a policy change that redefines HIGH must
 not ride in on a payload change.
+
+## The ordering inside the pipeline: measured, then deferred
+
+One question sits beside the eight classes and is not one of them: **which pairs reach the vendor,
+and does the engine ask before or after the guards run?** The guards are a pure function of the claim
+fields, so a pair they settle needs no model — yet the request goes out first
+(`core/semantic/assess.ts`: `deps.client.decide(request)`, and only then `guardVerdictOf`), so a
+`compatible` verdict is paid for and its answer discarded.
+
+MEASURED, with the real selector plus the real guards, per candidate, over the two shapes the
+selector suite already uses (2026-12-01):
+
+| Shape | candidates | settled compatible | decided contradiction | open | calls before | calls after a reorder | saved |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 30 rows about one object, alternating force | 225 | 0 | 225 | 0 | 225 | 225 | **0 (0.0%)** |
+| 13 concepts, one subject, 13 distinct objects | 78 | 0 | 0 | 78 | 78 | 78 | **0 (0.0%)** |
+
+**0 of 303 calls.** The reason is structural rather than incidental, and it is the same fact three
+times: a same-object pair is admitted only when its two stored forces are OPPOSED (so the
+`compatible_modality` arm can never be why that pair became a candidate), the one declaration-settled
+compatible arm (`multi_valued_predicate`) is already skipped BEFORE the request by
+`evaluateAdmitted`, and `context_divergence`/`temporal_divergence` cannot differ on claims built by
+`normalize.ts:92`. So no candidate the current selectors produce can reach the compatible arm, and
+moving the guards ahead of the vendor would save nothing while reshaping
+`SemanticConflictAssessment.confidence` — a REQUIRED number — to express an assessment that has no
+vendor confidence to report.
+
+**Ruling: do not reorder, do not pre-check in `evaluateAdmitted`, leave `assess.ts` alone.** The
+reorder is DEFERRED WITH ITS NUMBER, not dropped: it is worth revisiting *after* the payload slice
+below, with this same probe. A change that reshapes a required field for a measured saving of zero is
+cost without benefit.
+
+### The probe, so the next slice re-measures instead of inventing a second method
+
+The instrument is recorded here rather than committed, deliberately: a non-billed harness that
+nothing imports is dead code under the `fallow` gate, and turning the measurement into a test would
+pin today's `0.0%` as an expectation — brittle, and wrong the moment the payload slice lands (which is
+exactly when it should be re-measured, not asserted).
+
+The shape, in full:
+
+- **Inputs.** Shape A: 30 edges of one subject and one predicate to ONE object, force alternating
+  `positive:required` / `negative:required`. Shape B: 13 edges of one subject and one predicate to 13
+  distinct objects, stating no force.
+- **Per candidate.** Take `selectCandidatePairs(edges, change, { maxPairs: unbounded })`, then for
+  each candidate build both claims with `normalizeEdge`, call `evaluateSemanticGuards`, and count the
+  outcome: `decided && classification === "direct_contradiction"` (paid, tier needed), `decided`
+  anything else (**saved** — this is the only arm a reorder can remove), or `open` (paid).
+  Count the declaration-suppressed candidates separately, with `isDeclaredMultiValued`.
+- **The figure.** `callsBefore = candidates.length` (every admitted candidate is asked today);
+  `callsAfter = contradiction + open`; `saved = before - after`, and the percentage of it.
+- **The two directions of the RED.** One `assessSemanticConflict` call on
+  `possible:positive` vs `required:negative` over one object (1 request, `compatible` from the guard,
+  the model's `direct_contradiction` discarded), and one on two objects under a `required` assertion
+  (1 request, the model's `direct_contradiction` and band kept).
+
+## The next slice, in dependency order
+
+The disposition split above is one registration; **the payload arms are the other, and they come
+first**, because every one of them is what would give the pipeline something to settle:
+
+1. **Case 1** — `validFrom`/`validTo` on the claim: `normalize.ts:92` fills only `domainId`, and no
+   column carries a window.
+2. **Case 2** — context on the claim (`environment`, `version`) AND retrieval that can span more than
+   one Stack (`candidates.ts:210` drops other stacks' edges).
+3. **Case 3** — a NON-EMPTY declaration: `engine-config.ts:158` reads
+   `LLMWIKI_CONTRADICTION_EXCLUSIVE_PREDICATES` (unset by default), a multi-valued list has no setting
+   at all, and `functional-relation-types.ts:73` is empty by decision.
+
+**Until one of those carries real data, the reorder saves nothing (0/303, measured above).** So the
+order of work is: payload arms first, then the reorder — re-measured with the probe recorded here
+rather than assumed to have improved.
