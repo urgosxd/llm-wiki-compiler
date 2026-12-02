@@ -185,12 +185,22 @@ function countRequests(): {
 /**
  * Assert this process's graph connection is the ephemeral per-run database, from the server's mouth.
  *
- * The check is deliberately about the SERVER's answer, not about the environment: a variable that is
- * absent is not evidence about where a fallback pointed. A rollback on a fresh container is cheap; a
- * rollback on an operator's database is not.
+ * ## Why the PORT is not compared, and must never be "fixed" back
+ *
+ * The harness URL names a MAPPED host port (`localhost:38886` of the container the test run
+ * publishes), while `inet_server_port()` reports the port the server listens on INSIDE the container
+ * (`5432`). Those are two numbers describing the same container, so comparing them can never pass —
+ * it asks a server-side question that cannot answer a client-side fact.
+ *
+ * What replaces it is a conjunction that is true only inside the run's own container: the database
+ * NAME, the ADDRESS the server accepted the connection on, and the container's own marker — the
+ * `vector` extension the run's schema replay installs. Each clause is strictly stronger than the port
+ * comparison it replaces, and none of them is droppable: a billed run that writes into the operator's
+ * database is not a test, it is an incident.
  *
  * @param harness - The per-run harness whose URL is the expected destination.
- * @throws When the server names another database or another port, naming neither value.
+ * @throws When the server names another database, is not a container-local address, or is not a
+ *   pgvector database. No clause prints a value; each says what its failure means.
  */
 async function expectPerRunDatabase(harness: KgPostgresHarness): Promise<void> {
   expect(
@@ -200,15 +210,54 @@ async function expectPerRunDatabase(harness: KgPostgresHarness): Promise<void> {
   const expected = new URL(harness.url);
   const expectedName = expected.pathname.replace(/^\//, "");
   const rows = (await harness.db.execute(
-    "select current_database() as db_name, inet_server_port() as port",
-  )) as unknown as ReadonlyArray<{ db_name?: string; port?: number }>;
+    "select current_database() as db_name, host(inet_server_addr()) as server_addr, " +
+      "(select count(*) from pg_extension where extname = 'vector') as vector_count",
+  )) as unknown as ReadonlyArray<{ db_name?: string; server_addr?: string | null; vector_count?: string }>;
   const observed = rows[0];
-  expect(observed, "the server answered no row for current_database(); refusing to ingest").toBeDefined();
+  expect(observed, "the server answered no identity row; refusing to ingest").toBeDefined();
   expect(isPerRunDatabaseName(expectedName), "the harness URL does not name a per-run database").toBe(true);
-  // BOTH comparisons report the fact, never the values: neither side is a credential, but neither is
-  // information this lane needs to publish either.
-  expect(observed?.db_name === expectedName, "the server is not the database this harness provisioned").toBe(true);
-  expect(String(observed?.port) === expected.port, "the server is not on the port this harness provisioned").toBe(true);
+  // 1. IDENTITY: the database the server is serving is the one this harness provisioned.
+  expect(observed?.db_name === expectedName, "the connection did not reach the run's own database").toBe(true);
+  // 2. LOCALITY: a container's server address is loopback or private; a managed database on the
+  //    operator's network typically is not.
+  expect(
+    isContainerLocal(String(observed?.server_addr ?? "")),
+    "the server is not a container-local address",
+  ).toBe(true);
+  // 3. THE CONTAINER'S OWN MARKER: the pgvector extension the run's schema replay installs. An
+  //    unrelated database with a coincidentally equal name would not carry it.
+  expect(Number(observed?.vector_count ?? 0) > 0, "the pointed database is not the run's pgvector one").toBe(true);
+}
+
+/** Addresses a container's own server can report for a connection that reaches it. */
+const LOOPBACK_ADDRESSES: ReadonlySet<string> = new Set(["127.0.0.1", "::1", "0.0.0.0"]);
+
+/** The private ranges whose first two octets decide the whole question. */
+const PRIVATE_PREFIXES: readonly string[] = ["10.", "192.168."];
+
+/**
+ * Whether `172.x.y.z` falls inside the 172.16/12 private block.
+ *
+ * @param address - An IPv4 address.
+ * @returns Whether its second octet puts it inside 16..31.
+ */
+function isPrivate172(address: string): boolean {
+  const [first, second] = address.split(".");
+  if (first !== "172") return false;
+  const octet = Number(second);
+  return octet >= 16 && octet <= 31;
+}
+
+/**
+ * True when a server-reported address is one a container can plausibly have.
+ *
+ * @param address - What `host(inet_server_addr())` answered.
+ * @returns Whether it is loopback, or inside 10/8, 172.16/12 or 192.168/16.
+ */
+function isContainerLocal(address: string): boolean {
+  if (LOOPBACK_ADDRESSES.has(address)) return true;
+  if (PRIVATE_PREFIXES.some((prefix) => address.startsWith(prefix))) return true;
+  return isPrivate172(address);
 }
 
 /**
