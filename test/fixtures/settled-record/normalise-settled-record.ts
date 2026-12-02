@@ -110,8 +110,8 @@ export interface SettledRecordMember {
   /**
    * Must a panel refuse to present this value as a measurement or a live handle?
    *
-   * False when this member is an IDENTITY the normaliser replaced, so it identifies and authorizes
-   * nothing.
+   * Every declared member is normalised, so every entry in this table declares `true`: none of them
+   * is a real value.
    *
    * `findingId` is the record's only finding IDENTITY, and it appears on `questions[]` only: every
    * other finding surface carries a count (`findingsByThreat`) or a row with no id at all
@@ -152,7 +152,7 @@ export const SETTLED_RECORD_MEMBERS: readonly SettledRecordMember[] = [
   { path: "lint.lintRuns[].startedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant one lint invocation began" },
   { path: "lint.lintRuns[].endedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant that lint invocation settled" },
   { path: "lint.lintRuns[].durationMs", rule: "duration-ms", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement" },
-  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: true, panelMustTreatAsNotReal: true, reason: "kgf:<hex> id DERIVED by the linter (sha256 over stack, rule, class, subject, message and occurrence) and never stored; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key." },
+  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: true, panelMustTreatAsNotReal: true, reason: "kgf:<hex> id DERIVED by the linter (sha256 over stack, rule, class, subject, message and occurrence) and never stored; the prefix is what a consumer branches on, the body is per run — this id is a placeholder: it is a valid cross-surface identity, and its value names no stored row." },
   { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "res_<hex> resolution token minted for the open block and stored with it; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block." },
   { path: "lint.byDimension.kg.contradictions.questions[].subject", rule: "judged-subject", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not" },
 ];

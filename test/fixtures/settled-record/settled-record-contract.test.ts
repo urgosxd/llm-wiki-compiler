@@ -251,7 +251,7 @@ describe("an identity placeholder is never published as usable", () => {
     });
     // AND THE SENTENCE IS THERE, for the one reader who will act on it.
     const reasons = identities.map((member) => member.reason).join(" ");
-    expect(reasons).toContain("cannot be used as a join key");
+    expect(reasons).toContain("it is a valid cross-surface identity, and its value names no stored row");
     expect(reasons).toContain("cannot be submitted to answer a block");
   });
 });
