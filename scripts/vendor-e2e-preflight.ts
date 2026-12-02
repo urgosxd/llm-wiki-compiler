@@ -58,6 +58,9 @@
  * `package.json` and nowhere else.
  */
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { guardFindings, guardMessage, isSet } from "./vendor-preflight-guards.ts";
 
 /** The dimension switch this lane needs to name both dimensions. */
@@ -73,16 +76,15 @@ const EMBEDDING_DIM_VAR = "EMBEDDING_DIM";
 const POSITIVE_INTEGER = /^[1-9][0-9]*$/;
 
 /**
- * Variable names that would pin a database server, and are therefore refused.
+ * libpq's own five names and the two test resolvers, refused beside the resolver's own pair.
  *
- * Two families, both refused for the same reason: the URLs this repository resolves (`DATABASE_URL`
- * first, `AKS_DATABASE_URL` second, plus the two test resolvers), and libpq's own five, which no
- * client here reads but which pin a server for anything that does. Deliberately a list rather than a
- * clever rule: the lane's own server check is what covers what this list cannot know.
+ * THEY ARE A DIFFERENT FAMILY AND THEY STAY LITERALS. No client on this path reads them, so they cannot
+ * drift from a resolver they do not share; what they do is pin a server for anything that does. The two
+ * PRECEDENCE names are deliberately ABSENT: they are read from the resolver's own export at run time,
+ * because spelling them here would be the second copy `test/database-url-resolver-scope.test.ts` exists
+ * to forbid — and that gate is right.
  */
-const DATABASE_PINNING_NAMES: ReadonlySet<string> = new Set([
-  "DATABASE_URL",
-  "AKS_DATABASE_URL",
+const LIBPQ_AND_TEST_NAMES: readonly string[] = [
   "AKS_TEST_DATABASE_URL",
   "LLMWIKI_TEST_DATABASE_URL",
   "POSTGRES_URL",
@@ -92,7 +94,46 @@ const DATABASE_PINNING_NAMES: ReadonlySet<string> = new Set([
   "PGDATABASE",
   "PGUSER",
   "PGPASSWORD",
-]);
+];
+
+/** The resolver module whose own export declares the precedence names. See {@link resolverNames}. */
+const RESOLVER_MODULE = "packages/llmwiki-kg/ts/src/database-url.ts";
+
+/** A refusal this script raises rather than writes, so the exit code path is shared. */
+class PreflightRefusal extends Error {}
+
+/**
+ * The resolver's own precedence list, read from its source at run time.
+ *
+ * ## Why the file is READ instead of imported
+ *
+ * `packages/llmwiki-kg/ts/src/database-url.ts` declares the names ONCE (`database-url.ts:73`), and the
+ * wiki seam republishes them (`packages/wiki/src/dimensions/activation.ts:100`). This script may import
+ * neither: `scripts/` reaching into the KG package is the wiki→kg edge the boundary forbids, and the
+ * wiki package's exports point at TypeScript SOURCE, which a plain `node` process cannot load. So the
+ * list is READ, exactly as `test/database-url-resolver-scope.test.ts` reads the tree it pins.
+ *
+ * ## Why it FAILS CLOSED
+ *
+ * A parse that found nothing would silently drop the two names from the refusal — the worst outcome
+ * here, because the check would still print OK. An unreadable or unparsable list therefore REFUSES the
+ * run by name, through {@link PreflightRefusal}.
+ *
+ * @param root - Repository root.
+ * @returns The resolver's declared names, in precedence order.
+ */
+function resolverNames(root: string): readonly string[] {
+  const source = readFileSync(path.join(root, RESOLVER_MODULE), "utf8");
+  const declaration = /DATABASE_URL_ENV_VARS\s*=\s*\[([^\]]*)\]/.exec(source);
+  const quoted = declaration?.[1]?.match(/"([A-Z_]+)"/g) ?? [];
+  const names = quoted.map((literal) => literal.slice(1, -1));
+  if (names.length === 0) {
+    throw new PreflightRefusal(
+      `${LABEL}: REFUSING to start — the resolver's name list could not be read from ${RESOLVER_MODULE}.`,
+    );
+  }
+  return names;
+}
 
 /** One variable this lane cannot run without. */
 interface RequiredVar {
@@ -241,8 +282,8 @@ function missingMessage(missing: readonly RequiredVar[], env: NodeJS.ProcessEnv)
  * @param env - The environment this process inherited.
  * @returns The offending names, empty when none is present.
  */
-function pinnedNames(env: NodeJS.ProcessEnv): readonly string[] {
-  return [...DATABASE_PINNING_NAMES].filter((name) => isSet(env, name));
+function pinnedNames(root: string, env: NodeJS.ProcessEnv): readonly string[] {
+  return [...resolverNames(root), ...LIBPQ_AND_TEST_NAMES].filter((name) => isSet(env, name));
 }
 
 /**
@@ -310,7 +351,7 @@ function guardRefusal(root: string): string | undefined {
  * @returns The refusal text, or `undefined` when the lane may run.
  */
 function refusalOf(root: string, env: NodeJS.ProcessEnv): string | undefined {
-  const pinned = pinnedNames(env);
+  const pinned = pinnedNames(root, env);
   if (pinned.length > 0) return pinnedMessage(pinned);
   const missing = REQUIRED_VARS.filter((entry) => unsatisfied(entry, env));
   if (missing.length > 0) return missingMessage(missing, env);
@@ -325,7 +366,15 @@ function refusalOf(root: string, env: NodeJS.ProcessEnv): string | undefined {
  * @returns `0` when the lane may run, `2` on any refusal.
  */
 function preflight(root: string, env: NodeJS.ProcessEnv): number {
-  const refusal = refusalOf(root, env);
+  let refusal: string | undefined;
+  try {
+    refusal = refusalOf(root, env);
+  } catch (error) {
+    // A refusal RAISED rather than written (an unreadable resolver list) is still a refusal: exit 2,
+    // never a stack trace an operator reads as a crash.
+    if (!(error instanceof PreflightRefusal)) throw error;
+    refusal = error.message;
+  }
   if (refusal === undefined) return 0;
   process.stderr.write(`${refusal}\n`);
   return EXIT_MISSING_CREDENTIAL;
