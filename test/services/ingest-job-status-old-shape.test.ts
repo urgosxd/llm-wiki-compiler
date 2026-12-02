@@ -1,6 +1,7 @@
 /**
  * @file test/services/ingest-job-status-old-shape.test.ts
- * @description A row written BEFORE these fields existed must read back unchanged.
+ * @description A row written BEFORE these fields existed must read back unchanged — and a stored
+ * measured zero must survive the current write path.
  *
  * THE RISK THIS PINS (item 1, stored job rows). The status answer gained three optional
  * fields — `statusReason`, `stalledSince` and `compile.retryable`. If the read path (or
@@ -13,10 +14,16 @@
  * must return the same object, and the public route must add nothing to a row that needs
  * no explanation. Inserting through `saveIngestJob` would prove the write path; the
  * question here is only what an OLD row does.
+ *
+ * The LAST case asks the opposite direction, and it is why this file names both: a record
+ * THIS build writes carries `lint.unstampedCount` as a measured `0`, so a store that dropped
+ * or defaulted the member would make the `0` indistinguishable from a pre-member row again.
+ * That case goes through the real upsert and the real read; the raw insert above stays as the
+ * simulation of a row nobody wrote today.
  */
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { readIngestJob } from "../../packages/wiki/src/services/ingest/jobs/job-store.js";
+import { readIngestJob, saveIngestJob } from "../../packages/wiki/src/services/ingest/jobs/job-store.js";
 import type { IngestJob } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import { withTenant } from "../../packages/wiki/src/dimensions/wiki/page-store.js";
 import { readDurableJob } from "../fixtures/ingest-job-status-surface.js";
@@ -47,6 +54,38 @@ const OLD_SHAPE: IngestJob = {
 
 /** An instant long after {@link OLD_SHAPE} settled, so a bound could not be the excuse. */
 const A_YEAR_LATER = new Date("2025-05-01T10:00:00.000Z");
+
+/**
+ * A settled payload this build writes, whose lint MEASURED an unstamped count of `0`.
+ *
+ * The narrow claim: this hand-builds the `JobLintState` and saves it through the store, so it proves
+ * a STORED measured zero survives the current upsert and read — and it deliberately does NOT prove
+ * that a record `runIngestJob` produced reaches storage carrying the member, because no suite
+ * persists a produced record. `unstampedCount` is present as a value, so a store that dropped or
+ * defaulted the member would fail the deep equality below instead of hiding behind the count's own
+ * semantic of `0`.
+ */
+const STORED_MEASURED_ZERO: IngestJob = {
+  id: JOB_ID,
+  source: "note.md",
+  createdAt: "2024-05-01T10:00:00.000Z",
+  updatedAt: "2024-05-01T10:00:02.000Z",
+  ingest: {
+    status: "succeeded",
+    endedAt: "2024-05-01T10:00:01.000Z",
+    attempts: [],
+    message: "Source ingested.",
+  },
+  compile: { status: "skipped", progress: null, message: "Compile skipped on request." },
+  lint: {
+    verdict: "proceed",
+    findingsByThreat: {},
+    findingCount: 0,
+    untieredCount: 0,
+    blocked: false,
+    unstampedCount: 0,
+  },
+};
 
 /**
  * The one table this suite cannot run without; the schema replay creates it with `pages`.
@@ -109,6 +148,26 @@ describe.skipIf(!harnessReachable)("a row stored before the status fields existe
       expect(json).not.toHaveProperty("statusReason");
       expect(json).not.toHaveProperty("stalledSince");
       expect(json.compile).not.toHaveProperty("retryable");
+    });
+  }, 60_000);
+});
+
+describe.skipIf(!harnessReachable)("a settled record whose lint measured an unstamped count of ZERO", () => {
+  it("keeps the member through the store's own write path and read", async () => {
+    await withStack("job-lint-zero-roundtrip", async (harness) => {
+      // The REAL path, both directions: the upsert `durable-registry` calls, and the read the API and
+      // the reaper call. The raw insert above deliberately does not prove either.
+      await saveIngestJob(harness.db, harness.stackId, STORED_MEASURED_ZERO);
+
+      const stored = await readIngestJob(harness.db, harness.stackId, JOB_ID);
+      // Deep equality first: the payload that came back is the one that went in, column for column, so
+      // nothing was dropped or defaulted on the way through `jsonb`.
+      expect(stored).toEqual(STORED_MEASURED_ZERO);
+      // And by NAME and VALUE, read off the STORED object rather than the one handed to the store: a
+      // zero that only ever lived in memory would fail here.
+      const lint = stored?.lint;
+      expect(lint, JSON.stringify(stored)).toBeDefined();
+      expect(lint !== undefined && "verdict" in lint ? lint.unstampedCount : undefined).toBe(0);
     });
   }, 60_000);
 });
