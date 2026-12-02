@@ -21,12 +21,12 @@
  * by running the repository's own chunker over the fixture body with a throwaway script; the command
  * is recorded in the doc.
  *
- * ## The environment is one dedicated file, and the database is always the container
+ * ## The environment arrives from the wrapper, and the database is always the container
  *
- * `vitest.vendor-e2e.config.ts` loads `./.env.vendor-e2e` by explicit path and NEVER the project
- * `.env`, so the repository's rule holds here rather than being bent: no test process reads an
- * operator's project file. `scripts/vendor-e2e-preflight.ts` refuses that file by NAME if it carries
- * a database variable, because `DATABASE_URL` outranks the per-run `AKS_DATABASE_URL`
+ * `scripts/vendor-e2e-run.sh` sources one file inside a subshell (`set -a`, `set +a`, the technique
+ * `docs/vendor-integration-tests.md` documents), strips every database name, and only then starts the
+ * preflight and vitest — so the config loads nothing and inherits exactly what the wrapper built.
+ * `DATABASE_URL` is stripped rather than trusted, because it outranks the per-run `AKS_DATABASE_URL`
  * (`packages/llmwiki-kg/ts/src/database-url.ts`) and the run is billed.
  *
  * That refusal is structural, and structure is not proof of where a connection went: a name the list

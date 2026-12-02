@@ -15,39 +15,66 @@ entity a corpus expects. That gap is the whole of this lane's claim.
 pnpm test:vendor-e2e
 ```
 
-Two steps joined with `&&`, quoted from the root `package.json`:
+One shell wrapper, quoted from the root `package.json`:
 
 ```text
-node scripts/vendor-e2e-preflight.ts && vitest run --config vitest.vendor-e2e.config.ts
+bash scripts/vendor-e2e-run.sh
 ```
 
-The `&&` is the contract: a refusal exits `2` before vitest starts, so unmet environment cannot
-become a run that collected nothing and reported a green exit. The config collects exactly one glob,
+The wrapper sources ONE file into a subshell, strips every database name from it, and only then runs
+`node scripts/vendor-e2e-preflight.ts && vitest run --config vitest.vendor-e2e.config.ts`. The
+`&&` is the contract: a refusal exits `2` before vitest starts, so unmet environment cannot become a
+run that collected nothing and reported a green exit. The config collects exactly one glob,
 `test/vendor/**/*.vendor-e2e.ts`, with `maxWorkers: 1` and `fileParallelism: false`.
 
-## The environment: one dedicated file, never the project `.env`
+## The environment: the documented subshell technique
 
-**This lane does not read `./.env`.** It reads `./.env.vendor-e2e`, by explicit path, from the vitest
-config *and* from the preflight — the project `.env` is not named anywhere on this path, so the rule
-`docs/vendor-integration-tests.md` states is intact for this lane rather than overridden.
-
-Create the file by copying the committed template — which lives beside the lane, not under `.env*`,
-because that is the namespace the tooling protects:
+This lane uses the technique `docs/vendor-integration-tests.md` documents under *How the variables
+reach the process*, and nothing else. There is no lane-specific env file to create: the operator's
+own file is sourced, inside a subshell, by `scripts/vendor-e2e-run.sh`:
 
 ```bash
-cp test/vendor/vendor-e2e.env.example .env.vendor-e2e
+( set -a; . "${VENDOR_E2E_ENV_FILE:-./.env}"; set +a
+  unset DATABASE_URL AKS_DATABASE_URL AKS_TEST_DATABASE_URL LLMWIKI_TEST_DATABASE_URL \
+        POSTGRES_URL POSTGRES_HOST PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD
+  node scripts/vendor-e2e-preflight.ts && exec node_modules/.bin/vitest run --config vitest.vendor-e2e.config.ts )
 ```
 
-The filled copy is the OPERATOR's file: nothing in this harness writes a `.env*` path, creates one,
-copies one or commits one, and that is correct rather than unfinished — a path the tooling protects
-is a path the human owns.
+Each line carries weight, and the reasons are the documented ones:
 
-`.gitignore` excludes `.env.*`, so the filled copy cannot be committed, while the template is tracked
-because its name does not start with `.env`:
+- **`( … )`** ends the exports with the command. The next thing run in that terminal inherits nothing.
+- **`set -a`** marks sourced assignments for export. WITHOUT it the names are plain shell variables,
+  `node` inherits none of them, and the preflight reports every required name missing — a symptom
+  indistinguishable from a wrong path or a misspelled file name.
+- **`set +a`** stops auto-exporting for anything else inside the subshell.
+- **`unset …`** is this lane's addition, and it is the point: sourcing brings the WHOLE file, and a
+  normal `.env` almost certainly names `DATABASE_URL`, which outranks the per-run
+  `AKS_DATABASE_URL` (`packages/llmwiki-kg/ts/src/database-url.ts`). The lane takes the credentials
+  and drops the database, because a pinned database would make this BILLED run write where it does not
+  own. The lane's database is always the ephemeral pgvector container.
+
+`VENDOR_E2E_ENV_FILE` overrides which file is sourced — `./.env` is only the default:
+
+```bash
+VENDOR_E2E_ENV_FILE=/path/to/your/exports pnpm test:vendor-e2e
+```
+
+**Nothing in the wrapper echoes anything.** No `set -x`, no printing of a sourced value, at any step.
+The vitest config itself loads no file at all: it inherits the environment the wrapper built, because
+a config that loaded a different source would gate a different run than the one it starts.
+
+### `test/vendor/vendor-e2e.env.example` is DOCUMENTATION, not input
+
+The template beside the lane lists the NAMES this lane needs, with placeholder values, so an operator
+can audit their own `.env` against it. **Nothing reads it** — not the wrapper, not the preflight, not
+vitest — and nothing copies it anywhere. It is a checklist that lives where the lane lives.
+
+`.gitignore` excludes `.env.*` and the project `.env`, while the template is tracked because its
+name matches neither pattern:
 
 ```text
-$ git check-ignore .env.vendor-e2e            # prints the path: it IS ignored
-.env.vendor-e2e
+$ git check-ignore .env                # prints the path: it IS ignored
+.env
 $ git check-ignore test/vendor/vendor-e2e.env.example   # prints nothing, exit 1: it is TRACKED
 exit=1
 ```
@@ -56,46 +83,28 @@ The `-v` form is the one to avoid for this question: on an allowlisted path it p
 exits `0`, which reads like a match to anyone who does not know that a negation is a match whose
 meaning is the opposite. The template needs no allowlist entry, because no pattern matches it.
 
-### The file MAY NOT name a database, and the preflight refuses it if it does
+### A database name in the ENVIRONMENT is refused, by name
 
-The lane's database is the **ephemeral pgvector container** the test run provisions for itself. A
-pinned database is refused, by name, with exit `2`:
+The wrapper strips the eleven names below before the preflight runs, so a refusal here means the name
+arrived through a channel the wrapper does not cover — the caller's shell, a CI job, an outer wrapper.
+It is refused with exit `2` rather than stripped again: silently repairing a caller's environment would
+hide whoever set it, and the next run would inherit the same mistake.
 
 ```text
 vendor-e2e-preflight: REFUSING to start — this run would carry a pinned database.
-  pinned: DATABASE_URL (from ./.env.vendor-e2e)
+  pinned: DATABASE_URL
 
 the lane's database is the ephemeral pgvector testcontainer the run provisions for itself;
 a pinned database makes this BILLED run write somewhere it does not own, and DATABASE_URL
 outranks the per-run connection string the test chain publishes
 (packages/llmwiki-kg/ts/src/database-url.ts).
-remove the name(s) above from ./.env.vendor-e2e and from this shell, then re-run.
+the wrapper (scripts/vendor-e2e-run.sh) strips these names from the file it sources, so this one
+arrived through a channel it does not cover: unset it where the command is started and re-run.
 ```
 
 The refused names are `DATABASE_URL`, `AKS_DATABASE_URL`, `AKS_TEST_DATABASE_URL`,
 `LLMWIKI_TEST_DATABASE_URL`, `POSTGRES_URL`, `POSTGRES_HOST`, `PGHOST`, `PGPORT`, `PGDATABASE`,
-`PGUSER`, `PGPASSWORD`. The check covers the file **and** the shell this command was started from: a
-shell export pins a server exactly as well as a file does, and a guarantee that covers one channel
-covers neither. The offending NAME is printed; a value never is.
-
-**Why the precedence matters.** `packages/llmwiki-kg/ts/src/database-url.ts` resolves the graph's
-connection string as `DATABASE_URL` first and `AKS_DATABASE_URL` second. A run carrying
-`DATABASE_URL` would therefore send the graph write, the wiki dimension's writes and the vendored
-pool to that server instead of the container.
-
-**Why a refusal is not the only guard.** A name list is a list: a variable it does not know, or a
-fallback pointing somewhere unexpected, would still get through. So the lane also asks the SERVER
-what it is connected to, before it ingests anything, and fails unless the answer is the per-run
-container it was handed:
-
-```sql
-select current_database() as db_name, inet_server_port() as port
-```
-
-The observed database name and port are compared with the harness URL's own, and the name must be a
-per-run database name. **A billed run that writes to the operator's database is not a test, it is an
-incident**, which is why the refusal (structural) and the assertion (behavioural) both exist even
-though either alone would catch the ordinary mistake.
+`PGUSER`, `PGPASSWORD`. The offending NAME is printed; a value never is.
 
 ## Required environment, by name
 

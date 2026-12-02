@@ -17,7 +17,9 @@
     "test/fixtures/install-preflight-child.mjs",
     "test/fixtures/deny-uninstalled-packages.mjs",
     "packages/wiki/src/dimensions/index.ts",
-    "packages/api/src/main.ts"
+    "packages/api/src/main.ts",
+    "scripts/vendor-e2e-preflight.ts",
+    "vitest.vendor-e2e.config.ts"
   ],
   "ignorePatterns": [
     "docs/**",

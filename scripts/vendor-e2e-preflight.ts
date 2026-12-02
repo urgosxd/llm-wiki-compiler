@@ -5,22 +5,27 @@
  * unless the dimension switch names both dimensions, unless no database is pinned, and unless every
  * collectable lane file passes the shared import guard.
  *
- * ## The environment comes from ONE dedicated file, and this script loads it too
+ * ## The environment arrives ALREADY BUILT, and this script inspects only that
  *
- * The vitest config loads `./.env.vendor-e2e` by explicit path and never the project `.env`, so the
- * rule `docs/vendor-integration-tests.md` states is INTACT here rather than overridden. This script
- * is step one of the same command, so it loads the SAME file by the SAME literal: a preflight that
- * read the shell while vitest read the file would report on a run it did not gate.
+ * `scripts/vendor-e2e-run.sh` is the single entry: it sources one file inside a subshell, strips
+ * every database name, and only then reaches this script. So there is ONE channel — the effective
+ * environment — and this check reads exactly what vitest will inherit. Two consequences:
  *
- * ## A file that names a DATABASE is refused, by name
+ *  - nothing here loads a file. A preflight that read a different source than the run would gate a
+ *    run it did not start, which is the same defect as passing one it never checked.
+ *  - a database name found HERE means something re-exported it after the wrapper stripped it — a
+ *    caller's own shell, a CI job, a wrapper of a wrapper. That is exactly the shape worth refusing,
+ *    and it is why the check stayed while the file scan went.
+ *
+ * ## A database name in the ENVIRONMENT is refused, by name
  *
  * The lane's database is the ephemeral pgvector container the run provisions for itself.
  * `DATABASE_URL` outranks the per-run `AKS_DATABASE_URL`
- * (`packages/llmwiki-kg/ts/src/database-url.ts`), so a file naming one would send the graph write,
+ * (`packages/llmwiki-kg/ts/src/database-url.ts`), so a run carrying one would send the graph write,
  * the wiki's writes and the vendored pool to a server this run does not own — and the run is BILLED.
- * {@link DATABASE_PINNING_NAMES} is refused whether the name arrives from the file or from the shell,
- * because the structural guarantee covers no channel if it covers one. The offending NAME is printed;
- * a value never is.
+ * {@link DATABASE_PINNING_NAMES} is refused in the environment this script inherits, which after the
+ * wrapper's `unset` is the only place such a name could still be. The offending NAME is printed; a
+ * value never is.
  *
  * That refusal is structural, and structure is not proof: a name this list does not know would still
  * get through. So the lane ALSO asks the server which database it reached before it ingests anything
@@ -53,20 +58,7 @@
  * `package.json` and nowhere else.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
-
-import { config as loadDotenv } from "dotenv";
-
 import { guardFindings, guardMessage, isSet } from "./vendor-preflight-guards.ts";
-
-/**
- * The ONE environment file this lane reads, spelled exactly as the vitest config spells it.
- *
- * Relative to the repository root, which is the working directory every `pnpm` script runs in. Never
- * the project `.env`: that name is not mentioned by this script anywhere it could be resolved.
- */
-const VENDOR_E2E_ENV_FILE = "./.env.vendor-e2e";
 
 /** The dimension switch this lane needs to name both dimensions. */
 const DIMENSIONS_SWITCH_VAR = "LLMWIKI_DIMENSIONS";
@@ -101,9 +93,6 @@ const DATABASE_PINNING_NAMES: ReadonlySet<string> = new Set([
   "PGUSER",
   "PGPASSWORD",
 ]);
-
-/** One `NAME=` or `export NAME=` declaration, which is all this script reads out of the file. */
-const DECLARED_NAME = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/;
 
 /** One variable this lane cannot run without. */
 interface RequiredVar {
@@ -233,70 +222,46 @@ function missingMessage(missing: readonly RequiredVar[], env: NodeJS.ProcessEnv)
     `cannot run: ${missing.map((entry) => entry.integration).join("; ")}`,
     "the lane would otherwise ingest nothing it could judge, or judge nothing it ingested, and exit 0 —",
     "which is exactly what this opt-in command exists to prevent.",
-    `the file this command reads: ${VENDOR_E2E_ENV_FILE} (names are looked for there and in the shell)`,
-    "set the variable(s) named above and re-run `pnpm test:vendor-e2e`.",
+    "the wrapper sources one file (VENDOR_E2E_ENV_FILE, default ./.env) and exports what it holds,",
+    "so a name missing here is a name that file does not carry.",
+    "set the variable(s) named above in that file and re-run `pnpm test:vendor-e2e`.",
     "(no credential value was read, printed or compared by this check; a switch is compared",
     "against its documented enabling literal, and a shape against a digits-only pattern)",
   ].join("\n");
 }
 
 /**
- * The variable NAMES a dotenv-style file declares, comments and blanks skipped.
+ * The database-pinning names the EFFECTIVE environment still carries.
  *
- * Presence-only by construction: the regex stops at the name, so nothing after the `=` is captured.
+ * This is the shape the wrapper exists to remove, so anything found here arrived through a channel the
+ * wrapper does not cover — the caller's shell, a CI job, an outer wrapper. Refused rather than
+ * stripped again: silently repairing a caller's environment would hide whoever set it, and the next
+ * run would inherit the same mistake.
  *
- * @param text - The file's contents.
- * @returns Every name the file assigns, in file order.
+ * @param env - The environment this process inherited.
+ * @returns The offending names, empty when none is present.
  */
-function declaredNames(text: string): readonly string[] {
-  return text.split(/\r?\n/).flatMap((line) => {
-    const match = DECLARED_NAME.exec(line.trim());
-    return match === null ? [] : [match[1] as string];
-  });
-}
-
-/**
- * The database-pinning names the lane's own file declares.
- *
- * @param root - Repository root.
- * @returns The offending names, empty when the file names none or does not exist.
- */
-function pinnedInFile(root: string): readonly string[] {
-  const file = path.join(root, VENDOR_E2E_ENV_FILE);
-  if (!existsSync(file)) return [];
-  return declaredNames(readFileSync(file, "utf8")).filter((name) => DATABASE_PINNING_NAMES.has(name));
-}
-
-/**
- * The database-pinning names the SHELL carries, minus the ones the file already named.
- *
- * A shell export pins a server exactly as well as a file does, so the container guarantee has to
- * cover both channels or it covers neither.
- *
- * @param env - The environment after the lane's own file has been loaded into it.
- * @param fromFile - The names the file already reported, so none is reported twice.
- * @returns The offending names, empty when the shell names none.
- */
-function pinnedInShell(env: NodeJS.ProcessEnv, fromFile: readonly string[]): readonly string[] {
-  return [...DATABASE_PINNING_NAMES].filter((name) => !fromFile.includes(name) && isSet(env, name));
+function pinnedNames(env: NodeJS.ProcessEnv): readonly string[] {
+  return [...DATABASE_PINNING_NAMES].filter((name) => isSet(env, name));
 }
 
 /**
  * The refusal written when this run would carry a pinned database.
  *
- * @param pinned - The refused names, with the channel each arrived through.
+ * @param pinned - The refused names.
  * @returns The multi-line refusal for stderr.
  */
-function pinnedMessage(pinned: ReadonlyArray<{ name: string; source: string }>): string {
+function pinnedMessage(pinned: readonly string[]): string {
   return [
     `${LABEL}: REFUSING to start — this run would carry a pinned database.`,
-    ...pinned.map((entry) => `  pinned: ${entry.name} (from ${entry.source})`),
+    ...pinned.map((name) => `  pinned: ${name}`),
     "",
     "the lane's database is the ephemeral pgvector testcontainer the run provisions for itself;",
     "a pinned database makes this BILLED run write somewhere it does not own, and DATABASE_URL",
     "outranks the per-run connection string the test chain publishes",
     "(packages/llmwiki-kg/ts/src/database-url.ts).",
-    `remove the name(s) above from ${VENDOR_E2E_ENV_FILE} and from this shell, then re-run.`,
+    "the wrapper (scripts/vendor-e2e-run.sh) strips these names from the file it sources, so this one",
+    "arrived through a channel it does not cover: unset it where the command is started and re-run.",
     "(the NAME is printed, and no value ever is: a pinned host is a configuration fact, not a secret)",
   ].join("\n");
 }
@@ -345,11 +310,7 @@ function guardRefusal(root: string): string | undefined {
  * @returns The refusal text, or `undefined` when the lane may run.
  */
 function refusalOf(root: string, env: NodeJS.ProcessEnv): string | undefined {
-  const fromFile = pinnedInFile(root);
-  const pinned = [
-    ...fromFile.map((name) => ({ name, source: VENDOR_E2E_ENV_FILE })),
-    ...pinnedInShell(env, fromFile).map((name) => ({ name, source: "the shell this command was started from" })),
-  ];
+  const pinned = pinnedNames(env);
   if (pinned.length > 0) return pinnedMessage(pinned);
   const missing = REQUIRED_VARS.filter((entry) => unsatisfied(entry, env));
   if (missing.length > 0) return missingMessage(missing, env);
@@ -374,8 +335,7 @@ function preflight(root: string, env: NodeJS.ProcessEnv): number {
 function successReport(env: NodeJS.ProcessEnv): string {
   return [
     `${LABEL}: OK — ${REQUIRED_VARS.map((entry) => `${entry.name} ok`).join(", ")} (no value printed)`,
-    `  environment file: ${VENDOR_E2E_ENV_FILE} (never the project .env)`,
-    "  database: none pinned — the lane's database is the per-run testcontainer",
+    "  environment: inherited from the wrapper's subshell (no database name); the lane's database is the per-run testcontainer",
     `  credentials: ${ANY_OF_VARS.map((name) => `${name} ${isSet(env, name) ? "present" : "absent"}`).join(", ")}`,
     `  dimensions enabled: ${enabledDimensions(env).join(", ")}`,
     `  ${EMBEDDING_DIM_VAR}: plain positive integer (value not printed)`,
@@ -396,8 +356,7 @@ function successReport(env: NodeJS.ProcessEnv): string {
  */
 function main(): void {
   const root = process.cwd();
-  // The SAME file the vitest config loads, by the same literal. The project `.env` is never named.
-  loadDotenv({ path: VENDOR_E2E_ENV_FILE, quiet: true });
+  // No file is loaded here: the wrapper already built this environment. See the header.
   const code = preflight(root, process.env);
   if (code !== 0) {
     process.exitCode = code;

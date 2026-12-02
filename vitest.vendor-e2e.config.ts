@@ -15,22 +15,18 @@
  *
  * ## The environment comes from ONE dedicated file, named explicitly here
  *
- * **The project `.env` is never read by this process.** The rule `docs/vendor-integration-tests.md`
- * states — no `.env` loading on any test path — is therefore INTACT for this lane, not overridden.
- * What this lane loads is `.env.vendor-e2e`, a file of its own, by an explicit path: nothing in this
- * configuration resolves a `.env` by convention, so an operator's project file cannot arrive by
- * accident. The operator creates it from the committed template at
- * `test/vendor/vendor-e2e.env.example`, which sits beside the lane rather than under `.env*` — the
- * namespace the tooling protects, and therefore one nothing in this harness writes.
+ * **NOTHING IS LOADED FROM A FILE HERE.** This configuration inherits the process environment
+ * exactly as it finds it, because `scripts/vendor-e2e-run.sh` — the single entry of the command —
+ * has already built it: it sources one file inside a subshell with `set -a`, strips every database
+ * name, and only then starts the preflight and vitest. A config that loaded a file the wrapper did
+ * not would gate a different run than the one it starts, so the loading lives in exactly one place
+ * and that place is a shell.
  *
- * That separation is what makes the database question structural rather than defensive. The lane's
- * database is the pgvector container this run provisions for itself, and `DATABASE_URL` outranks the
- * per-run `AKS_DATABASE_URL` in `packages/llmwiki-kg/ts/src/database-url.ts` — so a `.env` carrying it
- * would point the graph write, the wiki dimension's writes and the vendored pool at the operator's
- * real database. With its own file, that variable has no way in: the preflight REFUSES
- * `.env.vendor-e2e` by NAME if it names a database, and the lane still checks where the connection
- * actually landed before it ingests anything. Two independent guards, because they fail differently
- * and the incident they prevent is a billed run writing into the operator's data.
+ * The database guarantee therefore has two halves, and neither is a name list alone. The wrapper
+ * REMOVES `DATABASE_URL` and its family from what it exports, because that name outranks the per-run
+ * `AKS_DATABASE_URL` in `packages/llmwiki-kg/ts/src/database-url.ts`; the preflight REFUSES any such
+ * name that survived, by NAME; and the lane still asks the server which database it reached before it
+ * ingests anything. The incident they prevent is a billed run writing into the operator's data.
  *
  * ## No `include` default, one narrow glob
  *
@@ -55,20 +51,7 @@
  * container — `globalSetup` resolves it before collection, so the hook ceiling bounds fixture
  * bookkeeping only.
  */
-import { config as loadDotenv } from "dotenv";
 import { defineConfig } from "vitest/config";
-
-/**
- * The ONE environment file this lane reads, spelled once.
- *
- * Relative to the repository root, which is the working directory every `pnpm` script runs in.
- * `scripts/vendor-e2e-preflight.ts` uses the same literal; the two must name the same file, and a
- * comment is cheaper than a third module whose whole content would be this string.
- */
-export const VENDOR_E2E_ENV_FILE = "./.env.vendor-e2e";
-
-// The dedicated file, by explicit path — never the project `.env`. See the header.
-loadDotenv({ path: VENDOR_E2E_ENV_FILE });
 
 /**
  * The only glob this run collects.
