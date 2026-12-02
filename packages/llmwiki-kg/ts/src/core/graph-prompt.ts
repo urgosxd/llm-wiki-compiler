@@ -120,6 +120,7 @@ export function buildToolSchema(ontology?: Ontology): ToolSchema {
         Relation: {
           ...KG_TOOL.parameters.$defs.Relation,
           properties: {
+            ...KG_TOOL.parameters.$defs.Relation.properties,
             type: constrainedTypeField(ontology.relationshipTypes, "relation"),
           },
         },
@@ -329,8 +330,28 @@ export const KG_TOOL = {
               "Relation in a knowledge graph. Only extract relations with types that are listed as valid: " +
               pythonLiteral(DEFAULT_RELATIONS),
           },
+          // The FORCE the relation states, which is not the same fact as the relation's type: a
+          // document that says "is not required" asserts the same relation as one that says "is
+          // required", with the opposite force. Declared here so the model STATES it instead of
+          // leaving it inside a name or a gerund where nothing can read it, and closed with an
+          // `enum` so a strict provider cannot answer outside it. A non-strict provider can, which
+          // is why the parser validates the value again rather than trusting the schema (S8).
+          polarity: {
+            type: "string",
+            enum: ["positive", "negative"],
+            description:
+              "Whether the relation is affirmed (positive) or denied (negative) by this text. " +
+              "Use negative for 'does not require', 'must not use', 'is not part of'.",
+          },
+          modality: {
+            type: "string",
+            enum: ["asserted", "possible", "required", "prohibited"],
+            description:
+              "How the text states the relation: asserted (it is so), possible (it may be so), " +
+              "required (it must be so), prohibited (it must not be so).",
+          },
         },
-        required: ["type"],
+        required: ["type", "polarity", "modality"],
         additionalProperties: false,
       },
       Triplet: {

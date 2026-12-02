@@ -504,6 +504,12 @@ function tripletRelationship(
     // folded label so the stored `predicate` keeps its original wording (S2, S31)
     // while identity, dedup and the `type` projection keep using the fold.
     predicate: triplet.rawRelationType,
+    // The force the model stated, carried verbatim: absent stays absent, because a triplet whose
+    // document said nothing about how the relation holds must not be stored as an affirmation
+    // (S4, S10). The value was already validated by the parser against the closed vocabularies.
+    ...(triplet.polarity === undefined || triplet.modality === undefined
+      ? {}
+      : { polarity: triplet.polarity, modality: triplet.modality }),
     description: "",
     confidence: EXTRACTED_CONFIDENCE,
     sourceChunkIndices: [chunkIndex],
@@ -511,16 +517,23 @@ function tripletRelationship(
   };
 }
 
-/** The dedupe key: endpoints and type, case-insensitively, NUL-separated. */
+/** The dedupe key: endpoints, type and FORCE, case-insensitively, NUL-separated. */
 function relationshipKey(relationship: ExtractedRelationship): string {
   // Keyed on the FOLDED label, deliberately: two spellings of one verb are one
   // relationship, and the merged entry keeps the first spelling's raw predicate.
-  // The class is NOT part of the key: `unique_edge_per_stack` admits one row per
-  // identity, so the two classes of a collision cannot both persist.
+  // The class is NOT part of the key: the uniqueness rules admit one row per identity, so the two
+  // classes of a collision cannot both persist.
+  //
+  // The FORCE IS part of the key, and that is the same fact seen from the other side: two
+  // assertions that differ only in force are two assertions ("requires X" and "does not require
+  // X"), the schema admits both rows, and folding them here would silently pick one — the collapse
+  // `db/migration_relationship_polarity.sql` removes at the database.
   return [
     relationship.fromEntityName.toLowerCase(),
     relationship.type.toLowerCase(),
     relationship.toEntityName.toLowerCase(),
+    relationship.polarity ?? "",
+    relationship.modality ?? "",
   ].join("\u0000");
 }
 

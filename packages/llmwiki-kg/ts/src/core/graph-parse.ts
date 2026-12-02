@@ -12,6 +12,9 @@
  * before they are normalised. Everything else about the order is unchanged.
  */
 
+import { UnadmittedForceError, claimForceOf } from "./claim-force.js";
+import type { Modality, Polarity } from "./claim-force.js";
+
 /**
  * Normalises a relation label the way llama_index's `validate` does, plus a trim.
  *
@@ -69,6 +72,17 @@ export interface Triplet {
   readonly rawRelationType: string;
   readonly objectName: string;
   readonly objectType: string;
+  /**
+   * The FORCE the relation states: `negative` against `positive`, and the modality it does it in
+   * (`core/claim-force.ts`). Absent when the payload said nothing, which is not the same as
+   * `positive`: absence is stored as absence and reads as today's plain assertion (S10).
+   *
+   * Optional rather than defaulted, because a default here would hand the semantic engine an
+   * affirmation the document never made — the fabrication this feature exists to end.
+   */
+  readonly polarity?: Polarity;
+  /** The modality half of the same pair; present exactly when {@link polarity} is. */
+  readonly modality?: Modality;
 }
 
 /**
@@ -114,6 +128,26 @@ function readEntity(value: unknown): { name: string; type: string } | undefined 
 }
 
 /**
+ * One half of a relation's stated force, as the payload left it.
+ *
+ * Three outcomes, and the middle one is why this exists: `undefined` means the key was ABSENT (the
+ * payload stated nothing), a string is what it said, and `null` means the key was present but
+ * carried no readable value — which is refused rather than read as "nothing said".
+ *
+ * @param relation - The parsed `relation` object, when the payload had one.
+ * @param key - `polarity` or `modality`.
+ * @returns The stated value, absence, or `null` for an unreadable one.
+ */
+function forceField(
+  relation: Record<string, unknown> | undefined,
+  key: "polarity" | "modality",
+): string | null | undefined {
+  const value = relation?.[key];
+  if (value === undefined) return undefined;
+  return typeof value === "string" ? value : null;
+}
+
+/**
  * Parses the model's tool-call arguments into validated triplets.
  *
  * Reproduces llama_index's `validate` (a `field_validator` on `triplets`,
@@ -142,45 +176,64 @@ function readEntity(value: unknown): { name: string; type: string } | undefined 
  *   AttributeError)` does.
  */
 export function parseTriplets(argumentsJson: string): Triplet[] {
-  const payload = parseJsonLoosely(argumentsJson);
-  const triplets = asRecord(payload)?.["triplets"];
-  if (!Array.isArray(triplets)) {
+  const tripletList = asRecord(parseJsonLoosely(argumentsJson))?.["triplets"];
+  if (!Array.isArray(tripletList)) {
     return [];
   }
-
   const out: Triplet[] = [];
-  for (const raw of triplets) {
-    const triplet = asRecord(raw);
-    const subject = readEntity(triplet?.["subject"]);
-    const object = readEntity(triplet?.["object"]);
-    const relationType = asString(asRecord(triplet?.["relation"])?.["type"]);
-    if (subject === undefined || object === undefined || relationType === undefined) {
-      continue;
-    }
-
-    const subjectName = subject.name.trim();
-    const objectName = object.name.trim();
-    if (subjectName === "" || objectName === "") {
-      continue;
-    }
-
-    // `_prune_invalid_triplets`: self-references are removed.
-    if (subjectName.toLowerCase() === objectName.toLowerCase()) {
-      continue;
-    }
-
-    out.push({
-      subjectName,
-      subjectType: normalizeEntityType(subject.type),
-      relationType: normalizeRelationType(relationType),
-      // The verb as the model wrote it. Folding is for identity; this is what a
-      // reader is shown and what the database stores as the original predicate (S31).
-      rawRelationType: relationType.trim(),
-      objectName,
-      objectType: normalizeEntityType(object.type),
-    });
+  for (const raw of tripletList) {
+    const triplet = readTriplet(raw);
+    if (triplet !== undefined) out.push(triplet);
   }
   return out;
+}
+
+/**
+ * One entry of a `triplets` array, or `undefined` when it must be DROPPED.
+ *
+ * Every refusal in this module is per ENTRY — a malformed triplet never costs its siblings — and
+ * that is what makes an unreadable force safe to refuse here: `undefined` rather than a claim with
+ * `positive` invented for it (S4, S8).
+ *
+ * @param raw - One element of the payload's `triplets` array, untrusted.
+ * @returns The validated triplet, or `undefined` when it is dropped.
+ */
+function readTriplet(raw: unknown): Triplet | undefined {
+  const triplet = asRecord(raw);
+  const subject = readEntity(triplet?.["subject"]);
+  const object = readEntity(triplet?.["object"]);
+  const relation = asRecord(triplet?.["relation"]);
+  const relationType = asString(relation?.["type"]);
+  if (subject === undefined || object === undefined || relationType === undefined) {
+    return undefined;
+  }
+  let force: { readonly polarity: Polarity; readonly modality: Modality } | undefined;
+  try {
+    force = claimForceOf(forceField(relation, "polarity"), forceField(relation, "modality"));
+  } catch (error) {
+    if (error instanceof UnadmittedForceError) return undefined;
+    throw error;
+  }
+  const subjectName = subject.name.trim();
+  const objectName = object.name.trim();
+  if (subjectName === "" || objectName === "") {
+    return undefined;
+  }
+  // `_prune_invalid_triplets`: self-references are removed.
+  if (subjectName.toLowerCase() === objectName.toLowerCase()) {
+    return undefined;
+  }
+  return {
+    subjectName,
+    subjectType: normalizeEntityType(subject.type),
+    relationType: normalizeRelationType(relationType),
+    // The verb as the model wrote it. Folding is for identity; this is what a
+    // reader is shown and what the database stores as the original predicate (S31).
+    rawRelationType: relationType.trim(),
+    objectName,
+    objectType: normalizeEntityType(object.type),
+    ...(force === undefined ? {} : { polarity: force.polarity, modality: force.modality }),
+  };
 }
 
 /**

@@ -7,6 +7,7 @@
  * or any provider call.
  */
 
+import type { Modality, Polarity } from "./claim-force.js";
 import type { RejectedTriplet } from "./ontology.js";
 
 // ===========================================================================
@@ -53,6 +54,17 @@ export interface ExtractedRelationship {
    * form is all that is known", not "the verb was empty".
    */
   predicate?: string;
+  /**
+   * The force the source stated, as the extraction read it (S4, O2 = A).
+   *
+   * Optional on purpose, and absence is MEANINGFUL: a caller that never had a force (the legacy
+   * in-process path, a hand-built relationship in a test) keeps working and stores a row that
+   * states nothing, which reads exactly as it read before the columns existed (S10). A writer that
+   * cannot READ a stated force refuses the write instead — see `core/claim-force.ts`.
+   */
+  polarity?: Polarity;
+  /** The modality half of the same pair; present exactly when {@link polarity} is. */
+  modality?: Modality;
   description: string;
   confidence: number;
   sourceChunkIndices: number[];
