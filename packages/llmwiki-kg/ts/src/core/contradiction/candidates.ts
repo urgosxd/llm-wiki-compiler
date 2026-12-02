@@ -5,10 +5,17 @@
  *
  * ## The rule, in one sentence
  *
- * Two edges are a candidate when they share the same `fromEntityId` AND the same
- * `type` AND name DIFFERENT `toEntityId` values. Nothing else is required and
- * nothing else is consulted: no allowlist, no cardinality declaration, no
- * confidence threshold.
+ * Two edges are a candidate when they share the same `fromEntityId` AND the same `type` AND either
+ * name DIFFERENT `toEntityId` values, or name the SAME object with an ASSERTED OPPOSITION between
+ * their stored forces. Nothing else is required and nothing else is consulted: no allowlist, no
+ * cardinality declaration, no confidence threshold.
+ *
+ * The second class exists because the first one could not express a denial: `opposed_polarity`
+ * (`core/semantic/guards.ts`) decides `direct_contradiction` for same-subject + same-predicate +
+ * same-OBJECT claims, so a selector that only paired different objects kept the decisive arm
+ * unreachable on a real compile. It is admitted on the STRENGTH OF A DECLARATION — the two rows'
+ * `modality:polarity` pair is one the guard's opposition table lists — never on names, spelling or
+ * similarity, and a row that states no force is not opposed.
  *
  * ## Why this replaces `core/lint/contradiction-pairs.ts`
  *
@@ -71,6 +78,8 @@
  * contradiction re-report and a resolved one come back.
  */
 
+import { opposesStatedForce } from "../semantic/guards.js";
+import type { ClaimForce } from "../claim-force.js";
 import type { ContradictionCandidate, GraphChange, RelationshipEdge } from "./types.js";
 
 /**
@@ -133,7 +142,87 @@ function isIncidentTo(edge: RelationshipEdge, touched: ReadonlySet<string>): boo
 }
 
 /**
+ * The force one edge states, or `undefined` when the row states none.
+ *
+ * Half a pair is treated as no force: the store refuses a half-stated force at the write side
+ * (`core/claim-force.ts`), so a half here can only be a hand-built edge, and completing it would be
+ * the guess this engine does not make.
+ *
+ * @param edge - The projected row.
+ * @returns The force both halves present, or `undefined`.
+ */
+function statedForceOf(edge: RelationshipEdge): ClaimForce | undefined {
+  if (edge.polarity === undefined || edge.modality === undefined) return undefined;
+  return { polarity: edge.polarity, modality: edge.modality };
+}
+
+/**
+ * Whether two edges about ONE object ARE an asserted opposition.
+ *
+ * The criterion, in one sentence: the pair is admitted because a DECLARATION ON THE ROW says the two
+ * assertions oppose — their stored `modality:polarity` pair is one the guard's own opposition table
+ * lists — and nothing is inferred from names, spelling or similarity. That is what makes this
+ * admission precise instead of permissive, and it is why `core/semantic/guards.ts` exports the
+ * lookup rather than this module keeping a second copy of the table.
+ *
+ * A row that states no force is NOT opposed, and it is stated here rather than left to a comparison:
+ * `undefined !== undefined` is false, but so is `undefined !== "negative"`, and a rule written as a
+ * polarity INEQUALITY would admit a pair whose only difference is which side stayed silent.
+ *
+ * @param left - One edge of the pair.
+ * @param right - The other.
+ * @returns `true` only for a pair the opposition table lists.
+ */
+function assertsOpposition(left: RelationshipEdge, right: RelationshipEdge): boolean {
+  const leftForce = statedForceOf(left);
+  const rightForce = statedForceOf(right);
+  if (leftForce === undefined || rightForce === undefined) return false;
+  return opposesStatedForce(leftForce, rightForce);
+}
+
+/**
+ * Whether this visit is the ONE visit of an unordered pair, and whether the pair is admitted.
+ *
+ * Two classes, and they are not symmetric:
+ *
+ * - DIFFERENT objects is the functional-collision shape this module has always retrieved: same
+ *   subject, same predicate, two objects, admitted whoever settles it, visited once by the code-unit
+ *   order of the object ids.
+ * - The SAME object is admitted only for the asserted opposition above — and it has to be, or the
+ *   guard's decisive arm (`opposed_polarity`) can never see the pair it exists to decide. Visited
+ *   once by {@link compareEdges}, which also keeps an edge from pairing with itself.
+ *
+ * @param edge - One edge of the group.
+ * @param peer - The other.
+ * @returns `true` when the pair is admitted and this is its single visit.
+ */
+function visitOfPair(edge: RelationshipEdge, peer: RelationshipEdge): boolean {
+  if (edge.toEntityId !== peer.toEntityId) {
+    return compareCodeUnits(edge.toEntityId, peer.toEntityId) < 0;
+  }
+  return assertsOpposition(edge, peer) && compareEdges(edge, peer) < 0;
+}
+
+/**
+ * The force suffix of one edge, `polarity:modality`, as the key spells it.
+ *
+ * @param edge - The edge.
+ * @returns The stated force, or empty text for a row that states none.
+ */
+function forceSuffixOf(edge: RelationshipEdge): string {
+  const force = statedForceOf(edge);
+  return force === undefined ? "" : `${force.polarity}:${force.modality}`;
+}
+
+/**
  * The pair's stable identity: stack, subject, predicate, and the two objects sorted.
+ *
+ * A pair about ONE object appends both forces, sorted, and that suffix is load-bearing rather than
+ * decoration: `(stack_id, candidate_key)` is the PRIMARY KEY of the verdict store
+ * (`db/migration_contradiction_verdicts.sql`), so two distinct same-object pairs — "required"
+ * against "not required", and "prohibited" against "asserted" — would otherwise share one key and
+ * one of the two verdicts would overwrite the other. Only this class carries the suffix, so every
+ * key written for a different-object pair is byte-identical to what it was before.
  *
  * @param left - One edge of the pair.
  * @param right - The other edge.
@@ -144,7 +233,13 @@ function pairKey(left: RelationshipEdge, right: RelationshipEdge): string {
     compareCodeUnits(left.toEntityId, right.toEntityId) <= 0
       ? [left.toEntityId, right.toEntityId]
       : [right.toEntityId, left.toEntityId];
-  return `${left.stackId}|${left.fromEntityId}|${left.type}|${objectA}|${objectB}`;
+  const base = `${left.stackId}|${left.fromEntityId}|${left.type}|${objectA}|${objectB}`;
+  if (objectA !== objectB) return base;
+  const [forceA, forceB] =
+    compareCodeUnits(forceSuffixOf(left), forceSuffixOf(right)) <= 0
+      ? [forceSuffixOf(left), forceSuffixOf(right)]
+      : [forceSuffixOf(right), forceSuffixOf(left)];
+  return `${base}|${forceA}|${forceB}`;
 }
 
 /**
@@ -186,7 +281,7 @@ function candidatesWithin(
   const candidates: ContradictionCandidate[] = [];
   for (const edge of group) {
     for (const peer of group) {
-      if (compareCodeUnits(edge.toEntityId, peer.toEntityId) >= 0) continue;
+      if (!visitOfPair(edge, peer)) continue;
       const candidate = pairFor(edge, peer, touched);
       if (candidate !== undefined) candidates.push(candidate);
     }
