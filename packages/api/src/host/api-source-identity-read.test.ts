@@ -18,8 +18,9 @@
  * `packages/api/src/parity/host-routes.ts` enumerates the routes it parses and does not read this one,
  * so a green parity suite proves nothing about it. The claim lives ahead of the graph hand-off, and
  * `/stacks` is a graph prefix: a claim that never runs, or one that runs and is then answered by the KG
- * sub-app, would pass a unit test of the handler and be unreachable in the product. So the only
- * reading here is `fetch` against a bound host, and each entry is asserted whole.
+ * sub-app, would pass a unit test of the handler and be unreachable in the product. So every
+ * reading here is a real request against a bound host — `fetch`, or a raw client when the target
+ * must be written verbatim — and each entry is asserted whole.
  *
  * The harness is the family's own (`retraction-harness.ts`), because it boots exactly this listener
  * with the graph app mounted — which is what makes the DECLINE cases meaningful: their control is the
@@ -73,6 +74,14 @@ const UPLOAD = "uploads/9f1c0c7e-0c4e-4f0a-9e1f-1c2b3a4d5e6f/8d2b6a10-6a1f-4f2c-
 
 /** The first identity two Stacks never share. */
 const CROSS_STACK = "notes/b-only.md";
+
+/**
+ * One identity TWO document rows can hold, because `storage_path` is not unique.
+ *
+ * The only uniqueness `stack_documents` carries is `(stack_id, source_hash)`, so re-registering one
+ * source with a changed body leaves two rows under the unchanged string.
+ */
+const AMBIGUOUS = "notes/dup.md";
 
 /** The exact sentence the route fixes for a segment that names no Stack, quoted, never paraphrased. */
 const NOT_A_STACK =
@@ -396,6 +405,39 @@ describe("the published string IS the delete input, for both families (S1, S6)",
 
     await expectPublishedPathDeletes(world, upload);
   });
+
+  it("publishes both rows of a non-unique storage path and the delete refuses with 409", async () => {
+    const world = await startRetractionHost("e8-sources-ambiguous-");
+    // Two document rows, one path, two source hashes: the state the real writer reaches, and the case
+    // the contract doc states (§5.10) with no other coverage. Deliberately NO ledger row for either,
+    // so the `null` ledger members below are part of what is asserted rather than a coincidence.
+    const firstGeneration = await seedDocumentRow(AMBIGUOUS, "hash-first-generation");
+    const secondGeneration = await seedDocumentRow(AMBIGUOUS, "hash-second-generation");
+
+    const sources = sourcesOf(await request(world, sourcesPath(world.stackId)));
+
+    // ONE entry per document row, never one per path: both rows are published under the SAME stored
+    // string, each with a `documentId` of its own. Both rows share the path, so the statement's
+    // tie-break alone decides their order, and that tie-break is the uuid's own order.
+    const [lowerId, higherId] =
+      firstGeneration < secondGeneration
+        ? [firstGeneration, secondGeneration]
+        : [secondGeneration, firstGeneration];
+    expect(sources).toEqual([
+      { documentId: lowerId, storagePath: AMBIGUOUS, sourceIdentity: null, state: null },
+      { documentId: higherId, storagePath: AMBIGUOUS, sourceIdentity: null, state: null },
+    ]);
+
+    // So a published `storagePath` is NOT a promise that its delete succeeds: here the published
+    // string IS the delete input and it names two rows, and the removal route refuses it by name
+    // instead of choosing one. That refusal is the half of this identity the doc asserted alone.
+    const answer = await deleteSource(world, AMBIGUOUS);
+
+    expect(answer.status).toBe(409);
+    expect(answer.body).toEqual({
+      error: { code: "ambiguous_source", message: expect.any(String) },
+    });
+  });
 });
 
 describe("one Stack's listing never carries another Stack's rows (S1)", () => {
@@ -516,7 +558,7 @@ describe("the claim declines every other shape on this prefix (S5)", () => {
     }
   });
 
-  it("declines a bare '?', which no fetch client can send at all", async () => {
+  it("declines a bare '?', which Node 22's fetch strips from the target and Node 24 preserves", async () => {
     const world = await startRetractionHost("e8-sources-empty-query-");
     const path = sourcesPath(world.stackId);
 

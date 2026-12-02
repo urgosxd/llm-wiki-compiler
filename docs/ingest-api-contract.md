@@ -86,7 +86,7 @@ different, larger, `X-API-Key`-shaped API.
 
 ### 2.1 `GRAPH_PATH_PREFIXES`, verbatim, and how the host re-serves a KG path
 
-`packages/api/src/host/server.ts:721-729`:
+`GRAPH_PATH_PREFIXES` in `packages/api/src/host/server.ts` (730-738):
 
 ```ts
 const GRAPH_PATH_PREFIXES = [
@@ -100,7 +100,7 @@ const GRAPH_PATH_PREFIXES = [
 ] as const;
 ```
 
-The predicate that consumes it, `packages/api/src/host/server.ts:731-739`:
+The predicate that consumes it, `isGraphPath` in `packages/api/src/host/server.ts` (741-747):
 
 ```ts
 function isGraphPath(url: string | undefined): boolean {
@@ -1406,9 +1406,9 @@ the KG sub-app exactly as they did before this route existed (§2.1). A URL carr
 (`/stacks/x/sources?limit=5`, and equally the bare `/stacks/x/sources?`) is likewise NOT claimed.
 The test is the literal `?` in the request target, NOT the parsed search: a bare `?` parses to an
 EMPTY search, so a rule that asked whether the search parsed empty would have claimed it, turning a
-`404` the graph app answered into a `200` nobody described. Note that a `fetch` client cannot send
-that shape at all — it serializes the target without the `?` — so a client that must be sure sends
-it verbatim. The `GET` on `/stacks/x/sources/<identity>` is the sharpest of the declines: it is the
+`404` the graph app answered into a `200` nobody described. Node 22's `fetch` serializes the target
+without the trailing `?`, while Node 24 (CI's pin) preserves it — so a client exercising this shape
+must send it verbatim. The `GET` on `/stacks/x/sources/<identity>` is the sharpest of the declines: it is the
 retraction path with a different method, it is answered by the graph app, and it carries that app's
 `access-control-allow-origin: *` (§2.5).
 
