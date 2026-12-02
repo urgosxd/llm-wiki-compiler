@@ -100,6 +100,7 @@ import { isDeclaredMultiValued } from "../semantic/guards.js";
 import type { SemanticConflictAssessment } from "../semantic/types.js";
 import type { JevDecisionClient } from "../jev/types.js";
 import { DEFAULT_MAX_CANDIDATE_PAIRS, selectCandidatePairs } from "./candidates.js";
+import type { DroppedByClass } from "./candidates.js";
 import { selectNodeCandidates } from "./node-candidates.js";
 import type {
   GraphNode,
@@ -222,6 +223,16 @@ export interface CandidateTruncation {
   readonly keptCandidates: number;
   /** How many the ceiling removed — reported, never silently dropped. */
   readonly droppedCandidates: number;
+  /**
+   * What the ceiling removed, BY CLASS, so the number above can be read rather than counted.
+   *
+   * `decidable + undecidable === droppedCandidates` holds by construction. Without it, "we dropped
+   * twelve" cannot be told apart from "we dropped the one pair a declaration could decide", which is
+   * the difference between a bill and a lost contradiction — and the ranked selection
+   * (`selectCandidatePairs`) is what makes `decidable` zero on a bounded run instead of whatever the
+   * key order happened to reach first.
+   */
+  readonly droppedByClass: DroppedByClass;
 }
 
 /** What one run of the engine produced (S16, S17). */
@@ -327,7 +338,13 @@ function gateBySeverity<T extends { readonly assessment: SemanticConflictAssessm
  * @returns A zeroed truncation record carrying that ceiling.
  */
 function nothingTruncated(maxPairs: number): CandidateTruncation {
-  return { maxPairs, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 };
+  return {
+    maxPairs,
+    totalCandidates: 0,
+    keptCandidates: 0,
+    droppedCandidates: 0,
+    droppedByClass: { decidable: 0, undecidable: 0 },
+  };
 }
 
 /**
@@ -716,11 +733,17 @@ function truncationOf(selection: {
   readonly candidates: readonly unknown[];
   readonly totalCandidates: number;
   readonly maxPairs: number;
+  readonly droppedByClass?: DroppedByClass;
 }): CandidateTruncation {
+  const dropped = selection.totalCandidates - selection.candidates.length;
   return {
     maxPairs: selection.maxPairs,
     totalCandidates: selection.totalCandidates,
     keptCandidates: selection.candidates.length,
-    droppedCandidates: selection.totalCandidates - selection.candidates.length,
+    droppedCandidates: dropped,
+    // The NODE pass has no decidable class — a node pair is a class declaration against a class
+    // declaration, and no declaration on a row settles it — so its drop is undecidable by
+    // construction rather than by a default that hides a fact. The edge pass always answers.
+    droppedByClass: selection.droppedByClass ?? { decidable: 0, undecidable: dropped },
   };
 }

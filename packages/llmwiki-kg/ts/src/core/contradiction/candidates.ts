@@ -334,18 +334,93 @@ function compareCandidates(left: ContradictionCandidate, right: ContradictionCan
 }
 
 /**
+ * Whether a DECLARATION marks this candidate decidable, rather than one a model must settle.
+ *
+ * It is the same-object comparison and nothing else: {@link visitOfPair} admits a pair about ONE
+ * object only when the two stored forces are an opposition the guard's table lists, so a candidate
+ * whose endpoints name the same object IS a pair the guard decides (`opposed_polarity`), and one
+ * whose endpoints differ is the functional-collision shape that asks a model. The two facts are the
+ * same fact read from two sides, which is why this is a comparison and not a second predicate.
+ *
+ * @param candidate - One candidate.
+ * @returns `true` for the class the guard decides.
+ */
+function isDeclaredDecidable(candidate: ContradictionCandidate): boolean {
+  return candidate.touchedEdge.toEntityId === candidate.peerEdge.toEntityId;
+}
+
+/**
+ * Orders the candidate set so the decidable pairs come FIRST, then the stated total order (S16).
+ *
+ * ## Why ranking happens before the ceiling
+ *
+ * The ceiling exists to bound what a compile COSTS, never to decide which facts are looked at. With
+ * a key-only order a full window could keep a hundred pairs nobody can decide and drop the one pair
+ * a declaration settles — a lost contradiction dressed as a budget. Ranking first means the ceiling
+ * still bounds the bill and stops choosing the evidence: the pairs that CAN be decided are examined,
+ * and the ones a model must judge fill whatever the ceiling has left.
+ *
+ * The rank is two-valued on purpose: it is not a score, not a confidence and not a cost model. An
+ * undecidable pair is not worth less; it is simply not the pair this repository can settle from the
+ * data it already holds. Inside each rank the order is {@link compareCandidates}, unchanged, so a
+ * graph with no decidable pair orders EXACTLY as it did before this function existed.
+ *
+ * @param left - One candidate.
+ * @param right - The other.
+ * @returns A negative number, zero, or a positive number, as `sort` expects.
+ */
+function compareByDecidability(left: ContradictionCandidate, right: ContradictionCandidate): number {
+  const leftRank = isDeclaredDecidable(left) ? 0 : 1;
+  const rightRank = isDeclaredDecidable(right) ? 0 : 1;
+  if (leftRank !== rightRank) return leftRank - rightRank;
+  return compareCandidates(left, right);
+}
+
+/**
+ * Counts a dropped slice by the class each member belongs to.
+ *
+ * @param dropped - The candidates the ceiling removed, in ranked order.
+ * @returns The two counts, whose sum is the number of dropped candidates.
+ */
+function countByClass(dropped: readonly ContradictionCandidate[]): DroppedByClass {
+  let decidable = 0;
+  for (const candidate of dropped) {
+    if (isDeclaredDecidable(candidate)) decidable += 1;
+  }
+  return { decidable, undecidable: dropped.length - decidable };
+}
+
+/**
+ * What a ceiling removed, BY CLASS.
+ *
+ * A single dropped count is a zero with extra steps: it cannot tell "the cap removed twelve pairs
+ * nobody could decide" from "the cap removed the one pair the guard could". The two numbers below
+ * are those two facts, and `decidable + undecidable` is the `droppedCandidates` total rather than a
+ * second account of it.
+ */
+export interface DroppedByClass {
+  /** Pairs a DECLARATION marks decidable: same subject, same predicate, same object, opposed force. */
+  readonly decidable: number;
+  /** Every other pair: the functional-collision shape, which asks a model rather than a table. */
+  readonly undecidable: number;
+}
+
+/**
  * What one retrieval selected: the candidates the cap admitted, and how many existed (S16).
  *
  * The total is reported alongside the kept list because a cap that says nothing about
- * what it removed is indistinguishable from a neighbourhood that held nothing else.
+ * what it removed is indistinguishable from a neighbourhood that held nothing else — and it now
+ * also says WHICH KIND it removed, for the reason {@link DroppedByClass} gives.
  */
 export interface CandidateSelection {
-  /** The candidates handed to the classifier, sorted by the stated total order. */
+  /** The candidates handed to the classifier, in the RANKED stated order (decidable first). */
   readonly candidates: readonly ContradictionCandidate[];
   /** How many candidates the ordering produced BEFORE the cap. */
   readonly totalCandidates: number;
   /** The cap that was applied; never negative. */
   readonly maxPairs: number;
+  /** What the cap removed, by class. */
+  readonly droppedByClass: DroppedByClass;
 }
 
 /**
@@ -353,9 +428,10 @@ export interface CandidateSelection {
  *
  * @param edges - The retrieved relationship edges, in any order.
  * @param change - The compile's change set, which scopes retrieval to its stack and neighbourhood.
- * @param options - `maxPairs` bounds the output after sorting; defaults to
+ * @param options - `maxPairs` bounds the output after RANKING; defaults to
  * {@link DEFAULT_MAX_CANDIDATE_PAIRS}, and a non-positive value retrieves nothing.
- * @returns The kept candidates in the stated total order, the pre-cap total, and the cap.
+ * @returns The kept candidates in the ranked order, the pre-cap total, the cap, and what it removed
+ *   by class.
  */
 export function selectCandidatePairs(
   edges: readonly RelationshipEdge[],
@@ -365,9 +441,15 @@ export function selectCandidatePairs(
   const touched = new Set(change.touchedEntityIds);
   const ordered = groupsOfStack(edges, change.stackId)
     .flatMap((group) => candidatesWithin(group, touched))
-    .sort(compareCandidates);
+    .sort(compareByDecidability);
   const maxPairs = Math.max(0, options.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
-  return { candidates: ordered.slice(0, maxPairs), totalCandidates: ordered.length, maxPairs };
+  const kept = ordered.slice(0, maxPairs);
+  return {
+    candidates: kept,
+    totalCandidates: ordered.length,
+    maxPairs,
+    droppedByClass: countByClass(ordered.slice(maxPairs)),
+  };
 }
 
 /**

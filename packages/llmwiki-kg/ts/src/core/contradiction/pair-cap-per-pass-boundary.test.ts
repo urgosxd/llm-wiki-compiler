@@ -108,6 +108,7 @@ describe("the ceiling is per pass, not per run (S3)", () => {
       totalCandidates: NODE_CANDIDATES,
       keptCandidates: 3,
       droppedCandidates: NODE_CANDIDATES - 3,
+      droppedByClass: { decidable: 0, undecidable: NODE_CANDIDATES - 3 },
     });
   });
 
@@ -120,12 +121,14 @@ describe("the ceiling is per pass, not per run (S3)", () => {
       totalCandidates: EDGE_CANDIDATES,
       keptCandidates: EDGE_CANDIDATES,
       droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
     });
     expect(result.nodeTruncation).toEqual({
       maxPairs: 500,
       totalCandidates: NODE_CANDIDATES,
       keptCandidates: NODE_CANDIDATES,
       droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
     });
   });
 

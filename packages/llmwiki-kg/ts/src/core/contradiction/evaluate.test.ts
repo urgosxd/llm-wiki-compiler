@@ -83,7 +83,13 @@ describe("runContradictionEngine: the switch comes before everything (S10)", () 
     const results = await runContradictionEngine({ change: CHANGE, source }, { config, client, model: MODEL });
 
     expect(results.assessments).toEqual([]);
-    expect(results.truncation).toEqual({ maxPairs: 200, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 });
+    expect(results.truncation).toEqual({
+      maxPairs: 200,
+      totalCandidates: 0,
+      keptCandidates: 0,
+      droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
+    });
     expect(results.suppressedCandidates).toBe(0);
     expect(client.requests).toEqual([]);
     expect(source.calls).toBe(0);
@@ -172,7 +178,13 @@ describe("evaluateCandidates: the ceiling and the free neighbourhood (S9, S12)",
 
     // No edge, so nothing was retrieved, asked about or truncated.
     expect(results.assessments).toEqual([]);
-    expect(results.truncation).toEqual({ maxPairs: 200, totalCandidates: 0, keptCandidates: 0, droppedCandidates: 0 });
+    expect(results.truncation).toEqual({
+      maxPairs: 200,
+      totalCandidates: 0,
+      keptCandidates: 0,
+      droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
+    });
     expect(client.requests).toEqual([]);
   });
 

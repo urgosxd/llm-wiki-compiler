@@ -176,3 +176,110 @@ describe("the class the change must leave alone", () => {
     expect(selection.candidates[0]?.key).toBe(`${FIXTURE_STACK}|ent-ada|uses|obj-postgres|obj-redis`);
   });
 });
+
+/** The object the opposed pair is about; it sorts AFTER the fan-out's objects on purpose. */
+const LATE_OBJECT = "zzz-redis";
+
+/** One row about {@link LATE_OBJECT} with the force it states. */
+function lateRow(id: string, polarity: "positive" | "negative"): RelationshipEdge {
+  return { ...fixtureEdge(id, "REQUIERE", LATE_OBJECT, SUBJECT), polarity, modality: "required" };
+}
+
+/** `count` edges of one type leaving the subject toward DISTINCT objects, stating no force. */
+function fanOut(count: number): readonly RelationshipEdge[] {
+  return Array.from({ length: count }, (_, index) =>
+    fixtureEdge(`f${String(index)}`, "REQUIERE", `obj-${String(index).padStart(3, "0")}`, SUBJECT),
+  );
+}
+
+/** The engine's configuration with an explicit pair ceiling. */
+function cappedAt(maxPairs: number): ReturnType<typeof parseContradictionEngineConfig> {
+  return parseContradictionEngineConfig({
+    LLMWIKI_CONTRADICTION_ENGINE: "1",
+    LLMWIKI_CONTRADICTION_MAX_PAIRS: String(maxPairs),
+  });
+}
+
+/** Whether one assessment judged two claims about the SAME object. */
+function aboutOneObject(assessment: { readonly candidate: { readonly touchedEdge: RelationshipEdge; readonly peerEdge: RelationshipEdge } }): boolean {
+  return assessment.candidate.touchedEdge.toEntityId === assessment.candidate.peerEdge.toEntityId;
+}
+
+/**
+ * Runs the engine over `edges` under an explicit ceiling and reports what was admitted and dropped.
+ *
+ * @param edges - The neighbourhood retrieval would read.
+ * @param maxPairs - The ceiling to configure.
+ * @returns The selection, the run result and the vendor request count.
+ */
+async function runCapped(edges: readonly RelationshipEdge[], maxPairs: number): Promise<{
+  readonly keys: readonly string[];
+  readonly assessments: Awaited<ReturnType<typeof runContradictionEngine>>["assessments"];
+  readonly truncation: Awaited<ReturnType<typeof runContradictionEngine>>["truncation"];
+  readonly vendorCalls: number;
+}> {
+  const change = changeFor([SUBJECT], edges.length);
+  const selection = selectCandidatePairs(edges, change, { maxPairs });
+  const answers = Array.from({ length: selection.candidates.length }, () => contradictionAnswer(0.9));
+  const client = scriptedJevClient(answers);
+  const result = await runContradictionEngine(
+    { change, source: sourceOf(edges) },
+    { config: cappedAt(maxPairs), client, model: FIXTURE_MODEL },
+  );
+  return {
+    keys: selection.candidates.map((candidate) => candidate.key),
+    assessments: result.assessments,
+    truncation: result.truncation,
+    vendorCalls: client.requests.length,
+  };
+}
+
+describe("the ceiling must not decide what is examined", () => {
+  it("keeps the pair a declaration marks decidable ahead of a full window of others", async () => {
+    // Fourteen different-object pairs whose keys sort BEFORE the opposed pair about `zzz-redis`
+    // (six inside the fan-out, eight crossing it), and a ceiling of three: a key-sorted window keeps
+    // the three lowest and loses the one pair the guard can decide — a lost contradiction, not a
+    // bound on cost.
+    const edges = [...fanOut(4), lateRow("d-required", "positive"), lateRow("d-not-required", "negative")];
+    const run = await runCapped(edges, 3);
+    expect(run.truncation.totalCandidates).toBe(15);
+    expect(run.keys).toHaveLength(3);
+    const decided = run.assessments.filter(aboutOneObject);
+    expect(decided).toHaveLength(1);
+    expect(decided[0]?.assessment.explanation).toContain("opposed_polarity");
+    // Every admitted pair was asked about, the rescued one included.
+    expect(run.vendorCalls).toBe(3);
+  });
+
+  it("attributes what the ceiling removed to the class it removed", async () => {
+    const edges = [...fanOut(4), lateRow("d-required", "positive"), lateRow("d-not-required", "negative")];
+    const run = await runCapped(edges, 3);
+    expect(run.truncation.droppedCandidates).toBe(12);
+    // The rescue is visible: a decidable pair was NOT dropped, and the four that were are named
+    // as the class they belong to instead of being one unattributed number.
+    expect(run.truncation.droppedByClass).toEqual({ decidable: 0, undecidable: 12 });
+  });
+
+  it("earns its zero when nothing was dropped", async () => {
+    const edges = [...fanOut(4), lateRow("d-required", "positive"), lateRow("d-not-required", "negative")];
+    const run = await runCapped(edges, 50);
+    expect(run.truncation).toEqual({
+      maxPairs: 50,
+      totalCandidates: 15,
+      keptCandidates: 15,
+      droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
+    });
+  });
+});
+
+describe("the different-object class, byte for byte", () => {
+  it("keeps its old keys and its old order", () => {
+    const selection = selectCandidatePairs(fanOut(3), changeFor([SUBJECT]));
+    expect(selection.candidates.map((candidate) => candidate.key)).toEqual([
+      `${FIXTURE_STACK}|${SUBJECT}|REQUIERE|obj-000|obj-001`,
+      `${FIXTURE_STACK}|${SUBJECT}|REQUIERE|obj-000|obj-002`,
+      `${FIXTURE_STACK}|${SUBJECT}|REQUIERE|obj-001|obj-002`,
+    ]);
+  });
+});
