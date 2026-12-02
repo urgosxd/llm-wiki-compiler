@@ -48,6 +48,9 @@ const { literal, namedNode, quad } = DataFactory;
 /** The rule id as a consumer spells it: a literal, so a rename fails here by value. */
 const RULE = "kg.relationship-required-missing";
 
+/** The rule an EXCEEDED maximum carries, which is its own id and never the one above. */
+const EXCEEDED = "kg.relationship-max-count-exceeded";
+
 /** A9's id, which a cardinality result must never carry. */
 const DOMAIN_RANGE = "kg.relationship-domain-range";
 
@@ -193,12 +196,12 @@ describe("S2 — a declared maximum, and a declared type with no requirement at 
     });
 
     // MENTIONS is declared and carries no requirement, so its edge is not a constraint: the only
-    // finding is the maximum the use case exceeded.
-    expect(outcome.findings.map((finding) => finding.rule)).toEqual([RULE]);
+    // finding is the maximum the use case exceeded, reported as an EXCESS under its own rule and in
+    // a sentence that states the counts instead of prescribing the remedy.
+    expect(outcome.findings.map((finding) => finding.rule)).toEqual([EXCEEDED]);
     expect(outcome.findings[0]?.message).toBe(
-      'entity "checkout" of type USE_CASE carries 2 relationships of type "REQUIRES", above the ' +
-        'maximum of 1 the ontology declares for USE_CASE: remove a relationship, or correct the ' +
-        'declared "maxCount"',
+      'entity "checkout" of type USE_CASE asserts 2 relationships of type "REQUIRES", which is ' +
+        '1 more than the maximum of 1 the ontology declares for USE_CASE',
     );
   });
 });

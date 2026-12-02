@@ -35,18 +35,18 @@
  * ## Why the rule registry is ONE total map, and what it no longer decides
  *
  * `RULE_ANCHORS` is `Readonly<Record<RuleId, RuleAnchor>>`, keyed by the detectors' own exported
- * rule constants — ALL THIRTEEN of them, which is every rule this package's lint can fire, the three
+ * rule constants — ALL FOURTEEN of them, which is every rule this package's lint can fire, the four
  * the shapes engine raises included — so a rule added to that union without an entry here is a
  * COMPILE error. The union is hand-written, so that error only covers a rule somebody thought to
  * add to it; the runtime half is a test that derives the exported `KG_*_RULE` constants from the
- * package's own sources and requires this registry's key set to be exactly them, so a FOURTEENTH
+ * package's own sources and requires this registry's key set to be exactly them, so a FIFTEENTH
  * rule nobody registers fails loudly instead of refusing a served finding at runtime (S3).
  *
  * What the map does NOT do any more is decide whether an acceptance is possible. The store is keyed
  * by finding id and scoped by Stack (S1), so acceptance does not need a row to land on and every
  * rule the lint can fire is accept-capable. The entry therefore keeps its other job: it is the
  * record of which row anchor a rule would have needed, so a refusal can name a concrete anchor and
- * a reader can see why nine of the thirteen have none. The FOUR `rowAnchored` rules keep one
+ * a reader can see why ten of the fourteen have none. The FIVE `rowAnchored` rules keep one
  * CONSEQUENCE and no longer a precondition: their subjects are display NAMES that more than one row of
  * the Stack may carry, so this surface counts the rows that carry it and, when there are several,
  * says in the answer that the acceptance covers only the occurrence the finding names. The count
@@ -109,6 +109,7 @@ import {
 } from "../core/lint/type-consistency.js";
 import {
   KG_RELATIONSHIP_CYCLE_RULE,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE,
   KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
@@ -178,7 +179,7 @@ export interface RuleAnchor {
 }
 
 /**
- * The rule ids the anchor registry classifies: all THIRTEEN rules the lint can fire.
+ * The rule ids the anchor registry classifies: all FOURTEEN rules the lint can fire.
  *
  * Written as the rule constants' own literal types rather than as `string`, because that is what
  * makes {@link RULE_ANCHORS} a total record: a rule added to this union without an entry below is a
@@ -194,6 +195,7 @@ export type RuleId =
   | typeof KG_MISSING_RELATION_RULE
   | typeof KG_RELATIONSHIP_DOMAIN_RANGE_RULE
   | typeof KG_RELATIONSHIP_REQUIRED_MISSING_RULE
+  | typeof KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE
   | typeof KG_RELATIONSHIP_UNATTRIBUTED_RULE
   | typeof KG_RELATIONSHIP_CYCLE_RULE
   | typeof KG_TYPE_UNDECLARED_RULE
@@ -221,6 +223,11 @@ export type RuleId =
  * the NAME of the entity that does not carry the count its own ontology requires, which
  * `ontology_entities` rows carry — a row anchor like the orphan rule's, because what the finding
  * names is a stored entity rather than a pair, a path or the declaration.
+ * `kg.relationship-max-count-exceeded` names the SAME kind of thing — the entity that asserted more
+ * edges than its ontology permits, resolved at `core/rdf/validate.ts` from the projection's own
+ * entity names for a max-count result exactly as for a min-count one — so it takes its sibling's
+ * anchor. Only the SENTENCE differs (an excess, in `core/rdf/rules.ts`'s `maxCountExceededSentence`),
+ * and an anchor is about which rows a subject names, never about which fact the sentence states.
  * `kg.semantic-contradiction`'s subject is the PAIR
  * key of two stored assertions the semantic classifier judged contradictory — two rows, not one, so
  * no single relationship row carries it.
@@ -273,6 +280,11 @@ export const RULE_ANCHORS: Readonly<Record<RuleId, RuleAnchor>> = {
     rowAnchored: true,
     anchor: "an entity name that ontology_entities rows carry",
     why: "the subject is the entity's stored name, which more than one row of the Stack may carry, so the answer counts the rows that carry it",
+  },
+  [KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE]: {
+    rowAnchored: true,
+    anchor: "an entity name that ontology_entities rows carry",
+    why: "the subject is the same stored entity name its sibling names — the rule reports an EXCESS on that entity rather than a shortfall, which changes the sentence and not the rows that carry the name — so the answer counts those rows exactly as the sibling's does",
   },
   [KG_RELATIONSHIP_UNATTRIBUTED_RULE]: {
     rowAnchored: false,

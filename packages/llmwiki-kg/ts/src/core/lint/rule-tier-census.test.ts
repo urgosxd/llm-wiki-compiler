@@ -29,13 +29,13 @@
  *
  * A constant can still drift from an emitted finding if a builder stops consuming it, so each of the
  * eleven rows is ALSO compared against a real finding: the pure builders A9, the shapes adapter and
- * the cardinality rule publish, A6's builder over a pair that needs no store to name, the four rules
- * a stored fixture provokes, the entity state the orphan detector's second rule reports over a
- * refused edge, and the contradiction rule's own finding. Ten of the eleven rows are declared by
- * their own constants; the eleventh is the contradiction rule, whose severity and threat are DERIVED
+ * the two cardinality rules publish, A6's builder over a pair that needs no store to name, the four
+ * rules a stored fixture provokes, the entity state the orphan detector's second rule reports over a
+ * refused edge, and the contradiction rule's own finding. Eleven of the twelve rows are declared by
+ * their own constants; the twelfth is the contradiction rule, whose severity and threat are DERIVED
  * from the model's band and confidence rather than written down, so its row is read from the finding
  * its own builder composes — `findingOf`, the same function production calls for every pair the gate
- * keeps — and asserted here beside the ten.
+ * keeps — and asserted here beside the eleven.
  */
 import { threatOf } from "@repo/foundation";
 import type { Threat } from "@repo/foundation";
@@ -53,6 +53,10 @@ import {
   KG_RELATIONSHIP_DOMAIN_RANGE_SEVERITY,
   KG_RELATIONSHIP_DOMAIN_RANGE_THREAT,
   KG_RELATIONSHIP_DOMAIN_RANGE_TIER,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_SEVERITY,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_THREAT,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_TIER,
   KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_REQUIRED_MISSING_SEVERITY,
   KG_RELATIONSHIP_REQUIRED_MISSING_THREAT,
@@ -62,6 +66,7 @@ import {
   KG_RELATIONSHIP_UNATTRIBUTED_THREAT,
   KG_RELATIONSHIP_UNATTRIBUTED_TIER,
   relationshipDomainRangeFinding,
+  maxCountExceededFinding,
   requiredRelationshipMissingFinding,
   unattributedResultFinding,
 } from "../rdf/rules.js";
@@ -125,7 +130,7 @@ const DECLARATION = {
   acyclicRelationshipTypes: [TYPE],
 };
 
-/** The eleven rules the census covers, each id named by the constant its own module exports. */
+/** The twelve rules the census covers, each id named by the constant its own module exports. */
 const ALL_RULES: readonly string[] = [
   KG_MISSING_RELATION_RULE,
   KG_ONTOLOGY_ACYCLICITY_RULE,
@@ -133,6 +138,7 @@ const ALL_RULES: readonly string[] = [
   KG_ORPHAN_ENTITY_REJECTED_ONLY_RULE,
   KG_RELATIONSHIP_CYCLE_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE,
   KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
   KG_SEMANTIC_CONTRADICTION_RULE,
@@ -164,8 +170,7 @@ function declared(severity: KgSeverity, tier: KgTier, threat: Threat | undefined
 }
 
 /**
- * Nine rules, each row read from that rule's own module, plus the contradiction rule read below.
- *
+ * Eleven rules, each row read from that rule's own module, plus the contradiction rule read below. *
  * Nothing here is typed twice: the key is the rule-id constant and the values are the severity,
  * tier and threat constants the finding builder spreads, so a rule whose builder changed one of
  * them would report a different row than this table states.
@@ -200,6 +205,11 @@ const CENSUS: Readonly<Record<string, CensusEntry>> = {
     KG_RELATIONSHIP_DOMAIN_RANGE_SEVERITY,
     KG_RELATIONSHIP_DOMAIN_RANGE_TIER,
     KG_RELATIONSHIP_DOMAIN_RANGE_THREAT,
+  ),
+  [KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE]: declared(
+    KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_SEVERITY,
+    KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_TIER,
+    KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_THREAT,
   ),
   [KG_RELATIONSHIP_REQUIRED_MISSING_RULE]: declared(
     KG_RELATIONSHIP_REQUIRED_MISSING_SEVERITY,
@@ -248,14 +258,14 @@ function contradictionFinding(): KgFinding {
 }
 
 /**
- * The whole table: the ten declared rows, plus the row read from the contradiction rule.
+ * The whole table: the eleven declared rows, plus the row read from the contradiction rule.
  *
  * The added rule's row is read from the finding its builder composed rather than from a constant
  * because the rule derives its severity and threat from the judgement it was handed. It is not a
  * literal either: the row in this table is what the rule emitted, and the expectation about it is
  * asserted beside the ten.
  *
- * @returns The eleven rows, keyed by rule id.
+ * @returns The twelve rows, keyed by rule id.
  */
 function censusRows(): Readonly<Record<string, CensusEntry>> {
   const added = contradictionFinding();
@@ -290,6 +300,27 @@ function requiredPairFinding(): KgFinding {
     requirement: { entityType: "SERVICE", relationshipType: TYPE, minCount: 1 },
     observed: 0,
   });
+}
+
+/**
+ * The maximum-exceeded rule's finding over one entity that asserts too many, built from literals.
+ *
+ * The declared bound and the observed count are BOTH stated here, because they are the two numbers
+ * the rule's sentence has to name: an excess read off a guess would pass a test that only checked
+ * the rule id.
+ *
+ * @returns The rule's finding for one entity asserting two edges where one is the maximum.
+ */
+function exceededPairFinding(): KgFinding {
+  return maxCountExceededFinding(
+    {
+      entityName: "service a",
+      entityType: "SERVICE",
+      requirement: { entityType: "SERVICE", relationshipType: TYPE, minCount: 1, maxCount: 1 },
+      observed: 2,
+    },
+    1,
+  );
 }
 
 /**
@@ -351,8 +382,8 @@ function untieredRules(rows: Readonly<Record<string, CensusEntry>>): readonly st
     .sort();
 }
 
-describe("the KG rule census — eleven rules, each row read from the code that emits it", () => {
-  it("covers exactly the eleven rules, and pins every column of the table", async () => {
+describe("the KG rule census — twelve rules, each row read from the code that emits it", () => {
+  it("covers exactly the twelve rules, and pins every column of the table", async () => {
     const rows = censusRows();
     expect(Object.keys(rows).sort()).toEqual([...ALL_RULES].sort());
     // The table stated as counts, one column at a time: a SEVERITY, TIER or THREAT that moved in ANY
@@ -366,30 +397,34 @@ describe("the KG rule census — eleven rules, each row read from the code that 
       ).length;
     // The merged truth of the census, one column at a time, now that every deterministic rule
     // DECLARES its tier (`rule-catalog.ts`). A threat count is still a count of declarations, and
-    // after this change it is a count over the whole table: HIGH holds the two producers whose
-    // remedy needs a human ruling before a run may proceed (the unmet declared requirement and the
-    // semantic contradiction), MEDIUM holds the five that report a graph denying its own model or a
-    // structural check that cannot run (a cycle in an acyclic type, an undeclared type, an
-    // out-of-domain edge, an entity whose only edges were refused, and the missing acyclicity
-    // declaration), and LOW holds the four that assert nothing false — the two observations of
-    // absence, the declaration ahead of the corpus, and the projection's own coverage diagnostic.
-    // Every row was moved by the constant its rule exports, and read back from the table.
-    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([2, 5, 4]);
+    // after this change it is a count over the whole table: HIGH holds the THREE producers whose
+    // remedy needs a human ruling before a run may proceed (an unmet declared requirement, an
+    // exceeded declared maximum, and the semantic contradiction), MEDIUM holds the five that report
+    // a graph denying its own model or a structural check that cannot run (a cycle in an acyclic
+    // type, an undeclared type, an out-of-domain edge, an entity whose only edges were refused, and
+    // the missing acyclicity declaration), and LOW holds the four that assert nothing false — the
+    // two observations of absence, the declaration ahead of the corpus, and the projection's own
+    // coverage diagnostic.
+    // Every row was moved by the constant its rule exports, and read back from the table. The
+    // population moved DELIBERATELY by exactly one finding in each of the three counters below
+    // (HIGH 2 -> 3, error 2 -> 3, deterministic 10 -> 11), and no other counter moved: one new
+    // deterministic HIGH is the whole of the change.
+    expect([count("HIGH"), count("MEDIUM"), count("LOW")]).toEqual([3, 5, 4]);
     expect(untieredRules(rows)).toEqual(UNTIERED_RULES);
-    // The fifth `warning` is `kg.orphan-entity-rejected-only`: an orphan is an observation and
+    // The sixth `warning` is `kg.orphan-entity-rejected-only`: an orphan is an observation and
     // stays `info`, while an entity whose every edge the ontology refused is a connection the
     // graph claims and its own declaration denies.
-    expect([count("error"), count("warning"), count("info")]).toEqual([2, 5, 4]);
+    expect([count("error"), count("warning"), count("info")]).toEqual([3, 5, 4]);
     expect([count("deterministic"), count("provider-judgement"), count("derived-view")]).toEqual([
-      10, 1, 0,
+      11, 1, 0,
     ]);
   });
 
   it("names every producer of the blocking class, and no other", async () => {
     const rows = censusRows();
-    // S3: the blocking class is reachable only where a rule WROTE it, and TWO rules write it. This
+    // S3: the blocking class is reachable only where a rule WROTE it, and THREE rules write it. This
     // is the assertion that must not pass by accident: it names the producers rather than counting
-    // them, so a third HIGH producer reappearing fails here by NAME even when the counts above still
+    // them, so a fourth HIGH producer reappearing fails here by NAME even when the counts above still
     // add up. `kg.ontology-acyclicity-undeclared` was a candidate for the class and was NOT promoted:
     // in this system `HIGH` refuses an ingest, and its remedy is not in the document being ingested
     // (see that constant's doc). `kg.relationship-cycle` was another producer until `main` demoted
@@ -399,7 +434,11 @@ describe("the KG rule census — eleven rules, each row read from the code that 
         .filter(([, row]) => row.threat === "HIGH")
         .map(([rule]) => rule)
         .sort(),
-    ).toEqual([KG_RELATIONSHIP_REQUIRED_MISSING_RULE, KG_SEMANTIC_CONTRADICTION_RULE]);
+    ).toEqual([
+      KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE,
+      KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
+      KG_SEMANTIC_CONTRADICTION_RULE,
+    ]);
     expect(CENSUS[KG_RELATIONSHIP_CYCLE_RULE]?.threat).toBe("MEDIUM");
   });
 
@@ -418,8 +457,9 @@ describe("the KG rule census — eleven rules, each row read from the code that 
 });
 
 describe("the census as observed — every builder and a real lint agree with their own rows", () => {
-  it("reports the five builders' rows unchanged, including the pair A6 states without a store", () => {
+  it("reports the six builders' rows unchanged, including the pair A6 states without a store", () => {
     expect(entryOf(requiredPairFinding())).toEqual(CENSUS[KG_RELATIONSHIP_REQUIRED_MISSING_RULE]);
+    expect(entryOf(exceededPairFinding())).toEqual(CENSUS[KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE]);
     expect(entryOf(cycleFinding(TYPE, ["a", "b", "a"]))).toEqual(CENSUS[KG_RELATIONSHIP_CYCLE_RULE]);
     expect(
       entryOf(

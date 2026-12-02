@@ -158,9 +158,10 @@ describe("the KG tier axis — the catalogue is total, and the two engines canno
     const classified = [...DETERMINISTIC_RULE_IDS, ...SEMANTIC_RULE_IDS].sort();
     expect(classified).toEqual(Object.keys(RULE_ANCHORS).sort());
     expect(new Set(classified).size).toBe(classified.length);
-    // The counts this assignment is reported with: nine deterministic ids and three semantic ones at
-    // the base, plus the rejected-only state the merge brought in.
-    expect(DETERMINISTIC_RULE_IDS).toHaveLength(10);
+    // The counts this assignment is reported with: ten deterministic ids and three semantic ones at
+    // the base, plus the rejected-only state the merge brought in and the maximum-exceeded state
+    // that split the cardinality adapter's one rule in two.
+    expect(DETERMINISTIC_RULE_IDS).toHaveLength(11);
     expect(SEMANTIC_RULE_IDS).toHaveLength(3);
   });
 
