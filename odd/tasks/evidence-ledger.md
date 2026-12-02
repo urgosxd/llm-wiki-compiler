@@ -96,9 +96,11 @@ An implementer's own reproduction is a **rehearsal**: it knows exactly which lin
 reproduction is **co-designed with the claim**. The citable form is a **verifier reproducing it in a
 scratch worktree at the pinned base, with only the committed test file overlaid**.
 Reproduce it as: an independent verifier, in a
-scratch worktree at **`6d3a8339`**, with **only `test/services/ingest-job-lint-by-dimension.test.ts`**
-overlaid from **`92cffbfc`**; reds at **`:211 :270 :403 :472`** plus the key-set pin at **`:516`**;
-**5 failed, 7 passed, exit 1** - the verifier's numbers, not the implementer's.
+scratch worktree at **`6d3a8339`** (pinned: it is in `main`'s ancestry and therefore cannot be
+rewritten by a rebase of this branch), with **only
+`test/services/ingest-job-lint-by-dimension.test.ts`** overlaid from **`92cffbfc`**; reds at
+**`:211 :270 :403 :472`** plus the key-set pin at **`:516`**; **5 failed, 7 passed, exit 1** - the
+verifier's numbers, not the implementer's.
 
 Future sequence evidence requires that form. The implementer's own attempt counts only as a
 rehearsal.
