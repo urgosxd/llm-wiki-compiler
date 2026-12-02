@@ -62,6 +62,16 @@ export interface StoredRowCounts {
 const hosts: HostHandle[] = [];
 const roots: string[] = [];
 
+/**
+ * The REAL `fetch`, taken at module load, before any suite can install a provider double.
+ *
+ * `installFetchStub` replaces the global with a double that answers two provider paths and 404s
+ * everything else, so a request to the host under test sent through the global is answered by the
+ * double instead of by the listener. Capturing the reference here keeps the two wires apart for
+ * every suite that reuses this harness, including the ones that ingest first.
+ */
+const WIRE_FETCH = globalThis.fetch;
+
 /** The Stack `useStackEnv` installed; a suite cannot run without one. */
 function retractionStackId(): string {
   const id = process.env["AKS_STACK_ID"];
@@ -194,7 +204,7 @@ export async function deleteSource(
   identity: string,
   apiKey?: string,
 ): Promise<WireAnswer> {
-  const res = await fetch(
+  const res = await WIRE_FETCH(
     `${world.origin}/stacks/${world.stackId}/sources/${encodeURIComponent(identity)}`,
     {
       method: "DELETE",

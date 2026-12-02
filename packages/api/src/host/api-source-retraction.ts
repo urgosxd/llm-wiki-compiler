@@ -59,6 +59,7 @@ import type { IngestJob } from "@repo/wiki/job-types";
 import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
 import { forgetExtractedChunkLedger } from "../../../llmwiki-kg/ts/src/core/chunk-ledger-invalidation.js";
 import { forgetDocumentRows } from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
+import { markSourceRetracted } from "../../../wiki/src/dimensions/wiki/source-documents-store.js";
 import { bindStack } from "../../../wiki/src/utils/embeddings-tenant.js";
 import { passesOriginPolicy } from "./api.js";
 import type { ApiDeps } from "./api.js";
@@ -291,6 +292,12 @@ async function attemptRemoval(
   // whose hashes survive its document rows comes back with an empty graph.
   await forgetExtractedChunkLedger(forgetHandle(tx), target.stackId, target.identity);
   await forgetDocumentRows(forgetHandle(tx), target.stackId, target.identity);
+  // The wiki dimension keeps its OWN row for this source, and `listSourceDocuments` is what the
+  // public `wiki_status` and `lint_wiki` reads list their sources from. Deleting the graph rows
+  // alone left that row live, so the source the request removed was still reported as one of the
+  // Stack's sources. This is that dimension's own mark, on the SAME transaction: the row stays (a
+  // retracted source and a never-ingested one must stay distinguishable) and stops being listed.
+  await markSourceRetracted(tx, target.stackId, target.identity);
   const job = registry.create(target.identity, new Date(), target.stackId);
   await saveIngestJob(tx, target.stackId, job);
   return { kind: "deleted", job };
