@@ -10,6 +10,13 @@ Status of the doctrine in §3 and the door in §4: recorded in `docs/contradicti
 and **not implemented** — `docs/contradiction-false-positives.md:68` (`Not implemented in the
 claim-force slice`) and `:131` (`The next slice (registered, NOT sized)`).
 
+**Q1 is CLOSED, by human decision, on evidence:** the panel's side has no published schema and no
+generated client — its types are hand-written mirrors and its payload enters by cast — so there was
+nothing there to resolve, and our artifact stays untouched (§5, Q1). Anchors: every
+citation this document carried before the two-door correction is resolved against commit `3ea33547`,
+not against current `main`; anchors added by that correction are resolved against the branch head
+`6d3a8339` (`feat/source-retracted-observable`), the tree they were read in.
+
 ## 1. What the wire offers today (verified, not recalled)
 
 ### 1.1 The contradictions member, per dimension
@@ -119,21 +126,53 @@ and not success — a re-ingest of identical content wrote nothing and journalle
 - `omittedCount` (a page's or the reported list's) and `omittedQuestions` (the questions bound's)
   are two measurements of two lists, never one number (`types.ts:617-626`).
 
-### 1.6 The surface the wire does NOT offer: the published OpenAPI lags
+### 1.6 The standing of our published OpenAPI artifact: it lags a hand-written client too
 
-A client typed against `docs/openapi/ingest.openapi.json` cannot see most of §1.1-§1.2.
-`JobLintState` is documented there with exactly five required members —
-`verdict`, `findingsByThreat`, `findingCount`, `untieredCount`, `blocked`
-(`docs/openapi/ingest.openapi.json:1824`, required list at `:1829-1835`) — and `IngestJob.lint`
-points at that schema (`docs/openapi/ingest.openapi.json:1949-1953`). `byDimension`,
-`findingsByDimension`, `lintRuns`, `steps` and `contradictions` are absent from the artifact, while
-present on the TypeScript record (`types.ts:1023`, `:1071`, `:1141`, `:866`, `:541`).
+`JobLintState` in `docs/openapi/ingest.openapi.json` declares exactly five members —
+`verdict`, `findingsByThreat`, `findingCount`, `untieredCount`, `blocked` (schema at
+`docs/openapi/ingest.openapi.json:1824`, required list at `:1829-1835`) — and `IngestJob.lint` points
+at that schema (`docs/openapi/ingest.openapi.json:1949-1953`). Those five are its whole property set
+(`:1827-1834`), not a required subset of a larger one.
 
-The artifact is also not a source of truth for where members live: its own `x-source` pointers do
-not resolve in this tree — `docs/openapi/ingest.openapi.json:1897` names
-`packages/wiki/src/services/ingest/jobs/types.ts:321` for `IngestJob`, which is declared at
-`types.ts:1305`. Read the TypeScript record, not the pointer. Whether the artifact gap matters to
-this panel is an open question, not a plan decision (§5, Q1).
+The three counts this section rests on, counted on each side rather than recalled:
+
+| side | `JobLintState` members declared | where |
+|---|---|---|
+| **our artifact** | **5** — the five named above | `docs/openapi/ingest.openapi.json:1829-1835`, properties `:1827-1834` |
+| **our record** | **9** on the interface itself — the same five plus `byDimension?`, `findingsByDimension?`, `unstampedCount?`, `lintRuns?` — and it inherits `steps?` from `JobLintSteps` | `types.ts:916`, members at `:925`, `:946`, `:955`, `:977`, `:986`, `:1023`, `:1071`, `:1083`, `:1141`; inherited `steps?` at `:866` |
+| **the panel's hand-written mirror** | **9** — the same nine members, with `untieredCount` optional there and required here, and no `steps` | measured in the panel's repository; this file does not read it (Log, L5) |
+
+So the artifact is not merely lagging OUR record: it declares five members where a client in another
+repository hand-wrote nine. `byDimension`, `findingsByDimension`, `lintRuns`, `steps` and
+`contradictions` are absent from the artifact entirely while present on our record (`types.ts:1023`,
+`:1071`, `:1141`, `:866`, `:541`). An artifact a hand-written client has already overtaken is not
+the contract of record — which is the fact §5 Q1 rests on, and a fact about this artifact's standing
+here rather than a statement about that client.
+
+**And it may be STRICTER THAN REALITY, which is the half that matters more.** The panel side read our
+durability record on its own and made the point; it is their finding about our artifact, not a
+preference of ours. `wiki.ingest_job.payload` is a whole-snapshot JSONB written on each transition
+(`packages/wiki/src/services/ingest/jobs/job-store.ts:98-115`, `payload = excluded.payload`) and
+**never backfilled**: nothing rewrites an old payload to add a member that did not exist when it was
+written, and a settled row never transitions again. Our own record says so — `a record written before
+this member existed carries NO untieredCount at all while this type declares it present`
+(`types.ts:966-975`). The one path that removes such a row is the operator's explicit versioned
+delete (`job-store.ts:227`); the reaper settles and never deletes (`types.ts:413`, `:489`).
+
+The artifact nevertheless lists `untieredCount` among five **required** members
+(`docs/openapi/ingest.openapi.json:1829-1835`), so it requires a member that a legitimately
+pre-existing row can lack. **That problem is ours, not the panel's:** our record declares
+`untieredCount` REQUIRED (`types.ts:977`, and per dimension at `:422`) for a payload that can
+definitely lack it, so our type cannot describe our own payload. `unstampedCount` is a different
+case and shows the same artifact divergence — optional on our record (`types.ts:1083`) and absent
+from the artifact's five altogether. The panel's `untieredCount?` and `unstampedCount?` are therefore
+correct defensive typing against our durability record and our own over-tight declaration, not drift
+and not two repositories disagreeing.
+
+The artifact is also not a source of truth for where members live: its own `x-source` pointers do not
+resolve in this tree — `docs/openapi/ingest.openapi.json:1897` names
+`packages/wiki/src/services/ingest/jobs/types.ts:321` for `IngestJob`, declared at `types.ts:1305`,
+and `:1827` names `types.ts:554` for `JobLintState`, declared at `types.ts:916`.
 
 ## 2. What the panel must DERIVE, never receive
 
@@ -263,16 +302,27 @@ produces it is tier-only: `blocks = threatOf(finding) === "HIGH"`
 (`packages/foundation/src/lint-verdict.ts:147`, used at `:200`). The doctrine names this as the
 rigid fallback it replaces (`:60-67`).
 
-**So: today every `HIGH` is an ABORT-style refusal, and the ASK arm has no producer.** Nothing in
-the record states a disposition — the whole vocabulary a contradiction carries is the three arms of
-`JobContradictionState` (`types.ts:658-674`) plus the question members in §1.1 — and the run a
-question belongs to does not continue from the answer: on the async job path the block is recorded
-as a failed ingest whose message carries no token at all
-(`docs/high-threat-resolutions.md:115-117`), and on the sync path the token-bearing body is emitted
-only for a holdable cause, which no cause reaches today
-(`docs/openapi/ingest.openapi.json:2079`). **The panel must therefore not draw an ASK arm, and must
-not draw a refusal that looks like it could be answered into continuing.** Inventing that visual is
-inventing the producer.
+**So: a `HIGH` question carries a `res_` token today, and no run continues from the answer.** The
+token lives on the question member itself — `questions[].token`, `types.ts:585` — so it is present
+even on a run whose `ingest` and `compile` both report `succeeded`. That is measured, not recalled:
+`odd/tasks/kg-claim-polarity.md` **L5** (commit `3e87c3c2`) drives the real job runner with only the
+extraction and the model replaced, reads the settled record back, and finds
+`lint.byDimension.kg.contradictions.questions[0]` holding `threat: "HIGH"` and a store-minted `res_`
+token beside `ingest.status: "succeeded"` and `compile.dimensions.kg.state.status: "succeeded"`.
+**A token therefore EXISTS. What does not exist is a run that continues from the answer:** the
+compile is withheld and answered later (`compile-block-refusal.ts:11`, `:30-35`), and the ingest is
+rolled back and re-driven — so a ruling closes a block, and never resumes the run it was asked
+about.
+
+Nothing in the record states a disposition either: the whole vocabulary a contradiction carries is
+the three arms of `JobContradictionState` (`types.ts:658-674`) plus the question members in §1.1. The
+two-door design question is therefore ***does the run wait?***, and not *is there a token?* — the
+token question is settled, and this file's first version settled it the wrong way round.
+
+**The panel must still not draw an ASK arm — for the corrected reason.** Not because there is no
+token, but because there is no continuation: an ASK arm renders "answer this and the run continues",
+a promise the wire does not make. The panel may render the handle it receives; it must not render
+the continuation it does not, and drawing that visual is still inventing the producer.
 
 **How to keep the two doors visually distinct once they exist, without inventing a field now.** The
 panel reserves the shape, not the data:
@@ -280,34 +330,49 @@ panel reserves the shape, not the data:
 - **Where it reads the door from, when the door exists:** the finding's own shape and remedy, never a
   tier table (`:50-58`) — i.e. the panel branches on what the wire says about *that finding*, and the
   wire does not yet say it.
-- **What is available today to distinguish outcomes without lying:** a refusal that carries a
-  handle (`pending.tokens[]`, `packages/llmwiki-kg/ts/src/routes/ingest/compile-block-refusal.ts:67`,
-  or `questions[].token`, `types.ts:585`) versus a refusal with none
-  (`docs/openapi/ingest.openapi.json:2079`, `pending: null`). That difference is *handle presence*, and
-  the panel may render it as "answerable by token" versus "not answerable by API" — which is what the
-  sync refusal body already instructs a client to do
-  (`docs/openapi/ingest.openapi.json:2112`).
+- **What is available today to distinguish outcomes without lying:** handle presence — and the two
+  handle sites are NOT the same site, so the panel must never read one as evidence about the other.
+  A **question's** token exists for a `HIGH` question (`questions[].token`, `types.ts:585`), and it is
+  the handle D8 governs. A **refusal's** token is a different handle: `pending.tokens[]` on the
+  compile-block refusal (`packages/llmwiki-kg/ts/src/routes/ingest/compile-block-refusal.ts:67`) and
+  the token-bearing sync refusal body (`docs/openapi/ingest.openapi.json:2079`, `:2112`) are emitted
+  only for a **holdable cause, which no cause reaches today** — every refusal that door sends today
+  is the structural shape, `pending: null` (`docs/openapi/ingest.openapi.json:2079`). What the job
+  record contributes is narrower still: the async job path records the block as a failed ingest whose
+  message carries no token at all (`docs/high-threat-resolutions.md:115-117`), which is a statement
+  about *that message* and not about the record. The earlier reading held that this silent payload
+  settled the door question; L5 measures otherwise. The panel may render handle presence as
+  "answerable by token" versus "not answerable by API" — which is what the sync refusal body already
+  instructs a client to do (`docs/openapi/ingest.openapi.json:2112`).
 - **What that difference is NOT:** the disposition. A token today answers a block whose run has
-  already ended — the compile is withheld and answered later
-  (`compile-block-refusal.ts:30-37`), the ingest is rolled back and re-driven — so
-  "answerable" must never be captioned "answer this and the run continues".
+  already ended — the compile is withheld and answered later (`compile-block-refusal.ts:30-35`), the
+  ingest is rolled back and re-driven — so "answerable" must never be captioned "answer this and the
+  run continues".
 - **The reserved slot:** one component with two modes, both rendering `refused`, differing only in
-  whether a handle is shown, and a caption that today reads *refused; a ruling does not resume this
-  run*. When the two-door slice lands, the ASK mode gains its question body and its continuation
-  promise — and the ABORT mode keeps its tokenless shape. Nothing in the panel's data model changes
-  if the disposition arrives as a member; nothing breaks if it arrives as an existing handle
-  convention, because the panel already branches on handles.
+  whether a handle is shown, and a caption that today reads *refused — the ruling does not resume
+  this run*. The ASK mode stays undrawn until it has a producer. When the two-door slice lands, the
+  ASK mode gains its question body and its continuation promise — and the ABORT mode keeps its
+  tokenless shape. Nothing in the panel's data model changes if the disposition arrives as a member;
+  nothing breaks if it arrives as an existing handle convention, because the panel already branches
+  on handles.
 
 ## 5. Open questions for the AgentDocumentor Lead
 
-Each is answerable from that repository, and none asks for anything to be built here.
+Q1 is closed rather than open, and stays in place so the numbering of the rest does not move. The
+remaining questions are answerable from that repository, and none asks for anything to be built
+here.
 
 1. **Which surface does the panel type against — the published OpenAPI artifact or the TypeScript
-   record?** `docs/openapi/ingest.openapi.json:1824-1835` documents five `JobLintState` members and
-   omits `byDimension`, `findingsByDimension`, `lintRuns`, `steps` and `contradictions`, all of which
-   the record carries (`types.ts:541`, `:1023`, `:1071`, `:1141`, `:866`). If the client is
-   artifact-typed, §1.1-§1.2 are unreachable to it without a contract change on this side — which is
-   a decision for this repository, not a gap for that one to work around silently.
+   record? — Q1 is CLOSED, by human decision, and closed on evidence rather than on authority: the
+   contract of record on the panel's side does not exist as an artifact.** There is no published
+   schema and no generated client in that repository; its types are hand-written mirrors of the
+   members it needs, and the payload enters by cast rather than by decoding (Log, L5). There was
+   nothing there to resolve, so the decision forbade nothing that existed — it confirmed the shape
+   that already was. Our artifact stays untouched: `DELETE /stacks/:stackId/sources/:identity` will
+   not be published there, and nothing else is added to it to carry state for the panel. The five
+   members it omits — `byDimension`, `findingsByDimension`, `lintRuns`, `steps`, `contradictions` —
+   being absent from an artifact nobody generates from is not a contract gap for this repository to
+   close.
 2. **Does the panel distinguish an absent `lint` key from a present `lint` with an empty
    `findingsByThreat`?** The wire requires that distinction (`types.ts:1320-1327`) and a client that
    defaults a missing key to "clean" inverts it.
@@ -401,3 +466,36 @@ Prose: `docs/contradiction-false-positives.md:28`, `:34`, `:36`, `:39`, `:43`, `
   deliberately less than a code commit receives, and the difference is stated rather than implied.
   No test, no vitest, no `pnpm run` that spawns tests, no branch switch, no push, no merge, no
   `--no-verify`, no baseline edit was performed.
+- **L3 — the human's decisions on retraction and on the artifact, quoted verbatim in substance
+  (made after this plan was written):** *"deleting a source retracts. KG hard-deletes by cascade; the
+  wiki's own source row is marked (`retracted_at`) and the mark is cleared on re-ingest. The tombstone
+  stays because it keeps 'removed' distinguishable from 'never ingested'."* And: *"The OpenAPI
+  artifact is ignored: `DELETE /stacks/:stackId/sources/:identity` will not be published there. A
+  client types against the TypeScript record."* The second decision answers §5 Q1 and is recorded
+  both at the head of this file and under Q1 itself. The first names the shape the retracted state
+  takes — a mark on the wiki's own row, reversible by design — and this document does not render that
+  state yet.
+- **L4 — the two operational constraints received afterwards, quoted verbatim in substance:**
+  (a) *"no published schema — the observable surface is expressed through the TypeScript record and
+  the existing `wiki_status` / `lint_wiki` reporting, never a published schema member and never a new
+  endpoint; if the only honest shape needs a new route or tool, that is stop-and-ask."* (b) *"`retracted_at`
+  clearing on re-ingest must stay intact
+  (`packages/wiki/src/dimensions/wiki/source-documents-store.ts:296`); the mark is reversible by design
+  and is not a permanent tombstone; any test of the retracted state must also observe that after
+  re-ingest the source reads live again, or it pins a one-way door nobody asked for."* Both constrain
+  the retracted-state slice that follows this revision, not this revision itself.
+- **L5 — the measurement that closed Q1, received from outside this tree and used as given:** the
+  panel's repository has no OpenAPI/Swagger artifact at all (zero matches outside `node_modules`;
+  only `docker-compose*.yml` and `ci.yml`), no generated client (`web/package.json` carries only
+  `react`, `react-dom`, `react-markdown`, `remark-gfm`; there is no `src/api/generated`), and its
+  types are hand-written in `web/src/lib/ingest.ts` — `IngestJob:264`, `DimensionLintState:578`,
+  `JobLintState:692` — with the payload entering BY CAST, `(await response.json()) as IngestJob` at
+  `:2298`. The decision recorded as L3 therefore forbade nothing that existed: Q1 is written as a
+  closure rather than as a question (§5), and its reason is that evidence rather than the decision
+  that followed it. Counted here after that measurement, each side read where it lives: our artifact
+  declares 5 `JobLintState` members, our record 9 plus the inherited `steps?`, that hand-written
+  mirror 9 (§1.6). The same message carried their independent durability reading — a payload written
+  before a member existed keeps lacking it, so a member the schema REQUIRES is a claim about rows
+  that may not carry it. That reading is theirs and §1.6's second half is attributed to them there;
+  the measurement it rests on (our `untieredCount` required at `types.ts:977`, `unstampedCount?`
+  already optional at `:1083`, payload never backfilled at `job-store.ts:98-115`) was made here.
