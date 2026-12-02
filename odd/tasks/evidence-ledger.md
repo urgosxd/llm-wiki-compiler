@@ -28,7 +28,7 @@ yes, no, or how?**
 
 - **No** - the red is real regardless of scheduling, and needs no isolation.
 - **Yes** - isolate it, or the run is **suspect**.
-- **How** - name the path (a table, a row key, a container, a port), not the suspicion.
+- **The question is not "is it scoped" but: can a row belonging to a different tenant change this assertion's outcome?** It is answerable without knowing anything about scheduling, and it is a property of the assertion and its read path, so it survives every harness change.
 
 Re-running is **not** the arbiter. It is the fallback for the case where reachability cannot be
 established.
@@ -39,21 +39,34 @@ what exists in a database, it cannot add a key to an object literal. "Re-ran alo
 is **ephemeral** - true of one moment, re-derivable by nobody, and it decays the moment the
 harness changes.
 
-**The column is mandatory, not merely better.** Containers are reused **across runs**, so the
-affected window is **unbounded in time**: evidence from yesterday can sit under today's green. A
-rule that asks "did anything overlap" **cannot see that**. A rule that asks "can this assertion be
-reached by the shared database" can.
+**The column is mandatory, not merely better.** Containers **can be** reused **across runs** when a
+run enables reuse, so for those runs the affected window is **unbounded in time**: evidence from
+yesterday can sit under today's green. A rule that asks "did anything overlap" **cannot see
+that**. A rule that asks "can this assertion be reached by the shared database" can.
 
-## The durable fix, re-costed: switch, do not build
+## Durable fix, registered
 
-An isolated per-run database **already exists** (`per-run-database.ts`) and is **not the default**,
-and the shared database is **never reset**. So the work is not building isolation: it is switching
-to the one that exists, plus a reset on setup - far cheaper than the price this was originally
-registered at.
+The isolated per-run database **exists and is already the path most suites take**
+(`kg-postgres.ts:77` `perRunDatabase()`, `per-run-database.ts:570-587` creates and drops a
+fresh database per suite). What remains is the residue:
 
-**Predicted first consequence.** Because the database is never reset, some currently-green tests
-may be green **because of** inherited rows. Flipping the default **will turn them red, and those
-reds are pre-existing false greens being exposed, not regressions introduced.** Read that before
-reading the wave.
+**Suites that resolve through `testDatabaseUrl()`** reach ONE database named `test` that nothing
+resets, and a run that explicitly enables reuse adopts the container an earlier run left behind
+(`test/fixtures/testcontainers-postgres.ts:74-100`; an UNSET switch means no adoption at all - the
+run starts its own container and replays the schema). `test/dimensions/harness-lifecycle.ts:17,42`
+is a literal consumer.
 
-**Lifting condition.** When that switch lands, the serialization rule is retired with it.
+Work: **audit which suites resolve through `testDatabaseUrl()` and either move them to
+`perRunDatabase()` or make them reset.**
+
+Predicted consequence, scoped to that residue: moving those suites may turn currently-green
+tests red, and those reds are **pre-existing false greens being exposed, not regressions
+introduced**. Scope the prediction to the residue - a wider claim overstates it and will be
+falsified by the first suite that was already isolated.
+
+Lifting condition: when that lands, **the serialization rule is retired with it.**
+
+**A registration is only as good as the cell under it.** The first version of this section was
+filled by inference where evidence was owed, and it prescribed switching a default that was
+already the default. Where a cell is unknown, write `unknown` - the first section of this page is
+the reason that is a legitimate cell and not an admission.
