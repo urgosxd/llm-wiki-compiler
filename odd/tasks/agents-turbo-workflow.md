@@ -4,6 +4,16 @@ Branch `docs/agents-turbo-workflow`, base `main` = `7bf0f26f99bfec9cf0c2f0a56235
 two sections of `AGENTS.md` are replaced, no executable delta exists, so there is no RED/GREEN pair to
 observe and none is claimed (T4).
 
+> **Note, measured at `27922132`.** T2 and T3 below name `AGENTS.md:211-222` and a
+> `### Per-Package Task Surfaces` heading that `AGENTS.md` no longer carries:
+> `### Branch protection` now sits at a different line, and `Per-Package Task Surfaces` was
+> renamed to `### Iterating per package, and why the full suite is still the gate`. **Those two
+> anchors are deliberately left broken.** They are the exhibit for the rule in
+> `AGENTS.md` §`Documentation is consult-only` — that a document with inbound citations cannot
+> be revised without checking those citations — and the relocation went unrecorded until that
+> rule was written; this note is that record. Do not repair either anchor before that rule
+> reaches `main`; the queued repair and its trigger are under `## Follow-ups`.
+
 ## Specs
 
 **S1 — the false claim is corrected, and its consequence stated.** `AGENTS.md` said `test-typecheck` is
@@ -63,6 +73,16 @@ document only.
   `### Iterating per package, and why the full suite is still the gate`. Route: inline. Commit: this commit.
 - **T4** — S6: the three static gates and the report; no RED/GREEN because the change is prose with no
   executable delta. Route: inline. Commit: this commit.
+
+## Follow-ups
+
+- **Repair the T2/T3 anchors once the citation rule is on `main`.** Both are left broken on
+  purpose: they are the exhibit cited by the header note above and by `AGENTS.md`
+  §`Documentation is consult-only`, and repairing them while that rule is only on a branch
+  deletes the evidence the rule points at. Route: inline, one commit. Trigger: `27922132`
+  reaching `main`. Form when it runs: a heading or section reference, never a line number —
+  `AGENTS.md` §`Branch protection` and
+  §`Iterating per package, and why the full suite is still the gate`.
 
 ## Log
 
