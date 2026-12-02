@@ -90,6 +90,42 @@ export interface WikiStatus {
   /** True total of pending changes (may exceed pendingChanges.length when capped). */
   pendingChangesCount: number;
   /**
+   * Every source ROW this Stack holds, with whether it is `live` or `retracted`.
+   *
+   * ## What it answers that nothing else could
+   *
+   * Deleting a source RETRACTS it: the graph hard-deletes by cascade, while this dimension keeps its
+   * row and marks it (`retracted_at`, cleared again when the same identity is ingested anew). That
+   * mark is the only surviving evidence that a source was REMOVED rather than never received, and
+   * this member is the read that publishes it. Three answers, no glyph sharing: an identity present
+   * with `state: "live"` is ingested and current, one present with `state: "retracted"` was ingested
+   * and has since been removed, and an identity ABSENT from the array was never ingested at all.
+   *
+   * ## Why this count and `sources` must never be combined
+   *
+   * `sources` counts FILES on disk (the selected `sources/` listing); `sourceDocuments` counts STORED
+   * ROWS (`wiki.source_documents`). Their lengths need not agree, and they diverge EXACTLY where
+   * this member matters: a source file removed whose row is retracted is one row and no file, and a
+   * row whose projected file was never written is the mirror case. NO arithmetic may be performed
+   * across the two populations — no difference, ratio, or "unaccounted" remainder. The two agree on
+   * most fixtures, and that near-equality is what makes the rule necessary rather than obvious.
+   *
+   * ## Optional, and what its absence means
+   *
+   * ABSENT (key omitted) when the read cannot report the states at all — no Stack, or a listing seam
+   * that does not implement `listStates`. It is never replaced by `[]`, which spells the different
+   * and unverified claim "this Stack holds no rows": a status that cannot tell which rows exist must
+   * say nothing rather than say "none". This follows `warnings` below, absent for a healthy project
+   * so a clean envelope stays byte-identical, while a population that IS known and empty (like
+   * `pendingChanges`) is reported as an empty array.
+   *
+   * Sorted ascending by `identity`, and the order is part of the payload: the comparison is by CODE
+   * UNIT, never `localeCompare`, so two hosts cannot disagree about it. The rule is the one stated
+   * for contradiction keys (`packages/foundation/src/contradiction-key.ts:30-32`, restated at
+   * `docs/high-threat-resolutions.md:333`).
+   */
+  sourceDocuments?: ReadonlyArray<{ readonly identity: string; readonly state: "live" | "retracted" }>;
+  /**
    * Read-surface health warnings carried alongside the status payload. ABSENT
    * (key omitted) for a healthy project, so a clean status envelope is
    * byte-identical (parity-safe); present ONLY when the journal is `pending`
@@ -162,6 +198,45 @@ function capSlugs(slugs: string[]): string[] {
 }
 
 /**
+ * Compare two stored-source entries by `identity`, by CODE UNIT.
+ *
+ * Explicitly NOT `localeCompare`: that makes the order depend on the host's collation, and then two
+ * machines computing the same payload would disagree about the arrangement of a list that is part
+ * of the answer. The same rule and the same reason as contradiction keys
+ * (`packages/foundation/src/contradiction-key.ts:30-32`); that module's comparator is private, so
+ * this is the rule restated, not an import.
+ *
+ * @param left - One entry.
+ * @param right - The other.
+ * @returns A negative number, zero, or a positive number, as `Array.prototype.sort` expects.
+ */
+function byIdentityCodeUnits(
+  left: { readonly identity: string },
+  right: { readonly identity: string },
+): number {
+  if (left.identity < right.identity) return -1;
+  return left.identity > right.identity ? 1 : 0;
+}
+
+/**
+ * Read the Stack's stored-source states when the seam can report them, sorted by {@link byIdentityCodeUnits}.
+ *
+ * `undefined` means the seam could not answer, which keeps the payload's key OMITTED. The two
+ * extremes are deliberately different: `undefined` is "nobody can tell me which rows exist", while
+ * a reported empty array is the true statement that this Stack holds none.
+ *
+ * @param listing - The injected listing, or `undefined` for the on-disk backend.
+ * @returns The sorted states, or `undefined` when they cannot be read.
+ */
+async function readSourceDocumentStates(
+  listing: SourceDocumentListing | undefined,
+): Promise<WikiStatus["sourceDocuments"]> {
+  if (listing === undefined || listing.listStates === undefined) return undefined;
+  const states = await listing.listStates();
+  return states.slice().sort(byIdentityCodeUnits);
+}
+
+/**
  * Sort a pending-change list by file name ascending and cap at MAX_STATUS_LIST.
  * Deterministic truncation matches capSlugs behaviour for consistency.
  */
@@ -226,6 +301,20 @@ export interface SourceDocumentListing {
    * and re-reading it per rule would be a second query for data already in hand.
    */
   list(): Promise<Array<{ sourceIdentity: string; contentHash: string; content?: string }>>;
+  /**
+   * Every stored source ROW, with its state; retracted rows INCLUDED.
+   *
+   * This is a different question over the same table than {@link list}, and it must stay a second
+   * method: that listing is the compile's change detector, and an identity missing from it counts as
+   * a deleted source — so a retracted row listed THERE would compile as live forever and the removal
+   * would do nothing.
+   *
+   * OPTIONAL, and the optionality is the contract. An implementor that cannot answer it (an injected
+   * listing of live documents, as the status tests drive) leaves `WikiStatus.sourceDocuments` ABSENT
+   * rather than reporting `[]`, because "this Stack holds no rows" and "nobody can tell me which
+   * rows it holds" are different answers and an empty array spells the first.
+   */
+  listStates?(): Promise<Array<{ identity: string; state: "live" | "retracted" }>>;
 }
 
 /** Build a read-only status snapshot used by the `wiki_status` MCP tool. */
@@ -241,6 +330,10 @@ export async function collectStatus(
   const stackDocuments = options.sourceDocuments === undefined
     ? undefined
     : await options.sourceDocuments.list();
+  // A SEPARATE read of the same table, because it answers a question the listing above must not:
+  // which rows exist and which of them is marked. Sequential rather than concurrent with the
+  // snapshot below, so one connection's work stays one call wide.
+  const sourceDocuments = await readSourceDocumentStates(options.sourceDocuments);
   // Hand the listing over explicitly. Letting the helper resolve its own corpus would
   // make the snapshot and the pending list read two different sources: an injected
   // listing (how the status tests, and the MCP tool, drive this) reached the pending
@@ -329,6 +422,8 @@ export async function collectStatus(
     pendingCandidates,
     pendingChanges: capPendingChanges(pendingChanges),
     pendingChangesCount: pendingChanges.length,
+    // Omitted, not empty, when the states could not be read: see the member's own contract.
+    ...(sourceDocuments === undefined ? {} : { sourceDocuments }),
     ...(warnings.length ? { warnings } : {}),
   };
 }

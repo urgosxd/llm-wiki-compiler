@@ -458,15 +458,14 @@ export async function listSourceDocuments(db: DatabaseHandle, stackId: string): 
   // Both the binding and an explicit predicate: under a superuser owner the policy
   // is inert, so a query relying on it alone would return every Stack's corpus.
   // The binding must run inside the transaction; see {@link readSourceDocument}.
-  const rows = await runInScope(db, undefined, async (tx) => {
-    await bindStack(tx, stackId);
-    return tx.execute<SourceDocumentRow>(
+  const rows = await readOnBoundStack(db, stackId, async (tx) =>
+    tx.execute<SourceDocumentRow>(
       sql`select source_identity, title, filename, content, content_hash, size_bytes
           from wiki.source_documents
           where stack_id = ${stackId} and retracted_at is null
           order by filename asc`,
-    );
-  });
+    ),
+  );
   return rows.map((row) => ({
     sourceIdentity: row.source_identity,
     title: row.title,
@@ -474,6 +473,93 @@ export async function listSourceDocuments(db: DatabaseHandle, stackId: string): 
     content: row.content,
     contentHash: row.content_hash,
     sizeBytes: row.size_bytes,
+  }));
+}
+
+/**
+ * Run one statement against this Stack's rows on a transaction the tenant is BOUND in.
+ *
+ * ONE home for the pair every read of this table needs. `bindStack` sets a transaction-LOCAL GUC and
+ * the table carries forced row-level security, so the binding and the statement must share one
+ * transaction -- issued on the pooled handle instead, the GUC is discarded and a policied role reads
+ * zero rows. That pair was copied into every read here, and a copy is only as reliable as the next
+ * person who remembers it; the two reads this module exposes now differ only in their statement.
+ *
+ * @param db - The database handle.
+ * @param stackId - Stack to bind for the duration of one transaction.
+ * @param statement - The read to run on the bound transaction.
+ * @returns Whatever the statement returned.
+ */
+async function readOnBoundStack<T>(
+  db: DatabaseHandle,
+  stackId: string,
+  statement: (tx: DatabaseHandle) => Promise<T>,
+): Promise<T> {
+  return await runInScope(db, undefined, async (tx) => {
+    await bindStack(tx, stackId);
+    return await statement(tx);
+  });
+}
+
+/**
+ * One stored source ROW, reduced to the two answers a reader can act on.
+ *
+ * `live` is a row whose retraction mark is unset, `retracted` is one that carries it. There is
+ * deliberately no third value: a source this Stack never held has no row at all, so the third fact
+ * is expressed by the identity's ABSENCE from the listing rather than by a value invented here.
+ */
+export type StoredSourceRetractionState = "live" | "retracted";
+
+/** A stored row's identity with its {@link StoredSourceRetractionState}. */
+export interface StoredSourceRetractionEntry {
+  readonly identity: string;
+  readonly state: StoredSourceRetractionState;
+}
+
+/**
+ * Read EVERY stored source row this Stack holds, retracted ones included, with its state.
+ *
+ * ## Why this is a second read and not a widened `listSourceDocuments`
+ *
+ * {@link listSourceDocuments} IS the compile's change detector (`sourceDocumentsChangeSource`), and
+ * that detector treats an identity missing from its answer as a DELETED source: the reconcile path
+ * then orphans the pages the source alone owned and retires the graph rows it alone supported. That
+ * absence is the entire mechanism by which a retraction is applied, so a retracted row listed there
+ * would compile as a live source forever and the removal would do nothing at all.
+ *
+ * The state a reader needs is therefore a DIFFERENT question over the same table, answered beside
+ * the filtered listing instead of inside it: which rows does this Stack hold, and which of them is
+ * marked. The filter stays exactly where it is.
+ *
+ * ## Why the order is the caller's
+ *
+ * The statement imposes none. Ordering this payload is a property of the read surface that publishes
+ * it (`status/collect.ts` sorts by code unit, because a `localeCompare` order would depend on the
+ * host's collation), and a second ordering rule here would be a second answer to one question.
+ *
+ * The binding rule of every read in this module applies unchanged -- forced row-level security, a
+ * transaction-local GUC, so the read runs on a bound transaction (see {@link readSourceDocument}).
+ *
+ * @param db - The database handle.
+ * @param stackId - Stack whose rows to read.
+ * @returns One entry per stored row, live and retracted alike.
+ */
+export async function listSourceDocumentStates(
+  db: DatabaseHandle,
+  stackId: string,
+): Promise<StoredSourceRetractionEntry[]> {
+  // `retracted_at is not null` rather than a nullable column: the question is the boolean, and
+  // reading the instant would make every caller decide what a timestamp means.
+  const rows = await readOnBoundStack(db, stackId, async (tx) =>
+    tx.execute<{ source_identity: string; retracted: boolean }>(
+      sql`select source_identity, retracted_at is not null as retracted
+          from wiki.source_documents
+          where stack_id = ${stackId}`,
+    ),
+  );
+  return rows.map((row): StoredSourceRetractionEntry => ({
+    identity: row.source_identity,
+    state: row.retracted ? "retracted" : "live",
   }));
 }
 

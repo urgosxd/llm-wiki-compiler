@@ -417,7 +417,11 @@ function registerStatusTool(server: McpServer, root: string): void {
         "source changed or partially disappeared since last compile. orphanedPages lists " +
         "concept slugs whose every owning source was deleted OR that are frontmatter-flagged " +
         "orphaned (superset of prior behavior). stateStatus reports state.json readability " +
-        "(ok | missing | corrupt) so corrupt state is never silent. Each list (stalePages, " +
+        "(ok | missing | corrupt) so corrupt state is never silent. sourceDocuments lists every " +
+        "stored source identity with its state (`live`, or `retracted` for a source this Stack has " +
+        "deleted but still holds a row for), so a REMOVED source is distinguishable from one that " +
+        "was never ingested; the key is omitted when this read cannot report states, and its length " +
+        "need not match `sources`, which counts files on disk. Each list (stalePages, " +
         "orphanedPages, pendingChanges) is capped at 100 entries for response size; the " +
         "corresponding *Count fields (staleCount, orphanedCount, pendingChangesCount) give " +
         "the true totals. Read-only — never modifies the workspace. " +

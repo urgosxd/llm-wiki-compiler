@@ -58,7 +58,7 @@ import { createRowCategoryStore } from "./categories-row-store.js";
 import { createFileCategoryStore } from "../../categories/store.js";
 import type { CuratedLinkStorePort } from "../../compiler/curated-links.js";
 import type { CategoryStorePort } from "../../categories/types.js";
-import { listSourceDocuments } from "./source-documents-store.js";
+import { listSourceDocumentStates, listSourceDocuments } from "./source-documents-store.js";
 import type { SourceDocumentListing } from "../../status/collect.js";
 import type { EmbeddingStoreSource } from "../../utils/embeddings-load.js";
 import type { RegistryPageSource } from "../../utils/page-registry.js";
@@ -141,6 +141,11 @@ export async function withPageScan<T>(
  * `detectChanges` already reads rows when a Stack is configured; this exposes the same
  * authority to the read surfaces so the two cannot disagree.
  *
+ * TWO reads, because they answer two questions: `list` reports the LIVE corpus, which is what the
+ * freshness snapshot and the pending-change list consume, and `listStates` reports every stored row
+ * with its retraction state. The second one is optional on the seam, so an implementor that cannot
+ * answer it says nothing instead of answering "no rows" — the status then omits the key.
+ *
  * @param env - Environment to read the Stack from.
  * @param fn - Receives the listing, or `undefined` to read `sources/` from disk.
  * @param authority - The Stack this run already resolved; omitted, this call resolves
@@ -155,7 +160,10 @@ export async function withSourceDocuments<T>(
   return await withResolvedBackend(env, authority, {
     file: async () => await fn(undefined),
     stack: async (db, stack) =>
-      await fn({ list: async () => listSourceDocuments(db, stack.stackId) }),
+      await fn({
+        list: async () => listSourceDocuments(db, stack.stackId),
+        listStates: async () => listSourceDocumentStates(db, stack.stackId),
+      }),
   });
 }
 
