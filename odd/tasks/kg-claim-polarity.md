@@ -6,6 +6,9 @@ positive assertions that differ only in a word inside an entity name.
 
 Recon was read-only; no source, test, migration or lane was run to produce this document.
 
+> **Order:** this spec is the LATER step. The deterministic-HIGH route was verified first and needs no
+> production code — see `odd/tasks/kg-shape-high.md`. Take that slice before this one.
+
 ## Specs
 
 **S1 — the authorization, verbatim.** *"A — make the graph claim path able to express polarity/modality,
