@@ -329,6 +329,26 @@ that survive are legacy, not precedent. Behaviour is different and stays: tests 
 tooling (anchors over fixture copies) and structural validation of the published OpenAPI artifact
 (parses as 3.1, keeps its paths and schemas) are contracts, not content pins.
 
+**A line number into a living document expires; cite the section instead.** A `path:line` into a
+document that is still being revised dies the next time a paragraph is inserted above it, and
+nothing announces the repair: a reader follows the number to the wrong sentence. Log entry L5 in
+`odd/tasks/kg-claim-polarity.md` cites the AgentDocumentor UI plan at `:266`; `9b376b64` both moved
+that paragraph (to `305-315`) and **rewrote the sentence**, so re-anchoring there is a change of
+claim, not of number — and it changed the *text* of the `§1.6` heading while the section number
+survived, which is why the durable form is the number (`agentdocumentor-ui-plan.md` §1.6), not the
+heading text and never the line. **Code targets keep `path:line`**: a construct is stable while
+prose is not, and the anchor mechanism exists for the cases where it is not
+(`odd/tasks/symbolic-citation-anchors.md` S1, which governs code targets only) — `4871bf3b`
+removed `QUERIES_DIR` from under four `constants.ts` citations that had drifted past their
+construct (recorded in `docs/high-threat-resolutions.md`), and the `db/schema.sql` absolute pins in
+`odd/tasks/source-removal-via-ingest.md` Log L10 broke the same way when an insertion moved two of
+them. Where a specific sentence really is the citation, re-verify it at write time and name the
+commit you verified against. The obligation runs both ways: **a document with inbound citations
+cannot be revised without checking those citations**, because `odd/tasks/agents-turbo-workflow.md`
+T2 and T3 still point at `AGENTS.md:211-222` and at a `### Per-Package Task Surfaces` this file
+no longer has — two anchors relocated by ordinary editing, recorded by nobody. One broken pointer
+is a symptom; the class is citing a line into a document that gets revised.
+
 ## General Rules
 
 - First think through the problem, read the codebase for relevant files.
