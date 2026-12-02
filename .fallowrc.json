@@ -30,7 +30,8 @@
     "packages/wiki/src/viewer/assets/viewer-pipeline.css",
     "packages/wiki/src/viewer/assets/viewer-graph.css",
     "packages/wiki/src/viewer/assets/viewer-material.css",
-    "packages/llmwiki-kg/**"
+    "packages/llmwiki-kg/**",
+    "test/vendor/**"
   ],
   "ignoreDependencies": [
     "dotenv",
