@@ -85,12 +85,17 @@ export interface SettledRecordMember {
   /** False when this record never carries the member, so no placeholder exists where nothing exists. */
   readonly presentInFixture: boolean;
   /**
-   * False when this member is an IDENTITY the normaliser replaced, so it joins and authorizes nothing.
+   * False when this member is an IDENTITY the normaliser replaced, so it identifies and authorizes
+   * nothing.
    *
-   * `findingId` is the record's only cross-surface join key, and `token` is the handle a human submits
-   * to answer a block. A placeholder in either one does not degrade — it silently does the wrong
-   * thing: every finding merges into one row, or the submission answers nothing. So each of them says
-   * so in its own entry, in a FIELD, because the panel author reads the file and not this comment.
+   * `findingId` is the record's only finding IDENTITY, and it appears on `questions[]` only: every
+   * other finding surface carries a count (`findingsByThreat`) or a row with no id at all
+   * (`findingsByDimension.*.findings[]`), so it joins nothing INSIDE this record — it is the handle a
+   * resolver takes from outside it. `token` is the handle a human submits to answer a block. A
+   * placeholder in either one does not degrade — it silently does the wrong thing: a panel that
+   * grouped findings by the id would merge them into one row, and a submission of the token would
+   * answer nothing. So each of them says so in its own entry, in a FIELD, because the panel author
+   * reads the file and not this comment.
    * It is an ADDITIONAL field and never a third label: the label vocabulary stays the two values.
    */
   readonly joinKeyUsable?: boolean;
@@ -122,7 +127,7 @@ export const SETTLED_RECORD_MEMBERS: readonly SettledRecordMember[] = [
   { path: "lint.lintRuns[].startedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant one lint invocation began" },
   { path: "lint.lintRuns[].endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that lint invocation settled" },
   { path: "lint.lintRuns[].durationMs", rule: "duration-ms", label: "measured", presentInFixture: true, reason: "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement" },
-  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key." },
+  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "kgf:<hex> id DERIVED by the linter (sha256 over stack, rule, class, subject, message and occurrence) and never stored; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key." },
   { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block." },
   { path: "lint.byDimension.kg.contradictions.questions[].subject", rule: "judged-subject", label: "measured", presentInFixture: true, reason: "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not" },
 ];
