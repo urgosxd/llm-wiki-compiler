@@ -134,6 +134,9 @@ describe("a judged contradiction is visible in the job beside the deterministic 
     expect(kgOf(lint).findingCount).toBe(1);
     expect(state?.reported).toEqual([
       {
+        // The identity the judgement was minted with, COPIED onto the listed surface: the same string
+        // the question below carries, so the two entries are recognized as ONE finding by lookup.
+        findingId: medium.findingId,
         rule: medium.rule,
         subject: medium.subject,
         message: medium.message,

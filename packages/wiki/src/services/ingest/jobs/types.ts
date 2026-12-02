@@ -548,8 +548,26 @@ export interface DimensionLintState {
  * rule: `subject` is the identity the KG states for the pair (its order-independent candidate key) and
  * `message` is the judged sentence, which quotes BOTH stored assertions verbatim. Nothing here parses
  * that sentence apart: the two assertions reach a reader inside it, in the engine's own words.
+ *
+ * ## `findingId` is COPIED, so one finding has one identity on every surface
+ *
+ * It is REQUIRED because every producer of this shape has one: the judgements this record lists are
+ * `AfterCommitContradictionFinding`s, and that port member carries the id already
+ * (`dimensions/types.ts`). The id is minted ONCE upstream, by `stampFindingIds`
+ * (`packages/llmwiki-kg/ts/src/core/lint/finding-id.ts`), so this record projects a value rather
+ * than deriving one — a second derivation would be a second identity for one finding.
+ *
+ * Without it a reader holding {@link JobContradictionQuestion} beside this list could only tell that
+ * the two entries are the SAME finding by matching `rule`+`subject`+`message`, which is a heuristic,
+ * and a heuristic merge hides one finding behind another. Copying the id is what makes the pairing a
+ * lookup instead of a guess.
  */
 export interface JobContradictionFinding {
+  /**
+   * The stable `kgf:` id of the stored finding: the SAME string the judgement was minted with, and
+   * the same one a question about this finding carries.
+   */
+  readonly findingId: string;
   /** The rule that raised it: `kg.semantic-contradiction` or one of the node rules. */
   readonly rule: string;
   /** The identity a reader recognizes: the subject both assertions share. */
@@ -733,6 +751,24 @@ export interface JobLintFinding {
   readonly file?: string;
   /** The line within {@link JobLintFinding.file}, when the rule stated one. */
   readonly line?: number;
+  /**
+   * The stable `kgf:` id of the finding, WHEN the surface that produced it had one.
+   *
+   * OPTIONAL, ADDITIVE, and deliberately UNPOPULATED: no producer writes it today, so adding it
+   * costs this record exactly nothing at runtime. It is declared so a producer that DOES hold an id
+   * can carry it without a second widening of this shape.
+   *
+   * ## Why absence is the honest answer here, and not a value to fill in
+   *
+   * A page row and a contradiction are different populations: a row is a deterministic
+   * `severity`/`file`/`line` violation of a DOCUMENT's shape, while a contradiction is a judged
+   * disagreement about an ENTITY, and the two are measured apart on purpose (see
+   * {@link JobContradictionState}). The id that exists upstream names a KG contradiction row, so
+   * projecting it here would claim that a document-shaped finding carries an id nobody minted for
+   * it — and filling the absence with a placeholder would make every page finding look like the same
+   * finding. Absent means *no id was carried*, never "empty".
+   */
+  readonly findingId?: string;
 }
 
 /**

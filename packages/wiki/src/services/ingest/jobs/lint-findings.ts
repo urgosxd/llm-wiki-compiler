@@ -322,6 +322,14 @@ function compareJobContradictions(
  * and omits the token: it is still stored, and it is still answerable by `findingId` through
  * `resolve_contradiction`.
  *
+ * ## The id is COPIED onto BOTH lists, and that is why neither list needs a heuristic
+ *
+ * `findingId` is minted ONCE upstream (`stampFindingIds`, `packages/llmwiki-kg/ts/src/core/lint/`
+ * `finding-id.ts`) and carried by the judgement the port hands over, so every entry this function
+ * builds carries the SAME string whichever list it lands in. Deriving it again here — or leaving it
+ * off the listed side — would leave a reader pairing the two surfaces by `rule`+`subject`+`message`,
+ * which is a heuristic, and a heuristic merge hides one finding behind another.
+ *
  * Nothing here is asserted or thrown: a producer that threw on a reporting inconsistency would turn a
  * wrong panel into a lost ingest, which is the rule every reducer in this module follows.
  *
@@ -389,6 +397,7 @@ function splitJudgements(
   let askedFrequent = 0;
   for (const finding of outcome.findings ?? []) {
     const listed: JobContradictionFinding = {
+      findingId: finding.findingId,
       rule: finding.rule,
       subject: finding.subject,
       message: finding.message,
@@ -402,7 +411,6 @@ function splitJudgements(
     }
     const token = tokens.get(finding.findingId);
     questions.push({
-      findingId: finding.findingId,
       ...(token === undefined ? {} : { token }),
       ...listed,
       threat: finding.threat,
