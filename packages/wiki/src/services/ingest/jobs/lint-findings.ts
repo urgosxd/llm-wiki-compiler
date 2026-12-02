@@ -413,7 +413,9 @@ function splitJudgements(
     questions.push({
       ...(token === undefined ? {} : { token }),
       ...listed,
-      threat: finding.threat,
+      // The question's handle, RESTATED here because it is required on a question while the listed
+      // shape declares it optional for pre-cutover rows. Same value, same source field.
+      findingId: finding.findingId,
     });
     // The capped side keeps the definition it had: the NON-GRAVE judgements, ordered and capped. A
     // MEDIUM is therefore on both sides on purpose — listed (bounded) and asked about (bounded).

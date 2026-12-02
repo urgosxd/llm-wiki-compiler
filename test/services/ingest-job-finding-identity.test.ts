@@ -38,7 +38,7 @@ import {
   runJob,
   type JobSettlement,
 } from "../fixtures/ingest-job-run.js";
-import type { JobLintState } from "../../packages/wiki/src/services/ingest/jobs/types.js";
+import type { IngestJob, JobLintState } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import type {
   AfterCommitContradictionFinding,
   AfterCommitContradictionOutcome,
@@ -156,24 +156,55 @@ describe("the SAME contradiction carries the SAME findingId on both surfaces", (
     expect(listed).toHaveLength(batch.length);
     expect([...listed].sort()).toEqual([...asked].sort());
     expect([...listed].sort()).toEqual(batch.map((finding) => finding.findingId).sort());
-    // No surface invented an id: every one of them is a `kgf:` value the port carried.
-    expect(listed.every((id) => id.startsWith(PREFIX) && id !== SENTINEL)).toBe(true);
+    // No surface invented an id, and no NEW record omits one: each is a `kgf:` value the port
+    // carried. Absence on a listed entry is pre-cutover history, never this producer's output.
+    expect(
+      listed.every((id) => typeof id === "string" && id.startsWith(PREFIX) && id !== SENTINEL),
+    ).toBe(true);
   }, 30_000);
 });
 
-describe("reading the same stored record twice answers with the same ids", () => {
-  it("returns one stable identity per finding on a second read", async () => {
+describe("the listed entry's shape is PINNED, so no member moves silently", () => {
+  it("keeps exactly the five members a panel renders", async () => {
+    const source = stored("kgf:7c1f9a2b3d4e5f60", "entity:ada", "MEDIUM");
+    const state = contradictionsOf(lintOf(jobOf(await settlementOf([source]))));
+
+    // The KEY SET, not a deep equality: a member added to this shape later, or the identity lost
+    // again, fails here instead of passing as an unremarked difference in what a panel receives.
+    // `findingId` is PRESENT on every record written from now on — the member is declared optional
+    // for rows written BEFORE the cutover, never because this producer withholds it.
+    expect(Object.keys(state?.reported?.[0] ?? {}).sort()).toEqual([
+      "findingId",
+      "message",
+      "rule",
+      "subject",
+      "threat",
+    ]);
+  }, 30_000);
+});
+
+describe("a SECOND read of the stored record answers with the same ids", () => {
+  it("keeps every id when the record is re-materialised from its stored JSON", async () => {
     const source = stored("kgf:5e6f7a8b9c0d1e2f", "entity:ada", "MEDIUM");
     const settlement = await settlementOf([source]);
+    const persisted = jobOf(settlement);
 
-    const first = contradictionsOf(lintOf(jobOf(settlement)));
-    const second = contradictionsOf(lintOf(jobOf(settlement)));
+    // RE-MATERIALISED, not re-read by reference. `registry.get` answers with the SAME object on every
+    // call (`registry.ts`: `return jobs.get(id)`), so an assertion between two of its answers cannot
+    // fail and guards nothing. This rebuilds the record from the JSON TEXT the store persists
+    // (`JSON.stringify(job)::jsonb`, `job-store.ts`), a DISTINCT object graph carrying what was
+    // written. What it proves: every id survives serialisation with its value, and agrees across the
+    // two surfaces on a freshly materialised object. What it does NOT prove: a Postgres parse or
+    // `readIngestJob`'s row narrowing — this suite's database handle is a double, so neither is
+    // reachable from here.
+    const revived: IngestJob = JSON.parse(JSON.stringify(persisted)) as IngestJob;
+    expect(revived).not.toBe(persisted);
 
-    // A record whose ids were re-derived on read would answer differently here; a projection answers
-    // the same, because there is nothing left to compute.
-    expect(second?.questions?.[0]?.findingId).toBe(first?.questions?.[0]?.findingId);
-    expect(second?.reported?.[0]?.findingId).toBe(first?.reported?.[0]?.findingId);
-    expect(second?.reported?.[0]?.findingId).toBe(second?.questions?.[0]?.findingId);
-    expect(second?.reported?.[0]?.findingId).toBe(source.findingId);
+    const before = contradictionsOf(lintOf(persisted));
+    const after = contradictionsOf(lintOf(revived));
+
+    expect(after?.reported?.[0]?.findingId).toBe(before?.reported?.[0]?.findingId);
+    expect(after?.reported?.[0]?.findingId).toBe(after?.questions?.[0]?.findingId);
+    expect(after?.reported?.[0]?.findingId).toBe(source.findingId);
   }, 30_000);
 });
