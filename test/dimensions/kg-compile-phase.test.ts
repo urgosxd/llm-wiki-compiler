@@ -28,7 +28,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { withStack } from "../fixtures/stack-harness.js";
-import type { KgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { declareOntologyOn, type KgPostgresHarness } from "../fixtures/kg-postgres.js";
 import { ingestDimensions } from "../../packages/wiki/src/dimensions/coordinator.js";
 import type { DimensionCompileObserver } from "../../packages/wiki/src/dimensions/compile-observation.js";
 import { createWikiStoreDimension } from "../../packages/wiki/src/dimensions/wiki/database.js";
@@ -50,17 +50,6 @@ const VIOLATED = {
   relationshipTypes: ["REQUIRES"],
   requirements: [{ entityType: "USE_CASE", relationshipType: "REQUIRES", minCount: 1 }],
 };
-
-/** Store a declaration on the Stack, the way the index writes that column. */
-async function declare(harness: KgPostgresHarness, ontology: object): Promise<void> {
-  await harness.db.transaction(async (tx) => {
-    await tx.execute(sql`select set_config('app.stack_id', ${harness.stackId}, true)`);
-    await tx.execute(
-      sql`update stacks set ontology = ${JSON.stringify(ontology)}::jsonb
-          where id = ${harness.stackId}`,
-    );
-  });
-}
 
 /** How many rows one table holds for this Stack, read after the run. */
 async function countOf(
@@ -140,7 +129,12 @@ async function withRoot<T>(body: (root: string) => Promise<T>): Promise<T> {
  * @param harness - The provisioned Stack.
  * @param root - Scratch project root the wiki dimension writes under.
  * @param recorded - Recorder the compile observation feeds.
+ * @param ontology - The declaration the shared fixture stores on this Stack before the run.
  * @returns The outcome, which never throws: a refused compile is not a failed ingest (S6).
+ *
+ * THE DECLARATION IS STORED BY THE SHARED FIXTURE (`declareOntologyOn`), which owns that write
+ * for all three suites that need it — the statement order, the single transaction and the
+ * `app.stack_id` binding are the fixture's, and this suite does not restate them.
  */
 async function run(
   harness: KgPostgresHarness,
@@ -148,7 +142,7 @@ async function run(
   recorded: { stages: Array<{ dimension: DimensionName; stage: string | undefined }>; settles: Array<{ dimension: DimensionName; status: string }> },
   ontology: object,
 ) {
-  await declare(harness, ontology);
+  await declareOntologyOn(harness, ontology);
   const wiki = createWikiStoreDimension({ db: harness.db, stackId: harness.stackId, root });
   return await ingestDimensions(
     harness.db,
@@ -242,7 +236,7 @@ describe("S7 — the billed assessment runs outside the compile's transaction", 
           // report, and `undefined` is the port's own answer for "nothing was measured".
           return undefined;
         });
-        await declare(harness, SATISFIED);
+        await declareOntologyOn(harness, SATISFIED);
         await ingestDimensions(harness.db, harness.stackId, COMPILE_INPUT, [wiki, kg], {});
 
         // THE PORT'S OWN GUARANTEE: the coordinator hands the assessment no transaction at all.
