@@ -1,5 +1,5 @@
 /**
- * @file test/services/ingest-job-kg-polarity.test.ts
+ * @file packages/api/src/host/ingest-job-kg-polarity.test.ts
  * @description The job-level acceptance the polarity work never had: a SETTLED job record carries a
  * contradiction that only the two stored FORCES can explain.
  *
