@@ -548,8 +548,45 @@ export interface DimensionLintState {
  * rule: `subject` is the identity the KG states for the pair (its order-independent candidate key) and
  * `message` is the judged sentence, which quotes BOTH stored assertions verbatim. Nothing here parses
  * that sentence apart: the two assertions reach a reader inside it, in the engine's own words.
+ *
+ * ## `findingId` is COPIED, so one finding has one identity on every surface
+ *
+ * It is declared here because every producer of this shape carries one: the judgements this record
+ * lists are `AfterCommitContradictionFinding`s, and that port member carries the id already
+ * (`dimensions/types.ts`). The id is minted ONCE upstream, by `stampFindingIds`
+ * (`packages/llmwiki-kg/ts/src/core/lint/finding-id.ts`), so this record projects a value rather
+ * than deriving one — a second derivation would be a second identity for one finding.
+ *
+ * Without it a reader holding {@link JobContradictionQuestion} beside this list could only tell that
+ * the two entries are the SAME finding by matching `rule`+`subject`+`message`, which is a heuristic,
+ * and a heuristic merge hides one finding behind another. Copying the id is what makes the pairing a
+ * lookup instead of a guess.
  */
 export interface JobContradictionFinding {
+  /**
+   * The stable `kgf:` id of the stored finding: the SAME string the judgement was minted with, and
+   * the same one a question about this finding carries.
+   *
+   * ## Emitted UNCONDITIONALLY, declared OPTIONAL, and what absence means
+   *
+   * Every producer of this shape holds the id, and every record written from now on carries it —
+   * the copy is unconditional. The member is declared optional for ONE reason: `wiki.ingest_job`
+   * rows written before that copy existed are still read forever (`reaper.ts`: "It SETTLES. It never
+   * deletes."), reads are typed access with no runtime schema, and a REQUIRED member those rows lack
+   * is a type that lies to its reader.
+   *
+   * Absence therefore does NOT mean "this finding has no identity". It means **the record was written
+   * before the cutover**, and the reader's obligation follows from that: an id-less listed entry is a
+   * row from before this field existed, so a reader must treat its identity as UNKNOWN — never as
+   * "no id", never as an empty string, and never as licence to pair the two surfaces by their
+   * content instead. There is no migration and none is planned: old rows keep what they were written
+   * with, and this difference between an old job and a new one is the fix, not a regression.
+   *
+   * The same reasoning is why {@link DimensionLintState.untieredCount} is required on new records
+   * while its own historical arm is documented rather than typed away: optionality here is a
+   * statement about HISTORY, never a licence for this producer to omit the member.
+   */
+  readonly findingId?: string;
   /** The rule that raised it: `kg.semantic-contradiction` or one of the node rules. */
   readonly rule: string;
   /** The identity a reader recognizes: the subject both assertions share. */
@@ -733,6 +770,32 @@ export interface JobLintFinding {
   readonly file?: string;
   /** The line within {@link JobLintFinding.file}, when the rule stated one. */
   readonly line?: number;
+  /**
+   * The stable `kgf:` id of the finding, WHEN the surface that produced it had one.
+   *
+   * OPTIONAL, ADDITIVE, and deliberately UNPOPULATED: no producer writes it today, so adding it
+   * costs this record exactly nothing at runtime. It is declared so a producer that DOES hold an id
+   * can carry it without a second widening of this shape.
+   *
+   * ## Why absence is the honest answer here, and not a value to fill in
+   *
+   * A page row and a contradiction are different populations: a row is a deterministic
+   * `severity`/`file`/`line` violation of a DOCUMENT's shape, while a contradiction is a judged
+   * disagreement about an ENTITY, and the two are measured apart on purpose (see
+   * {@link JobContradictionState}).
+   *
+   * Two ids exist upstream of these rows and NEITHER reaches them. The `kgf:` id a KG finding is
+   * stamped with (`stampFindingIds`) is dropped at the port: `portFindings`
+   * (`dimensions/kg/index.ts`) copies rule, severity, file, message and threat into a `LintResult`
+   * and leaves the id behind. The wiki linter does mint ids of its own for its report
+   * (`linter/finding-id.ts`, `IdentifiedLintResult`, `wf:`-prefixed), but no job page row is built
+   * from a stamped result: `findingsPageOf` trims a `LintResult`, and `LintResult` declares no id
+   * member at all. So a row arrives here carrying no identity, and filing one in would be this
+   * record claiming an id no producer minted for it; a placeholder is worse, because it would make
+   * every page finding look like the same finding. Absent means *no id was carried*, never "empty",
+   * and no writer sets it today.
+   */
+  readonly findingId?: string;
 }
 
 /**

@@ -1,0 +1,37 @@
+{
+  "status": "evaluated",
+  "questions": [
+    {
+      "findingId": "kgf:1f2e3d4c5b6a7980",
+      "rule": "kg.semantic-contradiction",
+      "subject": "entity:ada",
+      "message": "\"ada\" MENTIONS \"grace\" contradicts \"ada\" MENTIONS \"alan\"",
+      "threat": "MEDIUM"
+    },
+    {
+      "findingId": "kgf:0a9b8c7d6e5f4321",
+      "rule": "kg.semantic-contradiction",
+      "subject": "entity:grace",
+      "message": "\"grace\" REQUIRES \"alan\" contradicts \"grace\" FORBIDS \"alan\"",
+      "threat": "MEDIUM"
+    }
+  ],
+  "reported": [
+    {
+      "findingId": "kgf:1f2e3d4c5b6a7980",
+      "rule": "kg.semantic-contradiction",
+      "subject": "entity:ada",
+      "message": "\"ada\" MENTIONS \"grace\" contradicts \"ada\" MENTIONS \"alan\"",
+      "threat": "MEDIUM"
+    },
+    {
+      "findingId": "kgf:0a9b8c7d6e5f4321",
+      "rule": "kg.semantic-contradiction",
+      "subject": "entity:grace",
+      "message": "\"grace\" REQUIRES \"alan\" contradicts \"grace\" FORBIDS \"alan\"",
+      "threat": "MEDIUM"
+    }
+  ],
+  "omittedCount": 0,
+  "omittedQuestions": 0
+}
