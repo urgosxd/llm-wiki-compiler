@@ -505,6 +505,7 @@ selection, reached from `:599`.
 | `"kg.relationship-unattributed-result"` | `core/rdf/rules.ts:68` |
 | `"kg.relationship-cycle"` | `core/rdf/rules.ts:145` |
 | `"kg.relationship-required-missing"` | `core/rdf/rules.ts:178` |
+| `"kg.relationship-max-count-exceeded"` | `core/rdf/rules.ts:225` |
 | `"kg.semantic-contradiction"` | `core/lint/semantic-contradiction.ts:82` |
 | `"kg.semantic-node-conflict"` | `core/lint/semantic-contradiction.ts:85` (alternate emitted id) |
 | `"kg.semantic-type-mismatch"` | `core/lint/semantic-contradiction.ts:88` (alternate emitted id) |
@@ -539,18 +540,22 @@ Obtained from source in this worktree, reproduced commands included:
   plus seven `"event-store-*"`; `checkOrphanedPages`
   emits `"orphaned-page"` from two sites). A UI that groups by rule id groups by the **26**, not the
   17; a UI that wants "which rule ran" has the 17 function names from `declaredRuleTiers()`.
-- **10 kg rule ids in the census, 12 exported `kg.*` constants.**
+- **12 kg rule ids in the census, 14 exported `kg.*` constants.**
   ```
   $ grep -rho 'export const KG_[A-Z_]*RULE = "[^"]*"' packages/llmwiki-kg/ts/src/core/lint/*.ts packages/llmwiki-kg/ts/src/core/rdf/rules.ts | wc -l
+  14
+  $ sed -n '135,146p' packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts | grep -c '^  KG_'
   12
-  $ sed -n '123,134p' packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts | grep -c '^  KG_'
-  10
   ```
-  The census list is `packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts:122-134`
-  (`/** The ten rules the census covers, each id named by the constant its own module exports. */`),
+  The census list is `packages/llmwiki-kg/ts/src/core/lint/rule-tier-census.test.ts:134-147`
+  (`/** The twelve rules the census covers, each id named by the constant its own module exports. */`),
   and the `sed` above prints exactly that array so the second count is the array's own length. The
   two extra exported constants are the semantic alternates
   (`semantic-contradiction.ts:85`, `:88`), which the census reaches through the primary id.
+  **Both numbers moved in this slice, by one, deliberately:** `kg.relationship-max-count-exceeded`
+  split the cardinality adapter's single rule into two. Each count also read one LOWER in the note
+  as first written, because `kg.orphan-entity-rejected-only` landed after it and nobody re-derived
+  them — the measured pair above is the one to trust.
 - **No per-dimension lint test script exists in any `package.json`.** Reproduced search:
   ```
   $ grep -rn "lint" package.json packages/wiki/package.json \
@@ -720,6 +725,7 @@ The criterion, applied identically on both sides:
 | --- | --- | --- |
 | `kg.ontology-acyclicity-undeclared` | `MEDIUM` | with no type declared acyclic, NO cycle can be judged — the check is INAPPLICABLE rather than a verdict, and it fires on the common case, so `HIGH` would refuse every such ingest over a declaration no ruling on the document could fix |
 | `kg.relationship-required-missing` | `HIGH` | the Stack's own declaration states a count and the graph does not meet it |
+| `kg.relationship-max-count-exceeded` | `HIGH` | the same test over the other bound: the declaration states a MAXIMUM and the graph asserts more, so the remedy is a human ruling on the same document — and it is a separate rule because the fact is an EXCESS, never an absence |
 | `kg.type-undeclared` | `MEDIUM` | rows carry a class the declaration defines nowhere |
 | `kg.relationship-domain-range` | `MEDIUM` | a row connects classes its own type does not permit |
 | `kg.relationship-cycle` | `MEDIUM` | a cycle exists in a type the declaration calls acyclic |

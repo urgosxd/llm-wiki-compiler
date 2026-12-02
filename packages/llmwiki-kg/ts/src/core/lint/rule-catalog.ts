@@ -70,6 +70,8 @@ import {
   KG_RELATIONSHIP_CYCLE_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_THREAT,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_THREAT,
   KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_REQUIRED_MISSING_THREAT,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
@@ -118,6 +120,7 @@ export const DETERMINISTIC_RULE_IDS = [
   KG_ORPHAN_ENTITY_RULE,
   KG_RELATIONSHIP_CYCLE_RULE,
   KG_RELATIONSHIP_DOMAIN_RANGE_RULE,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE,
   KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
   KG_TYPE_UNDECLARED_RULE,
@@ -146,6 +149,10 @@ export type DeterministicRuleId = (typeof DETERMINISTIC_RULE_IDS)[number];
  *   who stops the run and never merely a statement about how bad the graph looks.
  *   `kg.relationship-required-missing`: the Stack's own declaration states a mandatory count and the
  *   graph does not meet it, so a human ruling on the document being ingested is meaningful.
+ *   `kg.relationship-max-count-exceeded`: the same test over the other bound — the declaration
+ *   states a maximum and the graph asserts more — so the ruling is the same ruling on the same
+ *   document. It is a SEPARATE rule and not a second sentence under its sibling's id, because the
+ *   fact is the opposite one: no edge is absent, an edge the Stack forbids is present.
  * - `MEDIUM` — the graph asserts something its own model denies, or a structural check the
  *   declaration would have enabled cannot run at all.
  *   `kg.type-undeclared`: rows carry a class the declaration defines nowhere.
@@ -169,6 +176,7 @@ export const RULE_THREATS: Readonly<Record<DeterministicRuleId, Threat>> = {
   [KG_ORPHAN_ENTITY_RULE]: KG_ORPHAN_ENTITY_THREAT,
   [KG_RELATIONSHIP_CYCLE_RULE]: KG_RELATIONSHIP_CYCLE_THREAT,
   [KG_RELATIONSHIP_DOMAIN_RANGE_RULE]: KG_RELATIONSHIP_DOMAIN_RANGE_THREAT,
+  [KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE]: KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_THREAT,
   [KG_RELATIONSHIP_REQUIRED_MISSING_RULE]: KG_RELATIONSHIP_REQUIRED_MISSING_THREAT,
   [KG_RELATIONSHIP_UNATTRIBUTED_RULE]: KG_RELATIONSHIP_UNATTRIBUTED_THREAT,
   [KG_TYPE_UNDECLARED_RULE]: KG_TYPE_UNDECLARED_THREAT,

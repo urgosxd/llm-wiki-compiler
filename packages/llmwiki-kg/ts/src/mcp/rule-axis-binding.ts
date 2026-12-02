@@ -68,6 +68,7 @@ import {
 import { TYPE_UNDECLARED_AXIS, TYPE_UNUSED_AXIS } from "../core/lint/type-consistency-axis.js";
 import {
   KG_RELATIONSHIP_CYCLE_RULE,
+  KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE,
   KG_RELATIONSHIP_REQUIRED_MISSING_RULE,
   KG_RELATIONSHIP_UNATTRIBUTED_RULE,
 } from "../core/rdf/rules.js";
@@ -189,6 +190,17 @@ export const RULE_AXIS_BINDING: Readonly<Record<RuleId, RuleAxisBinding>> = {
       "A6 co-occurrence, A8 the declaration's own types, A9 the pairs a type admits and A10 the " +
       "paths it may close, so the only denominator this rule could be counted beside is a " +
       "population of entities of one declared type that no record measures",
+  },
+  [KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE]: {
+    kind: "absence",
+    reason:
+      "it is its sibling's rule over the OTHER bound: it states that one Stack's stored graph " +
+      "asserts more edges of a type than its own ontology permits (core/rdf/rules.ts, " +
+      "maxCountExceededFinding, attributed at core/rdf/validate.ts from a max-count component), " +
+      "and no shipped axis measures a declared cardinality: A5 counts connectivity, A6 " +
+      "co-occurrence, A8 the declaration's own types, A9 the pairs a type admits and A10 the paths " +
+      "it may close, so the only denominator it could be counted beside is a population of " +
+      "entities of one declared type that no record measures",
   },
   [KG_RELATIONSHIP_UNATTRIBUTED_RULE]: {
     kind: "absence",

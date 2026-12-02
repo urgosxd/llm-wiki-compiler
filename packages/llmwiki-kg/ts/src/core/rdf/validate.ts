@@ -44,10 +44,13 @@
  * result would be reported as `kg.relationship-unattributed-result`, a coverage diagnostic claiming
  * this projection does not hold a node it plainly holds. The reverse mistake is just as wrong:
  * A9's rule states that a pair is forbidden, which is not what a count says. So the constraint
- * COMPONENT decides the rule first — min-count and max-count results become
- * `kg.relationship-required-missing` — and every other result keeps the attribution it had. The
- * requirement is resolved through the shape's own IRI, which names both declared types
- * ({@link requirementCountShapeIri}), so no subtype walk is re-derived here.
+ * COMPONENT decides the rule first — a min-count result becomes `kg.relationship-required-missing`,
+ * a max-count result `kg.relationship-max-count-exceeded` — and every other result keeps the
+ * attribution it had. The KIND is read from the component and never from the arithmetic: the engine
+ * already stated which bound this focus node crossed, so comparing `observed` against `minCount`
+ * would be a second answer to a question the report answered. The requirement is resolved through
+ * the shape's own IRI, which names both declared types ({@link requirementCountShapeIri}), so no
+ * subtype walk is re-derived here.
  *
  * ## Why the report stays `sh:ValidationReport`
  *
@@ -107,6 +110,7 @@ import {
   projectStack,
 } from "./projection.js";
 import {
+  maxCountExceededFinding,
   relationshipDomainRangeFinding,
   requiredRelationshipMissingFinding,
   unattributedResultFinding,
@@ -326,34 +330,37 @@ function cardinalityIndex(
 }
 
 /**
- * Whether a result came from `sh:minCount` or `sh:maxCount`, which is what picks its rule.
+ * Which count a result came from, which is what picks its rule.
  *
  * The COMPONENT and not the path: a pair result also names a path, so only the constraint component
  * separates a count from A9's verdict.
  *
  * @param result - One top-level `sh:ValidationResult`.
- * @returns True for the two count components.
+ * @returns `"minimum"`, `"maximum"`, or `undefined` for every other constraint's result.
  */
-function isCardinalityResult(result: ShaclReport["results"][number]): boolean {
+function countKind(result: ShaclReport["results"][number]): "maximum" | "minimum" | undefined {
   const component = result.sourceConstraintComponent?.value ?? "";
-  return (
-    component.endsWith("MinCountConstraintComponent") ||
-    component.endsWith("MaxCountConstraintComponent")
-  );
+  if (component.endsWith("MinCountConstraintComponent")) return "minimum";
+  if (component.endsWith("MaxCountConstraintComponent")) return "maximum";
+  return undefined;
 }
 
 /**
  * The finding one cardinality result becomes, or the defect when it names no declared requirement.
  *
  * @param result - The engine's result; its focus node is the entity, its source shape the requirement.
+ * @param kind - Which bound the engine says this node crossed, read from the component.
  * @param index - The lookups over the projection's own quads.
  * @param cardinality - What this validation resolves a requirement and a count through.
  * @returns One finding, subject the entity's stored name.
  * @throws {Error} When the shape is not one this declaration generates — impossible for a shape set
  *   built from the same declaration, and a defect worth failing on rather than skipping.
+ * @throws {Error} When the engine reports a maximum for a requirement that declares none — a shape
+ *   `buildShapes` never emits, so it is the same kind of defect as the shape above.
  */
 function cardinalityFinding(
   result: ShaclReport["results"][number],
+  kind: "maximum" | "minimum",
   index: TypeIndex,
   cardinality: CardinalityIndex,
 ): KgFinding {
@@ -366,12 +373,21 @@ function cardinalityFinding(
     );
   }
   const predicate = relationshipTypeIri(requirement.relationshipType).value;
-  return requiredRelationshipMissingFinding({
+  const violation = {
     entityName: cardinality.entityNames.get(focus) ?? focus,
     entityType: index.entityTypes.get(focus) ?? requirement.entityType,
     requirement,
     observed: cardinality.counts.get(focus)?.get(predicate) ?? 0,
-  });
+  };
+  if (kind === "minimum") return requiredRelationshipMissingFinding(violation);
+  const maximum = requirement.maxCount;
+  if (maximum === undefined) {
+    throw new Error(
+      `the shapes engine reported a maximum for requirement "${requirement.entityType}" -> ` +
+        `"${requirement.relationshipType}", which declares no maxCount`,
+    );
+  }
+  return maxCountExceededFinding(violation, maximum);
 }
 
 /**
@@ -381,18 +397,20 @@ function cardinalityFinding(
  * requirement can be reported once per engine result.
  *
  * @param result - The engine's result, already known to be a count.
+ * @param kind - Which bound it reports, so the same result cannot pick a rule by arithmetic.
  * @param index - The lookups over the projection's own quads.
  * @param cardinality - What this validation resolves a requirement and a count through.
  * @param counted - The findings collected so far, by that key.
  */
 function collectCardinality(
   result: ShaclReport["results"][number],
+  kind: "maximum" | "minimum",
   index: TypeIndex,
   cardinality: CardinalityIndex,
   counted: Map<string, KgFinding>,
 ): void {
   const key = `${result.focusNode?.value ?? ""}\u0000${result.sourceShape?.value ?? ""}`;
-  counted.set(key, cardinalityFinding(result, index, cardinality));
+  counted.set(key, cardinalityFinding(result, kind, index, cardinality));
 }
 
 /**
@@ -438,8 +456,9 @@ function groupResults(
   let unattributedResults = 0;
   for (const result of results) {
     const focus = result.focusNode?.value;
-    if (isCardinalityResult(result)) {
-      collectCardinality(result, index, cardinality, counted);
+    const kind = countKind(result);
+    if (kind !== undefined) {
+      collectCardinality(result, kind, index, cardinality, counted);
       continue;
     }
     const pair = edgeOf(index, focus ?? "");

@@ -32,10 +32,12 @@ const RULE = "kg.relationship-required-missing";
 const TIER = "HIGH";
 
 /** One declaration, with the bound the case chooses: the same shapes, a different minimum. */
-const declarationWith = (minCount: number): object => ({
+const declarationWith = (minCount: number, maxCount?: number): object => ({
   entityTypes: ["USE_CASE"],
   relationshipTypes: ["REQUIRES"],
-  requirements: [{ entityType: "USE_CASE", relationshipType: "REQUIRES", minCount }],
+  requirements: [
+    { entityType: "USE_CASE", relationshipType: "REQUIRES", minCount, ...(maxCount === undefined ? {} : { maxCount }) },
+  ],
 });
 
 /**
@@ -48,11 +50,15 @@ const declarationWith = (minCount: number): object => ({
  * @param edges - How many dependency edges the graph carries.
  * @returns The findings the adapter produced over that graph.
  */
-async function findingsFor(minCount: number, edges: number): Promise<readonly { rule: string; threat?: string }[]> {
+async function findingsFor(
+  minCount: number,
+  edges: number,
+  maxCount?: number,
+): Promise<readonly { rule: string; threat?: string }[]> {
   return await withClient(freshDatabaseUrl(), async (client) => {
-    const fixture = await kgAxisStack(client, `shape-high-tier-${String(minCount)}-${String(edges)}`);
+    const fixture = await kgAxisStack(client, `shape-high-tier-${String(minCount)}-${String(maxCount)}-${String(edges)}`);
     await fixture.document();
-    await fixture.ontology(declarationWith(minCount));
+    await fixture.ontology(declarationWith(minCount, maxCount));
     const ids = await fixture.entities([
       { name: "sujeto-declarado", type: "USE_CASE" },
       { name: "dependencia-uno", type: "COMPONENT" },
@@ -68,6 +74,19 @@ describe("the SHACL adapter's finding carries the tier its rule declares", () =>
   it("a graph that MISSES a declared minimum yields the rule at HIGH, by name", async () => {
     const findings = await findingsFor(2, 1);
     expect(findings.map((finding) => [finding.rule, finding.threat])).toEqual([[RULE, TIER]]);
+  });
+
+  it("a graph that EXCEEDS a declared MAXIMUM yields its own rule, never the missing-minimum one", async () => {
+    // min 1, max 1, and the graph asserts the relationship TWICE: the fact is an EXCESS, and the rule
+    // that reports it must say so. Today both count kinds collapse into one id, which is the wrong
+    // sentence for this fact.
+    const findings = await findingsFor(1, 2, 1);
+    expect(findings.map((finding) => [finding.rule, finding.threat])).toEqual([["kg.relationship-max-count-exceeded", "HIGH"]]);
+  });
+
+  it("a graph that MEETS a declared maximum yields nothing", async () => {
+    const findings = await findingsFor(1, 1, 1);
+    expect(findings).toEqual([]);
   });
 
   it("a graph that MEETS the same declaration yields nothing", async () => {

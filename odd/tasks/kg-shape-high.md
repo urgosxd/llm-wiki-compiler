@@ -61,6 +61,24 @@ compile REFUSE, so the vendor lanes' positive assertions (`ingest=succeeded`,
 `compile.dimensions.kg.state.status === "succeeded"`) cannot hold on the same case. The acceptance case
 is a separate, negative case asserting the refusal; the existing success case stays as it is.
 
+**S9 — the MAXIMUM is a second deterministic HIGH, and it is a second RULE.** The human's slice (b),
+verbatim: *"`MaxCountConstraintComponent` → a new builder whose sentence names the excess and the
+declared maximum, built from `requirement.maxCount` and `observed`; `MinCountConstraintComponent` →
+the existing builder; every non-count kind untouched. The sentence must say what the graph DID
+(asserted too many), never what to do about it."* And on the tier: *"`KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_THREAT:
+Threat = "HIGH"` and its `RULE_THREATS` row mapping the id to it. **No other row in `RULE_THREATS`
+may change**"* — the band is justified by the SAME test the minimum's is, a remedy that needs a human
+ruling on the document being ingested, because an entity asserting an edge its own Stack forbids is
+an assertion the declaration denied. Read with S5: the declaration is still ONE `requirements` entry,
+so **two counts are two facts and therefore two rules** — an absence and an excess are never the same
+sentence. `kgDispatchedRuleEntries()` does NOT move (S3: entries count DETECTORS, and the ids this
+detector mints went from one to two); the censuses are what carry a new id.
+
+**S10 — the id goes in before the tier, and the compile error is the evidence.** Verbatim: *"Add the
+id first … Then run `pnpm run typecheck:kg` and **quote the exhaustive-`Record` error verbatim** —
+that error is the guarantee that no deterministic rule can exist untiered, and it must be captured
+BEFORE the tier row exists."* The order is the proof, so the transcript is part of the deliverable.
+
 ## Tasks
 
 **Total ≈ 120 authored lines: code 0, test ≈ 75, docs ≈ 45.** Each task is under the ~150 split rule;
@@ -73,6 +91,7 @@ wants one: T1 alone produces the first deterministic HIGH.
 | T2 | S4, S8 | Ingest lane: declare a requirement the corpus graph misses, and place it in a case that asserts the REFUSAL (not `succeeded`), keeping the current success case unchanged | worker | 0 | 40 | — |
 | T3 | S2 | Docs: `docs/vendor-ingest-e2e.md` gains "the deterministic HIGH is a declaration away"; `odd/tasks/kg-claim-polarity.md` gains one line pointing here as the step taken first | worker | 0 | — | 45 |
 | T4 | S1 | Acceptance, run by the human: the seeded case (free) and, if wanted, the ingest refusal case (one billed pass) | human | — | — | — |
+| T5 | S9, S10 | Slice (b): `kg.relationship-max-count-exceeded` — the id, its tier, the adapter split by constraint component, the censuses, and the prose that says two counts are two rules | worker | ≈ 165 | ≈ 90 | ≈ 40 |
 
 ## Open decisions
 
@@ -155,6 +174,21 @@ do not change: the rule already reaches `refusalForFindings` (`routes/ingest/ver
 
 **L5 — the implementation of T1/T2 (this dispatch).** The claim corrected above was made in L2 and is
 wrong; the fixture slice landed instead of new code, exactly as S6 required (code 0).
+
+**L6 — slice (b), the maximum as its own HIGH, dispatched.** The human's brief, quoted in the parts
+this document records: *"**Split `cardinalityFinding`**: `MaxCountConstraintComponent` → a new builder
+whose sentence names the **excess and the declared maximum**, built from `requirement.maxCount` and
+`observed`; `MinCountConstraintComponent` → the existing builder; every non-count kind untouched. The
+sentence must say what the graph DID (asserted too many), never what to do about it."* Measured before
+the change: the RED (`core/lint/shape-high-tier.test.ts`, uncommitted, 4 cases) reported
+`kg.relationship-required-missing` over a graph that EXCEEDED a declared maximum — the WRONG RULE, not
+silence — which the earlier slices could not see because a minted `sh:maxCount` shape was attributed by
+`cardinalityFinding`'s single `return`. The sentence that adapter produced was already about an excess,
+and that is the defect in one line: the sentence could be right while the RULE was wrong, because
+`requirementSentence` re-derived the bound from `observed < minCount` instead of reading which
+constraint the engine had tested. After the change the kind comes from the constraint COMPONENT, the
+two rules are separate, and the minimum's sentence no longer carries an excess branch to be wrong
+about.
 
 **L4 — what this changes about the polarity work.** Nothing in its specs; only its ORDER. If O1 answers
 A, the deterministic HIGH is a fixture declaration away and the polarity feature answers a strictly

@@ -28,6 +28,12 @@
  * shaped like the claim it makes — and `kg.relationship-unattributed-result` is a diagnostic about
  * coverage, never a verdict about a declaration, so it names no axis of its own.
  *
+ * The MAXIMUM is the fourth, and it is NOT a second sentence under the third's id: `sh:maxCount`
+ * reports the opposite fact (the graph asserted MORE than the Stack permits), so an entity's excess
+ * arrives as its own rule at the same `HIGH` band. Two counts, two rules, and each id receives only
+ * the fact it names — see `core/rdf/validate.ts`, which reads the constraint COMPONENT to pick
+ * between them and never re-derives the bound from the observed count.
+ *
  * "Names no axis of its own" is a DECLARED exclusion, not only this paragraph:
  * `mcp/rule-axis-binding.ts` holds the exhaustive rule → axis declaration, in which this id carries
  * the absence arm and the grounded reason beside every rule an axis does measure. The claim and the
@@ -208,6 +214,40 @@ export const KG_RELATIONSHIP_REQUIRED_MISSING_TIER: KgTier = "deterministic";
  */
 export const KG_RELATIONSHIP_REQUIRED_MISSING_THREAT: Threat = "HIGH";
 
+/**
+ * The rule id for an entity that carries MORE of a relationship than its ontology permits.
+ *
+ * A `sh:minCount` result and a `sh:maxCount` result are two different facts about one declaration:
+ * one says the graph asserted too few edges, the other that it asserted too many. Reporting the
+ * second under the first rule's id would serve an excess in a sentence about a shortfall, which is
+ * the one thing a rule id exists to prevent.
+ */
+export const KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE = "kg.relationship-max-count-exceeded";
+
+/**
+ * The severity that rule speaks at: `error`, the class its sibling's unmet declaration speaks at.
+ *
+ * An excess is not a defect in coverage or a debatable pair: the Stack stated a maximum in its own
+ * declaration and the stored graph went past it.
+ */
+export const KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_SEVERITY: KgSeverity = "error";
+
+/** The rule's provenance tier: shapes generated from the declaration, so it reproduces. */
+export const KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_TIER: KgTier = "deterministic";
+
+/**
+ * The threat the rule DECLARES, which is `HIGH` — the same band, and by the same test, as the
+ * unmet minimum beside it.
+ *
+ * The test is the one `core/lint/rule-catalog.ts` states for the blocking class: a finding whose
+ * remedy requires a HUMAN RULING before an ingest may proceed. An entity that asserts more edges
+ * than its Stack allows is a statement the declaration forbids, so the fix is a ruling on the
+ * document being ingested — add no edge, drop one, or correct the declared `maxCount` — and no
+ * automatic path settles it. The band is DECLARED rather than derived from the `error` severity for
+ * the reason the sibling's is: severity states how loud a finding is, never who has to answer it.
+ */
+export const KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_THREAT: Threat = "HIGH";
+
 /** One entity that does not carry what the declaration requires of it, and what it carries. */
 export interface RequirementViolation {
   /** The entity's stored name, which is the finding's subject. */
@@ -231,27 +271,25 @@ function edgeNoun(observed: number): string {
 }
 
 /**
- * The sentence one requirement violation states, naming both counts and both remedies.
+ * The sentence one MISSED minimum states, naming the bound and the two actions a reader can take.
  *
  * The two actions are named because a reader has to be able to tell them apart from the sentence
  * alone: the document may be missing an edge the requirement asked for, or the declaration may
- * state a count this graph was never meant to meet. Which bound was crossed is read from the
- * OBSERVED count, so the sentence cannot claim a minimum the rule did not test.
+ * state a count this graph was never meant to meet. This sentence states a SHORTFALL only — the
+ * maximum has its own builder, {@link maxCountExceededFinding}, because a sentence that reads the
+ * bound off the observed count can only GUESS which constraint the engine tested, and the adapter
+ * already knows.
  *
  * @param violation - The entity, its count, and the requirement.
  * @returns The finding's message.
  */
 function requirementSentence(violation: RequirementViolation): string {
   const { requirement, observed } = violation;
-  const below = observed < requirement.minCount;
-  const bound = below ? requirement.minCount : (requirement.maxCount ?? requirement.minCount);
-  const crossed = below ? "below the minimum of" : "above the maximum of";
-  const remedy = below ? "add the missing relationship" : "remove a relationship";
-  const field = below ? "minCount" : "maxCount";
   return (
     `entity "${violation.entityName}" of type ${violation.entityType} carries ${observed} ` +
-    `${edgeNoun(observed)} of type "${requirement.relationshipType}", ${crossed} ${bound} the ` +
-    `ontology declares for ${requirement.entityType}: ${remedy}, or correct the declared "${field}"`
+    `${edgeNoun(observed)} of type "${requirement.relationshipType}", below the minimum of ` +
+    `${requirement.minCount} the ontology declares for ${requirement.entityType}: add the missing ` +
+    `relationship, or correct the declared "minCount"`
   );
 }
 
@@ -280,6 +318,61 @@ export function requiredRelationshipMissingFinding(violation: RequirementViolati
     engine: "deterministic",
     assumption: "closed-world",
     threat: KG_RELATIONSHIP_REQUIRED_MISSING_THREAT,
+  };
+}
+
+/**
+ * The sentence one EXCEEDED maximum states: what the graph asserted and the bound it went past.
+ *
+ * It states the FACT and stops. The count the graph asserted, the count the declaration permits,
+ * and the difference between them are three numbers a reader needs; what to DO about them is the
+ * reviewer's ruling, and a sentence that prescribed it would be the rule answering a question the
+ * threat band says a human answers. Both counts are read from their own sources — `observed` from
+ * the projection's derived edges, `maximum` from the declaration — so the sentence cannot invent
+ * either one.
+ *
+ * @param violation - The entity, its count, and the requirement it exceeded.
+ * @param maximum - The `maxCount` the declaration states, which the emitted shape was built from.
+ * @returns The finding's message.
+ */
+function maxCountExceededSentence(violation: RequirementViolation, maximum: number): string {
+  const { requirement, observed } = violation;
+  return (
+    `entity "${violation.entityName}" of type ${violation.entityType} asserts ${observed} ` +
+    `${edgeNoun(observed)} of type "${requirement.relationshipType}", which is ` +
+    `${observed - maximum} more than the maximum of ${maximum} the ontology declares for ` +
+    `${requirement.entityType}`
+  );
+}
+
+/**
+ * The finding for an entity that asserts MORE of a relationship than its ontology permits.
+ *
+ * The sibling of {@link requiredRelationshipMissingFinding} and deliberately a separate rule: the
+ * two report opposite facts about one declaration, so a consumer filtering on either id receives
+ * only the fact that id names. The subject is the entity's stored name for the same reason — the
+ * reader acts on the document, not on the declaration.
+ *
+ * @param violation - The entity, its count, and the requirement it exceeded.
+ * @param maximum - The `maxCount` the declaration states.
+ * @returns An `error` in the entity class, subject the entity's name, threat `HIGH` by declaration.
+ */
+export function maxCountExceededFinding(
+  violation: RequirementViolation,
+  maximum: number,
+): KgFinding {
+  return {
+    rule: KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_RULE,
+    severity: KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_SEVERITY,
+    tier: KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_TIER,
+    class: "entity",
+    subject: violation.entityName,
+    message: maxCountExceededSentence(violation, maximum),
+    // A shape states the most this graph may hold and reported that it holds more: the declaration
+    // decides the finding, so the engine is the deterministic one, exactly as it is for a shortfall.
+    engine: "deterministic",
+    assumption: "closed-world",
+    threat: KG_RELATIONSHIP_MAX_COUNT_EXCEEDED_THREAT,
   };
 }
 
