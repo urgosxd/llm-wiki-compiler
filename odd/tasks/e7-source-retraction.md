@@ -99,7 +99,7 @@ So the pair discriminates in both directions: too wide is caught by the twin, to
 
 ### V1 — the intercepted route carries the KG app's api-key guard
 
-`/stacks/:stackId/sources/:identity` belonged to the KG app at base, where `router.use(deps.apiKey)` guarded it (`packages/llmwiki-kg/ts/src/routes/documents/router.ts:58`). Claiming the path moved it out from under that guard, so the handler now applies **the same policy instance**: `admitApiKey` (`packages/api/src/host/mcp-http.ts:191`), which is `createRequireApiKey(kgConfig)` — the factory and the process config the graph app binds — over the raw response. It is called FIRST, before any read or write, and before the origin policy (`packages/api/src/host/api-source-retraction.ts:219`). Exported rather than copied: one adaptation, two callers, so the decision cannot drift from the graph's. RED observed before the guard: `AssertionError: expected 202 to be 401` (`- 401` / `+ 202`) with the row deleted; GREEN after: `Tests 2 passed (2)`.
+`/stacks/:stackId/sources/:identity` belonged to the KG app at base, where `router.use(deps.apiKey)` guarded it (`packages/llmwiki-kg/ts/src/routes/documents/router.ts:58`). Claiming the path moved it out from under that guard, so the handler now applies **the same policy instance**: `admitApiKey` (`packages/api/src/host/mcp-http.ts:191`), which is `createRequireApiKey(kgConfig)` — the factory and the process config the graph app binds — over the raw response. It is called FIRST, before any read or write, and before the origin policy (`packages/api/src/host/api-source-retraction.ts:222`). Exported rather than copied: one adaptation, two callers, so the decision cannot drift from the graph's. RED observed before the guard: `AssertionError: expected 202 to be 401` (`- 401` / `+ 202`) with the row deleted; GREEN after: `Tests 2 passed (2)`.
 
 ### S6 — every refusal has a case, or is gone
 
@@ -109,7 +109,7 @@ So the pair discriminates in both directions: too wide is caught by the twin, to
 
 ### Named gaps, recorded and not built
 
-- **The one cast.** `tx as unknown as ForgetHandle` (`packages/api/src/host/api-source-retraction.ts:192-193`) has no real type available: `forgetDocumentRows` names the concrete drizzle handle while the transaction seam types `DatabaseHandle`, and the value IS a drizzle transaction at runtime — the same widening `withTenant` performs in the opposite direction (`packages/wiki/src/dimensions/wiki/page-store.ts:186`).
+- **The one cast.** `tx as unknown as ForgetHandle` (`packages/api/src/host/api-source-retraction.ts:196`) has no real type available: `forgetDocumentRows` names the concrete drizzle handle while the transaction seam types `DatabaseHandle`, and the value IS a drizzle transaction at runtime — the same widening `withTenant` performs in the opposite direction (`packages/wiki/src/dimensions/wiki/page-store.ts:186`).
 - **A trailing slash.** `DELETE /stacks/:id/sources/` (empty remainder) does not match the route's shape, so it falls through to the KG app's 404 instead of a named `400`. Known behaviour, not a defect of the guard.
 
 ### The absent CORS headers on this route — a restriction, not a defect
@@ -122,7 +122,7 @@ Consequence for whoever comes next: if a browser client ever consumes `/stacks/*
 
 ### Closing evidence
 
-**The guard, as the verifier independently confirmed it.** One middleware INSTANCE, not a second policy: `admitApiKey` is `createRequireApiKey(kgConfig)` — the factory and the process config the mounted KG app binds — called FIRST in `handleSourceRetractionRequest` (`packages/api/src/host/api-source-retraction.ts:219`), ahead of the target parse, the `isDatabaseConfigured` refusal, the origin policy and every read and write. Fail-open is preserved by the middleware's own first branch (`if (!cfg.authEnabled) { next(); return; }`), which is why the rest of this slice's suites still run with no `AKS_API_KEY` and pass.
+**The guard, as the verifier independently confirmed it.** One middleware INSTANCE, not a second policy: `admitApiKey` is `createRequireApiKey(kgConfig)` — the factory and the process config the mounted KG app binds — called FIRST in `handleSourceRetractionRequest` (`packages/api/src/host/api-source-retraction.ts:222`), ahead of the target parse, the `isDatabaseConfigured` refusal, the origin policy and every read and write. Fail-open is preserved by the middleware's own first branch (`if (!cfg.authEnabled) { next(); return; }`), which is why the rest of this slice's suites still run with no `AKS_API_KEY` and pass.
 
 **The three probes, reproduced in both directions.**
 1. `GET /stacks/:id/documents`, the control: `401` with the graph's `detail` body — the guard was genuinely enabled, so the case is not measuring a disabled policy.
