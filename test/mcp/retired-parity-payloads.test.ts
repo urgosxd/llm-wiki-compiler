@@ -179,6 +179,21 @@ describe("payloads the retired parity captures used to freeze", () => {
         { file: STALE_IDENTITY, status: "changed" },
       ],
       pendingChangesCount: 2,
+      // The per-identity states, read from `wiki.source_documents` with the retraction mark
+      // INCLUDED — the one read here that is not the compile's live listing. It is PRESENT because
+      // this status is built through the Stack-backed seam (`withSourceDocuments`), and all three
+      // entries are `live` because nothing in this fixture retracts: `seedStack` writes the three
+      // rows and no case calls `markSourceRetracted`, so a `retracted` here would be this literal
+      // inventing a state the fixture never produced.
+      //
+      // Ordered by the identity VALUES compared as code units — `fresh` < `new` < `stale` — which is
+      // NOT the order of the constant names (`FRESH`, `STALE`, `NEW`) above. Grouping by name would
+      // bake a name-shaped assumption into a payload whose order is part of its contract.
+      sourceDocuments: [
+        { identity: FRESH_IDENTITY, state: "live" },
+        { identity: NEW_IDENTITY, state: "live" },
+        { identity: STALE_IDENTITY, state: "live" },
+      ],
     });
   }, 60_000);
 
