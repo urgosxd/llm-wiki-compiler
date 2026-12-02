@@ -348,6 +348,7 @@ cannot be revised without checking those citations**, because `odd/tasks/agents-
 T2 and T3 still point at `AGENTS.md:211-222` and at a `### Per-Package Task Surfaces` this file
 no longer has — two anchors relocated by ordinary editing and, until this rule was written,
 recorded by nobody.
+
 Three states decide what a citation that fails to resolve actually means. It **resolved** at the
 revision the reader holds, and is fine. It **resolved elsewhere and is now stale** —
 **recoverable**, a maintenance problem, answered by a section reference or a re-verified line. It
