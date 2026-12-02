@@ -72,6 +72,17 @@ export type SettledRecordLabel = (typeof SETTLED_RECORD_LABELS)[number];
 export const SETTLED_RECORD_HONESTY_NOTE =
   "a member marked normalised keeps its key and its type and carries an unreal value — do not draw it as fact.";
 
+/**
+ * What an ABSENT `findingId` means, as a field of the meta a panel author reads.
+ *
+ * Three statements look alike and render differently: an id we withheld (this fixture), an id a record
+ * predates (UNKNOWN), and "this finding has no identity" — which nothing in the record can assert.
+ * Only the first two permit a join attempt at all, so the middle one has to be spelled rather than
+ * inferred from a missing key.
+ */
+export const SETTLED_RECORD_ABSENT_FINDING_ID_MEANS =
+  "Absent `findingId` means PRE-CUTOVER, UNKNOWN — never 'this finding has no identity.'";
+
 /** One declared member: where it lives, how it is replaced, and what a panel owes it. */
 export interface SettledRecordMember {
   /** Member path in the declared grammar: `.` between members, `[]` into an array, `*` into a keyed map. */
@@ -168,8 +179,15 @@ const JOB_ID_PLACEHOLDER = "ing_00000000000000000000000000";
 /** The placeholder the run's scratch source path is replaced with: a path that resolves nowhere. */
 const SOURCE_PLACEHOLDER = "/tmp/llmwiki-settled-record-fixture/note.md";
 
-/** The placeholder a stored finding's id is replaced with, in the repository's own absent-id spelling. */
-const FINDING_ID_PLACEHOLDER = "kgf:0000000000000000";
+/**
+ * The placeholder a finding's id is replaced with: two `deadbeef` canary words, sixteen hex characters.
+ *
+ * NOT the repository's `ABSENT_FINDING` spelling (`kgf:` + sixteen zeros). That string means "a
+ * well-formed id no row carries", and this record DOES carry an id, so borrowing it would make the
+ * fixture state something false — and let a test pass for the sentinel's reasons. Length and alphabet
+ * stay a real digest slice's; the content is a word nobody can produce by hashing anything.
+ */
+const FINDING_ID_PLACEHOLDER = "kgf:deadbeefdeadbeef";
 
 /** The placeholder a resolution token is replaced with, in the repository's own absent-token spelling. */
 const TOKEN_PLACEHOLDER = "res_00000000000000000000000000000000";

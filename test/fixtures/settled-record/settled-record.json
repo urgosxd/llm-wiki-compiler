@@ -83,7 +83,7 @@
           "status": "evaluated",
           "questions": [
             {
-              "findingId": "kgf:0000000000000000",
+              "findingId": "kgf:deadbeefdeadbeef",
               "token": "res_00000000000000000000000000000000",
               "rule": "kg.semantic-contradiction",
               "subject": "00000000-0000-4000-8000-000000000001|00000000-0000-4000-8000-000000000002|REQUIERE|00000000-0000-4000-8000-000000000003|00000000-0000-4000-8000-000000000003|negative:required|positive:required",

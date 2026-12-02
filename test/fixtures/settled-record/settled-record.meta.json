@@ -4,6 +4,7 @@
   "producedBy": "the real ingest pipeline the settlement suite drives (packages/api/src/host/ingest-job-kg-polarity.test.ts), reduced by normalise-settled-record.ts",
   "normalisedMembersAreNotRealValues": true,
   "note": "a member marked normalised keeps its key and its type and carries an unreal value — do not draw it as fact.",
+  "absentFindingIdMeans": "Absent `findingId` means PRE-CUTOVER, UNKNOWN — never 'this finding has no identity.'",
   "labelVocabulary": [
     "measured",
     "derived from the redaction rule"

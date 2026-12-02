@@ -27,6 +27,7 @@ import { describe, expect, it } from "vitest";
 
 import type { IngestJob } from "../../../packages/wiki/src/services/ingest/jobs/types.js";
 import {
+  SETTLED_RECORD_ABSENT_FINDING_ID_MEANS,
   SETTLED_RECORD_HONESTY_NOTE,
   SETTLED_RECORD_LABELS,
   SETTLED_RECORD_MEMBERS,
@@ -34,7 +35,7 @@ import {
   ruleForName,
   withValueAtPath,
 } from "./normalise-settled-record.js";
-import type { SettledRecordRule } from "./normalise-settled-record.js";
+import type { SettledRecordMember, SettledRecordRule } from "./normalise-settled-record.js";
 
 /** Where the fixtures live, resolved from this file rather than from a working directory. */
 const ROOT = new URL("./", import.meta.url);
@@ -82,6 +83,7 @@ interface MetaEntry {
 /** The committed meta, reduced to the members these cases assert. */
 interface Meta {
   readonly note: string;
+  readonly absentFindingIdMeans: string;
   readonly labelVocabulary: readonly string[];
   readonly listA: readonly MetaEntry[];
   readonly listB: readonly MetaEntry[];
@@ -227,5 +229,31 @@ describe("an identity placeholder is never published as usable", () => {
     const reasons = identities.map((member) => member.reason).join(" ");
     expect(reasons).toContain("cannot be used as a join key");
     expect(reasons).toContain("cannot be submitted to answer a block");
+  });
+});
+
+/** The finding-id placeholder, and what an ABSENT one is allowed to mean. */
+describe("the finding-id placeholder and the meaning of its absence", () => {
+  it("spells a synthetic sixteen-hex id that the rule itself produces, never the absent sentinel", async () => {
+    const fixture = await load<Json>(FIXTURE);
+    const raw = await readFile(new URL(FIXTURE, ROOT), "utf8");
+    const member = SETTLED_RECORD_MEMBERS.find((entry) => entry.rule === "finding-id");
+    expect(member, "no finding-id member is declared").toBeDefined();
+    // SHAPE stays real: the prefix and exactly sixteen lower-case hex characters, and only one of them.
+    const found = [...raw.matchAll(/"findingId": "(kgf:[0-9a-f]{16})"/gu)].map((match) => match[1]);
+    expect(found).toHaveLength(1);
+    // SPELLING is ours: never the repository's ABSENT_FINDING, which means "no row carries this".
+    expect(found[0]).not.toBe("kgf:0000000000000000");
+    // AND IT IS THE RULE'S OUTPUT: a real id written at the declared path comes back as the recorded one.
+    const injected = withValueAtPath(fixture, (member as SettledRecordMember).path, REAL_VALUES["finding-id"]);
+    expect(normaliseSettledRecord(injected as unknown as IngestJob)).toStrictEqual(fixture);
+  });
+
+  it("states, as a field, that an absent id is pre-cutover rather than an identity-less finding", async () => {
+    const meta = await load<Meta>(META);
+    expect(meta.absentFindingIdMeans).toBe(SETTLED_RECORD_ABSENT_FINDING_ID_MEANS);
+    expect(meta.absentFindingIdMeans).toBe(
+      "Absent `findingId` means PRE-CUTOVER, UNKNOWN — never 'this finding has no identity.'",
+    );
   });
 });
