@@ -14,7 +14,8 @@
  *
  * `panelMustTreatAsNotReal` — the member's VALUE is sample content written by hand, so a panel must
  * never render it as a measurement of the user's graph, and must never offer it as a live handle.
- * `joinKeyUsable` — whether the member may pair an entry on one surface with an entry on the other.
+ * `joinKeyUsableAcrossSurfaces` — whether the member may pair an entry on one surface with an entry
+ * on the other.
  * `origin` — `pipeline` when the fixture reproduces a member the producer always writes, in shape and
  * in contract; `hand-frozen` when nobody produced the value and it is sample data.
  *
@@ -44,7 +45,7 @@ export interface MemberProvenance {
   /** `pipeline` when the producer always writes it, `hand-frozen` when the value is sample data. */
   readonly origin: "pipeline" | "hand-frozen";
   /** May a panel pair an entry of one surface with an entry of another by THIS member? */
-  readonly joinKeyUsable: boolean;
+  readonly joinKeyUsableAcrossSurfaces: boolean;
   /** Must a panel refuse to present this value as a measurement or a live handle? */
   readonly panelMustTreatAsNotReal: boolean;
   /** Why that standing follows, in one sentence. */
@@ -62,35 +63,35 @@ export const PROVENANCE: readonly MemberProvenance[] = [
   {
     member: "questions[].findingId / reported[].findingId",
     origin: "hand-frozen",
-    joinKeyUsable: true,
+    joinKeyUsableAcrossSurfaces: true,
     panelMustTreatAsNotReal: true,
     why: "the value's FORMAT and role are the pipeline's, but it names no stored row, so it joins the two surfaces here and resolves nothing anywhere.",
   },
   {
     member: "questions[].rule / reported[].rule",
     origin: "pipeline",
-    joinKeyUsable: false,
+    joinKeyUsableAcrossSurfaces: false,
     panelMustTreatAsNotReal: false,
     why: "it is the constant id the engine declares for a judged contradiction, so a panel may render it as the rule that raised the finding.",
   },
   {
     member: "questions[].threat / reported[].threat",
     origin: "pipeline",
-    joinKeyUsable: false,
+    joinKeyUsableAcrossSurfaces: false,
     panelMustTreatAsNotReal: false,
     why: "`MEDIUM` is the tier the engine answers for a frequent judgement, and it is why this same finding reaches BOTH surfaces; the tier is a declared class, not a count.",
   },
   {
     member: "questions[].subject / reported[].subject",
     origin: "hand-frozen",
-    joinKeyUsable: false,
+    joinKeyUsableAcrossSurfaces: false,
     panelMustTreatAsNotReal: true,
     why: "sample text: the producer's subject is the pair's candidate key, and matching on it across surfaces would be the forbidden heuristic.",
   },
   {
     member: "questions[].message / reported[].message",
     origin: "hand-frozen",
-    joinKeyUsable: false,
+    joinKeyUsableAcrossSurfaces: false,
     panelMustTreatAsNotReal: true,
     why: "sample text: a produced message quotes both stored assertions verbatim, which no frozen artifact can.",
   },

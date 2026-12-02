@@ -54,10 +54,10 @@ describe("the COMMITTED payload carries the identity on both surfaces", () => {
 
   it("declares `findingId` the only join key, and the sample content not real", () => {
     const id = PROVENANCE.find((entry) => entry.member.includes("findingId"));
-    expect(id?.joinKeyUsable).toBe(true);
+    expect(id?.joinKeyUsableAcrossSurfaces).toBe(true);
     // A panel may pair the surfaces by id and must still not present the value as a live handle.
     expect(id?.panelMustTreatAsNotReal).toBe(true);
     // Nothing else may be a join key: content pairing is the heuristic this wire change removes.
-    expect(PROVENANCE.filter((entry) => entry.joinKeyUsable)).toHaveLength(1);
+    expect(PROVENANCE.filter((entry) => entry.joinKeyUsableAcrossSurfaces)).toHaveLength(1);
   });
 });

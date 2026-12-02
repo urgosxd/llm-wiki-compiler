@@ -18,6 +18,7 @@
       "reason": "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -27,6 +28,7 @@
       "reason": "the absolute path of the per-run scratch project root; varies with every run and names no real document",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -36,6 +38,7 @@
       "reason": "wall-clock instant of the run; a fixture cannot carry one and stay comparable",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -45,6 +48,7 @@
       "reason": "wall-clock instant of the last transition, measured from the same clock as createdAt",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -54,6 +58,7 @@
       "reason": "attached by a status READ rather than written by the mirror, so a panel sees it on a read record and never in this fixture",
       "normalised": true,
       "presentInFixture": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -63,6 +68,7 @@
       "reason": "wall-clock instant the ingest half settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -72,6 +78,7 @@
       "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
       "normalised": true,
       "presentInFixture": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -81,6 +88,7 @@
       "reason": "wall-clock instant the coordinator's transaction attempt opened",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -90,6 +98,7 @@
       "reason": "wall-clock instant that attempt settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -99,6 +108,7 @@
       "reason": "wall-clock instant the compile half settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -108,6 +118,7 @@
       "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
       "normalised": true,
       "presentInFixture": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -117,6 +128,7 @@
       "reason": "wall-clock instant that dimension's own compile began",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -126,6 +138,7 @@
       "reason": "wall-clock instant that dimension's own compile settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -135,6 +148,7 @@
       "reason": "wall-clock instant that dimension's lint produced its result",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -144,6 +158,7 @@
       "reason": "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed",
       "normalised": true,
       "presentInFixture": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -153,6 +168,7 @@
       "reason": "wall-clock instant one lint invocation began",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -162,6 +178,7 @@
       "reason": "wall-clock instant that lint invocation settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -171,6 +188,7 @@
       "reason": "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -180,7 +198,7 @@
       "reason": "kgf:<hex> id DERIVED by the linter (sha256 over stack, rule, class, subject, message and occurrence) and never stored; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key.",
       "normalised": true,
       "presentInFixture": true,
-      "joinKeyUsable": false,
+      "joinKeyUsableAcrossSurfaces": true,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -190,7 +208,7 @@
       "reason": "res_<hex> resolution token minted for the open block and stored with it; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block.",
       "normalised": true,
       "presentInFixture": true,
-      "joinKeyUsable": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -200,6 +218,7 @@
       "reason": "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     }
   ],
@@ -211,6 +230,7 @@
       "reason": "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -220,6 +240,7 @@
       "reason": "the absolute path of the per-run scratch project root; varies with every run and names no real document",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -229,6 +250,7 @@
       "reason": "wall-clock instant of the run; a fixture cannot carry one and stay comparable",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -238,6 +260,7 @@
       "reason": "wall-clock instant of the last transition, measured from the same clock as createdAt",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -247,6 +270,7 @@
       "reason": "attached by a status READ rather than written by the mirror, so a panel sees it on a read record and never in this fixture",
       "normalised": true,
       "presentInFixture": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -256,6 +280,7 @@
       "reason": "wall-clock instant the ingest half settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -265,6 +290,7 @@
       "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
       "normalised": true,
       "presentInFixture": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -274,6 +300,7 @@
       "reason": "wall-clock instant the coordinator's transaction attempt opened",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -283,6 +310,7 @@
       "reason": "wall-clock instant that attempt settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -292,6 +320,7 @@
       "reason": "wall-clock instant the compile half settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -301,6 +330,7 @@
       "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
       "normalised": true,
       "presentInFixture": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -310,6 +340,7 @@
       "reason": "wall-clock instant that dimension's own compile began",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -319,6 +350,7 @@
       "reason": "wall-clock instant that dimension's own compile settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -328,6 +360,7 @@
       "reason": "wall-clock instant that dimension's lint produced its result",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -337,6 +370,7 @@
       "reason": "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed",
       "normalised": true,
       "presentInFixture": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -346,6 +380,7 @@
       "reason": "wall-clock instant one lint invocation began",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -355,6 +390,7 @@
       "reason": "wall-clock instant that lint invocation settled",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -364,6 +400,7 @@
       "reason": "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -373,7 +410,7 @@
       "reason": "kgf:<hex> id DERIVED by the linter (sha256 over stack, rule, class, subject, message and occurrence) and never stored; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key.",
       "normalised": true,
       "presentInFixture": true,
-      "joinKeyUsable": false,
+      "joinKeyUsableAcrossSurfaces": true,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -383,7 +420,7 @@
       "reason": "res_<hex> resolution token minted for the open block and stored with it; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block.",
       "normalised": true,
       "presentInFixture": true,
-      "joinKeyUsable": false,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -393,6 +430,7 @@
       "reason": "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsableAcrossSurfaces": false,
       "panelMustTreatAsNotReal": true
     }
   ],

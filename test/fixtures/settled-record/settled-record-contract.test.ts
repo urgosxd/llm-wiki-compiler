@@ -77,7 +77,7 @@ interface MetaEntry {
   readonly reason: string;
   readonly normalised: boolean;
   readonly presentInFixture: boolean;
-  readonly joinKeyUsable?: boolean;
+  readonly joinKeyUsableAcrossSurfaces: boolean;
   readonly panelMustTreatAsNotReal: boolean;
 }
 
@@ -111,8 +111,8 @@ describe("the declared table and the committed meta cannot disagree", () => {
       reason: member.reason,
       normalised: true,
       presentInFixture: member.presentInFixture,
-      ...(member.joinKeyUsable === undefined ? {} : { joinKeyUsable: member.joinKeyUsable }),
-      panelMustTreatAsNotReal: true,
+      joinKeyUsableAcrossSurfaces: member.joinKeyUsableAcrossSurfaces,
+      panelMustTreatAsNotReal: member.panelMustTreatAsNotReal,
     }));
     expect(meta.listA).toStrictEqual(declared);
     // The panel's "not a real value" list is the same set BY CONSTRUCTION, and it says so per entry.
@@ -222,11 +222,33 @@ describe("an identity placeholder is never published as usable", () => {
     );
     // NON-VACUOUS: the record carries both identities, so an empty set would prove nothing at all.
     expect(identities.length).toBeGreaterThanOrEqual(2);
-    // DECLARED unusable in the table the meta is generated from ...
-    expect(identities.map((member) => member.joinKeyUsable)).toStrictEqual(identities.map(() => false));
-    // ... AND PRESENT in listB with the same mark: joining or submitting one fails silently.
-    const published = identities.map((member) => meta.listB.find((entry) => entry.path === member.path));
-    expect(published.map((entry) => entry?.joinKeyUsable)).toStrictEqual(identities.map(() => false));
+    const declared = new Map(identities.map((member) => [member.rule, member]));
+    // DECLARED unusable by BOTH: neither placeholder may be presented as a real handle ...
+    expect(declared.get("finding-id")?.panelMustTreatAsNotReal).toBe(true);
+    expect(declared.get("resolution-token")?.panelMustTreatAsNotReal).toBe(true);
+    // ... and only ONE of them pairs the two surfaces: `findingId` is the pipeline's join key,
+    // while a token exists on `questions[]` alone and therefore pairs nothing.
+    expect(declared.get("finding-id")?.joinKeyUsableAcrossSurfaces).toBe(true);
+    expect(declared.get("resolution-token")?.joinKeyUsableAcrossSurfaces).toBe(false);
+    // AND PRESENT in listB with the same two flags: joining or submitting one fails silently.
+    // KEYED BY RULE, never by row position: a positional list would encode the table's row ORDER, so
+    // reordering the table would silently change what this assertion means while still passing.
+    const published = Object.fromEntries(
+      identities.map((member) => {
+        const entry = meta.listB.find((candidate) => candidate.path === member.path);
+        return [
+          member.rule,
+          {
+            joinKeyUsableAcrossSurfaces: entry?.joinKeyUsableAcrossSurfaces,
+            panelMustTreatAsNotReal: entry?.panelMustTreatAsNotReal,
+          },
+        ];
+      }),
+    );
+    expect(published).toStrictEqual({
+      "finding-id": { joinKeyUsableAcrossSurfaces: true, panelMustTreatAsNotReal: true },
+      "resolution-token": { joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true },
+    });
     // AND THE SENTENCE IS THERE, for the one reader who will act on it.
     const reasons = identities.map((member) => member.reason).join(" ");
     expect(reasons).toContain("cannot be used as a join key");

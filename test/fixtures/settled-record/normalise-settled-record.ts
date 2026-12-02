@@ -105,7 +105,11 @@ export interface SettledRecordMember {
   readonly reason: string;
   /** False when this record never carries the member, so no placeholder exists where nothing exists. */
   readonly presentInFixture: boolean;
+  /** May a panel pair an entry of one surface with an entry of another by THIS member? */
+  readonly joinKeyUsableAcrossSurfaces: boolean;
   /**
+   * Must a panel refuse to present this value as a measurement or a live handle?
+   *
    * False when this member is an IDENTITY the normaliser replaced, so it identifies and authorizes
    * nothing.
    *
@@ -119,7 +123,7 @@ export interface SettledRecordMember {
    * reads the file and not this comment.
    * It is an ADDITIONAL field and never a third label: the label vocabulary stays the two values.
    */
-  readonly joinKeyUsable?: boolean;
+  readonly panelMustTreatAsNotReal: boolean;
 }
 
 /**
@@ -130,27 +134,27 @@ export interface SettledRecordMember {
  * must not read the entry as if one did.
  */
 export const SETTLED_RECORD_MEMBERS: readonly SettledRecordMember[] = [
-  { path: "id", rule: "job-id", label: "measured", presentInFixture: true, reason: "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value" },
-  { path: "source", rule: "absolute-path", label: "measured", presentInFixture: true, reason: "the absolute path of the per-run scratch project root; varies with every run and names no real document" },
-  { path: "createdAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant of the run; a fixture cannot carry one and stay comparable" },
-  { path: "updatedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant of the last transition, measured from the same clock as createdAt" },
-  { path: "stalledSince", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, reason: "attached by a status READ rather than written by the mirror, so a panel sees it on a read record and never in this fixture" },
-  { path: "ingest.endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant the ingest half settled" },
-  { path: "ingest.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, reason: "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary" },
-  { path: "ingest.attempts[].startedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant the coordinator's transaction attempt opened" },
-  { path: "ingest.attempts[].endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that attempt settled" },
-  { path: "compile.endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant the compile half settled" },
-  { path: "compile.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, reason: "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary" },
-  { path: "compile.dimensions.*.state.startedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that dimension's own compile began" },
-  { path: "compile.dimensions.*.state.endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that dimension's own compile settled" },
-  { path: "lint.steps.*.endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that dimension's lint produced its result" },
-  { path: "lint.steps.*.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, reason: "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed" },
-  { path: "lint.lintRuns[].startedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant one lint invocation began" },
-  { path: "lint.lintRuns[].endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that lint invocation settled" },
-  { path: "lint.lintRuns[].durationMs", rule: "duration-ms", label: "measured", presentInFixture: true, reason: "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement" },
-  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "kgf:<hex> id DERIVED by the linter (sha256 over stack, rule, class, subject, message and occurrence) and never stored; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key." },
-  { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "res_<hex> resolution token minted for the open block and stored with it; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block." },
-  { path: "lint.byDimension.kg.contradictions.questions[].subject", rule: "judged-subject", label: "measured", presentInFixture: true, reason: "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not" },
+  { path: "id", rule: "job-id", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value" },
+  { path: "source", rule: "absolute-path", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "the absolute path of the per-run scratch project root; varies with every run and names no real document" },
+  { path: "createdAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant of the run; a fixture cannot carry one and stay comparable" },
+  { path: "updatedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant of the last transition, measured from the same clock as createdAt" },
+  { path: "stalledSince", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "attached by a status READ rather than written by the mirror, so a panel sees it on a read record and never in this fixture" },
+  { path: "ingest.endedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant the ingest half settled" },
+  { path: "ingest.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary" },
+  { path: "ingest.attempts[].startedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant the coordinator's transaction attempt opened" },
+  { path: "ingest.attempts[].endedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant that attempt settled" },
+  { path: "compile.endedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant the compile half settled" },
+  { path: "compile.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary" },
+  { path: "compile.dimensions.*.state.startedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant that dimension's own compile began" },
+  { path: "compile.dimensions.*.state.endedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant that dimension's own compile settled" },
+  { path: "lint.steps.*.endedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant that dimension's lint produced its result" },
+  { path: "lint.steps.*.startedAt", rule: "instant", label: "derived from the redaction rule", presentInFixture: false, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed" },
+  { path: "lint.lintRuns[].startedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant one lint invocation began" },
+  { path: "lint.lintRuns[].endedAt", rule: "instant", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "wall-clock instant that lint invocation settled" },
+  { path: "lint.lintRuns[].durationMs", rule: "duration-ms", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement" },
+  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: true, panelMustTreatAsNotReal: true, reason: "kgf:<hex> id DERIVED by the linter (sha256 over stack, rule, class, subject, message and occurrence) and never stored; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key." },
+  { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "res_<hex> resolution token minted for the open block and stored with it; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block." },
+  { path: "lint.byDimension.kg.contradictions.questions[].subject", rule: "judged-subject", label: "measured", presentInFixture: true, joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true, reason: "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not" },
 ];
 
 /** One name-shaped rule: a member whose NAME matches is replaced, at any depth, by this rule. */
