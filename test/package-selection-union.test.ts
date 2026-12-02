@@ -7,7 +7,8 @@
  * --filter=@repo/wiki` stays green while that file stopped running — a green that
  * stopped looking. So every collected test must land in a package that attributes
  * it, the `meta` bucket (a test of the tooling: `scripts/`, `test/fixtures/`,
- * `test/sdk/`), or the `orphan` bucket (a test whose closure reaches no repo module
+ * `test/sdk/`, `test/artifact/`, `test/vendor/`), or the `orphan` bucket (a test whose
+ * closure reaches no repo module
  * at all). Whatever is left over is the hole, and it must now be EMPTY: the one
  * test that used to be allowed here reached the built `dist/` of
  * `@atomicstrata/llmwiki-core`, and the collapse deleted that package, so the
@@ -267,7 +268,19 @@ it("declares four package surfaces and no bucket for the transitional core packa
   expect(names).toEqual(["@repo/foundation", "@repo/wiki", "@repo/kg", "@repo/api"]);
   expect([...result.packages.keys()]).toEqual(names);
   expect(names).not.toContain("@atomicstrata/llmwiki-core");
-  expect(META_ROOTS).toEqual(["scripts", "test/fixtures", "test/sdk", "test/artifact"]);
+  // The meta roots are a DIRECTORY CLASS, so this pin exists to make adding one a
+  // deliberate act: a new entry here means a tree that belongs to no package, and
+  // `test/vendor` earned its place that way (see `META_ROOTS` in
+  // `scripts/package-selection.ts` for why). This is NOT an accept-unattributed-file
+  // list: `UNATTRIBUTABLE` below is, must stay empty, and a file no bucket claims
+  // still fails the census above.
+  expect(META_ROOTS).toEqual([
+    "scripts",
+    "test/fixtures",
+    "test/sdk",
+    "test/artifact",
+    "test/vendor",
+  ]);
 });
 
 it("keeps meta, orphan and package buckets disjoint while packages may overlap", () => {

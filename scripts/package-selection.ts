@@ -108,11 +108,11 @@ export const PACKAGE_SURFACES: readonly PackageSurface[] = [
 /**
  * Roots that belong to the tooling rather than to a package.
  *
- * A test that reaches `scripts/`, `test/fixtures/`, `test/sdk/` or `test/artifact/`
- * is testing the build, the fixtures, the published SDK surface or the BUILT
- * DISTRIBUTION, so no package owns it. These are the only supported answer for such a
- * test: anything reaching neither a package nor one of these roots is an orphan the
- * census must show.
+ * A test that reaches `scripts/`, `test/fixtures/`, `test/sdk/`, `test/artifact/` or
+ * `test/vendor/` is testing the build, the fixtures, the published SDK surface, the BUILT
+ * DISTRIBUTION or the real-vendor test tree, so no package owns it. These are the only
+ * supported answer for such a test: anything reaching neither a package nor one of these
+ * roots is an orphan the census must show.
  *
  * WHY `test/artifact` IS HERE, AND WHY NO PACKAGE MAY OWN IT INSTEAD.
  * `test/artifact/bundle-engine.test.ts` and `test/artifact/entries-load.test.ts` assert
@@ -135,8 +135,36 @@ export const PACKAGE_SURFACES: readonly PackageSurface[] = [
  * `odd/tasks/collapse-core-package.md` (S5), and
  * `test/package-selection-union.test.ts` still requires the leftover bucket to be
  * EMPTY, so a new unattributable test fails the run instead of joining a list.
+ *
+ * WHY `test/vendor` IS HERE. It is the real-vendor test tree: the billed lane
+ * (`*.vendor-e2e.ts`) plus the force line that lane prints and the offline test of
+ * that builder (`force-observation.ts`, `force-observation.test.ts`, the file that
+ * made this root necessary). It belongs to NO package: the lane ingests one corpus
+ * through every package at once, and the force line is read off an EXTRACTION RESULT
+ * rather than off any package's API, so the builder test reaches nothing but its own
+ * sibling helper. Declaring the tree states that true fact. The rejected alternative
+ * was making `force-observation.test.ts` import a package module purely so the import
+ * graph would attribute it — contorting a test to satisfy a census, which widens a
+ * ratchet instead of answering it.
+ *
+ * WHAT A META ROOT DOES NOT DO, because the obvious fear is the opposite: it SELECTS
+ * nothing. A meta root only CLASSIFIES a file the runner already collected, and the
+ * only bucket any task executes is a package's (`package-tasks.ts` passes
+ * `result.packages.get(...)` as vitest filters). The billed lane stays unreachable
+ * from every default selector because a meta root cannot add a file to the collected
+ * universe, and `ingest-corpus.vendor-e2e.ts` matches no default `include` glob —
+ * `vitest.config.ts` overrides `exclude` and no `include`, so vitest's DEFAULT include
+ * (a `*.test.ts` or `*.spec.ts` file name, at any depth) governs, and the lane is
+ * collected only by `vitest.vendor-e2e.config.ts`'s own `test/vendor` + `*.vendor-e2e.ts`
+ * glob.
  */
-export const META_ROOTS: readonly string[] = ["scripts", "test/fixtures", "test/sdk", "test/artifact"];
+export const META_ROOTS: readonly string[] = [
+  "scripts",
+  "test/fixtures",
+  "test/sdk",
+  "test/artifact",
+  "test/vendor",
+];
 
 /**
  * The ANNOTATION for one derived type-only dependent: the pair plus why it exists.
