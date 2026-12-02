@@ -222,47 +222,47 @@ const COLUMN_ANCHORS: readonly Anchor[] = [
   },
   {
     stringName: "STALENESS_REASON",
-    line: 672,
+    line: 703,
     fact: /^alter table stack_documents add column if not exists superseded_at timestamptz;$/,
   },
   {
     stringName: "HEALTH_SCOPE_STATEMENT",
-    line: 672,
+    line: 703,
     fact: /^alter table stack_documents add column if not exists superseded_at timestamptz;$/,
   },
   {
     stringName: "STALENESS_REASON",
-    line: 677,
+    line: 708,
     fact: /^alter table ontology_relationships add column if not exists superseded_reason text;$/,
   },
   {
     stringName: "HEALTH_SCOPE_STATEMENT",
-    line: 677,
+    line: 708,
     fact: /^alter table ontology_relationships add column if not exists superseded_reason text;$/,
   },
   {
     stringName: "STALENESS_REASON",
-    line: 682,
+    line: 713,
     fact: /^create index if not exists idx_docs_current on stack_documents \(stack_id, storage_path\) where superseded_at is null;$/,
   },
   {
     stringName: "HEALTH_SCOPE_STATEMENT",
-    line: 682,
+    line: 713,
     fact: /^create index if not exists idx_docs_current on stack_documents \(stack_id, storage_path\) where superseded_at is null;$/,
   },
   {
     stringName: "STALENESS_REASON",
-    line: 683,
+    line: 714,
     fact: /^create index if not exists idx_rels_current on ontology_relationships \(stack_id\) where superseded_at is null;$/,
   },
   {
     stringName: "HEALTH_SCOPE_STATEMENT",
-    line: 683,
+    line: 714,
     fact: /^create index if not exists idx_rels_current on ontology_relationships \(stack_id\) where superseded_at is null;$/,
   },
   {
     stringName: "STALENESS_REASON",
-    line: 593,
+    line: 624,
     fact: /document_id uuid not null references stack_documents\(id\)/,
   },
 ];
@@ -271,16 +271,16 @@ const COLUMN_ANCHORS: readonly Anchor[] = [
 const BLOCK_ANCHORS: readonly Anchor[] = [
   {
     stringName: "STALENESS_REASON",
-    line: 588,
+    line: 619,
     fact: /^create table if not exists kg_evidence \($/,
   },
   {
     stringName: "HEALTH_SCOPE_STATEMENT",
-    line: 588,
+    line: 619,
     fact: /^create table if not exists kg_evidence \($/,
   },
-  { stringName: "STALENESS_REASON", line: 609, fact: /char_end > char_start\)\)$/ },
-  { stringName: "HEALTH_SCOPE_STATEMENT", line: 609, fact: /char_end > char_start\)\)$/ },
+  { stringName: "STALENESS_REASON", line: 640, fact: /char_end > char_start\)\)$/ },
+  { stringName: "HEALTH_SCOPE_STATEMENT", line: 640, fact: /char_end > char_start\)\)$/ },
   {
     stringName: "STALENESS_REASON",
     line: 181,
@@ -375,7 +375,7 @@ describe("S2 and S5 — each timestamp citation sits in the table it is about", 
     expect(tableOf(61)).toBe("stack_documents");
     expect(tableOf(75)).toBe("stack_documents");
     expect(tableOf(101)).toBe("document_chunks");
-    expect(tableOf(593)).toBe("kg_evidence");
+    expect(tableOf(624)).toBe("kg_evidence");
   });
 });
 
