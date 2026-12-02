@@ -2,8 +2,8 @@
 
 ## A green over inherited rows is the same defect as a green over zero compared files
 
-This sentence is the reason `unknown` is a legitimate cell in an evidence ledger and not an
-admission. The next session will reach for a green unless this sentence is where it looks.
+The heading above is the rule, not a slogan: `unknown` is a legitimate cell in an evidence ledger
+and not an admission. The next session will reach for a green unless the rule is where it looks.
 
 ## A red under contention is not a finding. A green over inherited rows is not evidence.
 
@@ -17,18 +17,22 @@ run's leftovers satisfy, passes for a reason unrelated to the code.
 
 - a `fallow:ci` that compared zero files is not a pass;
 - a proof that compares a commit to itself is not a proof;
-- a green over rows nobody declared is not evidence.
 
 In each case the label is the deliverable, not the exit code.
 
 ## Reachability is the column that decides
 
 Every assertion gets one question before its result counts: **can the shared resource reach it -
-yes, no, or how?**
+yes, no, or how?** Ask the tenant form, because it needs no history:
+
+**The question is not "is it scoped" but: can a row belonging to a different tenant change this
+assertion's outcome?** It is answerable without knowing anything about scheduling, and it is a
+property of the assertion and its read path, so it survives every harness change.
 
 - **No** - the red is real regardless of scheduling, and needs no isolation.
 - **Yes** - isolate it, or the run is **suspect**.
-- **The question is not "is it scoped" but: can a row belonging to a different tenant change this assertion's outcome?** It is answerable without knowing anything about scheduling, and it is a property of the assertion and its read path, so it survives every harness change.
+- **How** - name what would have to be true for a foreign row to reach it: the scoping expression
+  the assertion reads through, or the fixture key it queries by.
 
 Re-running is **not** the arbiter. It is the fallback for the case where reachability cannot be
 established.
@@ -90,9 +94,11 @@ a supervisor's is carried out.
 
 An implementer's own reproduction is a **rehearsal**: it knows exactly which line to revert, so the
 reproduction is **co-designed with the claim**. The citable form is a **verifier reproducing it in a
-scratch worktree at the pinned base, with only the committed test file overlaid**. A reproduction of
-that form was recorded for this project as **5 failed, 7 passed, exit 1**, with reds at four named
-lines plus the key-set pin - the verifier's numbers, not the implementer's.
+scratch worktree at the pinned base, with only the committed test file overlaid**.
+Reproduce it as: an independent verifier, in a
+scratch worktree at **`6d3a8339`**, with **only `test/services/ingest-job-lint-by-dimension.test.ts`**
+overlaid from **`92cffbfc`**; reds at **`:211 :270 :403 :472`** plus the key-set pin at **`:516`**;
+**5 failed, 7 passed, exit 1** - the verifier's numbers, not the implementer's.
 
 Future sequence evidence requires that form. The implementer's own attempt counts only as a
 rehearsal.
