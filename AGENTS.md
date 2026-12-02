@@ -347,7 +347,20 @@ commit you verified against. The obligation runs both ways: **a document with in
 cannot be revised without checking those citations**, because `odd/tasks/agents-turbo-workflow.md`
 T2 and T3 still point at `AGENTS.md:211-222` and at a `### Per-Package Task Surfaces` this file
 no longer has — two anchors relocated by ordinary editing and, until this rule was written,
-recorded by nobody. One broken pointer is a symptom; the class is citing a line into a document
+recorded by nobody.
+Three states decide what a citation that fails to resolve actually means. It **resolved** at the
+revision the reader holds, and is fine. It **resolved elsewhere and is now stale** —
+**recoverable**, a maintenance problem, answered by a section reference or a re-verified line. It
+**never resolved at all** — **unrecoverable**, an **origin** problem, and the only one of the
+three that convicts the process, because **a heading cannot be born wrong and a line number can**. A
+cross-project audit reported twelve `path:line` citations that resolved to nothing in a file
+**byte-identical** to the revision they were audited against — two on blank lines, two on
+neighbouring comments, one on another construct's closing brace — not drifted but **born wrong**,
+and carried from a report into a document by someone who had the file: a datum that travels hand to
+hand gaining authority without gaining verification. That is why this is not a device for
+cross-repository work: **if a sentence states a `path:line`, the question is not who said it but
+whether anyone who could see the file ever resolved it.**
+One broken pointer is a symptom; the class is citing a line into a document
 that gets revised.
 
 ## General Rules
