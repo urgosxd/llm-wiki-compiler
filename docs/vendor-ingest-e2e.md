@@ -205,6 +205,20 @@ The per-attempt counts are ASSERTED against the ceiling, each failure naming its
 [vendor-e2e] contradictorio #1: contradictions=evaluated questions=0 reported=0 tiers none
 ```
 
+**Each attempt also prints the force its extraction stated**, on its own line beside the counters:
+
+```text
+[vendor-e2e] contradictorio #1: force declared=3/7 modes=required:negative,required:positive
+```
+
+`declared` counts the relationships that stated BOTH halves of the force, the denominator is how many
+relationships the extraction returned, and `modes` lists every distinct `modality:polarity` pair once,
+in code-unit order. It is an OBSERVATION and nothing is asserted from it: whether a model states a force
+is that model's behaviour on the day, not a property this repository may require. The BUILDER is pinned
+without a provider (`test/vendor/force-observation.test.ts`), and the line above is that builder's
+render — it has never been observed on a billed run, because the run that motivated it printed nothing
+about the force at all (`grep -icE 'polarity|modality|asserted|prohibited' <log>` returned `0`).
+
 `testTimeout` is 1 800 000 ms per arm — generous on purpose now that three attempts collapse to one:
 a single decide() can spend 90 s of retries and the wiki half issues its calls in sequence.
 

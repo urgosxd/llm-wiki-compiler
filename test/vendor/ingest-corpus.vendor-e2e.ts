@@ -126,6 +126,7 @@ import type {
   JobLintState,
 } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import { CONTRADICTORY_ARM, COMPATIBLE_ARM, type VendorCorpusArm } from "../fixtures/vendor-ingest-corpus.js";
+import { statedForceLine, type StatedForce } from "./force-observation.js";
 import { createKgPostgresHarness, type KgPostgresHarness } from "../fixtures/kg-postgres.js";
 import { isPerRunDatabaseName } from "../fixtures/per-run-database.js";
 
@@ -385,6 +386,15 @@ interface AttemptRun {
   readonly harness: KgPostgresHarness;
   /** What the KG dimension's compile phase wrote, captured where the coordinator received it. */
   readonly kgCompile: CommittedWrite | undefined;
+  /**
+   * The extraction this attempt's compile consumed, captured where the coordinator handed it over.
+   *
+   * The force a model declared lives HERE and nowhere else on the path: the row keeps it and
+   * `ExtractionResult.relationships` carries it, but no record, report or status the run writes
+   * repeats it. Captured on the refusal arm too — the compile is handed its handle before it refuses
+   * — so "the model stated nothing" is distinguishable from "the run never got that far".
+   */
+  readonly relationships: readonly StatedForce[];
 }
 
 /**
@@ -398,16 +408,18 @@ interface AttemptRun {
  * @param harness - The attempt's database.
  * @param root - The attempt's project root.
  * @param keep - Receives the compile report.
+ * @param keepExtraction - Receives the relationships the compile was handed.
  * @returns The port the runner resolves its dimensions through.
  */
 function portFor(
   harness: KgPostgresHarness,
   root: string,
   keep: (written: CommittedWrite) => void,
+  keepExtraction: (relationships: readonly StatedForce[]) => void,
 ): DimensionsPort<Dimension> {
   return {
     resolve: ({ only, env, db }) =>
-      dimensionsFor(harness, root, keep, { only, env, db: db ?? harness.db }),
+      dimensionsFor(harness, root, keep, keepExtraction, { only, env, db: db ?? harness.db }),
   };
 }
 
@@ -417,6 +429,7 @@ function portFor(
  * @param harness - The attempt's database.
  * @param root - The attempt's project root.
  * @param keep - Receives the graph compile's write.
+ * @param keepExtraction - Receives the relationships the graph compile was handed.
  * @param request - What the caller asked for: a subset, an environment and a handle.
  * @returns The dimensions this call resolves, filtered to the names it named.
  */
@@ -424,6 +437,7 @@ function dimensionsFor(
   harness: KgPostgresHarness,
   root: string,
   keep: (written: CommittedWrite) => void,
+  keepExtraction: (relationships: readonly StatedForce[]) => void,
   request: {
     readonly only?: readonly string[];
     readonly env?: NodeJS.ProcessEnv;
@@ -437,7 +451,7 @@ function dimensionsFor(
       createWikiStoreDimension({ db: request.db, stackId: harness.stackId, root, env: request.env }),
     );
   }
-  if (wanted.includes("kg")) dimensions.push(graphDimensionFor(harness, keep));
+  if (wanted.includes("kg")) dimensions.push(graphDimensionFor(harness, keep, keepExtraction));
   return dimensions;
 }
 
@@ -447,22 +461,47 @@ function dimensionsFor(
  * The attempt's own database is passed explicitly, never resolved from the environment: the graph
  * write must land where this file's identity assertion said it would.
  *
+ * The extraction is kept BEFORE the compile runs, not after it returns: on the refusal arm the
+ * shipped compile throws, and a capture on the way out would lose the one fact this session has
+ * already paid for twice without recording.
+ *
  * @param harness - The attempt's database.
  * @param keep - Receives the compile's write.
+ * @param keepExtraction - Receives the relationships the compile was handed.
  * @returns The dimension the coordinator runs.
  */
-function graphDimensionFor(harness: KgPostgresHarness, keep: (written: CommittedWrite) => void): Dimension {
+function graphDimensionFor(
+  harness: KgPostgresHarness,
+  keep: (written: CommittedWrite) => void,
+  keepExtraction: (relationships: readonly StatedForce[]) => void,
+): Dimension {
   const shipped = createKgDimension({ stackId: harness.stackId, stackName: STACK_NAME, databaseUrl: harness.url });
   const compile = shipped.compile;
   if (compile === undefined) return shipped;
   return {
     ...shipped,
     compile: async (prepared, observe) => {
+      keepExtraction(extractedForceOf(prepared.handle));
       const written = await compile(prepared, observe);
       keep(written);
       return written;
     },
   };
+}
+
+/**
+ * The relationships a prepared write carries, read without naming the KG handle's shape.
+ *
+ * The port's handle is `unknown` on purpose, and this lane only needs one structural fact from it. A
+ * handle that carries no relationship list — a dry-run or detect-only handle — answers an empty list,
+ * which is the truthful reading: that prepare extracted nothing.
+ *
+ * @param handle - The opaque prepared handle a dimension handed its compile.
+ * @returns The relationships it carries, or an empty list when it carries none.
+ */
+function extractedForceOf(handle: unknown): readonly StatedForce[] {
+  const relationships = (handle as { readonly relationships?: unknown } | null | undefined)?.relationships;
+  return Array.isArray(relationships) ? (relationships as readonly StatedForce[]) : [];
 }
 
 /**
@@ -522,6 +561,7 @@ async function ingestOnce(arm: VendorCorpusArm): Promise<AttemptRun> {
   const { registry, published } = recordingRegistry();
   const job = registry.create(source, new Date());
   let kgCompile: CommittedWrite | undefined;
+  let relationships: readonly StatedForce[] = [];
   const counter = countRequests();
   try {
     await runIngestJob({
@@ -530,11 +570,18 @@ async function ingestOnce(arm: VendorCorpusArm): Promise<AttemptRun> {
       job,
       compile: true,
       stackId: harness.stackId,
-      dimensionsPort: portFor(harness, root, (written) => {
-        kgCompile = written;
-      }),
+      dimensionsPort: portFor(
+        harness,
+        root,
+        (written) => {
+          kgCompile = written;
+        },
+        (extracted) => {
+          relationships = extracted;
+        },
+      ),
     });
-    return { job: registry.get(job.id), published, counts: counter.counts, harness, kgCompile };
+    return { job: registry.get(job.id), published, counts: counter.counts, harness, kgCompile, relationships };
   } finally {
     counter.restore();
   }
@@ -793,8 +840,9 @@ interface Observation {
  * the run had paid for all of it and the log kept none of it. So the observations happen HERE, at the
  * first point the record exists, and every assertion waits its turn.
  *
- * Printed, never pinned: the counters are judged against the ceiling by the caller, and the tiers are a
- * model's opinion on the day.
+ * Printed, never pinned: the counters are judged against the ceiling by the caller, the tiers are a
+ * model's opinion on the day, and the FORCE line reports what the extraction stated — a fact about the
+ * model this run talked to, not a requirement on any future run.
  *
  * @param run - One settled attempt.
  * @param arm - Which corpus it ingested.
@@ -814,11 +862,17 @@ function observe(run: AttemptRun, arm: VendorCorpusArm, attempt: number): Observ
   );
   const counts = run.counts;
   const label = `[vendor-e2e] ${arm.label} #${String(attempt)}`;
+  // THE FORCE, beside the counters it cost: `grep -icE 'polarity|modality'` on a paid run's log came
+  // back 0, so "did the model declare the force this slice is about" could not be answered from a run
+  // that had already been billed. Printed and NOT asserted — the answer is the model's on the day,
+  // and the pinned half of this line is its BUILDER (`force-observation.test.ts`).
+  const force = statedForceLine(run.relationships);
   const latencies = counts.decisionLatencies.join(",") || "none";
   process.stderr.write(
     [
       `${label}: chat ${String(counts.chat)}/${String(CHAT_CEILING)}, embeddings ${String(counts.embeddings)}/${String(EMBEDDING_CEILING)}, decisions ${String(counts.decisions)}/${String(DECISION_CEILING)}, latencies ${latencies}ms`,
       `${label}: settle ingest=${job?.ingest.status ?? "absent"} kg=${kgState?.status ?? "absent"} wiki=${wikiState?.status ?? "absent"} kg-lint=${lint?.steps?.["kg"]?.status ?? "absent"} wiki-lint=${lint?.steps?.["wiki"]?.status ?? "absent"}`,
+      `${label}: ${force}`,
       `${label}: contradictions=${contradictions?.status ?? "absent"} questions=${String(contradictions?.questions?.length ?? 0)} reported=${String(contradictions?.reported?.length ?? 0)} tiers ${tiers.join(",") || "none"}`,
       // THE CAUSE, printed beside the status it explains, and only when a step recorded a skip. A
       // green arm prints nothing here: an empty line would be noise, and noise is how a real cause
