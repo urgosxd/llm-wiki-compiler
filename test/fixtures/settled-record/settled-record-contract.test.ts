@@ -213,6 +213,23 @@ describe("a wall-clock member the declared table has never seen", () => {
   });
 });
 
+/**
+ * The `reason` of the ONE entry of the meta's first list whose `path` names a member.
+ *
+ * Addressed by member NAME rather than by row position, and NON-VACUOUS: an entry that is absent
+ * fails here instead of leaving the caller's `toContain` searching nothing, which is how a clause
+ * migrating to a neighbouring entry used to stay green.
+ *
+ * @param meta - The published meta.
+ * @param member - The leaf name the entry's `path` must end at.
+ * @returns That entry's own `reason`, never a concatenation of several.
+ */
+function reasonOwnedBy(meta: Meta, member: string): string {
+  const matching = meta.listA.filter((entry) => entry.path.split(".").at(-1) === member);
+  expect(matching, `no listA entry names ${member}`).toHaveLength(1);
+  return matching[0].reason;
+}
+
 /** The identity members, whose placeholders a panel must never use as handles. */
 describe("an identity placeholder is never published as usable", () => {
   it("marks both identity members in listB, and says what a panel must not do with them", async () => {
@@ -249,10 +266,12 @@ describe("an identity placeholder is never published as usable", () => {
       "finding-id": { joinKeyUsableAcrossSurfaces: true, panelMustTreatAsNotReal: true },
       "resolution-token": { joinKeyUsableAcrossSurfaces: false, panelMustTreatAsNotReal: true },
     });
-    // AND THE SENTENCE IS THERE, for the one reader who will act on it.
-    const reasons = identities.map((member) => member.reason).join(" ");
-    expect(reasons).toContain("it is a valid cross-surface identity, and its value names no stored row");
-    expect(reasons).toContain("cannot be submitted to answer a block");
+    // AND EACH SENTENCE BELONGS TO ITS OWN MEMBER, for the one reader who will act on it: the clause
+    // is read from that entry's OWN `reason`, so a clause that migrated still fails here.
+    expect(reasonOwnedBy(meta, "findingId")).toContain(
+      "it is a valid cross-surface identity, and its value names no stored row",
+    );
+    expect(reasonOwnedBy(meta, "token")).toContain("cannot be submitted to answer a block");
   });
 });
 
