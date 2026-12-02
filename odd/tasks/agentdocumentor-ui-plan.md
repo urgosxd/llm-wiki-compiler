@@ -15,7 +15,9 @@ generated client — its types are hand-written mirrors and its payload enters b
 nothing there to resolve, and our artifact stays untouched (§5, Q1). Anchors: every
 citation this document carried before the two-door correction is resolved against commit `3ea33547`,
 not against current `main`; anchors added by that correction are resolved against the branch head
-`6d3a8339` (`feat/source-retracted-observable`), the tree they were read in.
+`6d3a8339` (`feat/source-retracted-observable`), the tree they were read in. Anchors added by the
+executable-slice revision are resolved against this document's own branch head `9b376b64`, the tree
+they were read in.
 
 ## 1. What the wire offers today (verified, not recalled)
 
@@ -399,24 +401,471 @@ here.
    (`docs/contradiction-false-positives.md:138-141`); the panel's answer decides which side of that
    question is cheaper, and the answer belongs to that repository.
 
-## 6. Recommended slice order for the AgentDocumentor side, smallest first
+## Before the slice list: the sentence the retracted-state slice exists for
 
-1. **The lint-step labels: three facts, one spelling each.** Pins one glyph per fact and forbids the
-   fourth spelling (`types.ts:830-847`).
-2. **UNKNOWN versus verified clear on the contradictions member.** Pins the two strings and the
-   `status`-absent arm as a third state, so no empty list is ever rendered as a verdict
-   (`types.ts:469-476`, `lint-findings.ts:328-334`).
-3. **The two omitted counts as two labels.** Pins that `omittedQuestions` and `omittedCount` never
-   merge into one number (`types.ts:621-626`).
-4. **Per-dimension compile truth under a binary half.** Pins that `compile.status: failed` never
-   erases the dimension that succeeded, and that no partial state exists
-   (`odd/tasks/kg-compile-phase.md:111`).
-5. **`blocked: false` as report-only, and `unchanged` as not-success.** Pins the two glyphs most
-   likely to be reused wrongly (`types.ts:512-517`, `docs/openapi/ingest.openapi.json:1643`).
-6. **The token as a handle, not a door — plus the reserved two-door component rendering only
-   `refused` today.** Pins that no panel surface offers an answer whose only outcome is another
-   refusal (`types.ts:573-580`, `docs/contradiction-false-positives.md:63-65`), and leaves the ASK
-   mode undrawn until it has a producer.
+**Absence from a live list is exactly what never-existing looks like**, so a retracted list alone reproduces the defect D1=A was chosen to fix.
+
+That sentence is the reason the observability unit exists, and it belongs in the plan rather than in a
+report. D1=A chose a mark instead of a delete so that "removed" stays distinguishable from "never
+ingested". If the only read a panel can make is the filtered live listing
+(`packages/wiki/src/dimensions/wiki/source-documents-store.ts:457`, `:466`), then the rendered evidence
+of that distinction is that listing's silence — and silence is exactly what a never-ingested source
+produces too. A panel built on that list is correct about the wire and wrong about the world, so the
+wire has to learn to say the state before any surface draws it.
+
+## 6. The executable slice list, ordered by dependency
+
+This section replaces the advisory "recommended order" it used to carry. Each slice states five
+things, visibly labelled: **(i) Reads** — the exact wire members, each cited `path:line` in this tree,
+or marked **THEIRS** when the panel hand-writes the mirror and this file has not read that repository;
+**(ii) Acceptance** — statements a reviewer can look at and call pass or fail; **(iii) Must NOT be
+drawn** — the specific wrong picture the slice forbids; **(iv) Ours (wire) or theirs (rendering)** —
+exactly one label per slice; **(v) Depends on** — the slice ids it cannot start before, or `none`.
+
+Ordering is dependency-first, and smallest-first only among slices that depend on nothing else. The
+list is not a serial queue: slices 3 through 8 depend on no other slice and may proceed in parallel
+with the blocked chain in front of them. All six facts the previous version of this section carried
+survive as slices — slices 3 to 8 are those six, unchanged in substance — plus one new wire slice
+(slice 1) and the rendering slice that consumes it (slice 2).
+
+### Slice 1 — `WikiStatus.sourceDocuments`: the wire learns to say "retracted"
+
+**(iv) Ours (wire).**
+
+**(v) Depends on: none.** It is the prerequisite of slice 2 and of every surface that renders a
+source's presence or absence; nothing in this list must land before it.
+
+**Status: BLOCKED — on the observability unit landing, not on a decision.** The member's name and
+shape are DECIDED (below). What does not exist yet is the code that produces it, so a panel cannot
+render "removed" today for a reason that is about this repository and not about the decision.
+
+#### The decided member
+
+```ts
+readonly sourceDocuments?: ReadonlyArray<{ readonly identity: string; readonly state: "live" | "retracted" }>
+```
+
+A new optional member on `WikiStatus` (`packages/wiki/src/status/collect.ts:49`). Optional is not a
+formality — it is what keeps every existing `WikiStatus` payload legal, and it is what creates the
+first of the four readings below.
+
+#### Why the shape is what it is, in the terms a reader would otherwise re-litigate
+
+- **`sourceDocuments`, not `sourceStates`.** The name states the POPULATION, not the adjective. The
+  trap in this feature is two populations that look alike: `sources` counts files on disk, and
+  `sourceDocuments` reports stored rows. A reader who sees both names in one payload can no longer
+  silently reconcile them, because neither name pretends to be the other. The word is already this
+  tree's word for the seam — `SourceDocumentListing` (`collect.ts:219`) over `listSourceDocuments` —
+  so the member inherits a name a reader of the code can find.
+- **An array, not a map keyed by identity.** Identity is data the client also wants to display, not a
+  dictionary key, and identities are paths. **Sorted ascending by `identity`**, so the render is
+  stable and a test can pin the order rather than hope for it.
+- **`state` is a closed two-value union** — `"live" | "retracted"` — with no third value. A third
+  value would be the panel's problem promoted into the wire; the third answer a caller actually needs
+  ("never ingested") is expressed by the identity's ABSENCE from the array, which is why the array is
+  the population and not a boolean per row.
+
+#### The comparator: code-unit, never `localeCompare`
+
+The sort is by **code-unit comparison**. This tree already made that decision for an ordering two
+hosts must agree on: "The comparison is by CODE UNIT on purpose. `localeCompare` would make the key
+depend on the host's collation, and then two machines computing "one" key would disagree about which
+arrangement they hashed" (`packages/foundation/src/contradiction-key.ts:30-32`), restated as a
+governing rule at `docs/high-threat-resolutions.md:333` ("plain code-unit comparison, not
+`localeCompare`, so two hosts cannot disagree about a key"). **Two hosts must not disagree about an
+ordering**, and a panel that re-sorts what the wire ordered is a second host.
+
+What that precedent is NOT: an importable helper. `compareCodeUnits` in that file
+(`contradiction-key.ts:68`) is **module-private and not exported**, and the tree carries private
+copies of the same three lines (also at
+`packages/llmwiki-kg/ts/src/core/contradiction/candidates.ts:109`, `changeset.ts:83`,
+`node-candidates.ts:269`, `packages/llmwiki-kg/ts/src/core/registry/evidence.ts:63`,
+`packages/llmwiki-kg/ts/src/core/semantic/pair.ts:42`). So the slice takes the ordering RULE — an
+explicit code-unit comparison, `left < right`, or the default `Array.prototype.sort` on strings — and
+not a dependency. Do not reach for `localeCompare`; it is the one comparator whose answer changes by
+machine.
+
+#### (i) Reads
+
+Slice 1 is the writer side, so its reads are the members it must read and the members it must leave
+alone:
+
+| what | as it appears in this tree | cite |
+|---|---|---|
+| the member it adds | `export interface WikiStatus {` | `packages/wiki/src/status/collect.ts:49` |
+| the scalar that must not change | `sources: number;`, built as `sources: listedSourceCount` | `collect.ts:62`, `:322` |
+| the populations comment that already says so | "counting ROWS fixed that one case and broke the three where rows and files differ (a hidden dot-file, a config-excluded source, a row whose projected file was deleted)" | `collect.ts:317-321` |
+| the listing seam's method | `list(): Promise<Array<{ sourceIdentity: string; contentHash: string; content?: string }>>;` | `collect.ts:219`, `:230` |
+| the seam's Stack arm | `fn({ list: async () => listSourceDocuments(db, stack.stackId) })` | `packages/wiki/src/dimensions/wiki/page-source-seam.ts:150`, `:160-161` |
+| the filter that hides the mark | `where stack_id = ${stackId} and retracted_at is null` | `packages/wiki/src/dimensions/wiki/source-documents-store.ts:457`, `:466` |
+| a three-state read that ALREADY exists | `sourceRetractionState(db, stackId, source): Promise<SourceRetractionState>`, returning `"ingested" | "retracted" | "absent"` (`:75`) | `source-documents-store.ts:378`, `:386-392` |
+| who calls that read today | the `DELETE` handler, to decide refusal versus idempotent answer | `packages/api/src/host/api-retraction.ts:241`, `:243-247` |
+| the reversal that must stay | `retracted_at = null` in the re-ingest upsert | `source-documents-store.ts:296` |
+| the mark | `markSourceRetracted`, `set retracted_at = now() ... and retracted_at is null` | `source-documents-store.ts:337`, `:346-348` |
+| the public surface that must carry it | `server.registerTool("wiki_status"` … `collectStatus(root, { pageScan, sourceDocuments, env })` | `packages/wiki/src/mcp/wiki-read-tools.ts:409`, `:430`, `:434` |
+| the key-omission precedent to follow | `warnings?: ReadSurfaceWarning[]` — "ABSENT (key omitted) for a healthy project, so a clean status envelope is byte-identical" | `collect.ts:93`, `:101` |
+
+**The measurement that reframes this slice, stated precisely.** No public read carries a per-identity
+state. That is narrower than "no read touches `wiki.source_documents`", and it is the version this tree
+supports: the listing seam DOES query that table, through `listSourceDocuments`, and it filters
+`retracted_at is null` (`source-documents-store.ts:466`), so a retracted row leaves no trace at all in
+the answer; and the one read that can distinguish the three answers — `sourceRetractionState` (`:378`)
+— is called only from the retraction write handler (`api-retraction.ts:241`) and from that store's own
+tests, never from a read surface. So the state is *queryable* and *unreachable*, which is why the
+member is the least change: one unfiltered store read plus one new method on the existing listing
+seam, and nothing else.
+
+#### (ii) Acceptance — five readings, one assertion each, plus two structural assertions
+
+Every reading below is established by an assertion through the public surface, the same way the tree
+already calls this tool: `callTool(buildServer(root), "wiki_status", { stackId })`
+(`packages/api/src/host/api-source-retraction-both-dimensions.test.ts:281`, harness imported at
+`:71`). Each assertion names the value it must reject, so reverting the behaviour fails it.
+
+| # | given this payload | the caller must read | the assertion REJECTS |
+|---|---|---|---|
+| 1 | **member absent** (key omitted — no Stack, file backend, or a record written before the member existed) | UNKNOWN — nothing can be told about any identity | `[]`, `undefined`-coerced-to-empty, or any "never ingested" answer |
+| 2 | **member present, the identity not in the array** | never ingested (verified) | UNKNOWN, `retracted`, or `live` |
+| 3 | **member present, `state: "live"`** | live | never-ingested, or `retracted` |
+| 4 | **member present, `state: "retracted"`** | retracted ("removed") | never-ingested, or live |
+| 5 | **after re-ingest of the same identity** | `live` again | any sticky `retracted`, which would pin a one-way door nobody asked for (`source-documents-store.ts:296`) |
+
+Reading 1 is the one that matters most, and it is the reason the member is optional. **"Member
+absent" read as "never ingested" is the failure that makes this feature invisible while appearing to
+work**, because it reproduces D4's defect one level down: a whole-payload absence (the record's age)
+is silently answered as a verified statement about one identity (the graph's content). The five
+readings are not three plus two conveniences; they are two different absences, plus two states, plus
+the reversal.
+
+**None of the five needs inspection instead of an assertion.** Reading 1 is producible, not
+hypothetical: with no Stack configured the seam hands `collectStatus` an absent listing
+(`collect.ts:241-243`), so the member must be OMITTED from that payload rather than emitted as an empty
+array — and that is an assertion on the returned `WikiStatus`, following the `warnings?` precedent that
+already omits a key rather than filling it (`collect.ts:93`, `:101`).
+
+Two further assertions, because without them the member could be implemented wrongly and still pass
+all five:
+
+6. **`sources: number` is UNCHANGED across the delete.** Otherwise the member could have been
+   implemented by quietly changing what `sources` counts — the same trap in a different disguise, and
+   the one the current derivation's comment exists to prevent (`collect.ts:317-322`).
+7. **The array's ORDER is asserted against a two-identity fixture**, so a future unsorted read fails
+   in the test rather than in a panel. Two identities, chosen so code-unit order and locale order
+   differ if the fixture is ever swapped for a locale-sensitive pair.
+
+#### (iii) Must NOT be drawn
+
+On screen this slice draws nothing at all — it adds no pixel. What it forbids is the SHAPE that would
+make slice 2's wrong picture computable at the wire level:
+
+- **No scalar that prefilters one population against the other.** No `liveSourceCount`, no
+  `retractedCount`, nothing a panel could subtract `sources` from to publish a number nobody computed.
+- **No widening of the existing listing.** `listSourceDocuments` keeps its `retracted_at is null`
+  filter (`source-documents-store.ts:466`), because that filter IS the retraction mechanism: the
+  compile's change detector treats an identity missing from this list as a deleted source
+  (`:448-455`), so a retracted source listed here would compile as live forever and the removal would
+  do nothing at all.
+- **No new route and no new tool.** The state arrives on a payload the panel already reads.
+
+#### The three candidate shapes, cheapest first
+
+- **S1 — DECIDED: one optional member on `WikiStatus` carrying per-identity state `live` |
+  `retracted`.** Cost: one unfiltered store read plus one new method on the existing listing seam;
+  existing `list()` semantics untouched; no new route, no new tool; it does not change what
+  `sources: number` counts. This is the cheapest shape that satisfies D1=A's requirement and the
+  "optional member on an existing payload" rule (§1.6, Q1).
+- **S2 — REJECTED: a separate list of retracted identities only.** Two lists can disagree, and then
+  the panel decides which one is true — a judgement the wire should have made. A design that makes the
+  client adjudicate a fact is not cheaper than one that states it.
+- **S3 — REJECTED: putting the state on the source-listing read the compile path uses.** More blast
+  radius than a status read, for no wire-level gain: the compile path is where a wrong answer silently
+  changes what gets compiled, and the panel does not read it.
+- **The trap, NOT an option — rejected on RISK, not on cost: widening the existing `list()` to include
+  retracted rows.** It is the cheapest diff in the tree and it is forbidden because it is a HIGH-RISK
+  change to a live behaviour nobody asked to change: `wiki_status`'s own orphan answer is derived from
+  that listing — `collectStatus(root, { pageScan, sourceDocuments, env })`
+  (`packages/wiki/src/mcp/wiki-read-tools.ts:430-434`) feeds the freshness snapshot
+  (`collect.ts:243-256`), whose classification produces `orphanedPages` (`collect.ts:285`, `:326-327`)
+  — and an existing test pins exactly that consequence:
+  `expect(after.status.orphanedPages).toContain(ALFA_SLUG)` and
+  `expect(after.status.orphanedPages).not.toContain(BETA_SLUG)`
+  (`packages/api/src/host/api-source-retraction-both-dimensions.test.ts:367-368`, in the test at
+  `:358`). Widening the list would make the deleted source's page stop reading orphaned, which is a
+  correct behaviour today.
+
+#### The block, named so a reader can reason about it
+
+- **Measurement owed: none any more.** The shape is decided (S1, above). The remaining gate is the
+  unit itself — code, not information.
+- **Who owes it:** the Lead, on branch `feat/source-retracted-observable`; the human decided the
+  shape, so naming and meaning are settled and the Lead is not waiting on anyone.
+- **What unblocks it:** that unit landing on `feat/source-retracted-observable` with the five
+  observations proved through the public surface `wiki_status`
+  (`callTool(buildServer(root), "wiki_status", ...)`, precedent at
+  `packages/api/src/host/api-source-retraction-both-dimensions.test.ts:281`) — retracted reads
+  retracted, live reads live, never-ingested reads neither, an omitted member reads unknown, and after
+  re-ingest the same identity reads live again (`source-documents-store.ts:296`) — plus `sources`
+  unchanged across the delete and the array sorted by code unit.
+
+#### The artifact gap here is DELIBERATE, and must be read as such
+
+`docs/openapi/ingest.openapi.json` is NOT being updated: by the human's decision it stays untouched,
+so `sourceDocuments` will be **absent from the published artifact on purpose**. It is a "deliberately
+omitted by decision", not an omission a reader should rediscover and file as a defect. That framing
+is not politeness — rediscovery-as-defect is precisely how the five-member `JobLintState` became a
+stale contract in the first place (§1.6): an artifact nobody maintains accumulates readers who treat
+its silence as a finding. The panel types against the TypeScript record (§5, Q1), and that is what
+makes the artifact's silence harmless there.
+
+#### The scope rule one level down: no arithmetic across populations
+
+`sourceDocuments.length` need NOT equal `sources`. `sources` counts files on disk (`collect.ts:62`,
+`:317-322`); `sourceDocuments` counts stored rows. They coincide on most fixtures and they diverge
+**exactly where this feature matters**: a file removed from disk whose row is retracted, or a row
+whose file was never written. **No arithmetic across populations, ever.**
+
+The near-equality is what makes this rule necessary rather than obvious: if the relationship is not
+stated, the first panel author to see both members computes `sources - retracted` and publishes a
+number **nobody computed** — and it will look right on every fixture where the two populations happen
+to agree, which is most of them. The member's own doc comment in the code must carry the same
+statement, so the rule sits where the implementer is.
+
+### Slice 2 — The four readings of `sourceDocuments`, rendered without reconciling populations
+
+**(iv) Theirs (rendering).**
+
+**(v) Depends on: Slice 1.** A panel cannot render "removed" before the wire can say it.
+
+#### (i) Reads
+
+- `WikiStatus.sourceDocuments?: ReadonlyArray<{ identity: string; state: "live" | "retracted" }>` —
+  ours, delivered by Slice 1; the interface it joins is `packages/wiki/src/status/collect.ts:49`.
+- `WikiStatus.sources: number` — ours, `collect.ts:62`. Read for display only; see the prohibition
+  below.
+- `sourceDocuments[].state` must be treated as the closed union it is declared to be. There is no
+  third value to handle, and a `default:` branch that invents one is a bug.
+- The panel's own mirror of `WikiStatus` — **THEIRS**, and this file does not read that repository.
+  Their ingest-job mirror was measured at `web/src/lib/ingest.ts` (`IngestJob:264`,
+  `DimensionLintState:578`, `JobLintState:692`, payload entering by cast at `:2298`, recorded as Log
+  L5); whether a `WikiStatus` mirror exists there, and at which line, is NOT established here and must
+  not be cited as though it were.
+
+#### (ii) Acceptance
+
+| # | given this payload | the panel shows | and must not show |
+|---|---|---|---|
+| 1 | member absent (key omitted) | *unknown / not assessed* on the source-state surface | *never ingested* for any identity |
+| 2 | member present, identity not in the array | *never ingested* | *unknown*, *removed* |
+| 3 | member present, `state: "live"` | *live* | *never ingested*, *removed* |
+| 4 | member present, `state: "retracted"` | *removed (retracted)* | *never ingested*, *deleted permanently* |
+| 5 | after re-ingest of that identity | *live* again | any sticky *removed* |
+| 6 | `sources: 2` beside a one-element `sourceDocuments` | both facts, each labelled with its population | any derived "1 removed", any netted "2 sources" |
+| 7 | a two-identity array in code-unit ascending order | that order, as given | a `localeCompare` re-sort, whose answer can differ by host |
+
+Reading 1's assertion is the load-bearing one: rendering an omitted member as *never ingested* is the
+failure that makes this feature invisible while appearing to work.
+
+#### (iii) Must NOT be drawn
+
+- **No reconciliation.** Never a merged "sources" line, never a badge, ratio or total that nets
+  `sources` against `sourceDocuments`. They are two populations and one screen line cannot be both.
+- **No *never ingested* on an omitted key.** The whole payload being old is not a statement about one
+  identity.
+- **No third state glyph** — no "deleted", "purged", "archived" — because the wire's union has two
+  values and the third answer is absence, not a word.
+- **No "removed forever"**, which would deny the reversal the wire guarantees
+  (`source-documents-store.ts:296`).
+
+### Slice 3 — The lint-step labels: three facts, one spelling each
+
+**(iv) Theirs (rendering).** **(v) Depends on: none.**
+
+#### (i) Reads
+
+| member | as it appears | cite |
+|---|---|---|
+| `IngestJob.lint?` | `readonly lint?: JobLintSteps | JobLintState;` | `types.ts:1328` |
+| `lint.steps?` | `readonly steps?: Readonly<Partial<Record<DimensionName, JobLintStep>>>;` | `types.ts:866` |
+| not arrived | `{ readonly status: "pendiente"; readonly startedAt: string }` or `{ readonly status: "running"; readonly startedAt: string }` | `types.ts:840-841` |
+| ran | `{ readonly status: "complete"; readonly endedAt: string }` | `types.ts:842` |
+| never ran | `{ readonly status: "no-ejecutado"; readonly reason: JobLintSkipReason; readonly detail?: string }` | `types.ts:843-847` |
+| the reason union | `export type JobLintSkipReason = "compile-failed" | "dimension-skipped";` | `types.ts:821` |
+| no counts by construction | the step carries no counts and no findings | `types.ts:824-830` |
+| the rule in one sentence | `"Aún no llegó" is never \`no-ejecutado\`, and never a zero.` | `types.ts:837` |
+
+Their mirror of the enclosing types (`JobLintState:692`, `DimensionLintState:578` in
+`web/src/lib/ingest.ts`) is **THEIRS** and not verified here (Log L5).
+
+#### (ii) Acceptance
+
+- Given `steps.kg.status: "pendiente"`, the row reads *pending* and shows **no counts**.
+- Given `"running"`, the row reads *running* and shows no counts; both are the one fact "no result
+  yet", never a result.
+- Given `"complete"`, the row reads *ran*, and any count beside it is drawn from the same dimension's
+  `byDimension` entry, not from the step.
+- Given `"no-ejecutado"` with `reason: "compile-failed"`, the row reads *not executed — compile
+  failed*; with `"dimension-skipped"`, *not executed — dimension skipped*. The two reasons never share
+  a label.
+
+#### (iii) Must NOT be drawn
+
+- `pendiente` and `no-ejecutado` spelled alike, which tells a user to wait for something that will
+  never happen.
+- `no-ejecutado` spelled as *ran* / `complete`, which tells them a linter ran.
+- A **zero** anywhere on a `pendiente`, `running` or `no-ejecutado` row (`types.ts:824-830`, `:836-837`).
+
+### Slice 4 — UNKNOWN versus verified clear on the contradictions member
+
+**(iv) Theirs (rendering).** **(v) Depends on: none.**
+
+#### (i) Reads
+
+| member | as it appears | cite |
+|---|---|---|
+| `contradictions?` | `readonly contradictions?: JobContradictionState;` | `types.ts:541` |
+| the two facts it separates | record age versus this dimension's assessment | `types.ts:532-540` |
+| verified clear | `readonly status: "evaluated"` — empty lists here are a verified clear | `types.ts:649`, `:660-662` |
+| no judgement | `readonly status: "failed";` with `readonly reason: string;` | `types.ts:663-669` |
+| old row | `readonly status?: undefined;` — UNKNOWN, never clear | `types.ts:670-674` |
+| absence is record age | | `types.ts:469-485` |
+| the named defect | a panel reading only the two empty lists renders the failed case as `sin contradicciones (verificado)` | `lint-findings.ts:328-334` |
+
+#### (ii) Acceptance
+
+- Given `contradictions` absent, the surface reads *unknown / not assessed*.
+- Given a PRESENT `{status: "evaluated", questions: [], reported: [], omittedCount: 0,
+  omittedQuestions: 0}`, it reads *assessed, and consistent* — a different string.
+- Given `{status: "failed", reason}`, it reads *not assessed — <reason>*.
+
+#### (iii) Must NOT be drawn
+
+- A green "no contradictions" shield on an absent or `failed` record.
+- Two empty lists rendered as a verdict — the reducer names that exact defect
+  (`lint-findings.ts:328-334`).
+
+### Slice 5 — The two omitted counts as two labels
+
+**(iv) Theirs (rendering).** **(v) Depends on: none.**
+
+#### (i) Reads
+
+| member | as it appears | cite |
+|---|---|---|
+| `omittedCount` | `readonly omittedCount: number;` — how many the cap dropped from `reported` | `types.ts:617` |
+| `omittedQuestions` | `readonly omittedQuestions: number;` | `types.ts:626` |
+| never one number | two measurements of two lists | `types.ts:621-626` |
+| the producers | a withheld `MEDIUM` still lands in `reported` and increments `omittedQuestions` | `lint-findings.ts:396-407` |
+| the cap | `MAX_FINDINGS_PER_DIMENSION` = `1000` | `lint-findings.ts:151` |
+
+#### (ii) Acceptance
+
+- Given `omittedCount: 0` beside `omittedQuestions: 3`, the panel shows *3 more questions withheld*
+  and *0 more rows not listed* — two labels.
+- Given both non-zero, it shows two counts; the sum never appears.
+- Given both zero, it shows no "omitted" line at all rather than a merged `0`.
+
+#### (iii) Must NOT be drawn
+
+- One "N omitted" caption covering both lists.
+- A summed total presented as "what was left out".
+
+### Slice 6 — Per-dimension compile truth under a binary half
+
+**(iv) Theirs (rendering).** **(v) Depends on: none.**
+
+#### (i) Reads
+
+| member | as it appears | cite |
+|---|---|---|
+| `IngestJob.compile` | member at `types.ts:1315` | `types.ts:301` |
+| the status union | `CompileStatus = skipped | busy | queued | running | succeeded | failed` | `types.ts:117-124` |
+| the terminal set | `busy`, `skipped`, `succeeded`, `failed` are all terminal | `docs/openapi/ingest.openapi.json:1671` |
+| per dimension | `compile.dimensions[k]`: `dimension` (`:204`), `state` (`:206`), `counts?` (`:220`) | `types.ts:202` |
+| the dimension's own state | `JobCompileStepState = Omit<CompileDimensionState, "stage"> & { ... }` | `types.ts:171-174` |
+| the phase-level fact | `readonly state: "succeeded" | "failed";` | `packages/wiki/src/dimensions/compile-phase.ts:50` |
+| the binary derivation, decided | any failed compiled dimension makes the half `failed` (S12.a) | `odd/tasks/kg-compile-phase.md:111` |
+
+The panel's mirror of `IngestJob` (`web/src/lib/ingest.ts:264`) is **THEIRS**, not verified here.
+
+#### (ii) Acceptance
+
+- Given `compile.status: "failed"` with `compile.dimensions.kg.state.status: "succeeded"`, the kg row
+  shows its own success beside a failed half — both visible at once.
+- Given any payload, no string resembling `partially_failed` / `partial` exists anywhere on the compile
+  surface.
+
+#### (iii) Must NOT be drawn
+
+- A failed half that erases, greys out or hides the dimension that succeeded.
+- A third aggregate state invented to "explain" a mixed run — the summary that replaces the detail is
+  exactly what S12.a forbids.
+
+### Slice 7 — `blocked: false` as report-only, and `unchanged` as not-success
+
+**(iv) Theirs (rendering).** **(v) Depends on: none.**
+
+#### (i) Reads
+
+| member | as it appears | cite |
+|---|---|---|
+| `lint.blocked` | `readonly blocked: boolean;` | `types.ts:986` |
+| `false` is not a pass | false here does NOT mean this dimension passed the gate — it means it does not participate in it | `types.ts:512-517` |
+| who may block | `const BLOCKING_DIMENSIONS: readonly DimensionName[] = ["kg"];` | `packages/wiki/src/dimensions/blocking-eligibility.ts:40` |
+| a wiki finding never refuses | | `docs/ingest-lint-contract.md:330-337` |
+| the ingest union | `IngestStatus = queued | running | succeeded | unchanged | failed` | `types.ts:92-98` |
+| `unchanged` is not success | a re-ingest of identical content wrote nothing and journalled nothing | `docs/openapi/ingest.openapi.json:1643` |
+| `failed` is overloaded | `ingest.status: failed` is also what an unreadable source settles | `types.ts:979-985` |
+
+#### (ii) Acceptance
+
+- Given a wiki dimension entry with `blocked: false`, the panel reads *report-only* — never a pass, tick
+  or shield.
+- Given `ingest.status: "unchanged"`, the panel reads *unchanged — nothing was written* and offers no
+  success affordance.
+
+#### (iii) Must NOT be drawn
+
+- A green check on `blocked: false`.
+- A success tick on `unchanged`; neither terminal state shares a glyph with `succeeded`.
+
+### Slice 8 — The token as a handle, not a door; the two-door component renders only `refused`
+
+**(iv) Theirs (rendering).** **(v) Depends on: none.**
+
+#### (i) Reads
+
+| member | as it appears | cite |
+|---|---|---|
+| a question's handle | `readonly token?: string;` — the `res_` handle while the block is OPEN | `types.ts:585` |
+| handle, not disposition | a token exists while OPEN; an answered `HIGH` stays listed and stays answerable by `findingId` | `types.ts:573-580` |
+| no disposition in the vocabulary | the whole contradiction vocabulary is the three arms of `JobContradictionState` plus §1.1's question members | `types.ts:658-674` |
+| a refusal's handle, a different site | `readonly tokens: readonly string[];` on `pending` | `packages/llmwiki-kg/ts/src/routes/ingest/compile-block-refusal.ts:67`, `:30-35` |
+| today's refusal is the tokenless shape | `pending: null` | `docs/openapi/ingest.openapi.json:2079` |
+| what the body instructs a client | handle presence means "answerable by token" versus "not answerable by API" | `docs/openapi/ingest.openapi.json:2112` |
+| the async message carries none | the block is recorded as a failed ingest whose message carries no token | `docs/high-threat-resolutions.md:115-117` |
+| one refusal class only | `export class KgCompileRefusal extends Error` | `packages/wiki/src/dimensions/kg/compile-refusal.ts:49` |
+| the gate is tier-only | `const blocks = (finding: ThreatBearing): boolean => threatOf(finding) === "HIGH";` | `packages/foundation/src/lint-verdict.ts:147`, used at `:200` |
+| the doctrine's rule | a finding a ruling cannot fix must never mint a token | `docs/contradiction-false-positives.md:63-65`, `:43-46` |
+
+#### (ii) Acceptance
+
+- Given a question with `token` present, the panel shows the handle **and** the caption *refused — the
+  ruling does not resume this run*.
+- Given a refusal whose body is `pending: null`, the panel shows the refusal with **no** answer control
+  and the caption *not answerable by API*.
+- No string anywhere in the panel states or implies "answer this and the run continues". That string
+  must not exist.
+
+#### (iii) Must NOT be drawn
+
+- **No ASK arm** — and for the corrected reason: not because there is no token (a `HIGH` question does
+  carry a `res_` token, even on a run whose ingest and compile both succeeded), but because there is
+  no continuation. An ASK arm renders a promise the wire does not make.
+- No disabled-looking action where no handle exists.
+- No "answerable" badge captioned as continuation.
+
+The reserved component keeps the shape: two modes, both rendering `refused`, differing only in whether
+a handle is shown; the ASK mode stays undrawn until it has a producer.
 
 ## Evidence index
 
@@ -499,3 +948,119 @@ Prose: `docs/contradiction-false-positives.md:28`, `:34`, `:36`, `:39`, `:43`, `
   that may not carry it. That reading is theirs and §1.6's second half is attributed to them there;
   the measurement it rests on (our `untieredCount` required at `types.ts:977`, `unstampedCount?`
   already optional at `:1083`, payload never backfilled at `job-store.ts:98-115`) was made here.
+- **L6 — the executable-slice revision, its scope, and the two corrections it made to the frame it was
+  handed.** Assignment, quoted verbatim in substance: rebuild §6 as a checkable slice list where every
+  slice carries five labelled fields (reads with `path:line`, observable acceptance, what must not be
+  drawn, ours-wire-or-theirs-rendering, dependency); insert as a bolded standalone statement before
+  that list the sentence "Absence from a live list is exactly what never-existing looks like, so a
+  retracted list alone reproduces the defect D1=A was chosen to fix"; add the retracted-state slice at
+  its dependency point; and write the Phase 4 handover into the document as a final section.
+  **The carrier decision arrived during this revision.** Beyond "a decision is owed", the member is
+  decided as `readonly sourceDocuments?: ReadonlyArray<{ readonly identity: string; readonly state:
+  "live" | "retracted" }>` on `WikiStatus`, with its name reasoned (`sourceDocuments` states the
+  POPULATION, not the adjective), its container reasoned (an array, not a map keyed by identity,
+  because identity is data the client displays and identities are paths), its order specified (code-unit
+  ascending, **never `localeCompare`** — precedent `packages/foundation/src/contradiction-key.ts:30-32`,
+  `docs/high-threat-resolutions.md:333`; `compareCodeUnits` there is module-private at `:68` and is NOT
+  imported), and its `state` closed at two values. Because the member is optional there are FOUR
+  readings, not three: member absent is UNKNOWN (old payload), present-with-identity-absent is verified
+  never-ingested, present `live`, present `retracted` — plus the reversal on re-ingest, five assertions
+  in all. The revision states out loud that reading "member absent" as "never ingested" is the failure
+  that reproduces D4's defect one level down, and records the scope rule **no arithmetic across
+  populations** (`sources` counts disk files, `sourceDocuments` counts stored rows, so `sources −
+  retracted` is a number nobody computed). It records that the published artifact's silence about this
+  member is DELIBERATE, so it is not rediscovered and filed as a defect. **Two corrections to the frame
+  this revision was handed, both measured here rather than taken on trust:** (a) the handed claim that
+  "no public read queries `wiki.source_documents` at all" is not literally true — the listing seam
+  queries it through `listSourceDocuments` and filters `retracted_at is null`
+  (`packages/wiki/src/dimensions/wiki/source-documents-store.ts:466`), so the precise and surviving
+  negative is that no public read carries a PER-IDENTITY STATE: the one read that can distinguish the
+  three answers, `sourceRetractionState` (`:378`), is called only from the retraction write handler
+  (`packages/api/src/host/api-retraction.ts:241`) and that store's own tests; (b) the handed citation
+  `packages/api/src/host/api-source-retraction-both-dimensions.test.ts:369` points at the closing
+  comment of an assertion block, not at the assertion the orphan answer is pinned by — the assertions
+  are at `:367` and `:368`, in the test at `:358`. Both are written in §6 at the honest anchor, not as
+  silent corrections. Nothing was added anywhere in this document about any cross-repository structural
+  fix: it is a two-repository architecture decision belonging to the human, and it does not appear even
+  as a rejected option. **No landmine ever existed here** — the topology change removed the path before
+  anything walked it, so there is nothing to prove about the code branch and no proof to accept. Case
+  A-pre, measured: `git rev-list --count 6d3a8339..feat/source-retracted-observable` = `0`, so the
+  branch the retracted slice will land on carries no commits of its own and there is no crossing to
+  count. This document must never describe such a defect as handled: "handled" would assert a defect
+  was survived. The handover section below is
+  written INTO the file and is awaiting delivery; it was not sent, and no delivery is claimed. Gates
+  for this revision: all five control gates run and reported in the session that made it; no vitest, no
+  test spawn, no baseline edit, no push, and no branch other than `docs/ui-plan-revision` written to.
+  Because the handover is the document's final section by assignment, a future Log entry appends at the
+  end of THIS `## Log` section rather than at the end of the file.
+
+## Message to the AgentDocumentor Lead
+
+**This is a written handover awaiting delivery. It has not been sent.** It stands alone on purpose: it
+should be readable by someone who has never seen this document. The plan's slice list is §6; everything
+below is the part that changed under you.
+
+### What changed since you last read this
+
+Two things: one correction, one closure.
+
+**The two-door claim was corrected.** The earlier version of this document said the ASK arm had no
+producer, meaning no token. That is wrong as stated. **A `res_` token DOES exist for a `HIGH`
+question** — it is minted on the question member itself (`questions[].token`, `types.ts:585`) and it is
+present even on a run whose `ingest` and `compile` both report `succeeded`. **What does not exist is a
+run that continues from the answer.** A ruling closes a block; it never resumes the run it was asked
+about. So the design question the two-door split has to answer is *does the run wait?*, not *is there a
+token?* — and the instruction to you is unchanged in the only way that matters for a screen: **do not
+draw an ASK arm**, because that arm would promise a continuation nobody can observe.
+
+**Q1 is closed.** Which surface you type against is settled: **the TypeScript record, not the published
+OpenAPI artifact.** The artifact is not being extended. It also closed on evidence rather than on
+authority — your repository has no published schema and no generated client, so the decision forbade
+nothing that existed there.
+
+### The two decisions
+
+**1. Deleting a source RETRACTS it.** The graph side hard-deletes by cascade; the wiki side keeps its
+own source row and **marks** it (`retracted_at`), and that mark is **cleared on re-ingest**. The
+tombstone stays precisely so that "removed" remains distinguishable from "never ingested" — that
+distinction is the whole reason the row is marked rather than deleted.
+
+**2. The published OpenAPI artifact stays untouched, by human decision.** You type against the
+TypeScript record. `DELETE /stacks/:stackId/sources/:identity` is **not** published there, and nothing
+else is being added to that artifact to carry state for your panel.
+
+### The questions still open on your side
+
+Of Q1-Q8, only Q1 is answered. The rest are yours, and none of them asks you to build anything here:
+
+- **Q2.** Does your panel distinguish an absent `lint` key from a present `lint` with an empty
+  `findingsByThreat`? The wire requires that distinction, and a client that defaults a missing key to
+  "clean" inverts it.
+- **Q3.** Where does your panel currently obtain a token, if anywhere — does it read the job record
+  only, or does it also join the pending-resolution listing?
+- **Q4.** Is your contradictions view keyed on one dimension or on all of them — do you render
+  `lint.byDimension[*].contradictions`, or assume `.kg`?
+- **Q5.** Does your panel already render a count when a dimension's `measurement` is absent? Absence is
+  UNKNOWN, never `complete` and never clean.
+- **Q6.** Does your panel have a slot for the second omitted count, or would one "N omitted" label have
+  to merge two distinct measurements on screen?
+- **Q7.** Does your panel read `compile.status` alone anywhere? A mixed run reads `failed` while a
+  dimension keeps its own success, so a single-status view shows a state the wire does not mean.
+- **Q8.** If a disposition member ever lands on the wire, would your panel branch on the field, or keep
+  branching on handle presence?
+
+### The one thing to know about the retracted state
+
+**The wire cannot yet say "removed".** The member that carries it is decided —
+`sourceDocuments?: ReadonlyArray<{ identity: string; state: "live" | "retracted" }>` on the status
+payload — but the code that produces it does not exist yet, so the slice that renders a source's
+absence is **blocked on that unit landing, not on a decision that is yours to make or to wait on
+blindly**. What unblocks it is that unit shipping with its five readings proved through the public
+status surface: retracted reads retracted, live reads live, never-ingested reads neither, an omitted
+member reads unknown, and after re-ingest the same identity reads live again. The block is named where
+it sits, in §6, together with what unblocks it. The other slices in §6 depend on nothing and can
+proceed now.
+
+One consequence worth carrying into your data model before the member lands: `sources` counts files on
+disk and `sourceDocuments` counts stored rows, so **their lengths need not agree** and no screen line
+may compute across them. The divergence shows up exactly where this feature matters.
