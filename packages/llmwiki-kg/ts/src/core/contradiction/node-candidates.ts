@@ -152,7 +152,7 @@ export interface NodeCandidateSelection {
  * fabricated reference a later reader could not resolve.
  *
  * @param node - The entity row, projected for the engine.
- * @returns The claim, with polarity and modality fixed by the schema.
+ * @returns The claim, whose force is the constant `core/claim-force.ts` names (O4).
  */
 export function nodeClaimOf(node: GraphNode): SemanticClaim {
   return {
@@ -160,6 +160,12 @@ export function nodeClaimOf(node: GraphNode): SemanticClaim {
     subjectId: node.id,
     predicate: node.type,
     statement: `"${node.name}" is declared as "${node.type}"`,
+    // The constants STAY here, deliberately (O4, S5). A relationship row states a force because a
+    // document asserts something about the world; an entity row states a CLASS, and a class
+    // declaration has no force to express — "Pagos is a SERVICE" is not a denial, a permission or
+    // an obligation, and there is no ontology in this repository that declares one with modality.
+    // Giving a node a polarity would invent a distinction nothing in the graph makes, which is the
+    // fabrication `core/claim-force.ts` refuses everywhere else.
     polarity: "positive",
     modality: "asserted",
     context: { domainId: node.stackId },
@@ -192,7 +198,7 @@ function classProvenance(
  * @param declaration - The declared class.
  * @param stackId - The stack whose vocabulary it is; the claim's only known context.
  * @param version - The vocabulary's version, when it has one.
- * @returns The claim, with polarity and modality fixed by the schema.
+ * @returns The claim, whose force is the same constant as a node's (O4: a class has no force).
  */
 export function ontologyClaimOf(
   declaration: ClassDeclaration,

@@ -30,6 +30,7 @@
  * engine stays the single classifier request per candidate.
  */
 
+import type { Modality, Polarity } from "../claim-force.js";
 import type { GraphChange, RelationshipEdge } from "./types.js";
 
 /**
@@ -38,6 +39,10 @@ import type { GraphChange, RelationshipEdge } from "./types.js";
  * The endpoint names are OPTIONAL and nullable because they come from a join the
  * caller may not perform: a loader that resolves no labels must be able to say so
  * with `NULL`/absence rather than with the string `"null"`.
+ *
+ * `polarity` and `modality` are nullable for the same reason the columns are: a row
+ * that states no force is a row that asserts what it always asserted, and absence has
+ * to survive the projection so ONE place — the normalizer — decides what it means.
  */
 export interface NeighbourhoodRow {
   readonly id: string;
@@ -46,6 +51,8 @@ export interface NeighbourhoodRow {
   readonly type: string;
   readonly from_name?: string | null;
   readonly to_name?: string | null;
+  readonly polarity?: string | null;
+  readonly modality?: string | null;
 }
 
 /**
@@ -81,6 +88,22 @@ function presentName(name: string | null | undefined): string | undefined {
 }
 
 /**
+ * One half of a row's stated force, carried only when the row stated one.
+ *
+ * Not validated here: this is a projection, and a value outside the vocabulary is either a corrupt
+ * database (the two CHECKs forbid it) or a hand-built row in a test. `storedForceOf` refuses it at
+ * the one place that turns a row into a claim, so the refusal is one rule rather than two.
+ *
+ * @param value - The nullable column value.
+ * @returns The stored value, or `undefined` when the row states nothing.
+ */
+function presentForce<T extends Polarity | Modality>(
+  value: string | null | undefined,
+): T | undefined {
+  return value === null || value === undefined ? undefined : (value as T);
+}
+
+/**
  * Projects one row, omitting the endpoint names the row does not have.
  *
  * @param row - The database row.
@@ -90,12 +113,16 @@ function presentName(name: string | null | undefined): string | undefined {
 function edgeOf(row: NeighbourhoodRow, stackId: string): RelationshipEdge {
   const fromName = presentName(row.from_name);
   const toName = presentName(row.to_name);
+  const polarity = presentForce<Polarity>(row.polarity);
+  const modality = presentForce<Modality>(row.modality);
   return {
     id: row.id,
     stackId,
     fromEntityId: row.from_entity_id,
     toEntityId: row.to_entity_id,
     type: row.type,
+    ...(polarity === undefined ? {} : { polarity }),
+    ...(modality === undefined ? {} : { modality }),
     ...(fromName === undefined ? {} : { fromName }),
     ...(toName === undefined ? {} : { toName }),
   };

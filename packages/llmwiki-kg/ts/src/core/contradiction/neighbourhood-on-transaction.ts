@@ -68,6 +68,9 @@ type EdgeRow = {
   readonly type: string;
   readonly from_name: string | null;
   readonly to_name: string | null;
+  /** The force the row states, nullable: NULL means the row states none (S10). */
+  readonly polarity: string | null;
+  readonly modality: string | null;
 };
 
 /**
@@ -120,6 +123,8 @@ export function relationshipEdgesOnTransaction(tx: Database): RelationshipEdgeSo
                relationship.from_entity_id::text as from_entity_id,
                relationship.to_entity_id::text as to_entity_id,
                relationship.type as type,
+               relationship.polarity as polarity,
+               relationship.modality as modality,
                source_entity.name as from_name,
                target_entity.name as to_name
         from ontology_relationships relationship
