@@ -84,6 +84,16 @@ export interface SettledRecordMember {
   readonly reason: string;
   /** False when this record never carries the member, so no placeholder exists where nothing exists. */
   readonly presentInFixture: boolean;
+  /**
+   * False when this member is an IDENTITY the normaliser replaced, so it joins and authorizes nothing.
+   *
+   * `findingId` is the record's only cross-surface join key, and `token` is the handle a human submits
+   * to answer a block. A placeholder in either one does not degrade — it silently does the wrong
+   * thing: every finding merges into one row, or the submission answers nothing. So each of them says
+   * so in its own entry, in a FIELD, because the panel author reads the file and not this comment.
+   * It is an ADDITIONAL field and never a third label: the label vocabulary stays the two values.
+   */
+  readonly joinKeyUsable?: boolean;
 }
 
 /**
@@ -112,8 +122,8 @@ export const SETTLED_RECORD_MEMBERS: readonly SettledRecordMember[] = [
   { path: "lint.lintRuns[].startedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant one lint invocation began" },
   { path: "lint.lintRuns[].endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that lint invocation settled" },
   { path: "lint.lintRuns[].durationMs", rule: "duration-ms", label: "measured", presentInFixture: true, reason: "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement" },
-  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, reason: "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run" },
-  { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, reason: "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run" },
+  { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key." },
+  { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block." },
   { path: "lint.byDimension.kg.contradictions.questions[].subject", rule: "judged-subject", label: "measured", presentInFixture: true, reason: "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not" },
 ];
 
@@ -290,7 +300,8 @@ function segmentsOf(path: string): readonly string[] {
  * Exported so that probe never re-implements the path grammar: a second walker in a test is a second
  * definition of what a path means, and the two could disagree exactly where it matters. A member the
  * record does not carry is left absent rather than created: injecting a value there would fabricate
- * the member this fixture exists to prove is not being fabricated.
+ * the member this fixture exists to prove is not being fabricated. A probe that MEANS to add a member
+ * builds the object it wants directly, and asserts the member was absent before it did.
  *
  * @param record - Any node of the record.
  * @param path - The declared member path to write at.
@@ -311,14 +322,39 @@ export function withValueAtPath(record: unknown, path: string, value: unknown): 
     return out;
   }
   const listKey = head.endsWith("[]") ? head.slice(0, -2) : undefined;
-  if (listKey !== undefined) {
-    const list = record[listKey];
-    if (!Array.isArray(list)) return record;
-    const items = list as readonly unknown[];
-    return { ...record, [listKey]: items.map((item) => (last ? value : withValueAtPath(item, deeper, value))) };
-  }
+  if (listKey !== undefined) return replacedInList(record, listKey, deeper, last, value);
   if (!(head in record)) return record;
   return { ...record, [head]: last ? value : withValueAtPath(record[head], deeper, value) };
+}
+
+/**
+ * One array member, with each element replaced or descended into.
+ *
+ * Split out of {@link withValueAtPath} so neither function carries the other's branches: the walk
+ * says WHERE it goes and this says WHAT an array does, which is also what keeps each small enough to
+ * read in one screen.
+ *
+ * @param record - The object holding the array.
+ * @param listKey - The array member's name.
+ * @param deeper - The remaining path inside each element.
+ * @param last - Whether this segment is the leaf.
+ * @param value - What to write at the leaf.
+ * @returns The object with its array rewritten, or unchanged when the member is not an array.
+ */
+function replacedInList(
+  record: Record<string, unknown>,
+  listKey: string,
+  deeper: string,
+  last: boolean,
+  value: unknown,
+): unknown {
+  const list = record[listKey];
+  if (!Array.isArray(list)) return record;
+  const items = list as readonly unknown[];
+  return {
+    ...record,
+    [listKey]: items.map((item) => (last ? value : withValueAtPath(item, deeper, value))),
+  };
 }
 
 /**

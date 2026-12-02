@@ -53,7 +53,7 @@ import {
 import { createKgPostgresHarness, declareOntologyOn } from "../../../../test/fixtures/kg-postgres.js";
 import type { KgPostgresHarness } from "../../../../test/fixtures/kg-postgres.js";
 import { compilePrepared } from "../../../../test/fixtures/kg-compile-document.js";
-import { normaliseSettledRecord } from "../../../../test/fixtures/settled-record/normalise-settled-record.js";
+import { normaliseSettledRecord, SETTLED_RECORD_MEMBERS } from "../../../../test/fixtures/settled-record/normalise-settled-record.js";
 
 import { selectCandidatePairs } from "../../../llmwiki-kg/ts/src/core/contradiction/candidates.js";
 import { graphChangeFromCompile } from "../../../llmwiki-kg/ts/src/core/contradiction/changeset.js";
@@ -562,5 +562,69 @@ describe("the committed settled-record fixtures, guarded by regeneration", () =>
     const once = normaliseSettledRecord(job as IngestJob);
 
     expect(normaliseSettledRecord(once)).toEqual(once);
+  }, 120_000);
+});
+
+/** True when `value` is a plain object, the only shape the diff below descends into. */
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Every concrete path whose value differs between two records, in document order.
+ *
+ * Concrete means the index an array element sits at (`ingest.attempts[0].startedAt`) or the key a map
+ * entry carries (`compile.dimensions.kg.state.startedAt`) — what a diff can actually observe. The
+ * declared table writes those positions as `[]` and `*`, and {@link declaredPattern} is the bridge.
+ *
+ * @param before - The record as the producer wrote it.
+ * @param after - The same record after normalisation.
+ * @param path - The concrete path of the node being compared, empty at the root.
+ * @returns The concrete paths that differ.
+ */
+function changedPaths(before: unknown, after: unknown, path = ""): readonly string[] {
+  if (Array.isArray(before) && Array.isArray(after)) {
+    return before.flatMap((item, index) => changedPaths(item, after[index], `${path}[${index}]`));
+  }
+  if (isObject(before) && isObject(after)) {
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+    return keys.flatMap((key) => changedPaths(before[key], after[key], path === "" ? key : `${path}.${key}`));
+  }
+  return JSON.stringify(before) === JSON.stringify(after) ? [] : [path];
+}
+
+/**
+ * The pattern one declared path matches, with `[]` standing for an index and `*` for a map key.
+ *
+ * @param path - A declared path, as `settled-record.meta.json` writes it.
+ * @returns The expression a concrete path must match to be disclosed by it.
+ */
+function declaredPattern(path: string): RegExp {
+  const segments = path.split(".").map((segment) => {
+    if (segment === "*") return "[^.]+";
+    return segment.endsWith("[]") ? `${segment.slice(0, -2)}\\[\\d+\\]` : segment;
+  });
+  return new RegExp(`^${segments.join("\\.")}$`);
+}
+
+/**
+ * DISCLOSURE, on the one record that can answer it.
+ *
+ * The committed fixture is already normalised, so comparing it to itself changes nothing and proves
+ * nothing. A freshly settled record is the only place where "what did the normaliser touch" is an
+ * observable question — and a member it touches without the meta declaring it is the fixture teaching
+ * a panel a false shape by omission: a value it must not draw as fact, drawn as fact.
+ */
+describe("disclosure, checked against a REAL record", () => {
+  it("discloses every member the normaliser changes, and changes something", async () => {
+    const job = (await driveArm(labelled(OPPOSED_ARM, "fixture-disclosure"))).job;
+    expect(job, "the run never settled a record").toBeDefined();
+    const changed = changedPaths(job as IngestJob, normaliseSettledRecord(job as IngestJob));
+    // NON-VACUOUS: a real record differs from its normalisation in many members, so an empty diff is
+    // the failure this guard exists to catch rather than a pass that proves nothing.
+    expect(changed.length).toBeGreaterThan(0);
+    const declared = SETTLED_RECORD_MEMBERS.map((member) => declaredPattern(member.path));
+    const undisclosed = changed.filter((path) => !declared.some((pattern) => pattern.test(path)));
+    expect(undisclosed, "normalised but not disclosed in settled-record.meta.json").toEqual([]);
   }, 120_000);
 });

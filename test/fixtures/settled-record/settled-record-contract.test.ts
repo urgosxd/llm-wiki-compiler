@@ -75,6 +75,7 @@ interface MetaEntry {
   readonly reason: string;
   readonly normalised: boolean;
   readonly presentInFixture: boolean;
+  readonly joinKeyUsable?: boolean;
   readonly panelMustTreatAsNotReal: boolean;
 }
 
@@ -106,6 +107,7 @@ describe("the declared table and the committed meta cannot disagree", () => {
       reason: member.reason,
       normalised: true,
       presentInFixture: member.presentInFixture,
+      ...(member.joinKeyUsable === undefined ? {} : { joinKeyUsable: member.joinKeyUsable }),
       panelMustTreatAsNotReal: true,
     }));
     expect(meta.listA).toStrictEqual(declared);
@@ -128,6 +130,7 @@ describe("the declared table and the committed meta cannot disagree", () => {
     ).map((member) => member.path);
     expect(mismatched).toStrictEqual([]);
   });
+
 });
 
 describe("a redacted member keeps its key and its JSON type", () => {
@@ -158,26 +161,71 @@ describe("normalisation is idempotent on the committed record", () => {
   });
 });
 
+/** The names this case adds: wall-clock members no arm of this fixture produces yet. */
+const UNSEEN_INGEST_MEMBER = "queuedAt";
+const UNSEEN_STATE_MEMBER = "retriedAt";
+
+/**
+ * The fixture with two wall-clock members ADDED at paths no producer writes yet.
+ *
+ * Built by direct construction, not by the probe writer: that writer refuses to create a member the
+ * record does not carry, on purpose, so asking it to add one would silently do nothing and the case
+ * below would then be comparing two records that never held the member at all.
+ *
+ * @param fixture - The committed record, parsed.
+ * @param instant - What both added members carry.
+ * @returns A copy carrying `ingest.queuedAt` and `compile.dimensions.kg.state.retriedAt`.
+ */
+function withUnseenInstants(fixture: Json, instant: string): Json {
+  const compile = fixture["compile"] as Json;
+  const dimensions = compile["dimensions"] as Json;
+  const kg = dimensions["kg"] as Json;
+  return {
+    ...fixture,
+    ingest: { ...(fixture["ingest"] as Json), [UNSEEN_INGEST_MEMBER]: instant },
+    compile: {
+      ...compile,
+      dimensions: { ...dimensions, kg: { ...kg, state: { ...(kg["state"] as Json), [UNSEEN_STATE_MEMBER]: instant } } },
+    },
+  };
+}
+
 describe("a wall-clock member the declared table has never seen", () => {
   it("is normalised by its NAME, at any depth, without a new table entry", async () => {
     const fixture = await load<Json>(FIXTURE);
-    const nested = "compile.dimensions.kg.state.retriedAt";
-    const withReal = withValueAtPath(
-      withValueAtPath(fixture, "ingest.queuedAt", REAL_VALUES.instant),
-      nested,
-      REAL_VALUES.instant,
-    );
-    const expected = withValueAtPath(
-      withValueAtPath(fixture, "ingest.queuedAt", INSTANT_PLACEHOLDER),
-      nested,
-      INSTANT_PLACEHOLDER,
-    );
+    // NON-VACUOUS: the record does not carry either member, so this tests a name nothing declares.
+    expect((fixture["ingest"] as Json)[UNSEEN_INGEST_MEMBER]).toBeUndefined();
+    const withReal = withUnseenInstants(fixture, REAL_VALUES.instant as string);
+    expect(withReal, "the probe never added the unseen members").not.toStrictEqual(fixture);
+    const expected = withUnseenInstants(fixture, INSTANT_PLACEHOLDER);
 
     // (1) both unseen members come back as the declared instant placeholder, and (2) NO other member
     // of the record moved — the expected value differs from the fixture in exactly those two places.
     expect(normaliseSettledRecord(withReal as unknown as IngestJob)).toStrictEqual(expected);
     // (3) the property rests on the NAME rule, not on a line somebody added here.
-    expect(SETTLED_RECORD_MEMBERS.filter((member) => ruleForName(member.path.split(".").at(-1) ?? "") === "instant").map((member) => member.path)).not.toContain("ingest.queuedAt");
-    expect(ruleForName("queuedAt")).toBe("instant");
+    expect(ruleForName(UNSEEN_INGEST_MEMBER)).toBe("instant");
+    expect(ruleForName(UNSEEN_STATE_MEMBER)).toBe("instant");
+    expect(SETTLED_RECORD_MEMBERS.filter((member) => member.path.includes("queuedAt"))).toStrictEqual([]);
+  });
+});
+
+/** The identity members, whose placeholders a panel must never use as handles. */
+describe("an identity placeholder is never published as usable", () => {
+  it("marks both identity members in listB, and says what a panel must not do with them", async () => {
+    const meta = await load<Meta>(META);
+    const identities = SETTLED_RECORD_MEMBERS.filter(
+      (member) => member.rule === "finding-id" || member.rule === "resolution-token",
+    );
+    // NON-VACUOUS: the record carries both identities, so an empty set would prove nothing at all.
+    expect(identities.length).toBeGreaterThanOrEqual(2);
+    // DECLARED unusable in the table the meta is generated from ...
+    expect(identities.map((member) => member.joinKeyUsable)).toStrictEqual(identities.map(() => false));
+    // ... AND PRESENT in listB with the same mark: joining or submitting one fails silently.
+    const published = identities.map((member) => meta.listB.find((entry) => entry.path === member.path));
+    expect(published.map((entry) => entry?.joinKeyUsable)).toStrictEqual(identities.map(() => false));
+    // AND THE SENTENCE IS THERE, for the one reader who will act on it.
+    const reasons = identities.map((member) => member.reason).join(" ");
+    expect(reasons).toContain("cannot be used as a join key");
+    expect(reasons).toContain("cannot be submitted to answer a block");
   });
 });

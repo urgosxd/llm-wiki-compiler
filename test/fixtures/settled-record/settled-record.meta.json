@@ -175,18 +175,20 @@
       "path": "lint.byDimension.kg.contradictions.questions[].findingId",
       "rule": "finding-id",
       "label": "measured",
-      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run",
+      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key.",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsable": false,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.byDimension.kg.contradictions.questions[].token",
       "rule": "resolution-token",
       "label": "measured",
-      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run",
+      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block.",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsable": false,
       "panelMustTreatAsNotReal": true
     },
     {
@@ -366,18 +368,20 @@
       "path": "lint.byDimension.kg.contradictions.questions[].findingId",
       "rule": "finding-id",
       "label": "measured",
-      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run",
+      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key.",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsable": false,
       "panelMustTreatAsNotReal": true
     },
     {
       "path": "lint.byDimension.kg.contradictions.questions[].token",
       "rule": "resolution-token",
       "label": "measured",
-      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run",
+      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block.",
       "normalised": true,
       "presentInFixture": true,
+      "joinKeyUsable": false,
       "panelMustTreatAsNotReal": true
     },
     {
