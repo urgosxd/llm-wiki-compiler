@@ -344,7 +344,8 @@ package picks it up, adding a source file to the package picks it up, adding a n
 test directory that imports the package picks it up — nobody edits a list. The
 union guard in `test/package-selection-union.test.ts` is the other half: every
 collected test must land in some package, in `meta` (`scripts/`,
-`test/fixtures/`, `test/sdk/`, `test/artifact/`) or in `orphan`, or the guard fails.
+`test/fixtures/`, `test/sdk/`, `test/artifact/`, `test/vendor/`) or in `orphan`, or the
+guard fails.
 Its census at this commit, printed by the run rather than baked:
 
 ```
@@ -843,7 +844,7 @@ which can fail independently.
 
 What root `typecheck:tests` covers that **no** package task covers is the part of its `include`
 that belongs to no member: `test/**/*` (the meta roots `scripts/`, `test/fixtures/`,
-`test/sdk/`, `test/artifact/`) and the two `scripts` entries. The four members' `src` trees do
+`test/sdk/`, `test/artifact/`, `test/vendor/`) and the two `scripts` entries. The four members' `src` trees do
 have package `typecheck` tasks, each under its own configuration — which is why the programme's
 package-shaped half is reproducible per package and its meta-shaped half is not: a package task
 is scoped to its own package by construction, so a monorepo-wide program cannot be
