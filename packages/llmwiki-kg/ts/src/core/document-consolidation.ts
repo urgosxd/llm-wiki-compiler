@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database } from "../db.js";
+import { existingEdge, forceColumnsOf } from "./relationship-edge-slot.js";
+import type { EdgeLookupRow } from "./relationship-edge-slot.js";
 import { retirementClause } from "./retirement-filter.js";
 import { bindCallerStack } from "./stack_resolver.js";
 import {
@@ -531,43 +533,6 @@ function incomingIdentityKey(relationship: ConsolidationRelationship): string {
 }
 
 /**
- * The stored row already occupying this edge's `(stack, from, to, type)` slot.
- *
- * `ontology_verdict` is read here because the class rule is applied against it: whether this
- * run's verdict DISAGREES with the stored one is answerable only from both sides, and this is
- * the one read that holds the stored side before the upsert overwrites nothing (S9).
- *
- * @param tx - Transaction carrying the read.
- * @param edge - The endpoint ids and the folded label.
- * @returns The stored row's id, identity key, predicate and class, or `undefined` when the
- *   slot is free.
- */
-async function existingEdge(
-  tx: DatabaseHandle,
-  stackId: string,
-  edge: { readonly fromId: string; readonly toId: string; readonly type: string },
-): Promise<EdgeLookupRow | undefined> {
-  const rows = await tx.execute<EdgeLookupRow>(sql`
-    select id, identity_key, predicate, ontology_verdict from ontology_relationships
-    where stack_id = ${stackId}
-      and from_entity_id = ${edge.fromId}
-      and to_entity_id = ${edge.toId}
-      and type = ${edge.type}
-      ${retirementClause()}
-  `);
-  return rows[0];
-}
-
-/** The stored row a colliding edge already owns, before this run's verdict is applied. */
-type EdgeLookupRow = {
-  readonly id: string;
-  readonly identity_key: string;
-  readonly predicate: string | null;
-  /** The class the row holds NOW, which the collision clause may refuse to change. */
-  readonly ontology_verdict: OntologyVerdict;
-};
-
-/**
  * The `do update set` fragment that makes an acceptance survive a collision.
  *
  * A fragment and not three cases inline, so the three columns stay visibly ONE decision:
@@ -671,7 +636,8 @@ function relationshipUpsertSql(
       stack_id, from_entity_id, to_entity_id, type,
       description, confidence, extracted_by_model, source_kind, pipeline,
       predicate, identity_key, classification_state,
-      ontology_verdict, ontology_rejection_reason, ontology_offending_type
+      ontology_verdict, ontology_rejection_reason, ontology_offending_type,
+      polarity, modality
     )
     values (
       ${stackId}, ${ids.fromId}, ${ids.toId}, ${relationship.type},
@@ -681,9 +647,10 @@ function relationshipUpsertSql(
       ${relationship.classificationState ?? null},
       ${relationship.ontologyVerdict ?? "accepted"},
       ${relationship.ontologyRejectionReason ?? null},
-      ${relationship.ontologyOffendingType ?? null}
+      ${relationship.ontologyOffendingType ?? null},
+      ${relationship.polarity ?? null}, ${relationship.modality ?? null}
     )
-    on conflict (stack_id, from_entity_id, to_entity_id, type)
+    on conflict (stack_id, from_entity_id, to_entity_id, type, polarity, modality)
     do update set
       confidence = greatest(
         ontology_relationships.confidence,
@@ -749,6 +716,52 @@ async function upsertRelationshipRow(
 }
 
 /**
+ * The row this write's slot already holds, with the force the relationship states.
+ *
+ * The force is refused HERE, before any statement, so a document carrying an unreadable value
+ * writes nothing at all (S8) — a write that landed first and refused second would be the
+ * `partially_failed` state the schema refuses to describe.
+ *
+ * @param tx - Transaction carrying the read.
+ * @param stackId - The Stack whose edges are being written.
+ * @param ids - The two endpoint row ids the folded names resolved to.
+ * @param relationship - The relationship about to be written.
+ * @returns The stored row, or `undefined` when the slot is free.
+ * @throws {UnadmittedForceError} When the relationship states a force the validator does not admit.
+ */
+async function slotBeforeWrite(
+  tx: DatabaseHandle,
+  stackId: string,
+  ids: { readonly fromId: string; readonly toId: string },
+  relationship: ConsolidationRelationship,
+): Promise<EdgeLookupRow | undefined> {
+  const force = forceColumnsOf(relationship.polarity, relationship.modality);
+  return await existingEdge(tx, stackId, { ...ids, type: relationship.type, ...force });
+}
+
+/**
+ * Records the assertion this write absorbs, when the stored row has a DIFFERENT identity key.
+ *
+ * @param stored - The row the slot already holds, when it holds one.
+ * @param relationship - The incoming assertion.
+ * @param collisions - The collisions collected so far.
+ */
+function noteCollision(
+  stored: EdgeLookupRow | undefined,
+  relationship: ConsolidationRelationship,
+  collisions: RelationCollision[],
+): void {
+  if (stored === undefined || stored.identity_key === incomingIdentityKey(relationship)) return;
+  collisions.push({
+    fromName: relationship.fromEntityName,
+    toName: relationship.toEntityName,
+    predicate: relationship.predicate ?? relationship.type,
+    type: relationship.type,
+    storedPredicate: stored.predicate ?? relationship.type,
+  });
+}
+
+/**
  * `consolidate_relationships` with the collisions it caused, for a caller that must
  * record them.
  *
@@ -782,16 +795,8 @@ export async function consolidateRelationshipRowsDetailed(
       continue;
     }
 
-    const stored = await existingEdge(tx, stackId, { fromId, toId, type: relationship.type });
-    if (stored !== undefined && stored.identity_key !== incomingIdentityKey(relationship)) {
-      collisions.push({
-        fromName: relationship.fromEntityName,
-        toName: relationship.toEntityName,
-        predicate: relationship.predicate ?? relationship.type,
-        type: relationship.type,
-        storedPredicate: stored.predicate ?? relationship.type,
-      });
-    }
+    const stored = await slotBeforeWrite(tx, stackId, { fromId, toId }, relationship);
+    noteCollision(stored, relationship, collisions);
     // A stored row occupying this identity IS the upsert's conflict target, so this is the
     // exact condition under which {@link ACCEPTED_WINS_SET} keeps the old class.
     noteRefusal(stored, relationship.ontologyVerdict, disagreedIds);

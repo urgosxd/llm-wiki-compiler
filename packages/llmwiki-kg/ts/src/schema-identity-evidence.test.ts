@@ -82,6 +82,11 @@ describe("identity keys", () => {
     });
   });
 
+  // The target gained `polarity` and `modality` when the force joined the edge identity
+  // (`db/migration_relationship_polarity.sql`, O1 = A): an `on conflict` list has to match a
+  // unique index's columns, and the four-column index no longer exists. What this test pins is
+  // unchanged — one identity still folds two writes into one row — and a writer that states no
+  // force still collides on `NULL, NULL` because the constraint is `nulls not distinct`.
   it("still resolves the edge upsert the consolidators run", async () => {
     await withClient(freshDatabaseUrl(), async (client) => {
       const stackId = await newStack(client, "identity-edge-upsert");
@@ -91,7 +96,7 @@ describe("identity keys", () => {
           insert into ontology_relationships
             (stack_id, from_entity_id, to_entity_id, type, confidence)
           values (${stackId}, ${from}, ${to}, 'supports', ${confidence})
-          on conflict (stack_id, from_entity_id, to_entity_id, type)
+          on conflict (stack_id, from_entity_id, to_entity_id, type, polarity, modality)
           do update set confidence = greatest(
             ontology_relationships.confidence, excluded.confidence)`;
       }

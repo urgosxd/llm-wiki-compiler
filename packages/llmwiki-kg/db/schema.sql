@@ -540,6 +540,37 @@ alter table ontology_relationships drop constraint if exists unique_edge_identit
 alter table ontology_relationships add constraint unique_edge_identity_per_stack
     unique (stack_id, from_entity_id, to_entity_id, identity_key);
 
+-- Claim force: the polarity and modality one stored assertion states, so "requires X" and
+-- "does not require X" can both exist for the same object instead of being two positive
+-- assertions about two objects. Mirrored from `db/migration_relationship_polarity.sql`, which
+-- carries the full reasoning, the O1 ruling and the `on conflict` consequence; this block is the
+-- fresh-volume copy and must stay identical in effect.
+--
+-- NULL is not an unknown value here, it is the absence of a stated force: a row that predates the
+-- columns asserts exactly what it asserted before (`positive` / `asserted`).
+alter table ontology_relationships add column if not exists polarity text;
+alter table ontology_relationships add column if not exists modality text;
+
+alter table ontology_relationships drop constraint if exists valid_relationship_polarity;
+alter table ontology_relationships add constraint valid_relationship_polarity
+    check (polarity is null or polarity in ('positive', 'negative'));
+
+alter table ontology_relationships drop constraint if exists valid_relationship_modality;
+alter table ontology_relationships add constraint valid_relationship_modality
+    check (modality is null or modality in ('asserted', 'possible', 'required', 'prohibited'));
+
+-- The force joins both uniqueness rules. `unique_edge_per_stack` alone would keep collapsing the
+-- denial onto its affirmation, and `unique_edge_identity_per_stack` would keep doing it through
+-- the predicate-only identity key. `nulls not distinct` is what keeps one row per identity for a
+-- row that states no force, since PostgreSQL otherwise treats two NULLs as distinct.
+alter table ontology_relationships drop constraint if exists unique_edge_per_stack;
+alter table ontology_relationships add constraint unique_edge_per_stack
+    unique nulls not distinct (stack_id, from_entity_id, to_entity_id, type, polarity, modality);
+
+alter table ontology_relationships drop constraint if exists unique_edge_identity_per_stack;
+alter table ontology_relationships add constraint unique_edge_identity_per_stack
+    unique nulls not distinct (stack_id, from_entity_id, to_entity_id, identity_key, polarity, modality);
+
 -- `identity_key` is NOT NULL so no row can exist without an identity, but every INSERT
 -- in this repository lists its columns and does not name it. These triggers derive the
 -- key the backfill used, and only when the caller supplied none: a pipeline that

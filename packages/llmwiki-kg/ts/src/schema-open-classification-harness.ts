@@ -123,6 +123,19 @@ const RETIREMENT_MIGRATION_SQL = await readFile(
   new URL("../../db/migration_kg_retirement.sql", import.meta.url),
   "utf-8",
 );
+
+/**
+ * The claim-force migration, read the same way and registered on the MIGRATED side.
+ *
+ * It adds `polarity`/`modality` to `ontology_relationships` and re-cuts both uniqueness rules over
+ * them, mirrored into `schema.sql`. Applied last because it drops and recreates a constraint the
+ * open-classification migration created, and applied HERE or the parity assertion below would
+ * compare a migrated database without the force columns against a fresh one that has them.
+ */
+const POLARITY_MIGRATION_SQL = await readFile(
+  new URL("../../db/migration_relationship_polarity.sql", import.meta.url),
+  "utf-8",
+);
 /** The tables this migration touches: the shape both paths must agree on. */
 export const TOUCHED_TABLES = [
   "stacks",
@@ -328,6 +341,7 @@ export async function openMigratedLegacyDatabase(): Promise<LegacyDatabase> {
       await client.unsafe(ONTOLOGY_VERDICT_MIGRATION_SQL);
       await client.unsafe(CLAIM_SUPERSESSION_MIGRATION_SQL);
       await client.unsafe(RETIREMENT_MIGRATION_SQL);
+      await client.unsafe(POLARITY_MIGRATION_SQL);
     });
   } catch (error) {
     await dropDatabase(name).catch(() => undefined);

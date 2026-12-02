@@ -306,6 +306,14 @@ const ontologyRelationshipColumns = {
   // marks sit on one row without either re-meaning the other. Mirrors `db/schema.sql` (and
   // `db/migration_kg_retirement.sql`).
   retiredAt: timestamp("retired_at", { withTimezone: true, mode: "string" }),
+  // The force this assertion states, mirroring `db/migration_relationship_polarity.sql`. NULL is
+  // not an unknown value: it is the absence of a stated force, and it means exactly what every row
+  // meant before the columns existed (`positive` / `asserted`, the normalizer's fallback). The
+  // admitted vocabularies live in `core/claim-force.ts` and are closed by the two CHECKs, so no
+  // `$type` is declared here — a second declaration of the same union is the drift this mirror
+  // exists to avoid.
+  polarity: text("polarity"),
+  modality: text("modality"),
 };
 
 /**
@@ -323,25 +331,27 @@ type OntologyRelationshipExtraConfigColumns = BuildExtraConfigColumns<
  * The two uniqueness rules on the edge identity.
  *
  * `unique_edge_per_stack` is KEPT as well as the identity-key constraint: two consolidators
- * infer their upsert target from `on conflict (stack_id, from_entity_id, to_entity_id, type)`,
- * and dropping the constraint that backs those columns breaks every re-ingest.
+ * infer their upsert target from it, and dropping the constraint that backs those columns breaks
+ * every re-ingest.
+ *
+ * Both rules carry `polarity` and `modality`, because the force is part of the assertion's identity
+ * (O1 = A): without it, "requires X" and "does not require X" collapse onto one row and the
+ * contradiction the semantic engine exists to judge is not expressible. Both are `nulls not
+ * distinct` on purpose — PostgreSQL otherwise treats two NULLs as distinct, so every row that
+ * states no force (all of them, before this column existed) would stop deduplicating. The cost is
+ * named in `db/migration_relationship_polarity.sql`: an `on conflict` target has to name all six
+ * columns, which is why every writer was updated in the same change.
  */
 function ontologyRelationshipKeyConstraints(
   t: OntologyRelationshipExtraConfigColumns,
 ): PgTableExtraConfigValue[] {
   return [
-    unique("unique_edge_per_stack").on(
-      t.stackId,
-      t.fromEntityId,
-      t.toEntityId,
-      t.type,
-    ),
-    unique("unique_edge_identity_per_stack").on(
-      t.stackId,
-      t.fromEntityId,
-      t.toEntityId,
-      t.identityKey,
-    ),
+    unique("unique_edge_per_stack")
+      .on(t.stackId, t.fromEntityId, t.toEntityId, t.type, t.polarity, t.modality)
+      .nullsNotDistinct(),
+    unique("unique_edge_identity_per_stack")
+      .on(t.stackId, t.fromEntityId, t.toEntityId, t.identityKey, t.polarity, t.modality)
+      .nullsNotDistinct(),
   ];
 }
 
