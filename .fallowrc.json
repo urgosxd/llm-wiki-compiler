@@ -17,7 +17,9 @@
     "test/fixtures/install-preflight-child.mjs",
     "test/fixtures/deny-uninstalled-packages.mjs",
     "packages/wiki/src/dimensions/index.ts",
-    "packages/api/src/main.ts"
+    "packages/api/src/main.ts",
+    "scripts/vendor-e2e-preflight.ts",
+    "vitest.vendor-e2e.config.ts"
   ],
   "ignorePatterns": [
     "docs/**",
@@ -30,7 +32,8 @@
     "packages/wiki/src/viewer/assets/viewer-pipeline.css",
     "packages/wiki/src/viewer/assets/viewer-graph.css",
     "packages/wiki/src/viewer/assets/viewer-material.css",
-    "packages/llmwiki-kg/**"
+    "packages/llmwiki-kg/**",
+    "test/vendor/**"
   ],
   "ignoreDependencies": [
     "dotenv",

@@ -165,6 +165,23 @@ async function insertEdge(from: string, to: string, type: string): Promise<void>
  * @param suffix - Disambiguates one case's rows from another's: entity names are unique per Stack.
  * @returns The folded name→row-id map the change set carries.
  */
+/**
+ * Assess the SAME rows with one scripted answer, and answer the tiers it produced.
+ *
+ * The request counter is asserted here so every caller inherits the anti-vacuity fact: an empty result
+ * means the engine JUDGED, never that it was never asked.
+ *
+ * @param entityIds - The graph, already seeded.
+ * @param step - The single answer the double gives.
+ * @returns The distinct threats the report carried, in report order.
+ */
+async function threatsFor(entityIds: Map<string, string>, step: JevScriptStep): Promise<readonly string[]> {
+  const { runtime, client } = scriptedRuntime([step]);
+  const report = await assessed(entityIds, runtime, 4);
+  expect(client.requests.length, "the engine was never asked").toBeGreaterThanOrEqual(1);
+  return [...new Set(report.findings.map((finding) => finding.threat))];
+}
+
 async function seedContradictingPair(suffix: string): Promise<Map<string, string>> {
   // Classes the default catalog does NOT declare, on purpose: a touched entity of a declared class
   // is a billed node-ontology candidate, and this case is about the EDGE rule reaching the record.
@@ -326,5 +343,33 @@ describe("the KG engine really runs, and its HIGH reaches the job record", () =>
     // (bounded) and asked about (unbounded) on purpose.
     expect(state?.reported?.map((finding) => finding.threat)).toEqual(["MEDIUM"]);
     expect(state?.omittedCount).toBe(0);
+  }, TEST_TIMEOUT_MS);
+});
+
+  /**
+   * THE BAND DECIDES, AND THE MUTATION MAKES THE HIGH VANISH — one graph, three answers.
+   *
+   * The cases above seed their OWN graph each, so neither can say the tier is a function of the engine's
+   * ANSWER rather than of the rows. This one seeds once and assesses three times over the same rows,
+   * changing nothing but the reply:
+   *
+   *   direct_contradiction + severe → HIGH
+   *   direct_contradiction + low    → MEDIUM   (the band moved it, not the classification)
+   *   compatible                    → NO finding
+   *
+   * The last line is the anti-fabrication pin: if a fixture could write this tier, the HIGH would
+   * survive an answer saying the pair is compatible. It does not.
+   */
+describe("the band decides the tier — one graph, three answers", () => {
+  it("the band decides the tier, and a compatible answer removes the HIGH: one graph, three answers", async (ctx) => {
+    if (!harness.reachable) {
+      ctx.skip("no database reachable for this suite");
+      return;
+    }
+    // ONE graph for all three answers: the only variable is what the double replies.
+    const entityIds = await seedContradictingPair("-band");
+    expect(await threatsFor(entityIds, classified("direct_contradiction", 0.9, "severe"))).toEqual(["HIGH"]);
+    expect(await threatsFor(entityIds, classified("direct_contradiction", 0.9, "low"))).toEqual(["MEDIUM"]);
+    expect(await threatsFor(entityIds, classified("compatible", 0.9))).toEqual([]);
   }, TEST_TIMEOUT_MS);
 });

@@ -47,7 +47,8 @@
     "prepare": "node scripts/hooks-wiring.ts",
     "test:pack": "vitest run --config test/sdk/vitest.packaging.config.ts",
     "test:vendor": "node scripts/vendor-preflight.ts && vitest run --config vitest.vendor.config.ts",
-    "test:engine-e2e": "node scripts/vendor-preflight.ts && vitest run --config vitest.engine-e2e.config.ts"
+    "test:engine-e2e": "node scripts/vendor-preflight.ts && vitest run --config vitest.engine-e2e.config.ts",
+    "test:vendor-e2e": "bash scripts/vendor-e2e-run.sh"
   },
   "keywords": [
     "knowledge",
