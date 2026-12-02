@@ -81,11 +81,11 @@ function sectionOf(arm: Omit<VendorCorpusArm, "body">, section: number): string 
 /**
  * The whole document for one arm.
  *
- * Eight sections is what brings the body to the measured TWO-chunk size: at roughly 460 characters
- * of authored markdown per section the document lands just under two chunks of 1024 tokens, so the
- * run pays for two and not for three. The broken wikilink is deliberate and is the wiki dimension's
- * half of the corpus: `[[no-such-page]]` names a page nothing in this document creates, so the corpus
- * lint has exactly one `broken-wikilink` finding to report over the page the compile just wrote.
+ * FOUR sections, not eight. A live run of this corpus with eight produced nine concepts and twenty
+ * `kg.orphan-entity` findings — a graph noisier than the two facts under test need — so the body was
+ * halved. The pair survives at this size or it does not; that is MEASURED by the lane run, never
+ * assumed here, and the shorter body is the cheaper question to ask. The extra sections were only
+ * ever repetition of the same two sentences.
  *
  * @param arm - The arm this document belongs to.
  * @returns The markdown body.
@@ -97,7 +97,7 @@ function documentOf(arm: Omit<VendorCorpusArm, "body">): string {
     "Este documento describe los requisitos declarados de un servicio y nada más. La página de",
     "referencia que este procedimiento cita no existe todavía: ver [[no-such-page]].",
     "",
-    ...[1, 2, 3, 4, 5, 6, 7, 8].map((section) => sectionOf(arm, section)),
+    ...[1, 2, 3, 4].map((section) => sectionOf(arm, section)),
   ].join("\n");
 }
 

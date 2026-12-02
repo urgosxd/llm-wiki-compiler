@@ -37,13 +37,13 @@
  * ## The timeout arithmetic, stated rather than rounded
  *
  * ONE attempt costs at most: `C` extraction calls + `C` page-generation calls + 1 engine decision
- * (`C = 2`, MEASURED over the corpus fixture with the repository's own chunker — see
+ * (`C = 1`, MEASURED over the corpus fixture with the repository's own chunker — see
  * `docs/vendor-ingest-e2e.md`). The adapter retry policy is the only retry: `TRANSIENT_ATTEMPTS = 3`
  * (`core/llm/retry.ts:45`) against a 30 s request timeout (`core/jev/config.ts:65`) bounds ONE billed
  * call at ~90 s worst case, and the classes that trigger it are `429`, `5xx` and a missing status.
  *
- *     4 chat calls + 1 decide, each ~90 s worst case     = 450 s per attempt
- *     3 attempts (`ATTEMPTS`)                           = 1 350 s
+ *     2 chat calls + 1 decide, each ~90 s worst case     = 270 s per attempt
+ *     3 attempts (`ATTEMPTS`)                           = 810 s
  *     + container adoption, schema replay, compile walk  = the remainder
  *
  * `testTimeout` is therefore 1 800 000 ms (30 min) per arm: the arithmetic above with room for the

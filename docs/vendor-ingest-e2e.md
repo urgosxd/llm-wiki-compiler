@@ -141,18 +141,19 @@ differs from the contradictory arm in its DATA and not in its path:
 - **compatible** — `servicio-checkout` requires `cache-de-sesion` and `cache-de-carrito`, two caches a
   service can plainly require at once.
 
-Both bodies also cite `[[no-such-page]]`, a page nothing creates, so the wiki compile has one
-`broken-wikilink` finding to report over the page it just wrote. Both halves of the corpus therefore
-ride ONE document: the wiki dimension's finding and the engine's candidate pair.
+Both bodies also cite `[[no-such-page]]`. **That link does NOT reach the record as a `broken-wikilink`
+finding** — a live run refuted that premise, see *what the wiki half proves, and what it does not*
+below. The corpus rides one document so that one ingest exercises both dimensions: the graph's
+candidate pair and the wiki's compile.
 
-**`C = 2` chunks per document, measured rather than estimated.** The chunker's unit is 1024 tokens
+**`C = 1` chunk per document, measured rather than estimated, after the body was halved to four sections.** The chunker's unit is 1024 tokens
 with 200 of overlap (`packages/llmwiki-kg/ts/src/core/chunking.ts:22-24`), and the count was taken by
 running that chunker over the fixture body in a throwaway script outside the worktree:
 
 ```bash
 node --experimental-strip-types /tmp/chunk-probe.mjs
-# contradictorio chars: 7357 chunks: 2 sizes: 4926,3322
-# compatible     chars: 7408 chunks: 2 sizes: 4965,3340
+# contradictorio chars: 3781 chunks: 1 sizes: 3780
+# compatible     chars: 3808 chunks: 1 sizes: 3807
 ```
 
 The probe imported `packages/llmwiki-kg/ts/dist/core/chunking.js` and called `splitText(body)`, which
@@ -162,12 +163,12 @@ tokenizer sizes the vectors, it does not move a boundary.
 
 ## The call budget
 
-Two arms × `ATTEMPTS = 3` attempts × one document of `C = 2` chunks, with `P = 1` candidate pair per
+Two arms × `ATTEMPTS = 3` attempts × one document of `C = 1` chunk, with `P = 1` candidate pair per
 attempt (two objects in distinct classes, so the node pass adds none):
 
 | Surface | Per attempt | Per run (`N = 3`) | Arithmetic |
 | --- | --- | --- | --- |
-| chat completions | `2C = 4` | `2N·C = 12` | one extraction call and one page-generation call per chunk |
+| chat completions | `2C = 2` | `2N·C = 6` | one extraction call and one page-generation call per chunk |
 | embeddings | `ceil(C/256)+1 = 2` | `2N·(ceil(C/256)+1) = 12` | the batch call plus the query embedding |
 | engine decisions | `P = 1` | `2N·P = 6` | one `decide()` per admitted pair |
 
@@ -183,8 +184,8 @@ budgeted fails — and each attempt's observed counts are printed, never pinned:
 [vendor-e2e] contradictorio #1: chat 4/4, embeddings 2/2, decisions 1/1, latencies 812ms
 ```
 
-`testTimeout` is 1 800 000 ms per arm: `3 attempts × (4 chat calls + 1 decide) × ~90 s` worst case is
-1 350 s, plus the container's adoption, schema replay and compile walk. The ~90 s is
+`testTimeout` is 1 800 000 ms per arm: `3 attempts × (2 chat calls + 1 decide) × ~90 s` worst case is
+810 s, plus the container's adoption, schema replay and compile walk. The ~90 s is
 `TRANSIENT_ATTEMPTS = 3` (`core/llm/retry.ts:45`) against a 30 s request timeout
 (`core/jev/config.ts:65`); the retry fires only on `429`, `5xx` and a missing status.
 
@@ -200,8 +201,9 @@ said:
    `kgDispatchedRuleEntries()` — derived from the detector list (`LINT_DETECTORS.length` in
    `core/lint/lint-stack.ts`), never a literal.
 5. The WIKI dimension in the SAME record: `compile.dimensions.wiki.state.status === "succeeded"`,
-   `lint.steps.wiki.status === "complete"`, and its `broken-wikilink` finding on the page the compile
-   wrote.
+   `lint.steps.wiki.status === "complete"`, and its own corpus run in the ledger — `scope: "corpus"`,
+   `outcome: "completed"`, `rulesRun` equal to `DISPATCHED_RULE_ENTRY_COUNT`, the count its own
+   registry derives. No rule ID is asserted; see the next section.
 6. Every threat inside the closed union `{HIGH, MEDIUM, LOW}`.
 7. The three reconciliation equalities: `Σ findingsByThreat + untieredCount === findingCount`;
    `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount`; and, per page,
@@ -219,6 +221,35 @@ never by absence.
 `classification` per decision. The job record drops them on purpose (`jobs/types.ts`: "Dropped on
 purpose: … confidence, classification, severityBand"), and this lane does not parse a vendor payload
 to recover them. Latency IS measured, because the request counter sees each call.
+
+## What the wiki half proves, and what it does not
+
+The first live run of this lane (2026-12-02) asserted something that turned out to be false, and the
+record of it matters more than the assertion did: the corpus body contains `[[no-such-page]]`, the
+wiki's lint step reached `complete`, and the settled record carried **zero** `broken-wikilink`
+findings.
+
+The rule's real input explains it. `checkBrokenWikilinks`
+(`packages/wiki/src/linter/rules.ts:84-118`) walks `root/concepts/*.md` (`rules-shared.ts:104-128`)
+and scans the CONTENT of each compiled page with `WIKILINK_PATTERN`. That content is written by the
+page-generation model, so whether a `[[…]]` survives the model's rewrite is the model's decision —
+not a property of the ingest API, and not something this corpus can guarantee.
+
+So the assertion was **deleted, not weakened**, and the wiki half now proves exactly this:
+
+| Fact | How it is asserted |
+| --- | --- |
+| the wiki's compile ran and changed the corpus | `compile.dimensions.wiki.state.status === "succeeded"` |
+| its own lint ran to the end | `lint.steps.wiki.status === "complete"` |
+| that run is in the ledger, as the corpus scope | `lintRun.scope === "corpus"`, `lintRun.outcome === "completed"` |
+| it dispatched what its registry derives | `lintRun.rulesRun === DISPATCHED_RULE_ENTRY_COUNT` (17 today, never a literal here) |
+| its bucket exists and reconciles | `byDimension.wiki.findingCount` is a number; the page equality holds |
+
+It does **not** prove that any particular wiki rule fires on this corpus. A rule that never fires on
+this shape is a fact about the corpus and the model, and pretending otherwise would be a green light
+over an assertion nobody can make true. The alternative considered was a second ingest that deletes or
+renames a link target — rejected because it needs the FIRST page to carry a resolvable `[[target]]`,
+which is the same model dependence paying twice.
 
 ## What a pass and a failure mean
 

@@ -47,9 +47,26 @@
  *
  * STRICT, both arms: the ingest succeeded; the graph's compile succeeded with its three stages in
  * order; both dimensions linted to `complete`; the KG's lint dispatched the count its own detector
- * list derives; the wiki dimension is present in the SAME record with its own compile and its own
- * lint step, and the `broken-wikilink` finding for the page the compile just wrote; every threat is
- * inside the closed union; and the record's three reconciliation equalities hold.
+ * list derives; the wiki dimension is present in the SAME record with its own compile, its own lint
+ * step and its own corpus run in the ledger; every threat is inside the closed union; and the
+ * record's three reconciliation equalities hold.
+ *
+ * ## One premise this file carried was REFUTED by a real run, and the assertion went with it
+ *
+ * The first live run of 2026-12-02 asserted that a `[[no-such-page]]` in the corpus body would reach
+ * the record as a `broken-wikilink` finding. It did not: the wiki's lint reached `complete` and the
+ * record carried none. The rule reads the CONTENT of the compiled page (`linter/rules.ts:84-118` over
+ * `root/concepts/*.md`) and that content is written by the page-generation model, so the assertion
+ * could never be made true by this lane's shape. It is deleted rather than weakened — see
+ * `expectWikiDimension` and *what the wiki half proves, and what it does not* in
+ * `docs/vendor-ingest-e2e.md`. What the wiki half proves is its compile, its lint step, its ledger
+ * row and the dispatched-entry count; not that any particular rule fired.
+ *
+ * ## Nothing is asserted before it is PRINTED
+ *
+ * The same run proved the second half of that lesson: the budget line sat after an assertion that
+ * threw, so the log kept none of the counters a paid attempt produced. Every observation is now
+ * written by `observe` the instant an attempt settles, and `expectBudget`/`expectStrict` run after it.
  *
  * PROBED, printed and never pinned: how many requests the run actually made, per category, against
  * the documented ceiling — a run that makes MORE calls than budgeted fails, and a run that makes
@@ -61,6 +78,7 @@
  * "Dropped on purpose: … confidence, classification, severityBand"), and this file does not parse a
  * vendor payload to recover them. Latency IS measured, because the counter sees each request.
  */
+import { existsSync } from "node:fs";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -73,6 +91,7 @@ import { enabledDimensionNames } from "../../packages/wiki/src/dimensions/activa
 import { createKgDimension, kgDispatchedRuleEntries } from "../../packages/wiki/src/dimensions/kg/index.js";
 import type { CommittedWrite, Dimension, DimensionName } from "../../packages/wiki/src/dimensions/types.js";
 import { createWikiStoreDimension } from "../../packages/wiki/src/dimensions/wiki/database.js";
+import { DISPATCHED_RULE_ENTRY_COUNT } from "../../packages/wiki/src/linter/index.js";
 import { createJobRegistry } from "../../packages/wiki/src/services/ingest/jobs/registry.js";
 import { runIngestJob } from "../../packages/wiki/src/services/ingest/jobs/run.js";
 import type { JobRegistry } from "../../packages/wiki/src/services/ingest/jobs/registry.js";
@@ -88,8 +107,13 @@ import { isPerRunDatabaseName } from "../fixtures/per-run-database.js";
 /** How many times each arm is ingested: a FLOOR, because one model answer is a coin toss. */
 const ATTEMPTS = 3;
 
-/** The chunk count of one corpus document, MEASURED with the repository's chunker (see the doc). */
-const CHUNKS_PER_DOCUMENT = 2;
+/**
+ * The chunk count of one corpus document, MEASURED with the repository's chunker (see the doc).
+ *
+ * One, after the body was halved to four sections (3 781 characters, one chunk of 1024 tokens): the
+ * measured number, not the earlier two. Everything the budget derives from it follows.
+ */
+const CHUNKS_PER_DOCUMENT = 1;
 
 /** The broader of the two embedding batch sizes the KG client uses; only the count matters here. */
 const EMBEDDING_BATCH = 256;
@@ -111,9 +135,26 @@ const THREATS: ReadonlySet<string> = new Set(["HIGH", "MEDIUM", "LOW"]);
 /** The stack name the graph dimension is built with; recorded on the rows, never compared. */
 const STACK_NAME = "vendor-ingest-e2e";
 
-/** Every scratch root and harness this file created, released in `afterAll`. */
-const scratchRoots: string[] = [];
+/** Every harness this file created, released in `afterAll`. */
 const harnesses: KgPostgresHarness[] = [];
+
+/**
+ * The system temp root, NOT the inherited `TMPDIR`.
+ *
+ * The live run of 2026-12-02 lost its second arm to `ENOENT: mkdtemp '/tmp/gp7BeYaq/vendor-e2e-compatible-…'`:
+ * `/tmp/gp7BeYaq` was the database harness's own temp directory, and it was gone by the time the second
+ * arm asked for a subdirectory. A lane must never nest its scratch state under a directory somebody else
+ * created and deletes — so it takes the system temp root directly, and falls back to `os.tmpdir()` only
+ * where `/tmp` does not exist (a platform without one).
+ */
+const SYSTEM_TEMP_ROOT = existsSync("/tmp") ? "/tmp" : tmpdir();
+
+/**
+ * This suite's OWN scratch parent, created once before any harness exists and removed whole in
+ * `afterAll`. Each attempt gets a subdirectory of it, so no arm can lose its root to another
+ * component's cleanup.
+ */
+const SUITE_SCRATCH = await mkdtemp(path.join(SYSTEM_TEMP_ROOT, "vendor-e2e-"));
 
 /** What the request counter saw, by category. */
 interface CallCounts {
@@ -398,8 +439,8 @@ async function ingestOnce(arm: VendorCorpusArm): Promise<AttemptRun> {
   harnesses.push(harness);
   expect(harness.reachable, "the per-run database was not provisioned; nothing can be ingested").toBe(true);
   await expectPerRunDatabase(harness);
-  const root = await realpath(await mkdtemp(path.join(tmpdir(), `vendor-e2e-${arm.label}-`)));
-  scratchRoots.push(root);
+  // A subdirectory of THIS suite's parent, never of an inherited temp path. See SUITE_SCRATCH.
+  const root = await realpath(await mkdtemp(path.join(SUITE_SCRATCH, `${arm.label}-`)));
   const source = path.join(root, arm.file);
   await writeFile(source, arm.body, "utf8");
   const { registry, published } = recordingRegistry();
@@ -498,13 +539,33 @@ function expectGraphCompile(run: AttemptRun, job: IngestJob | undefined): void {
  * @param job - The settled record.
  * @param lint - Its lint state.
  */
+/**
+ * Assertions 4 and 5: the wiki dimension is in the SAME record, and ITS OWN corpus lint ran.
+ *
+ * ## What this asserts now, and what it does NOT — measured, not assumed
+ *
+ * The live run of 2026-12-02 refuted the premise this function used to carry. It reached this point with
+ * `lint.steps.wiki === "complete"` and `compile.dimensions.wiki === "succeeded"`, and the record carried
+ * ZERO `broken-wikilink` findings for a body that does contain `[[no-such-page]]`. The reason is the
+ * rule's own input: `checkBrokenWikilinks` (`linter/rules.ts:84-118`) walks `root/concepts/*.md`
+ * (`rules-shared.ts:104-128`) and scans the CONTENT of the compiled page — which the page-generation
+ * model authored. Whether a `[[…]]` survives into that page is the model's decision, so no assertion
+ * about this rule can be made true by this lane's shape. An assertion that cannot be made true is not
+ * kept, and it is not weakened into `>= 0` either: what the wiki half PROVES is that its compile
+ * succeeded, its lint step completed, its own corpus run is in the ledger with the dispatched-entry
+ * count its registry derives, and its bucket reconciles.
+ *
+ * @param job - The settled record.
+ * @param lint - Its lint state.
+ */
 function expectWikiDimension(job: IngestJob | undefined, lint: JobLintState): void {
   expect(job?.compile?.dimensions?.["wiki"]?.state.status).toBe("succeeded");
   expect(lint.steps?.["wiki"]?.status).toBe("complete");
-  const findings = findingsOf(lint);
-  const broken = findings.filter((finding) => finding.rule === "broken-wikilink");
-  expect(broken.length, JSON.stringify(findings)).toBeGreaterThanOrEqual(1);
-  expect(broken.every((finding) => typeof finding.file === "string" && finding.file !== "")).toBe(true);
+  const wikiRun = (lint.lintRuns ?? []).find((run) => run.dimension === "wiki" && run.scope === "corpus");
+  expect(wikiRun, JSON.stringify(lint.lintRuns)).toBeDefined();
+  expect(wikiRun?.outcome).toBe("completed");
+  expect(wikiRun?.rulesRun).toBe(DISPATCHED_RULE_ENTRY_COUNT);
+  expect(typeof lint.byDimension?.["wiki"]?.findingCount).toBe("number");
 }
 
 /**
@@ -538,41 +599,71 @@ function expectReconciled(lint: JobLintState): void {
 }
 
 /**
- * The probed half: the budget is an UPPER bound that a run must not exceed, and the engine must have
- * been ASKED — the zero of the control arm is earned by a call, never by absence.
+ * The budget as a CEILING, and the engine as REACHED.
+ *
+ * It asserts and prints nothing: every observation is written by {@link observe} BEFORE this runs, so a
+ * red here still leaves the counts it was judged against in the log. A run that makes MORE calls than
+ * budgeted is a failure; a run that reaches the engine zero times is the vacuous pass the control arm
+ * exists to forbid.
  *
  * @param run - One attempt.
- * @param arm - Which arm this attempt ingested.
- * @param attempt - The attempt number, for the printed line.
  */
-function expectBudget(run: AttemptRun, arm: VendorCorpusArm, attempt: number): void {
+function expectBudget(run: AttemptRun): void {
   const { counts } = run;
-  process.stderr.write(
-    `[vendor-e2e] ${arm.label} #${String(attempt)}: chat ${String(counts.chat)}/${String(CHAT_CEILING)}, ` +
-      `embeddings ${String(counts.embeddings)}/${String(EMBEDDING_CEILING)}, ` +
-      `decisions ${String(counts.decisions)}/${String(DECISION_CEILING)}, ` +
-      `latencies ${counts.decisionLatencies.join(",") || "none"}ms\n`,
-  );
-  // A run that makes MORE calls than budgeted is a failure, not a note.
   expect(counts.chat).toBeLessThanOrEqual(CHAT_CEILING);
   expect(counts.embeddings).toBeLessThanOrEqual(EMBEDDING_CEILING);
   expect(counts.decisions).toBeLessThanOrEqual(DECISION_CEILING);
-  // ANTI-VACUITY: the engine was reached. Without this line the control arm's zero would also pass
-  // on a run whose retrieval found nothing, and that is the vacuous pass this lane must not allow.
   expect(counts.decisions).toBeGreaterThanOrEqual(1);
 }
 
-/** Every judgement tier the record carries for the KG dimension. */
-function tiersOf(lint: JobLintState): readonly string[] {
-  const state = lint.byDimension?.["kg"]?.contradictions;
-  expect(state?.status, JSON.stringify(state)).toBe("evaluated");
-  const questions = state?.questions ?? [];
-  const reported = state?.reported ?? [];
-  return [...questions, ...reported].map((judged) => String(judged.threat));
+/** What one attempt let us see, carried out of the observation for the caller's floor. */
+interface Observation {
+  /** The tiers the record carried for the KG dimension, in record order. */
+  readonly tiers: readonly string[];
+}
+
+/**
+ * WRITE EVERY OBSERVATION OF ONE ATTEMPT, AND ASSERT NOTHING.
+ *
+ * The live run of 2026-12-02 failed at an assertion that ran BEFORE the budget line was printed, so
+ * `grep -c '[vendor-e2e]'` came back 0: no decision count, no tiers, nothing about what the engine did —
+ * the run had paid for all of it and the log kept none of it. So the observations happen HERE, at the
+ * first point the record exists, and every assertion waits its turn.
+ *
+ * Printed, never pinned: the counters are judged against the ceiling by the caller, and the tiers are a
+ * model's opinion on the day.
+ *
+ * @param run - One settled attempt.
+ * @param arm - Which corpus it ingested.
+ * @param attempt - The attempt number, so twelve lines cannot be confused for one.
+ * @returns The tiers the record carried, for the caller's floor.
+ */
+function observe(run: AttemptRun, arm: VendorCorpusArm, attempt: number): Observation {
+  const job = run.job;
+  // A SETTLED record carries the full lint state, not the steps-only member a run publishes while it
+  // is still going; reading it as the narrow union here is what keeps this function assert-free.
+  const lint = job?.lint as JobLintState | undefined;
+  const kgState = job?.compile?.dimensions?.["kg"]?.state;
+  const wikiState = job?.compile?.dimensions?.["wiki"]?.state;
+  const contradictions = lint?.byDimension?.["kg"]?.contradictions;
+  const tiers = [...(contradictions?.questions ?? []), ...(contradictions?.reported ?? [])].map((judged) =>
+    String(judged.threat),
+  );
+  const counts = run.counts;
+  const label = `[vendor-e2e] ${arm.label} #${String(attempt)}`;
+  const latencies = counts.decisionLatencies.join(",") || "none";
+  process.stderr.write(
+    [
+      `${label}: chat ${String(counts.chat)}/${String(CHAT_CEILING)}, embeddings ${String(counts.embeddings)}/${String(EMBEDDING_CEILING)}, decisions ${String(counts.decisions)}/${String(DECISION_CEILING)}, latencies ${latencies}ms`,
+      `${label}: settle ingest=${job?.ingest.status ?? "absent"} kg=${kgState?.status ?? "absent"} wiki=${wikiState?.status ?? "absent"} kg-lint=${lint?.steps?.["kg"]?.status ?? "absent"} wiki-lint=${lint?.steps?.["wiki"]?.status ?? "absent"}`,
+      `${label}: contradictions=${contradictions?.status ?? "absent"} questions=${String(contradictions?.questions?.length ?? 0)} reported=${String(contradictions?.reported?.length ?? 0)} tiers ${tiers.join(",") || "none"}`,
+    ].join("\n") + "\n",
+  );
+  return { tiers };
 }
 
 afterAll(async () => {
-  for (const root of scratchRoots.splice(0)) await rm(root, { recursive: true, force: true });
+  await rm(SUITE_SCRATCH, { recursive: true, force: true });
   for (const harness of harnesses.splice(0)) await harness.cleanup();
 });
 
@@ -583,28 +674,29 @@ describe("the ingest pipeline against the REAL vendors (opt-in, billed)", () => 
     expect(enabledDimensionNames(process.env)).toEqual(expect.arrayContaining(["wiki", "kg"]));
     const expectedKgRules = kgDispatchedRuleEntries();
     expect(typeof expectedKgRules).toBe("number");
-    const observed: string[] = [];
+    const tiersSeen: string[] = [];
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       const run = await ingestOnce(CONTRADICTORY_ARM);
+      // OBSERVED FIRST, ASSERTED AFTER, and the order is the whole point of this loop: a red must never
+      // hide what the run paid for. See {@link observe}.
+      tiersSeen.push(...observe(run, CONTRADICTORY_ARM, attempt).tiers);
+      expectBudget(run);
       expectStrict(run, expectedKgRules as number);
-      expectBudget(run, CONTRADICTORY_ARM, attempt);
-      const tiers = tiersOf(lintOf(run.job));
-      observed.push(tiers.join("+"));
-      // PRINTED, never pinned: which tier a model declares is an observation about the model.
-      process.stderr.write(`[vendor-e2e] ${CONTRADICTORY_ARM.label} #${String(attempt)}: tiers ${tiers.join(",") || "none"}\n`);
     }
     // THE FLOOR over three attempts. Never `expect(threat).toBe("HIGH")`.
-    expect(observed.some((tiers) => tiers.split("+").includes("HIGH"))).toBe(true);
+    expect(tiersSeen.includes("HIGH")).toBe(true);
   }, 1_800_000);
 
   it("the compatible control: the same pipeline, and a zero the engine EARNED", async () => {
     const expectedKgRules = kgDispatchedRuleEntries();
     for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
       const run = await ingestOnce(COMPATIBLE_ARM);
+      const seen = observe(run, COMPATIBLE_ARM, attempt);
+      expectBudget(run);
       expectStrict(run, expectedKgRules as number);
-      // The pair WAS retrieved and the engine WAS asked — the counter asserts both.
-      expectBudget(run, COMPATIBLE_ARM, attempt);
-      expect(tiersOf(lintOf(run.job))).not.toContain("HIGH");
+      // The pair WAS retrieved and the engine WAS asked — `expectBudget` asserts both, and this is the
+      // zero those calls earned.
+      expect(seen.tiers).not.toContain("HIGH");
     }
   }, 1_800_000);
 });
