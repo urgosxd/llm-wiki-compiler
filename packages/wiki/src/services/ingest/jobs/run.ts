@@ -596,8 +596,11 @@ function lintStateFor(
     // the gate carries an EMPTY page here — empty by construction, not because it found nothing. See
     // `JobLintState.findingsByDimension`.
     findingsByDimension: findingsPagesOf(buckets, byDimension),
-    // OMITTED rather than `0` when every finding carries a dimension — see `JobLintState`.
-    ...(unstampedCount === 0 ? {} : { unstampedCount }),
+    // ALWAYS EMITTED, `0` included: the count is measured over this run's own findings, so a zero
+    // here is a measurement and never a claim nobody made. Absence therefore means one thing only —
+    // a row written before the member existed — and never a measured zero. See
+    // `JobLintState.unstampedCount`.
+    unstampedCount,
     // The ledger, when the run had one to carry: absent only on a route where no site wrote a row.
     ...(lintRuns === undefined ? {} : { lintRuns }),
   };

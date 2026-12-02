@@ -204,10 +204,11 @@ describe("the lint record splits by the dimension that produced it (S3.1)", () =
         measurement: { status: "complete" },
       },
     });
-    // Nothing was unstamped on this path, and the key is ABSENT rather than `0`: a zero would be a
-    // measurement this record never made. The guard is then asserted with the key absent, so its
-    // `?? 0` is exercised instead of assumed.
-    expect(lint).not.toHaveProperty("unstampedCount");
+    // Nothing was unstamped on this path, and the key is PRESENT holding `0`: the count is measured
+    // over this run's own findings, so a zero is a measurement and not a claim nobody made. Only a
+    // row written before the member existed lacks the key, and that absence means UNKNOWN — never a
+    // measured zero. The guard's `?? 0` stays meaningful for exactly those old rows.
+    expect(lint).toHaveProperty("unstampedCount", 0);
     assertReconciles(lint);
   }, 30_000);
 });
@@ -266,7 +267,7 @@ describe("a bucket states whether its dimension ran at all", () => {
 
     expect(lint.byDimension).toEqual({});
     expect(Object.keys(lint.byDimension ?? {})).toEqual([]);
-    expect(lint).not.toHaveProperty("unstampedCount");
+    expect(lint).toHaveProperty("unstampedCount", 0);
     assertReconciles(lint);
   }, 30_000);
 });
@@ -399,7 +400,7 @@ describe("the per-threat sum is EXACT when nothing is unstamped (S3.2)", () => {
     // The record this case starts from reconciles, so the RED below is the corruption and not a guard
     // that was already broken.
     expect(() => assertReconciles(lint)).not.toThrow();
-    expect(lint).not.toHaveProperty("unstampedCount");
+    expect(lint).toHaveProperty("unstampedCount", 0);
 
     // Every bucket still holds the SAME NUMBER of findings and only the LEVEL one of them claims is
     // wrong — the `kg` finding recorded at the classifier's MEDIUM. Nothing moves between buckets, so
@@ -468,7 +469,7 @@ describe("a stamped finding proves its dimension contributed (S2)", () => {
     expect(lint.findingCount).toBe(1);
     // The invariant FIRST: this is the assertion the dropped finding broke (Σ = 0 ≠ 1).
     assertReconciles(lint);
-    expect(lint).not.toHaveProperty("unstampedCount");
+    expect(lint).toHaveProperty("unstampedCount", 0);
     expect(lint.byDimension?.wiki).toEqual({
       findingCount: 1,
       findingsByThreat: { MEDIUM: 1 },
@@ -507,10 +508,11 @@ describe("the aggregate keeps the meaning it already had (S4)", () => {
     expect(lint.findingsByThreat).toEqual({ HIGH: 1 });
     // ADDITIVE, stated as the whole key set: nothing else arrived beside the added members, and each is
     // named here — `findingsByDimension` is the pages themselves, asserted in
-    // `test/services/ingest-job-lint-findings.test.ts` and present on this refusal too, and `lintRuns` is
+    // `test/services/ingest-job-lint-findings.test.ts` and present on this refusal too, `lintRuns` is
     // the per-run ledger, EMPTY here because the dimensions this suite composes are doubles that write
-    // no row. Naming the key in the set is the statement that the field is additive: a member that
-    // starts arriving unannounced fails here.
+    // no row, and `unstampedCount` is ALWAYS written (`0` here) because it is a count over this run's own
+    // findings, never a member withheld when it measures zero. Naming the key in the set is the statement
+    // that the field is additive: a member that starts arriving unannounced fails here.
     expect(Object.keys(lint).sort()).toEqual([
       "blocked",
       "byDimension",
@@ -518,6 +520,7 @@ describe("the aggregate keeps the meaning it already had (S4)", () => {
       "findingsByDimension",
       "findingsByThreat",
       "lintRuns",
+      "unstampedCount",
       "untieredCount",
       "verdict",
     ]);

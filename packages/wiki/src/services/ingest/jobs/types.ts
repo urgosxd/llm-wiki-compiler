@@ -1072,8 +1072,13 @@ export interface JobLintState extends JobLintSteps {
   /**
    * How many of this record's findings carried NO stamped dimension.
    *
-   * OMITTED when nothing is unstamped, never written as `0`: the same key-presence rule as
-   * {@link JobLintState.findingsByThreat}, since a zero would read as a measurement nobody made.
+   * Optional on read, always present on write: a record written before this member existed
+   * lacks it, and every settled record written by the lint route carries it even when the
+   * measured value is `0`. Absence never means a measured zero from that point forward; it can
+   * still mean a measured zero that an earlier build withheld, so a reader treats absence as
+   * unknown and computes nothing. The exact cutover is recorded in `docs/ingest-lint-contract.md`.
+   * Do not make this member required: older rows would become unsound, which is the inversion
+   * of what this guarantee corrects.
    *
    * Such a finding is never redistributed to a dimension — that would invent the provenance the gate
    * depends on — and never dropped, which would lose a finding the run reported. This count is where

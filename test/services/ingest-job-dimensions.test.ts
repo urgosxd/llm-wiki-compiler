@@ -112,6 +112,11 @@ const REFUSED_LINT = {
   findingsByThreat: { HIGH: 1 },
   findingCount: 1,
   untieredCount: 0,
+  // A MEASURED `0`, and that is what this pin states: every finding this record counts carries a
+  // stamped dimension — the refusal's causes ARE the `kg` bucket — so nothing here is unstamped. The
+  // member is written unconditionally from this build on, so an absence would mean an older row and
+  // never a measured zero (`JobLintState.unstampedCount`).
+  unstampedCount: 0,
   blocked: true,
   // PRESENT and empty, and that empty is the OBSERVED value rather than a placeholder: the dimensions
   // this suite composes are doubles whose `commit` returns no `lintRun`, so no site recorded a run. The
@@ -168,6 +173,9 @@ const OBSERVED_NOTHING = {
   findingsByThreat: {},
   findingCount: 0,
   untieredCount: 0,
+  // Also the value MEASURED here: both dimensions ran and neither contributed a finding, so no finding
+  // could reach the record unstamped. Written like every other count instead of withheld at zero.
+  unstampedCount: 0,
   blocked: false,
   // ONE row, and it is the wiki's own corpus walk: since the walk follows that dimension's compile and
   // runs under the run's environment (`jobs/run.ts`, `lintWikiAfterCompile`), it records itself here.
@@ -409,6 +417,11 @@ function expectedRecordOf(level: Threat, rule: string): Record<string, unknown> 
     findingsByThreat: expect.objectContaining({ [level]: 1 }),
     findingCount: expect.any(Number),
     untieredCount: expect.any(Number),
+    // The MEASURED value for both cases that route through this helper, not a blanket zero: the
+    // classifier's one finding is stamped `wiki` by `stampClassifierFindings`, so nothing is unstamped
+    // on either run, and a case that ever produced an unstamped finding would fail this pin instead of
+    // passing it silently.
+    unstampedCount: 0,
     blocked: false,
     // OBSERVED, not chosen: the corpus walk is the site that records a row on this route.
     lintRuns: [expect.objectContaining({ dimension: "wiki", scope: "corpus" })],

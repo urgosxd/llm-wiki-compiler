@@ -1034,7 +1034,7 @@ function lintStateFor(
     blocked,
     byDimension,
     findingsByDimension: findingsPagesOf(buckets, byDimension),
-    ...(unstampedCount === 0 ? {} : { unstampedCount }),
+    unstampedCount,
   };
 }
 ```
@@ -1055,6 +1055,10 @@ DimensionLintState>>>`, `unstampedCount?: number` and `findingsByDimension?: Rea
 DimensionName, DimensionFindingsPage>>>`. An absent threat level means **not observed**,
 never zero (`types.ts:528`, and the field it documents), and the record's presence versus absence is the only way to tell
 "lint ran and found nothing" from "lint did not run" (`types.ts:472-497`).
+
+`unstampedCount` is **optional on read and always present on write**: every settled record this build
+writes carries it, `0` included, so an absent member can only be a row of an earlier vintage — see the
+cutover record under "`byDimension`, exactly as measured", below.
 
 **`untieredCount` is REQUIRED on records written from now on, and an OLD row does not carry it at
 all.** `wiki.ingest_job.payload` is never deleted and reads are typed access with no runtime schema,
@@ -1094,12 +1098,27 @@ one shows `untieredCount: n`. That difference is the correction, not a regressio
   this layer.
 - Reconciliation: `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount`, and the
   same sum per threat bucket for the STAMPED findings (an unstamped finding's own class is not on the
-  wire). `unstampedCount` is omitted when nothing is unstamped, never written as `0`.
+  wire). `unstampedCount` is ALWAYS written by the lint route, `0` included: the count is measured over
+  this run's own findings, so a zero there is a measurement and never a claim nobody made. An ABSENT
+  `unstampedCount` therefore means only a row written before the member existed — or one written inside
+  the cutover window below — and never a measured zero. A reader treats absence as unknown and takes no
+  `?? 0` as a measurement; the `?? 0` in the sum above is arithmetic for exactly those old rows.
 - Reconciliation, per dimension and on the aggregate:
   `Σ findingsByThreat.values + untieredCount === findingCount`. Both numbers come out of ONE pass over
   the same list (`findingsByThreatOf`, `lint-findings.ts`), so the equality is structural: a finding
   either carries a `threat` and is counted under that level, or carries none and is counted in
   `untieredCount`.
+
+**Cutover record for `unstampedCount`.** The member was introduced in `aa6fc0b4` (author date
+`2026-11-29 00:51:10 -0500`), and **that build omitted a measured zero**: its producer wrote the member
+only when the count was non-zero. The emission became conditional-to-unconditional at the commit titled
+`fix(lint): always emit unstampedCount` on branch `fix/unstamped-count-always-emitted` — named by subject
+rather than by sha, because a commit cannot name its own. The two meanings of absence are therefore NOT
+the same on both sides of that cutover: **before it, an absent `unstampedCount` is ambiguous between "not
+yet computed" and "measured zero and withheld"; after it, absence means historical absence only** (a row
+written before `aa6fc0b4`). Any population claim of the form "a record written after the member's
+introduction carries it" is **false for the window between `aa6fc0b4` and the cutover**: those rows can
+lack a member they were entitled to carry, and no reader can tell them from pre-member rows.
 
 **`findingsByDimension`, exactly as measured:**
 
