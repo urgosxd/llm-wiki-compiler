@@ -26,7 +26,7 @@ slice can hide, so everything below is derived from the module graph at run time
 | `fallow`    | `[]`        | `false` | the root `fallow:kg` gate, for `@repo/kg` only       |
 | `build`     | `[]`        | `false` | `@repo/kg`'s `tsc -p tsconfig.build.json` — the only member that declares a `build` script |
 | `//#build`  | `[]`        | `false` | the ROOT project's `tsup` run — the distribution, into `dist/` |
-| `//#test`   | `[]`        | `false` | the ROOT project's `vitest run` — the full 827-file suite |
+| `//#test`   | `[]`        | `false` | the ROOT project's `vitest run` — the whole suite          |
 
 Turbo names the root project `//`, **not** by its `package.json` name, so `//#build` and
 `//#test` are the only two task names here that do not start with a package. That detail
@@ -62,8 +62,10 @@ must not come back.** The ruling behind it:
   filtered run executes **exactly** the filtered package's tests.
 
 So a per-package selection means what it says: `turbo run test --filter=@repo/wiki`
-runs the wiki selection (565 files in the census below) and starts no foundation
-task. `lint`, `typecheck` and `fallow` never had an edge and still declare `[]`.
+runs the wiki selection and starts no foundation task. What that selection CONTAINS is
+derived on every run and printed by the guard, never baked here — the command is in
+[the census block](#how-selection-works-in-plain-terms). `lint`, `typecheck` and
+`fallow` never had an edge and still declare `[]`.
 
 **Every per-package recipe below needs a bare `pnpm` on `PATH`, because turbo spawns the
 package manager itself** — `AGENTS.md`'s `corepack pnpm` advice does not reach turbo, which would
@@ -180,15 +182,17 @@ expressed as the root project's `test` — see the next section.
 ### Why the CI test invocation filters, and it is the only filter in CI
 
 CI runs `turbo run test --filter=//`, and the filter is load-bearing for a reason of
-counts, not taste. The census puts the root suite at **`collected=827`** and
-`@repo/kg`'s derived selection at **549** — a strict subset of those same 827 files. With
-`//#test` declared, an unfiltered `turbo run test` resolves **five** tasks: `//#test`
-(`vitest run`, all 827) plus the four package tasks, `@repo/kg#test` among them. The 549
-KG files would then run **twice** in one job.
+counts, not taste. `//#test` collects the root suite; `@repo/kg`'s derived selection is a
+strict subset of those same files. With `//#test` declared, an unfiltered
+`turbo run test` resolves **five** tasks: `//#test` (`vitest run`, the whole suite) plus
+the four package tasks, `@repo/kg#test` among them — so every KG file would run **twice**
+in one job. How many files each side covers is the census command's output, printed in
+[the census block](#how-selection-works-in-plain-terms) and not restated here.
 
 The opposite mistake is worse, and it is why a per-package-only model is not the answer
-either: **99 files belong to no package at all** — `meta=70` plus `orphan=29`, with
-`uncovered=0` — so a model built only from package tasks would never run them. That is the
+either: **a body of collected test files belongs to no package at all** — the census's
+`meta` and `orphan` buckets, with `uncovered` asserted empty rather than merely printed —
+so a model built only from package tasks would never run them. That is the
 "green that stopped looking" defect. CI therefore keeps the **full suite** as its verdict
 and selects it exactly, with one filter on one task.
 
@@ -243,7 +247,7 @@ meaningless exit `0`:
   still prints a task count, and simply never runs `tsup` — CI would then ship a container built
   from a `dist/` nobody in that job produced (`test:pack` packs `files: ["dist/"]`).
 - **Drop a name from `globalPassThroughEnv` and the suite measures a database CI did not
-  provide.** `//#test` still runs all 827 files and still reports its verdict; it just does it
+  provide.** `//#test` still runs the whole suite and still reports its verdict; it just does it
   against a container the fixture started itself, so the job's `services: postgres` and both
   schema steps stop governing the result.
 
@@ -252,11 +256,12 @@ rather than trust that a green run means what it says. `test/control-gates.test.
 on both: the ordering assertion pins the build step before the image check, and the env assertion
 requires every `env:` key of `build-and-test` to be forwarded or explicitly exempted.
 
-**Every census on this page is unmoved by the front-door change**, because no collected
-test file joined or left any bucket: the run still prints
-`selection buckets: @repo/foundation=405 @repo/wiki=565 @repo/kg=549 @repo/api=13 meta=70
-orphan=29 uncovered=0 collected=827 distinct=827 multiPackage=409`. It is regenerated
-below rather than edited, and it did not need editing.
+**The front-door change is selection-neutral, and that is an argument rather than a
+number**: no collected test file joined or left any bucket, so no bucket could have
+moved. `turbo run test --filter=//` changes WHICH TASK runs the suite, never what the
+suite collects — and the sizes are the census command's output, printed in
+[the census block](#how-selection-works-in-plain-terms) below, not a figure this
+paragraph maintains.
 
 The packages that genuinely emit keep their own scripts — `@repo/kg`
 (`tsc -p tsconfig.build.json`) — and it used to be two: `@atomicstrata/llmwiki-core` ran
@@ -346,26 +351,43 @@ union guard in `test/package-selection-union.test.ts` is the other half: every
 collected test must land in some package, in `meta` (`scripts/`,
 `test/fixtures/`, `test/sdk/`, `test/artifact/`, `test/vendor/`) or in `orphan`, or the
 guard fails.
-Its census at this commit, printed by the run rather than baked:
+
+**Its census is DERIVED on every run, and this page does not carry it.** `AGENTS.md` refuses to state
+a test count for exactly this reason, and this block is where the reason was learned. What stood here
+was true on 2026-11-11 (`1b94665d`), introduced itself as REGENERATED-for-that-slice, and carried its
+own revision history beside it (`meta` 67 → 70, `collected` 824 → 827) — and it was inaccurate again
+within weeks, because `test/package-task-boundary-notice.test.ts` was never the only file that
+landed. Regenerating a baked census resets the clock; the next test file starts it again. So ask the
+guard, which prints its census beside the assertion that census belongs to:
 
 ```
-selection buckets: @repo/foundation=405 @repo/wiki=565 @repo/kg=549 @repo/api=13
-meta=70 orphan=29 uncovered=0 collected=827 distinct=827 multiPackage=409
+corepack pnpm exec vitest run test/package-selection-union.test.ts
+# selection buckets: @repo/foundation=<n> @repo/wiki=<n> @repo/kg=<n> @repo/api=<n>
+# meta=<n> orphan=<n> uncovered=<n> collected=<n> distinct=<n> multiPackage=<n>
 ```
 
-**That census is REGENERATED, and it was already stale before this slice.** Two corrections landed
-in the same commit and are recorded as two, because only one of them is ours. The PRE-EXISTING
-drift: the block used to read `meta=67 … collected=824 distinct=824`, while the base commit itself
-printed `meta=69 … collected=826 distinct=826` — two test files had landed after it was generated.
-This slice's own delta: `test/package-task-boundary-notice.test.ts` reaches `scripts/` and lands in
-`meta`, so `meta` +1 and `collected`/`distinct` +1. Before: `meta=67 orphan=29 uncovered=0
-collected=824 distinct=824`. After: `meta=70 orphan=29 uncovered=0 collected=827 distinct=827`.
+Last measured **2026-12-02** at commit **`95cc418b`**: exit `0`, `Test Files 1 passed (1)`,
+`Tests 12 passed (12)`. At any later commit that line describes that commit, never this page — and it
+is also the file's own command, so the census and the assertion that makes it trustworthy arrive
+together.
 
-The package buckets (`405/565/549/13`), `orphan=29` and `uncovered=0` did NOT move, and that is the
-claim worth checking in the diff: a boundary DECLARATION plus a notice test cannot change what any
-package's selection runs, because no collected test file joined or left a package. `orphan=29` is
-where the three declared type-only dependents still sit — see
-[Named gap 2](#named-gap-2-import-type-orphans).
+What each member MEANS is the part the command cannot print:
+
+- **The four package buckets are selections, and they overlap.** Each is that package's derived
+  selection; one file may appear in two of them, which is why they are not a partition.
+- **`meta` is a CLASSIFICATION, not a selection.** A file lands there because it reaches one of the
+  five meta roots (`scripts/`, `test/fixtures/`, `test/sdk/`, `test/artifact/`, `test/vendor/`) and
+  therefore belongs to no package — so no package task runs it, however the bucket reads.
+- **`multiPackage` is expected and kept.** That many collected files are claimed by more than one
+  package's selection, which is a legitimate answer for a test that imports two packages.
+- **`orphan` is a residue and a RATCHET, not a to-do list.** These files reach no package source root
+  and no meta root; each entry in `FROZEN_ORPHANS` (`test/package-selection-union.test.ts`) is
+  investigated and annotated with why it is legitimately unattributable, and a name APPEARING there
+  fails the run. The declared `import type` dependents sit here too — see
+  [Named gap 2](#named-gap-2-import-type-orphans).
+- **`uncovered` is an ASSERTION, not a reading.** `UNATTRIBUTABLE` is empty and the guard asserts the
+  leftover bucket against it, so a collected test that reaches neither a package nor a meta root
+  fails the run instead of joining a list. `distinct` is how many files the buckets cover at all.
 
 ```
 node scripts/package-tasks.ts <test|lint|typecheck|fallow> --package <@repo/name>
@@ -476,10 +498,10 @@ above still declares no task.
 ## `@repo/kg#test` runs under the ROOT vitest config
 
 `packages/llmwiki-kg/ts/vitest.config.ts` keeps `include: ["src/**/*.test.ts"]`,
-which collects **142 of the 827** files the root run collects. That is a
-package-local config narrowing the suite to a fifth of it, so `@repo/kg#test` does
-not use it: every package's `test` task runs under the root `vitest.config.ts` and
-passes its derived selection as filters. `@repo/kg`'s `typecheck` likewise invokes
+which collects only the package's own `src` tests — a fraction of what the root run
+collects, however large that fraction measures this week. That is a package-local
+config narrowing the suite, so `@repo/kg#test` does not use it: every package's `test`
+task runs under the root `vitest.config.ts` and passes its derived selection as filters. `@repo/kg`'s `typecheck` likewise invokes
 the existing ratchet `scripts/kg-typecheck.ts`, never a `tsc --noEmit` lookalike.
 
 ## Roadmap: task ↔ gate equivalence
@@ -500,7 +522,7 @@ means, and that question does not go away because CI calls the root tasks direct
 | package task | what it runs today | root gate it must equal | equal? |
 | --- | --- | --- | --- |
 | `@repo/kg#typecheck` | `node scripts/package-tasks.ts typecheck --package @repo/kg`, which spawns `scripts/kg-typecheck.ts` | `typecheck:kg` (`node scripts/kg-typecheck.ts`, two-direction ratchet) | **yes** — both emit the identical sentence `KG package type-check: 357 files checked; 0 diagnostics baselined across 0 entries in packages/llmwiki-kg/ts/tsconfig.json; no regression.` |
-| `@repo/kg#test` | derived import-graph selection under the ROOT vitest config, with an exactness assertion on the files that actually ran | the root suite's KG coverage | **yes** — bucket `@repo/kg=549`, package run `Test Files 546 passed / 3 skipped (549)`, `Tests 3775 passed / 4 skipped`, `uncovered=0` |
+| `@repo/kg#test` | derived import-graph selection under the ROOT vitest config, with an exactness assertion on the files that actually ran | the root suite's KG coverage | **yes** — the package run covers exactly its derived bucket, reports its skips and test counts beside it, and the guard's `uncovered` assertion holds empty; the bucket's size is printed by the census command rather than published here |
 | `@repo/kg#lint` | the ratchet's own `collectSnapshot`/`compareViolations`, narrowed to the package's files | `pnpm run lint` | **no, by design** — package scope reports `764 files in scope; 381 baseline violations in 274 files`, root reports `1662 files scanned; 558 baseline violations in 396 files across 423 rule/file entries`; a scope narrower than the tree is a different measurement, so the root gate stays the gate of record |
 | `@repo/kg#fallow` | re-enters root `fallow:kg` through the resolved pnpm | `fallow:kg` | **yes** |
 | `@repo/kg#build` | `tsc -p tsconfig.build.json`, writing `packages/llmwiki-kg/ts/dist`, reached through `turbo run build` | `pnpm --filter @repo/kg run build` | **yes** — same command, same directory, and the explicit CI step it duplicated was removed. The root `tsup` distribution is the OTHER artefact and is now the `//#build` root task, so the two meanings the old row collapsed into one word are two task keys |
@@ -805,9 +827,13 @@ pair (`test/fixtures/install-preflight.ts`, `test/install-preflight.test.ts`) ad
 install-preflight seam guard (`test/install-preflight-seam-guard.test.ts`) added one more — its two
 `.mjs` fixtures are not in this program, though they are in the lint scan, which is why that one
 reports `1662 files scanned; 558 baseline violations in 396 files across 423 rule/file entries`
-where the previous slice measured `1659` files and the same triple. The
-census is regenerated in the same change each time so the published number never describes a tree
-that no longer exists.
+where the previous slice measured `1659` files and the same triple. **Those counts are printed by
+the ratchets, not maintained by this page**: the paragraph above is the history of the deltas that
+produced them, so a reader can check where each came from, and the number that holds today is the
+summary line `pnpm run typecheck:tests` or `pnpm run lint` prints on the tree in front of them.
+Regenerating a published number in each change resets that clock and the next file starts it again
+— the same reason [the selection census](#how-selection-works-in-plain-terms) publishes its
+command instead of its output.
 
 Its program comes from `tsconfig.test.json`, whose `include` names
 `packages/llmwiki-kg/ts/src/**/*` beside `packages/wiki/src/**/*`, `packages/api/src/**/*`,
@@ -891,7 +917,7 @@ steps, in order:
 | 5 | `Apply database schema` | `psql "$AKS_TEST_DATABASE_URL" -f ../db/schema.sql` (`:58`) | **stronger** here: `./scripts/apply-schemas.sh` then `CHECK_ONLY=true ./scripts/apply-schemas.sh` (`ci.yml:106`, `:108`), which asserts every tenant table exists AND enforces row-level security |
 | 6 | `Typecheck` | `pnpm run typecheck` in `ts/` → `scripts/kg-typecheck.ts` | same gate: `pnpm run typecheck:kg` (`ci.yml:100`) |
 | 7 | `Build` | `pnpm run build` in `ts/` → `tsc -p tsconfig.build.json` | **covered, by a different step since SUPERSEDED**: the explicit `pnpm --filter @repo/kg run build` step added in Named gap 3 was REMOVED once `@repo/kg#build` became reachable through `turbo run build`. The task that produces this input now runs one step earlier in `build-and-test` (`pnpm exec turbo run build`), so the compile is still gated, in a step still named for building |
-| 8 | `Test` | `pnpm test 2>&1 \| tee test-output.log` (the package's 142 files) | **superset**: root `pnpm test` collects 827 files, of which KG's selection is 549 |
+| 8 | `Test` | `pnpm test 2>&1 \| tee test-output.log` (the package's own selection) | **superset**: root `pnpm test` collects the whole suite, of which KG's selection is one package's derived subset |
 | 9 | `Guard against silent skips` | fails when the summary line reports more than 4 skips | none, and obsolete here — see below |
 | 10 | `Upload failure log` (`if: failure()`) | `actions/upload-artifact@v4` on `ts/test-output.log` | none (ergonomics, not a gate) |
 
@@ -1357,11 +1383,11 @@ turbo run test --filter=@repo/wiki
 ```
 
 Because `test` declares `dependsOn: []`, this runs **exactly one task**,
-`@repo/wiki#test`, over the 565-file wiki selection: no `@repo/foundation#test`,
+`@repo/wiki#test`, over the wiki package's derived selection: no `@repo/foundation#test`,
 nothing else. Tasks run one at a time because of the root
 `"concurrency": "1"`, so the run still cannot collide with a second suite over the
-shared pgvector database — that protection is unchanged, it just no longer costs a
-dependency's 405 files. `--only` is no longer needed for "just the filtered
+shared pgvector database — that protection is unchanged, it just no longer drags a
+dependency's own selection along with it. `--only` is no longer needed for "just the filtered
 package", because that is now what every filtered run means.
 
 Lint the KG package:
