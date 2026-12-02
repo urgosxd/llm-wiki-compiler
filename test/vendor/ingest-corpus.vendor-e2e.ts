@@ -107,6 +107,7 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 
 import type { DimensionsPort } from "@repo/foundation";
@@ -380,6 +381,8 @@ interface AttemptRun {
   readonly job: IngestJob | undefined;
   readonly published: Array<Readonly<Partial<Record<DimensionName, JobCompileDimension>>>>;
   readonly counts: CallCounts;
+  /** The attempt's own database, so a refusal can be checked against the rows it left behind. */
+  readonly harness: KgPostgresHarness;
   /** What the KG dimension's compile phase wrote, captured where the coordinator received it. */
   readonly kgCompile: CommittedWrite | undefined;
 }
@@ -472,6 +475,33 @@ function graphDimensionFor(harness: KgPostgresHarness, keep: (written: Committed
 const REQUIRED_DIMENSIONS: readonly string[] = ["wiki", "kg"];
 
 /**
+ * Write one arm's governance declaration onto its Stack, the way the index writes that column.
+ *
+ * The `set_config` is the RLS door the other fixtures use: the write has to run with the Stack named
+ * before the policy lets it through. Read once, written once, before the ingest — the graph's lint
+ * judges the rows against this statement or it judges nothing.
+ *
+ * @param harness - The attempt's database and Stack.
+ * @param ontology - The declaration, as the corpus states it.
+ */
+async function declareOntology(harness: KgPostgresHarness, ontology: object): Promise<void> {
+  await harness.db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.stack_id', ${harness.stackId}, true)`);
+    await tx.execute(
+      sql`update stacks set ontology = ${JSON.stringify(ontology)}::jsonb where id = ${harness.stackId}`,
+    );
+  });
+}
+
+/** How many rows one table holds for this Stack, read after the run. */
+async function countOf(harness: KgPostgresHarness, table: string): Promise<number> {
+  const rows = (await harness.db.execute(
+    `select count(*)::int as n from ${table} where stack_id = '${harness.stackId}'`,
+  )) as unknown as ReadonlyArray<{ n?: number }>;
+  return rows[0]?.n ?? 0;
+}
+
+/**
  * Drive ONE attempt of one arm through the real job runner.
  *
  * @param arm - The corpus this attempt ingests.
@@ -482,6 +512,9 @@ async function ingestOnce(arm: VendorCorpusArm): Promise<AttemptRun> {
   harnesses.push(harness);
   expect(harness.reachable, "the per-run database was not provisioned; nothing can be ingested").toBe(true);
   await expectPerRunDatabase(harness);
+  // THE GOVERNANCE, BEFORE THE INGEST: without a declaration the shapes graph is empty and the
+  // deterministic rule returns [] by design (relationship-consistency.ts:104-108).
+  await declareOntology(harness, arm.ontology);
   // A subdirectory of THIS suite's parent, never of an inherited temp path. See SUITE_SCRATCH.
   const root = await realpath(await mkdtemp(path.join(SUITE_SCRATCH, `${arm.label}-`)));
   const source = path.join(root, arm.file);
@@ -501,7 +534,7 @@ async function ingestOnce(arm: VendorCorpusArm): Promise<AttemptRun> {
         kgCompile = written;
       }),
     });
-    return { job: registry.get(job.id), published, counts: counter.counts, kgCompile };
+    return { job: registry.get(job.id), published, counts: counter.counts, harness, kgCompile };
   } finally {
     counter.restore();
   }
@@ -641,6 +674,41 @@ function expectReconciled(lint: JobLintState): void {
   }
 }
 
+/** The deterministic rule a violated requirement reaches: declared HIGH by `core/rdf/rules.ts:209`. */
+const REQUIRED_MISSING_RULE = "kg.relationship-required-missing";
+
+/**
+ * What a REFUSING compile leaves behind — the S8.a semantics, asserted on the real record.
+ *
+ * A HIGH that refuses cannot coexist with `compile: succeeded`, and pretending otherwise would be the
+ * fabricated green this session spent its time killing. So this arm asserts the four facts
+ * `test/services/ingest-job-kg-compile-failed.test.ts` pins for the same shape: the ingest is NOT
+ * refused (the source survives), the compile IS (the graph does not exist), the lint step says why, and
+ * the record says both. The TIER comes from the declaration — never from the model.
+ *
+ * @param run - One settled attempt.
+ */
+async function expectRefusal(run: AttemptRun): Promise<void> {
+  const job = run.job;
+  // 1. THE SOURCE SURVIVES: the ingest transaction committed before the graph's compile ran.
+  expect(job?.ingest.status, JSON.stringify(job?.ingest)).toBe("succeeded");
+  // 2. THE COMPILE IS THE HALF THAT FAILED, and its dimension entry says so.
+  expect(job?.compile.status).toBe("failed");
+  expect(job?.compile?.dimensions?.["kg"]?.state.status).toBe("failed");
+  // 3. THE LINT STEP NAMES THE CAUSE, and the cause is the rule the declaration reaches.
+  expect(job?.lint?.steps?.["kg"]).toEqual({
+    status: "no-ejecutado",
+    reason: "compile-failed",
+    detail: expect.stringContaining(REQUIRED_MISSING_RULE),
+  });
+  // 4. THE GRAPH DOES NOT EXIST: its registration row and its entities left with the refused compile,
+  //    while the wiki's stored source stayed. A count of 0 beside a source of 1 is what makes this a
+  //    refusal rather than a relabelling.
+  expect(await countOf(run.harness, "ontology_entities")).toBe(0);
+  expect(await countOf(run.harness, "stack_documents")).toBe(0);
+  expect(await countOf(run.harness, "wiki.source_documents")).toBe(1);
+}
+
 /**
  * The budget as a CEILING, and the engine as REACHED.
  *
@@ -651,7 +719,7 @@ function expectReconciled(lint: JobLintState): void {
  *
  * @param run - One attempt.
  */
-function expectBudget(run: AttemptRun): void {
+function expectBudget(run: AttemptRun, engine: "required" | "optional" = "required"): void {
   const { counts } = run;
   // EACH MESSAGE NAMES ITS SURFACE AND ITS OVERRUN: "expected 28 to be less than or equal to 2" told the
   // reader nothing about which of three surfaces had blown, and cost a dispatch to rediscover.
@@ -667,7 +735,12 @@ function expectBudget(run: AttemptRun): void {
     `decisions overran its ceiling: ${String(counts.decisions)} > ${String(DECISION_CEILING)}`,
   ).toBeLessThanOrEqual(DECISION_CEILING);
   // ANTI-VACUITY, kept: a run that never reached the engine proves nothing about ingestion either.
-  expect(counts.decisions, "the engine was never asked").toBeGreaterThanOrEqual(1);
+  // ANTI-VACUITY, on the arm that asks: a run that never reached the engine proves nothing about the
+  // judgement. On the REFUSAL arm the engine is not asked at all — the graph never exists — so that
+  // floor would be a false red, and the declaration's tier is what that arm asserts instead.
+  if (engine === "required") {
+    expect(counts.decisions, "the engine was never asked").toBeGreaterThanOrEqual(1);
+  }
 }
 
 /** What one attempt let us see, carried out of the observation for the caller's floor. */
@@ -733,8 +806,9 @@ describe("the ingest pipeline against the REAL vendors (opt-in, billed)", () => 
       // OBSERVED FIRST, ASSERTED AFTER, and the order is the whole point of this loop: a red must never
       // hide what the run paid for. See {@link observe}.
       observe(run, CONTRADICTORY_ARM, attempt);
-      expectBudget(run);
-      expectStrict(run, expectedKgRules as number);
+      // The engine may not be asked at all here — the graph never exists — so no decision floor.
+      expectBudget(run, "optional");
+      await expectRefusal(run);
     }
     // NO HIGH FLOOR HERE, and its absence is a measured decision: the live run of 2026-12-02 asked this
     // engine 123 times about this corpus and kept no tier at all. "Does the real engine judge THIS pair

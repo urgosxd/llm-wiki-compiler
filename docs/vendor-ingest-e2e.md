@@ -225,6 +225,40 @@ made, and asserts the **floor over `ATTEMPTS = 3`**: at least one `HIGH` across 
 attempt's observed tier PRINTED. It also asserts `decisions >= 1` per attempt, so a silent report can
 be told apart from a pair the retrieval never formed.
 
+## The deterministic HIGH comes from the DECLARATION
+
+Each arm's Stack now carries a governance declaration (`stacks.ontology`), written before the ingest:
+
+```json
+{
+  "entityTypes": ["servicio", "componente"],
+  "relationshipTypes": ["REQUIERE"],
+  "requirements": [{ "entityType": "servicio", "relationshipType": "REQUIERE", "minCount": 3 }]
+}
+```
+
+and the compatible arm declares the same shape with `"minCount": 1`, which its own document meets.
+
+**The violated arm earns its tier from that statement, not from a model.** The shapes adapter
+`detectRelationshipConsistency` — the fourth of the five `LINT_DETECTORS`
+(`core/lint/lint-stack.ts:153-159`) — compiles the `requirements` into SHACL min-count shapes
+(`core/rdf/validate.ts:500` → `core/rdf/shapes.ts:332`) and reports
+`kg.relationship-required-missing`) at the tier its rule DECLARES, `HIGH`
+(`core/rdf/rules.ts:209`; catalogue entry `core/lint/rule-catalog.ts:172`). **`LINT_DETECTORS` holds
+DETECTORS, not rule ids** — a rule id absent from that array is expected, because one detector emits
+several ids by design.
+
+**Correction, recorded because it was stated wrongly in this session:** an earlier note claimed the
+deterministic HIGH "is not wired". It is wired, it is reachable, and it is proven by
+`routes/ingest/compile-required-relationship-refusal.test.ts` and
+`test/dimensions/kg-compile-phase.test.ts`. What was missing here was the DECLARATION, not the code.
+
+**What that does to this lane's arms.** A refusing HIGH cannot coexist with `compile: succeeded`, so
+the violated arm asserts the S8.a shape instead: the ingest succeeded, the graph's compile failed, the
+lint step is `no-ejecutado` with reason `compile-failed` naming the rule, and the stack holds zero
+graph rows while its stored source survives. The engine's answer on that arm is now an OBSERVATION
+printed for the record — no tier is asserted from it anywhere.
+
 ## What the live run refuted
 
 1. **The budget model.** `chat = 2N·C`, `decisions = N·P` — refuted by 28 / 21 / 123 against 2 / 2 / 1.

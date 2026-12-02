@@ -106,6 +106,21 @@ guaranteed by arithmetic, not by the model. B: a requirement on a class the grap
 (`minCount: 1`) — equally guaranteed, but it also proves the class vocabulary is reached. A is the
 cheaper demonstration and the one this slice assumes.
 
+## Correction to the earlier claim (L5)
+
+The claim that "the deterministic HIGH is not wired" was **wrong** and is corrected here and in
+`docs/vendor-ingest-e2e.md`. It is wired through `detectRelationshipConsistency` (fourth of five
+`LINT_DETECTORS`), its tier is `HIGH` as its rule declares it (`core/rdf/rules.ts:209`,
+`core/lint/rule-catalog.ts:172`), and the gap was always the DECLARATION: a Stack with no
+`stacks.ontology` has an empty shapes graph and the detector answers `[]` by design.
+
+**What the two lanes now declare.** The ingest lane's violated arm: entity types `servicio`,
+`componente`; relationship type `REQUIERE`; requirement `{servicio, REQUIERE, minCount: 3}` against a
+document that states two. Its control arm: the same shape with `minCount: 1`, met. The seeded
+judgement lane: entity types `servicio`, `componente`, `insumo`; the same relationship type; and
+`{servicio, REQUIERE, minCount: 2}`, met by its two accepted edges — because that lane must measure the
+ENGINE, and a violated shape there would answer a different question.
+
 ## Log
 
 **L1 — the request, verbatim.** *"READ-ONLY RECON + FINE SPEC: the SHACL/shape route to a deterministic
@@ -137,6 +152,9 @@ mentions (`compile-required-relationship-refusal.test.ts` 2, `required-relations
 do not change: the rule already reaches `refusalForFindings` (`routes/ingest/verdict-gate.ts:429`) and
 `lintVerdict`, and it blocks at the COMPILE gate — the accept-or-reject door the human authorised — on
 `BLOCKING_DIMENSIONS = ["kg"]` (`packages/wiki/src/dimensions/blocking-eligibility.ts:40`).
+
+**L5 — the implementation of T1/T2 (this dispatch).** The claim corrected above was made in L2 and is
+wrong; the fixture slice landed instead of new code, exactly as S6 required (code 0).
 
 **L4 — what this changes about the polarity work.** Nothing in its specs; only its ORDER. If O1 answers
 A, the deterministic HIGH is a fixture declaration away and the polarity feature answers a strictly

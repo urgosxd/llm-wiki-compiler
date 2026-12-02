@@ -112,6 +112,17 @@ const ARMS = [COMPATIBLE, CONTRADICTORY] as const;
  */
 async function seed(fixture: KgAxisFixture, arm: (typeof ARMS)[number]): Promise<Map<string, string>> {
   await fixture.document();
+  // THE DECLARATION THIS LANE DOES **NOT** VIOLATE, and the reason is the whole point of the two
+  // instruments: the ingest lane's Stack declares `minCount: 3` so its graph MISSES a requirement and
+  // the SHACL shapes adapter reports a deterministic HIGH — a fact about a declaration. This lane has
+  // to measure the ENGINE and nothing else, so its bound is the one its own seeded graph satisfies (two
+  // accepted edges). Conflating the two would make a green here say "the shape is violated" while
+  // reading as "the engine judged it grave".
+  await fixture.ontology({
+    entityTypes: ["servicio", "componente", "insumo"],
+    relationshipTypes: ["REQUIERE"],
+    requirements: [{ entityType: "servicio", relationshipType: "REQUIERE", minCount: 2 }],
+  });
   const [first, second] = arm.objects;
   const ids = await fixture.entities([
     { name: arm.subject, type: "servicio" },

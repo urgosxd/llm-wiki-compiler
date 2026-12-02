@@ -29,7 +29,34 @@
  * come from {@link documentOf} and differ only by the names substituted into it.
  */
 
-/** One arm of the corpus: the names its graph must carry, and the document that produces them. */
+/** One `requirements` entry: a relationship count this Stack's declaration makes mandatory. */
+export interface VendorRequirement {
+  /** The declared entity type the requirement binds, by its stored type string. */
+  readonly entityType: string;
+  /** The relationship type whose distinct targets are counted. */
+  readonly relationshipType: string;
+  /** The minimum number of distinct targets every entity of that type must reach. */
+  readonly minCount: number;
+}
+
+/**
+ * The governance declaration a lane's Stack carries in `stacks.ontology`.
+ *
+ * One declaration per arm, written before the ingest, so the graph's LINT judges it against a
+ * statement the Stack made about itself rather than against the model's mood: the shapes adapter
+ * (`detectRelationshipConsistency`) compiles these `requirements` into SHACL min-count shapes and
+ * reports a violation at the tier the rule DECLARES — `HIGH`, from `core/rdf/rules.ts:209`.
+ */
+export interface VendorOntology {
+  /** Entity types this Stack admits. Enforcement drops a triplet outside this set. */
+  readonly entityTypes: readonly string[];
+  /** Relationship types this Stack admits. */
+  readonly relationshipTypes: readonly string[];
+  /** The counts the declaration makes mandatory — the deterministic HIGH's only source. */
+  readonly requirements: readonly VendorRequirement[];
+}
+
+/** One arm of the corpus: the names its graph must carry, the document, and the Stack's governance. */
 export interface VendorCorpusArm {
   /** Short label, used in file names and in the printed observations. */
   readonly label: string;
@@ -41,6 +68,8 @@ export interface VendorCorpusArm {
   readonly objects: readonly [string, string];
   /** The document itself. */
   readonly body: string;
+  /** The Stack's own governance declaration, written before the ingest. See {@link VendorOntology}. */
+  readonly ontology: VendorOntology;
 }
 
 /**
@@ -56,7 +85,7 @@ export interface VendorCorpusArm {
  * @param section - Which section this is, for the heading.
  * @returns One markdown section.
  */
-function sectionOf(arm: Omit<VendorCorpusArm, "body">, section: number): string {
+function sectionOf(arm: Pick<VendorCorpusArm, "subject" | "objects" | "label" | "file">, section: number): string {
   const [first, second] = arm.objects;
   return [
     `## ${String(section)}. Registro de requisitos`,
@@ -90,7 +119,7 @@ function sectionOf(arm: Omit<VendorCorpusArm, "body">, section: number): string 
  * @param arm - The arm this document belongs to.
  * @returns The markdown body.
  */
-function documentOf(arm: Omit<VendorCorpusArm, "body">): string {
+function documentOf(arm: Pick<VendorCorpusArm, "subject" | "objects" | "label" | "file">): string {
   return [
     `# Procedimiento de ${arm.subject}`,
     "",
@@ -101,12 +130,27 @@ function documentOf(arm: Omit<VendorCorpusArm, "body">): string {
   ].join("\n");
 }
 
-/** The arm whose two objects are each other's negation, so the engine has one candidate pair. */
+/**
+ * The arm whose two objects are each other's negation, so the engine has one candidate pair.
+ *
+ * ## Its declaration states a requirement the document does NOT meet, and that is the point
+ *
+ * "Every `servicio` declares at least three dependencies; fewer is an incomplete registry" is a
+ * governance statement a real operations document could carry, and this document states two — so the
+ * SHACL min-count shape is violated by arithmetic, not by a model's opinion. That violation is
+ * `kg.relationship-required-missing` at the tier the rule declares, `HIGH`, which refuses the graph's
+ * compile. The semantic engine's answer on this arm is now an OBSERVATION: no tier is asserted from it.
+ */
 export const CONTRADICTORY_ARM: VendorCorpusArm = {
   label: "contradictorio",
   file: "procedimiento-pagos.md",
   subject: "servicio-pagos",
   objects: ["redis-obligatorio", "redis-no-obligatorio"],
+  ontology: {
+    entityTypes: ["servicio", "componente"],
+    relationshipTypes: ["REQUIERE"],
+    requirements: [{ entityType: "servicio", relationshipType: "REQUIERE", minCount: 3 }],
+  },
   body: documentOf({
     label: "contradictorio",
     file: "procedimiento-pagos.md",
@@ -115,12 +159,24 @@ export const CONTRADICTORY_ARM: VendorCorpusArm = {
   }),
 };
 
-/** The control arm: two caches one service can plainly require at the same time. */
+/**
+ * The control arm: two caches one service can plainly require at the same time.
+ *
+ * Its declaration states the SAME shape with a bound the document meets (`minCount: 1` against the two
+ * dependencies it declares), so this arm keeps proving the full success path — ingest, compile, both
+ * lints — beside the arm that proves the refusal. One declaration per arm, never one shared: a single
+ * declaration that both satisfied would prove nothing about the gate.
+ */
 export const COMPATIBLE_ARM: VendorCorpusArm = {
   label: "compatible",
   file: "procedimiento-checkout.md",
   subject: "servicio-checkout",
   objects: ["cache-de-sesion", "cache-de-carrito"],
+  ontology: {
+    entityTypes: ["servicio", "componente"],
+    relationshipTypes: ["REQUIERE"],
+    requirements: [{ entityType: "servicio", relationshipType: "REQUIERE", minCount: 1 }],
+  },
   body: documentOf({
     label: "compatible",
     file: "procedimiento-checkout.md",
