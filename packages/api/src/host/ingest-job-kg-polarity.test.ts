@@ -37,6 +37,7 @@
  * considered rather than borrowed from a judgement nobody made.
  */
 import { sql } from "drizzle-orm";
+import { readFile } from "node:fs/promises";
 import { afterAll, describe, expect, it } from "vitest";
 
 // FIRST: the job fixture registers the module doubles the record half needs, and the two pipeline
@@ -52,6 +53,7 @@ import {
 import { createKgPostgresHarness, declareOntologyOn } from "../../../../test/fixtures/kg-postgres.js";
 import type { KgPostgresHarness } from "../../../../test/fixtures/kg-postgres.js";
 import { compilePrepared } from "../../../../test/fixtures/kg-compile-document.js";
+import { normaliseSettledRecord } from "../../../../test/fixtures/settled-record/normalise-settled-record.js";
 
 import { selectCandidatePairs } from "../../../llmwiki-kg/ts/src/core/contradiction/candidates.js";
 import { graphChangeFromCompile } from "../../../llmwiki-kg/ts/src/core/contradiction/changeset.js";
@@ -137,6 +139,22 @@ const SAME_FORCE_ARM: Arm = {
   ],
   steps: [SEVERE(), SEVERE(), SEVERE()],
 };
+
+/**
+ * One arm under a label of its own, so its Stack cannot collide with a sibling run's.
+ *
+ * `stacks.domain` is unique, and {@link driveArm} derives that domain from the arm's label, so two
+ * runs of the SAME arm under one label collide on the provisioning insert. The label is a Stack name
+ * and a fixture title; whether it reaches the record is not assumed here — the fixture cases below
+ * would fail if it did.
+ *
+ * @param arm - The arm whose forces and scripted answers are reused unchanged.
+ * @param label - The unique label this run of that arm carries.
+ * @returns The same arm under the given label.
+ */
+function labelled(arm: Arm, label: string): Arm {
+  return { ...arm, label };
+}
 
 /** Every harness this suite provisioned, so each Stack is dropped after the run. */
 const harnesses: KgPostgresHarness[] = [];
@@ -401,6 +419,56 @@ function expectOpposedPairConsidered(run: ArmRun): void {
   expect({ total: selection.totalCandidates, requests: run.requests }).toEqual({ total: 1, requests: 1 });
 }
 
+/**
+ * The committed settled record: the opposed arm's full job, exported from the pipeline this suite drives.
+ *
+ * It is PRODUCED, never hand-built. The panel this fixture serves renders against the producer's shape,
+ * and a shape its author typed by hand is exactly the drift the fixture exists to end.
+ */
+const FIXTURE = "settled-record.json";
+
+/** The committed earned-zero record: the SAME pipeline with identical force on both rows. */
+const EARNED_ZERO_FIXTURE = "settled-record-earned-zero.json";
+
+/** Where the committed fixtures live, resolved from this file rather than from a working directory. */
+const FIXTURE_ROOT = new URL("../../../../test/fixtures/settled-record/", import.meta.url);
+
+/**
+ * One committed fixture, parsed as the record the producer wrote.
+ *
+ * @param name - The fixture's file name.
+ * @returns The parsed record.
+ */
+async function committedRecord(name: string): Promise<IngestJob> {
+  return JSON.parse(await readFile(new URL(name, FIXTURE_ROOT), "utf8")) as IngestJob;
+}
+
+/**
+ * Assert the committed fixture CARRIES the members a panel draws, so a truncated file fails too.
+ *
+ * The equality in the cases above would pass over two equally empty records, so this is the other
+ * half: the HIGH question with its two handles and its judged sentence, `reported: []` beside it, and
+ * the surrounding job members a panel reads. A fixture that lost them fails here instead of passing
+ * by being empty on both sides.
+ *
+ * @param record - The committed settled record.
+ */
+function expectHighQuestionFixture(record: IngestJob): void {
+  expectSettledSuccess(record);
+  const contradictions = lintOf(record).byDimension?.["kg"]?.contradictions;
+  expect(contradictions?.status).toBe("evaluated");
+  const question = (contradictions?.questions ?? [])[0];
+  expect(question, JSON.stringify(contradictions)).toBeDefined();
+  const asked = question as JobContradictionQuestion;
+  expect(asked.threat).toBe("HIGH");
+  expect(asked.findingId).toMatch(/^kgf:/);
+  expect(asked.token).toMatch(/^res_/);
+  expect(asked.rule).toBe(KG_SEMANTIC_CONTRADICTION_RULE);
+  expect(asked.subject).toContain(TYPE);
+  expect(asked.message).toContain(OBJECT);
+  expect(contradictions?.reported).toEqual([]);
+}
+
 describe("a polarity contradiction, as the SETTLED job record carries it", () => {
   it("carries one question for the opposed pair, at the tier the model declared", async () => {
     const run = await driveArm(OPPOSED_ARM);
@@ -448,5 +516,51 @@ describe("a polarity contradiction, as the SETTLED job record carries it", () =>
 
     expectCountsReconcile(lint);
     expectReconciles(lint, "kg");
+  }, 120_000);
+});
+
+/**
+ * The committed fixtures, guarded by REGENERATION rather than by a pinned copy of the prose.
+ *
+ * The cases above prove the pipeline puts the contradiction on the record. These prove the record a
+ * panel renders from is the one this pipeline produces TODAY: each drives the same arm, normalises
+ * both sides through ONE shared helper, and compares. A producer change that moves any member the
+ * panel draws therefore fails here instead of drifting silently away from the fixture.
+ */
+describe("the committed settled-record fixtures, guarded by regeneration", () => {
+  it("regenerates the committed settled fixture and equals it through the shared normaliser", async () => {
+    const job = (await driveArm(labelled(OPPOSED_ARM, "fixture-settled"))).job;
+    expect(job, "the run never settled a record").toBeDefined();
+    const committed = await committedRecord(FIXTURE);
+    const normalised = normaliseSettledRecord(job as IngestJob);
+
+    expect(normalised).toEqual(normaliseSettledRecord(committed));
+    // NOT VACUOUS: the normaliser is not the identity on a freshly produced record, so the equality
+    // above is not two placeholders agreeing about nothing.
+    expect(normalised.id).not.toBe((job as IngestJob).id);
+    expectHighQuestionFixture(committed);
+  }, 120_000);
+
+  it("regenerates the earned-zero fixture, whose zero is the ASSESSED one", async () => {
+    const job = (await driveArm(labelled(SAME_FORCE_ARM, "fixture-earned-zero"))).job;
+    expect(job, "the run never settled a record").toBeDefined();
+    const committed = await committedRecord(EARNED_ZERO_FIXTURE);
+
+    expect(normaliseSettledRecord(job as IngestJob)).toEqual(normaliseSettledRecord(committed));
+    expectSettledSuccess(committed);
+    // EVALUATED AND EMPTY is the verified clear this arm exists for: never "nobody looked".
+    const contradictions = lintOf(committed).byDimension?.["kg"]?.contradictions;
+    expect(contradictions?.status).toBe("evaluated");
+    expect(contradictions?.questions ?? []).toEqual([]);
+    expect(contradictions?.reported ?? []).toEqual([]);
+    expect(contradictions?.omittedCount).toBe(0);
+  }, 120_000);
+
+  it("normalises idempotently, so the two sides of the equality cannot silently diverge", async () => {
+    const job = (await driveArm(labelled(OPPOSED_ARM, "fixture-idempotent"))).job;
+    expect(job, "the run never settled a record").toBeDefined();
+    const once = normaliseSettledRecord(job as IngestJob);
+
+    expect(normaliseSettledRecord(once)).toEqual(once);
   }, 120_000);
 });

@@ -1,0 +1,356 @@
+{
+  "fixture": "settled-record.json",
+  "earnedZeroFixture": "settled-record-earned-zero.json",
+  "producedBy": "the real ingest pipeline the settlement suite drives (packages/api/src/host/ingest-job-kg-polarity.test.ts), reduced by normalise-settled-record.ts",
+  "normalisedMembersAreNotRealValues": true,
+  "note": "a member marked normalised keeps its key and its type and carries an unreal value — do not draw it as fact.",
+  "labelVocabulary": [
+    "measured",
+    "derived from the redaction rule"
+  ],
+  "listA": [
+    {
+      "path": "id",
+      "reason": "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "source",
+      "reason": "the absolute path of the per-run scratch project root; varies with every run and names no real document",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "createdAt",
+      "reason": "wall-clock instant of the run; a fixture cannot carry one and stay comparable",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "updatedAt",
+      "reason": "wall-clock instant of the last transition, measured from the same clock as createdAt",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.endedAt",
+      "reason": "wall-clock instant the ingest half settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.attempts[].startedAt",
+      "reason": "wall-clock instant the coordinator's transaction attempt opened",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.attempts[].endedAt",
+      "reason": "wall-clock instant that attempt settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.startedAt",
+      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
+      "label": "derived from the redaction rule",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "compile.endedAt",
+      "reason": "wall-clock instant the compile half settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "compile.startedAt",
+      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
+      "label": "derived from the redaction rule",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "compile.dimensions.*.state.startedAt",
+      "reason": "wall-clock instant that dimension's own compile began",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "compile.dimensions.*.state.endedAt",
+      "reason": "wall-clock instant that dimension's own compile settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.steps.*.endedAt",
+      "reason": "wall-clock instant that dimension's lint produced its result",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.steps.*.startedAt",
+      "reason": "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed",
+      "label": "derived from the redaction rule",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].findingId",
+      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].token",
+      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].subject",
+      "reason": "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.lintRuns[].startedAt",
+      "reason": "wall-clock instant one lint invocation began",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.lintRuns[].endedAt",
+      "reason": "wall-clock instant that lint invocation settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.lintRuns[].durationMs",
+      "reason": "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    }
+  ],
+  "listB": [
+    {
+      "path": "id",
+      "reason": "minted per run as ing_<ULID>; nothing a panel draws depends on the particular value",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "source",
+      "reason": "the absolute path of the per-run scratch project root; varies with every run and names no real document",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "createdAt",
+      "reason": "wall-clock instant of the run; a fixture cannot carry one and stay comparable",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "updatedAt",
+      "reason": "wall-clock instant of the last transition, measured from the same clock as createdAt",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.endedAt",
+      "reason": "wall-clock instant the ingest half settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.attempts[].startedAt",
+      "reason": "wall-clock instant the coordinator's transaction attempt opened",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.attempts[].endedAt",
+      "reason": "wall-clock instant that attempt settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "ingest.startedAt",
+      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
+      "label": "derived from the redaction rule",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "compile.endedAt",
+      "reason": "wall-clock instant the compile half settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "compile.startedAt",
+      "reason": "absent on both arms, and an instant wherever a producer writes one; replaced by rule, never observed to vary",
+      "label": "derived from the redaction rule",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "compile.dimensions.*.state.startedAt",
+      "reason": "wall-clock instant that dimension's own compile began",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "compile.dimensions.*.state.endedAt",
+      "reason": "wall-clock instant that dimension's own compile settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.steps.*.endedAt",
+      "reason": "wall-clock instant that dimension's lint produced its result",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.steps.*.startedAt",
+      "reason": "carried only by the pendiente/running arms, which neither arm of this fixture reached; replaced by rule, never observed",
+      "label": "derived from the redaction rule",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].findingId",
+      "reason": "kgf:<hex> id the store mints for the stored finding; the prefix is what a consumer branches on, the body is per run",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].token",
+      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.byDimension.kg.contradictions.questions[].subject",
+      "reason": "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.lintRuns[].startedAt",
+      "reason": "wall-clock instant one lint invocation began",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.lintRuns[].endedAt",
+      "reason": "wall-clock instant that lint invocation settled",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    },
+    {
+      "path": "lint.lintRuns[].durationMs",
+      "reason": "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement",
+      "label": "measured",
+      "normalised": true,
+      "panelMustTreatAsNotReal": true
+    }
+  ],
+  "sourceCitations": [
+    {
+      "member": "IngestJob",
+      "correct": "packages/wiki/src/services/ingest/jobs/types.ts:1310",
+      "verbatim": "export interface IngestJob {",
+      "rejected": []
+    },
+    {
+      "member": "Threat",
+      "correct": "packages/foundation/src/lint-threat.ts:86",
+      "verbatim": "export type Threat = \"HIGH\" | \"MEDIUM\" | \"LOW\";",
+      "alsoUsedAt": "packages/wiki/src/services/ingest/jobs/types.ts:596 — readonly threat: Threat; (imported at types.ts:89)",
+      "rejected": [
+        {
+          "range": "packages/wiki/src/services/ingest/jobs/types.ts:585",
+          "actually": "readonly token?: string;",
+          "verdict": "wrong: this line is the token member, not the Threat union"
+        },
+        {
+          "range": "packages/wiki/src/services/ingest/jobs/types.ts:621",
+          "actually": "a doc-comment line inside the omittedQuestions member",
+          "verdict": "wrong: this line is prose, not a type declaration"
+        }
+      ]
+    },
+    {
+      "member": "JobContradictionState (the contradictions status union)",
+      "correct": "packages/wiki/src/services/ingest/jobs/types.ts:658",
+      "verbatim": "export type JobContradictionState =",
+      "rejected": [
+        {
+          "range": "packages/wiki/src/services/ingest/jobs/types.ts:585",
+          "actually": "readonly token?: string;",
+          "verdict": "wrong: this line is the token member, not the contradictions union"
+        },
+        {
+          "range": "packages/wiki/src/services/ingest/jobs/types.ts:621",
+          "actually": "a doc-comment line inside the omittedQuestions member",
+          "verdict": "wrong: this line is prose, not a type declaration"
+        }
+      ]
+    },
+    {
+      "member": "DimensionLintState.skippedReason",
+      "correct": "packages/wiki/src/services/ingest/jobs/types.ts:518",
+      "verbatim": "readonly skippedReason?: DimensionSkipReason;",
+      "alsoDeclaredAt": "packages/wiki/src/dimensions/outcome.ts:55 — export type DimensionSkipReason = \"not-in-route\" | \"disabled\" | \"declined\" | \"not-attempted\";",
+      "rejected": [
+        {
+          "range": "packages/wiki/src/services/ingest/jobs/types.ts:617",
+          "actually": "readonly omittedCount: number;",
+          "verdict": "wrong: this line is the reported-list cap count, not the skip reason"
+        },
+        {
+          "range": "packages/wiki/src/services/ingest/jobs/types.ts:639",
+          "actually": "a doc-comment line inside the JobContradictionState header",
+          "verdict": "wrong: this line is prose, not a member"
+        }
+      ]
+    }
+  ]
+}

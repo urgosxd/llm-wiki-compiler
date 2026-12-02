@@ -1,0 +1,156 @@
+{
+  "id": "ing_00000000000000000000000000",
+  "source": "/tmp/llmwiki-settled-record-fixture/note.md",
+  "createdAt": "1970-01-01T00:00:00.000Z",
+  "updatedAt": "1970-01-01T00:00:00.000Z",
+  "ingest": {
+    "status": "succeeded",
+    "attempts": [
+      {
+        "attempt": 1,
+        "startedAt": "1970-01-01T00:00:00.000Z",
+        "endedAt": "1970-01-01T00:00:00.000Z"
+      }
+    ],
+    "stage": "journaling",
+    "endedAt": "1970-01-01T00:00:00.000Z",
+    "message": "Source ingested."
+  },
+  "compile": {
+    "status": "succeeded",
+    "progress": null,
+    "dimensions": {
+      "kg": {
+        "dimension": "kg",
+        "state": {
+          "status": "succeeded",
+          "progress": null,
+          "startedAt": "1970-01-01T00:00:00.000Z",
+          "stage": "classification",
+          "endedAt": "1970-01-01T00:00:00.000Z"
+        }
+      },
+      "wiki": {
+        "dimension": "wiki",
+        "state": {
+          "status": "succeeded",
+          "progress": null,
+          "startedAt": "1970-01-01T00:00:00.000Z",
+          "endedAt": "1970-01-01T00:00:00.000Z"
+        },
+        "counts": {
+          "compiled": 0,
+          "skipped": 0,
+          "deleted": 0,
+          "concepts": 0,
+          "pages": 0,
+          "errors": 0
+        }
+      }
+    },
+    "endedAt": "1970-01-01T00:00:00.000Z",
+    "message": "Compiled wiki and kg."
+  },
+  "lint": {
+    "verdict": "proceed",
+    "findingsByThreat": {
+      "MEDIUM": 1
+    },
+    "findingCount": 1,
+    "untieredCount": 0,
+    "blocked": false,
+    "byDimension": {
+      "wiki": {
+        "findingCount": 0,
+        "findingsByThreat": {},
+        "untieredCount": 0,
+        "measurement": {
+          "status": "complete"
+        },
+        "blocked": false
+      },
+      "kg": {
+        "findingCount": 1,
+        "findingsByThreat": {
+          "MEDIUM": 1
+        },
+        "untieredCount": 0,
+        "measurement": {
+          "status": "complete"
+        },
+        "blocked": false,
+        "contradictions": {
+          "status": "evaluated",
+          "questions": [
+            {
+              "findingId": "kgf:0000000000000000",
+              "token": "res_00000000000000000000000000000000",
+              "rule": "kg.semantic-contradiction",
+              "subject": "00000000-0000-4000-8000-000000000001|00000000-0000-4000-8000-000000000002|REQUIERE|00000000-0000-4000-8000-000000000003|00000000-0000-4000-8000-000000000003|negative:required|positive:required",
+              "message": "relationship type \"REQUIERE\" makes two assertions about \"checkout\" that the semantic classifier judged a direct contradiction: \"checkout\" REQUIERE \"redis\" and \"checkout\" REQUIERE \"redis\"",
+              "threat": "HIGH"
+            }
+          ],
+          "omittedQuestions": 0,
+          "reported": [],
+          "omittedCount": 0
+        }
+      }
+    },
+    "findingsByDimension": {
+      "wiki": {
+        "findings": [],
+        "truncated": false,
+        "omittedCount": 0
+      },
+      "kg": {
+        "findings": [
+          {
+            "rule": "kg.ontology-acyclicity-undeclared",
+            "severity": "info",
+            "threat": "MEDIUM",
+            "message": "no relationship type is declared acyclic, so cycle validation is unavailable",
+            "file": "relationship:ontology:acyclicity"
+          }
+        ],
+        "truncated": false,
+        "omittedCount": 0
+      }
+    },
+    "unstampedCount": 0,
+    "lintRuns": [
+      {
+        "dimension": "wiki",
+        "scope": "corpus",
+        "rulesRun": 17,
+        "startedAt": "1970-01-01T00:00:00.000Z",
+        "endedAt": "1970-01-01T00:00:00.000Z",
+        "durationMs": 0,
+        "findings": 0,
+        "outcome": "completed"
+      }
+    ],
+    "steps": {
+      "kg": {
+        "status": "complete",
+        "endedAt": "1970-01-01T00:00:00.000Z"
+      },
+      "wiki": {
+        "status": "complete",
+        "endedAt": "1970-01-01T00:00:00.000Z"
+      }
+    }
+  },
+  "dimensions": [
+    {
+      "name": "wiki",
+      "status": "succeeded",
+      "summary": "wiki committed"
+    },
+    {
+      "name": "kg",
+      "status": "succeeded",
+      "summary": "kg:1 chunks, 2 entities"
+    }
+  ]
+}
