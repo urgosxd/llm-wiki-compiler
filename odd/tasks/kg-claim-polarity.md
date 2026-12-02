@@ -153,3 +153,26 @@ when a real value arrives are `core/contradiction/normalize.ts` (7), `node-candi
 need a case each: `core/contradiction/normalize.test.ts` (5 mentions), `guards.test.ts` (57),
 `questions.test.ts` (5), `pair.test.ts` (6), `assess.test.ts` (4). No deterministic KG rule reads
 polarity today (`core/lint/` has no occurrence), so the deterministic lint's findings are unchanged.
+
+**L5** — 2026-12-02, the job-level acceptance this feature never had, and the correction it forces on the registered two-door claim. Recorded here rather than in `per-dimension-compile-lint.md` because what it proves is THIS document's subject — a stored force reaching a judgement (`S2`, `S4`, `S6`) and the acceptance criterion `O6` asked about — and the per-dimension Specs own the ORDER of the steps, not the force; it merely reads their settled record as evidence.
+
+**What now exists, at the place an operator and the panel actually read.** `packages/api/src/host/ingest-job-kg-polarity.test.ts` (`e3c0a382`) drives the real job runner with only the extraction (`prepare`) and the model replaced — the graph write, the deterministic lint over it, retrieval, candidate selection, the guard and the store are production's own — and the settled record is read back:
+
+- **The pair survives the compile as TWO rows.** Two `prepare`-supplied assertions over ONE object (`REQUIERE`, `required:positive` against `required:negative`) are written by the compile's own upsert, and the read-back through `toRelationshipEdges` — the projection `relationshipEdgesOnTransaction` itself calls, so the selector is asked the same question retrieval asks it — sees `["negative/required", "positive/required"]` (`expectOpposedPairConsidered`, `:396-401`).
+- **Retrieval admits it and the guard decides it with ZERO vendor calls.** `selectCandidatePairs` reports `totalCandidates: 1` over that projected graph, and the ask that follows is answered by the scripted JEV double (`enabledRuntime` → `scriptedJevClient`, `core/contradiction/contradiction-test-fixtures.ts:270-281`, `core/jev/doubles.ts:124`), so `direct_contradiction` is reached inside the process: no network, no credential, no billed decision.
+- **The engine is asked exactly ONCE** — `requests: 1` beside `totalCandidates: 1` (`:401`) — which is what makes the appearance a judgement rather than a repeat ask.
+- **The settled record carries it.** `lint.byDimension.kg.contradictions.status` is `evaluated` and `.questions` holds exactly one entry: `threat: "HIGH"`, `KG_SEMANTIC_CONTRADICTION_RULE`, a `kgf:` finding id and a `res_` token the store minted, with `reported: []` beside it — a HIGH is ASKED and never also listed in the capped frequent list (`expectOneQuestion`, `:365-373`).
+- **Both halves are green, in two fields**: `ingest.status = "succeeded"` AND `compile.dimensions.kg.state.status = "succeeded"`, with the kg lint step `complete` (`expectSettledSuccess`, `:348-352`). A HIGH is therefore reachable on a job that SUCCEEDED, and that is the fact the two-door claim is about.
+
+**The correction it forces: the registered claim is wrong as stated.** `odd/tasks/agentdocumentor-ui-plan.md:266` registers, as the operator-facing conclusion:
+
+> **So: today every `HIGH` is an ABORT-style refusal, and the ASK arm has no producer.**
+
+Its FIRST half is falsified by the entry above: a token-bearing HIGH exists on a finished run. The paragraph's second half — *"the run a question belongs to does not continue from the answer"* — still holds: nothing consumes the `res_` token to resume, so the run is finished before an answer could matter. **The sentence that replaces it, registered here:** *"today a `HIGH` can carry a `res_` token on a finished run, and no run continues from the answer."* The two-door question is therefore **"does the run wait?"**, not **"is there a token?"** — a panel that omits the ASK arm because no token exists would now omit a token it could render, and a panel that draws an answerable arm because a token exists would be inventing a consumer. Both errors stay available; the correction removes only the excuse that the token is unreachable.
+
+**The zero, and the two grounds it rests on — both ASSERTED, neither inferred.** Arm B is the SAME fixture with identical force on both rows, and it carries no question, no reported entry, and `evaluated` status. A zero is not evidence by itself, so the suite earns it at both steps:
+
+1. **The graph never held the pair.** Two rows stating the same force are ONE stored row, because the force is part of an edge's identity: `unique_edge_per_stack` now names `polarity` and `modality` under `nulls not distinct` (`packages/llmwiki-kg/db/schema.sql:562-565`, mirrored at `packages/llmwiki-kg/ts/src/schema-kg-ontology.ts:349-354`). Arm B's read-back is `edges` length 1 (`:447`).
+2. **The selector would refuse the pair anyway.** Granted both rows, `selectCandidatePairs` reports `candidates: 0, totalCandidates: 0` for that graph (`:437-441`), so nothing was billable.
+
+So the empty list means "never admitted", not "judged compatible", and the engine's request count of `0` (`:442`) is what distinguishes the two. That is the same distinction the record's own `status` arm exists to make: `evaluated` beside empty lists is a VERIFIED clear only while the counts around it agree.
