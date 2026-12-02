@@ -56,8 +56,17 @@ resets, and a run that explicitly enables reuse adopts the container an earlier 
 run starts its own container and replays the schema). `test/dimensions/harness-lifecycle.ts:17,42`
 is a literal consumer.
 
-Work: **audit which suites resolve through `testDatabaseUrl()` and either move them to
-`perRunDatabase()` or make them reset.**
+Work: **audit which suites resolve through `testDatabaseUrl()`, then bucket each one.**
+
+- **(a) consumes the shared URL and is about the shared URL** - keep it, and say why:
+  `test/dimensions/harness-lifecycle.ts` tests the harness, and moving it to a per-run database
+  would leave it unable to test the thing it exists for.
+- **(b) consumes it by inheritance or copy-paste** - move it.
+- **(c) could move but depends on cross-suite state** - reset it, or investigate what it actually
+  asserts.
+
+Two buckets would have quietly broken the harness's own test, which is the kind of fix that looks
+like progress and removes a detector.
 
 Predicted consequence, scoped to that residue: moving those suites may turn currently-green
 tests red, and those reds are **pre-existing false greens being exposed, not regressions
@@ -70,3 +79,20 @@ Lifting condition: when that lands, **the serialization rule is retired with it.
 filled by inference where evidence was owed, and it prescribed switching a default that was
 already the default. Where a cell is unknown, write `unknown` - the first section of this page is
 the reason that is a legitimate cell and not an admission.
+
+**A supervisor's re-cost is also a cell, and this one was filled by inference.** Taken literally,
+"switch to the per-run database that already exists" sends someone to fix a working module, find
+nothing wrong, and conclude the finding was noise. At that level the errors multiply, because
+instructions get executed rather than tested: a worker's bad inference is caught by the next read,
+a supervisor's is carried out.
+
+## The fail-before standard: an implementer's red is a rehearsal
+
+An implementer's own reproduction is a **rehearsal**: it knows exactly which line to revert, so the
+reproduction is **co-designed with the claim**. The citable form is a **verifier reproducing it in a
+scratch worktree at the pinned base, with only the committed test file overlaid**. A reproduction of
+that form was recorded for this project as **5 failed, 7 passed, exit 1**, with reds at four named
+lines plus the key-set pin - the verifier's numbers, not the implementer's.
+
+Future sequence evidence requires that form. The implementer's own attempt counts only as a
+rehearsal.
