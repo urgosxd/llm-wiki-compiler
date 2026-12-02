@@ -134,7 +134,20 @@ async function jobCount(): Promise<number> {
   return countRows(sql`select count(*)::int as n from wiki.ingest_job where stack_id = ${retractionStackId()}`);
 }
 
-/** How many document rows this Stack holds for ONE source identity. */
+/**
+ * How many document rows this Stack holds for ONE source identity.
+ *
+ * ## Why this is a raw read
+ *
+ * `GET /stacks/:stackId/documents` is the public listing for these rows, and it answers
+ * `DocumentResponse`, which carries `filename` and NOT `storage_path`. So the public read can name a
+ * document by title, but it cannot attribute a count to the IDENTITY a `DELETE` takes -- and an
+ * absence asserted against a removal is the absence of rows for that identity. Reading the row by
+ * `storage_path` is therefore the only way to pair a zero with the identity the request named; a
+ * caller that only needs "what does this Stack hold" should use the listing instead.
+ *
+ * @param identity - The source identity, which is what `storage_path` records.
+ */
 export async function documentsFor(identity: string): Promise<number> {
   return countRows(sql`
     select count(*)::int as n from stack_documents
