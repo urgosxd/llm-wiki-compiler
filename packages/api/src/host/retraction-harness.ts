@@ -163,17 +163,26 @@ export async function storedRowCounts(): Promise<StoredRowCounts> {
 /**
  * Insert one `stack_documents` row for a source identity, as an ingest leaves it.
  *
+ * The id is RETURNED because a caller publishing these rows has to name the row it published:
+ * `GET /stacks/:stackId/sources` answers one entry per document keyed by `documentId`, so an
+ * assertion on that member needs the value Postgres chose. Suites that only need the row ignore it.
+ *
  * @param identity - The source identity, which is what `storage_path` records.
  * @param sourceHash - Content hash; two rows may share an identity but never this value per Stack.
+ * @returns The `stack_documents.id` the row was given.
  */
-export async function seedDocumentRow(identity: string, sourceHash: string): Promise<void> {
-  await withDatabase(async (db) => {
-    await db.execute(sql`
+export async function seedDocumentRow(identity: string, sourceHash: string): Promise<string> {
+  return withDatabase(async (db) => {
+    const rows = await db.execute<{ id: string }>(sql`
       insert into stack_documents (stack_id, filename, storage_path, size_bytes, source_hash)
       values (
         ${retractionStackId()}, ${path.basename(identity)}, ${identity}, ${1}, ${sourceHash}
       )
+      returning id
     `);
+    const id = rows[0]?.id;
+    if (id === undefined) throw new Error("insert into stack_documents returned no row");
+    return id;
   });
 }
 

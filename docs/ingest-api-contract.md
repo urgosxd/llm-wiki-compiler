@@ -112,11 +112,13 @@ function isGraphPath(url: string | undefined): boolean {
 }
 ```
 
-The dispatcher hands any matching request to the graph sub-app, with one exception claimed ahead of
+The dispatcher hands any matching request to the graph sub-app, with two exceptions claimed ahead of
 that hand-off: `DELETE /stacks/:stackId/sources/:identity` is the compiler's own mutation route, and
-the listener claims it by METHOD and PATH SHAPE before the graph app sees it
-(`packages/api/src/host/api-source-retraction.ts:154`, called from
-`packages/api/src/host/server.ts:658`). Every other `/stacks` request still reaches the graph app
+`GET /stacks/:stackId/sources` is the source-identity read (§5.10). The listener claims BOTH by
+METHOD and PATH SHAPE before the graph app sees them
+(`packages/api/src/host/api-source-retraction.ts:154`, the removal's own claim, asked first by
+`packages/api/src/host/api-source-identity-read.ts:140`, called from
+`packages/api/src/host/server.ts:660`). Every other `/stacks` request still reaches the graph app
 (`packages/api/src/host/server.ts:633-638`):
 
 ```ts
@@ -505,6 +507,7 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 12 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189` | Phase two: extract the graph from stored chunks |
 | 13 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `handleMcpHttp`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
 | 14 | host — compiler mount | DELETE | `RETRACTION_PATH` | `DELETE /stacks/:stackId/sources/:identity` | `handleSourceRetractionRequest`, `packages/api/src/host/api-source-retraction.ts:210` | Remove a source from **both** dimensions — its graph rows and its `stack_documents` row are deleted, and the wiki dimension's own source row is marked retracted so it stops being listed — and enqueue the reconciliation compile: `202` with `{deleted, jobId}` |
+| 15 | host — compiler mount | GET | `READ_PATH` | `GET /stacks/:stackId/sources` | `claimSourceRoutes`, `packages/api/src/host/api-source-identity-read.ts` | Read one entry per document row the Stack holds: `200` with `{sources:[{documentId,storagePath,sourceIdentity,state}]}`, where `storagePath` is the verbatim stored value the removal route takes as its input, and both ledger members are `null` for an upload. A host with no database answers the removal route's existing `503 retraction_requires_stack`, never an empty array (§5.10) |
 
 ---
 
@@ -1281,6 +1284,133 @@ Reading it out, key by key:
 > Note the two error envelopes on the **same** endpoint: `ingest_blocked_by_threat` is a
 > top-level `{code, message, pending}`, while every other error on `/api` is
 > `{"error":{code, message}}`. A client must read `code` at the top level first.
+
+---
+
+### 5.10 `GET /stacks/:stackId/sources`
+
+`Provenance: read from code`
+
+The source-identity READ: **one entry per document row this Stack holds**. Its `storagePath` member
+is the identity a removal takes as its input, published as stored. Served by the compiler mount's own
+listener (§2.1) rather than by the KG sub-app.
+
+**Request.** Path parameter only — no body, no query string (a URL carrying one is not claimed;
+see **Claiming** below).
+
+| Parameter | In | Type | Required | Bounds / validation |
+| --- | --- | --- | --- | --- |
+| `stackId` | path | string | **yes** | percent-decoded, then parsed by the mount's own Stack-id parser (`packages/llmwiki-kg/ts/src/pydantic/uuid-text.ts`), so exactly the forms every sibling `/stacks` route accepts: canonical `8-4-4-4-12`, a bare `32`-hex string, `{<uuid>}` or `urn:uuid:<uuid>`, any letter case — all resolved to the canonical lowercase hyphenated form before any statement runs; anything else is `400 invalid_request` |
+
+**Response — `200`.**
+
+```json
+{
+  "sources": [
+    { "documentId": "b1c2d3e4-0000-4000-8000-000000000001", "storagePath": "https://example.test/notes/alfa", "sourceIdentity": "https://example.test/notes/alfa", "state": "retracted" },
+    { "documentId": "b1c2d3e4-0000-4000-8000-000000000002", "storagePath": "uploads/70c8f1a2-0000-4000-8000-00000000000a/9f0ab7c6-0000-4000-8000-00000000000b.txt", "sourceIdentity": null, "state": null }
+  ]
+}
+```
+
+| member | type | meaning |
+| --- | --- | --- |
+| `sources[].documentId` | string | `stack_documents.id` — one entry per document ROW, so a single identity naming two rows is two entries |
+| `sources[].storagePath` | string | `stack_documents.storage_path` **verbatim**: exactly the string `DELETE /stacks/:stackId/sources/:identity` requires. Never recomposed from a base URL, never URL-encoded, never trimmed |
+| `sources[].sourceIdentity` | string or `null` | the wiki ledger's `source_identity`; `null` when this row has no ledger entry |
+| `sources[].state` | `"live"`, `"retracted"`, or `null` | the ledger's state; `null` when this row has no ledger entry |
+
+**Two families, and which one has which.** `storage_path` has two writers, and they store different
+things — their strings coincide only for the first of them, which is why this payload names the column
+instead of calling one member `identity`:
+
+| family | how the row is written | `storagePath` | `sourceIdentity` and `state` |
+| --- | --- | --- | --- |
+| compiler-ingested source | the compiler registers a document for a source it ingested | the source string **verbatim** — an `http(s)://` URL or the caller's path | a ledger row exists: `sourceIdentity` equals `storagePath`, and `state` is `"live"` or `"retracted"` |
+| uploaded document | `POST /stacks/:stackId/documents` (§6) | `uploads/{stackId}/{documentId}{ext}` | **no ledger row exists at all** (the ledger is written by the wiki ingest coordinator, never by the upload route): both members are `null` |
+
+Both ledger members are always PRESENT and explicitly `null` when there is no ledger row, never
+omitted: an upload and a member the route forgot to describe must not look alike. A listing built on
+the ledger alone would silently omit every uploaded document, so the read is of the document table
+with the ledger joined beside it by identity-string equality.
+
+Sorted ascending by `storagePath` in **UTF-8 byte order** (`COLLATE "C"`), tie-broken by
+`documentId`, so the order is deterministic without inventing a rule.
+
+Byte order is **not** UTF-16 code-unit order, and the two disagree past the BMP: `U+FF21` encodes as
+`EF BC A1` and `U+20000` as `F0 A0 80 80`, so byte order puts `U+FF21` FIRST, while JavaScript
+compares UTF-16 code units — U+20000 is the surrogate pair `\uD840\uDC00` and its lead `D840` sits
+BELOW `FF21`. So the wire order of `s/z.md`, `s/Ａ.md` (U+FF21), `s/𠀀.md` (U+20000) is exactly that,
+and neither a `localeCompare` nor a code-unit sort in TS answers it. The divergence is pinned by a
+test, so the comparison must not be "corrected" into code units later.
+
+Five answers, no glyph sharing:
+
+| What the wire says | What it means |
+| --- | --- |
+| the entry is present with `state: "live"` | a compiler-ingested source that is still current |
+| the entry is present with `state: "retracted"` | a compiler-ingested source that was removed by the retraction route; the ledger row survives so "removed" stays distinguishable from "never ingested" |
+| the entry is present with `sourceIdentity: null, state: null` | the document row exists and has no ledger entry: every uploaded document |
+| the `storagePath` is ABSENT from the array | this Stack holds no document row whose storage path is that string |
+| the array is `[]` | **the read succeeded**, and this Stack holds no document row at all |
+
+**Every status on this route**
+
+| Status | Body | Meaning |
+| --- | --- | --- |
+| `200` | `{"sources":[{…}]}` | the read ran; an empty array means this Stack holds no document row |
+| `400` | `{"error":{"code":"invalid_request","message":"…"}}` | the path segment is not a Stack UUID; no statement runs, so the message quotes no SQL |
+| `401` | `{"detail":"Invalid or missing API key. Provide it in the X-API-Key header."}` | only when `AKS_API_KEY` is configured — the KG app's own guard and body, because this path belonged to the KG app before the route existed |
+| `403` | `{"error":{"code":"forbidden","message":"rejected by origin policy"}}` | the mount's origin policy (§2.5) |
+| `500` | `{"error":{"code":"internal_error","message":"…"}}` | the read threw — including a database that is configured and unreachable |
+| `503` | `{"error":{"code":"retraction_requires_stack","message":"…"}}` | the deployment cannot serve this read at all: no database, so no ledger |
+
+The two messages a client may quote, verbatim:
+
+```
+400 invalid_request: `stackId` must be a Stack UUID; any other segment names no Stack, so nothing was read.
+503 retraction_requires_stack: this host has no database, so it holds no source-document ledger: the listing was not read, which is not the same answer as an empty list.
+```
+
+**An empty list and an unread list are different answers, and they never look alike.**
+`retraction_requires_stack` is NOT a new error code, and this route mints none: it is the refusal the
+compiler mount's retraction route already answers on this same prefix for exactly this deployment —
+a host with no database, which therefore holds no per-Stack ledger — and that module records why the
+status is `503` there rather than the `409` its sibling uses (the `409`s on this surface are about a
+resource the caller named, while this one says the DEPLOYMENT cannot serve the operation at all). The
+message is this route's own, because the code names the fact and the request decides the sentence.
+
+Concretely: `200` with `"sources": []` is the only wire form that means "this Stack holds no
+document row". A `503` means **nobody read it**, and a `500` means **the read failed**. Both refusals
+carry `error` and no `sources` member at all, so neither can be mistaken for an empty list, and an
+`storagePath` a caller cannot find in a `200` array is genuinely absent.
+
+One consequence worth naming: a well-formed Stack UUID that does not exist answers
+`200 {"sources": []}`, exactly like an empty Stack. That is not an unread answer — the read DID run
+and found no row naming that Stack — but a caller assembling a path to delete must not read it as
+proof that the Stack exists.
+
+A second one, and the sharper: **`storage_path` is NOT unique.** The only uniqueness
+`stack_documents` carries is `(stack_id, source_hash)`, so two document rows of one Stack can hold
+the SAME `storagePath` — reachable through the real writer, because re-registering one source with a
+changed body is a new `source_hash` under the unchanged string. This read then answers TWO entries
+carrying that one path, and `DELETE /stacks/:stackId/sources/:identity` refuses it with
+`409 ambiguous_source` (a pre-existing rule of the removal route, unchanged here). So a published
+`storagePath` is not a promise that a delete will succeed: it names every row that shares it, and
+the removal route takes no document id, so no request can delete one of them alone.
+
+**Claiming.** `GET` on exactly this path, with NO query string, and nothing else. `POST` and `PUT` on
+the same path, a trailing slash, a further segment after `sources`
+(`/stacks/x/sources/<identity>`), a `sourcesz` sibling, and `GET /stacks/:stackId` all still reach
+the KG sub-app exactly as they did before this route existed (§2.1). A URL carrying a query string
+(`/stacks/x/sources?limit=5`, and equally the bare `/stacks/x/sources?`) is likewise NOT claimed.
+The test is the literal `?` in the request target, NOT the parsed search: a bare `?` parses to an
+EMPTY search, so a rule that asked whether the search parsed empty would have claimed it, turning a
+`404` the graph app answered into a `200` nobody described. Note that a `fetch` client cannot send
+that shape at all — it serializes the target without the `?` — so a client that must be sure sends
+it verbatim. The `GET` on `/stacks/x/sources/<identity>` is the sharpest of the declines: it is the
+retraction path with a different method, it is answered by the graph app, and it carries that app's
+`access-control-allow-origin: *` (§2.5).
 
 ---
 

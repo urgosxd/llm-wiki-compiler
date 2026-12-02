@@ -70,7 +70,7 @@ import { createApp } from "@repo/kg/server";
 type GraphApp = ReturnType<typeof createApp>;
 import { createViewerHandler, type ViewerRequestHandler } from "@repo/wiki/viewer-server";
 import { handleApiRequest, type ApiDeps, type IngestDimensionsPort } from "./api.js";
-import { claimSourceRetractionRoute } from "./api-source-retraction.js";
+import { claimSourceRoutes } from "./api-source-identity-read.js";
 import { createDimensionsPort } from "../dimensions/port.js";
 import { handleMcpHttp, isMcpHttpPath } from "./mcp-http.js";
 import {
@@ -651,11 +651,13 @@ function createDispatcher(
     }
     viewer(req, res).catch(() => writeFallbackError(res));
   };
-  // SOURCE RETRACTION belongs to the compiler mount, and `/stacks` is a GRAPH prefix the dispatcher
-  // below hands to the KG sub-app: claiming it FIRST is what keeps the endpoint reachable at all.
-  // Every other `/stacks` request, and every other method on this path, still falls through.
+  // SOURCE RETRACTION and the SOURCE-IDENTITY READ both belong to the compiler mount, and `/stacks`
+  // is a GRAPH prefix the dispatcher below hands to the KG sub-app: claiming them FIRST is what
+  // keeps both endpoints reachable at all. Every other `/stacks` request, and every other method on
+  // their paths, still falls through to the graph app. The pair is claimed together by
+  // `claimSourceRoutes`, so this listener stays one call and one branch.
   return (req: IncomingMessage, res: ServerResponse): void => {
-    if (projectRoot === undefined || !claimSourceRetractionRoute(projectRoot, req, res, apiDeps)) dispatch(req, res);
+    if (projectRoot === undefined || !claimSourceRoutes(projectRoot, req, res, apiDeps)) dispatch(req, res);
   };
 }
 
