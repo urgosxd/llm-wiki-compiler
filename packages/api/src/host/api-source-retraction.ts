@@ -7,7 +7,7 @@
  *
  * `/stacks` is a graph prefix (`server.ts`'s `GRAPH_PATH_PREFIXES`), and the compiler listener hands
  * every `/stacks*` request to the KG Express app before the mutation mount sees it. This endpoint is
- * a compiler-surface mutation — it removes a source from `stack_documents` and enqueues the
+ * a compiler-surface mutation — it removes a source from both dimensions and enqueues the
  * reconciliation compile — so the listener claims it before that hand-off, by METHOD and PATH SHAPE
  * only. Every other `/stacks` request, and every other method on this same path, still reaches the
  * graph app untouched.
@@ -17,8 +17,9 @@
  * The source identity IS `stack_documents.storage_path` on the compiler path, and the removal is the
  * repository's one forget routine, `forgetDocumentRows`: it deletes the graph rows the source alone
  * supported and then the document rows, whose chunk and support rows cascade away with them. This
- * module re-implements none of that, and it marks nothing — E7 retracts BY DELETION, and the
- * retirement columns belong to a separate feature's surface.
+ * module re-implements none of that. The graph side is a DELETION; the wiki side is a MARK — this
+ * module retracts that dimension's own row on the SAME transaction, which is what stops the source
+ * being listed while keeping "retracted" distinguishable from "never ingested".
  *
  * ## TWO answers before the deletion, and neither of them deletes
  *

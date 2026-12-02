@@ -112,8 +112,12 @@ function isGraphPath(url: string | undefined): boolean {
 }
 ```
 
-The dispatcher hands any matching request to the graph sub-app
-(`packages/api/src/host/server.ts:632-637`):
+The dispatcher hands any matching request to the graph sub-app, with one exception claimed ahead of
+that hand-off: `DELETE /stacks/:stackId/sources/:identity` is the compiler's own mutation route, and
+the listener claims it by METHOD and PATH SHAPE before the graph app sees it
+(`packages/api/src/host/api-source-retraction.ts:154`, called from
+`packages/api/src/host/server.ts:658`). Every other `/stacks` request still reaches the graph app
+(`packages/api/src/host/server.ts:633-638`):
 
 ```ts
     if (graph !== undefined && isGraphPath(req.url)) {
@@ -500,6 +504,7 @@ origin policy — fail-open when `AKS_API_KEY` is unset (`mcp-http.ts:59-74`, `:
 | 11 | KG | POST | `"/stacks/:stackId/documents/:doc_id/ingest"` | `POST /stacks/:stackId/documents/:doc_id/ingest` | `createIngestHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:185` | Phase one: chunk + embed a stored document |
 | 12 | KG | POST | `"/stacks/:stackId/documents/:doc_id/compile"` | `POST /stacks/:stackId/documents/:doc_id/compile` | `createCompileHandler`, `packages/llmwiki-kg/ts/src/routes/ingest/router.ts:189` | Phase two: extract the graph from stored chunks |
 | 13 | host — MCP transport | GET, POST | `MCP_HTTP_PATH` | `GET /mcp`, `POST /mcp` | `handleMcpHttp`, `packages/api/src/host/mcp-http.ts:231` | **JSON-RPC/MCP over HTTP — NOT this contract; a frontend must not target it** (§3.4). `DELETE` → `405` |
+| 14 | host — compiler mount | DELETE | `RETRACTION_PATH` | `DELETE /stacks/:stackId/sources/:identity` | `handleSourceRetractionRequest`, `packages/api/src/host/api-source-retraction.ts:210` | Remove a source from **both** dimensions — its graph rows and its `stack_documents` row are deleted, and the wiki dimension's own source row is marked retracted so it stops being listed — and enqueue the reconciliation compile: `202` with `{deleted, jobId}` |
 
 ---
 
