@@ -34,6 +34,7 @@ import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
 import { withStack } from "../fixtures/stack-harness.js";
+import { declareOntologyOn } from "../fixtures/kg-postgres.js";
 import type { KgPostgresHarness } from "../fixtures/kg-postgres.js";
 import {
   IngestBlockedByThreat,
@@ -146,17 +147,6 @@ function holding(root: string): HoldForReview {
   };
 }
 
-/** Store the declaration on the Stack, the way the index writes that column. */
-async function declare(harness: KgPostgresHarness): Promise<void> {
-  await harness.db.transaction(async (tx) => {
-    await tx.execute(sql`select set_config('app.stack_id', ${harness.stackId}, true)`);
-    await tx.execute(
-      sql`update stacks set ontology = ${JSON.stringify(DECLARATION)}::jsonb
-          where id = ${harness.stackId}`,
-    );
-  });
-}
-
 /** How many graph entity rows this Stack holds, read after the run. */
 async function entitiesStored(harness: KgPostgresHarness): Promise<number> {
   const rows = await harness.db.execute<{ n: number }>(
@@ -249,7 +239,7 @@ async function refusedCompile(
 describe("S2, re-based — a structural finding refuses the COMPILE and mints no token", () => {
   it("leaves the source stored, the graph absent, and no pending record behind", async () => {
     await withStack("kg-requirement-refusal", async (harness) => {
-      await declare(harness);
+      await declareOntologyOn(harness, DECLARATION);
       const root = await mkdtemp(path.join(tmpdir(), "kgreq-refusal-"));
       try {
         const before = await fingerprintOf(harness);

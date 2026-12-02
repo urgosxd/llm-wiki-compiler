@@ -127,7 +127,7 @@ import type {
 } from "../../packages/wiki/src/services/ingest/jobs/types.js";
 import { CONTRADICTORY_ARM, COMPATIBLE_ARM, type VendorCorpusArm } from "../fixtures/vendor-ingest-corpus.js";
 import { statedForceLine, type StatedForce } from "./force-observation.js";
-import { createKgPostgresHarness, type KgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { createKgPostgresHarness, declareOntologyOn, type KgPostgresHarness } from "../fixtures/kg-postgres.js";
 import { isPerRunDatabaseName } from "../fixtures/per-run-database.js";
 
 /**
@@ -513,25 +513,6 @@ function extractedForceOf(handle: unknown): readonly StatedForce[] {
  */
 const REQUIRED_DIMENSIONS: readonly string[] = ["wiki", "kg"];
 
-/**
- * Write one arm's governance declaration onto its Stack, the way the index writes that column.
- *
- * The `set_config` is the RLS door the other fixtures use: the write has to run with the Stack named
- * before the policy lets it through. Read once, written once, before the ingest — the graph's lint
- * judges the rows against this statement or it judges nothing.
- *
- * @param harness - The attempt's database and Stack.
- * @param ontology - The declaration, as the corpus states it.
- */
-async function declareOntology(harness: KgPostgresHarness, ontology: object): Promise<void> {
-  await harness.db.transaction(async (tx) => {
-    await tx.execute(sql`select set_config('app.stack_id', ${harness.stackId}, true)`);
-    await tx.execute(
-      sql`update stacks set ontology = ${JSON.stringify(ontology)}::jsonb where id = ${harness.stackId}`,
-    );
-  });
-}
-
 /** How many rows one table holds for this Stack, read after the run. */
 async function countOf(harness: KgPostgresHarness, table: string): Promise<number> {
   const rows = (await harness.db.execute(
@@ -553,7 +534,7 @@ async function ingestOnce(arm: VendorCorpusArm): Promise<AttemptRun> {
   await expectPerRunDatabase(harness);
   // THE GOVERNANCE, BEFORE THE INGEST: without a declaration the shapes graph is empty and the
   // deterministic rule returns [] by design (relationship-consistency.ts:104-108).
-  await declareOntology(harness, arm.ontology);
+  await declareOntologyOn(harness, arm.ontology);
   // A subdirectory of THIS suite's parent, never of an inherited temp path. See SUITE_SCRATCH.
   const root = await realpath(await mkdtemp(path.join(SUITE_SCRATCH, `${arm.label}-`)));
   const source = path.join(root, arm.file);

@@ -55,6 +55,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
 import { createClient, createDatabase } from "@repo/kg";
 import { perRunDatabase } from "./per-run-database.js";
 import { missingTestDatabase } from "./test-database-handoff.js";
@@ -255,4 +256,36 @@ export async function createKgPostgresHarness(name: string): Promise<KgPostgresH
       await client.end({ timeout: 10 });
     },
   };
+}
+
+/**
+ * Store a governance declaration on the harness's Stack, the way the index writes that column.
+ *
+ * ## Why this is here, and not in each suite
+ *
+ * Three suites need the same write — the declaration is what makes the deterministic lint judge
+ * anything at all, so every suite that expects a real finding or a clean compile has to land one. A
+ * copy per suite is a copy that drifts, and `fallow:ci` named exactly that: the same seven statements
+ * appeared in three files.
+ *
+ * ## Why the tenant is bound first
+ *
+ * `stacks` carries a `tenant_isolation` policy with a `WITH CHECK`, so an update whose bound tenant is
+ * not the row's Stack is refused under the application role. The binding is in the SAME transaction as
+ * the write for the reason the policy exists: a setting made on another connection would be a setting
+ * the update never sees.
+ *
+ * @param harness - The suite's database and Stack.
+ * @param declaration - The declaration, exactly as the Stack states it.
+ */
+export async function declareOntologyOn(
+  harness: KgPostgresHarness,
+  declaration: object,
+): Promise<void> {
+  await harness.db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.stack_id', ${harness.stackId}, true)`);
+    await tx.execute(
+      sql`update stacks set ontology = ${JSON.stringify(declaration)}::jsonb where id = ${harness.stackId}`,
+    );
+  });
 }
