@@ -743,6 +743,42 @@ function expectBudget(run: AttemptRun, engine: "required" | "optional" = "requir
   }
 }
 
+/** How much of a failure cause one log line carries: enough to name the rule, never a whole report. */
+const DETAIL_LIMIT = 200;
+
+/**
+ * One failure cause, on ONE line, cut to {@link DETAIL_LIMIT} characters.
+ *
+ * Truncation is deliberate and marked: a refusal's `detail` can be a paragraph, and a log line is a
+ * pointer to the record, not a copy of it. What must survive the cut is the RULE ID, which sits at the
+ * start of every refusal this lane can produce.
+ *
+ * @param detail - The step's detail, when it carried one.
+ * @returns A single line, never longer than the limit plus the marker.
+ */
+function boundedCause(detail: string | undefined): string {
+  const text = (detail ?? "no detail").replace(/\s+/g, " ").trim();
+  return text.length <= DETAIL_LIMIT ? text : `${text.slice(0, DETAIL_LIMIT)}…(truncated)`;
+}
+
+/**
+ * Every dimension whose lint step recorded a SKIP, with the cause it recorded.
+ *
+ * The live run of 2026-12-02T20:47 printed `kg-lint=no-ejecutado` and nothing else, so a reader of
+ * the log alone could not see WHY the compile failed — the rule id lived in the record's `detail` and
+ * the only evidence was a green checkmark. This list is that cause, per dimension.
+ *
+ * @param lint - The settled record's lint state, or `undefined`.
+ * @returns One `<dimension>: <reason> — <detail>` string per skipped step.
+ */
+function failureCauses(lint: JobLintState | undefined): readonly string[] {
+  return Object.entries(lint?.steps ?? {}).flatMap(([dimension, step]) =>
+    step?.status === "no-ejecutado"
+      ? [`${dimension}: ${step.reason} — ${boundedCause(step.detail)}`]
+      : [],
+  );
+}
+
 /** What one attempt let us see, carried out of the observation for the caller's floor. */
 interface Observation {
   /** The tiers the record carried for the KG dimension, in record order. */
@@ -784,6 +820,10 @@ function observe(run: AttemptRun, arm: VendorCorpusArm, attempt: number): Observ
       `${label}: chat ${String(counts.chat)}/${String(CHAT_CEILING)}, embeddings ${String(counts.embeddings)}/${String(EMBEDDING_CEILING)}, decisions ${String(counts.decisions)}/${String(DECISION_CEILING)}, latencies ${latencies}ms`,
       `${label}: settle ingest=${job?.ingest.status ?? "absent"} kg=${kgState?.status ?? "absent"} wiki=${wikiState?.status ?? "absent"} kg-lint=${lint?.steps?.["kg"]?.status ?? "absent"} wiki-lint=${lint?.steps?.["wiki"]?.status ?? "absent"}`,
       `${label}: contradictions=${contradictions?.status ?? "absent"} questions=${String(contradictions?.questions?.length ?? 0)} reported=${String(contradictions?.reported?.length ?? 0)} tiers ${tiers.join(",") || "none"}`,
+      // THE CAUSE, printed beside the status it explains, and only when a step recorded a skip. A
+      // green arm prints nothing here: an empty line would be noise, and noise is how a real cause
+      // gets skipped by the next reader.
+      ...failureCauses(lint).map((cause) => `${label}: cause ${cause}`),
     ].join("\n") + "\n",
   );
   return { tiers };
