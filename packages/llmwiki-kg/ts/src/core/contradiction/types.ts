@@ -25,8 +25,10 @@
  *
  * {@link RelationshipEdge} is a plain projection of one `ontology_relationships`
  * row plus the endpoint names the source may already hold. It is deliberately not
- * a `SemanticClaim`: normalization is a later phase, and carrying a claim's
- * polarity and modality here would invent force the graph cannot express.
+ * a `SemanticClaim`: normalization is a later phase, and it carries the row's raw
+ * `polarity`/`modality` COLUMNS, never a finished `ClaimForce` — absence has to
+ * survive as absence so the normalizer's fallback is the one place that decides
+ * what a row stating nothing means (S10).
  * {@link ContradictionCandidate} names BOTH edges rather than a pair of ids,
  * because a caller holding half a pair cannot ask a classifier anything, and
  * because the pair — not either edge — is what the assessment will be keyed on.
@@ -39,6 +41,8 @@
  * (`core/semantic/assess.ts:334`) and is reached only by a caller that injects a
  * client, long after these values are built.
  */
+
+import type { Modality, Polarity } from "../claim-force.js";
 
 /** What one compile run changed, as the compile seam can report it (S1, S5). */
 export interface GraphChange {
@@ -56,6 +60,17 @@ export interface RelationshipEdge {
   readonly fromEntityId: string;
   readonly toEntityId: string;
   readonly type: string;
+  /**
+   * The force the ROW states, as stored: `positive`/`negative`.
+   *
+   * Absent when the row states none, which is not the same as `positive` — a row written before
+   * the column existed, or by a source that stated no force, says what it always said and the
+   * normalizer answers that absence (S10). Carried raw rather than resolved so the two readings
+   * stay one decision, made once, in `normalize.ts`.
+   */
+  readonly polarity?: Polarity;
+  /** The modality half of the same pair; present exactly when {@link polarity} is. */
+  readonly modality?: Modality;
   /** Human-readable endpoint names, when the source can supply them. */
   readonly fromName?: string;
   readonly toName?: string;

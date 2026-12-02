@@ -233,7 +233,7 @@ async function absorbRelationship(
     values (${stackId}, ${fromId}, ${toId}, ${relationship.type},
             ${relationship.description}, ${relationship.confidence},
             true, ${BACKFEED_SOURCE_KIND}, ${HUMAN_REVIEW_PIPELINE})
-    on conflict (stack_id, from_entity_id, to_entity_id, type)
+    on conflict (stack_id, from_entity_id, to_entity_id, type, polarity, modality)
     do update set
       confidence = greatest(
         ontology_relationships.confidence,

@@ -3,20 +3,23 @@
  * @description One stored relationship, projected into the classifier's claim
  * vocabulary: identity, endpoints, predicate and a statement (S2, S7).
  *
- * ## Polarity and modality are STRUCTURAL CONSTANTS, not inferences
+ * ## Polarity and modality are READ FROM THE ROW, and absence keeps today's meaning
  *
  * `SemanticClaim` requires `polarity: "positive" | "negative"` and `modality:
- * "asserted" | "possible" | "required" | "prohibited"`. `ontology_relationships`
- * (`db/schema.sql:93-110`) has ONLY `from_entity_id`, `to_entity_id`, `type`,
- * `description`, `confidence`, `verified` and the provenance columns: there is NO
- * polarity, NO modality, NO qualifier and NO context column. A compiled edge is
- * therefore a POSITIVE ASSERTION by construction — it says the relation holds, and
- * it says it with the only force the schema can carry. So this normalizer projects
- * `polarity: "positive"` and `modality: "asserted"` as STRUCTURAL CONSTANTS of the
- * schema, and it NEVER invents negation or modal force the graph cannot express. A
- * negative or modal claim is not something this phase can recognise, and a normalizer
- * that guessed one from wording would hand the classifier a distinction no stored
- * row ever made.
+ * "asserted" | "possible" | "required" | "prohibited"`. This projection used to supply both as
+ * STRUCTURAL CONSTANTS, because `ontology_relationships` had no column that could carry them: a
+ * compiled edge was a positive assertion by construction, and the normalizer refused to guess
+ * negation or modal force from wording. That refusal was right and its consequence was measured —
+ * "requires redis" and "does not require redis" reached the engine as two identical affirmations,
+ * so the deterministic `opposed_polarity` guard could not fire and a real denial was reported as
+ * nothing at all.
+ *
+ * The column exists now (`db/migration_relationship_polarity.sql`), so the row supplies the force
+ * and this module stops inventing one. It still invents nothing: a row that states no force reads
+ * as {@link storedForceOf}'s answer for a row that states nothing — `positive` / `asserted`, which is
+ * exactly what every row meant
+ * before the column existed, and a value outside the vocabulary is REFUSED rather than read as a
+ * default (`core/claim-force.ts`). Reading absence is not guessing; completing it would be.
  *
  * ## Context is the stack, and provenance is the edge
  *
@@ -38,6 +41,7 @@
  */
 
 import type { SemanticClaim } from "../semantic/types.js";
+import { storedForceOf } from "../claim-force.js";
 import type { RelationshipEdge } from "./types.js";
 
 /**
@@ -72,17 +76,19 @@ function statementOf(edge: RelationshipEdge): string {
  *
  * @param edge - The relationship row, projected for retrieval.
  * @param stackId - The stack the compile wrote into; the claim's only known context.
- * @returns The claim, with polarity and modality fixed by the schema.
+ * @returns The claim, with the force the row states.
+ * @throws {UnadmittedForceError} When the row carries a value outside the vocabulary.
  */
 export function normalizeEdge(edge: RelationshipEdge, stackId: string): SemanticClaim {
+  const force = storedForceOf(edge.polarity, edge.modality);
   return {
     id: edge.id,
     subjectId: edge.fromEntityId,
     predicate: edge.type,
     objectId: edge.toEntityId,
     statement: statementOf(edge),
-    polarity: "positive",
-    modality: "asserted",
+    polarity: force.polarity,
+    modality: force.modality,
     context: { domainId: stackId },
     provenance: { sourceId: edge.id },
   };

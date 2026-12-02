@@ -5,10 +5,17 @@
  *
  * ## The rule, in one sentence
  *
- * Two edges are a candidate when they share the same `fromEntityId` AND the same
- * `type` AND name DIFFERENT `toEntityId` values. Nothing else is required and
- * nothing else is consulted: no allowlist, no cardinality declaration, no
- * confidence threshold.
+ * Two edges are a candidate when they share the same `fromEntityId` AND the same `type` AND either
+ * name DIFFERENT `toEntityId` values, or name the SAME object with an ASSERTED OPPOSITION between
+ * their stored forces. Nothing else is required and nothing else is consulted: no allowlist, no
+ * cardinality declaration, no confidence threshold.
+ *
+ * The second class exists because the first one could not express a denial: `opposed_polarity`
+ * (`core/semantic/guards.ts`) decides `direct_contradiction` for same-subject + same-predicate +
+ * same-OBJECT claims, so a selector that only paired different objects kept the decisive arm
+ * unreachable on a real compile. It is admitted on the STRENGTH OF A DECLARATION — the two rows'
+ * `modality:polarity` pair is one the guard's opposition table lists — never on names, spelling or
+ * similarity, and a row that states no force is not opposed.
  *
  * ## Why this replaces `core/lint/contradiction-pairs.ts`
  *
@@ -71,6 +78,8 @@
  * contradiction re-report and a resolved one come back.
  */
 
+import { opposesStatedForce } from "../semantic/guards.js";
+import type { ClaimForce } from "../claim-force.js";
 import type { ContradictionCandidate, GraphChange, RelationshipEdge } from "./types.js";
 
 /**
@@ -133,7 +142,87 @@ function isIncidentTo(edge: RelationshipEdge, touched: ReadonlySet<string>): boo
 }
 
 /**
+ * The force one edge states, or `undefined` when the row states none.
+ *
+ * Half a pair is treated as no force: the store refuses a half-stated force at the write side
+ * (`core/claim-force.ts`), so a half here can only be a hand-built edge, and completing it would be
+ * the guess this engine does not make.
+ *
+ * @param edge - The projected row.
+ * @returns The force both halves present, or `undefined`.
+ */
+function statedForceOf(edge: RelationshipEdge): ClaimForce | undefined {
+  if (edge.polarity === undefined || edge.modality === undefined) return undefined;
+  return { polarity: edge.polarity, modality: edge.modality };
+}
+
+/**
+ * Whether two edges about ONE object ARE an asserted opposition.
+ *
+ * The criterion, in one sentence: the pair is admitted because a DECLARATION ON THE ROW says the two
+ * assertions oppose — their stored `modality:polarity` pair is one the guard's own opposition table
+ * lists — and nothing is inferred from names, spelling or similarity. That is what makes this
+ * admission precise instead of permissive, and it is why `core/semantic/guards.ts` exports the
+ * lookup rather than this module keeping a second copy of the table.
+ *
+ * A row that states no force is NOT opposed, and it is stated here rather than left to a comparison:
+ * `undefined !== undefined` is false, but so is `undefined !== "negative"`, and a rule written as a
+ * polarity INEQUALITY would admit a pair whose only difference is which side stayed silent.
+ *
+ * @param left - One edge of the pair.
+ * @param right - The other.
+ * @returns `true` only for a pair the opposition table lists.
+ */
+function assertsOpposition(left: RelationshipEdge, right: RelationshipEdge): boolean {
+  const leftForce = statedForceOf(left);
+  const rightForce = statedForceOf(right);
+  if (leftForce === undefined || rightForce === undefined) return false;
+  return opposesStatedForce(leftForce, rightForce);
+}
+
+/**
+ * Whether this visit is the ONE visit of an unordered pair, and whether the pair is admitted.
+ *
+ * Two classes, and they are not symmetric:
+ *
+ * - DIFFERENT objects is the functional-collision shape this module has always retrieved: same
+ *   subject, same predicate, two objects, admitted whoever settles it, visited once by the code-unit
+ *   order of the object ids.
+ * - The SAME object is admitted only for the asserted opposition above — and it has to be, or the
+ *   guard's decisive arm (`opposed_polarity`) can never see the pair it exists to decide. Visited
+ *   once by {@link compareEdges}, which also keeps an edge from pairing with itself.
+ *
+ * @param edge - One edge of the group.
+ * @param peer - The other.
+ * @returns `true` when the pair is admitted and this is its single visit.
+ */
+function visitOfPair(edge: RelationshipEdge, peer: RelationshipEdge): boolean {
+  if (edge.toEntityId !== peer.toEntityId) {
+    return compareCodeUnits(edge.toEntityId, peer.toEntityId) < 0;
+  }
+  return assertsOpposition(edge, peer) && compareEdges(edge, peer) < 0;
+}
+
+/**
+ * The force suffix of one edge, `polarity:modality`, as the key spells it.
+ *
+ * @param edge - The edge.
+ * @returns The stated force, or empty text for a row that states none.
+ */
+function forceSuffixOf(edge: RelationshipEdge): string {
+  const force = statedForceOf(edge);
+  return force === undefined ? "" : `${force.polarity}:${force.modality}`;
+}
+
+/**
  * The pair's stable identity: stack, subject, predicate, and the two objects sorted.
+ *
+ * A pair about ONE object appends both forces, sorted, and that suffix is load-bearing rather than
+ * decoration: `(stack_id, candidate_key)` is the PRIMARY KEY of the verdict store
+ * (`db/migration_contradiction_verdicts.sql`), so two distinct same-object pairs — "required"
+ * against "not required", and "prohibited" against "asserted" — would otherwise share one key and
+ * one of the two verdicts would overwrite the other. Only this class carries the suffix, so every
+ * key written for a different-object pair is byte-identical to what it was before.
  *
  * @param left - One edge of the pair.
  * @param right - The other edge.
@@ -144,7 +233,13 @@ function pairKey(left: RelationshipEdge, right: RelationshipEdge): string {
     compareCodeUnits(left.toEntityId, right.toEntityId) <= 0
       ? [left.toEntityId, right.toEntityId]
       : [right.toEntityId, left.toEntityId];
-  return `${left.stackId}|${left.fromEntityId}|${left.type}|${objectA}|${objectB}`;
+  const base = `${left.stackId}|${left.fromEntityId}|${left.type}|${objectA}|${objectB}`;
+  if (objectA !== objectB) return base;
+  const [forceA, forceB] =
+    compareCodeUnits(forceSuffixOf(left), forceSuffixOf(right)) <= 0
+      ? [forceSuffixOf(left), forceSuffixOf(right)]
+      : [forceSuffixOf(right), forceSuffixOf(left)];
+  return `${base}|${forceA}|${forceB}`;
 }
 
 /**
@@ -186,7 +281,7 @@ function candidatesWithin(
   const candidates: ContradictionCandidate[] = [];
   for (const edge of group) {
     for (const peer of group) {
-      if (compareCodeUnits(edge.toEntityId, peer.toEntityId) >= 0) continue;
+      if (!visitOfPair(edge, peer)) continue;
       const candidate = pairFor(edge, peer, touched);
       if (candidate !== undefined) candidates.push(candidate);
     }
@@ -239,18 +334,93 @@ function compareCandidates(left: ContradictionCandidate, right: ContradictionCan
 }
 
 /**
+ * Whether a DECLARATION marks this candidate decidable, rather than one a model must settle.
+ *
+ * It is the same-object comparison and nothing else: {@link visitOfPair} admits a pair about ONE
+ * object only when the two stored forces are an opposition the guard's table lists, so a candidate
+ * whose endpoints name the same object IS a pair the guard decides (`opposed_polarity`), and one
+ * whose endpoints differ is the functional-collision shape that asks a model. The two facts are the
+ * same fact read from two sides, which is why this is a comparison and not a second predicate.
+ *
+ * @param candidate - One candidate.
+ * @returns `true` for the class the guard decides.
+ */
+function isDeclaredDecidable(candidate: ContradictionCandidate): boolean {
+  return candidate.touchedEdge.toEntityId === candidate.peerEdge.toEntityId;
+}
+
+/**
+ * Orders the candidate set so the decidable pairs come FIRST, then the stated total order (S16).
+ *
+ * ## Why ranking happens before the ceiling
+ *
+ * The ceiling exists to bound what a compile COSTS, never to decide which facts are looked at. With
+ * a key-only order a full window could keep a hundred pairs nobody can decide and drop the one pair
+ * a declaration settles — a lost contradiction dressed as a budget. Ranking first means the ceiling
+ * still bounds the bill and stops choosing the evidence: the pairs that CAN be decided are examined,
+ * and the ones a model must judge fill whatever the ceiling has left.
+ *
+ * The rank is two-valued on purpose: it is not a score, not a confidence and not a cost model. An
+ * undecidable pair is not worth less; it is simply not the pair this repository can settle from the
+ * data it already holds. Inside each rank the order is {@link compareCandidates}, unchanged, so a
+ * graph with no decidable pair orders EXACTLY as it did before this function existed.
+ *
+ * @param left - One candidate.
+ * @param right - The other.
+ * @returns A negative number, zero, or a positive number, as `sort` expects.
+ */
+function compareByDecidability(left: ContradictionCandidate, right: ContradictionCandidate): number {
+  const leftRank = isDeclaredDecidable(left) ? 0 : 1;
+  const rightRank = isDeclaredDecidable(right) ? 0 : 1;
+  if (leftRank !== rightRank) return leftRank - rightRank;
+  return compareCandidates(left, right);
+}
+
+/**
+ * Counts a dropped slice by the class each member belongs to.
+ *
+ * @param dropped - The candidates the ceiling removed, in ranked order.
+ * @returns The two counts, whose sum is the number of dropped candidates.
+ */
+function countByClass(dropped: readonly ContradictionCandidate[]): DroppedByClass {
+  let decidable = 0;
+  for (const candidate of dropped) {
+    if (isDeclaredDecidable(candidate)) decidable += 1;
+  }
+  return { decidable, undecidable: dropped.length - decidable };
+}
+
+/**
+ * What a ceiling removed, BY CLASS.
+ *
+ * A single dropped count is a zero with extra steps: it cannot tell "the cap removed twelve pairs
+ * nobody could decide" from "the cap removed the one pair the guard could". The two numbers below
+ * are those two facts, and `decidable + undecidable` is the `droppedCandidates` total rather than a
+ * second account of it.
+ */
+export interface DroppedByClass {
+  /** Pairs a DECLARATION marks decidable: same subject, same predicate, same object, opposed force. */
+  readonly decidable: number;
+  /** Every other pair: the functional-collision shape, which asks a model rather than a table. */
+  readonly undecidable: number;
+}
+
+/**
  * What one retrieval selected: the candidates the cap admitted, and how many existed (S16).
  *
  * The total is reported alongside the kept list because a cap that says nothing about
- * what it removed is indistinguishable from a neighbourhood that held nothing else.
+ * what it removed is indistinguishable from a neighbourhood that held nothing else — and it now
+ * also says WHICH KIND it removed, for the reason {@link DroppedByClass} gives.
  */
 export interface CandidateSelection {
-  /** The candidates handed to the classifier, sorted by the stated total order. */
+  /** The candidates handed to the classifier, in the RANKED stated order (decidable first). */
   readonly candidates: readonly ContradictionCandidate[];
   /** How many candidates the ordering produced BEFORE the cap. */
   readonly totalCandidates: number;
   /** The cap that was applied; never negative. */
   readonly maxPairs: number;
+  /** What the cap removed, by class. */
+  readonly droppedByClass: DroppedByClass;
 }
 
 /**
@@ -258,9 +428,10 @@ export interface CandidateSelection {
  *
  * @param edges - The retrieved relationship edges, in any order.
  * @param change - The compile's change set, which scopes retrieval to its stack and neighbourhood.
- * @param options - `maxPairs` bounds the output after sorting; defaults to
+ * @param options - `maxPairs` bounds the output after RANKING; defaults to
  * {@link DEFAULT_MAX_CANDIDATE_PAIRS}, and a non-positive value retrieves nothing.
- * @returns The kept candidates in the stated total order, the pre-cap total, and the cap.
+ * @returns The kept candidates in the ranked order, the pre-cap total, the cap, and what it removed
+ *   by class.
  */
 export function selectCandidatePairs(
   edges: readonly RelationshipEdge[],
@@ -270,9 +441,15 @@ export function selectCandidatePairs(
   const touched = new Set(change.touchedEntityIds);
   const ordered = groupsOfStack(edges, change.stackId)
     .flatMap((group) => candidatesWithin(group, touched))
-    .sort(compareCandidates);
+    .sort(compareByDecidability);
   const maxPairs = Math.max(0, options.maxPairs ?? DEFAULT_MAX_CANDIDATE_PAIRS);
-  return { candidates: ordered.slice(0, maxPairs), totalCandidates: ordered.length, maxPairs };
+  const kept = ordered.slice(0, maxPairs);
+  return {
+    candidates: kept,
+    totalCandidates: ordered.length,
+    maxPairs,
+    droppedByClass: countByClass(ordered.slice(maxPairs)),
+  };
 }
 
 /**

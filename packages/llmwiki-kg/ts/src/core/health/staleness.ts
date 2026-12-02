@@ -8,22 +8,22 @@
  *
  * What fed an extraction IS recorded: `kg_evidence` keeps the document and chunk each candidate
  * came from — `candidate_kind`, `document_id`, `chunk_id`, `chunk_index`, `char_start`,
- * `char_end`, with the kind constrained to `('entity','relationship')` (`db/schema.sql:588-609`,
+ * `char_end`, with the kind constrained to `('entity','relationship')` (`db/schema.sql:619-640`,
  * the CHECK at `:605`) — and ingest writes those rows
  * (`routes/ingest/persist-classification.ts:96-118`). A relationship candidate's source document
  * is therefore known.
  *
  * So is the version hash of that input. `kg_evidence.document_id` cannot be null and references
- * `stack_documents(id)` (`db/schema.sql:593`), so the evidence row joins to the document row
+ * `stack_documents(id)` (`db/schema.sql:624`), so the evidence row joins to the document row
  * that carries `source_hash` (`db/schema.sql:61`) and to the chunk that carries `content_hash`
  * (`db/schema.sql:101`). What the join CANNOT say is which of those document rows is the
  * document's current version, and the missing half is a WRITE rather than a column:
  * `stack_documents` and `ontology_relationships` both declare `superseded_at`, `superseded_by`
- * and `superseded_reason` (`db/schema.sql:672-677`), with a null `superseded_at` meaning
+ * and `superseded_reason` (`db/schema.sql:703-708`), with a null `superseded_at` meaning
  * current, but no statement in this codebase ever marks a row superseded, so every version of a
  * document is still designated current. Identity is content-addressed by `unique_hash_per_stack`
  * on `(stack_id, source_hash)` (`db/schema.sql:75`), and `idx_docs_current` / `idx_rels_current`
- * are partial, non-unique indexes over `superseded_at is null` (`db/schema.sql:682-683`): they
+ * are partial, non-unique indexes over `superseded_at is null` (`db/schema.sql:713-714`): they
  * narrow the current-row filter and never choose among the rows one path has. "This evidence was
  * produced before the document's current version" therefore still has no predicate to express
  * it, and the axis refuses to guess which version is current.
@@ -100,13 +100,13 @@ export const STALENESS_AXIS = "A2-staleness";
  */
 export const STALENESS_REASON =
   "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate " +
-  "came from, entity and relationship alike (db/schema.sql:588-609), and the document is named " +
-  "by a column that cannot be null (document_id, db/schema.sql:593) referencing stack_documents. " +
+  "came from, entity and relationship alike (db/schema.sql:619-640), and the document is named " +
+  "by a column that cannot be null (document_id, db/schema.sql:624) referencing stack_documents. " +
   "The version hash of that input is recorded too, by the same join: the evidence row reaches " +
   "the document row carrying stack_documents.source_hash (db/schema.sql:61) and the chunk " +
   "carrying content_hash (db/schema.sql:101). What is missing is a writer, not a column: the " +
   "designation exists — stack_documents carries superseded_at, superseded_by and " +
-  "superseded_reason, and so does ontology_relationships (db/schema.sql:672-677), all nullable " +
+  "superseded_reason, and so does ontology_relationships (db/schema.sql:703-708), all nullable " +
   "with no default — where superseded_at null means current, one timestamp rather than a " +
   "second flag that could disagree with it. Nothing ever writes it: no statement in this " +
   "codebase marks a row superseded, so every version of a document is still designated " +
@@ -115,7 +115,7 @@ export const STALENESS_REASON =
   "which version is current. Document identity is content-addressed — unique_hash_per_stack " +
   "makes (stack_id, source_hash) the identity (db/schema.sql:75) — while storage_path carries " +
   "no unique constraint: idx_docs_current and idx_rels_current are partial, non-unique indexes " +
-  "over superseded_at is null (db/schema.sql:682-683), which narrow the current-row filter and " +
+  "over superseded_at is null (db/schema.sql:713-714), which narrow the current-row filter and " +
   "never decide which of several never-superseded rows for one storage_path is current. The " +
   "timestamp end is uneven, and every stamp on it needs naming. An entity row keeps last_seen_at " +
   "(db/schema.sql:159) and updated_at (db/schema.sql:168), both restamped by the consolidation " +

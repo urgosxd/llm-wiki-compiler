@@ -13,7 +13,7 @@
  * below. `stack_documents.source_hash` identifies a document version
  * (`db/schema.sql:61`), and `ontology_relationships.extracted_at` records *when* an
  * extraction ran (`db/schema.sql:194`) — and `kg_evidence` records *what* it consumed, the
- * document and chunk of each candidate (`db/schema.sql:588-609`) — but no hash is taken at
+ * document and chunk of each candidate (`db/schema.sql:619-640`) — but no hash is taken at
  * extraction time, so there is no recorded version of that input to compare against. The
  * designation that would name the document's current version is declared in the schema and never
  * written, which is the absence the refined reason names.
@@ -55,13 +55,13 @@ import { STALENESS_AXIS, STALENESS_REASON, measureStaleness } from "./staleness.
  */
 const PINNED_REASON =
   "what fed an extraction is recorded: kg_evidence keeps the document and chunk each candidate " +
-  "came from, entity and relationship alike (db/schema.sql:588-609), and the document is named " +
-  "by a column that cannot be null (document_id, db/schema.sql:593) referencing stack_documents. " +
+  "came from, entity and relationship alike (db/schema.sql:619-640), and the document is named " +
+  "by a column that cannot be null (document_id, db/schema.sql:624) referencing stack_documents. " +
   "The version hash of that input is recorded too, by the same join: the evidence row reaches " +
   "the document row carrying stack_documents.source_hash (db/schema.sql:61) and the chunk " +
   "carrying content_hash (db/schema.sql:101). What is missing is a writer, not a column: the " +
   "designation exists — stack_documents carries superseded_at, superseded_by and " +
-  "superseded_reason, and so does ontology_relationships (db/schema.sql:672-677), all nullable " +
+  "superseded_reason, and so does ontology_relationships (db/schema.sql:703-708), all nullable " +
   "with no default — where superseded_at null means current, one timestamp rather than a " +
   "second flag that could disagree with it. Nothing ever writes it: no statement in this " +
   "codebase marks a row superseded, so every version of a document is still designated " +
@@ -70,7 +70,7 @@ const PINNED_REASON =
   "which version is current. Document identity is content-addressed — unique_hash_per_stack " +
   "makes (stack_id, source_hash) the identity (db/schema.sql:75) — while storage_path carries " +
   "no unique constraint: idx_docs_current and idx_rels_current are partial, non-unique indexes " +
-  "over superseded_at is null (db/schema.sql:682-683), which narrow the current-row filter and " +
+  "over superseded_at is null (db/schema.sql:713-714), which narrow the current-row filter and " +
   "never decide which of several never-superseded rows for one storage_path is current. The " +
   "timestamp end is uneven, and every stamp on it needs naming. An entity row keeps last_seen_at " +
   "(db/schema.sql:159) and updated_at (db/schema.sql:168), both restamped by the consolidation " +
@@ -212,7 +212,7 @@ describe("A2 — each corrected claim is pinned in the served string", () => {
     const reason = (await measure(stackId)).reason ?? "";
 
     // S1: `document_id` names the document version, and that row carries the hash.
-    expect(reason).toContain("document_id, db/schema.sql:593");
+    expect(reason).toContain("document_id, db/schema.sql:624");
     expect(reason).toContain("stack_documents.source_hash");
     expect(reason).toContain("(db/schema.sql:61)");
     expect(reason).toContain("content_hash (db/schema.sql:101)");
@@ -257,7 +257,7 @@ describe("A2 — each corrected claim is pinned in the served string", () => {
 
     // S3 and S4: the inexpressible predicate, with the schema facts that make it so. The
     // designation column is named as EXISTING and the absence is moved to its writer, which is
-    // what a reader can check: the column is in `db/schema.sql:672-677`, the writer is nowhere.
+    // what a reader can check: the column is in `db/schema.sql:703-708`, the writer is nowhere.
     expect(reason).toContain("storage_path carries no unique constraint");
     expect(reason).toContain("unique_hash_per_stack");
     expect(reason).toContain("(db/schema.sql:75)");
@@ -269,7 +269,7 @@ describe("A2 — each corrected claim is pinned in the served string", () => {
 const FALSE_DESIGNATION_CLAIM = "no is_current, superseded or version column exists anywhere";
 
 /** What the reason says instead: the designation exists on both tables, cited where it is declared. */
-const DESIGNATION_CITATION = "(db/schema.sql:672-677)";
+const DESIGNATION_CITATION = "(db/schema.sql:703-708)";
 
 /**
  * The absence the reason still names, and the one a reader can check by opening the source.
@@ -281,7 +281,7 @@ const DESIGNATION_CITATION = "(db/schema.sql:672-677)";
 const UNWRITTEN_DESIGNATION = "no statement in this codebase marks a row superseded";
 
 /** The partial indexes the reason names, and what they do NOT do. */
-const CURRENT_ROW_INDEXES = "(db/schema.sql:682-683)";
+const CURRENT_ROW_INDEXES = "(db/schema.sql:713-714)";
 
 /**
  * Claims that a writer exists, in the shapes the correction could plausibly take.

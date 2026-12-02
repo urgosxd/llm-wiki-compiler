@@ -109,6 +109,9 @@ describe("the configured pair cap bounds the node pass too (S3, S16)", () => {
       totalCandidates: NODE_CANDIDATES,
       keptCandidates: 1,
       droppedCandidates: NODE_CANDIDATES - 1,
+      // No node pair is decidable from a declaration on a row, so the node pass attributes its
+      // whole drop to the undecidable class rather than leaving it a bare number.
+      droppedByClass: { decidable: 0, undecidable: NODE_CANDIDATES - 1 },
     });
     expect(result.nodeAssessments).toHaveLength(1);
     // The bill follows the kept pair, which is the whole point of a ceiling.
@@ -124,6 +127,7 @@ describe("the configured pair cap bounds the node pass too (S3, S16)", () => {
       totalCandidates: NODE_CANDIDATES,
       keptCandidates: NODE_CANDIDATES,
       droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
     });
     expect(result.nodeAssessments).toHaveLength(NODE_CANDIDATES);
     expect(decisions).toBe(NODE_CANDIDATES);
@@ -162,6 +166,7 @@ describe("the ceiling a report states is the one the code resolved (S3, S16)", (
       totalCandidates: 0,
       keptCandidates: 0,
       droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
     });
     expect(result.truncation.maxPairs).toBe(1);
     expect(decisions).toBe(0);
@@ -227,6 +232,7 @@ describe("the cap bounds the bill ACROSS both passes (S3, S16)", () => {
       totalCandidates: MANY_NODE_CANDIDATES,
       keptCandidates: 1,
       droppedCandidates: MANY_NODE_CANDIDATES - 1,
+      droppedByClass: { decidable: 0, undecidable: MANY_NODE_CANDIDATES - 1 },
     });
   });
 });

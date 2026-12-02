@@ -94,6 +94,15 @@ readonly SCHEMA_FILES=(
   # drift this list exists to prevent. Nothing later reads the column yet, so no order below
   # depends on it.
   "packages/llmwiki-kg/db/migration_kg_retirement.sql"
+  # Claim force: `polarity` and `modality` on `ontology_relationships`, the two CHECKs that close
+  # their vocabularies, and both uniqueness rules re-cut over them so a denial can be said about
+  # the same object as its affirmation (O1 = A). It ALTERs a table `schema.sql` above creates and
+  # drops/recreates a constraint the open-classification migration created, so it must follow both
+  # -- and it is ALSO mirrored into `schema.sql`, which is what a fresh volume actually executes.
+  # Registered rather than mirrored-only for the reason every entry here gives: an operator file
+  # the runner never applies is a deployment that silently misses the columns. Nothing later in
+  # this list names them, so its position below `schema.sql` is the only order it needs.
+  "packages/llmwiki-kg/db/migration_relationship_polarity.sql"
   # The contradiction registry: four tables the registry store reads and writes (cases, their
   # transitions, acceptances, and the S6 assessment cache). It references `public.stacks`, which
   # `schema.sql` above creates, so it must follow it -- and it is ALSO mirrored into

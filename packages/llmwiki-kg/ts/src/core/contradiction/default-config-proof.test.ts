@@ -67,11 +67,16 @@ describe("the acceptance criterion: an unknown cardinality reaches the model (S1
     expect(result.severity.minConfidence).toBe(DEFAULT_MIN_REPORTED_CONFIDENCE);
     expect(result.assessments.map((row) => row.assessment.classification)).toContain("direct_contradiction");
     expect(result.assessments).toHaveLength(1);
+    // The shape CHANGED BY RULING, not by a number moving: the ceiling now attributes what it
+    // removed to the class it removed (`{decidable, undecidable}`, summing to `droppedCandidates`),
+    // because one count could not tell a pair nobody can decide from the pair a declaration settles.
+    // Nothing was dropped in this run, so both classes report a zero that the ranking earned.
     expect(result.truncation).toEqual({
       maxPairs: DEFAULT_MAX_CANDIDATE_PAIRS,
       totalCandidates: 1,
       keptCandidates: 1,
       droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
     });
     expect(result.suppressedCandidates).toBe(0);
     expect(result.severity).toEqual({ minConfidence: 0.7, assessedFindings: 1, keptFindings: 1, droppedFindings: 0 });

@@ -120,6 +120,7 @@
  */
 
 import { orderClaimPair } from "./pair.js";
+import type { ClaimForce } from "../claim-force.js";
 import type { SemanticClaim, SemanticClassification } from "./types.js";
 
 /**
@@ -300,6 +301,29 @@ function isOpposed(claimA: SemanticClaim, claimB: SemanticClaim): boolean {
   const left: ModalityPolarityKey = `${claimA.modality}:${claimA.polarity}`;
   const right: ModalityPolarityKey = `${claimB.modality}:${claimB.polarity}`;
   return OPPOSED_KEYS.has(unorderedPairKey(left, right));
+}
+
+/**
+ * Whether two STORED forces are an opposition, asked from outside the guards.
+ *
+ * The same table, the same lookup and the same canonical ordering as {@link isOpposed} — exposed
+ * because retrieval has to ask this question one step EARLIER than the guards do. A pair of claims
+ * about one object is worth a request only when the rows DECLARE an opposition, and a selector that
+ * inferred one (from names, spelling or similarity) would be exactly the guess this engine refuses
+ * to make. One table, two callers, so the selector and the guard cannot disagree about what opposed
+ * means: if the selector admits a pair the guard will decide it, and if the guard would find it
+ * compatible the selector never pays for it.
+ *
+ * Reads the table and nothing else — this adds no classification, no threshold and no rule.
+ *
+ * @param left - One side's force, both halves present.
+ * @param right - The other side's force.
+ * @returns `true` only when the pair is listed in the opposition table.
+ */
+export function opposesStatedForce(left: ClaimForce, right: ClaimForce): boolean {
+  const leftKey: ModalityPolarityKey = `${left.modality}:${left.polarity}`;
+  const rightKey: ModalityPolarityKey = `${right.modality}:${right.polarity}`;
+  return OPPOSED_KEYS.has(unorderedPairKey(leftKey, rightKey));
 }
 
 /**

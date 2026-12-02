@@ -6,7 +6,7 @@
  * ## The defect this suite pins
  *
  * Both {@link HEALTH_SCOPE_STATEMENT} and {@link STALENESS_REASON} said that "nothing records
- * what fed an extraction". That is false. `kg_evidence` (`db/schema.sql:588-610`) carries
+ * what fed an extraction". That is false. `kg_evidence` (`db/schema.sql:619-641`) carries
  * `candidate_kind`, `candidate_ref`, `document_id`, `chunk_id`, `chunk_index`, `char_start` and
  * `char_end`, its `candidate_kind` is constrained to `('entity','relationship')`
  * (`db/schema.sql:605`), and ingest writes a row per (candidate, source span)
@@ -16,13 +16,13 @@
  * What is genuinely absent is narrower and different: nothing WRITES the designation that would
  * say which document row for a given `storage_path` is CURRENT. The designation's columns are
  * declared on both tables (`superseded_at`, `superseded_by`, `superseded_reason`,
- * `db/schema.sql:672-677`) and a null `superseded_at` is what current means, but no statement
+ * `db/schema.sql:703-708`) and a null `superseded_at` is what current means, but no statement
  * marks a row superseded, so every version of a document is still designated current. Document
  * identity is content-addressed (`unique_hash_per_stack` on `(stack_id, source_hash)`,
  * `db/schema.sql:75`), `storage_path` carries no unique constraint, and the current-row indexes
- * are partial and non-unique (`db/schema.sql:682-683`), so "this evidence was produced before the
+ * are partial and non-unique (`db/schema.sql:713-714`), so "this evidence was produced before the
  * document's current version" still has no predicate to express it. The version hash of the input
- * IS reachable (`kg_evidence.document_id` at `db/schema.sql:593` joins to
+ * IS reachable (`kg_evidence.document_id` at `db/schema.sql:624` joins to
  * `stack_documents.source_hash` at `db/schema.sql:61`), and entity
  * rows DO carry a last-looked instant (`last_seen_at`, `db/schema.sql:159`); relationship rows
  * carry neither that nor `updated_at` (`db/schema.sql:181-204`). The axis records do not change
@@ -55,7 +55,7 @@ const EVIDENCE_COLUMNS = ["candidate_kind", "document_id", "chunk_id"] as const;
 const CANDIDATE_KIND_CONSTRAINT = "valid_evidence_candidate_kind";
 
 /** The citation both strings must carry, at the line that declares the table. */
-const EVIDENCE_CITATION = "db/schema.sql:588";
+const EVIDENCE_CITATION = "db/schema.sql:619";
 
 /**
  * The columns the per-run database really has on `kg_evidence`.
@@ -216,7 +216,7 @@ describe("S1, S2 and S3 — the reason moved the absence to the column that is r
   });
 
   it("still names the input version hash as recorded, not as absent", () => {
-    expect(STALENESS_REASON).toContain("document_id, db/schema.sql:593");
+    expect(STALENESS_REASON).toContain("document_id, db/schema.sql:624");
     expect(STALENESS_REASON).not.toContain("No version hash of that input was taken");
   });
 });
@@ -240,7 +240,7 @@ const ENTITY_EXTRACTED_AT_CITATION = "(db/schema.sql:162 on entities, db/schema.
 const FALSE_DESIGNATION_CLAIM = "no is_current, superseded or version column";
 
 /** The designation's declaration, cited so the existence claim can be checked in the file. */
-const DESIGNATION_CITATION = "(db/schema.sql:672-677)";
+const DESIGNATION_CITATION = "(db/schema.sql:703-708)";
 
 describe("S4 — neither served string denies a designation the schema now declares", () => {
   it("drops the false absence claim from both strings", () => {

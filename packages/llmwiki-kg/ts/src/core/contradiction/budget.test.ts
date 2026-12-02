@@ -74,7 +74,15 @@ describe("the budget is stated, not tuned (S16)", () => {
 
     // C(4,2) = 6 candidates, 2 admitted by the cap, 4 dropped — and the drop is said
     // out loud rather than inferred from an empty list.
-    expect(result.truncation).toEqual({ maxPairs: 2, totalCandidates: 6, keptCandidates: 2, droppedCandidates: 4 });
+    // The drop is also attributed: every pair in this fan-out is the functional-collision shape,
+    // so nothing decidable was removed — the zero is earned by the ranking, not defaulted.
+    expect(result.truncation).toEqual({
+      maxPairs: 2,
+      totalCandidates: 6,
+      keptCandidates: 2,
+      droppedCandidates: 4,
+      droppedByClass: { decidable: 0, undecidable: 4 },
+    });
     expect(result.assessments).toHaveLength(2);
     expect(result.severity.assessedFindings).toBe(2);
   });
@@ -87,6 +95,7 @@ describe("the budget is stated, not tuned (S16)", () => {
       totalCandidates: 3,
       keptCandidates: 3,
       droppedCandidates: 0,
+      droppedByClass: { decidable: 0, undecidable: 0 },
     });
   });
 });
