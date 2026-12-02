@@ -28,6 +28,7 @@ import { describe, expect, it } from "vitest";
 import type { IngestJob } from "../../../packages/wiki/src/services/ingest/jobs/types.js";
 import {
   SETTLED_RECORD_ABSENT_FINDING_ID_MEANS,
+  SETTLED_RECORD_FIXTURE_TOKEN_IS_NOT_A_REAL_HANDLE,
   SETTLED_RECORD_HONESTY_NOTE,
   SETTLED_RECORD_LABELS,
   SETTLED_RECORD_MEMBERS,
@@ -84,6 +85,7 @@ interface MetaEntry {
 interface Meta {
   readonly note: string;
   readonly absentFindingIdMeans: string;
+  readonly fixtureTokenIsNotARealHandle: string;
   readonly labelVocabulary: readonly string[];
   readonly listA: readonly MetaEntry[];
   readonly listB: readonly MetaEntry[];
@@ -232,21 +234,56 @@ describe("an identity placeholder is never published as usable", () => {
   });
 });
 
+/**
+ * Every spelling of one declared member's value in the committed record, in document order.
+ *
+ * Read from the file's TEXT rather than from the parsed record, because a placeholder is a SPELLING
+ * as much as a value: only the raw text can show that no second, sentinel-shaped occurrence hides in
+ * the document.
+ *
+ * @param member - The declared member to look for.
+ * @returns Each written value of that member's leaf key.
+ */
+async function recordedSpellings(member: SettledRecordMember): Promise<readonly string[]> {
+  const raw = await readFile(new URL(FIXTURE, ROOT), "utf8");
+  const key = member.path.split(".").at(-1) ?? "";
+  return [...raw.matchAll(new RegExp(`"${key}": "([^"]+)"`, "gu"))].map((match) => match[1] ?? "");
+}
+
+/**
+ * Assert one identity placeholder on BOTH sides of the contract.
+ *
+ * The committed file must carry exactly ONE value, in the real shape and never the repository's
+ * sentinel spelling — that is the right-hand side. Writing a real handle at the declared path and
+ * normalising must return the committed record exactly — that is the left-hand side. Reverting the
+ * table alone breaks the second, reverting the file alone breaks the first, and reverting both breaks
+ * the ban, so no single revert can leave this green.
+ *
+ * @param rule - Which identity rule this is, so the table's entry is found rather than assumed.
+ * @param shape - The real shape the placeholder must keep.
+ * @param sentinel - The spelling the repository already uses for "no row carries this".
+ */
+async function expectIdentityPlaceholder(
+  rule: "finding-id" | "resolution-token",
+  shape: RegExp,
+  sentinel: string,
+): Promise<void> {
+  const fixture = await load<Json>(FIXTURE);
+  const member = SETTLED_RECORD_MEMBERS.find((entry) => entry.rule === rule);
+  expect(member, `no ${rule} member is declared`).toBeDefined();
+  const declared = member as SettledRecordMember;
+  const spellings = await recordedSpellings(declared);
+  expect(spellings).toHaveLength(1);
+  expect(spellings[0]).toMatch(shape);
+  expect(spellings[0]).not.toBe(sentinel);
+  const injected = withValueAtPath(fixture, declared.path, REAL_VALUES[declared.rule]);
+  expect(normaliseSettledRecord(injected as unknown as IngestJob)).toStrictEqual(fixture);
+}
+
 /** The finding-id placeholder, and what an ABSENT one is allowed to mean. */
 describe("the finding-id placeholder and the meaning of its absence", () => {
   it("spells a synthetic sixteen-hex id that the rule itself produces, never the absent sentinel", async () => {
-    const fixture = await load<Json>(FIXTURE);
-    const raw = await readFile(new URL(FIXTURE, ROOT), "utf8");
-    const member = SETTLED_RECORD_MEMBERS.find((entry) => entry.rule === "finding-id");
-    expect(member, "no finding-id member is declared").toBeDefined();
-    // SHAPE stays real: the prefix and exactly sixteen lower-case hex characters, and only one of them.
-    const found = [...raw.matchAll(/"findingId": "(kgf:[0-9a-f]{16})"/gu)].map((match) => match[1]);
-    expect(found).toHaveLength(1);
-    // SPELLING is ours: never the repository's ABSENT_FINDING, which means "no row carries this".
-    expect(found[0]).not.toBe("kgf:0000000000000000");
-    // AND IT IS THE RULE'S OUTPUT: a real id written at the declared path comes back as the recorded one.
-    const injected = withValueAtPath(fixture, (member as SettledRecordMember).path, REAL_VALUES["finding-id"]);
-    expect(normaliseSettledRecord(injected as unknown as IngestJob)).toStrictEqual(fixture);
+    await expectIdentityPlaceholder("finding-id", /^kgf:[0-9a-f]{16}$/u, "kgf:0000000000000000");
   });
 
   it("states, as a field, that an absent id is pre-cutover rather than an identity-less finding", async () => {
@@ -254,6 +291,25 @@ describe("the finding-id placeholder and the meaning of its absence", () => {
     expect(meta.absentFindingIdMeans).toBe(SETTLED_RECORD_ABSENT_FINDING_ID_MEANS);
     expect(meta.absentFindingIdMeans).toBe(
       "Absent `findingId` means PRE-CUTOVER, UNKNOWN — never 'this finding has no identity.'",
+    );
+  });
+});
+
+/** The token placeholder, and the action it must not appear to authorize. */
+describe("the token placeholder and what it does not authorize", () => {
+  it("spells a synthetic thirty-two-hex token the rule produces, never the unknown-token sentinel", async () => {
+    await expectIdentityPlaceholder(
+      "resolution-token",
+      /^res_[0-9a-f]{32}$/u,
+      "res_00000000000000000000000000000000",
+    );
+  });
+
+  it("states, as a field, that a token in this fixture is not a real handle", async () => {
+    const meta = await load<Meta>(META);
+    expect(meta.fixtureTokenIsNotARealHandle).toBe(SETTLED_RECORD_FIXTURE_TOKEN_IS_NOT_A_REAL_HANDLE);
+    expect(meta.fixtureTokenIsNotARealHandle).toBe(
+      "a token in this fixture is not a real handle — it does not name an open block and cannot be submitted.",
     );
   });
 });

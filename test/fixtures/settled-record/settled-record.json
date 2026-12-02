@@ -84,7 +84,7 @@
           "questions": [
             {
               "findingId": "kgf:deadbeefdeadbeef",
-              "token": "res_00000000000000000000000000000000",
+              "token": "res_cafebabecafebabecafebabecafebabe",
               "rule": "kg.semantic-contradiction",
               "subject": "00000000-0000-4000-8000-000000000001|00000000-0000-4000-8000-000000000002|REQUIERE|00000000-0000-4000-8000-000000000003|00000000-0000-4000-8000-000000000003|negative:required|positive:required",
               "message": "relationship type \"REQUIERE\" makes two assertions about \"checkout\" that the semantic classifier judged a direct contradiction: \"checkout\" REQUIERE \"redis\" and \"checkout\" REQUIERE \"redis\"",

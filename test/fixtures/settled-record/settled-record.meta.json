@@ -5,6 +5,7 @@
   "normalisedMembersAreNotRealValues": true,
   "note": "a member marked normalised keeps its key and its type and carries an unreal value — do not draw it as fact.",
   "absentFindingIdMeans": "Absent `findingId` means PRE-CUTOVER, UNKNOWN — never 'this finding has no identity.'",
+  "fixtureTokenIsNotARealHandle": "a token in this fixture is not a real handle — it does not name an open block and cannot be submitted.",
   "labelVocabulary": [
     "measured",
     "derived from the redaction rule"
@@ -186,7 +187,7 @@
       "path": "lint.byDimension.kg.contradictions.questions[].token",
       "rule": "resolution-token",
       "label": "measured",
-      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block.",
+      "reason": "res_<hex> resolution token minted for the open block and stored with it; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block.",
       "normalised": true,
       "presentInFixture": true,
       "joinKeyUsable": false,
@@ -379,7 +380,7 @@
       "path": "lint.byDimension.kg.contradictions.questions[].token",
       "rule": "resolution-token",
       "label": "measured",
-      "reason": "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block.",
+      "reason": "res_<hex> resolution token minted for the open block and stored with it; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block.",
       "normalised": true,
       "presentInFixture": true,
       "joinKeyUsable": false,

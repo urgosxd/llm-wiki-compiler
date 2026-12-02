@@ -83,6 +83,16 @@ export const SETTLED_RECORD_HONESTY_NOTE =
 export const SETTLED_RECORD_ABSENT_FINDING_ID_MEANS =
   "Absent `findingId` means PRE-CUTOVER, UNKNOWN — never 'this finding has no identity.'";
 
+/**
+ * What a token in this fixture IS NOT, as a field of the meta a panel author reads.
+ *
+ * A token is the only actionable handle on the record: a human submits it to answer a block. Ours is
+ * a placeholder, so it names no open block and answers nothing — a panel that offered it would look
+ * complete and behave as if the block were unanswerable, which is a worse lie than a fake instant.
+ */
+export const SETTLED_RECORD_FIXTURE_TOKEN_IS_NOT_A_REAL_HANDLE =
+  "a token in this fixture is not a real handle — it does not name an open block and cannot be submitted.";
+
 /** One declared member: where it lives, how it is replaced, and what a panel owes it. */
 export interface SettledRecordMember {
   /** Member path in the declared grammar: `.` between members, `[]` into an array, `*` into a keyed map. */
@@ -139,7 +149,7 @@ export const SETTLED_RECORD_MEMBERS: readonly SettledRecordMember[] = [
   { path: "lint.lintRuns[].endedAt", rule: "instant", label: "measured", presentInFixture: true, reason: "wall-clock instant that lint invocation settled" },
   { path: "lint.lintRuns[].durationMs", rule: "duration-ms", label: "measured", presentInFixture: true, reason: "the span of one measured run, in milliseconds; a number stays a number and this one is not a measurement" },
   { path: "lint.byDimension.kg.contradictions.questions[].findingId", rule: "finding-id", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "kgf:<hex> id DERIVED by the linter (sha256 over stack, rule, class, subject, message and occurrence) and never stored; the prefix is what a consumer branches on, the body is per run — this id is a placeholder and cannot be used as a join key." },
-  { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "res_<hex> resolution token minted for the open block; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block." },
+  { path: "lint.byDimension.kg.contradictions.questions[].token", rule: "resolution-token", label: "measured", presentInFixture: true, joinKeyUsable: false, reason: "res_<hex> resolution token minted for the open block and stored with it; the prefix is what a consumer branches on, the body is per run — this token is a placeholder and cannot be submitted to answer a block." },
   { path: "lint.byDimension.kg.contradictions.questions[].subject", rule: "judged-subject", label: "measured", presentInFixture: true, reason: "the judged pair's candidate key embeds row UUIDs the store minted; the structure and the forces are real, the ids are not" },
 ];
 
@@ -189,8 +199,15 @@ const SOURCE_PLACEHOLDER = "/tmp/llmwiki-settled-record-fixture/note.md";
  */
 const FINDING_ID_PLACEHOLDER = "kgf:deadbeefdeadbeef";
 
-/** The placeholder a resolution token is replaced with, in the repository's own absent-token spelling. */
-const TOKEN_PLACEHOLDER = "res_00000000000000000000000000000000";
+/**
+ * The placeholder a resolution token is replaced with: `cafebabe` four times, thirty-two hex characters.
+ *
+ * NOT the repository's `UNKNOWN_TOKEN` spelling (`res_` + thirty-two zeros), which means "a
+ * token-shaped id no block carries" and is used to expect a 404. This record's block IS open, so
+ * borrowing that spelling would tell a resolver the only answerable handle here answers nothing.
+ * Length and alphabet stay a real token's; the content is a word that reads as synthetic on sight.
+ */
+const TOKEN_PLACEHOLDER = "res_cafebabecafebabecafebabecafebabe";
 
 /** The placeholder a measured span is replaced with: the same type, and obviously not a measurement. */
 const DURATION_MS_PLACEHOLDER = 0;
