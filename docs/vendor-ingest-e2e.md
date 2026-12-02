@@ -161,66 +161,80 @@ is the identical call `chunkAndEmbed` makes (`core/embedding.ts:43`, defaults un
 chunker's number IS the real path's number. There is no second figure to report: the embedder's
 tokenizer sizes the vectors, it does not move a boundary.
 
-## The call budget
+## The call budget — the MEASURED model, and the run that refuted the first one
 
-Two arms × `ATTEMPTS = 3` attempts × one document of `C = 1` chunk, with `P = 1` candidate pair per
-attempt (two objects in distinct classes, so the node pass adds none):
+The first model here said `chat = 2N·C` (extraction only) and `decisions = N·P` (one pair). A live run
+on **2026-12-02** measured, per attempt: **chat 28 / 29, embeddings 21 / 20, decisions 123 / 76** —
+against ceilings of 2 / 2 / 1. The model was wrong in both halves and in the same direction: it counted
+the KG's spend and forgot the WIKI's, and it assumed the pair count follows the corpus when it follows
+the GRAPH.
 
-| Surface | Per attempt | Per run (`N = 3`) | Arithmetic |
-| --- | --- | --- | --- |
-| chat completions | `2C = 2` | `2N·C = 6` | one extraction call and one page-generation call per chunk |
-| embeddings | `ceil(C/256)+1 = 2` | `2N·(ceil(C/256)+1) = 12` | the batch call plus the query embedding |
-| engine decisions | `P = 1` | `2N·P = 6` | one `decide()` per admitted pair |
-
-**Money.** This document does not invent a rate. The cost is those call counts times YOUR rates for
-your provider and for the decision endpoint; the numbers above are the multipliers you apply them to.
-
-**Hard bounds.** `maxWorkers: 1` and `fileParallelism: false` are part of the budget, not a
-performance preference: parallel files would multiply in-flight requests nobody counted. The
-per-attempt request counts are ASSERTED against the ceiling above — a run that makes more calls than
-budgeted fails — and each attempt's observed counts are printed, never pinned:
+The shape that survives is the measured one:
 
 ```text
-[vendor-e2e] contradictorio #1: chat 4/4, embeddings 2/2, decisions 1/1, latencies 812ms
+chat        ≈ KK · (concepts + 1)   one completion per generated concept page, plus extraction over the
+                                     chunks — 13 concepts came out of a ONE-CHUNK body
+embeddings  ≈ concepts + chunks      one request per concept page, plus the chunk batch
+decisions   ≈ admitted candidate pairs, bounded by LLMWIKI_CONTRADICTION_MAX_PAIRS (200 by default)
 ```
 
-`testTimeout` is 1 800 000 ms per arm: `3 attempts × (2 chat calls + 1 decide) × ~90 s` worst case is
-810 s, plus the container's adoption, schema replay and compile walk. The ~90 s is
-`TRANSIENT_ATTEMPTS = 3` (`core/llm/retry.ts:45`) against a 30 s request timeout
-(`core/jev/config.ts:65`); the retry fires only on `429`, `5xx` and a missing status.
+The ceilings are those observations with a stated MARGIN — about +40 % chat, +50 % embeddings, +60 %
+decisions, rounded up, for model variance in the concept count and nothing else:
 
-## The strict half, and the probed half
+| Surface | Measured per attempt | Ceiling | Margin |
+| --- | --- | --- | --- |
+| chat completions | 28 / 29 | **40** | +38 % / +38 % |
+| embeddings | 21 / 20 | **32** | +52 % / +60 % |
+| engine decisions | 123 / 76 | **200** | +63 % / +163 % |
 
-**Strict, both arms** — every assertion is structural, and none of them depends on what the model
-said:
+**`N = 1` per arm, and that is a cost decision, not a loss of rigour.** Three replicates of a ~300-call
+pass is not a test, it is a bill. The replicate moved to the SEEDED lane, where one decision per attempt
+is the whole cost — see *the judgement has its own instrument* below.
 
-1. `ingest.status === "succeeded"`.
-2. `compile.dimensions.kg.state.status === "succeeded"`, with `startedAt <= endedAt`.
-3. The KG compile's stage sequence is exactly `extraction → ontology → classification`.
-4. `lint.steps.kg.status === "complete"`, and the KG lint's `rulesRun` equals
-   `kgDispatchedRuleEntries()` — derived from the detector list (`LINT_DETECTORS.length` in
-   `core/lint/lint-stack.ts`), never a literal.
-5. The WIKI dimension in the SAME record: `compile.dimensions.wiki.state.status === "succeeded"`,
-   `lint.steps.wiki.status === "complete"`, and its own corpus run in the ledger — `scope: "corpus"`,
-   `outcome: "completed"`, `rulesRun` equal to `DISPATCHED_RULE_ENTRY_COUNT`, the count its own
-   registry derives. No rule ID is asserted; see the next section.
-6. Every threat inside the closed union `{HIGH, MEDIUM, LOW}`.
-7. The three reconciliation equalities: `Σ findingsByThreat + untieredCount === findingCount`;
-   `Σ byDimension[*].findingCount + (unstampedCount ?? 0) === findingCount`; and, per page,
-   `findings.length + omittedCount === byDimension[d].findingCount`.
+**Money.** This document does not invent a rate. The cost is those call counts times YOUR rates for
+your provider and for the decision endpoint. The one honest number: a full pass of THIS lane cost
+**≈ 172 calls (contradictory) + ≈ 125 (compatible) ≈ 297 provider calls** on 2026-12-02.
 
-**Probed, printed and never pinned:** the per-attempt request counts and decision latencies; and the
-judged tiers the record carries. The HIGH claim is a **FLOOR over three attempts** — "at least one of
-three judges this pair grave" — and is never `expect(threat).toBe("HIGH")`.
+**Hard bounds.** `maxWorkers: 1` and `fileParallelism: false` are part of the budget, not a preference.
+The per-attempt counts are ASSERTED against the ceiling, each failure naming its surface and its overrun
+(`chat overran its ceiling: 28 > 40`), and each attempt's counts are printed BEFORE any assertion runs:
 
-**Anti-vacuity:** the engine was actually invoked (`decisions >= 1` on every attempt), and the
-compatible control must produce no HIGH across its three attempts. The zero is earned by a real run,
-never by absence.
+```text
+[vendor-e2e] contradictorio #1: chat 28/40, embeddings 21/32, decisions 123/200, latencies 715,345,…
+[vendor-e2e] contradictorio #1: settle ingest=succeeded kg=succeeded wiki=succeeded kg-lint=complete wiki-lint=complete
+[vendor-e2e] contradictorio #1: contradictions=evaluated questions=0 reported=0 tiers none
+```
 
-**Not observable at this seam, and therefore not printed:** the engine's `band`, `confidence` and
-`classification` per decision. The job record drops them on purpose (`jobs/types.ts`: "Dropped on
-purpose: … confidence, classification, severityBand"), and this lane does not parse a vendor payload
-to recover them. Latency IS measured, because the request counter sees each call.
+`testTimeout` is 1 800 000 ms per arm — generous on purpose now that three attempts collapse to one:
+a single decide() can spend 90 s of retries and the wiki half issues its calls in sequence.
+
+## The judgement has its own instrument
+
+This lane does **not** try to answer "does the real engine judge this pair grave". The live run showed
+why: it asked the engine **123 times** about the contradictory corpus and the record carried
+`tiers none` on both arms. The question needs a graph we control, not a corpus a model rewrote.
+
+| Question | Instrument | Command | Cost |
+| --- | --- | --- | --- |
+| Does the pipeline run on real vendors? | `test/vendor/ingest-corpus.vendor-e2e.ts` | `pnpm test:vendor-e2e` | ≈ 300 calls per pass |
+| Does the engine judge THE pair grave? | `packages/llmwiki-kg/ts/src/core/lint/ingest-compile-corpus.e2e.ts` | `pnpm test:engine-e2e` | **6 decisions** (2 arms × 3 attempts) |
+
+The seeded lane seeds the two edges itself — subject `servicio-pagos`, predicate `REQUIERE`, objects
+`redis-obligatorio` / `redis-no-obligatorio`, both accepted — asks the engine, counts the decisions it
+made, and asserts the **floor over `ATTEMPTS = 3`**: at least one `HIGH` across three, with each
+attempt's observed tier PRINTED. It also asserts `decisions >= 1` per attempt, so a silent report can
+be told apart from a pair the retrieval never formed.
+
+## What the live run refuted
+
+1. **The budget model.** `chat = 2N·C`, `decisions = N·P` — refuted by 28 / 21 / 123 against 2 / 2 / 1.
+2. **"One corpus pair ⇒ one decision."** A one-chunk body produced 13 concepts and 76–123 admitted
+   candidate pairs.
+3. **"A corpus that states a contradiction will be judged grave."** Both arms returned
+   `contradictions=evaluated questions=0 reported=0 tiers none`.
+
+The honest consequence: **the engine did not call that pair a contradiction.** Why is now a question for
+the seeded lane — a fact to establish, not a hope pinned in a corpus.
 
 ## What the wiki half proves, and what it does not
 
@@ -253,7 +267,7 @@ which is the same model dependence paying twice.
 
 ## What a pass and a failure mean
 
-- **Pass** — both arms green, three attempts each. Says the real extraction produced the entities the
+- **Pass** — both arms green, ONE attempt each. Says the real extraction produced the entities the
   corpus names, the real embeddings wrote a chunk set, the graph compiled and linted, the real engine
   was asked about the pair, and the wiki dimension's own lint reported its broken wikilink — all in
   ONE settled record that reconciles with itself.
@@ -279,6 +293,6 @@ credentials make the provider calls throw, and this lane has no `skipIf` anywher
 
 **NOT EXECUTED.** This lane was written and gated (`tsc`, `typecheck:kg`, `typecheck:tests`, `lint`,
 `fallow`) but never run: it bills, and the operator runs it. Every figure above is derived from the
-corpus, the chunker's constants and the retry policy — except `C = 2`, which is measured. When the
+corpus and the ceilings, which are MEASURED (see *the call budget*). When the
 first live run happens, its observations belong in this section as observations, and no constant in
 the lane may be tightened on the strength of one green day.

@@ -56,6 +56,41 @@ const ATTEMPTS = 3;
 /** The closed tier vocabulary every observed value must fall inside. */
 const THREATS: ReadonlySet<string> = new Set(["HIGH", "MEDIUM", "LOW"]);
 
+/**
+ * Count the decisions the engine actually makes, so "no finding" can be told apart from "never asked".
+ *
+ * The suite's whole claim is that the REAL engine was consulted about a pair this file seeded; a report
+ * with no findings is only evidence of a judgement if a request was made. The wrapper forwards to the
+ * real client and answers nothing of its own, exactly as `engine-graph-live.e2e.ts` does.
+ *
+ * @returns The runtime to hand the assessment, and a reader for its decision count.
+ */
+function countingRuntime(): {
+  readonly runtime: NonNullable<ReturnType<typeof contradictionRuntime>>;
+  readonly decisions: () => number;
+} {
+  const real = contradictionRuntime();
+  if (real === undefined) {
+    throw new Error(
+      "the contradiction runtime is unconfigured: TypeSafe System One (JEV) decision calls need " +
+        "TYPESAFE_API_KEY and LLMWIKI_CONTRADICTION_ENGINE=1 in this shell",
+    );
+  }
+  let decisions = 0;
+  return {
+    runtime: {
+      ...real,
+      client: {
+        decide: async (request) => {
+          decisions += 1;
+          return real.client.decide(request);
+        },
+      },
+    },
+    decisions: () => decisions,
+  };
+}
+
 /** The predicate both arms assert with. */
 const TYPE = "REQUIERE";
 
@@ -103,12 +138,13 @@ async function seed(fixture: KgAxisFixture, arm: (typeof ARMS)[number]): Promise
 async function assessArm(
   fixture: KgAxisFixture,
   entityIds: Map<string, string>,
-): Promise<{ tiers: readonly string[]; findings: number; status: string }> {
+): Promise<{ tiers: readonly string[]; findings: number; status: string; decisions: number }> {
+  const counted = countingRuntime();
   const report = await assessCommittedGraphChange({
     stackId: fixture.stackId,
     change: { entityIds, writtenRelationships: 2 },
     databaseUrl: "postgres://never-dialled-this-file-uses-the-fixture-runner",
-    runtime: contradictionRuntime(),
+    runtime: counted.runtime,
     run: createTransactionRunner(fixture.db),
   });
   if (report === undefined) throw new Error("the seam measured nothing: is the engine configured?");
@@ -116,6 +152,7 @@ async function assessArm(
   return {
     status: report.status,
     findings: report.findings.length,
+    decisions: counted.decisions(),
     tiers: [...new Set(report.findings.map((finding) => finding.threat))],
   };
 }
@@ -125,12 +162,15 @@ describe("the acceptance corpus against the REAL vendor (opt-in, billed)", () =>
     await withClient(freshDatabaseUrl(), async (client: Sql) => {
       const fixture = await kgAxisStack(client, "corpus-contradictory");
       const entityIds = await seed(fixture, CONTRADICTORY);
-      const observed: Array<{ tiers: readonly string[]; findings: number }> = [];
+      const observed: Array<{ tiers: readonly string[]; findings: number; decisions: number }> = [];
       for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
         const result = await assessArm(fixture, entityIds);
         observed.push(result);
         // PRINTED, never pinned: a remote model's tier is an observation, not an expectation.
         process.stderr.write(`[corpus] contradictory attempt ${String(attempt)}: ${JSON.stringify(result)}\n`);
+        // STRUCTURAL, on every attempt: the pair this file seeded WAS put to the engine. Without this
+        // line a report with no findings could equally mean retrieval found no candidate.
+        expect(result.decisions, "the engine was never asked about the seeded pair").toBeGreaterThanOrEqual(1);
         // STRUCTURAL, on every attempt: the vocabulary is closed whatever the model answered.
         expect(result.tiers.every((tier) => THREATS.has(tier))).toBe(true);
       }
@@ -146,6 +186,8 @@ describe("the acceptance corpus against the REAL vendor (opt-in, billed)", () =>
       for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
         const result = await assessArm(fixture, entityIds);
         process.stderr.write(`[corpus] compatible attempt ${String(attempt)}: ${JSON.stringify(result)}\n`);
+        // The pair WAS asked about, so this arm's silence is a judgement and not a retrieval miss.
+        expect(result.decisions, "the engine was never asked about the seeded pair").toBeGreaterThanOrEqual(1);
         // No floor either way: a compatible corpus that a model judges grave is an observation about
         // the model, and pinning it would be the coin toss the header quotes against.
         expect(result.tiers.every((tier) => THREATS.has(tier))).toBe(true);
