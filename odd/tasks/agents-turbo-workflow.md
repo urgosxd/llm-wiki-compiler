@@ -83,6 +83,10 @@ document only.
   reaching `main`. Form when it runs: a heading or section reference, never a line number —
   `AGENTS.md` §`Branch protection` and
   §`Iterating per package, and why the full suite is still the gate`.
+  The same commit must retire the clause it will falsify: `AGENTS.md`
+  §`Documentation is consult-only` says T2 and T3 *still point at* `AGENTS.md:211-222`, which
+  stops being true the moment they are repaired, so that sentence becomes the past history of
+  this exhibit rather than a present claim.
 
 ## Log
 
