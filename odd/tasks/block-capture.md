@@ -268,3 +268,17 @@ The Manager's decisive line, quoted so it is not softened by paraphrase:
 
 > "Lo que no se acepta es el estado intermedio: blocks: 0 cuando en realidad significa
 > 'nadie miró'."
+
+**L5 — `7f685f7e` is PUBLISHED, and its "do not merge" subject was a WIP marker, not a
+verdict.** `7f685f7e` is PUBLISHED on `origin/main` as of `e2f4c614`. Its subject, verbatim:
+
+```
+wip: capture fenced blocks in the source transaction (gates not green, do not merge)
+```
+
+That subject was a WIP marker written before the work was finished, **NOT a verdict about
+the merged commit**. The fenced-block work continued past it, and the commits that finished
+the work are `d456cbfc`, `43d11ba1`, `26462eb3`, `220410a1`, `953a02d6`, `e31c62a3`,
+`78e0d977`, `eccc63aa`, `82c6ca90`; its gates went green at `3268983f`. Amend and rebase
+are barred, so this correction goes forwards: this entry records how the published subject
+should be read. It does not restate, soften or delete any earlier entry.
