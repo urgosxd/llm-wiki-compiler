@@ -5,152 +5,60 @@
  *
  * ## Why every case queries the table
  *
- * The store's contract is about what a LATER reader finds, not about what this call
- * returned, and the two can disagree in exactly the ways that matter here: a write that
- * lands under a different occurrence, a removal that renumbers its neighbour, a marker
- * only set in a return value. So each case issues its own `select` against
- * `wiki.fenced_blocks` (and against `wiki.source_documents` for the marker) and asserts
- * the rows a reader would see.
+ * The store's contract is about what a LATER reader finds, not about what this call returned,
+ * and the two can disagree in exactly the ways that matter here: a write that lands under a
+ * different occurrence, a removal that renumbers its neighbour, a marker only set in a return
+ * value. So each case issues its own `select` and asserts the rows a reader would see.
+ *
+ * ## Why the queries live in a fixture module
+ *
+ * The seeding, the raw `select`s and the bodies the cases run against are shared by every
+ * case, and a second copy of that SQL would be a second definition of what the table keeps.
+ * They live in `test/fixtures/fenced-blocks-store-harness.ts`, which is not a `.test.ts` so
+ * the collector never treats it as a suite; this file keeps the CASES.
  *
  * ## Why the source row is seeded directly
  *
  * The block rows hang off `(stack_id, source_identity)` by foreign key, and this suite is
- * about the store, not about ingest: seeding the source lets every case call the capture
- * step any number of times without a second copy of ingest's rules in the way. The
- * wiring is covered by the existing source-ingest suites, which this task must leave
- * unchanged.
+ * about the store, not about ingest: seeding the source lets every case call the capture step
+ * any number of times without a second copy of ingest's rules in the way. The wiring is
+ * covered by the existing source-ingest suites, which this task must leave unchanged.
  *
  * ## Why a real database
  *
- * Occurrence assignment is only promised under a row lock, the key is enforced by a
- * unique constraint, and the marker is a real column: a stubbed handle would prove that
- * arguments reached a function. The harness is the one the neighbouring dimension suites
- * use (a migrated per-run database plus one Stack this file owns).
+ * Occurrence assignment is only promised under a row lock, the key is enforced by a unique
+ * constraint, and the marker is a real column: a stubbed handle would prove that arguments
+ * reached a function. The harness is the one the neighbouring dimension suites use (a
+ * migrated per-run database plus one Stack this file owns).
  */
-import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DatabaseHandle } from "@repo/foundation";
 import { provisionStack, wikiReachable } from "../../../../test/fixtures/stack-harness.js";
 import type { KgPostgresHarness } from "../../../../test/fixtures/kg-postgres.js";
-import { hashSourceContent, saveSourceDocument } from "../dimensions/wiki/source-documents-store.js";
+import {
+  JS_BLOCK,
+  LAST_REMOVED,
+  REAPPENDED,
+  SH_BLOCK,
+  SOURCE,
+  THREE_COPIES,
+  capture,
+  captureAndClassify,
+  capturedAt,
+  countCodeRows,
+  liveAndRecorded,
+  rowId,
+  storedBlocks,
+  storedRemovals,
+} from "../../../../test/fixtures/fenced-blocks-store-harness.js";
+import { saveSourceDocument } from "../dimensions/wiki/source-documents-store.js";
 import { parseFrontmatterStatus } from "./markdown.js";
 import { hashBlockBytes } from "./fenced-blocks.js";
 import { captureSourceBlocks } from "./fenced-blocks-store.js";
 
 /** The block table must exist for these cases to mean anything. */
 const harnessReachable = await wikiReachable("fenced-store");
-
-/** The source identity every case starts from. */
-const SOURCE = "https://fenced.test/1";
-
-/** A fence whose bytes must survive storage unchanged. */
-const JS_BLOCK = "```js\nconst answer = 42;\n```";
-
-/** A second, different fence, for cases that need two keys. */
-const SH_BLOCK = "```sh\npnpm test\n```";
-
-/** Three identical fences split by TWO distinguishable gaps, so a deletion names one block. */
-const THREE_COPIES = `${JS_BLOCK}\n\nfirst gap\n\n${JS_BLOCK}\n\nsecond gap\n\n${JS_BLOCK}`;
-
-/** The same body with its LAST block removed: occurrence 3 goes away, leaving a trailing hole. */
-const LAST_REMOVED = `${JS_BLOCK}\n\nfirst gap\n\n${JS_BLOCK}\n\nsecond gap`;
-
-/** `LAST_REMOVED` plus one NEW identical block: the reissue a recorded removal alone prevents. */
-const REAPPENDED = `${LAST_REMOVED}\n\nthird gap\n\n${JS_BLOCK}`;
-
-/**
- * One row as the table keeps it.
- *
- * A type alias rather than an interface on purpose: the driver's `execute` demands
- * `Record<string, unknown>`, and only an alias of an object type gets the implicit index
- * signature that satisfies it. An interface would need a hand-written index signature that
- * then also admits keys this table does not have.
- */
-type StoredBlock = {
-  content_hash: string;
-  occurrence: number;
-  position: number;
-  block: string;
-};
-
-/** Write the source row the block rows hang off, so the foreign key holds. */
-async function seedSource(harness: KgPostgresHarness, body: string): Promise<void> {
-  await harness.db.execute(sql`
-    insert into wiki.source_documents
-      (stack_id, source_identity, title, filename, content, content_hash, size_bytes)
-    values (${harness.stackId}, ${SOURCE}, 'Fenced', 'fenced.md', ${body}, ${hashSourceContent(body)}, ${body.length})
-  `);
-}
-
-/** Every block row this source holds, ordered so a comparison is a fact about the rows. */
-async function storedBlocks(harness: KgPostgresHarness): Promise<StoredBlock[]> {
-  const rows = await harness.db.execute<StoredBlock>(sql`
-    select content_hash, occurrence, position, block
-    from wiki.fenced_blocks
-    where stack_id = ${harness.stackId} and source_identity = ${SOURCE}
-    order by content_hash asc, occurrence asc
-  `);
-  return rows.map((row) => ({ ...row }));
-}
-
-/** The row id one key currently holds, so a case can tell an UPDATE from a delete+insert. */
-async function rowId(harness: KgPostgresHarness, contentHash: string, occurrence: number): Promise<string> {
-  const rows = await harness.db.execute<{ id: string }>(sql`
-    select id from wiki.fenced_blocks
-    where stack_id = ${harness.stackId} and source_identity = ${SOURCE}
-      and content_hash = ${contentHash} and occurrence = ${occurrence}
-  `);
-  return rows[0]!.id;
-}
-
-/** The capture marker as text, so a case can tell "measured" from "nobody looked". */
-async function capturedAt(harness: KgPostgresHarness): Promise<string | null> {
-  const rows = await harness.db.execute<{ at: string | null }>(sql`
-    select fenced_blocks_captured_at::text as at
-    from wiki.source_documents
-    where stack_id = ${harness.stackId} and source_identity = ${SOURCE}
-  `);
-  return rows[0]?.at ?? null;
-}
-
-/** One recorded removal as the removals table keeps it. */
-type RecordedRemoval = { content_hash: string; occurrence: number; removed_at: string };
-
-/** Every removal this source has recorded, ordered so a comparison is a fact about rows. */
-async function storedRemovals(harness: KgPostgresHarness): Promise<RecordedRemoval[]> {
-  const rows = await harness.db.execute<RecordedRemoval>(sql`
-    select content_hash, occurrence, removed_at::text as removed_at
-    from wiki.removed_fenced_blocks
-    where stack_id = ${harness.stackId} and source_identity = ${SOURCE}
-    order by content_hash asc, occurrence asc
-  `);
-  return rows.map((row) => ({ ...row }));
-}
-
-/** The keys that are BOTH live and recorded -- the state the record must make impossible. */
-async function liveAndRecorded(harness: KgPostgresHarness): Promise<string[]> {
-  const rows = await harness.db.execute<{ content_hash: string; occurrence: number }>(sql`
-    select live.content_hash, live.occurrence
-    from wiki.fenced_blocks live
-    join wiki.removed_fenced_blocks gone
-      on gone.stack_id = live.stack_id and gone.source_identity = live.source_identity
-     and gone.content_hash = live.content_hash and gone.occurrence = live.occurrence
-    where live.stack_id = ${harness.stackId} and live.source_identity = ${SOURCE}
-  `);
-  return rows.map((row) => `${row.content_hash}:${row.occurrence}`);
-}
-
-/**
- * Seed the source and capture one body in the same order ingest would.
- *
- * @param harness - The provisioned Stack.
- * @param body - Source body to store and capture.
- */
-async function capture(harness: KgPostgresHarness, body: string): Promise<void> {
-  await seedSource(harness, body);
-  await captureSourceBlocks(harness.db, harness.stackId, SOURCE, body);
-}
 
 describe.skipIf(!harnessReachable)("the fenced-block store", () => {
   let harness: KgPostgresHarness;
@@ -422,10 +330,8 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
   it("captures a body that is ONLY an untagged fence as exactly one row", async () => {
     // The opening line is three backticks and nothing else: no info string, no tag, no
     // language word. A recognizer that required an info string would store zero rows, so
-    // the single row below is the whole claim. D's `kind`/`lang` half has no column to
-    // assert against -- `wiki.fenced_blocks` carries no such column by design -- so the
-    // language question is answered by ABSENCE here, and the full-row `toEqual` is what
-    // keeps an extra column visible if one ever appears.
+    // the single row below is the whole claim, and the classification columns are asserted
+    // by the cases that follow.
     const body = "```\nconst answer = 42;\n```";
 
     await capture(harness, body);
@@ -437,5 +343,50 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect(rows).toEqual([
       { content_hash: hashBlockBytes(body), occurrence: 1, position: 0, block: body },
     ]);
+  });
+
+  it("classifies an untagged fence as code, with a NULL lang and never an empty string", async () => {
+    const body = "```\nconst answer = 42;\n```";
+
+    const row = await captureAndClassify(harness, body, "code");
+
+    // The absence of a tag is an ABSENT value, not a zero-length one: an empty string is a
+    // tag whose characters happen to be none, and no consumer can tell that from a real one
+    // unless this case refuses it.
+    expect(row.lang).toBeNull();
+    expect(row.lang).not.toBe("");
+  });
+
+  it("classifies a `mermaid` fence as a diagram and leaves it out of the code count", async () => {
+    const body = "```mermaid\ngraph TD;\n  a --> b;\n```";
+
+    const row = await captureAndClassify(harness, body, "diagram");
+
+    expect(row).toEqual({
+      content_hash: hashBlockBytes(body),
+      occurrence: 1,
+      kind: "diagram",
+      lang: "mermaid",
+    });
+    // The count is the half a per-row assertion cannot state: a classifier that wrote
+    // 'diagram' and ALSO left a code row for the same source would satisfy the row above.
+    expect(await countCodeRows(harness)).toBe(0);
+  });
+
+  it("stores the tag's exact characters while comparing it case-insensitively", async () => {
+    const body = "```Mermaid\ngraph TD;\n  a --> b;\n```";
+
+    const row = await captureAndClassify(harness, body, "diagram");
+
+    // Verbatim: the characters the author wrote, not the ones the comparison used.
+    expect(row.lang).toBe("Mermaid");
+  });
+
+  it("classifies a tagged non-mermaid fence as code and keeps the tag", async () => {
+    const body = "```js\nconst answer = 42;\n```";
+
+    const row = await captureAndClassify(harness, body, "code");
+
+    expect(row.lang).toBe("js");
   });
 });

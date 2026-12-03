@@ -397,11 +397,28 @@ create table if not exists wiki.fenced_blocks (
     -- The block's bytes, verbatim, because no later stage can reproduce them.
     block text not null,
 
+    -- What the block IS, from a closed set of two: 'diagram' for a `mermaid` fence and
+    -- 'code' for everything else, which is also the default because every row this
+    -- table already holds was captured as code. The set is enforced by
+    -- `valid_block_kind` below.
+    kind text not null default 'code',
+
+    -- The fence's language tag EXACTLY as the opening line wrote it, or NULL when the
+    -- opening line carried no tag. Deliberately nullable with no default: absence is
+    -- an absent value, and a default of '' would spell it with a zero-length tag no
+    -- reader could tell from a fence whose tag really was empty.
+    lang text,
+
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
 
     constraint valid_block_occurrence check (occurrence >= 1),
     constraint valid_block_position check (position >= 0),
+
+    -- The classification rule as a fact the database refuses to contradict, spelled
+    -- identically to `migration_wiki_fenced_blocks_classification.sql` so a migrated
+    -- and a fresh catalogue carry the same definition.
+    constraint valid_block_kind check (kind in ('code', 'diagram')),
 
     -- The identity itself, enforced by the database rather than by the store: one row
     -- per occurrence of one content hash within one source.

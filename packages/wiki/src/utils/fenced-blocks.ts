@@ -19,6 +19,8 @@
  */
 import { createHash } from "node:crypto";
 
+import { classifyFenceInfo } from "./fenced-block-classification.js";
+
 /** One captured fenced block, exactly as it appears in the source body. */
 export interface ExtractedBlock {
   /** Exact source slice: first fence character of the opening line through the last one of the closing line. */
@@ -27,6 +29,10 @@ export interface ExtractedBlock {
   contentHash: string;
   /** UTF-16 code-unit index of the opening fence's first character within the body. */
   position: number;
+  /** What the block is: `diagram` for a `mermaid` fence, `code` for every other fence. */
+  kind: "code" | "diagram";
+  /** The fence's tag EXACTLY as written, or null when the opening line carried none. */
+  lang: string | null;
 }
 
 /** A block row that is currently live for one source. */
@@ -220,7 +226,8 @@ function parseOpeningFence(line: string): OpeningFence | null {
   if (char === undefined || !FENCE_CHARS.includes(char)) return null;
   const length = countRun(line, column, char);
   if (length < FENCE_MIN_RUN) return null;
-  // Any remaining text is the info string; it never affects recognition.
+  // Any remaining text is the info string. It never affects RECOGNITION -- the fence is a
+  // fence whatever it says -- and it is the only input to the block's classification.
   return { char, length, column };
 }
 
@@ -272,7 +279,10 @@ function buildExtractedBlock(
   const start = openingLine.start + opening.column;
   const end = closingLine.start + closing.column + closing.length;
   const block = body.slice(start, end);
-  return { block, contentHash: hashBlockBytes(block), position: start };
+  // Only `block`, `contentHash` and `position` come from the fence BYTES; `kind` and `lang`
+  // come from the opening line's info string and alter neither of them.
+  const classification = classifyFenceInfo(openingLine.text.slice(opening.column + opening.length));
+  return { block, contentHash: hashBlockBytes(block), position: start, ...classification };
 }
 
 /**

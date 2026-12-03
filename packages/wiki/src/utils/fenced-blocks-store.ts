@@ -179,14 +179,20 @@ async function readHighestAssigned(
  * Apply one planned write: update the row it reuses, or insert the occurrence it was given.
  *
  * A reused occurrence must NOT change -- it is part of the key -- so the update moves the
- * position and the text only. A fresh occurrence is inserted with the number the planner
- * assigned, and no `on conflict` clause is added: a collision here is the invariant
- * failing, and the constraint is meant to say so loudly.
+ * position and the text only. `kind` and `lang` are written on the update as well, which is
+ * belt and braces rather than a behaviour change: a reused row matched this block by content
+ * hash, so its bytes are identical and its opening fence states the same tag, which means the
+ * classification it already holds IS the one this write sets. Writing both keeps a row whose
+ * classification somehow drifted from keeping a stale one behind byte-identical text.
+ *
+ * A fresh occurrence is inserted with the number the planner assigned, and no `on conflict`
+ * clause is added: a collision here is the invariant failing, and the constraint is meant to
+ * say so loudly.
  *
  * @param tx - Bound transaction handle.
  * @param stackId - Stack that owns the source.
  * @param sourceIdentity - Source identity the block rows hang off.
- * @param write - The block, its occurrence, and whether the row already exists.
+ * @param write - The block, its occurrence, its classification, and whether the row exists.
  */
 async function applyWrite(
   tx: DatabaseHandle,
@@ -197,7 +203,8 @@ async function applyWrite(
   if (write.reused) {
     await tx.execute(sql`
       update wiki.fenced_blocks
-      set position = ${write.position}, block = ${write.block}, updated_at = now()
+      set position = ${write.position}, block = ${write.block},
+          kind = ${write.kind}, lang = ${write.lang}, updated_at = now()
       where stack_id = ${stackId} and source_identity = ${sourceIdentity}
         and content_hash = ${write.contentHash} and occurrence = ${write.occurrence}
     `);
@@ -205,9 +212,10 @@ async function applyWrite(
   }
   await tx.execute(sql`
     insert into wiki.fenced_blocks
-      (stack_id, source_identity, content_hash, occurrence, position, block)
+      (stack_id, source_identity, content_hash, occurrence, position, block, kind, lang)
     values (${stackId}, ${sourceIdentity}, ${write.contentHash},
-            ${write.occurrence}, ${write.position}, ${write.block})
+            ${write.occurrence}, ${write.position}, ${write.block},
+            ${write.kind}, ${write.lang})
   `);
 }
 

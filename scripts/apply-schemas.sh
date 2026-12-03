@@ -205,6 +205,14 @@ readonly SCHEMA_FILES=(
   # table the removal cannot record into is a deletion that reissues its number, which is the
   # exact defect this file exists to end.
   "packages/wiki/src/dimensions/wiki/migration_wiki_removed_fenced_blocks.sql"
+  # The classification of a captured block: `kind` ('code' or 'diagram', defaulting to 'code'
+  # so every row a database already holds keeps the only value true of it) and `lang` (the
+  # fence's tag verbatim, nullable, never ''). It alters `wiki.fenced_blocks`, which the two
+  # files above create, and creates nothing of its own -- and it is ALSO mirrored into
+  # `wiki/schema.sql`, which is what a fresh volume actually executes. Registered rather than
+  # mirrored-only because an operator file the runner never applies is a deployment whose
+  # blocks carry no classification at all, which the store then cannot write.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_fenced_blocks_classification.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_compile_config.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_graph.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_candidates.sql"
