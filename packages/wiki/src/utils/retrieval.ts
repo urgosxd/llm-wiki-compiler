@@ -19,6 +19,7 @@ import {
   CHUNK_MIN_CHARS,
   CHUNK_TARGET_CHARS,
 } from "./constants.js";
+import { stripFencedBlocks } from "./fenced-blocks.js";
 
 /** Stable content hash used to detect chunk-level changes between runs. */
 export function hashChunkText(text: string): string {
@@ -31,11 +32,28 @@ export function hashChunkText(text: string): string {
  * chunk so we never emit a tiny dangling piece. Paragraphs longer than
  * CHUNK_MAX_CHARS are sentence-split before being added.
  *
+ * FENCED BLOCKS ARE DROPPED FIRST, AND THIS IS THE ONE SEAM WHERE THAT HAPPENS. A page body
+ * carries its fenced blocks (`wiki.pages.body` is both what capture extracts from and what
+ * this function splits), so splitting it unchanged hands a model a block mutilated by
+ * paragraph trim and by `hardCut`: neither the page nor the block. Stripping before the split
+ * means a chunk cannot carry block text at all, so page retrieval has nothing to filter.
+ *
+ * ONE SEAM SO THERE IS ONE SET OF BYTES. Every side of the store's staleness check derives
+ * from this function: the chunk text and its `contentHash` (`embeddings-collect.ts`), the live
+ * `chunkHashes` recomputed from the page (`page-registry.ts`, `page-registry-source.ts`), and
+ * the text a hit is rehydrated with (`embeddings-load.ts`). Stripping here keeps all of them on
+ * the same bytes, so a page that had fences re-embeds once and is stable afterwards.
+ *
+ * AN UNCLOSED FENCE IS KEPT AS ORDINARY TEXT (`keep-as-text`), matching `extractFencedBlocks`,
+ * which already treats an unclosed fence as not a block. The default reading,
+ * `drop-remainder`, would truncate model-visible text on any malformed page body, and page
+ * bodies are model output. See `UnterminatedFencePolicy` in `./fenced-blocks.ts`.
+ *
  * @param body - Raw page body (frontmatter already stripped).
  * @returns Ordered chunk strings; empty array when body has no usable text.
  */
 export function splitIntoChunks(body: string): string[] {
-  const paragraphs = extractParagraphs(body);
+  const paragraphs = extractParagraphs(stripFencedBlocks(body, "keep-as-text"));
   if (paragraphs.length === 0) return [];
 
   const chunks: string[] = [];

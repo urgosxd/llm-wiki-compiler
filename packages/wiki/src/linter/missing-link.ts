@@ -52,6 +52,7 @@
 
 import path from "node:path";
 import { parseFrontmatter } from "../utils/markdown.js";
+import { stripFencedBlocks } from "../utils/fenced-blocks.js";
 import { WIKILINK_PATTERN } from "./rules.js";
 import { findMatchesInContent, readLintPages, type PageScope } from "./rules-shared.js";
 import { linkTargetSlug, pageSlug } from "./link-resolution.js";
@@ -112,74 +113,21 @@ const MISSING_LINK_POPULATION_LABEL =
   "category, so a leftover file in the retired wiki/queries directory is not a page and is " +
   "counted nowhere)";
 
-/** A line that could open or close a code fence: up to three spaces, then three or more. */
-const FENCE_MARKER = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
-
-/** A code fence that is currently open, and what will close it. */
-interface OpenFence {
-  /** The fence character: a backtick or a tilde. */
-  readonly char: string;
-  /** How many of that character opened it; a shorter run inside cannot close it. */
-  readonly length: number;
-}
-
-/**
- * Whether a marker line closes the fence that is open.
- *
- * The character must match — a tilde fence is not closed by backticks — and the run must be
- * at least as long as the one that opened it, so a nested longer fence stays content. The
- * tail must be blank: a closing fence carries no info string, and reading `` ```ts `` inside
- * a fence as its end would reopen the prose early and resume matching inside the code.
- *
- * @param marker - The marker line's capture: run first, tail second.
- * @param open - The fence currently open.
- * @returns True when this line ends the open fence.
- */
-function closesFence(marker: RegExpExecArray, open: OpenFence): boolean {
-  return marker[1][0] === open.char && marker[1].length >= open.length &&
-    marker[2].trim() === "";
-}
-
-/**
- * The body with every fenced code block removed.
- *
- * Pure, line-oriented and deliberately small: a fence becomes invisible NOT because it is
- * reformatted but because it is never copied into the result, so nothing downstream can read
- * a name out of it. An unterminated fence runs to the end of the text, which is what the
- * markdown it imitates does — inventing a close nobody wrote would resume matching inside a
- * block that never ended.
- *
- * @param body - Markdown with the frontmatter block already removed.
- * @returns The same markdown minus its fenced blocks.
- */
-function stripFencedBlocks(body: string): string {
-  const kept: string[] = [];
-  let open: OpenFence | undefined;
-  for (const line of body.split("\n")) {
-    const marker = FENCE_MARKER.exec(line);
-    if (open === undefined) {
-      if (marker === null) kept.push(line);
-      else open = { char: marker[1][0], length: marker[1].length };
-      continue;
-    }
-    if (marker !== null && closesFence(marker, open)) open = undefined;
-  }
-  return kept.join("\n");
-}
-
 /**
  * The text of one page a concept name may be matched in — both exclusions applied.
  *
  * The frontmatter half is `parseFrontmatter`'s job, not a second YAML reader: it is the parse
  * the rest of the linter already trusts, and `linter/corpus.ts` rebuilds row-backed pages
  * with `buildFrontmatter` precisely so this parse answers the same for a row as for a file.
- * Only the fence half is new, and it lives in one pure helper.
+ * Only the fence half is a helper of its own, `stripFencedBlocks` in `../utils/fenced-blocks.js`:
+ * the ONE fence stripper in the tree, so a page chunker that needs fence-free text imports it
+ * instead of growing a second stripper that drifts by one rule.
  *
  * @param content - The page's full markdown, frontmatter block included.
  * @returns The prose a name may be matched in, normalized by the CALLER, not here.
  */
 export function searchableText(content: string): string {
-  return stripFencedBlocks(parseFrontmatter(content).body);
+  return stripFencedBlocks(parseFrontmatter(content).body, "drop-remainder");
 }
 
 /**
