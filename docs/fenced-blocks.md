@@ -56,6 +56,7 @@ THE FIVE IDENTITY PINS (the contract for the key):
   4 inserting an IDENTICAL block → a new key at max+1, no live key changes
   5 one content_hash with two live occurrences → two keys, each pointing at its position
 ```
+**The key contract of phase 1 has NO CONSUMER until phase 2** -- nothing reads an occurrence, a kind or a removal record yet -- so a regression in occurrence assignment would be **silent in production**. The property pins are the only protection there is, which is why the pins are the deliverable and the passing tests are not.
 
 Pin 1 is recompile stability. Pin 2 is the one that separates identity from counting: a
 keyed identity that renumbers when a neighbour disappears is an offset, not a key. Pin 3
