@@ -217,6 +217,12 @@ export interface TypeOnlyDependentAnnotation {
  */
 export const TYPE_ONLY_DEPENDENTS: readonly TypeOnlyDependentAnnotation[] = [
   {
+    testFile: "test/fixtures/settled-record/settled-record-contract.test.ts",
+    packageName: "@repo/wiki",
+    reason:
+      "the only wiki edge is `import type { IngestJob } from `packages/wiki/src/services/ingest/jobs/types.js` (line 28), while every runtime import is `./normalise-settled-record.js` in `test/fixtures`, so the file is `meta` and no wiki selection ever executes it",
+  },
+  {
     testFile: "test/provenance-metadata-shape.test.ts",
     packageName: "@repo/wiki",
     reason: "asserts the provenance field shape at the type level; every wiki import is `import type`",

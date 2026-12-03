@@ -141,6 +141,15 @@ const FROZEN_ORPHANS: readonly string[] = [
   "test/pnpm-migration-wiring.test.ts",
   "test/provenance-metadata-shape.test.ts",
   "test/query-candidate-id-absent.test.ts",
+  // LEGITIMATELY ORPHAN, investigated not pasted: added by e2f4c614 as the union pin over
+  // scripts/apply-schemas.sh, which it reads as TEXT through readFileSync/statSync under
+  // path. It imports no repo module - only node:fs, node:path and vitest - and its subject is
+  // a `.sh` file that no module imports, so the related-file route cannot reach it either:
+  // `vitest related scripts/apply-schemas.sh` selects ZERO files, because the runner's related
+  // mode resolves importers of a module and a shell script has none. So no @repo/* package
+  // filter can ever select it and it runs in the full suite only. There is nothing to fix; a
+  // test written this way lands here by construction.
+  "test/schema/merge-union-registry.test.ts",
   // LEGITIMATELY ORPHAN, investigated not pasted: this file imports no repo module - only
   // node:fs, node:path, node:url and vitest - and reads scripts/apply-schemas.sh as TEXT to
   // derive the tenant-table population, so no @repo/* package filter can select it and it runs

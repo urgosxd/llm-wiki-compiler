@@ -60,8 +60,9 @@ function wikiPairs(): TypeOnlyPair[] {
  * the other direction.
  */
 const WIKI_NOTICE =
-  "package-tasks: @repo/wiki has 4 derived type-only dependent test(s) this selection cannot " +
-  "observe (test/provenance-metadata-shape.test.ts, test/query-candidate-id-absent.test.ts, " +
+  "package-tasks: @repo/wiki has 5 derived type-only dependent test(s) this selection cannot " +
+  "observe (test/fixtures/settled-record/settled-record-contract.test.ts, " +
+  "test/provenance-metadata-shape.test.ts, test/query-candidate-id-absent.test.ts, " +
   "test/sdk/published-dimensions-port.test.ts, test/viewer-sidebar.test.ts); " +
   "root `typecheck:tests` is the covering tier for that type-only edge\n";
 
