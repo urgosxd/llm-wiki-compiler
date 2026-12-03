@@ -240,6 +240,14 @@ describe("the terminal state of the compile a DELETE enqueues (S3, S5)", () => {
     const compile = await deleteAndSettle(world, ALFA_FILE, true);
     // A (S5): the page derived from the retracted identity is marked, and the listing surfaces it.
     expect(await orphanedPages(world)).toContain(ALFA_SLUG);
+    // The whole terminal tuple, EXACT — the same contract case 2 pins for its own sentence. The
+    // message can only be this one if the run really marked this page, so the value pins both the
+    // derivation and the page set; `progress` is null because a run reports counts, not a ratio.
+    expect(compile.status).toBe("succeeded");
+    expect(compile.message).toBe(
+      "Reconciled the wiki after the source was deleted: orphaned alfa.md.",
+    );
+    expect(compile.progress).toBeNull();
     // B (S5): the terminal tuple describes what the run did.
     // (a) `detect_changes` is the stage the job was CREATED with, never one it stopped at.
     expect(compile.stage).not.toBe("detect_changes");

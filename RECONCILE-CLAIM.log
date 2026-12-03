@@ -288,3 +288,96 @@ through that same mapping.
 7. `fallow audit --gate new-only` -> `✓ No issues in 13 changed files`.
 
 Full suite: NOT run — CI is the gate of record.
+
+## INDEPENDENT VERIFICATION — base commit run (verbatim, from the verifier)
+
+**Attribution: this section is an INDEPENDENT run by the `verify-reconcile-claim` agent, not my own
+observation.** It extracted `cd028b34` with `git archive` into a scratch directory (no `git worktree`)
+and ran this suite's test file against BASE code. Without installing or patching anything, it obtained:
+
+- base run of `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`: **exit 1,
+  2 failed**, and BOTH cases printed the incident tuple, verbatim:
+
+```
+stage=detect_changes status=succeeded message=Reconciled the wiki after the source was deleted. progress=null
+stage=detect_changes status=succeeded message=Reconciled the wiki after the source was deleted. progress=null
+```
+
+- case 1 failed at `expect(compile.stage).not.toBe("detect_changes")`, which means **the A assertion
+  ABOVE it PASSED at base** — `expect(await orphanedPages(world)).toContain("alfa")` through
+  `wiki_status`: the page was already MARKED while the job said `detect_changes` and the generic
+  sentence. That is the verifier's own observation of A being true at base, not a reading of the code.
+- the same scratch run measured the case-2 shape, so the incident's tuple is reproduced on the marked
+  branch too, not only by the `compile:false` pin.
+- differential, base vs HEAD, for the code this change shares with the ordinary ingest compile
+  reporter: `test/ingest-compile-detail.test.ts` (compile stage/detail reporter) and the four
+  `ingest-job-*` reporter suites (`-dimensions`, `-per-dimension-steps`, `-durable-settle`,
+  `-contradictions`) are **behaviourally identical** — base 5 passed / exit 0 vs HEAD 5 passed /
+  exit 0 for the named suite, and base 32 passed / 4 files / exit 0 vs HEAD 32 passed / 4 files /
+  exit 0 for the reporter suites, with per-file ✓ counts and `stdout |` headers identical after sort
+  (only temp paths, ports and line order differ). No regression.
+- deviation the verifier recorded: `pnpm exec vitest` refused in the base copy (its `prepare` script
+  needs a git work tree), so both trees ran `./node_modules/.bin/vitest run` — same binary, same args.
+
+### Advisories the verifier raised, which this task REPORTS and does not fix
+
+1. `packages/api/src/host/api.ts` spreads the whole `CompileResult` into the `/api/ingest` and
+   `/api/compile` payloads, so `orphanedPages` is an ADDITIVE key there whenever a deletion marked
+   pages. The payload pins were located and run (see T5 below): all pass, so the key stays — but no
+   pin reaches a run that marks pages, so nothing pins its absence/presence in those two payloads.
+2. `finalizeNothingToCompile` can still mark frozen pages through
+   `reconcileOwnerlessFrozen`/`orphanUnownedFrozenPages` while `orphanedPages` stays absent, so the
+   nothing-branch sentence can under-report. It never claims `Reconciled`, which is the defect this
+   branch exists to close.
+3. `expect(compile.stage).not.toBe("detect_changes")` is structurally anchored by the observer's
+   exhaustive `TIMED_STAGE_TO_JOB_STAGE` mapping but is not itself an exact-value pin.
+
+## T5 — closing items
+
+### T5.1 — the additive key in two public payloads
+
+Payload/document pin files located and RUN (no edits made to any pin):
+
+- `packages/api/src/host/compile-dimension-report.test.ts` — pins `/api/compile`'s response key SET
+  (`expect(Object.keys(body).sort()).toEqual(PINNED_KEYS)`); exit `0`.
+- `packages/api/src/host/api-ingest-retraction.test.ts` — pins `/api/ingest`'s retraction body key set
+  (`["compiled","retraction"]`) and the ordinary ingest's shape; exit `0`.
+- `packages/api/src/host/compile-report.test.ts`, `api-endpoints.test.ts`, `api-lint.test.ts`; exit `0`.
+- the ingest OpenAPI document pin, `packages/api/src/parity/openapi-ingest/` (9 files incl.
+  `route-coverage.test.ts`, `state-pins.test.ts`, `request-pins.test.ts`); exit `0`.
+
+Combined run: **14 files, 81 tests, exit 0**. The key therefore STAYS: the additive member is legal
+under every existing pin. Note for the record: those pins pass because none of them exercises a run
+that MARKS pages, so the key's presence in those two payloads remains unpinned (advisory 1 above).
+
+### T5.2 — the deliverable test now pins the whole terminal tuple
+
+Case 1 asserts, after the A half: `compile.status` is `succeeded`, `compile.message` is EXACTLY
+`Reconciled the wiki after the source was deleted: orphaned alfa.md.`, and `compile.progress` is
+`null` — the same kind of exact pin case 2 already had for its own sentence.
+
+GREEN re-observed (exit `0`, 2 tests):
+
+```
+stage=embeddings status=succeeded message=Reconciled the wiki after the source was deleted: orphaned alfa.md. progress=null
+stage=embeddings status=succeeded message=Nothing to mark: no page lost its last source, so the wiki already matched the removal. progress=null
+```
+
+### T5.3 — verifier scratch removed
+
+`/tmp/verify-rc-dOzX5U`, `/tmp/verify-rc-scratch-path.txt`, `/tmp/verify-rc-tsc.log`,
+`/tmp/verify-rc-lint.log` deleted; `ls -d /tmp/verify-rc*` answers nothing and
+`git worktree list | grep verify-rc` is empty. `git status --short` shows only this task's own edits.
+
+### T5 checks (each with its scope)
+
+1. `pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`
+   — scope: this feature's two cases. exit `0` (2 passed).
+2. `pnpm exec vitest run packages/api/src/parity/openapi-ingest/ packages/api/src/host/compile-dimension-report.test.ts packages/api/src/host/compile-report.test.ts packages/api/src/host/api-endpoints.test.ts packages/api/src/host/api-ingest-retraction.test.ts packages/api/src/host/api-lint.test.ts`
+   — scope: the payload pins and the ingest OpenAPI document pin. exit `0` (14 files, 81 tests).
+3. `pnpm exec tsc --noEmit` — scope: whole workspace. exit `0`.
+4. `pnpm run lint` — scope: the ESLint ratchet (2363 files, 550 baseline, no regression). exit `0`.
+5. `./node_modules/.bin/fallow --root . audit --gate new-only` — scope: duplication/dead-code on the
+   changeset. exit `0` ("No issues in 13 changed files").
+
+Full suite: NOT run — CI is the gate of record.

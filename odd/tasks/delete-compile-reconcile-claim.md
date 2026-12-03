@@ -34,6 +34,7 @@ T1 Feature document and RECONCILE-CLAIM.log skeleton. S1-S6. route: worker. comm
 T2 RED test `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`. S5. route: worker. commit: 7ad1055b (RED observed before the fix; output verbatim in RECONCILE-CLAIM.log).
 T3 Fix: pass the compile job observer and derive the terminal message from what the run actually did. S3, S4. route: worker. commit: 7ad1055b.
 T4 Checks (`tsc --noEmit`, `pnpm run lint`, focused test), fill the log, commit. S6. route: worker. commit: 7ad1055b (behavior, tests and log); the task lines recorded here ride the docs slice after it.
+T5 Close the four review items: run the payload/OpenAPI pins (the additive `orphanedPages` key stays), pin the whole terminal tuple in case 1, remove the verifier's scratch, and record the independent verification. S1, S3, S5, S6. route: worker. commit: this slice.
 
 ## Log
 
@@ -58,3 +59,19 @@ L2 — Owner decisions taken while delivering T3/T4:
   from `api-source-retraction-both-dimensions.test.ts`.
 - Evidence, before/after tuples and every check: `RECONCILE-CLAIM.log`. Full suite not run — CI is the
   gate of record. No push.
+
+L3 — T5, after independent verification (`verify-reconcile-claim`):
+
+- Verification CONFIRMED A and reproduced S1 itself: on base code the new file fails 2/2 printing
+  `stage=detect_changes status=succeeded message=Reconciled the wiki after the source was deleted.
+  progress=null`, while the A assertion above the failing one PASSED — the page was already marked
+  at base. It also found the shared ingest compile reporter behaviourally identical base vs HEAD
+  (`test/ingest-compile-detail.test.ts` and four `ingest-job-*` suites).
+- The additive `orphanedPages` key in `/api/ingest` and `/api/compile` was adjudicated by RUNNING the
+  pins: 14 files / 81 tests, exit 0, so the key STAYS. No pin was edited.
+- TWO ADVISORIES ARE REPORTED, NOT FIXED: (i) `finalizeNothingToCompile` can still mark frozen pages
+  via `reconcileOwnerlessFrozen`/`orphanUnownedFrozenPages` while `orphanedPages` stays absent, so the
+  nothing-branch sentence can under-report (it never claims `Reconciled`); (ii) no pin exercises a run
+  that marks pages, so the key set of those two HTTP payloads remains unpinned, and
+  `expect(compile.stage).not.toBe("detect_changes")` is structurally anchored by the observer's
+  exhaustive mapping but is not itself an exact-value pin.
