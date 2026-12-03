@@ -6,11 +6,11 @@ A knowledge compiler. Raw sources in, interlinked wiki out, reached through the 
 
 ### Code Style & Standards
 
-- Code files (TypeScript, Python, JavaScript, shell, SQL) must be smaller than 400 lines excluding comments. Once 400 is exceeded, initiate a refactor. **Markdown and other prose/config files (`.md`, `.mdx`, `.yaml`, `.json`, `.toml`) are exempt** — long planning documents, roadmaps, and reference catalogs are allowed to grow as substance requires. Enforced by `pnpm run lint`, which runs in CI.
+- Code files (TypeScript, Python, JavaScript, shell, SQL) must be smaller than 400 lines excluding comments. Once 400 is exceeded, initiate a refactor. **Markdown and other prose/config files (`.md`, `.mdx`, `.yaml`, `.json`, `.toml`) are exempt** — long planning documents, roadmaps, and reference catalogs are allowed to grow as substance requires. Enforced by `pnpm run lint`, the step `build-and-test` declares (see "Branch protection" for why a declared check is not a running one).
 - Functions must be smaller than 40 lines excluding comments and the catch/finally blocks of try/catch sections. If a function exceeds that, refactor it. Enforced by the same `pnpm run lint` rule.
 - test files must be smaller than 400 lines excluding comments. Once 400 is exceeded, split the tests into multiple files. Same 400-line limit, enforced by `pnpm run lint`.
 - tests must be smaller than 40 lines excluding comments and the catch/finally blocks of try/catch sections. If a test exceeds that, refactor it, or separate it into multiple tests. Same 40-line limit, enforced by `pnpm run lint`.
-- Use TypeScript with proper types — avoid `any`. Enforced by `pnpm run lint` in CI; today's occurrences are frozen in `eslint-baseline.json` and only new ones fail.
+- Use TypeScript with proper types — avoid `any`. Enforced by `pnpm run lint`, the `build-and-test` step (see "Branch protection"); today's occurrences are frozen in `eslint-baseline.json` and only new ones fail.
 
 
 ### clean code rules
@@ -60,7 +60,9 @@ install above is the whole fix, because the lockfile is what the tree must match
 
 ### Test Execution Policy
 
-The full suite takes ~9 minutes and belongs to CI. For its current size run
+The full suite takes ~9 minutes, and CI does not currently run it for you: its
+trigger is declared, but no workflow run has been created since `2026-11-29T21:44:01Z`
+(see "Branch protection"). For its current size run
 `git ls-files '*.test.ts' | wc -l` — a baked count goes stale the moment someone
 adds a test, so this file does not carry one. Run the tests your change can
 actually affect; do not wait for the whole suite while iterating.
@@ -74,8 +76,8 @@ actually affect; do not wait for the whole suite while iterating.
    (`package.json`, `pnpm-lock.yaml`, `vitest.config.ts`, `tsconfig*.json`, or
    anything under `scripts/`), narrowing there would be a false negative, so it
    resolves the scope to the full unit tier and then declines to run it — that
-   tier is a subset of what the CI gate already runs, and running it here pays for
-   the same files twice. It prints
+   tier is a subset of what the root `//#test` gate covers, and running it here pays
+   for the same files twice. It prints
    ```text
    affected: scope resolves to the full unit tier; run what CI runs instead:
      PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec turbo run test --filter=//
@@ -84,7 +86,7 @@ actually affect; do not wait for the whole suite while iterating.
    on stderr and exits `78`. It exits `69` when the change set cannot be
    computed at all (no `origin/main` or `upstream/main`, or a failed
    merge-base); exit `0` is reserved for a computation that succeeded and found
-   nothing relevant. A `78` means run what CI runs:
+   nothing relevant. A `78` means run the root `//#test` gate by hand:
    `PATH="$HOME/.nvm/versions/node/v24.21.0/bin:$PATH" corepack pnpm exec turbo run test --filter=//`
    — the root task `//#test`, and the only task that can see a `scripts/`
    change: that directory is one of `TEST_ROOTS` in `scripts/test-partition.ts`
@@ -94,15 +96,21 @@ actually affect; do not wait for the whole suite while iterating.
    configuration `turbo.json` records as having silently stripped
    `DATABASE_URL` and its two siblings at exit `0` before
    `globalPassThroughEnv` named them — which leaves a green bare run as evidence
-   about a different configuration from the one CI gates on. Assert the
+   about a different configuration from the one the gate of record runs. Assert the
    population, not the exit code: that form once exited `127` having executed
    nothing, so read the file and test counts from its own summary, confirm
    neither is `0`, and check the run reports `1 successful`, since a stripped
    environment exits `0` too.
 3. **`pnpm test`** — the exhaustive run. Required only when your change is
    cross-cutting, when you suspect a coupling the related-selection cannot see,
-   or before opening a pull request. CI runs it on every push and pull request,
-   and that is the gate of record.
+   or before opening a pull request. The gate of record is that run made **by hand**
+   and recorded with the commit sha it ran against and the counts it reported —
+   measured at `8a445adb`: 1267 files, 8849 tests, 0 failed, 4 skipped, live
+   `pgvector:pg16`, schema replayed, turbo `1 successful`. CI does not currently
+   make that run for you: three pushes to `main` — `e2f4c614`, `ea66ed66`,
+   `8a445adb` — produced `check-runs` with `"total_count": 0`, and no run has been
+   created since `2026-11-29T21:44:01Z`. The measured detail, and the one question
+   it leaves open, are in "Branch protection".
 
 Never claim a task complete on the strength of a partial run without saying which
 scope you ran. Report the scope and the result together.
@@ -158,7 +166,7 @@ selector collects either of them** — not `vitest run`, not `test:unit`, not
 UNVERIFIED in every run that does not invoke them by hand, and a run without its
 credentials is refused by the preflight rather than quietly skipped.
 **CI must never be given `TYPESAFE_API_KEY`.** A CI run holding a real credential
-would pay the vendor on every push and make the suite non-deterministic — an
+would pay the vendor on every run it makes and make the suite non-deterministic — an
 assertion whose result depends on a remote model's answer today cannot be a gate —
 which is exactly what the "no external services" rule above protects. The operator
 reference is `docs/vendor-integration-tests.md`.
@@ -196,10 +204,12 @@ the filtered package's tasks — no task declares a `^test` edge, so
 is protected by `"concurrency": "1"` in `turbo.json`, a concurrency constraint of one
 task at a time rather than a dependency edge.
 
-**The gate of record is still the full suite, in CI and before a PR**:
-`turbo run test --filter=//`. A selective run is a local iteration affordance and
-never a gate: a gate that runs a different set depending on which files you happened
-to touch stops being a record of anything.
+**The gate of record is still the full suite, run by hand and before a PR**:
+`turbo run test --filter=//`, printed with the commit sha it ran against and the
+counts it reported — measured at `8a445adb`: 1267 files, 8849 tests, 0 failed,
+4 skipped, live `pgvector:pg16`, schema replayed, turbo `1 successful`. A selective
+run is a local iteration affordance and never a gate: a gate that runs a different
+set depending on which files you happened to touch stops being a record of anything.
 
 Four properties of that selection are worth knowing before you trust it:
 
@@ -296,11 +306,30 @@ will not find the literal — the graph is the caller now, not because the rule 
 `GET /repos/urgosxd/llm-wiki-compiler/branches/main` returns `"protected": false`
 with `"protection": {"enabled": false, "required_status_checks":
 {"enforcement_level": "off", "contexts": []}}`. Nothing at the GitHub level refuses
-a merge. The checks described below exist and run on every push and pull request,
-but they are **advisory**: a red one does not stop a merge, and reading them before
-merging is a human responsibility rather than an enforced gate. Branch protection is
-a **missing control**, not an existing one — and if it is ever turned on, these are
-the check names it must require.
+a merge. The checks described below are declared, but they are **advisory** twice
+over: they are not currently being created at all (next paragraph), and a red one
+would not stop a merge even if one appeared, so reading them before merging is a
+human responsibility rather than an enforced gate. Branch protection is a **missing
+control**, not an existing one — and if it is ever turned on, these are the check
+names it must require.
+
+**The checks are declared and not running — measured at `8a445adb` (2026-12-03).**
+The trigger is not the defect: `ci.yml` and `typecheck-tests.yml` both carry
+`on: push: branches: [main]` and the same for `pull_request`, with no `paths:`
+narrowing, and all three workflows report state `"active"` — this is not a disabled
+workflow. Run creation is what stopped: the last run was created at
+`2026-11-29T21:44:01Z` and none has been created since. Three pushes to `main` —
+`e2f4c614`, `ea66ed66`, `8a445adb` — created zero runs:
+`GET /repos/urgosxd/llm-wiki-compiler/commits/<sha>/check-runs` returns
+`{"total_count": 0, "check_runs": []}` for each. The observable history is 28 runs
+across 14 commits: 27 failure, 1 success. That single success (id `44049361379`,
+`ef6cc674`, `2026-11-17T08:44:49Z`) is half of a split result — its paired
+`Test type-check` run **failed** on the same commit at the same time — so a green
+history entry is not, here, evidence of a passing suite. The gate of record is
+therefore the full suite run by hand and printed with its sha and counts:
+`8a445adb`, 1267 files, 8849 tests, 0 failed, 4 skipped, live `pgvector:pg16`,
+schema replayed, turbo `1 successful`. Whether run creation was disabled on the
+GitHub side has **not** been established, and only the Actions tab can answer it.
 
 The three are `build-and-test (24)`, `codebase-health` and `test-typecheck`. Two
 mechanical facts make the first of them easy to break by accident:
