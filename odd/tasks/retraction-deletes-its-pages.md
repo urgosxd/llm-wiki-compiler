@@ -4,7 +4,14 @@ Base `781f737f` (`test/by-id-delete-regression-pins`), branch `feat/retraction-d
 
 ## Specs
 
-S1 — The action changes; the reach does not. On retraction, delete the pages whose owning source is the retracted identity: the same population `markOrphaned` (`packages/wiki/src/compiler/orphan.ts`) already visits, driven from `compiler/index.ts` over `buckets.deleted`. Do not widen the reach. Only the action changes, from flag to removal. Both halves must go: the row in `wiki.pages` AND the `.md` artifact. The order of the two removals is stated in the code with the reason the intermediate state is not observable from a named surface; a row-first order is only admissible with evidence that page reads resolve the row and not the artifact.
+S1 — The action changes; the reach is NARROWED to one cause (rewritten by L5, decision D1). Only a RETRACTED identity removes its pages. The split is by CAUSE — not a toggle, not a backend switch:
+
+```
+last owner is a RETRACTED identity   → delete the page, and record it
+last owner vanished any other way    → mark as base did (orphaned: true), unchanged
+```
+
+The population is the one `markOrphaned` (`packages/wiki/src/compiler/orphan.ts`) already visits, driven from `compiler/index.ts` over `buckets.deleted` and keyed on the retracted-identity set the Stack records in `wiki.source_documents.retracted_at`. A file that moved is not a retracted source, and the destruction has no restore: `rm`, `mv` and a selection change must keep marking. The split itself carries an assertion in both directions, because a `mv` that deletes and a retraction that only marks would both be silent failures. Both halves must go for the retraction cause: the row in `wiki.pages` AND the `.md` artifact. The order of the two removals is stated in the code with the reason the intermediate state is not observable from a named surface; a row-first order is only admissible with evidence that page reads resolve the row and not the artifact.
 
 S2 — A page with another live owner is NOT deleted. Losing the LAST owner is the condition, exactly as `findSharedConcepts` (`deps.ts`) already decides it, and that rule must survive the change of action. A page still owned by a live source is untouched, byte for byte: same row, same artifact bytes.
 
@@ -32,8 +39,9 @@ S6 — Scope. This is the retraction/compile page path and its tests. NOT the pa
 | T1 | S1-S6 | worker: feature document + test changes, observe RED | pending |
 | T2 | S1-S4 | worker: removal action, ledger + status read, focused GREEN | tip of `feat/retraction-deletes-its-pages` (this commit; sha in the delivery report) |
 | T3 | S4 | worker: literal evidence on a scratch stack into `RETRACTION-DELETES-PAGES.log` | done — tip of `feat/retraction-deletes-its-pages` after T2 (sha in the T3 delivery report) |
-| T4 | S1-S6 | gentle-ai-verify: independent per-`S#` verdict | pending |
+| T4 | S1-S6 | gentle-ai-verify: independent per-`S#` verdict | done — S2-S6 PASS, S1 FAIL on REACH; recorded in L4 |
 | T5 | S3 | worker: correct S3's surface names, make the `wiki_status` description true, record the two verified defects unfixed | done — sha in the T5 delivery report |
+| T6 | S1, S2, S5, S6 | worker: narrow the removal to retracted identities, split by cause, pin both directions | done — sha in the T6 delivery report |
 
 ## Literals (S4, measured on a scratch stack)
 
@@ -78,18 +86,22 @@ read_page         (bullet 1)                                   served → "Page 
 STARTUP snapshot, so it answers `{"results":[],"count":0}` before AND after: not evidence, and not
 quoted as any.
 
-**4. The `.md` artifact** — a scratch STACK materialises none, so this is a guard, not a measurement:
+**4. The `.md` artifact** — MEASURED on a Stack after T6, by planting the leftover artifact a
+project migrated off the file backend really has (`plantLeftoverArtifact`,
+`api-source-retraction-document-id-marks.test.ts:207`); `unlinkRemovedArtifacts` is the only code that
+can take it away, because every page read resolves from rows:
 
 ```
-before.artifact wiki/concepts/gamma.md false
-after.artifact  wiki/concepts/gamma.md false
+case-1-removes {"pageRows":[1,0],"artifact":[true,false],"removedCount":1,"readPage":{"served":false,"body":null},…}
 ```
 
-The artifact half of S1 is proved where a page really is a file, by T2's file-backed literal
-(`test/recursive-source-compile.test.ts`, quoted in `RETRACTION-DELETES-PAGES.log` `## T2`):
-`before-deselect {"ls":["c-only-topic.md","exclusive-topic.md","shared-topic.md"],"exclusiveTopicArtifact":true}`
-→ `after-deselect {"ls":["c-only-topic.md","shared-topic.md"],"exclusiveTopicArtifact":false,"survivorBytesIdentical":true}`.
-That is the artifact proof; `false → false` on a Stack is not.
+Falsified, so it is not a vacuous check: with the unlink skipped, the same run printed
+`"artifact":[true,true]` and the assertion failed (`expected true to be false`).
+
+T2's file-backed deselection literal is **withdrawn** — a deselection is not a retraction (L5), so it
+no longer proves the artifact half of a removal. The same test now measures the opposite and correct
+fact: `after-deselect {"ls":["c-only-topic.md","exclusive-topic.md","shared-topic.md"],"exclusiveTopicArtifact":true}`,
+the marked page keeping its bytes.
 
 **5. The record** — `wiki_status` (`packages/wiki/src/mcp/wiki-read-tools.ts:411`, read at `:438` →
 `collectStatus`, `packages/wiki/src/status/collect.ts:398`, members at `:491-493`); over HTTP the same
@@ -303,3 +315,37 @@ and HEAD answered `{"pageBefore":true,"pageAfter":false,"markedAfter":null,"byte
 — the verifier's literals, reproduced. And the longer description pushed `registerStatusTool` past
 the `max-lines-per-function` ratchet, so the string moved to a module-level
 `STATUS_TOOL_DESCRIPTION`; the emitted text is byte-identical and the baseline was not refreshed.
+
+L5 — the Manager's ruling on T4's S1 REACH FAIL, recorded verbatim. This decision REPLACES S1's
+"the reach does not" wording; the affected spec was rewritten in place (see S1 above), no other spec
+changed.
+
+> D1 — NARROW IT. Retracted identities and only retracted identities. `buckets.deleted` is fed by
+> `findDeletedFiles`, so `rm`, `mv` and a selection change would permanently destroy pages. Nobody decided that. A file that moved is not a retracted source, and the destruction has no restore. Thread the retracted-identity set in and delete only for those. The other producers must go back to what they did at base — mark, do not delete:
+> ```
+> last owner is a RETRACTED identity   → delete the page, and record it
+> last owner vanished any other way    → mark as base did (orphaned: true), unchanged
+> ```
+> That split is by CAUSE, not a toggle, and you must name it as such — and the split itself gets an assertion in both directions, because a `mv` that deletes and a retraction that only marks would both be silent failures.
+
+What T6 built from it, and the one consequence the ruling implies for T7: the FILE backend has no
+retraction concept at all (retraction is `wiki.source_documents.retracted_at`, written only by
+`markSourceRetracted` and only through `DELETE /stacks/:stackId/sources/:identity`; `resolvePageSeams`
+returns `{}` for a file authority, `page-source-seam.ts:493`), so **after this narrowing the file
+backend never deletes a page** — it always marks, and it needs no removal ledger because the mark in
+the page's bytes is its own record. The ledger and `removedPages` remain Stack-only.
+
+Where the split lives now: decision site `reconcileDeletedSources`
+(`packages/wiki/src/compiler/index.ts:1461`, split at `:1470`), the removal at
+`removeRetractedSourcePages` (`packages/wiki/src/compiler/orphan.ts:134`) and the mark at
+`markOrphaned` (`orphan.ts:83`, base's body), both over the shared population rule
+`exclusivelyOwnedSlugs` (`orphan.ts:176`). The retracted set is read once per compile from the seam
+(`page-source-seam.ts:500`), and its ABSENCE means "cannot name a retraction", which means MARK.
+
+Tests, both directions: `test/compile-source-file-vanished-removal.test.ts` (new: `rm`, `mv` inside
+the corpus, `mv` out of the corpus → the page SURVIVES marked and is still listed),
+`test/recursive-source-compile.test.ts` (deselection → marked), `test/compile-reroute-phases.test.ts`
+(base's mark assertions and H3 mark-once restored), and the retraction direction in
+`api-source-retraction-document-id-marks.test.ts` (page removed, recorded, artifact measured from
+`true` to `false` on a planted leftover). Full evidence, including the three states of every changed
+test, in `RETRACTION-DELETES-PAGES.log` `## T6`.

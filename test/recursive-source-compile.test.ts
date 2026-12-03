@@ -1,4 +1,4 @@
-/** Recursive selection must survive real compilation, retirement, page removal and reselection. */
+/** Recursive selection must survive real compilation, retirement, page marking and reselection. */
 import "./fixtures/file-mode.js";
 import { beforeEach, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
@@ -8,6 +8,7 @@ import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import { AnthropicProvider } from "../packages/wiki/src/providers/anthropic.js";
 import { parseFrontmatter } from "../packages/wiki/src/utils/markdown.js";
 import { readState } from "../packages/wiki/src/utils/state.js";
+import { collectStatus } from "../packages/wiki/src/status/collect.js";
 import * as embeddings from "../packages/wiki/src/utils/embeddings.js";
 import { useCompileProject } from "./fixtures/compile-project.js";
 
@@ -73,13 +74,14 @@ async function artifactTree(): Promise<{ ls: string[]; exclusiveTopicArtifact: b
 }
 
 /**
- * Print the artifact half's literals AFTER the deselecting compile, and hand the survivor's bytes back.
+ * Print the artifact tree AFTER the deselecting compile, and hand the survivor's bytes back.
  *
- * The file backend is the only one where a page really is a file, so it is the only place the
- * artifact half of S1 can be OBSERVED rather than guarded, and the only place S2's "untouched, byte
- * for byte" can be compared against bytes that were actually read.
+ * The file backend is the only one where a page really is a file, so it is the only place S2's
+ * "untouched, byte for byte" can be compared against bytes that were actually read. A deselecting
+ * compile no longer removes anything (D1: only a RETRACTED identity is removed), so what this
+ * prints is the MARKED tree -- which is the observer that would catch a deselection deleting again.
  *
- * @param survivorBytesBefore - The survivor's artifact bytes, read before the removal beside it.
+ * @param survivorBytesBefore - The survivor's artifact bytes, read before the mark beside it.
  * @returns The survivor's artifact bytes as they are now.
  */
 async function printArtifactEvidence(survivorBytesBefore: string): Promise<string> {
@@ -93,7 +95,7 @@ async function printArtifactEvidence(survivorBytesBefore: string): Promise<strin
   return survivorBytesAfter;
 }
 
-it("removes the page a deselected source alone produced, and rebuilds it on reselection", async () => {
+it("marks the page a deselected source alone produced, and rebuilds it on reselection", async () => {
   expect((await compileAndReport(ctx.dir)).errors).toEqual([]);
   expect(Object.keys((await readState(ctx.dir)).sources).sort()).toEqual(
     ["a/notes.md", "b/notes.md", "c/notes.md"],
@@ -112,11 +114,15 @@ it("removes the page a deselected source alone produced, and rebuilds it on rese
   expect((await compileAndReport(ctx.dir)).errors).toEqual([]);
   expect(await readFile(path.join(ctx.dir, "sources/a/notes.md"), "utf8")).toBe(sourceA);
   expect(Object.keys((await readState(ctx.dir)).sources).sort()).toEqual(["b/notes.md", "c/notes.md"]);
-  // The file-backed half of S1, measured and PRINTED rather than asserted from above.
+  // The artifact tree, measured and PRINTED rather than asserted from above.
   const survivorBytesAfter = await printArtifactEvidence(survivorBytesBefore);
-  // The page whose LAST owner was deselected is REMOVED -- the artifact too, measured rather than
-  // assumed, because a file-backed compile is the one backend where a page really is a file.
-  expect(conceptPageExists("exclusive-topic")).toBe(false);
+  // A DESELECTION IS NOT A RETRACTION (D1). The page whose LAST owner was deselected is MARKED, as
+  // base did: its artifact stays, it carries `orphaned: true`, and the status read still lists it.
+  // The cause is a selection change, and nothing recorded it as a retraction, so the removal pass
+  // has no ground to destroy bytes a human can still read (and re-select the source back from).
+  expect(conceptPageExists("exclusive-topic")).toBe(true);
+  expect((await page("exclusive-topic")).meta.orphaned).toBe(true);
+  expect((await collectStatus(ctx.dir)).orphanedPages).toContain("exclusive-topic");
   // S2: the survivor a live source still owns came out byte for byte identical -- same artifact,
   // same bytes, nothing rewritten by the removal beside it.
   expect(survivorBytesAfter).toBe(survivorBytesBefore);

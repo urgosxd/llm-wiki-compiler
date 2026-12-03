@@ -18,7 +18,7 @@
  * ## What this case does NOT claim, and why
  *
  * It does not claim that the returned dimension's `forget` is called. Measured while
- * writing it: `markDeletedAsOrphaned` runs first and removes the deleted source's entry
+ * writing it: `reconcileDeletedSources` runs first and removes the deleted source's entry
  * from the LIVE state draft, and `forgetDeletedSources` then read
  * `state.sources[change.file]?.source` from that same object, found nothing and skipped
  * the source. Graph retirement therefore retired nothing through `compile`, with or

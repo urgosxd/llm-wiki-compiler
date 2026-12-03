@@ -652,3 +652,172 @@ above states; only its declaration site moved. The ratchet was NOT refreshed (`l
 | `corepack pnpm run lint` | repo | `2365 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression.` exit 0 |
 
 The full suite was NOT run: CI is the gate of record.
+
+## T6 — the removal splits BY CAUSE: a retracted identity deletes, everything else marks
+
+Specs covered: **S1** (rewritten to the ruling), **S2** (population unchanged, untouched code),
+**S5** (the pins and their third state), **S6** (alias / frozen / unowned populations byte-identical).
+S3 and S4 are unchanged by this commit.
+
+The ruling this implements, recorded verbatim as L5 in the feature document: **narrow it** — only
+retracted identities remove pages, every other way a source can vanish marks as base did, and the
+split is by CAUSE, with an assertion in both directions.
+
+### Step 0 — established before writing code
+
+**1. "Retracted" is a column on a Stack row, and the set is reachable at compile time.**
+
+- `wiki.source_documents.retracted_at timestamptz` (`packages/wiki/src/dimensions/wiki/schema.sql:313`);
+  `null` means the document is still a source.
+- Written only by `markSourceRetracted` (`packages/wiki/src/dimensions/wiki/source-documents-store.ts:337`,
+  `set retracted_at = now()` at `:346`), which takes `(db, stackId, source)`.
+- Read as a SET by `listSourceDocumentStates` (`source-documents-store.ts:547`), whose statement is
+  `select source_identity, retracted_at is not null as retracted from wiki.source_documents where
+  stack_id = …` (`:554-558`) — every stored row, live and retracted alike.
+- Reachable from the compile: `resolvePageSeams(db, stackEnv, stackAuthority)`
+  (`packages/wiki/src/dimensions/wiki/page-source-seam.ts:489`) already holds `db` and the resolved
+  Stack, so the seam bundle can carry the read. It now does:
+  `retractedSources: createRetractedSourceReader(...)` (`page-source-seam.ts:500`, built at `:525`),
+  the reader type at `:463`, the `PageSeams` field at `:412`.
+- The compile's own change detector deliberately does NOT see the mark: `listSourceDocuments` filters
+  `retracted_at is null` (`source-documents-store.ts:465`), which is the entire mechanism by which a
+  retraction is applied. So the identity reaches the compiler as a DELETED entry and the retraction
+  fact has to be read from somewhere else. That is why it is threaded.
+
+**2. The FILE backend has no retraction concept at all — established, not inferred.**
+
+- Retraction exists only as that column, written only through `markSourceRetracted(db, stackId, …)`
+  (`source-documents-store.ts:337`), and the only route that calls it is
+  `DELETE /stacks/:stackId/sources/:identity`
+  (`packages/api/src/host/api-source-retraction.ts:288`, Stack id at `:150`, dimensions handle at
+  `:324`). A file-backed project has neither a Stack nor that table.
+- `resolvePageSeams` returns `{}` for a file authority (`page-source-seam.ts:493`), so `seams.retractedSources`
+  is `undefined` there and `retractedIdentitiesOf` answers the empty set
+  (`packages/wiki/src/compiler/index.ts:1493`).
+- `grep -rln "retract" packages/wiki/src/sources/` → no match: the file-mode source-removal path knows
+  nothing about retraction.
+- **CONSEQUENCE, stated for T7: after this narrowing the file backend never deletes a page.** It
+  always marks. A backend that cannot record "this identity was retracted" therefore does not remove
+  pages — the ruling's own principle — and the file backend needs no removal ledger, because the mark
+  in the page's own bytes is the record. The removal ledger and `removedPages` stay Stack-only
+  (`page-source-seam.ts:663-668`, `status/collect.ts:491-493`).
+
+**3. What the deleted bucket actually carries — and why the cause test may not key on it.**
+
+- `hasher.detectChanges` (`packages/wiki/src/compiler/hasher.ts:43`) appends the deleted entries from
+  `findDeletedFiles` (`:185`, file backend) or `findDeletedDocuments` (`:172`, Stack).
+- `findDeletedDocuments` returns `{ file: identity, status: "deleted" }` — no reason, no marker, no
+  identity of the cause. `findDeletedFiles` adds `reason: "deselected"` only when the selection
+  excludes the path (`:191-195`).
+- So a retraction, an `rm`, a `mv`, a selection change and a vanished row are INDISTINGUISHABLE in the
+  bucket. The cause test keys on the retraction fact (`retracted.has(del.file)`), never on a `reason`
+  string, and the absent seam means "cannot name a retraction", which means MARK.
+- Key space matches: the bucket's `file` is a `state.sources` key, which on a Stack run is the
+  document's `source_identity` (`source-documents-store.ts:583-590` lists `sourceIdentity`, the
+  detector uses it as the key at `hasher.ts:56-60`), which is exactly what `listSourceDocumentStates`
+  returns (`:555`, `:561`). Same string, same table.
+
+### Step 1 — what now deletes, what now marks
+
+```
+buckets.deleted entry whose key is in the RETRACTED set  → removeRetractedSourcePages  → page DELETED + recorded
+any other deleted entry (rm, mv, deselection, gone row)  → markOrphaned                → page MARKED, bytes kept
+```
+
+- Decision site: `packages/wiki/src/compiler/index.ts:1461` `reconcileDeletedSources`, split at `:1470`
+  (`if (retracted.has(del.file))`), the two branches at `:1470-1475` (removal) and `:1476-1477` (mark).
+  The retracted set is read ONCE per compile at `:1467` via `retractedIdentitiesOf` (`:1493`).
+- `markOrphaned` (`packages/wiki/src/compiler/orphan.ts:83`) is back to base's body: `orphanPage`
+  writes `orphaned: true` through `applyCompilePageWritesLocked`, one journalled batch, and the
+  `meta.orphaned === true` guard keeps a re-orphan a no-op.
+- `removeRetractedSourcePages` (`orphan.ts:134`) is the removal: `applyRemovalsLocked` (`:279`) →
+  `applyApprovedMutationsLocked` with `delete` mutations → `recordingRemover` (ledger row inside the
+  batch transaction) → `unlinkRemovedArtifacts` (`:376`) for the artifact half.
+- The population rule is shared, not duplicated: `exclusivelyOwnedSlugs` (`orphan.ts:176`) is the one
+  home for "skip what another live source still claims" (`findSharedConcepts`, unchanged), and both
+  causes go through it. S2 is therefore the same rule it always was.
+- Naming: the two actions are two functions with two names, not one entry point with a mode flag — a
+  boolean there is how a caller passes the destroying value by default.
+- Only REMOVALS are returned to the compile (`index.ts:1468-1480`), so `CompileResult.orphanedPages`
+  never names a marked page and the retraction job's `Removed N page(s)…` sentence cannot claim a
+  removal that did not happen.
+
+### Step 2 — the two directions, and the test that catches each
+
+| direction | test | catching literal |
+|---|---|---|
+| retraction → DELETES (+ record) | `packages/api/src/host/api-source-retraction-document-id-marks.test.ts` case 1 | `case-1-removes {"pageRows":[1,0],"artifact":[true,false],"removedCount":1,"readPage":{"served":false}}` |
+| vanished any other way → MARKS | `test/compile-source-file-vanished-removal.test.ts` (`rm`), same file (`mv` out of the corpus) | `after-rm {"artifactExists":true,"meta":{"orphaned":true,…},"orphanedPages":["exclusive-topic"]}` |
+| deselection → MARKS | `test/recursive-source-compile.test.ts:123-125` | `after-deselect {…"exclusiveTopicArtifact":true,…}` |
+| `mv` inside the corpus does not remove | `test/compile-source-file-vanished-removal.test.ts` case 2 | `after-mv-inside-selection {…"orphanedPages":[]}`, page rebuilt live from `moved/a.md` |
+
+- A `mv` that deletes is caught by the `mv`-out-of-selection case (`after-mv-out-of-selection` would
+  read `artifactExists:false` on the old code — measured, see the RED below).
+- A retraction that only marks is caught by the Stack case 1: `pageRows` would stay `1`, `removedCount`
+  `0`, and `read_page` would still serve the page.
+
+RED observed on HEAD before the fix (all three new mark-side cases failing):
+
+```
+after-rm {"artifactExists":false,"meta":null,"orphanedPages":[]}
+after-mv-inside-selection {…"meta":{…"sources":["moved/a.md"]},"orphanedPages":[]}   ← but the run reported removed: ['exclusive-topic']
+after-mv-out-of-selection {"artifactExists":false,"meta":null,"orphanedPages":[]}
+AssertionError: expected false to be true          (rm, mv-out: artifact destroyed)
+AssertionError: expected [ 'exclusive-topic' ] to deeply equal []   (mv-inside: the run claimed a removal)
+```
+
+### Step 3 — every test that changed, in THREE states (base → T2 → final)
+
+| test | base `781f737f` | T2 (flipped, wrong cause) | final |
+|---|---|---|---|
+| `test/recursive-source-compile.test.ts` (deselection) | `expect((await page("exclusive-topic")).meta.orphaned).toBe(true)` | `expect(conceptPageExists("exclusive-topic")).toBe(false)` | `conceptPageExists(...) === true` **and** `meta.orphaned === true` **and** `collectStatus(...).orphanedPages` contains it (base's claim, plus a public read); survivor byte-identity kept |
+| `test/compile-reroute-phases.test.ts` case 1 (`rm` population) | `expect((await readConceptPage("beta")).includes("orphaned: true")).toBe(true)` + `applyCompilePageWritesLocked` spy ≥ 4 | `expect(existsSync(beta.md)).toBe(false)` + `journal.openBatch` ≥ 4 | base restored exactly: `includes("orphaned: true")` + `applyCompilePageWritesLocked` spy ≥ 4 (the mark is a write batch again) |
+| `test/compile-reroute-phases.test.ts` H3 | already-`orphaned: true` page is byte-identical, no batch entry for it (`applyCompilePageWritesLocked` spy) | the page is REMOVED; first run produces a `delete` mutation for it, second run none (`applyApprovedMutationsLocked` spy) | base restored (mark-once). The REMOVE-once half is re-derived where a removal exists: header names `api-source-retraction-reconciliation-claim.test.ts` case 2 (`Nothing to remove`, `removedCount` unchanged) and `api-source-retraction-document-id-marks.test.ts` case 2 (a retraction that compiled no page records nothing) |
+| `packages/api/src/host/api-source-retraction-document-id-marks.test.ts` case 1 | (suite did not exist) | `expect(after.artifact).toBe(false)` — vacuous: a Stack compile writes no `.md`, so it was `false → false` | a leftover artifact is PLANTED after the ingest: `expect(before.artifact).toBe(true)` and `expect(after.artifact).toBe(false)` — measured, and falsified below |
+| `test/compile-source-file-vanished-removal.test.ts` | (did not exist) | — | NEW: the MARK side of the split on the file backend, three cases (`rm`, `mv` inside the corpus, `mv` out of the corpus) |
+| `test/compiler/graph-retirement-{retires-source,port-invocation}.test.ts` | comments naming `markDeletedAsOrphaned` | same | comments renamed to `reconcileDeletedSources` (comment-only; the function those docstrings describe was renamed) |
+
+No assertion was deleted without a replacement, nothing was weakened, and no `.skip`/`.only`/`todo`
+was added.
+
+### Step 4 — the artifact half, honestly
+
+- On a **Stack**, a compile materialises no `.md`, so `after.artifact === false` used to be a guard,
+  not a measurement.
+- It IS reachable: a row-backed Stack with a **leftover artifact on disk** whose page is retracted —
+  exactly the state of a project migrated off the file backend. `plantLeftoverArtifact`
+  (`api-source-retraction-document-id-marks.test.ts:207`) creates `wiki/concepts/gamma.md` after the
+  ingest; `unlinkRemovedArtifacts` (`packages/wiki/src/compiler/orphan.ts:376`) is the only code that
+  can remove it, since every page read resolves from rows.
+- Measured: `artifact:[true,false]`.
+- **Falsified, so it is not a vacuous check:** with `unlinkRemovedArtifacts`' guard inverted so it
+  returns before unlinking, the same test printed `artifact:[true,true]` and failed with
+  `expected true to be false`. Reverted immediately (`git diff` unchanged afterwards).
+
+### Checks (T6)
+
+| command | scope | result |
+|---|---|---|
+| `corepack pnpm exec vitest run test/compile-source-file-vanished-removal.test.ts test/recursive-source-compile.test.ts test/compile-reroute-phases.test.ts` | the three touched mark-side files | **3 files, 8 tests passed**, exit 0 |
+| `corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-document-id-marks.test.ts` | the Stack removal + planted artifact | **1 file, 3 tests passed**, exit 0 |
+| `corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-*.test.ts packages/api/src/host/api-ingest-retraction.test.ts test/compile-source-deletion-reconciliation.test.ts test/compile-concept-identity.test.ts` | the retraction API suite + S6's two mark populations (frozen/unowned, alias) | **11 files, 55 tests passed**, exit 0 |
+| `corepack pnpm exec vitest related packages/wiki/src/compiler/orphan.ts packages/wiki/src/compiler/index.ts packages/wiki/src/dimensions/wiki/page-source-seam.ts` | related | **305 files, 1675 tests passed**, exit 0 |
+| `corepack pnpm exec tsc --noEmit` | repo | `TSC_EXIT=0` |
+| `corepack pnpm run typecheck:tests` | repo tests | `2268 files checked; 234 baseline diagnostics in 85 files; no regression.` |
+| `corepack pnpm run lint` | repo | `2366 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression.` |
+| `corepack pnpm run fallow:ci` | repo, new-only since `7d7860e1` | `0 dead-code, 0 complexity, 0 duplication introduced (verdict pass)`. First run FAILED: 1 new duplication clone group (12 lines) inside the new test file; fixed by extracting `expectMarkedAndPublished`, re-run green |
+
+The full suite was NOT run: CI is the gate of record.
+
+### Untouched, on purpose
+
+`orphanUnownedFrozenPages` and `orphanSupersededAliasPages` (`orphan.ts`, unchanged hunks after the
+new function) still MARK, byte-identical — S6's two suites pass unchanged. No panel/viewer file, no
+`schema.sql`, no `project/state.ts`, no `search_pages` pin, no file-backend record store (all three
+are T7's, and one of them is now moot: the file backend never deletes, so it needs no ledger).
+
+### Scratch outside the worktree
+
+`/tmp/gpJ86d8L` (the retraction harness / testcontainer roots) and `/tmp/llmwiki-compile-*` (the
+compile fixtures' temp roots) were created by the checks. Nothing scratch was written inside the
+worktree; `git status --short` shows only this commit's files.

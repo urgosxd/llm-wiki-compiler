@@ -1,19 +1,24 @@
 /**
  * Orphan management for deleted source files.
  *
- * When a source is deleted, its exclusively-owned concept pages are REMOVED -- the
- * row in the store and the artifact on disk -- because a page whose last owner is
- * gone has nothing left to render it from, and a mark on such a page is a page that
- * reads live and says nothing. Shared concepts are deferred so the compiler can
- * rebuild them from their surviving owners in the same run, and a page still owned
- * by a live source is untouched.
+ * TWO CAUSES, TWO ACTIONS, and the split is by CAUSE — never by backend, never by a flag.
  *
- * A removal that is not recorded is indistinguishable from a page that never
- * existed, so it is written to the removed-pages ledger in the same transaction.
+ *  1. The source's last owner is a RETRACTED identity ({@link removeRetractedSourcePages}).
+ *     A retraction is a recorded human act against one identity, so its pages are REMOVED —
+ *     row and artifact — and the removal is written to the ledger in the same transaction.
+ *  2. The source vanished any other way ({@link markOrphaned}). `rm`, `mv`, a selection
+ *     change and a deleted row all arrive in the compiler's deleted bucket looking exactly
+ *     like a retraction, and none of them is one. Those pages are MARKED (`orphaned: true`),
+ *     as they always were: the mark keeps the bytes, so a mistake stays reversible, which
+ *     the deletion would not be.
  *
- * After compilation, reconciliation candidates and extraction-frozen slugs are
- * checked against the updated state. Any that lost ALL owners are MARKED as before:
- * that is a different population with a different reason, and it keeps its bytes.
+ * Both causes share the population rule: only pages the vanished source EXCLUSIVELY owned are
+ * visited ({@link findSharedConcepts}). A page another live source still claims is deferred so
+ * the compiler can rebuild it from its surviving owners in the same run.
+ *
+ * After compilation, reconciliation candidates and extraction-frozen slugs are checked against
+ * the updated state. Any that lost ALL owners are MARKED regardless of cause: that is a different
+ * population with a different reason, and it keeps its bytes.
  */
 
 import path from "path";
@@ -51,29 +56,29 @@ import {
 const SOURCE_DELETED = "source deleted";
 
 /**
- * REMOVE the wiki pages a deleted source exclusively owned.
+ * MARK the wiki pages a VANISHED source exclusively owned — the cause that is not a retraction.
  *
- * Only pages exclusively owned by the deleted source go: a concept another live source
- * still claims is deferred to the deletion-reconciliation generation pass, which rebuilds
- * it from its surviving owners. That rule is `findSharedConcepts` and it is untouched --
- * losing the LAST owner is the condition, and it is the same condition it always was.
+ * This is the base behaviour, kept for every way a source can disappear that is NOT a recorded
+ * retraction: `rm`, `mv`, a selection change, a deleted row. The page keeps its bytes and gains
+ * `orphaned: true`, so a source that comes back (a re-select, a restore, a corrected exclude
+ * rule) is recoverable by a human rather than by a database restore.
  *
- * WHAT CHANGED IS THE ACTION, not the reach: the page is removed instead of marked. A
- * marked page keeps its bytes and reads as a live page that says nothing, which is why the
- * human ruling replaced the mark with a removal -- and why the removal is RECORDED, because
- * a page that vanished with its source must not look like a page that was never compiled.
+ * WHY IT MAY NOT REMOVE. The deleted bucket this pass is handed cannot tell these causes apart
+ * (`hasher.ts`: every one of them produces `{ file, status: "deleted" }`), so the removal is
+ * reserved for the identity the retraction mark names — see
+ * {@link removeRetractedSourcePages}. A boolean here would default one of the two causes to
+ * destruction, which is exactly what the retraction ruling forbids.
  *
  * @param root - Project root directory (needed for the confined file write; stays first).
- * @param sourceFile - Source file path being deleted.
+ * @param sourceFile - Source key that disappeared from the corpus.
  * @param draft - In-memory CompileStateDraft the function reads/mutates instead of disk state.
  * @param source - Row-backed page reader, or undefined to read `wiki/concepts`.
  * @param sink - Row writer, or undefined to keep writing files.
- * @param remover - Row remover, or undefined to unlink files.
- * @param transaction - Runs the whole removal as one unit, for the row backend.
- * @param ledger - Records each removal, or undefined when this project keeps no ledger.
- * @returns The slugs this call actually REMOVED, in the order it removed them. A slug that was
- *   shared (deferred to reconciliation), absent, or unsafe is not in the list: this is the run's
- *   own record of pages it changed, not of pages it considered.
+ * @param remover - Row remover, or undefined to keep unlinking files.
+ * @param transaction - Runs the whole mark as one unit, for the row backend.
+ * @returns The slugs this call actually MARKED, in the order it marked them. A slug that was
+ *   shared (deferred to reconciliation), absent, unsafe, or already orphaned is not in the list:
+ *   this is the run's own record of pages it changed, not of pages it considered.
  */
 export async function markOrphaned(
   root: string,
@@ -83,35 +88,104 @@ export async function markOrphaned(
   sink?: PageSink,
   remover?: PageRemover,
   transaction?: PageBatchTransaction,
-  ledger?: PageRemovalLedger,
 ): Promise<readonly string[]> {
   const state = draft.read();
   const sourceEntry = state.sources[sourceFile];
   if (!sourceEntry) return [];
 
   const sharedSlugs = findSharedConcepts(sourceFile, state);
+  const writes: CompilePageWrite[] = [];
+  for (const slug of exclusivelyOwnedSlugs(sourceEntry.concepts, sharedSlugs)) {
+    const write = await orphanPage(root, slug, SOURCE_DELETED, source);
+    if (write) writes.push(write);
+  }
+  await applyCompilePageWritesLocked(root, writes, pageStoreOptions(sink, remover, transaction));
 
-  // Compute the removal for each exclusively-owned slug (skipping the shared ones, whose
-  // rule is untouched), then apply the non-null results as ONE batch under compile's held
-  // lock -- the same batching the marking pass used, with the row delete in place of the
-  // frontmatter write.
+  draft.removeSource(sourceFile);
+  // The SLUGS, not the writes: a caller reporting what the run did needs the page names a
+  // reader can recognise, and the batch entry's other members are inert to it.
+  return writes.map((write) => write.slug);
+}
+
+/**
+ * REMOVE the wiki pages a RETRACTED source exclusively owned, and record each removal.
+ *
+ * The one cause that destroys a page. It is a separate function rather than a branch inside
+ * {@link markOrphaned} because the two actions are not variants of one another: one keeps bytes
+ * for a human to inspect, the other takes them away and leaves a ledger row. A shared entry point
+ * with a mode flag is how a caller ends up passing the flag that destroys data by default.
+ *
+ * The population rule is the same one (`findSharedConcepts`, untouched): losing the LAST owner is
+ * the condition, and a page another live source still claims is deferred to the reconciliation
+ * generation pass, which rebuilds it from its surviving owners.
+ *
+ * @param root - Project root directory (needed for the confined file write; stays first).
+ * @param retractedIdentity - The RETRACTED source identity: the state key, which on a Stack-backed
+ *   run is the document's `source_identity`. Recorded with every removal of this batch.
+ * @param draft - In-memory CompileStateDraft the function reads/mutates instead of disk state.
+ * @param source - Row-backed page reader, or undefined to read `wiki/concepts`.
+ * @param sink - Row writer, or undefined to keep writing files.
+ * @param remover - Row remover, or undefined to unlink files.
+ * @param transaction - Runs the whole removal as one unit, for the row backend.
+ * @param ledger - Records each removal, or undefined when this project keeps no ledger.
+ * @returns The slugs this call actually REMOVED, in the order it removed them. A slug that was
+ *   shared, absent, or unsafe is not in the list.
+ */
+export async function removeRetractedSourcePages(
+  root: string,
+  retractedIdentity: string,
+  draft: CompileStateDraft,
+  source?: PageContentSource,
+  sink?: PageSink,
+  remover?: PageRemover,
+  transaction?: PageBatchTransaction,
+  ledger?: PageRemovalLedger,
+): Promise<readonly string[]> {
+  const state = draft.read();
+  const sourceEntry = state.sources[retractedIdentity];
+  if (!sourceEntry) return [];
+
+  const sharedSlugs = findSharedConcepts(retractedIdentity, state);
+  // Compute the removal for each exclusively-owned slug, then apply the non-null results as ONE
+  // batch under compile's held lock -- the same batching the marking pass uses, with the row
+  // delete in place of the frontmatter write.
   const removals: PageRemoval[] = [];
-  for (const slug of sourceEntry.concepts) {
-    if (sharedSlugs.has(slug)) {
-      output.status("i", output.dim(`Kept: ${slug}.md (shared with other sources)`));
-      continue;
-    }
+  for (const slug of exclusivelyOwnedSlugs(sourceEntry.concepts, sharedSlugs)) {
     const removal = await removalForOrphan(root, slug, SOURCE_DELETED, source);
     if (removal) removals.push(removal);
   }
   const removed = await applyRemovalsLocked(root, removals, {
-    sourceIdentity: sourceFile, sink, remover, transaction, ledger,
+    sourceIdentity: retractedIdentity, sink, remover, transaction, ledger,
   });
 
-  draft.removeSource(sourceFile);
-  // The SLUGS, not the mutations: a caller reporting what the run did needs the page names a
-  // reader can recognise, and nothing else about the batch is its business.
+  draft.removeSource(retractedIdentity);
   return removed;
+}
+
+/**
+ * The slugs a vanished source is the ONLY owner of, in its recorded order.
+ *
+ * ONE home for the population rule this file's two causes share, so neither can drift into a
+ * different reading of "exclusively owned". A shared concept is announced and skipped; the
+ * decision itself is `findSharedConcepts` and is not re-derived here.
+ *
+ * @param concepts - The concept slugs the vanished source recorded.
+ * @param sharedSlugs - Slugs another live source also claims, from `findSharedConcepts`.
+ * @returns The slugs whose last owner is this source.
+ */
+function exclusivelyOwnedSlugs(
+  concepts: readonly string[],
+  sharedSlugs: ReadonlySet<string>,
+): string[] {
+  const exclusive: string[] = [];
+  for (const slug of concepts) {
+    if (sharedSlugs.has(slug)) {
+      output.status("i", output.dim(`Kept: ${slug}.md (shared with other sources)`));
+      continue;
+    }
+    exclusive.push(slug);
+  }
+  return exclusive;
 }
 
 /**

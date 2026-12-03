@@ -395,6 +395,21 @@ export interface PageSeams {
    * state this ledger exists to make impossible.
    */
   removalLedger?: PageRemovalLedger;
+  /**
+   * Name the identities this Stack holds a RETRACTION MARK for.
+   *
+   * The removal pass needs it to decide BY CAUSE: a page whose last owner is one of these
+   * identities is deleted, and a page whose last owner merely vanished (`rm`, `mv`, a
+   * selection change, a deleted row) is marked. Those causes reach the compiler looking
+   * identical — one `{ file, status: "deleted" }` bucket entry each — so the retraction fact
+   * has to be read from where it is recorded rather than inferred from the bucket.
+   *
+   * ABSENT on the file backend, and that is the truthful answer rather than an empty set: a
+   * file-backed project has no `wiki.source_documents` row and no retraction route, so it has
+   * no retracted identities at all and nothing it can retract. A run that cannot name one must
+   * not delete, which is why this is a capability and not a boolean defaulting to removal.
+   */
+  retractedSources?: RetractedSourceReader;
   /** Enumerate concept pages for link RESOLUTION (a different shape than `scan`). */
   resolver?: ResolverPageSource;
   /**
@@ -439,6 +454,22 @@ export interface PageSeams {
 }
 
 /**
+ * The identities a Stack has RETRACTED, as the removal pass asks for them.
+ *
+ * One read per compile rather than one per deleted identity: `listSourceDocumentStates`
+ * answers for the whole Stack in one statement, and a per-identity query would be N round
+ * trips to answer a question that is already a set.
+ */
+export interface RetractedSourceReader {
+  /**
+   * Every identity this Stack holds a retraction mark for.
+   *
+   * @returns A set of identities; empty when this Stack has retracted nothing.
+   */
+  list(): Promise<ReadonlySet<string>>;
+}
+
+/**
  * Resolve the page seams this run should use.
  *
  * @param db - The run's database handle.
@@ -466,10 +497,39 @@ export function resolvePageSeams(
     sink: createPageWriteSink(db as never, resolved.stackId),
     remover: createPageRemoveSink(db as never, resolved.stackId),
     removalLedger: createRemovedPageSink(db as never, resolved.stackId),
+    retractedSources: createRetractedSourceReader(db as never, resolved.stackId),
     resolver: createResolverPageSource(db as never, resolved.stackId),
     transaction: createPageBatchTransaction(db as never, resolved.stackId),
     curatedLinks: createRowCuratedLinkStore(db as never, resolved.stackId),
     categories: createRowCategoryStore(db as never, resolved.stackId),
+  };
+}
+
+/**
+ * Build the reader that names this Stack's retracted identities.
+ *
+ * Reuses {@link listSourceDocumentStates} — the read that already answers "which stored rows
+ * does this Stack hold, and which of them is marked" — instead of adding a statement of its own,
+ * so the set the compile deletes on cannot disagree with the set the status read reports.
+ *
+ * Only `retracted` entries become members: a `live` row is still a source, and an identity with
+ * no row at all is not retracted — it is ABSENT, which is the other cause and must keep marking.
+ *
+ * Typed `PageStoreHandle` and narrowed at the call, like the sink and the ledger beside it: this
+ * file must not name a pooled-handle type its DTS graph cannot resolve.
+ *
+ * @param db - The run's database handle.
+ * @param stackId - The tenant to read the marks for.
+ * @returns The reader the removal pass asks for the set.
+ */
+function createRetractedSourceReader(db: PageStoreHandle, stackId: string): RetractedSourceReader {
+  return {
+    list: async () => {
+      const entries = await listSourceDocumentStates(db as never, stackId);
+      return new Set(
+        entries.filter((entry) => entry.state === "retracted").map((entry) => entry.identity),
+      );
+    },
   };
 }
 

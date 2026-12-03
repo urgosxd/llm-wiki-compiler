@@ -24,7 +24,7 @@
 // `process.env` at import time, so the provider double has to be in place before anything reads it.
 import "../../../../test/dimensions/kg-runtime-provider-env.js";
 
-import { stat, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
@@ -193,12 +193,30 @@ async function pageRowCount(stackId: string): Promise<number> {
   });
 }
 
+/**
+ * Plant a leftover `.md` artifact for a page whose authority is its ROW.
+ *
+ * A Stack-backed compile writes no artifact, so the artifact half of a removal has no natural
+ * reproduction there — and `false` before plus `false` after proves nothing at all. This plants
+ * the state a project migrated off the file backend is really in: a row for the page, and the old
+ * file still on disk. That file is exactly what `unlinkRemovedArtifacts` exists to remove, so
+ * planting it makes the assertion discriminating (`true` → `false`) instead of vacuous.
+ *
+ * @param target - Absolute artifact path to create under the scratch root.
+ */
+async function plantLeftoverArtifact(target: string): Promise<void> {
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(
+    target,
+    "---\ntitle: Gamma\n---\n\nLeftover artifact: a page whose row is the authority.\n",
+  );
+}
+
 /** Whether a path exists, as a check rather than an assumption. */
 const exists = (target: string): Promise<boolean> =>
   stat(target).then(
     () => true,
-    () => false,
-  );
+    () => false,  );
 
 /** What `read_page` answers for the one slug; a miss is that tool's own rejection naming it. */
 async function readPageAnswer(world: HostWorld): Promise<{ served: boolean; body: string | null }> {
@@ -279,11 +297,16 @@ describe("the id form's ledger, when it names the ONLY row on the path (S1, S3, 
     const identity = path.join(world.root, FILE);
     const id = await seedDocumentRow(identity, "hash-gamma-sole");
     await ingest(world, identity);
-    // Non-vacuity: the page exists, is served, is NOT orphaned and is NOT yet recorded as removed.
+    // The leftover artifact, planted AFTER the ingest so nothing but the removal can take it away:
+    // it is what makes "the artifact is gone" a measurement here rather than a guarded constant.
+    await plantLeftoverArtifact(path.join(world.root, ARTIFACT));
+    // Non-vacuity: the page exists, is served, is NOT orphaned, is NOT yet recorded as removed, and
+    // its artifact is on disk.
     const before = await readSurfaces(world, identity);
     expect(before.slugs).toContain(SLUG);
     expect(before.orphaned).not.toContain(SLUG);
     expect(before.removedCount).toBe(0);
+    expect(before.artifact).toBe(true);
     const answer = await deleteSource(world, id);
     expect(answer.status).toBe(202);
     expect(answer.body).toEqual({ deleted: id, jobId: expect.any(String) });
@@ -294,9 +317,9 @@ describe("the id form's ledger, when it names the ONLY row on the path (S1, S3, 
       artifact: [before.artifact, after.artifact], removed: after.removed,
       removedCount: after.removedCount, readPage: await readPageAnswer(world) };
     process.stdout.write(`case-1-removes ${JSON.stringify(evidence)}\n`);
-    // The identity leaves the listing (its mark was written), and so does the PAGE — S1's removal
-    // in both halves: the row count here, the artifact below, which a Stack-backed compile never
-    // writes at all, so that check guards rather than measures.
+    // The identity leaves the listing (its mark was written), and so does the PAGE — S1's removal in
+    // both halves: the row count here, and the artifact below, which is the planted leftover. Both
+    // halves are measured: the row from 1 to 0, the file from present to absent.
     expect(after.listing).toEqual([]);
     expect(after.ledger).toBe("retracted");
     expect(after.slugs).not.toContain(SLUG);
