@@ -42,7 +42,10 @@
 #   command, fallow version, commit, and base SHA can return 0 dupes on
 #   macOS arm64 and 1+ dupes on the CI Linux x64 runner. This is a
 #   tooling-level limitation, not a config bug. This script catches
-#   most issues most of the time, but CI remains the ground truth.
+#   most issues most of the time. CI declares this gate — the
+#   `codebase-health` job runs `fallow:ci` — but CI has created no
+#   run since 2026-11-29T21:44:01Z, so the authoritative comparison
+#   is the one run by hand, recorded with the sha it ran against.
 #   When CI flags a clone you can't reproduce locally, just dedupe by
 #   intent and re-push.
 
