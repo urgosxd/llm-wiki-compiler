@@ -38,6 +38,15 @@
  * flight is refused `busy` before anything is written, because the compile this endpoint enqueues
  * could not run beside it.
  *
+ * ## The chunk-reuse ledger: one case where the removal is LOUD instead of clean
+ *
+ * `wiki.kg_extracted_chunks` is keyed by `(stack_id, source, content_hash)` and holds no document
+ * row id, so deleting one of SEVERAL rows that share a `storage_path` cannot narrow the ledger to
+ * that row. In that one case the ledger is not touched at all, and the `202` body says so in an
+ * additive `notCleaned` member; every other case — the locator form and a sole-row id form —
+ * removes the path's ledger rows exactly as before. The guard's own comment states the schema gap
+ * with its `path:line` evidence.
+ *
  * ## Atomicity: one transaction, and the job store JOINS it
  *
  * The deletion and the job row commit together or not at all. `saveIngestJob` is handed the
@@ -104,6 +113,14 @@ const REQUIRES_STACK =
 const NO_INGEST =
   "no ingest ran: this job exists for the source a DELETE removed, so only the compile half does work.";
 
+/** The table a row-scoped removal left alone, named in the `202` body's `notCleaned` member. */
+const LEDGER_TABLE = "wiki.kg_extracted_chunks";
+
+/** Why that table could not be narrowed to one row, in the words the `202` body carries. */
+const LEDGER_NOT_KEYED_BY_ROW =
+  "the chunk ledger is keyed by (stack_id, source, content_hash) and carries no document row id, " +
+  "so the marks of one row cannot be separated from the surviving row's; they are left in place";
+
 /** The compile-half message for a run another mutation's lock kept from starting. */
 const BUSY_COMPILE = "Another compile holds the lock; retry.";
 
@@ -159,7 +176,23 @@ type RemovalOutcome =
   | { readonly kind: "absent" }
   | { readonly kind: "ambiguous"; readonly documents: number }
   | { readonly kind: "busy" }
-  | { readonly kind: "deleted"; readonly job: IngestJob };
+  | {
+      readonly kind: "deleted";
+      readonly job: IngestJob;
+      /**
+       * The ledger rows this removal deliberately left in place, or `undefined` when it cleaned
+       * them. `undefined` is what keeps a cleaned `202` body exactly `{deleted, jobId}`.
+       */
+      readonly notCleaned: UncleanedLedger | undefined;
+    };
+
+/** The chunk-reuse rows a row-scoped removal could not separate from a sibling's, and why. */
+interface UncleanedLedger {
+  /** The shared `storage_path`, which is the ledger's own `source` column value. */
+  readonly source: string;
+  /** How many ledger rows stay, counted with the key the delete would have used. */
+  readonly rows: number;
+}
 
 /** A removal that minted a job, plus the run that settles it. */
 interface ReconciliationRun extends RemovalRequest {
@@ -318,7 +351,26 @@ async function answerRemoval(request: RemovalRequest): Promise<void> {
   //
   // `deleted` echoes the value the caller NAMED, whichever form that was: an id form answered with a
   // `storage_path` would be answering a question the request did not ask.
-  writeJson(res, 202, { deleted: target.identity, jobId: outcome.job.id });
+  writeJson(res, 202, {
+    deleted: target.identity,
+    jobId: outcome.job.id,
+    // ADDITIVE, and present ONLY when the ledger was deliberately left alone. A cleaned removal
+    // answers exactly `{deleted, jobId}`, byte for byte what every earlier client already saw: no
+    // empty array, no null, no extra key. A disclosure a caller cannot read is not a disclosure, so
+    // the reason the marks stay is a VALUE here rather than prose in this file.
+    ...(outcome.notCleaned === undefined
+      ? {}
+      : {
+          notCleaned: [
+            {
+              table: LEDGER_TABLE,
+              source: outcome.notCleaned.source,
+              rows: outcome.notCleaned.rows,
+              reason: LEDGER_NOT_KEYED_BY_ROW,
+            },
+          ],
+        }),
+  });
   void runReconciliationCompile({ ...request, job: outcome.job });
 }
 
@@ -343,17 +395,61 @@ async function attemptRemoval(
   if (resolution.kind === "ambiguous") return { kind: "ambiguous", documents: resolution.documents };
   if (await stackIsBusy(tx, target.stackId)) return { kind: "busy" };
   const { source } = resolution;
-  // The ledger FIRST, then the rows: the shared statement's own header explains why a source
-  // whose hashes survive its document rows comes back with an empty graph.
+  // THE CHUNK-REUSE LEDGER CANNOT NAME A ROW, and this is the whole of it.
   //
-  // FOR BOTH FORMS, and for a partial delete too, because the table is keyed by `storage_path` and
-  // holds no row id: a recorded hash cannot be attributed to the row it came from, and the table's
-  // key carries nothing that could narrow a delete to one generation. Narrowing it anyway would
-  // keep the deleted row's derived chunks in the table for good — an incomplete delete — so the
-  // whole path's cache goes, and the surviving row re-extracts on its next ingest. That cost is
-  // accepted; retaining derived data of a row that no longer exists is not.
-  await forgetExtractedChunkLedger(forgetHandle(tx), target.stackId, source.storagePath);
-  if (source.documentId !== undefined && source.rowsForPath > 1) {
+  // The table is `wiki.kg_extracted_chunks` with `primary key (stack_id, source, content_hash)`
+  // (`packages/wiki/src/dimensions/wiki/migration_wiki_kg_extracted_chunks.sql:43-55`, the key at
+  // `:54`) — NO document row id — and its one delete routine matches `where stack_id = ... and
+  // source = ...` with nothing narrower (`packages/llmwiki-kg/ts/src/core/chunk-ledger-invalidation.ts:80-89`).
+  // `source` is the source identity as `stack_documents.storage_path` records it (`:46-47`), and
+  // the tenant obligation that routine states is already met: `bindStack` ran above.
+  //
+  // `content_hash`, the third key column, does not hand the deletion a handle either: it is the hex
+  // SHA-256 of ONE CHUNK's text — `createHash("sha256").update(content, "utf8").digest("hex")` over
+  // each `splitText` chunk (`packages/llmwiki-kg/ts/src/core/embedding.ts:62`) — recorded for the
+  // chunks a run actually extracted (`packages/wiki/src/dimensions/kg/index.ts:1018` →
+  // `recordExtractedChunkHashes`, `:593-598` → `packages/wiki/src/dimensions/kg/chunk-reuse.ts:148-152`).
+  // It MULTIPLIES rows per source; it does not identify one.
+  //
+  // Nor can the row being deleted produce those hashes. `stack_documents` holds `id, stack_id,
+  // filename, storage_path, size_bytes, content_type, source_hash, truncated, original_length,
+  // audit, ingested_at` (`packages/llmwiki-kg/db/schema.sql:41-76`), and `source_hash` is a
+  // WHOLE-FILE SHA-256 (`:59-62`) — not a set of chunk hashes, which is a different preimage
+  // entirely. No column carries the body or the chunk list, and the ledger holds no reverse
+  // column; re-chunking the file would not help, because the two rows share one path and the
+  // bytes at it are the survivor's.
+  //
+  // SO a per-row ledger delete is NOT EXPRESSIBLE without widening the schema — a column recording
+  // which document row a mark belongs to — and this change does not widen it. Two rows on one path
+  // therefore keep their marks (the deleted row's AND the survivor's) and the survivor's next
+  // ingest may reuse them; the `202` body's `notCleaned` member is that disclosure.
+  //
+  // THE LOUD OUTCOME, for that case only. A stale mark costs a visible, recoverable re-extraction;
+  // wiping a live sibling's marks is silent and leaves a wrong state with nothing to inspect
+  // afterwards, so the ledger is not touched at all. ONE row on this path is the ordinary case and
+  // takes the branch below, cleaning path-wide exactly as it always has.
+  //
+  // `source.rowsForPath` is measured by `resolveSource` BEFORE any row is deleted: read after the
+  // delete, a two-row path would report one and this guard would never fire.
+  // The id to delete ALONE, which is the same condition that makes the ledger uncleanable: a
+  // row-scoped removal of one row among several under this path. `undefined` for the locator form
+  // and for a path that holds this row only — both of which clean path-wide below.
+  const rowScopedId = source.rowsForPath > 1 ? source.documentId : undefined;
+  const notCleaned =
+    rowScopedId === undefined
+      ? undefined
+      : {
+          source: source.storagePath,
+          rows: await countExtractedHashes(tx, target.stackId, source.storagePath),
+        };
+  if (notCleaned === undefined) {
+    // The ledger FIRST, then the rows: the shared statement's own header explains why a source
+    // whose hashes survive its document rows comes back with an empty graph. For the locator form
+    // and for a sole-row id form this is the whole path's cache, which is every row the ledger
+    // holds for this source.
+    await forgetExtractedChunkLedger(forgetHandle(tx), target.stackId, source.storagePath);
+  }
+  if (rowScopedId !== undefined) {
     // ONE OF SEVERAL rows under this path, which ONLY the id form can reach. The path-wide routine
     // in the other branch would take the siblings with it — the exact outcome the id form exists to
     // avoid — and the graph retirement it also does is keyed by the source STRING, so running it
@@ -362,8 +458,9 @@ async function attemptRemoval(
     // THE WIKI LEDGER'S RETRACTION MARK IS NOT TOUCHED HERE, and that is the whole difference from
     // the branch below: the surviving row still holds the path, so the source is still listed and
     // must not be reported as retracted. Only the row the id named goes; its chunks and support
-    // rows cascade. The chunk-reuse cache is a separate matter and was invalidated above.
-    await deleteDocumentRow(tx, target.stackId, source.documentId);
+    // rows cascade. The chunk-reuse cache is a separate matter: it was left alone above, and the
+    // `202` body's `notCleaned` member says so.
+    await deleteDocumentRow(tx, target.stackId, rowScopedId);
   } else {
     await forgetDocumentRows(forgetHandle(tx), target.stackId, source.storagePath);
     // The wiki dimension keeps its OWN row for this source, and `listSourceDocuments` is what the
@@ -377,7 +474,7 @@ async function attemptRemoval(
   // identity, and an id form would otherwise stamp the row with a uuid no compiler has seen.
   const job = registry.create(source.storagePath, new Date(), target.stackId);
   await saveIngestJob(tx, target.stackId, job);
-  return { kind: "deleted", job };
+  return { kind: "deleted", job, notCleaned };
 }
 
 /**
@@ -483,6 +580,31 @@ async function countDocuments(
   const rows = await tx.execute<{ n: number }>(sql`
     select count(*)::int as n from stack_documents
     where stack_id = ${stackId} and storage_path = ${storagePath}
+  `);
+  return rows[0]?.n ?? 0;
+}
+
+/**
+ * How many chunk-reuse rows this Stack holds for one source, with the key the delete would use.
+ *
+ * The same `(stack_id, source)` pair `forgetExtractedChunkLedger` matches, read on the bound
+ * transaction for the reason that table's policy states: an unbound read answers zero, which is the
+ * number a disclosure must never manufacture. This is a READ, so the caller may ask it instead of
+ * cleaning, which is exactly what the row-scoped guard above does.
+ *
+ * @param tx - The bound transaction.
+ * @param stackId - Stack the ledger rows are scoped to.
+ * @param source - Source identity as `stack_documents.storage_path` records it.
+ * @returns The ledger's row count for that pair.
+ */
+async function countExtractedHashes(
+  tx: DatabaseHandle,
+  stackId: string,
+  source: string,
+): Promise<number> {
+  const rows = await tx.execute<{ n: number }>(sql`
+    select count(*)::int as n from wiki.kg_extracted_chunks
+    where stack_id = ${stackId} and source = ${source}
   `);
   return rows[0]?.n ?? 0;
 }

@@ -36,7 +36,8 @@ Update the **one line** in `docs/ingest-api-contract.md` that describes this rou
 - T2 (S1, S3): keep the existing locator-form `409 ambiguous_source` and the whole retraction suite green — route: inline — commit: `a42f42df` (evidence: `api-source-retraction.test.ts` 7/7 including "an identity that resolves to two documents")
 - T3 (S6): the one contract line naming both accepted forms — route: inline — commit: `a42f42df` (`docs/ingest-api-contract.md`, one line: 1 added / 1 removed)
 - T4 (S1, S2): pin the id-beats-lookalike-path precedence and the id form's second-delete 404 text — route: inline — commit: `3bf0c4d`
-- T5 (S5): chunk-cache invalidation on a partial id-form delete, restored to unconditional and pinned — route: inline — commit: `3bf0c4d` (see L2; the finding in `3bf0c4d` was reversed by the follow-up commit recorded below)
+- T5 (S5): chunk-cache invalidation on a partial id-form delete, restored to unconditional and pinned — route: inline — commit: `3bf0c4d` (see L2; the finding in `3bf0c4d` was reversed by the follow-up commit recorded below) — **superseded by T6**, which reverses the unconditional wipe for a shared-path row-scoped delete (see L4)
+- T6 (S5, rule L4): the loud no-op for a row-scoped delete on a shared `storage_path`, the additive `notCleaned` disclosure, and the schema-gap comment with its `path:line` evidence — route: inline — commit: the final work-unit commit on this branch (a commit cannot name its own sha; `DELETE-BY-ID-REPORT.md`, untracked, records it) — evidence: `api-source-retraction-document-id.test.ts` 13/13; `vitest related` 39 files / 198 tests
 
 ## Log
 
@@ -105,3 +106,61 @@ be surgically narrowed; the survivor re-extracts on its next ingest.
   (`... so there is nothing to delete: it was never ingested.`) and leaves the Stack's document and job
   counters unchanged. The state model has no history keyed by id, so this text is pinned as it is, not
   redesigned.
+
+### L4 (binding rule from the supervisor: a loud no-op, and the schema gap named)
+
+**The rule.** When **two or more rows share a `storage_path`** and the delete removes **one row by its
+`document_id`**, the ledger **cannot name one row**, so **nothing in the ledger is touched**. A stale mark
+costs a visible, recoverable re-extraction; wiping a live sibling's marks is silent and produces wrong
+state with nothing to inspect afterwards. The loud outcome is the rule. It fires **only** for a row-scoped
+(id-form) delete whose path holds more than one row; **one row on that path is the ordinary case and
+cleans path-wide exactly as it did**, unchanged.
+
+**The schema gap, with its evidence.**
+`wiki.kg_extracted_chunks` is `primary key (stack_id, source, content_hash)` with no document row id
+(`packages/wiki/src/dimensions/wiki/migration_wiki_kg_extracted_chunks.sql:43-55`, key at `:54`), and its
+one delete routine matches `where stack_id = … and source = …` and nothing narrower
+(`packages/llmwiki-kg/ts/src/core/chunk-ledger-invalidation.ts:80-89`). A per-row ledger delete is
+therefore **not expressible without widening the schema**, which this change does not do.
+
+The supervisor's `content_hash` question, answered from the files (and recorded as compact prose in the
+guard comment at `packages/api/src/host/api-source-retraction.ts:398-433`):
+1. `content_hash` is computed over **one chunk's text**:
+   `createHash("sha256").update(content, "utf8").digest("hex")` over each `splitText` chunk
+   (`packages/llmwiki-kg/ts/src/core/embedding.ts:62`), recorded for the chunks a run actually extracted
+   (`packages/wiki/src/dimensions/kg/index.ts:1018` → `:593-598` →
+   `packages/wiki/src/dimensions/kg/chunk-reuse.ts:148-152`). A single `source` therefore owns MANY rows:
+   the third key column multiplies rows, it does not identify one.
+2. `stack_documents` is `id, stack_id, filename, storage_path, size_bytes, content_type, source_hash,
+   truncated, original_length, audit, ingested_at` (`packages/llmwiki-kg/db/schema.sql:41-76`);
+   `source_hash` is the **SHA-256 of the whole file's content** (`:59-62`), a different preimage from a
+   chunk hash, so it cannot address chunk-level keys. No column holds the body or the chunk list, the
+   ledger has no reverse column, and re-chunking the file would not help because both rows share one path
+   and the bytes at it are the survivor's.
+3. **Conclusion: the row cannot determine its own ledger keys ⇒ the gap is real**, and wider than a
+   two-column reading suggests, not narrower.
+
+**The chosen behaviour.** The guard is
+`source.documentId !== undefined && source.rowsForPath > 1` at
+`packages/api/src/host/api-source-retraction.ts:434-446`; `rowsForPath` is measured by `resolveSource`
+**before** any row is deleted. In every other case `forgetExtractedChunkLedger` runs in the same position
+with the same arguments as before, so the locator form and the sole-row id form are byte-identical in
+behaviour.
+
+**What stays uncleanable, exactly.** the `wiki.kg_extracted_chunks` rows for that `storage_path` — both the
+deleted row's marks and the surviving row's — stay until the path itself is removed, because the table
+cannot attribute a mark to a row.
+
+**The disclosure.** The `202` body carries an additive `notCleaned` array, present **only** in that case
+(`{table, source, rows, reason}`, with `rows` read through the same `(stack_id, source)` key the delete
+would have used). A cleaned removal answers exactly `{deleted, jobId}`, byte for byte as before. The field
+was **requested by the supervisor** and is deliberately **not** documented in
+`docs/ingest-api-contract.md`: the standing documentation cap for this change is one line, already spent
+at `docs/ingest-api-contract.md:509`.
+
+**Tests.** `packages/api/src/host/api-source-retraction-document-id.test.ts` — the previously inverted
+cache case was rewritten (not left asserting the opposite): a two-row path keeps **every** ledger row it
+had (non-vacuity read before the removal) and discloses `notCleaned` with the real `rows` count; a sole-row
+id-form removal still cleans path-wide and its body has no `notCleaned` key at all
+(`expect(Object.keys(body))`). RED observed before implementation: `expected +0 to be 2` and the
+`notCleaned` body diff.

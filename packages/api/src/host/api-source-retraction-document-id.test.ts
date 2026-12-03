@@ -108,6 +108,89 @@ async function seedExtractedHashes(world: HostWorld, identity: string): Promise<
   });
 }
 
+/**
+ * The `notCleaned` entry a shared-path removal must carry: the table, the key it is keyed by, the real
+ * number of ledger rows left in place and the reason they could not be separated.
+ *
+ * Spelled out here rather than inlined so both shared-path cases assert the same value, and so a
+ * change to the disclosure is a change in one place with a failing test behind it.
+ *
+ * @param source - The shared `storage_path`, which is the ledger's `source` column value.
+ * @param rows - How many ledger rows the removal left in place for that `(stack, source)`.
+ */
+function uncleanedLedger(
+  source: string,
+  rows: number,
+): { table: string; source: string; rows: number; reason: string } {
+  return {
+    table: "wiki.kg_extracted_chunks",
+    source,
+    rows,
+    reason:
+      "the chunk ledger is keyed by (stack_id, source, content_hash) and carries no document row " +
+      "id, so the marks of one row cannot be separated from the surviving row's; they are left in " +
+      "place",
+  };
+}
+
+/**
+ * The arrangement both ledger cases share: a live source, two recorded chunk hashes, and the cache
+ * read BEFORE the removal.
+ *
+ * The pre-removal read is the non-vacuity assertion: an unchanged count afterwards cannot then be an
+ * unbound read, or a cache that was never there. The provider double answers the reconciliation
+ * compile a live source earns, so no case reaches a real endpoint.
+ *
+ * @param prefix - Distinguishes this case's scratch dirs from a neighbour's.
+ * @param identity - The `storage_path` the source and its chunk hashes are seeded under.
+ * @param label - Title the double answers for that compile.
+ * @returns The host and Stack, with the ledger already holding two rows for the identity.
+ */
+async function startLedgerWorld(
+  prefix: string,
+  identity: string,
+  label: string,
+): Promise<HostWorld> {
+  stubOwnerClosureProvider(() => conceptResponse(label));
+  const world = await startRetractionHost(prefix);
+  await seedLedger(world, identity);
+  await seedExtractedHashes(world, identity);
+  expect(await extractedHashCount(world.stackId, identity)).toBe(2);
+  return world;
+}
+
+/**
+ * Assert every observable effect of removing ONE row from a path that still holds another.
+ *
+ * Both shared-path cases end here: the `202` echoes the id the caller named, its body discloses the
+ * ledger rows it deliberately left in place — table, shared source and the real count — and the
+ * sibling row is still stored and still published under the id it kept.
+ *
+ * @param answer - What the request answered.
+ * @param world - The host and Stack to address.
+ * @param identity - The `storage_path` the two rows shared.
+ * @param removedId - The `stack_documents.id` the request named.
+ * @param survivorId - The sibling's `stack_documents.id`, which must still be addressable.
+ * @param rows - How many ledger rows the answer must report as left in place.
+ */
+async function expectSiblingSurvives(
+  answer: WireAnswer,
+  world: HostWorld,
+  identity: string,
+  removedId: string,
+  survivorId: string,
+  rows: number,
+): Promise<void> {
+  expect(answer.status).toBe(202);
+  expect(answer.body).toEqual({
+    deleted: removedId,
+    jobId: expect.any(String),
+    notCleaned: [uncleanedLedger(identity, rows)],
+  });
+  expect(await documentsFor(identity)).toBe(1);
+  await expectSurvivor(world, identity, survivorId);
+}
+
 /** The `404` sentence a state earns, spelled out so a case pins the split rather than a prefix. */
 function notFoundMessage(world: HostWorld, identity: string, clause: string): string {
   return (
@@ -366,16 +449,16 @@ describe("two rows sharing one storage_path (S3, S4)", () => {
     stubOwnerClosureProvider(() => conceptResponse("Shared path"));
     const world = await startRetractionHost("e-id-two-rows-");
     await seedLedger(world, identity);
+    await seedExtractedHashes(world, identity);
 
     await expectAmbiguousLocator(world, identity);
 
     // The remedy that message recommends, performed for the first time: ONE row, by its id.
     const removed = await deleteSource(world, secondId);
 
-    expect(removed.status).toBe(202);
-    expect(removed.body).toEqual({ deleted: secondId, jobId: expect.any(String) });
-    expect(await documentsFor(identity)).toBe(1);
-    await expectSurvivor(world, identity, firstId);
+    // The shared path has a SECOND document row, so the ledger could not be narrowed to the row the
+    // id named: nothing in it was touched, and the answer says so as a VALUE rather than in prose.
+    await expectSiblingSurvives(removed, world, identity, secondId, firstId, 2);
     // The job names the SOURCE, and it settles before the next request: a second removal while it
     // is in flight would be answered `409 busy` for a reason this rule has nothing to do with.
     expect((await settledJob(world, String(removed.body["jobId"])))?.source).toBe(identity);
@@ -431,29 +514,41 @@ describe("the id form, asked twice (S2)", () => {
   });
 });
 
-describe("the id form and the chunk-reuse cache (S5)", () => {
-  it("invalidates the path's cache and leaves the survivor and its ledger state alone", async () => {
+describe("the id form and the chunk-reuse cache (S5, rule L4)", () => {
+  it("touches nothing in the cache when a second row still holds the path", async () => {
     const identity = "notes/survivor-ledger.md";
     const firstId = await seedDocumentRow(identity, "hash-ledger-first");
     const secondId = await seedDocumentRow(identity, "hash-ledger-second");
-    stubOwnerClosureProvider(() => conceptResponse("Survivor ledger"));
-    const world = await startRetractionHost("e-id-ledger-");
-    await seedLedger(world, identity);
-    await seedExtractedHashes(world, identity);
-    // NON-VACUITY: the same probe reads the rows BEFORE the removal, so a zero afterwards cannot be
-    // an unbound read or a cache that was never there.
-    expect(await extractedHashCount(world.stackId, identity)).toBe(2);
+    const world = await startLedgerWorld("e-id-ledger-", identity, "Survivor ledger");
 
     const removed = await deleteSource(world, secondId);
 
+    // THE RULE: two document rows share this path, so the ledger CANNOT name the one the id named.
+    // Every row it had is still there — the deleted row's marks and the survivor's alike — because
+    // a stale mark costs a visible, recoverable re-extraction while wiping a live sibling's marks is
+    // silent. The scratch root holds no page for this source, so the reconciliation compile behind
+    // the 202 cannot write a hash of its own into this window.
+    expect(await extractedHashCount(world.stackId, identity)).toBe(2);
+    // The disclosure is a VALUE in the body, with the real count of rows left in place; what the
+    // rule does NOT change is the sibling row, its published id and the source's ledger state — the
+    // source is still listed, so it must not read as retracted.
+    await expectSiblingSurvives(removed, world, identity, secondId, firstId, 2);
+  });
+
+  it("cleans the path's cache when the id form removes the only row on it", async () => {
+    // ONE row on the path is the ordinary case, and it must clean exactly as it always has: refusing
+    // to clean here would be a regression dressed as caution.
+    const identity = "notes/sole-row-ledger.md";
+    const id = await seedDocumentRow(identity, "hash-sole-ledger");
+    const world = await startLedgerWorld("e-id-sole-ledger-", identity, "Sole row ledger");
+
+    const removed = await deleteSource(world, id);
+
     expect(removed.status).toBe(202);
-    // The cache is PATH-keyed and holds no row id, so it cannot be narrowed to one generation: the
-    // whole path's cache goes, read here before the 202's queued compile can write anything of its
-    // own. The surviving row therefore re-extracts on its next ingest.
     expect(await extractedHashCount(world.stackId, identity)).toBe(0);
-    // What a partial delete must NOT touch: the sibling row, its published id, and the source's
-    // ledger state — the source is still listed, so it must not read as retracted.
-    expect(await documentsFor(identity)).toBe(1);
-    await expectSurvivor(world, identity, firstId);
+    // No empty array, no null, no extra key: a cleaned removal answers exactly what it always did.
+    expect(Object.keys(removed.body)).toEqual(["deleted", "jobId"]);
+    expect(removed.body).toEqual({ deleted: id, jobId: expect.any(String) });
+    expect(await documentsFor(identity)).toBe(0);
   });
 });
