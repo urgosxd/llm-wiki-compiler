@@ -312,6 +312,16 @@ create table if not exists wiki.source_documents (
     -- exists. Mirrors `migration_wiki_sources_retraction.sql`.
     retracted_at timestamptz,
 
+    -- When this source's fenced blocks were last CAPTURED, or NULL when they never
+    -- were. Nullable with no default, deliberately: the capture design requires a
+    -- MEASURED zero, so a document whose body holds no fenced block records a
+    -- timestamp and zero block rows, which is a different answer from "nobody
+    -- looked". NULL is therefore the never-captured state, not an empty one.
+    -- No backfill lives here: there is no historical capture to invent, and a source
+    -- is measured the next time it is ingested or compiled.
+    -- Mirrors `migration_wiki_fenced_blocks.sql`.
+    fenced_blocks_captured_at timestamptz,
+
     primary key (stack_id, source_identity)
 );
 
@@ -331,6 +341,91 @@ create index if not exists idx_source_documents_hash
 -- `idx_source_documents_scan` already serves. A partial index over
 -- `retracted_at is null` would be maintained on every ingest for a predicate the
 -- primary key answers.
+
+-- ------------------------------------------------------------
+-- Fenced blocks, captured before any chunker can damage them
+-- ------------------------------------------------------------
+-- One row per fenced block found in a source's markdown. Capture happens on the
+-- markdown, BEFORE `splitIntoChunks` (`utils/retrieval.ts:37`), whose per-paragraph
+-- trim, interior blank-line collapse, newline-to-space rejoin and `hardCut` slice
+-- all alter fenced content -- after it, the bytes are already lost, so a later
+-- stage cannot reconstruct the block this table exists to keep verbatim.
+--
+-- The row IS the artifact, and its key IS its identity:
+-- `(stack_id, source_identity, content_hash, occurrence)`. Nothing in that key
+-- names a page, deliberately: the page is an ATTRIBUTE of the block, so a compile
+-- that reproduces the same source block on a different page changes an attribute
+-- and leaves identity untouched. `occurrence` is stored rather than derived, is
+-- monotonic (max+1), and a hole in it is never refilled -- the survivor of a
+-- deletion keeps its number.
+--
+-- Mirrored statement for statement from `migration_wiki_fenced_blocks.sql`, so a
+-- fresh database and a MIGRATED one agree. There is no migration runner: this file
+-- must be self-sufficient for a clean install, while a database that already exists
+-- needs that migration.
+create table if not exists wiki.fenced_blocks (
+    id uuid primary key default gen_random_uuid(),
+
+    -- Whose block. Declared without its own `stacks` reference, exactly as
+    -- `wiki.category_members` does: the composite foreign key below already reaches
+    -- the tenant through the source row, and a stack's removal cascades from there.
+    stack_id uuid not null,
+
+    -- The document that stated the block. The foreign key below is what makes a
+    -- block die with its source, in the same transaction, instead of relying on a
+    -- sweep that may never run.
+    source_identity text not null,
+
+    -- SHA-256 (hex) of `block`, so identity is comparable without comparing text and
+    -- an unchanged recompile can recognize the same bytes.
+    content_hash text not null,
+
+    -- Which occurrence of those bytes within this source: the fourth element of the
+    -- key, and the reason two identical blocks are two keys rather than one.
+    occurrence integer not null,
+
+    -- Character index -- a UTF-16 CODE UNIT offset -- of the block's fence within the
+    -- source BODY, so a live occurrence is pointable without re-parsing the document.
+    -- Deliberately NOT a byte offset: phase 2 applies this number to a JavaScript
+    -- string, whose indices are code units, so a byte offset would land in the wrong
+    -- place for any character above the BMP (an emoji is 4 UTF-8 bytes, 2 code units;
+    -- measured by `extractFencedBlocks` in `packages/wiki/src/utils/fenced-blocks.ts`,
+    -- whose recognition contract pins that unit). Zero is a real position -- a fence at
+    -- the first character of the body -- which is why the check below allows it.
+    position integer not null,
+
+    -- The block's bytes, verbatim, because no later stage can reproduce them.
+    block text not null,
+
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+
+    constraint valid_block_occurrence check (occurrence >= 1),
+    constraint valid_block_position check (position >= 0),
+
+    -- The identity itself, enforced by the database rather than by the store: one row
+    -- per occurrence of one content hash within one source.
+    constraint unique_fenced_block_per_source
+        unique (stack_id, source_identity, content_hash, occurrence),
+
+    -- The tenant-carrying reference target, same shape as
+    -- `public.contradiction_cases`'s `unique_case_id_per_stack`: a later child that
+    -- also stores its own `stack_id` can then let the database refuse one whose
+    -- tenant disagrees with its block's tenant. Redundant with the primary key as a
+    -- uniqueness rule, and deliberate.
+    constraint unique_fenced_block_id_per_stack unique (id, stack_id),
+
+    constraint fenced_blocks_source_fkey
+        foreign key (stack_id, source_identity)
+        references wiki.source_documents (stack_id, source_identity)
+        on delete cascade
+);
+
+-- Reading one source's blocks is the only access pattern this phase defines, and it
+-- is also the predicate `tenant_isolation` filters on, so the index leads with the
+-- tenant key exactly as the policy does.
+create index if not exists idx_wiki_fenced_blocks_source
+    on wiki.fenced_blocks (stack_id, source_identity);
 
 -- ============================================================
 -- The compile state that used to be `.llmwiki/state.json`
@@ -394,6 +489,8 @@ alter table wiki.source_documents enable row level security;
 alter table wiki.source_documents force row level security;
 alter table wiki.source_compile_state enable row level security;
 alter table wiki.source_compile_state force row level security;
+alter table wiki.fenced_blocks enable row level security;
+alter table wiki.fenced_blocks force row level security;
 
 drop policy if exists tenant_isolation on wiki.source_documents;
 create policy tenant_isolation on wiki.source_documents
@@ -402,6 +499,11 @@ create policy tenant_isolation on wiki.source_documents
 
 drop policy if exists tenant_isolation on wiki.source_compile_state;
 create policy tenant_isolation on wiki.source_compile_state
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+drop policy if exists tenant_isolation on wiki.fenced_blocks;
+create policy tenant_isolation on wiki.fenced_blocks
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
     with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 

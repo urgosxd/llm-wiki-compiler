@@ -1,0 +1,583 @@
+# BLOCK-CAPTURE-PHASE1 — working log (append-only)
+
+Branch `feat/block-capture-phase-1`, base `main` @ `7d7860e1`. Phase 1 is CAPTURE ONLY.
+Entries are appended, never rewritten. Load-bearing literals also live in
+`odd/tasks/block-capture.md`, which survives the worktree; the design itself lives in
+`docs/fenced-blocks.md`.
+
+---
+
+## 2026-12-03 — recon performed, environment probed (documents only, no code changed)
+
+**What this entry is.** Read-only recon before any implementation. Every claim below was
+read from the file named on this branch; no other agent's line numbers were trusted, and
+one prior snippet (`chunks.slice(0, -2).push(...)`, and a `/n{2,}/` regex) was impossible
+JavaScript and is discarded. The real code is `const merged = chunks.slice(0, -2);` +
+`merged.push(...)` at `packages/wiki/src/utils/retrieval.ts:80`–`:81`, and the paragraph
+split is `/\n{2,}/` at `:88`.
+
+**Verified hook point.** Capture runs on the BODY parsed from the markdown document,
+inside the ingest transaction that writes the source row, before any chunker sees it:
+
+- markdown phase produces the document: `packages/wiki/src/services/ingest/document.ts:76`
+  `buildDocument` (return at `:96` — `${frontmatter}\n\n${result.content}\n`);
+- the body is produced from that markdown by
+  `packages/wiki/src/utils/markdown.ts:117` `parseFrontmatterStatus` (body bound at
+  `:141`), which `parseFrontmatter` (`:101`) wraps;
+- the transaction that owns the row is
+  `packages/wiki/src/dimensions/wiki/source-documents-store.ts:256` `saveSourceDocument`
+  — it joins the caller's transaction (`callerTx`, `:260`, joined at `:266`), binds the tenant
+  (`:267`), short-circuits an unchanged document (`:276`–`:278`), and inserts/updates
+  `wiki.source_documents` (`:281`–`:297`);
+- the chunker that must NOT be upstream of capture:
+  `packages/wiki/src/utils/retrieval.ts:37` `splitIntoChunks`.
+
+The wiki chunker's input at every one of its five call sites is a wiki page body
+(`embeddings-chunks.ts:48`, `embeddings-collect.ts:135`, `page-registry.ts:322`,
+`page-registry-source.ts:419`, `embeddings-load.ts:825`), which is why capture belongs to
+the markdown phase and not to the chunker's output.
+
+**Environment probes (literal command, literal result).**
+
+1. `docker ps` — 9 containers running. The two Postgres rows, verbatim:
+
+```
+d22c979dd43e   postgres:17-alpine                 "docker-entrypoint.s…"   10 days ago   Up 10 days (healthy)   5432/tcp                     openpencil-cloud-postgres-1
+d7ae30de18ba   postgres:16-alpine                 "docker-entrypoint.s…"   11 days ago   Up 11 days (healthy)   127.0.0.1:5432->5432/tcp      agentdoc-postgres
+```
+
+   plus, from the same listing, the one this repository's fixtures target:
+
+```
+b6f7530a1060   a36250871de0                       "docker-entrypoint.s…"   5 weeks ago   Up 10 days (healthy)   0.0.0.0:5434->5432/tcp, [::]:5434->5432/tcp   llmwiki-kg-db-1
+```
+
+   The remaining six rows were buildkit builders and the `openpencil-cloud-*` services
+   (seaweedfs, open-pencil, mailpit), none of them a database this repository uses.
+
+2. `LLMWIKI_TEST_DATABASE_URL` presence, WITHOUT printing the value:
+
+```
+$ if [ -n "${LLMWIKI_TEST_DATABASE_URL+x}" ]; then echo set; else echo unset; fi
+unset
+```
+
+3. Node and corepack's pnpm:
+
+```
+$ node --version
+v22.23.2
+$ corepack pnpm --version
+11.5.0
+```
+
+4. Bare `pnpm` resolves — exit codes only, no version recorded:
+
+```
+$ command -v pnpm
+/home/urgosxd/.local/share/pnpm/bin/pnpm        # exit 0
+$ pnpm --version >/dev/null 2>&1; echo $?
+0
+```
+
+5. Follow-ups for the database question (read-only probes):
+
+```
+$ docker inspect --format '{{.Config.Image}}' llmwiki-kg-db-1
+pgvector/pgvector:pg16
+$ timeout 2 bash -c '</dev/tcp/127.0.0.1/5434'; echo $?
+0
+```
+
+   `test/fixtures/test-database.ts:49` defines `DEFAULT_TEST_DATABASE_URL` against
+   `localhost:5434`, i.e. the port that container publishes; `test/global-setup.ts:43`–`:46`
+   documents the resolution order (`LLMWIKI_TEST_DATABASE_URL` wins, otherwise a reusable
+   pgvector container is started or adopted).
+
+**Feasibility of a DB-backed test for a stored row — one line.** FEASIBLE here: the
+fixture's default test-database host/port is answering and runs pgvector, though
+`LLMWIKI_TEST_DATABASE_URL` is unset so a run would resolve the container itself; no test
+was executed in this assignment (the brief says documents only), so an actual DB-backed
+run is unmeasured, not unknown-in-principle. The offline registration gates
+(`test/schema/tenant-registration-coverage.test.ts`, `scripts/apply-schemas.sh --check`)
+are the ones that will hold T3 to account.
+
+**DDL home read, not yet written.** Wiki package, because the parent row
+(`wiki.source_documents`, `packages/wiki/src/dimensions/wiki/schema.sql:275`) and its
+tenant convention live there: DDL in
+`packages/wiki/src/dimensions/wiki/schema.sql` plus a new
+`packages/wiki/src/dimensions/wiki/migration_wiki_<topic>.sql` (the pattern of
+`migration_wiki_sources.sql`, `migration_wiki_log.sql`, `migration_wiki_concepts_only.sql`);
+both files, because `schema.sql` is a fresh volume's only script
+(`migration_wiki_sources_retraction.sql:13`–`:17`); registered as one file entry in
+`SCHEMA_FILES` (`scripts/apply-schemas.sh:77`) and one `wiki.<table>` entry in
+`REQUIRED_TENANT_TABLES` (`:221`); RLS triple copied from `wiki.pages`
+(`schema.sql:251`, `:254`, `:258`–`:259`), because `check_tenant_isolation`
+(`scripts/apply-schemas.sh:368`–`:383`) fails any registered table without
+`relrowsecurity`.
+
+**Documents written in this assignment.** `docs/fenced-blocks.md`,
+`odd/tasks/block-capture.md`, and this log. No source file, test, SQL or script was
+touched.
+
+**Shape recommendation for T3 (mine, marked as such — the brief fixes the home, not the
+column list).** Table `wiki.source_fenced_blocks`, columns derived from S2/S3 and pins 2
+and 5 and nothing more: `stack_id uuid not null`, `source_identity text not null`,
+`content_hash text not null`, `occurrence integer not null`, the block text itself, the
+page ATTRIBUTE (`page_directory`, `slug`) as nullable columns that are NOT in the
+primary key, and a removal marker (a `null`-means-live timestamp, the convention
+`wiki.source_documents.retracted_at` already uses at `schema.sql:305`–`:313`). Primary
+key `(stack_id, source_identity, content_hash, occurrence)`; foreign key
+`(stack_id, source_identity)` to `wiki.source_documents` on delete cascade, so a block
+dies with its source; RLS triple as above. Column names are a recommendation for the T3
+worker to confirm against S2/S3, not a new requirement.
+
+## T2 — the pure fenced-block module (capture only, wires nothing)
+
+**What was built.** `packages/wiki/src/utils/fenced-blocks.ts`, a pure module with no I/O
+and no database import: `extractFencedBlocks(body: string): ExtractedBlock[]` and
+`planBlockWrites(input: BlockWritePlanInput): BlockWritePlan`. The tests are co-located at
+`packages/wiki/src/utils/fenced-blocks.test.ts`, which this repository already allows
+(36 co-located `packages/wiki/src/**/*.test.ts` files exist, and `scripts/test-partition.ts`
+enumerates `packages` as a test root).
+
+**Exported shape.**
+
+```ts
+interface ExtractedBlock { block: string; contentHash: string; position: number }
+interface LiveBlockRow { contentHash: string; occurrence: number; position: number }
+interface PlannedBlockWrite extends ExtractedBlock { occurrence: number; reused: boolean }
+interface BlockWritePlan { writes: PlannedBlockWrite[]; removals: LiveBlockRow[] }
+interface BlockWritePlanInput {
+  blocks: readonly ExtractedBlock[];
+  liveRows: readonly LiveBlockRow[];
+  highestAssigned?: Readonly<Record<string, number>>;
+}
+const FENCE_MIN_RUN = 3; const MAX_FENCE_INDENT = 3; const SHA256_HEX_LENGTH = 64;
+function extractFencedBlocks(body: string): ExtractedBlock[];
+function planBlockWrites(input: BlockWritePlanInput): BlockWritePlan;
+function hashBlockBytes(block: string): string;
+```
+
+The plan is plain data: no ids, no SQL types. A live row is identified inside one source by
+`(contentHash, occurrence)`, which is exactly the unique key the table declares, so the SQL
+layer maps `writes` onto insert-or-update and `removals` onto a delete by key. `reused`
+says which of the two the store does.
+
+**Recognition as implemented.** Opening fence: line start, ≤ 3 literal spaces, then ≥ 3
+identical backticks or tildes, then an optional info string to end of line (never
+interpreted). Closing fence: line start, ≤ 3 literal spaces, same character, run ≥ the
+opening run, then whitespace only. Block bytes = exact slice from the first fence character
+of the opening line through the last fence character of the closing line, inclusive, no
+trim and no added newline. Unclosed fence: nothing recorded, and scanning resumes on the
+next line so one unterminated fence cannot hide later blocks. `position` is a UTF-16
+code-unit index (a character index, NOT a byte index). `contentHash` is the full lowercase
+sha256 hex (64 chars) computed with `node:crypto`; the repository helper `hashChunkText`
+(`retrieval.ts:25`) was NOT reused because it truncates to 16 hex characters, which is fine
+for chunk change detection and wrong for a durable key. Nothing is recorded for inline code
+spans, 4-space indented code, or fences inside HTML; the HTML terminator is a blank line,
+which is CommonMark's own end for the block-level container types and an over-approximation
+for the tag-delimited ones (documented in the docs).
+
+**RED (verbatim), observed before the implementation.** The module existed as a stub
+returning `[]` and `{ writes: [], removals: [] }` so every failure is an assertion, never a
+resolution error. Command:
+`pnpm exec vitest related packages/wiki/src/utils/fenced-blocks.ts` — exit 1.
+
+````text
+
+ RUN  v3.2.7 /home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-block-capture-phase-1
+
+[test-database] started pgvector/pgvector:pg16 container eloquent_swanson on postgres://test:test@localhost:39858/test; fsync=off synchronous_commit=off full_page_writes=off wal_level=minimal max_wal_senders=0; schema replayed
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts (18 tests | 15 failed) 24ms
+   × pin A NECESSITY - the chunker destroys these bytes > collapses an interior blank line that the captured block keeps 12ms
+     → expected [] to have a length of 1 but got +0
+   × pin A NECESSITY - the chunker destroys these bytes > cuts mid-fence when the block exceeds CHUNK_MAX_CHARS 1ms
+     → expected [] to have a length of 1 but got +0
+   × pin A NECESSITY - the chunker destroys these bytes > turns a multi-line block's newlines into spaces when it is sentence-split 1ms
+     → expected [] to have a length of 1 but got +0
+   × pin B KEY STABILITY - two captures of unchanged input > produces an identical key set when the same body is captured twice 1ms
+     → expected [] to have a length of 3 but got +0
+   ✓ pin B KEY STABILITY - two captures of unchanged input > reuses every occurrence when a second capture plans against the first pass's rows 0ms
+   × the planner keeps a key when its neighbour disappears, and never refills a hole > keeps the survivor's occurrence and reports the removal 2ms
+     → expected [] to deeply equal [ 1 ]
+   × the planner keeps a key when its neighbour disappears, and never refills a hole > assigns max+1 to a new identical block instead of refilling an earlier hole 1ms
+     → expected [] to have a length of 1 but got +0
+   × pin C ROUND TRIP at three positions > captures a fence as the FIRST byte of the body 0ms
+     → expected [] to have a length of 1 but got +0
+   × pin C ROUND TRIP at three positions > captures a fence as the LAST byte of the body 0ms
+     → expected [] to have a length of 1 but got +0
+   × pin C ROUND TRIP at three positions > captures a fence in the middle as the control 1ms
+     → expected [] to have a length of 1 but got +0
+   × recognition contract > hashes the exact block bytes, not a prefix of them 0ms
+     → Cannot read properties of undefined (reading 'contentHash')
+   × recognition contract > reports a character index, not a byte index 0ms
+     → Cannot read properties of undefined (reading 'position')
+   × recognition contract > accepts up to MAX_FENCE_INDENT leading spaces and rejects one more 1ms
+     → expected [] to deeply equal [ '```\nx\n   ```' ]
+   × recognition contract > requires a closing run at least as long as the opening run 0ms
+     → Cannot read properties of undefined (reading 'block')
+   ✓ recognition contract > records nothing for an unclosed fence 0ms
+   ✓ recognition contract > records nothing for inline code spans or four-space indented code 0ms
+   × recognition contract > records nothing for a fence inside an HTML block, and resumes after it 1ms
+     → expected [] to deeply equal [ '```js\nconst answer = 42;\n```' ]
+   × recognition contract > captures tilde fences and ignores a closing line with trailing non-space text 0ms
+     → Cannot read properties of undefined (reading 'block')
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 15 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > pin A NECESSITY - the chunker destroys these bytes > collapses an interior blank line that the captured block keeps
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:52:22
+     50| 
+     51|     const captured = extractFencedBlocks(body);
+     52|     expect(captured).toHaveLength(1);
+       |                      ^
+     53|     expect(captured[0]!.block).toBe(block);
+     54| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > pin A NECESSITY - the chunker destroys these bytes > cuts mid-fence when the block exceeds CHUNK_MAX_CHARS
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:67:22
+     65| 
+     66|     const captured = extractFencedBlocks(body);
+     67|     expect(captured).toHaveLength(1);
+       |                      ^
+     68|     expect(captured[0]!.block).toBe(block);
+     69| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > pin A NECESSITY - the chunker destroys these bytes > turns a multi-line block's newlines into spaces when it is sentence-split
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:86:22
+     84| 
+     85|     const captured = extractFencedBlocks(body);
+     86|     expect(captured).toHaveLength(1);
+       |                      ^
+     87|     expect(captured[0]!.block).toBe(block);
+     88|     expect(block).toContain("sentence.\nlog the event");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > pin B KEY STABILITY - two captures of unchanged input > produces an identical key set when the same body is captured twice
+AssertionError: expected [] to have a length of 3 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 3[39m
+[31m+ 0[39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:107:18
+    105|     expect(keySet(secondPass)).toEqual(keySet(firstPass));
+    106|     const keys = keySet(firstPass);
+    107|     expect(keys).toHaveLength(3);
+       |                  ^
+    108|     expect(keys[0]).toBe(`${JS_BLOCK_SHA256}:1`);
+    109|     expect(keys[2]).toBe(`${JS_BLOCK_SHA256}:2`);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > the planner keeps a key when its neighbour disappears, and never refills a hole > keeps the survivor's occurrence and reports the removal
+AssertionError: expected [] to deeply equal [ 1 ]
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [[39m
+[32m-   1,[39m
+[32m- ][39m
+[31m+ [][39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:146:58
+    144|     });
+    145| 
+    146|     expect(plan.writes.map((write) => write.occurrence)).toEqual([1]);
+       |                                                          ^
+    147|     expect(plan.removals).toEqual([{ contentHash: JS_BLOCK_SHA256, occ…
+    148|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > the planner keeps a key when its neighbour disappears, and never refills a hole > assigns max+1 to a new identical block instead of refilling an earlier hole
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:160:25
+    158|     });
+    159| 
+    160|     expect(plan.writes).toHaveLength(1);
+       |                         ^
+    161|     expect(plan.writes[0]!.occurrence).toBe(8);
+    162|     expect(plan.writes[0]!.reused).toBe(false);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > pin C ROUND TRIP at three positions > captures a fence as the FIRST byte of the body
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:171:22
+    169|     const captured = extractFencedBlocks(JS_BLOCK);
+    170| 
+    171|     expect(captured).toHaveLength(1);
+       |                      ^
+    172|     expect(captured[0]!.block).toBe("```js\nconst answer = 42;\n```");
+    173|     expect(captured[0]!.position).toBe(0);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > pin C ROUND TRIP at three positions > captures a fence as the LAST byte of the body
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:179:22
+    177|     const captured = extractFencedBlocks(`${BEFORE}${JS_BLOCK}`);
+    178| 
+    179|     expect(captured).toHaveLength(1);
+       |                      ^
+    180|     expect(captured[0]!.block).toBe("```js\nconst answer = 42;\n```");
+    181|     expect(captured[0]!.position).toBe(BEFORE.length);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > pin C ROUND TRIP at three positions > captures a fence in the middle as the control
+AssertionError: expected [] to have a length of 1 but got +0
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 1[39m
+[31m+ 0[39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:187:22
+    185|     const captured = extractFencedBlocks(`${BEFORE}${JS_BLOCK}\n\nAfte…
+    186| 
+    187|     expect(captured).toHaveLength(1);
+       |                      ^
+    188|     expect(captured[0]!.block).toBe("```js\nconst answer = 42;\n```");
+    189|     expect(captured[0]!.position).toBe(BEFORE.length);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > recognition contract > hashes the exact block bytes, not a prefix of them
+TypeError: Cannot read properties of undefined (reading 'contentHash')
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:197:25
+    195|     const captured = extractFencedBlocks(`${BEFORE}${JS_BLOCK}`);
+    196| 
+    197|     expect(captured[0]!.contentHash).toBe(JS_BLOCK_SHA256);
+       |                         ^
+    198|     expect(captured[0]!.contentHash).toHaveLength(SHA256_HEX_LENGTH);
+    199|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > recognition contract > reports a character index, not a byte index
+TypeError: Cannot read properties of undefined (reading 'position')
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:206:25
+    204| 
+    205|     const captured = extractFencedBlocks(body);
+    206|     expect(captured[0]!.position).toBe(4);
+       |                         ^
+    207|   });
+    208| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > recognition contract > accepts up to MAX_FENCE_INDENT leading spaces and rejects one more
+AssertionError: expected [] to deeply equal [ '```\nx\n   ```' ]
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [[39m
+[32m-   "```[39m
+[32m- x[39m
+[32m-    ```",[39m
+[32m- ][39m
+[31m+ [][39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:214:56
+    212|     expect(MAX_FENCE_INDENT).toBe(3);
+    213|     // The opening indent is NOT part of the block; the closing line's…
+    214|     expect(indented.map((captured) => captured.block)).toEqual(["```\n…
+       |                                                        ^
+    215|     expect(indented[0]!.position).toBe(3);
+    216|     expect(extractFencedBlocks("    ```\nx\n    ```")).toEqual([]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > recognition contract > requires a closing run at least as long as the opening run
+TypeError: Cannot read properties of undefined (reading 'block')
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:223:62
+    221|     const shorter = "`".repeat(FENCE_MIN_RUN);
+    222| 
+    223|     expect(extractFencedBlocks(`${opening}\nx\n${opening}`)[0]!.block)…
+       |                                                              ^
+    224|     expect(extractFencedBlocks(`${opening}\nx\n${shorter}\ny\n${openin…
+    225|       `${opening}\nx\n${shorter}\ny\n${opening}`,
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > recognition contract > records nothing for a fence inside an HTML block, and resumes after it
+AssertionError: expected [] to deeply equal [ '```js\nconst answer = 42;\n```' ]
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- [[39m
+[32m-   "```js[39m
+[32m- const answer = 42;[39m
+[32m- ```",[39m
+[32m- ][39m
+[31m+ [][39m
+
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:244:78
+    242| 
+    243|     const afterHtml = `<div>\nx\n</div>\n\n${JS_BLOCK}`;
+    244|     expect(extractFencedBlocks(afterHtml).map((captured) => captured.b…
+       |                                                                              ^
+    245|   });
+    246| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/15]⎯
+
+ FAIL  packages/wiki/src/utils/fenced-blocks.test.ts > recognition contract > captures tilde fences and ignores a closing line with trailing non-space text
+TypeError: Cannot read properties of undefined (reading 'block')
+ ❯ packages/wiki/src/utils/fenced-blocks.test.ts:248:61
+    246| 
+    247|   it("captures tilde fences and ignores a closing line with trailing n…
+    248|     expect(extractFencedBlocks("~~~python\nprint(1)\n~~~")[0]!.block).…
+       |                                                             ^
+    249|     expect(extractFencedBlocks("```js\ncode\n``` trailing")[0]).toBeUn…
+    250|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/15]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  15 failed | 3 passed (18)
+   Start at  05:41:36
+   Duration  21.33s (transform 9ms, setup 14ms, collect 15ms, tests 24ms, environment 0ms, prepare 68ms)
+
+````
+
+**GREEN (verbatim summary).** Same command — exit 0.
+
+````text
+
+ RUN  v3.2.7 /home/urgosxd/.herdr/worktrees/llm-wiki-compiler/feat-block-capture-phase-1
+
+ ✓ packages/wiki/src/utils/fenced-blocks.test.ts (19 tests) 12ms
+
+ Test Files  1 passed (1)
+      Tests  19 passed (19)
+````
+
+**Pin A per case — the mechanism each test triggers and its literal assertion.** Pin A is
+named "A NECESSITY - the chunker destroys these bytes" (Manager rename, L4). Each test
+asserts both sides: the extracted block equals the exact source slice, and the chunker's own
+output differs from it.
+
+1. *Interior blank line collapses.* Input has two blank lines inside the fence
+   (`"```text\nfirst line\n\n\nsecond line\n```"`). `extractParagraphs` splits on `\n{2,}`
+   (`retrieval.ts:88`) and rejoins with exactly `\n\n` (`:56`). Assertions:
+   `expect(captured[0]!.block).toBe(block)` and
+   `expect(chunks).toEqual(["```text\nfirst line\n\nsecond line\n```"])` plus
+   `expect(chunks.some((chunk) => chunk.includes(block))).toBe(false)`.
+2. *hardCut cuts mid-fence.* A 1729-character block of 42-character
+   `const value = compute(alpha, beta, gamma);` lines. `CHUNK_MAX_CHARS = 1400`
+   (`constants.ts:857`), and 1400 is not a multiple of the 43-character line pitch, so the
+   cut lands mid-line. Assertions: `expect(captured[0]!.block).toBe(block)`,
+   `expect(chunks).toHaveLength(2)`, `expect(chunks[0]).toHaveLength(CHUNK_MAX_CHARS)`,
+   `expect(chunks[0]!.endsWith("\n")).toBe(false)`,
+   `expect(chunks.some((chunk) => chunk.includes(block))).toBe(false)`, and
+   `expect(chunks.join("")).toBe(block)` — nothing was dropped, only fence coherence was.
+3. *Newlines turned into spaces.* A 1586-character block of 45 lines ending in `.`, so
+   `splitOversizedParagraph` (`:101`) splits on `(?<=[.!?])\s+` and rebuilds with a single
+   space (`:110`). Assertions: `expect(captured[0]!.block).toBe(block)`,
+   `expect(chunks.some((chunk) => chunk.includes("sentence.\nlog the event"))).toBe(false)`
+   and `expect(chunks.join(" ")).toContain("sentence. log the event")`.
+
+**Pin B.** Two captures of the same body (three blocks, one of them repeated) yield an
+identical key list, pinned literally as `` `${JS_BLOCK_SHA256}:1` `` / `:2` for the repeated
+block; planning a second time against the rows the first pass produced reuses EVERY
+occurrence (`every(write => write.reused)`) with identical numbers and no removals.
+
+**Pin C.** A fence as the FIRST byte (`position 0`), as the LAST byte
+(`position === BEFORE.length`), and in the middle. Each asserts plain string equality
+against the inline literals `` "```js\nconst answer = 42;\n```" ``, so the bytes are visible
+in the test rather than described.
+
+**Planner rules pinned in the same file.** A survivor keeps its occurrence when its twin is
+deleted and the removal is reported; a second identical block takes max+1 while the live key
+is untouched; a hole the store remembers (`highestAssigned`) is not refilled. Reuse prefers
+a live row at the SAME POSITION, else the lowest unclaimed occurrence for the hash; when two
+identical blocks sat at one offset, which twin disappeared is not knowable from the bytes,
+so the lowest occurrence survives. Nothing is ever renumbered.
+
+**Checks run (scope stated).**
+- `pnpm exec vitest related packages/wiki/src/utils/fenced-blocks.ts` → RED exit 1
+  (1 file, 18 tests, 15 failed, 3 passed), GREEN exit 0 (1 file, 19 tests, 19 passed).
+- `pnpm exec tsc --noEmit` → exit 0. Scope note: `tsconfig.json` excludes `**/*.test.ts`,
+  so this checks the module and NOT the test file.
+- `pnpm run typecheck:tests` → "Test type-check: 2265 files checked; 234 baseline
+  diagnostics in 85 files; no regression." (exit 0), which is what covers the new test file.
+- The full suite was NOT run: CI is the gate of record (S10).
+
+**Two observations about the seam, recorded as findings, not acted on.**
+1. `scope.graph` style ordering is gone from this branch's reasoning: the chunker's five
+   call sites consume page bodies and pages are model output, so "capture before the
+   chunker" is refuted; the seam is the source markdown at
+   `services/ingest/document.ts:76` → `source-documents-store.ts:256` (`:266` tx, `:281`
+   insert). Recorded in `docs/fenced-blocks.md` under "REFUTED" and "The decided seam".
+2. **SUPERSEDES the "Shape recommendation for T3" above.** The Manager fixed the table in
+   review: `wiki.fenced_blocks` (`stack_id uuid`, `source_identity text`, `content_hash
+   text`, `occurrence integer`, `position integer`, `block text`), FK `(stack_id,
+   source_identity)` → `wiki.source_documents` on delete cascade (INERT on this base:
+   sources are never deleted; retraction only sets `retracted_at`), unique
+   `(stack_id, source_identity, content_hash, occurrence)`, RLS `tenant_isolation` on
+   `stack_id`. The earlier `wiki.source_fenced_blocks` recommendation, with page columns and
+   a removal marker in the row, is NOT the contract T3 should implement.
+
+**Historical absence (S11) and the phase-2 note (S12) are documents only in this task.** No
+backfill, no marker column, no SQL was written here.

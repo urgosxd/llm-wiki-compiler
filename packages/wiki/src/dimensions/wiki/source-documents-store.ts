@@ -43,7 +43,8 @@
 import { sql } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
 import { createHash } from "node:crypto";
-import { slugify } from "../../utils/markdown.js";
+import { captureSourceBlocks } from "../../utils/fenced-blocks-store.js";
+import { parseFrontmatterStatus, slugify } from "../../utils/markdown.js";
 import { stableContent } from "../../utils/source-writer.js";
 import { bindStack } from "../../utils/embeddings-tenant.js";
 import type { ChangeDetectionSource, SourceContentSource } from "../../compiler/hasher.js";
@@ -273,6 +274,12 @@ export async function saveSourceDocument(
     // moves when the content really changed, which is what lets `detectChanges`
     // trust it as the needs-recompiling signal. A row still carrying its retraction
     // mark is the exception: it is not a no-op, the source is coming back.
+    //
+    // Fenced-block capture is skipped here with everything else, deliberately: the
+    // bytes are the bytes, so there is nothing new to capture, and stamping the capture
+    // marker without measuring would be the exact lie the marker exists to prevent. A
+    // row that predates capture keeps a null marker -- "nobody looked" -- until the
+    // backfill task measures it.
     if (stored.priorHash === contentHash && !stored.retracted) {
       return { filename, writeStatus: "unchanged" as const };
     }
@@ -295,6 +302,14 @@ export async function saveSourceDocument(
         -- later ingest of the same origin would report a write that nothing compiles.
         retracted_at = null
     `);
+
+    // Capture the fenced blocks the body states, on the SAME transaction that wrote the
+    // row above: the block rows hang off `(stack_id, source_identity)`, so a capture
+    // outside this transaction could outlive a rolled-back ingest or be lost by a commit
+    // that never saw it. Capture only READS the markdown just stored -- it writes no text
+    // back and returns nothing, which is what keeps phase 1 invisible to its readers.
+    await captureSourceBlocks(tx, stackId, document.source, parseFrontmatterStatus(document.document).body);
+
     return { filename, writeStatus: stored.priorHash === undefined ? ("created" as const) : ("updated" as const) };
   });
 }

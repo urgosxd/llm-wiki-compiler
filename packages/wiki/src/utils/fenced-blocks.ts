@@ -1,0 +1,313 @@
+/**
+ * Fenced-block capture on SOURCE markdown (phase 1): extraction plus a pure write planner.
+ *
+ * Capture reads the source body string and nothing else. It does not read a chunker's
+ * output, a page body or a database, because the bytes it must preserve do not survive
+ * those paths: `splitIntoChunks` (`./retrieval.ts`) collapses interior blank lines,
+ * replaces newlines with spaces and hard-cuts mid-fence, so an artifact produced from its
+ * output could never be byte-identical. The seam is documented in `docs/fenced-blocks.md`.
+ *
+ * The module is deliberately I/O-free. {@link extractFencedBlocks} takes a string and
+ * returns plain data; {@link planBlockWrites} takes the extracted blocks plus the live
+ * rows a store already holds and returns the writes and the removals, so a SQL layer maps
+ * the plan onto rows without this module knowing that SQL exists.
+ *
+ * Hashing note: the full sha256 hex digest is computed with `node:crypto` directly. The
+ * repository's existing helper, `hashChunkText` (`./retrieval.ts`), truncates its digest
+ * to 16 hex characters because it only needs change detection within one chunk table;
+ * a content hash that is part of a durable key must not be truncated, so it is not reused.
+ */
+import { createHash } from "node:crypto";
+
+/** One captured fenced block, exactly as it appears in the source body. */
+export interface ExtractedBlock {
+  /** Exact source slice: first fence character of the opening line through the last one of the closing line. */
+  block: string;
+  /** Lowercase sha256 hex over {@link ExtractedBlock.block}, untruncated. */
+  contentHash: string;
+  /** UTF-16 code-unit index of the opening fence's first character within the body. */
+  position: number;
+}
+
+/** A block row that is currently live for one source. */
+export interface LiveBlockRow {
+  contentHash: string;
+  occurrence: number;
+  position: number;
+}
+
+/** One planned write: a live occurrence reused, or a fresh occurrence at max+1. */
+export interface PlannedBlockWrite extends ExtractedBlock {
+  occurrence: number;
+  /** True when the write lands on an existing live row, false when it needs a new row. */
+  reused: boolean;
+}
+
+/** The writes to apply and the live rows to remove for one source. */
+export interface BlockWritePlan {
+  writes: PlannedBlockWrite[];
+  removals: LiveBlockRow[];
+}
+
+/** Everything the planner needs: the captured blocks and the rows the store holds. */
+export interface BlockWritePlanInput {
+  blocks: readonly ExtractedBlock[];
+  liveRows: readonly LiveBlockRow[];
+  /**
+   * Highest occurrence ever assigned per content hash, INCLUDING rows already removed.
+   * Omit it only if the store never forgets an occurrence; otherwise a removed hole would
+   * be handed out again, which the design forbids (a hole is never refilled).
+   */
+  highestAssigned?: Readonly<Record<string, number>>;
+}
+
+/** Minimum length of an opening fence run. */
+export const FENCE_MIN_RUN = 3;
+
+/** Maximum leading spaces before an opening or closing fence. */
+export const MAX_FENCE_INDENT = 3;
+
+/** Length of a full sha256 hex digest. */
+export const SHA256_HEX_LENGTH = 64;
+
+/** The two characters that may open a fence. Nothing else can, at any run length. */
+const FENCE_CHARS: readonly string[] = ["`", "~"];
+
+/** A closing fence may be followed only by whitespace. */
+const CLOSING_TRAILER = /^\s*$/;
+
+/**
+ * A line that starts an HTML block, and therefore a region where a fence is not code.
+ * This is CommonMark's block-level opening shape reduced to one discriminator: an opening
+ * angle bracket followed by a tag name, a closing slash, a comment, a declaration or a
+ * processing instruction. See {@link skipHtmlBlock} for the terminating approximation.
+ */
+const HTML_BLOCK_OPEN = /^ {0,3}<[A-Za-z!/?]/;
+
+/** One line of the body, with the offset of its first character. */
+interface SourceLine {
+  /** UTF-16 code-unit index of the line's first character within the body. */
+  start: number;
+  /** The line's text without its terminating newline. */
+  text: string;
+}
+
+/** A parsed opening fence: which character, how long the run, and where it starts. */
+interface OpeningFence {
+  char: string;
+  length: number;
+  /** Offset of the fence's first character within its line. */
+  column: number;
+}
+
+/** A parsed closing fence: where its run starts and how long it is. */
+interface ClosingFence {
+  column: number;
+  length: number;
+}
+
+/**
+ * Capture every fenced block in a source body.
+ *
+ * @param body - Source markdown body (frontmatter already stripped).
+ * @returns The captured blocks in source order; empty when the body has none.
+ */
+export function extractFencedBlocks(body: string): ExtractedBlock[] {
+  const lines = splitSourceLines(body);
+  const blocks: ExtractedBlock[] = [];
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index]!;
+    const opening = parseOpeningFence(line.text);
+    if (opening === null) {
+      index = HTML_BLOCK_OPEN.test(line.text) ? skipHtmlBlock(lines, index) : index + 1;
+      continue;
+    }
+    const closing = findClosingFence(lines, index + 1, opening);
+    if (closing === null) {
+      // An unclosed fence is not a block in phase 1. Scanning resumes on the next line so
+      // one unterminated fence cannot swallow every block that follows it.
+      index += 1;
+      continue;
+    }
+    blocks.push(buildExtractedBlock(body, line, opening, lines[closing.lineIndex]!, closing.fence));
+    index = closing.lineIndex + 1;
+  }
+
+  return blocks;
+}
+
+/**
+ * Plan the writes and removals for one source. Pure: same input, same plan.
+ *
+ * Reuse rule: an extracted block claims the live row with the same content hash at the
+ * same position if there is one, else the lowest unclaimed occurrence for that hash. The
+ * position preference is what keeps a survivor's key when one of two identical blocks is
+ * deleted; when two identical blocks sat at one offset, which twin disappeared is not
+ * knowable from the bytes, so the lowest occurrence survives. Nothing is ever renumbered.
+ *
+ * @param input - Captured blocks plus the live rows the store holds for that source.
+ * @returns The writes to apply and the live rows no captured block claims.
+ */
+export function planBlockWrites(input: BlockWritePlanInput): BlockWritePlan {
+  const claimed = new Set<string>();
+  const assignedThisPass = new Map<string, number>();
+  const writes: PlannedBlockWrite[] = [];
+
+  for (const block of input.blocks) {
+    const reusable = findReusableRow(input.liveRows, claimed, block);
+    if (reusable !== null) {
+      claimed.add(rowKey(reusable));
+      writes.push({ ...block, occurrence: reusable.occurrence, reused: true });
+      continue;
+    }
+    writes.push({
+      ...block,
+      occurrence: nextOccurrence(block.contentHash, input, assignedThisPass),
+      reused: false,
+    });
+  }
+
+  const removals = input.liveRows.filter((row) => !claimed.has(rowKey(row)));
+  return { writes, removals };
+}
+
+/** Split the body into lines, keeping each line's offset so a slice stays byte-exact. */
+function splitSourceLines(body: string): SourceLine[] {
+  const lines: SourceLine[] = [];
+  let start = 0;
+  for (;;) {
+    const newline = body.indexOf("\n", start);
+    if (newline === -1) {
+      lines.push({ start, text: body.slice(start) });
+      return lines;
+    }
+    lines.push({ start, text: body.slice(start, newline) });
+    start = newline + 1;
+  }
+}
+
+/** Parse a line as an opening fence, or null when it is anything else. */
+function parseOpeningFence(line: string): OpeningFence | null {
+  const column = countLeadingSpaces(line);
+  if (column > MAX_FENCE_INDENT) return null;
+  const char = line[column];
+  if (char === undefined || !FENCE_CHARS.includes(char)) return null;
+  const length = countRun(line, column, char);
+  if (length < FENCE_MIN_RUN) return null;
+  // Any remaining text is the info string; it never affects recognition.
+  return { char, length, column };
+}
+
+/** Parse a line as a closing fence for `opening`, or null when it does not close it. */
+function parseClosingFence(line: string, opening: OpeningFence): ClosingFence | null {
+  const column = countLeadingSpaces(line);
+  if (column > MAX_FENCE_INDENT) return null;
+  if (line[column] !== opening.char) return null;
+  const length = countRun(line, column, opening.char);
+  if (length < opening.length) return null;
+  return CLOSING_TRAILER.test(line.slice(column + length)) ? { column, length } : null;
+}
+
+/** Find the first line at or after `from` that closes `opening`. */
+function findClosingFence(
+  lines: readonly SourceLine[],
+  from: number,
+  opening: OpeningFence,
+): { lineIndex: number; fence: ClosingFence } | null {
+  for (let lineIndex = from; lineIndex < lines.length; lineIndex += 1) {
+    const fence = parseClosingFence(lines[lineIndex]!.text, opening);
+    if (fence !== null) return { lineIndex, fence };
+  }
+  return null;
+}
+
+/**
+ * Skip an HTML block, returning the index of the line that ends it.
+ *
+ * The terminator used here is a blank line, which is CommonMark's own end for the
+ * block-level container types and a safe over-approximation for the tag-delimited ones. A
+ * construct whose own terminator comes before a blank line is therefore skipped further;
+ * that can only ever SUPPRESS a capture that CommonMark also would not treat as code.
+ */
+function skipHtmlBlock(lines: readonly SourceLine[], startIndex: number): number {
+  let index = startIndex + 1;
+  while (index < lines.length && lines[index]!.text.trim() !== "") index += 1;
+  return index;
+}
+
+/** Build the captured block from the two fence lines, slicing the body byte-exactly. */
+function buildExtractedBlock(
+  body: string,
+  openingLine: SourceLine,
+  opening: OpeningFence,
+  closingLine: SourceLine,
+  closing: ClosingFence,
+): ExtractedBlock {
+  const start = openingLine.start + opening.column;
+  const end = closingLine.start + closing.column + closing.length;
+  const block = body.slice(start, end);
+  return { block, contentHash: hashBlockBytes(block), position: start };
+}
+
+/**
+ * Hash the block's own bytes with sha256, untruncated.
+ *
+ * @param block - The exact captured slice.
+ * @returns Lowercase hex digest, {@link SHA256_HEX_LENGTH} characters long.
+ */
+export function hashBlockBytes(block: string): string {
+  return createHash("sha256").update(block, "utf8").digest("hex");
+}
+
+/** Count the leading spaces of a line. */
+function countLeadingSpaces(line: string): number {
+  let count = 0;
+  while (count < line.length && line[count] === " ") count += 1;
+  return count;
+}
+
+/** Count the run of `char` starting at `start`. */
+function countRun(line: string, start: number, char: string): number {
+  let end = start;
+  while (end < line.length && line[end] === char) end += 1;
+  return end - start;
+}
+
+/** A live row's identity inside one source: the hash/occurrence pair is unique there. */
+function rowKey(row: LiveBlockRow): string {
+  return `${row.contentHash}:${row.occurrence}`;
+}
+
+/** Find the live row an extracted block may claim, preferring an exact position match. */
+function findReusableRow(
+  rows: readonly LiveBlockRow[],
+  claimed: ReadonlySet<string>,
+  block: ExtractedBlock,
+): LiveBlockRow | null {
+  let lowest: LiveBlockRow | null = null;
+  for (const row of rows) {
+    if (row.contentHash !== block.contentHash || claimed.has(rowKey(row))) continue;
+    if (row.position === block.position) return row;
+    if (lowest === null || row.occurrence < lowest.occurrence) lowest = row;
+  }
+  return lowest;
+}
+
+/** The next occurrence for a content hash: max ever assigned for it, plus one. */
+function nextOccurrence(
+  contentHash: string,
+  input: BlockWritePlanInput,
+  assignedThisPass: Map<string, number>,
+): number {
+  const liveMax = input.liveRows.reduce(
+    (max, row) => (row.contentHash === contentHash && row.occurrence > max ? row.occurrence : max),
+    0,
+  );
+  const next =
+    Math.max(liveMax, assignedThisPass.get(contentHash) ?? 0, input.highestAssigned?.[contentHash] ?? 0) +
+    1;
+  assignedThisPass.set(contentHash, next);
+  return next;
+}

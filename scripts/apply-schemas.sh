@@ -183,6 +183,16 @@ readonly SCHEMA_FILES=(
   # table. Registered because an operator file the runner never applies is a deployment
   # that silently misses the column, and the retraction path reads it.
   "packages/wiki/src/dimensions/wiki/migration_wiki_sources_retraction.sql"
+  # The capture artifact: `wiki.fenced_blocks` plus the nullable
+  # `wiki.source_documents.fenced_blocks_captured_at` marker. It adds a column to the table
+  # `wiki/schema.sql` and `migration_wiki_sources.sql` above create, and its foreign key targets
+  # that table's `(stack_id, source_identity)` primary key, so it must follow both -- and it is
+  # ALSO mirrored into `wiki/schema.sql`, which is what a fresh volume actually executes. Nothing
+  # later reads either object, so its position below the source files is the only order it needs.
+  # Registered rather than mirrored-only because an operator file the runner never applies is a
+  # deployment that silently misses the table -- and a table the capture cannot write to is a
+  # capture that silently records nothing.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_fenced_blocks.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_compile_config.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_graph.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_candidates.sql"
@@ -273,6 +283,11 @@ readonly REQUIRED_TENANT_TABLES=(
   "wiki.pages"
   "wiki.source_documents"
   "wiki.source_compile_state"
+  # The fenced blocks captured from each source before the chunker alters them. Rows are one
+  # Stack's own source content, so a missing policy is a cross-tenant read of another Stack's
+  # code -- and, worse, a cross-tenant KEY COLLISION: a session that could write this table
+  # unbound could claim another tenant's occurrence numbers.
+  "wiki.fenced_blocks"
   "wiki.compile_config"
   "wiki.project_config"
   "wiki.event_log"
