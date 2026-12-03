@@ -50,11 +50,12 @@ S6  Rows, not files: retraction is transactional by construction.
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1, S5, S6 | Writer | Block index store and writer: a new table keyed by `(stack_id, source_identity, content_hash, occurrence)` with its own HNSW `vector_cosine_ops` index over `vector(768)`, plus the writer that fills it from block capture. Its chunking must NOT repeat the page chunker's damage — `splitIntoChunks` trims every blank-line run and `hardCut` slices mid-fence (`packages/wiki/src/utils/retrieval.ts:87-90`, `:123`), so a block chunk is cut on its own lines. The row cannot live in `wiki.page_chunk_embeddings`, whose PK is page identity (`packages/wiki/src/dimensions/wiki/schema.sql:667-671`). **Risk item 1** — a new table, plus the corpus backfill it requires, invalidates every already-indexed row. | pending |
-| T2 | S2, S5 | Lead | Resolve the exclusion key so live copies survive: settle the design item E8 BEFORE any reader is written. `content_hash` is content-derived (`packages/wiki/src/dimensions/wiki/schema.sql:379-381`), so identical text in another LIVE source shares it, and the tombstone cascades away with its `source_documents` row (`:512-515`). No resolution is invented here; the key this task settles is what T3 reads. **Risk item 1** — an exclusion key that hides live copies is silent data loss. | pending |
-| T3 | S2, S4 | Writer | Make `wiki.removed_fenced_blocks` load-bearing: the reader that excludes block rows at retrieval, using the EXISTING tombstone and no second exclusion mechanism. Today its only production read is `readHighestAssigned` (`packages/wiki/src/utils/fenced-blocks-store.ts:162-172`). **Risk item 3** — it changes what search returns for existing consumers. | pending |
+| T2 | S2, S5 | Lead | **SETTLED by L11.** There is no single exclusion key. The page path excludes by never carrying blocks; the block path excludes by `source_identity`, which its rows already carry, so a `content_hash` shared with a live source cannot hide it, and the tombstone's cascade is no longer a defect because the tombstone is not the exclusion instrument. No new mechanism, no invented key. The original question (E8) and its citation work stay recorded in L9. **Risk item 1** — an exclusion key that hides live copies is silent data loss. | L11 |
+| T3 | S2, S4 | Writer | Strip fenced blocks from the page body BEFORE the chunker splits it, reusing the existing `stripFencedBlocks`, so a page chunk cannot carry block text and page retrieval has nothing to filter. The original intent — make `wiki.removed_fenced_blocks` load-bearing as the reader that excludes block rows — is DROPPED here, not deleted silently: L11 settles that the tombstone is not the exclusion instrument, and a tombstone cannot distinguish a retracted source from a live one sharing its `content_hash`, so the reader it proposed was asking the wrong store. **Risk item 3** — it changes what search returns for existing consumers: code text leaves the page chunk, so until T1 and T7 land a search for that code matches neither page nor block. | pending |
 | T4 | S2 | Writer | Surface the per-`(store, reason)` discard field through `SearchSelection` (`packages/wiki/src/search/retrieval.ts:100-103`), the MCP envelope and the SDK: ALWAYS present, split by reason, never summed. **Risk item 3** — public contract shape. | pending |
 | T5 | S3, S6 | Writer | Join the index write to the pages transaction: pass a caller handle instead of opening an inner `db.transaction` (`packages/wiki/src/utils/embeddings-database-write.ts:191-196`) and stop swallowing stage-2 failure (`packages/wiki/src/utils/embeddings-refresh.ts:106`). **Risk item 1** — durable write semantics reorder, so a mistake is hard to detect. | pending |
 | T6 | S3, S4 | Writer | Retraction lifecycle covering all three stores — page body, artifact, search index — in the SAME transaction as the source's pages, including the block rows and the tombstone write (`packages/wiki/src/utils/fenced-blocks-store.ts:250-254`, `:256-260`). **Risk item 1** — destructive deletion path. | pending |
+| T7 | S2, S4 | Writer | The block-path exclusion reader, keyed on `source_identity`: the block index T1 writes is keyed `(stack_id, source_identity, content_hash, occurrence)`, so excluding a withdrawn or retracted source by the source its rows already name cannot hide a live source whose `content_hash` collides. No tombstone dependency (L11). **Risk item 3** — it decides what block search returns, so an over-broad exclusion silently hides a live copy's blocks. | pending |
 
 ## Log
 
@@ -135,3 +136,36 @@ E9  search/retrieval.ts:100-103 — SearchSelection is { refs, warnings }, warni
 ```
 
 Verified citations on this branch: `packages/wiki/src/search/retrieval.ts:100-103` — `export interface SearchSelection { refs: SelectedPageRef[]; warnings: SearchWarning[]; }`, with `export type SearchWarning = EmbeddingWarning | JournalWarning;` at `:71`; the members carry `code` + `message` only — `packages/wiki/src/utils/embeddings-load.ts:75-84` (`code: "embedding-index-outdated" | "embedding-store-unavailable" | "embedding-entry-stale" | "embedding-degraded"; message: string;`) and `packages/wiki/src/trust/journal-health-warning.ts:59-61`. There is no per-`(store, reason)` field anywhere in that shape, which is what T4 adds. Corrections: none.
+
+**L11 — E8 RESOLVED: THE QUESTION WAS ASKED ABOUT THE WRONG STORE.** T2 SETTLED by the Lead. The question was how to exclude a withdrawn block without hiding
+a live copy, given that content_hash is content-derived and the tombstone cascades away
+with its source_documents row. THE QUESTION WAS ASKED ABOUT THE WRONG STORE. S1 says the
+guarantee is about THE TEXT THAT REACHES A MODEL, and two paths reach one: the page-chunk
+path, and the block path T1 introduces. The settlement separates them:
+
+  1 THE PAGE PATH EXCLUDES BY NEVER CARRYING BLOCKS. The chunker strips fenced blocks
+    before splitting the page body, so a page chunk cannot contain block text and there is
+    nothing to filter there. stripFencedBlocks already exists and serves the missing-link
+    linter alone (linter/missing-link.ts:155, caller :182). This is the faithful reading of
+    S1, whose second half keeps code inline in the RENDERED .md -- rendering and chunking
+    are different consumers of the same body.
+
+  2 THE BLOCK PATH EXCLUDES BY source_identity, WHICH ITS ROWS ALREADY CARRY. The block
+    index is keyed (stack_id, source_identity, content_hash, occurrence), so a content_hash
+    colliding across two live sources is HARMLESS: the key also names the source. Excluding
+    one source cannot hide the other. No new mechanism, no invented key.
+
+  3 THE TOMBSTONE'S CASCADE STOPS BEING A DEFECT. wiki.removed_fenced_blocks dies with its
+    source_documents row, which was fatal only while it was proposed as the exclusion
+    instrument. Under this settlement it is not one: a retracted source's block rows leave
+    the index in the same transaction as its pages (S3, S6), so there is nothing left to
+    exclude. The tombstone keeps its actual job, occurrence numbering
+    (fenced-blocks-store.ts:162-172).
+
+  CONSEQUENCE, stated so it is not discovered later: after change 1, a search for code text
+  no longer matches the PAGE containing it -- it matches the BLOCK, once T1 exists. That is
+  the intended effect of TWO TEXTS, and it makes code MORE findable, not less: today the
+  page chunk carries the block mutilated by trim and hard-cut (retrieval.ts:87-90, :123), so
+  the text a model receives is neither the page nor the block.
+
+  E8 is RESOLVED, not deferred. T3 is unblocked.
