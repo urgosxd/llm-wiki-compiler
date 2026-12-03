@@ -300,4 +300,24 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect(await storedBlocks(harness)).toEqual([]);
     expect(await capturedAt(harness)).toBeNull();
   });
+
+  it("captures a body that is ONLY an untagged fence as exactly one row", async () => {
+    // The opening line is three backticks and nothing else: no info string, no tag, no
+    // language word. A recognizer that required an info string would store zero rows, so
+    // the single row below is the whole claim. D's `kind`/`lang` half has no column to
+    // assert against -- `wiki.fenced_blocks` carries no such column by design -- so the
+    // language question is answered by ABSENCE here, and the full-row `toEqual` is what
+    // keeps an extra column visible if one ever appears.
+    const body = "```\nconst answer = 42;\n```";
+
+    await capture(harness, body);
+    const rows = await storedBlocks(harness);
+
+    // The body IS the block: the fence is its first byte, so position is 0, and the stored
+    // slice is byte-identical to the source.
+    expect(rows).toHaveLength(1);
+    expect(rows).toEqual([
+      { content_hash: hashBlockBytes(body), occurrence: 1, position: 0, block: body },
+    ]);
+  });
 });
