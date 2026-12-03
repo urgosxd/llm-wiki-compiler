@@ -102,14 +102,18 @@ const BETA_FILE = "beta.md";
 const UNCONDITIONAL_CLAIM = "Reconciled the wiki after the source was deleted.";
 
 /**
- * What the run must say when it marked NO page.
+ * What the run must say when it removed NO page.
  *
  * The incident's run detected no source change at all, so nothing was reconciled; a sentence
  * containing `Reconciled` claims work that never happened, and one that claimed `succeeded`
  * unconditionally told a reader the wiki was now consistent.
+ *
+ * The sentence says `remove`, not `mark`: this path deletes the pages a retraction orphans, so a
+ * sentence about marking would describe an action the code no longer takes. The pin is still one
+ * exact string — the vocabulary moved with the action, the strength of the check did not.
  */
 const NOTHING_RECONCILED =
-  "Nothing to mark: no page lost its last source, so the wiki already matched the removal.";
+  "Nothing to remove: no page lost its last source, so the wiki already matched the removal.";
 
 /** The `wiki_status` field this file reads, as the tool answers it. */
 interface StatusView {

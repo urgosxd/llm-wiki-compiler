@@ -353,3 +353,196 @@ object":
 
 That file is the evidence that `wiki_status` is a PUBLISHED payload shape, so this diff both deletes
 stored data and adds members to a consumed contract.
+
+## T3 — the leftover wording closed, and the S4 literals measured on a scratch stack
+
+Specs covered: **S4** (five of its six bullets with a real literal; the sixth carries a measured
+truth instead of a claim — see "search_pages" below), plus the `NOTHING_RECONCILED` leftover T1 and
+T2 deliberately left alone.
+
+### A — `NOTHING_RECONCILED`: the sentence that still said "mark"
+
+| where | before | after |
+|-------|--------|-------|
+| `packages/api/src/host/api-source-retraction.ts:137-149` (the constant) | `Nothing to mark: no page lost its last source, so the wiki already matched the removal.` | `Nothing to remove: no page lost its last source, so the wiki already matched the removal.` |
+| `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts:111-123` (the pin) | same old string | same new string |
+
+Text and pin moved in ONE change, which is why neither is a leftover: the pin is
+`expect(compile.message).toBe(NOTHING_RECONCILED)` (case 2, `:275`) against the whole sentence.
+
+**Why this is not a weaker check.** It is still one exact string equality against the whole message,
+not a `toContain`, not a regex, not a shortened assertion. The constant is the only producer of that
+sentence on that branch (`settledMessageOf` → `api-source-retraction.ts:691`), so the pin still binds
+production text end to end. The claim did not grow either: `Nothing to remove` asserts that NO page
+was removed, which is exactly what this branch reports — the vocabulary moved with the action, and a
+run that removed a page still cannot answer with this sentence (case 1 pins the other exact string).
+
+Observed, focused run (both sentences are printed by the case itself):
+
+```
+$ corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts
+stage=embeddings status=succeeded message=Removed 1 page whose last owner was deleted: alfa.md. progress=null
+stage=embeddings status=succeeded message=Nothing to remove: no page lost its last source, so the wiki already matched the removal. progress=null
+ ✓ packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts (2 tests) 1338ms
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+```
+
+Historical quotes of the OLD sentence remain at `RECONCILE-CLAIM.log:152,171,257,363` and
+`odd/tasks/by-id-delete-marks-ledger.md:176,186`. Those are records of what was observed at the time
+and rewriting them would corrupt the record, so they were left untouched.
+
+### B — the S4 literals on a scratch stack
+
+Instrument: one throwaway vitest file under `.llmwiki/` (gitignored, DELETED after the run; the
+worktree is clean of it), booting the real host (`startRetractionHost` → `startHost`) over a scratch
+root against a real testcontainer Stack. Ingest is the real `POST /api/ingest` with `compile: true`
+(exactly as `api-source-retraction-document-id-marks.test.ts` drives it), the removal is a real
+`DELETE /stacks/:stackId/sources/:documentId` naming the sole row on `gamma.md`, and the job is
+settled through the public `GET /api/ingest/jobs/:id`.
+
+#### 1. `read_page` on the slug — the ACTUAL tool (`packages/wiki/src/mcp/wiki-read-tools.ts:324`)
+
+BEFORE (served):
+
+```
+before.read_page {"ok":true,"envelope":{"content":[{"type":"text","text":"{\n  \"slug\": \"gamma\",\n  \"title\": \"Gamma\",\n  \"summary\": \"Gamma summary.\",\n  \"body\": \"Generated page.\",\n  \"links\": []\n}"}],"structuredContent":{"result":{"slug":"gamma","title":"Gamma","summary":"Gamma summary.","body":"Generated page.","links":[]}}}}
+```
+
+AFTER (nothing):
+
+```
+after.read_page {"ok":false,"error":"Page not found: gamma"}
+```
+
+That sentence is the tool's own rejection (`wiki-read-tools.ts:364`,
+`throw new Error(\`Page not found: ${slug}\`)`), not a substitute read.
+
+#### 2. `search_pages` — refused on the provider guard, and what runs past it still ranks nothing
+
+Ambient environment, same before AND after (the guard fires before any read,
+`wiki-read-tools.ts:157` → `packages/wiki/src/utils/provider-guard.ts:97`):
+
+```
+before.search_pages (ambient env) {"ok":false,"error":"Anthropic credentials are required for the \"anthropic\" provider.\n  Set one of: export ANTHROPIC_API_KEY=<your-key> OR export ANTHROPIC_AUTH_TOKEN=<your-token>"}
+after.search_pages (ambient env)  {"ok":false,"error":"Anthropic credentials are required for the \"anthropic\" provider.\n  Set one of: export ANTHROPIC_API_KEY=<your-key> OR export ANTHROPIC_AUTH_TOKEN=<your-token>"}
+```
+
+Best effort PAST the guard, with a provider that needs no credential at all
+(`LLMWIKI_PROVIDER=offline`, one of the two `null` key vars at `provider-guard.ts:57,59`). The tool
+really RAN — and answered the same both times:
+
+```
+before.search_pages (LLMWIKI_PROVIDER=offline) {"ok":true,"envelope":{"content":[{"type":"text","text":"{\n  \"pages\": [],\n  \"refs\": [],\n  \"warnings\": [\n    {\n      \"code\": \"embedding-index-outdated\",\n      \"message\": \"No embedding index found.\"\n    }\n  ]\n}"}],"structuredContent":{"result":{"pages":[],"refs":[],"warnings":[{"code":"embedding-index-outdated","message":"No embedding index found."}]}}}}
+after.search_pages (LLMWIKI_PROVIDER=offline)  {"ok":true,"envelope":{…"pages":[],"refs":[],"warnings":[{"code":"embedding-index-outdated","message":"No embedding index found."}]}}
+```
+
+(identical envelope; the AFTER line is elided only in the middle, the members are literally the same)
+
+The other two credential-free providers are also unavailable here, measured:
+`ollama` needs a local server — `curl -s -m 2 http://localhost:11434/api/tags` → `ollama_http=000`
+(nothing listening); `claude-agent` needs the Claude CLI — `which claude claude-code` → no output.
+
+**The truth, stated as the three different facts they are:** `search_pages` is **REFUSED** in the
+ambient configuration (credential guard, verbatim above); **forced past the guard it RUNS but ranks
+nothing** (`pages: []`, `refs: []`, "No embedding index found.") and its answer is identical before
+and after the removal. So it is NOT "does not reach it" — the S4 line as written is **not
+established** in this environment, for provider reasons, and no weaker sentence is substituted for it.
+
+#### 3. The provider-free reads that DO discriminate
+
+| read | surface | before | after |
+|------|---------|--------|-------|
+| the served listing | `GET /api/pages` (`packages/wiki/src/viewer/api-pages.ts:78`, dispatched at `packages/wiki/src/viewer/server.ts:313`) | `{"status":200,"slugs":["gamma"]}` | `{"status":200,"slugs":[]}` |
+| the row store | `wiki.pages` count (raw; no public surface counts a gone page) | `1` | `0` |
+| the by-slug read | `read_page` (above) | served | `Page not found: gamma` |
+
+`GET /api/search?q=gamma` (`packages/wiki/src/viewer/server.ts:636`) is provider-free but reads the
+**startup snapshot**, frozen when the host booted — before this compile — so it answers
+`{"status":200,"ids":[],"count":0}` BEFORE and after. It does not discriminate, and quoting it as
+proof would be a vacuous `false`.
+
+#### 4. The `.md` artifact — a scratch STACK materialises none
+
+```
+before.artifact wiki/concepts/gamma.md false
+after.artifact  wiki/concepts/gamma.md false
+```
+
+Stated plainly: a Stack-backed compile writes NO page file (`storeRowLocked` in
+`packages/wiki/src/trust/page-apply.ts` stores the row and skips the file), so this check is a GUARD,
+not a measurement, and `false → false` proves nothing about deletion. The artifact half of S1 is
+proved where a page really is a file, by T2's file-backed literal in `## T2` above:
+`before-deselect {"ls":["c-only-topic.md","exclusive-topic.md","shared-topic.md"],"exclusiveTopicArtifact":true}`
+→ `after-deselect {"ls":["c-only-topic.md","shared-topic.md"],"exclusiveTopicArtifact":false,…}` from
+`test/recursive-source-compile.test.ts`. That is the artifact proof of record; this scratch stack
+cannot contribute one.
+
+#### 5. The record — `removedPages` / `removedCount` from the status read
+
+Surface: `wiki_status` MCP tool (`packages/wiki/src/mcp/wiki-read-tools.ts:411`, the read at `:438`)
+→ `collectStatus` (`packages/wiki/src/status/collect.ts:398`, the members at `:491-493`). Over HTTP
+the same handler is mounted at `/mcp` (`packages/api/src/host/mcp-http.ts:92`); there is no separate
+`/api/...` status route, so `wiki_status` is the named surface and `/mcp` is its transport.
+
+```
+before.wiki_status.removed {"removedPages":[],"removedCount":0,"orphanedPages":[]}
+after.wiki_status.removed  {"removedPages":[{"slug":"gamma","sourceIdentity":"/tmp/gpsDz3Sn/t3-evidence-EgEh4g/gamma.md","removedAt":"2026-12-03T07:11:53.291684Z"}],"removedCount":1,"orphanedPages":[]}
+```
+
+The entry carries the slug, the RETRACTED identity and an instant; `orphanedPages` is `[]`, because
+the page is gone rather than flagged — the two lists cannot be confused any more.
+
+#### 6. The job's terminal tuple
+
+Through `GET /api/ingest/jobs/:id` (`packages/wiki/src/viewer/api-ingest-jobs.ts:53-56`) and the
+`ingest_job_status` tool (`packages/wiki/src/mcp/job-tools.ts:65`), both agreeing:
+
+```
+retraction.job.GET /api/ingest/jobs/:id {"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md.","ingestStatus":"unchanged"}
+retraction.job.ingest_job_status {"ok":true,"error":null,"compile":{"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md.","progress":null}}
+```
+
+#### 7. The two distinction reads that make S3 meaningful
+
+(a) a retraction that removes NOTHING leaves `removedCount` at its prior value (a second source,
+`beta.md`, ingested with `compile: false` so the run finds nothing to reconcile):
+
+```
+nothing-removed.job {"stage":"embeddings","status":"succeeded","message":"Nothing to remove: no page lost its last source, so the wiki already matched the removal.","ingestStatus":"unchanged"}
+distinction-1.nothing-removed {"removedCountBefore":1,"removedCountAfter":1,"removedPages":[{"slug":"gamma","sourceIdentity":"/tmp/gpsDz3Sn/t3-evidence-EgEh4g/gamma.md","removedAt":"2026-12-03T07:11:53.291684Z"}]}
+```
+
+(b) a page NEVER COMPILED must not appear as a removal (a `stack_documents` row for `delta.md` that
+was never ingested, then deleted):
+
+```
+never-compiled.job {"stage":"embeddings","status":"succeeded","message":"Nothing to remove: no page lost its last source, so the wiki already matched the removal.","ingestStatus":"unchanged"}
+distinction-2.never-compiled {"removedCount":1,"slugs":["gamma"]}
+```
+
+`delta` is absent from the ledger and the count did not move: "removed with its source" and "never
+existed" are distinguishable on the named surface, which is the whole of S3.
+
+#### 8. Scope honesty — S3 confirms as Stack-only
+
+`readRemovedPagesFor` returns `undefined` for a file authority
+(`packages/wiki/src/dimensions/wiki/page-source-seam.ts:663-668`, the `if (resolved.kind === "file")
+return undefined;` at `:668`), and `collectStatus` then OMITS both keys rather than answering `[]`
+(`packages/wiki/src/status/collect.ts:491-493`). So a file-backed wiki has no ledger and therefore no
+named read for one: **S3 is confirmed Stack-only**, and this document does not claim otherwise. The
+`false → false` artifact check in §4 is the same kind of scope line drawn in the opposite direction.
+
+### Checks (T3)
+
+| command | scope | result |
+|---------|-------|--------|
+| `corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts` | focused, after part A | **1 file, 2 tests passed**, exit 0 |
+| `corepack pnpm exec vitest related packages/api/src/host/api-source-retraction.ts` | related | see the delivery report for the literal counts |
+| `corepack pnpm exec tsc --noEmit` | repo | exit 0 |
+
+The full suite was NOT run: CI is the gate of record.
+
+Scratch directories outside the worktree created by this task: `/tmp/gpsDz3Sn` (the testcontainer +
+`mktemp` roots of the evidence runs). The scratch test file itself lived at
+`.llmwiki/t3-evidence.test.ts` and was deleted before the commit.

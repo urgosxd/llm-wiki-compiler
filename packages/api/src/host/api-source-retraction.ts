@@ -127,15 +127,19 @@ const LEDGER_NOT_KEYED_BY_ROW =
 const BUSY_COMPILE = "Another compile holds the lock; retry.";
 
 /**
- * The terminal message for a run that marked NO page.
+ * The terminal message for a run that removed NO page.
  *
  * This is the incident's branch (S1, S3): the retraction left the deleted bucket empty, so the run
- * reached `finalizeNothingToCompile` having marked nothing, and the old message still said
+ * reached `finalizeNothingToCompile` having removed nothing, and the old message still said
  * `Reconciled the wiki after the source was deleted.` — the word describing work that never
  * happened. The sentence cannot contain `Reconciled`, because nothing was.
+ *
+ * It says `remove` because that is what this path does now: the pages a retraction orphans are
+ * DELETED, not flagged. `Nothing to remove` claims no page was removed, which is exactly the fact
+ * this branch reports — the vocabulary moved with the action, the claim did not grow.
  */
 const NOTHING_RECONCILED =
-  "Nothing to mark: no page lost its last source, so the wiki already matched the removal.";
+  "Nothing to remove: no page lost its last source, so the wiki already matched the removal.";
 
 /** The concrete handle `forgetDocumentRows` names, derived so no driver type is imported here. */
 type ForgetHandle = Parameters<typeof forgetDocumentRows>[0];

@@ -31,8 +31,97 @@ S6 — Scope. This is the retraction/compile page path and its tests. NOT the pa
 |----|-------|-------|--------|
 | T1 | S1-S6 | worker: feature document + test changes, observe RED | pending |
 | T2 | S1-S4 | worker: removal action, ledger + status read, focused GREEN | tip of `feat/retraction-deletes-its-pages` (this commit; sha in the delivery report) |
-| T3 | S4 | worker: literal evidence on a scratch stack into `RETRACTION-DELETES-PAGES.log` | pending |
+| T3 | S4 | worker: literal evidence on a scratch stack into `RETRACTION-DELETES-PAGES.log` | done — tip of `feat/retraction-deletes-its-pages` after T2 (sha in the T3 delivery report) |
 | T4 | S1-S6 | gentle-ai-verify: independent per-`S#` verdict | pending |
+
+## Literals (S4, measured on a scratch stack)
+
+Obtained ONCE, on a real scratch stack: real host (`startHost`), real testcontainer Stack, real
+`POST /api/ingest` with `compile: true`, real `DELETE /stacks/:stackId/sources/:documentId` naming the
+sole row on `gamma.md`, job settled through the public `GET /api/ingest/jobs/:id`. The instrument was
+a throwaway file under the gitignored `.llmwiki/`, deleted before the commit. The full transcript is
+`RETRACTION-DELETES-PAGES.log`, `## T3`.
+
+**1. `read_page` on the slug** — the actual tool (`packages/wiki/src/mcp/wiki-read-tools.ts:324`):
+
+```
+BEFORE {"slug":"gamma","title":"Gamma","summary":"Gamma summary.","body":"Generated page.","links":[]}
+AFTER  Page not found: gamma        (the tool's own rejection, wiki-read-tools.ts:364)
+```
+
+**2. `search_pages`** — REFUSED on the provider guard, and what runs past it does not discriminate:
+
+```
+ambient env, before AND after:
+  Anthropic credentials are required for the "anthropic" provider.
+    Set one of: export ANTHROPIC_API_KEY=<your-key> OR export ANTHROPIC_AUTH_TOKEN=<your-token>
+with LLMWIKI_PROVIDER=offline (a provider needing no credential, provider-guard.ts:57), the tool RUNS:
+  {"pages":[],"refs":[],"warnings":[{"code":"embedding-index-outdated","message":"No embedding index found."}]}
+  — identical BEFORE and after. ollama has nothing listening (curl localhost:11434 → 000);
+  claude-agent has no CLI (`which claude` → nothing).
+```
+
+The truthful reading, and the one this document stands on: **refused, then non-discriminating.**
+`search_pages does not reach it` is NOT established here — that would be a credential refusal dressed
+as evidence. What discriminates is bullet 3.
+
+**3. The provider-free reads that DO discriminate:**
+
+```
+GET /api/pages    (packages/wiki/src/viewer/api-pages.ts:78)   ["gamma"] → []
+wiki.pages rows   (raw count)                                  1 → 0
+read_page         (bullet 1)                                   served → "Page not found: gamma"
+```
+
+`GET /api/search?q=gamma` (`packages/wiki/src/viewer/server.ts:636`) is provider-free but searches the
+STARTUP snapshot, so it answers `{"results":[],"count":0}` before AND after: not evidence, and not
+quoted as any.
+
+**4. The `.md` artifact** — a scratch STACK materialises none, so this is a guard, not a measurement:
+
+```
+before.artifact wiki/concepts/gamma.md false
+after.artifact  wiki/concepts/gamma.md false
+```
+
+The artifact half of S1 is proved where a page really is a file, by T2's file-backed literal
+(`test/recursive-source-compile.test.ts`, quoted in `RETRACTION-DELETES-PAGES.log` `## T2`):
+`before-deselect {"ls":["c-only-topic.md","exclusive-topic.md","shared-topic.md"],"exclusiveTopicArtifact":true}`
+→ `after-deselect {"ls":["c-only-topic.md","shared-topic.md"],"exclusiveTopicArtifact":false,"survivorBytesIdentical":true}`.
+That is the artifact proof; `false → false` on a Stack is not.
+
+**5. The record** — `wiki_status` (`packages/wiki/src/mcp/wiki-read-tools.ts:411`, read at `:438` →
+`collectStatus`, `packages/wiki/src/status/collect.ts:398`, members at `:491-493`); over HTTP the same
+handler is mounted at `/mcp` (`packages/api/src/host/mcp-http.ts:92`) — there is no separate status
+route, so `wiki_status` is the named surface:
+
+```
+before {removedPages: [], removedCount: 0, orphanedPages: []}
+after  {removedPages: [{"slug":"gamma","sourceIdentity":"/tmp/gpsDz3Sn/t3-evidence-EgEh4g/gamma.md",
+        "removedAt":"2026-12-03T07:11:53.291684Z"}], removedCount: 1, orphanedPages: []}
+```
+
+**6. The job's terminal tuple** — `GET /api/ingest/jobs/:id`
+(`packages/wiki/src/viewer/api-ingest-jobs.ts:53-56`) and the `ingest_job_status` tool
+(`packages/wiki/src/mcp/job-tools.ts:65`) agree:
+
+```
+{"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md.","ingestStatus":"unchanged"}
+```
+
+**7. The two distinction reads that make S3 meaningful:**
+
+```
+(a) a retraction that removes NOTHING:  removedCountBefore 1 → removedCountAfter 1,
+    removedPages still exactly [{gamma, …}]; job message "Nothing to remove: no page lost its last
+    source, so the wiki already matched the removal."
+(b) a page NEVER COMPILED (row seeded, never ingested, then deleted): removedCount 1, slugs ["gamma"]
+    — delta absent, so "removed with its source" and "never existed" are distinguishable.
+```
+
+**Scope:** S3 is Stack-only, confirmed at `packages/wiki/src/dimensions/wiki/page-source-seam.ts:663-668`
+(a file authority returns `undefined`, so there is no ledger and no named read) and
+`packages/wiki/src/status/collect.ts:491-493` (both keys are OMITTED, never `[]`).
 
 ## Log
 
@@ -136,3 +225,28 @@ contract as well as deleting stored data. Measured before the approval:
 `db-parity-migration` → `"missing": ["wiki.removed_pages"]`; `tenant-registration-coverage` →
 `expected [ 'wiki.removed_pages' ] to deeply equal []`; `retired-parity-payloads` →
 `+ "removedCount": 0, + "removedPages": []`.
+
+L3 — T3 evidence and the last wording (S4, and the `NOTHING_RECONCILED` leftover).
+
+The literal readings are in the `## Literals (S4, measured on a scratch stack)` section above and in
+`RETRACTION-DELETES-PAGES.log` `## T3`; both were measured in one run on a scratch stack, and the
+instrument (a throwaway file under the gitignored `.llmwiki/`) was deleted before the commit.
+
+The leftover closed: `NOTHING_RECONCILED` (`packages/api/src/host/api-source-retraction.ts`) said
+`Nothing to mark: …` on a path that no longer marks anything. It now says
+`Nothing to remove: no page lost its last source, so the wiki already matched the removal.`, and its
+single pin in `api-source-retraction-reconciliation-claim.test.ts` moved in the same change — still
+one exact `toBe` against the whole sentence, so the check did not weaken, and the sentence still
+claims no removal happened. The old sentence remains quoted, correctly, in `RECONCILE-CLAIM.log` and
+`odd/tasks/by-id-delete-marks-ledger.md`: those are records of what was observed at the time.
+
+What S4 could NOT establish, stated rather than papered over: `search_pages` is refused on the
+provider guard in this environment (verbatim in the log), and forced past the guard with
+`LLMWIKI_PROVIDER=offline` it runs but ranks nothing — the same empty answer before and after. It is
+therefore **refused / non-discriminating**, not "does not reach it"; the discriminating reads are
+`GET /api/pages` (`["gamma"]` → `[]`), the `wiki.pages` count (`1` → `0`) and `read_page`
+(served → `Page not found: gamma`). `GET /api/search` is provider-free but reads the startup
+snapshot, so it is not evidence either. Two more scope facts, so a green suite cannot imply more than
+was measured: a Stack-backed compile writes no `.md` (the artifact check is a guard, and the artifact
+proof of record is T2's file-backed literal), and S3 is Stack-only by construction
+(`page-source-seam.ts:663-668`, `status/collect.ts:491-493`).
