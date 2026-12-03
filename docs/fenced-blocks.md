@@ -299,7 +299,8 @@ and `packages/wiki/src/utils/fenced-blocks.test.ts` pins them.
 `id uuid` (a surrogate primary key — the identity is the unique constraint below, not this
 one), `stack_id uuid`, `source_identity text`, `content_hash text`, `occurrence integer`,
 `position integer`, `block text`, and `created_at` / `updated_at timestamptz` for when the
-row was written and last rewritten. Two of them classify the block. `kind text not null
+row was written and last rewritten. Two of them classify the block, added by
+`packages/wiki/src/dimensions/wiki/migration_wiki_fenced_blocks_classification.sql`. `kind text not null
 default 'code'` says what the block IS, from a closed set of two that `valid_block_kind`
 refuses to contradict (`kind in ('code', 'diagram')`): `'diagram'` for a `mermaid` fence
 and `'code'` for everything else — which is also the default, because every row the table
@@ -326,8 +327,8 @@ normal hole, and a key both live and recorded is a defect, asserted rather than 
 impossible by a single-table constraint.
 
 Registration goes in both `SCHEMA_FILES` (`scripts/apply-schemas.sh:77`) and
-`REQUIRED_TENANT_TABLES` (`:231`), because a registered table without `relrowsecurity`
-fails `check_tenant_isolation` (`:383`–`:398`).
+`REQUIRED_TENANT_TABLES` (`:261`), because a registered table without `relrowsecurity`
+fails `check_tenant_isolation` (`:422`–`:437`).
 
 **`position` carries a character index, not a byte offset**, and the unit is part of the
 contract rather than an implementation detail: it is the **UTF-16 code-unit index** of the

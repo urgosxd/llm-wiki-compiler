@@ -133,8 +133,8 @@ point leaves the guarantee half-built. Phase 1 implements neither and must not.
 
 ## Open decisions — recorded, not fixed
 
-- The TRAILING hole: reissuing the highest occurrence to a new row needs persistence the frozen DDL does not have (no tombstone, no high-water column) — OPEN — needs a decision
-- kind / lang: `wiki.fenced_blocks` has no column for either, so the accepted classification rule has nowhere to live — OPEN — needs a decision
+- The TRAILING hole: CLOSED by `26462eb3` — a removal is recorded as a row in `wiki.removed_fenced_blocks` and the capture read path feeds `highestAssigned` from live rows plus those records, so a removed occurrence number stays permanently empty
+- kind / lang: CLOSED by `220410a1` — the `kind` and `lang` columns, and the classification rule that fills them, in `fenced-block-classification.ts`
 - A COMBINED edit (insert a paragraph above AND delete the middle of three in one save) plans occurrences `[2,3]` where the design states `[1,3]`, and neither reaches it — OPEN — needs a decision
 - MULTI-ROW deletion (two middle rows of four) plans `[1,3]` where byte-consistency says `[1,4]` — OPEN — needs a decision
 
