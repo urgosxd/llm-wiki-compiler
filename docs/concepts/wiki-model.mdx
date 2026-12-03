@@ -335,6 +335,28 @@ analysis does and does not cover - is in
 still has the pre-parity shape needs one migration applied first; see
 [Wiki DB Parity Migration](/guides/wiki-db-parity-migration).
 
+### The one rule that does differ: retraction
+
+Everything above holds on both storages. Retraction does not, and saying so is part of the
+behaviour rather than a footnote to it:
+
+| On: | A source whose last owner is retracted | Where the record is |
+| --- | --- | --- |
+| a Stack-backed project | the page is **DELETED** - its `wiki.pages` row and any leftover `.md` artifact - and the removal is written to `wiki.removed_pages`, readable as `removedPages`/`removedCount` on `wiki_status` | a durable row, carrying the slug, the retracted `sourceIdentity` and `removedAt` |
+| a file-backed project | **no page is ever deleted for a source's disappearance.** The page is marked `orphaned: true` in its own frontmatter, for every cause | the mark in the page's own bytes, which is still there to be read |
+
+A file-backed project has no retraction at all: retraction exists only as the
+`wiki.source_documents.retracted_at` column, written only by
+`DELETE /stacks/:stackId/sources/:identity`. With no such column there, the compile can never
+name a retracted identity, so it marks every deleted source instead of removing one - and it keeps
+no removal ledger, which is why `removedPages` and `removedCount` are **absent** from `wiki_status`
+there rather than empty (`[]` would claim that nothing was ever removed).
+
+Two backends behaving differently is acceptable here only because each one's behaviour is stated
+and the difference is named: a Stack-backed project destroys the page and has to say so out of
+band, while a file-backed project neither destroys nor needs to, because the page it keeps still
+says what happened to it.
+
 ### A page write naming `queries` is refused
 
 A row-backed write names a page category, and the wiki holds one. A write that names

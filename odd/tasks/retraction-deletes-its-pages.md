@@ -26,7 +26,7 @@ a comment is NOT a record; a field that exists to carry this carries a VALUE
 ```
 No new health axis: the eight axes in `packages/wiki/src/linter/health.ts:63-71` are a closed published contract and a record needs a read, not a measurement. `orphanedPages`/`orphanedCount` stay, because other populations still mark.
 
-S4 — Evidence, literal, on a scratch stack, after a retraction: `read_page` on the slug returns nothing (literal response); `search_pages` does not reach it (literal result); the `wiki.pages` row is gone (count before and after); the `.md` artifact is gone (the check run and its output); the record from S3 is readable with its literal value and count; the job's terminal tuple is stage/status/message, naming what was removed.
+S4 — Evidence, literal, on a scratch stack, after a retraction: `read_page` on the slug returns nothing (literal response); `search_pages` does not reach it (literal result) — and **the provider-backed take is owed**: that call is credential-refused in this environment, and forced past the guard with `LLMWIKI_PROVIDER=offline` it answers the same empty result before and after, which is a check that cannot fail. What stands in its place is a pin one layer BELOW the provider, at the function the tool hydrates every selected ref through (`loadSelectedRefs` → `resolveRecordPairs`): the removed slug is absent from that function's result and a page that still exists is present, with the file branch of the same call returning the removed slug from a planted leftover artifact so the pin can fail. That pin is a **substitute, not the same evidence**, and it does not stand in for the ambient take. Then: the `wiki.pages` row is gone (count before and after); the `.md` artifact is gone (the check run and its output); the record from S3 is readable with its literal value and count; the job's terminal tuple is stage/status/message, naming what was removed.
 
 S5 — Tests that assert the OLD behaviour (the page survives with a mark) are updated, and each one is named with what it asserted and what it asserts now. Deleting an assertion without saying so is a lost contract; nothing may be silently satisfied by a weaker check.
 
@@ -42,6 +42,7 @@ S6 — Scope. This is the retraction/compile page path and its tests. NOT the pa
 | T4 | S1-S6 | gentle-ai-verify: independent per-`S#` verdict | done — S2-S6 PASS, S1 FAIL on REACH; recorded in L4 |
 | T5 | S3 | worker: correct S3's surface names, make the `wiki_status` description true, record the two verified defects unfixed | done — sha in the T5 delivery report |
 | T6 | S1, S2, S5, S6 | worker: narrow the removal to retracted identities, split by cause, pin both directions | done — sha in the T6 delivery report |
+| T7 | S4, S1 | worker: close three evidence gaps — pin the reader-level `search_pages` exclusion, name the `.md`-file count, name the backend difference and fix the stale docstring | done — sha in the T7 delivery report |
 
 ## Literals (S4, measured on a scratch stack)
 
@@ -58,7 +59,9 @@ BEFORE {"slug":"gamma","title":"Gamma","summary":"Gamma summary.","body":"Genera
 AFTER  Page not found: gamma        (the tool's own rejection, wiki-read-tools.ts:364)
 ```
 
-**2. `search_pages`** — REFUSED on the provider guard, and what runs past it does not discriminate:
+**2. `search_pages`** — REFUSED on the provider guard, and what runs past it does not discriminate.
+**THE PROVIDER-BACKED TAKE IS OWED.** The literals below are what the ambient call answers; they
+are NOT the claim `search_pages does not reach it`, and nothing here stands in for that take:
 
 ```
 ambient env, before AND after:
@@ -72,7 +75,30 @@ with LLMWIKI_PROVIDER=offline (a provider needing no credential, provider-guard.
 
 The truthful reading, and the one this document stands on: **refused, then non-discriminating.**
 `search_pages does not reach it` is NOT established here — that would be a credential refusal dressed
-as evidence. What discriminates is bullet 3.
+as evidence. What discriminates is bullet 3, plus the reader-level pin T7 added (see **2b**).
+
+**2b. The reader-level pin that replaces nothing.** T7 pins the exclusion where it actually happens,
+provider-free: `search_pages` ranks with `pickSearchRefs` and then HYDRATES every ref through
+`loadSelectedRefs` (`packages/wiki/src/search/retrieval.ts:383`) →
+`createRegistryPageSource(...).records` (`packages/wiki/src/dimensions/wiki/page-registry-source.ts:110`)
+→ `resolveRecordPairs` (`:259`), which drops every id whose row is absent. Measured on a scratch
+Stack with two sources and two pages, in
+`packages/api/src/host/api-source-retraction-search-reader-exclusion.test.ts`:
+
+```
+search-reader {"before":{"rows":["gamma","delta"],"files":[]},"after":{"rows":["delta"],"files":["gamma"]},
+  "job":{"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md."}}
+```
+
+The removed slug is ABSENT from the reader's result and the still-existing `delta` is PRESENT. It is
+falsifiable, and both halves are measured in one call: the FILE branch of the same call returns
+`gamma` from a leftover artifact planted after the removal, so the pin fails if the row-backed
+hydration ever resolves a page from `wiki/concepts/<slug>.md` instead of from its row (the branch
+`resolvePageRecord`, `packages/wiki/src/utils/page-registry.ts:410`, implements). Verified by
+mutation: with that fallback added to `resolveRecordPairs`, the same run answered
+`after.rows ["gamma","delta"]` and failed on `expected [ 'gamma', 'delta' ] to deeply equal [ 'delta' ]`;
+the mutation was reverted before the commit. **This is not the provider-backed take**: it says the
+registry the tool reads cannot serve the page, not what a ranking model does over a corpus.
 
 **3. The provider-free reads that DO discriminate:**
 
@@ -349,3 +375,60 @@ the corpus, `mv` out of the corpus → the page SURVIVES marked and is still lis
 `api-source-retraction-document-id-marks.test.ts` (page removed, recorded, artifact measured from
 `true` to `false` on a planted leftover). Full evidence, including the three states of every changed
 test, in `RETRACTION-DELETES-PAGES.log` `## T6`.
+
+L6 — T7: three evidence gaps closed, and one contract-adjacent name fixed. **No behaviour change**:
+no removal, mark, eligibility, provider or route decision moved. The Manager's three obligations,
+recorded here so the document survives the worktree; the full transcript is
+`RETRACTION-DELETES-PAGES.log` `## T7`.
+
+**1. The `search_pages` bullet was UNSATISFIED, not passed.** A check that cannot fail is not a
+check, so S4 no longer lets a credential-refused empty answer stand as the claim. The exclusion is
+now pinned where it happens, provider-free: `loadSelectedRefs` (`retrieval.ts:383`) →
+`createRegistryPageSource(...).records` (`page-registry-source.ts:110`) → `resolveRecordPairs`
+(`:259`, the row read that drops absent ids). Literal, two sources, one retracted:
+
+```
+search-reader {"before":{"rows":["gamma","delta"],"files":[]},"after":{"rows":["delta"],"files":["gamma"]},
+  "job":{"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md."}}
+```
+
+`gamma` is gone from the reader's result and `delta` still comes back; the FILE branch of the same
+call returns `gamma` from a leftover artifact planted after the removal, so the pin fails if the row
+read ever falls back to `wiki/concepts/<slug>.md` (`resolvePageRecord`, `page-registry.ts:410`).
+Mutated to prove it: answering `["gamma","delta"]` → `expected [ 'gamma', 'delta' ] to deeply equal
+[ 'delta' ]`; reverted. **The provider-backed take is owed** — said in S4, in the `## Literals` bullet
+2b, and in the log. The pinned reader-level exclusion is a substitute and is not allowed to stand in
+for it.
+
+**2. The `.md` count that claimed to be a population.** `countMarkdownFiles`
+(`packages/wiki/src/project/state.ts:454`) counts every `.md` under `wiki/concepts`, unconditionally.
+Its publications, all of them: the field `ProjectState.conceptCount` (`state.ts:73`-`:93`, renamed);
+`brokenProjectState` (`:137`); `PageCounts` (`:162`-`:163`); `collectPageCounts` (`:190`-`:196`); the
+`hasPages` gate behind `index-missing` / `sources-not-compiled` (`:333`-`:349`); `hasWikiPages`
+(`project/recommendations.ts:106`-`:114`, the `wiki-ready` / `empty-wiki` / `sources-only` classifier whose
+verdict reaches `get_context_pack` as `recommendation.state`); and the pin
+`test/project-state.test.ts:167`. It is NOT on a published JSON surface: no payload emits the number
+(`buildProject` publishes `snapshot.pages.length`, a different count), and `project/state.ts` is not
+an exported subpath — so the rename is **not** a contract change. Field `conceptCount` → `conceptFiles`,
+with a docstring saying it measures markdown FILES, naming both misleading cases. New pin:
+`test/project-state.test.ts` "counts a markdown file that is not a page" — a frontmatter-less
+`notes.md` is counted, which is the falsifying half of the name. The derived warning MESSAGES still
+say "pages", because the defect behind them (a row-backed project-state read, so a Stack-backed
+project reports zero files while pages exist) is an open product decision recorded in
+`odd/tasks/test-alignment.md`, not something this task may take. Post-T6 the count cannot be
+misleading FROM a retraction on a file-backed project — that backend never deletes a page — so what
+remains is exactly the two cases the docstring names.
+
+**3. D2 named, and the stale docstring fixed.** The backend difference is now stated where a reader
+meets it: `docs/concepts/wiki-model.mdx`, a new subsection `### The one rule that does differ:
+retraction` under `## Where a Stack-backed Run Keeps Them` — the section that already compared the
+two storages and claimed "Only the location changes; the rules do not". Table: a Stack-backed
+project DELETES the page (row plus leftover artifact) and records it in `wiki.removed_pages`
+(`removedPages`/`removedCount` on `wiki_status`); a file-backed project **never deletes a page for a
+source's disappearance** — it marks `orphaned: true` in the page's own bytes, for every cause, and
+keeps no removal ledger, which is why those two keys are ABSENT there rather than `[]`. No doc was
+invented; that section already existed. `CompileResult.orphanedPages`
+(`packages/wiki/src/utils/types.ts:211`-`:233`) no longer claims to carry MARKED slugs: it says it
+carries REMOVALS, that `markOrphaned` reports nothing there any more, that a marked page is visible
+through the status read's own `orphanedPages`, and that the field is always absent on a file-backed
+project.

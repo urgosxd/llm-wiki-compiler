@@ -821,3 +821,180 @@ are T7's, and one of them is now moot: the file backend never deletes, so it nee
 `/tmp/gpJ86d8L` (the retraction harness / testcontainer roots) and `/tmp/llmwiki-compile-*` (the
 compile fixtures' temp roots) were created by the checks. Nothing scratch was written inside the
 worktree; `git status --short` shows only this commit's files.
+
+## T7 — three evidence gaps closed: the `search_pages` claim re-pinned at the reader, the `.md` count named, the backend difference named
+
+**No behaviour change.** No removal, mark, eligibility, provider or route decision moved; nothing that
+deletes stored data was touched. Every change below is a pin, a name, or a docstring.
+
+### 1. The `search_pages` bullet was UNSATISFIED, not passed — the provider-backed take is owed
+
+The Manager's words: *"Offline it returns the same empty result before and after — a check that cannot
+fail is not a check. Pin the exclusion at the reader/list function that produces results, so the
+evidence does not depend on a provider being present. Record the provider-backed take as owed, in
+those words, and do not let the pinned version stand in for it."*
+
+**The function.** `search_pages` (`packages/wiki/src/mcp/wiki-read-tools.ts:174`-`:181`) RANKS with
+`pickSearchRefs`, then HYDRATES every selected ref through `loadSelectedRefs`
+(`packages/wiki/src/search/retrieval.ts:383`) → `createRegistryPageSource(...).records`
+(`packages/wiki/src/dimensions/wiki/page-registry-source.ts:110`) → `resolveRecordPairs` (`:259`).
+That last function is the listing read that produces the tool's `pages`: it resolves ids against
+`wiki.pages` rows and drops every id with no row, so a removed page cannot be served from it. No
+provider and no embedding store participate.
+
+**The pin.** `packages/api/src/host/api-source-retraction-search-reader-exclusion.test.ts` (new): two
+sources, two concepts, two pages; one source retracted through the real `DELETE
+/stacks/:stackId/sources/:id`; the job settled through the public read; then the same hydration call
+run TWICE over the same refs — once with the Stack's registry source and once with none (files).
+
+```
+search-reader {"before":{"rows":["gamma","delta"],"files":[]},
+  "after":{"rows":["delta"],"files":["gamma"]},
+  "job":{"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md."}}
+```
+
+`gamma` is ABSENT from the row-backed result after the retraction, and `delta` — a page that still
+exists — is PRESENT with it. The falsifying half is measured in the same run: the file branch returns
+`gamma`, from a leftover `.md` planted AFTER the removal settled, so an exclusion that "works" because
+nothing exists anywhere cannot pass this pin.
+
+**What would make it fail**, stated in the test file header: if the row-backed hydration ever resolved
+a page from `wiki/concepts/<slug>.md` instead of from its row — the branch `resolvePageRecord`
+(`packages/wiki/src/utils/page-registry.ts:410`) implements — `gamma` would come back from the planted
+artifact and `expect(after.rows).toEqual([SURVIVOR])` would fail. **Verified by mutation**, not
+asserted: with that fallback added to `resolveRecordPairs`, the same run printed
+`"after":{"rows":["gamma","delta"],"files":["gamma"]}` and failed with
+`expected [ 'gamma', 'delta' ] to deeply equal [ 'delta' ]`; the mutation was reverted and `git diff`
+on that file is empty.
+
+**Where "the provider-backed take is owed" is now written**, in those words:
+- `odd/tasks/retraction-deletes-its-pages.md` **S4** (the spec itself), plus `## Literals` bullet **2**/
+  **2b**, plus `## Log` **L6**;
+- this section.
+Each says the same three things: the ambient call is credential-refused and non-discriminating; the
+pinned reader-level exclusion is a SUBSTITUTE and not the same evidence; and it does not stand in for
+the owed take.
+
+### 2. The `.md` count that claimed to be a population
+
+`countMarkdownFiles` (`packages/wiki/src/project/state.ts:454`) counts every `.md` entry under
+`wiki/concepts`, unconditionally, opening nothing. Every publication of that number:
+
+| Where | What it is |
+| --- | --- |
+| `packages/wiki/src/project/state.ts:73`-`:93` | the field `ProjectState.conceptCount` (renamed here) |
+| `state.ts:137` | `brokenProjectState`'s default |
+| `state.ts:162`-`:163` | `PageCounts` |
+| `state.ts:190`-`:196` | `collectPageCounts`, the one read |
+| `state.ts:333`-`:349` | the `hasPages` gate behind `index-missing` and `sources-not-compiled` |
+| `packages/wiki/src/project/recommendations.ts:106`-`:114` | `hasWikiPages`, the `wiki-ready` / `empty-wiki` / `sources-only` classifier; its verdict reaches `get_context_pack` as `recommendation.state` |
+| `test/project-state.test.ts:167` | the pin that read the number |
+| `odd/tasks/test-alignment.md:150` | a doc that explains it (historical observation, left as written) |
+
+**NOT a published JSON surface.** No payload emits the number: `buildProject`
+(`packages/wiki/src/context/build.ts:445`-`:452`) publishes `snapshot.pages.length`, a different
+count, and `project/state.ts` is not in `packages/wiki/package.json`'s `exports`. So this is an
+internal name, and the rename is **not** a contract change (Risk item 3 not triggered).
+
+**The fix, smallest honest one: rename the field to say what it measures.** `conceptCount` →
+`conceptFiles`, with a docstring that states it is a FILE count and names both cases where that is not
+a page population. Consumers updated in the same change: `recommendations.ts` (`hasWikiPages` now reads
+`state.conceptFiles`, with a docstring saying a Stack keeps pages in rows so this is false there) and
+`state.ts`'s `hasPages` local, renamed `hasPageFiles`. Literal output change: **none** — the number was
+never printed, so there is no old → new string; the only literal that moved is the field name in the
+pin (`state.conceptCount` → `state.conceptFiles`).
+
+**New pin, the falsifying half of the name** (`test/project-state.test.ts`, "counts a markdown file
+that is not a page"): a frontmatter-less `notes.md` under `wiki/concepts` is counted
+(`conceptFiles === 1`) although it is not a page by any other read. That is why the field is not
+called a page count.
+
+**Can the count still mislead?** Yes, in two ways, and neither is fixed here:
+1. A **Stack-backed** project keeps pages in `wiki.pages` and writes no artifact, so the count is
+   ZERO there while pages exist; everything derived from it (`index-missing`, `sources-not-compiled`,
+   the `wiki-ready` classification) then answers about files, not about the wiki. That defect — a
+   row-backed project-state read — is an OPEN product decision recorded in
+   `odd/tasks/test-alignment.md` ("This is a product bug, not a test bug"), not something T7 may take.
+   The derived warning MESSAGES still say "pages" for that reason; changing the text would not fix the
+   claim, only soften it.
+2. A leftover `.md` whose row is gone (a project migrated off the file backend) is counted as if it
+   were a page.
+   **What T6 removed from this list:** a retraction can no longer CREATE such a leftover on a
+   file-backed project — that backend has no retraction concept, never deletes a page, and marks
+   instead — so the count's misleading cases are the two above and not "a page the compiler deleted".
+
+### 3. D2: the backend difference is NAMED, and the stale docstring fixed
+
+**Named where a reader meets it:** `docs/concepts/wiki-model.mdx`, new subsection
+`### The one rule that does differ: retraction`, inside `## Where a Stack-backed Run Keeps Them` —
+the section that already compared the two storages and claimed "Only the location changes; the rules
+do not". Literal text added:
+
+```text
+### The one rule that does differ: retraction
+
+Everything above holds on both storages. Retraction does not, and saying so is part of the
+behaviour rather than a footnote to it:
+
+| On: | A source whose last owner is retracted | Where the record is |
+| --- | --- | --- |
+| a Stack-backed project | the page is **DELETED** - its `wiki.pages` row and any leftover `.md` artifact - and the removal is written to `wiki.removed_pages`, readable as `removedPages`/`removedCount` on `wiki_status` | a durable row, carrying the slug, the retracted `sourceIdentity` and `removedAt` |
+| a file-backed project | **no page is ever deleted for a source's disappearance.** The page is marked `orphaned: true` in its own frontmatter, for every cause | the mark in the page's own bytes, which is still there to be read |
+
+A file-backed project has no retraction at all: retraction exists only as the
+`wiki.source_documents.retracted_at` column, written only by
+`DELETE /stacks/:stackId/sources/:identity`. With no such column there, the compile can never
+name a retracted identity, so it marks every deleted source instead of removing one - and it keeps
+no removal ledger, which is why `removedPages` and `removedCount` are **absent** from `wiki_status`
+there rather than empty (`[]` would claim that nothing was ever removed).
+
+Two backends behaving differently is acceptable here only because each one's behaviour is stated
+and the difference is named: a Stack-backed project destroys the page and has to say so out of
+band, while a file-backed project neither destroys nor needs to, because the page it keeps still
+says what happened to it.
+```
+
+No doc was invented: that section already described both storages, and the claim it made ("the rules
+do not change") is the one this change falsified for retraction.
+
+**The stale docstring**, `CompileResult.orphanedPages` (`packages/wiki/src/utils/types.ts:211`-`:233`) —
+old → new, in substance:
+
+```
+OLD: "The pages this run MARKED orphaned, by slug, in the order it marked them."
+     … "a run that marked a page must not be able to emit the same sentence as a run that marked
+     none. These slugs are the run's own record of the marking…"
+
+NEW: "The pages this run REMOVED, by slug, in the order it removed them."
+     … "REMOVALS ONLY, and the field name predates that. It carried the MARKED slugs before the
+     retraction decision narrowed the action by cause; the mark path now (`markOrphaned`,
+     `compiler/orphan.ts`) reports nothing here at all, and only `removeRetractedSourcePages` fills
+     it. A marked page still EXISTS, so it is not one of these slugs, and a reader that needs the
+     marked population asks the status read's own `orphanedPages` (`src/status/collect.ts`), which is
+     the surface that carries it. On a file-backed project this field is always absent: retraction
+     exists only as a Stack row (`wiki.source_documents.retracted_at`), so that backend marks every
+     cause and removes none."
+```
+
+Confirmed against the code, not assumed: `reconcileDeletedSources` (`packages/wiki/src/compiler/index.ts:1461`)
+returns removals only, and `summarizeCompile` (`packages/wiki/src/compiler/compile-report.ts:116`) puts
+exactly that list on the field.
+
+### Checks (this task; the full suite was NOT run — CI is the gate of record)
+
+```
+corepack pnpm exec vitest run test/project-state.test.ts \
+  packages/api/src/host/api-source-retraction-search-reader-exclusion.test.ts
+  → 2 files, 27 tests passed, exit 0
+corepack pnpm exec vitest related packages/wiki/src/project/state.ts \
+  packages/wiki/src/project/recommendations.ts packages/wiki/src/utils/types.ts test/project-state.test.ts
+  → 84 files, 465 tests passed, exit 0
+corepack pnpm exec tsc --noEmit                                    → exit 0
+corepack pnpm run typecheck:tests   → 2269 files checked; 234 baseline diagnostics in 85 files; no regression
+corepack pnpm run lint              → 2367 files scanned; 550 baseline violations; no regression
+corepack pnpm run fallow:ci         → 0 dead-code, 0 complexity, 0 duplication introduced (verdict pass)
+```
+
+`fallow:ci` failed on its first run with one 24-line clone group (the job-settling helper copied from
+the sibling retraction suite); it was rewritten to a different shape and the re-run passed. The
+mutation used to falsify the new pin was reverted before the run recorded above.
