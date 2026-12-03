@@ -60,17 +60,9 @@ import { captureSourceBlocks } from "./fenced-blocks-store.js";
 /** The block table must exist for these cases to mean anything. */
 const harnessReachable = await wikiReachable("fenced-store");
 
-describe.skipIf(!harnessReachable)("the fenced-block store", () => {
-  let harness: KgPostgresHarness;
+let harness: KgPostgresHarness;
 
-  beforeEach(async () => {
-    harness = (await provisionStack("fenced-store")).harness;
-  });
-
-  afterEach(async () => {
-    await harness.cleanup();
-  });
-
+function firstByteCase(): void {
   it("keeps a fence that is the FIRST byte of the body byte for byte", async () => {
     const body = `${JS_BLOCK}\n\ntrailing paragraph`;
 
@@ -81,7 +73,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
       { content_hash: hashBlockBytes(JS_BLOCK), occurrence: 1, position: 0, block: JS_BLOCK },
     ]);
   });
+}
 
+function lastByteCase(): void {
   it("keeps a fence that is the LAST byte of the body byte for byte", async () => {
     const body = `leading paragraph\n\n${JS_BLOCK}`;
 
@@ -92,7 +86,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
       { content_hash: hashBlockBytes(JS_BLOCK), occurrence: 1, position: body.indexOf(JS_BLOCK), block: JS_BLOCK },
     ]);
   });
+}
 
+function middleControlCase(): void {
   it("keeps a fence in the MIDDLE of the body byte for byte, as the control", async () => {
     const body = `leading paragraph\n\n${JS_BLOCK}\n\ntrailing paragraph`;
 
@@ -103,7 +99,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
       { content_hash: hashBlockBytes(JS_BLOCK), occurrence: 1, position: body.indexOf(JS_BLOCK), block: JS_BLOCK },
     ]);
   });
+}
 
+function repeatCaptureCase(): void {
   it("leaves the row set and its keys identical when the same body is captured twice", async () => {
     const body = `${JS_BLOCK}\n\nbetween\n\n${JS_BLOCK}\n\n${SH_BLOCK}`;
     const expectedKeys = [
@@ -123,7 +121,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect(first).toHaveLength(expectedKeys.length);
     expect(second).toEqual(first);
   });
+}
 
+function reusedRowPositionCase(): void {
   it("moves a reused row's position without touching its key or its row identity", async () => {
     const before = `intro\n\n${JS_BLOCK}`;
     const after = `opening paragraph\n\nintro\n\n${JS_BLOCK}`;
@@ -141,7 +141,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect(rows[0]!.position).not.toBe(before.indexOf(JS_BLOCK));
     expect(await rowId(harness, hashBlockBytes(JS_BLOCK), 1)).toBe(id);
   });
+}
 
+function characterIndexCase(): void {
   it("stores the fence's character index, not its byte offset", async () => {
     const body = `😀 above\n\n${JS_BLOCK}\n\nbelow`;
 
@@ -155,7 +157,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     ]);
     expect(Buffer.byteLength(body.slice(0, body.indexOf(JS_BLOCK)), "utf8")).toBe(12);
   });
+}
 
+function insertedIdenticalBlockCase(): void {
   it("assigns max+1 to an identical block inserted again, leaving every live key alone", async () => {
     const oneCopy = `intro\n\n${JS_BLOCK}\n\noutro`;
     const twoCopies = `intro\n\n${JS_BLOCK}\n\noutro\n\n${JS_BLOCK}\n\nend`;
@@ -173,7 +177,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
       { content_hash: hashBlockBytes(JS_BLOCK), occurrence: 2, position: twoCopies.lastIndexOf(JS_BLOCK), block: JS_BLOCK },
     ]);
   });
+}
 
+function survivorKeyCase(): void {
   it("keeps the survivor's key when one of two identical blocks disappears", async () => {
     const twoCopies = `${JS_BLOCK}\n\nmiddle\n\n${JS_BLOCK}`;
     const oneCopy = `${JS_BLOCK}\n\nmiddle`;
@@ -188,7 +194,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
       { content_hash: hashBlockBytes(JS_BLOCK), occurrence: 1, position: 0, block: JS_BLOCK },
     ]);
   });
+}
 
+function middleOfThreeCase(): void {
   it("keeps occurrence 3 as 3 when the MIDDLE of three identical blocks disappears", async () => {
     // Three identical fences with two DISTINGUISHABLE gaps between them. The gaps are
     // load-bearing: with the same separator around all three blocks, deleting the middle
@@ -219,7 +227,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
       },
     ]);
   });
+}
 
+function ingestSeamCase(): void {
   it("captures the blocks of a document saved through the ingest seam", async () => {
     const document = `---\ntitle: Fenced\n---\n\n${JS_BLOCK}`;
 
@@ -241,21 +251,27 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     ]);
     expect(await capturedAt(harness)).not.toBeNull();
   });
+}
 
+function capturedInstantCase(): void {
   it("records a captured instant for the source it measured", async () => {
     expect(await capturedAt(harness)).toBeNull();
     await capture(harness, `intro\n\n${JS_BLOCK}`);
 
     expect(await capturedAt(harness)).not.toBeNull();
   });
+}
 
+function measuredZeroCase(): void {
   it("records a MEASURED zero for a body that holds no fence", async () => {
     await capture(harness, "just prose, no fence anywhere");
 
     expect(await storedBlocks(harness)).toEqual([]);
     expect(await capturedAt(harness)).not.toBeNull();
   });
+}
 
+function rolledBackSaveCase(): void {
   it("writes no block row when the transaction that saved the source rolls back", async () => {
     const document = `---\ntitle: Fenced\n---\n\n${JS_BLOCK}`;
     const rollback = new Error("rollback requested");
@@ -275,7 +291,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect(await storedBlocks(harness)).toEqual([]);
     expect(await capturedAt(harness)).toBeNull();
   });
+}
 
+function removedOccurrenceCase(): void {
   it("records a removed occurrence and never reissues it to a new identical block", async () => {
     await capture(harness, THREE_COPIES);
     expect((await storedBlocks(harness)).map((row) => row.occurrence)).toEqual([1, 2, 3]);
@@ -298,7 +316,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect(recorded[0]!.content_hash).toBe(hashBlockBytes(JS_BLOCK));
     expect(recorded[0]!.removed_at).not.toBeNull();
   });
+}
 
+function liveAndRecordedCase(): void {
   it("keeps a removal without a live row as the normal state, and a live-and-recorded pair as a defect", async () => {
     await capture(harness, THREE_COPIES);
     await captureSourceBlocks(harness.db, harness.stackId, SOURCE, LAST_REMOVED);
@@ -314,7 +334,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect(await liveAndRecorded(harness)).toEqual([]);
     expect((await storedRemovals(harness)).map((row) => row.occurrence)).toEqual([3]);
   });
+}
 
+function middleHoleCase(): void {
   it("leaves the middle-hole rows alone and records the middle occurrence as removed", async () => {
     const middleRemoved = `${JS_BLOCK}\n\nfirst gap\n\nsecond gap\n\n${JS_BLOCK}`;
 
@@ -326,7 +348,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect((await storedBlocks(harness)).map((row) => row.occurrence)).toEqual([1, 3]);
     expect((await storedRemovals(harness)).map((row) => row.occurrence)).toEqual([2]);
   });
+}
 
+function untaggedFenceOnlyCase(): void {
   it("captures a body that is ONLY an untagged fence as exactly one row", async () => {
     // The opening line is three backticks and nothing else: no info string, no tag, no
     // language word. A recognizer that required an info string would store zero rows, so
@@ -344,7 +368,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
       { content_hash: hashBlockBytes(body), occurrence: 1, position: 0, block: body },
     ]);
   });
+}
 
+function untaggedClassificationCase(): void {
   it("classifies an untagged fence as code, with a NULL lang and never an empty string", async () => {
     const body = "```\nconst answer = 42;\n```";
 
@@ -356,7 +382,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     expect(row.lang).toBeNull();
     expect(row.lang).not.toBe("");
   });
+}
 
+function mermaidFenceCase(): void {
   it("classifies a `mermaid` fence as a diagram and leaves it out of the code count", async () => {
     const body = "```mermaid\ngraph TD;\n  a --> b;\n```";
 
@@ -372,7 +400,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     // 'diagram' and ALSO left a code row for the same source would satisfy the row above.
     expect(await countCodeRows(harness)).toBe(0);
   });
+}
 
+function tagCharactersCase(): void {
   it("stores the tag's exact characters while comparing it case-insensitively", async () => {
     const body = "```Mermaid\ngraph TD;\n  a --> b;\n```";
 
@@ -381,7 +411,9 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     // Verbatim: the characters the author wrote, not the ones the comparison used.
     expect(row.lang).toBe("Mermaid");
   });
+}
 
+function taggedCodeFenceCase(): void {
   it("classifies a tagged non-mermaid fence as code and keeps the tag", async () => {
     const body = "```js\nconst answer = 42;\n```";
 
@@ -389,4 +421,36 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
 
     expect(row.lang).toBe("js");
   });
+}
+
+describe.skipIf(!harnessReachable)("the fenced-block store", () => {
+  beforeEach(async () => {
+    harness = (await provisionStack("fenced-store")).harness;
+  });
+
+  afterEach(async () => {
+    await harness.cleanup();
+  });
+
+  firstByteCase();
+  lastByteCase();
+  middleControlCase();
+  repeatCaptureCase();
+  reusedRowPositionCase();
+  characterIndexCase();
+  insertedIdenticalBlockCase();
+  survivorKeyCase();
+  middleOfThreeCase();
+  ingestSeamCase();
+  capturedInstantCase();
+  measuredZeroCase();
+  rolledBackSaveCase();
+  removedOccurrenceCase();
+  liveAndRecordedCase();
+  middleHoleCase();
+  untaggedFenceOnlyCase();
+  untaggedClassificationCase();
+  mermaidFenceCase();
+  tagCharactersCase();
+  taggedCodeFenceCase();
 });

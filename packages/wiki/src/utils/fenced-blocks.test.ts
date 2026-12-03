@@ -227,14 +227,16 @@ describe("pin C ROUND TRIP at three positions", () => {
   });
 });
 
-describe("recognition contract", () => {
+function hashExactBytesCase(): void {
   it("hashes the exact block bytes, not a prefix of them", () => {
     const captured = extractFencedBlocks(`${BEFORE}${JS_BLOCK}`);
 
     expect(captured[0]!.contentHash).toBe(JS_BLOCK_SHA256);
     expect(captured[0]!.contentHash).toHaveLength(SHA256_HEX_LENGTH);
   });
+}
 
+function characterIndexCase(): void {
   it("reports a character index, not a byte index", () => {
     // Astral emoji are two UTF-16 code units, so a byte- or code-point-indexed offset differs.
     const body = `\u{1F389}\n\n${JS_BLOCK}`;
@@ -242,7 +244,9 @@ describe("recognition contract", () => {
     const captured = extractFencedBlocks(body);
     expect(captured[0]!.position).toBe(4);
   });
+}
 
+function fenceIndentCase(): void {
   it("accepts up to MAX_FENCE_INDENT leading spaces and rejects one more", () => {
     const indented = extractFencedBlocks("   ```\nx\n   ```");
 
@@ -252,7 +256,9 @@ describe("recognition contract", () => {
     expect(indented[0]!.position).toBe(3);
     expect(extractFencedBlocks("    ```\nx\n    ```")).toEqual([]);
   });
+}
 
+function closingRunCase(): void {
   it("requires a closing run at least as long as the opening run", () => {
     const opening = "`".repeat(FENCE_MIN_RUN + 1);
     const shorter = "`".repeat(FENCE_MIN_RUN);
@@ -263,26 +269,45 @@ describe("recognition contract", () => {
     );
     expect(extractFencedBlocks(`${opening}\nx\n${shorter}`)).toEqual([]);
   });
+}
 
+function unclosedFenceCase(): void {
   it("records nothing for an unclosed fence", () => {
     expect(extractFencedBlocks("```js\nnever closed\n")).toEqual([]);
     expect(extractFencedBlocks("~~~\nx\n~~~ not-a-close\n")).toEqual([]);
   });
+}
 
+function inlineCodeCase(): void {
   it("records nothing for inline code spans or four-space indented code", () => {
     expect(extractFencedBlocks("Text with `inline code` and ``double`` spans.\n")).toEqual([]);
     expect(extractFencedBlocks("    const indented = true;\n")).toEqual([]);
   });
+}
 
+function htmlBlockCase(): void {
   it("records nothing for a fence inside an HTML block, and resumes after it", () => {
     expect(extractFencedBlocks("<div>\n```js\nx\n```\n</div>\n")).toEqual([]);
 
     const afterHtml = `<div>\nx\n</div>\n\n${JS_BLOCK}`;
     expect(extractFencedBlocks(afterHtml).map((captured) => captured.block)).toEqual([JS_BLOCK]);
   });
+}
 
+function tildeFenceCase(): void {
   it("captures tilde fences and ignores a closing line with trailing non-space text", () => {
     expect(extractFencedBlocks("~~~python\nprint(1)\n~~~")[0]!.block).toBe("~~~python\nprint(1)\n~~~");
     expect(extractFencedBlocks("```js\ncode\n``` trailing")[0]).toBeUndefined();
   });
+}
+
+describe("recognition contract", () => {
+  hashExactBytesCase();
+  characterIndexCase();
+  fenceIndentCase();
+  closingRunCase();
+  unclosedFenceCase();
+  inlineCodeCase();
+  htmlBlockCase();
+  tildeFenceCase();
 });
