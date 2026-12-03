@@ -141,11 +141,29 @@ export function extractFencedBlocks(body: string): ExtractedBlock[] {
 /**
  * Plan the writes and removals for one source. Pure: same input, same plan.
  *
- * Reuse rule: an extracted block claims the live row with the same content hash at the
- * same position if there is one, else the lowest unclaimed occurrence for that hash. The
- * position preference is what keeps a survivor's key when one of two identical blocks is
- * deleted; when two identical blocks sat at one offset, which twin disappeared is not
- * knowable from the bytes, so the lowest occurrence survives. Nothing is ever renumbered.
+ * Reuse rule, applied in this order and stopping at the first step that applies, over the
+ * unclaimed rows that carry the block's content hash:
+ *
+ * 1. the row at the block's OWN position, which is what makes an unchanged document reuse
+ *    every key it already had;
+ * 2. the NEAREST row to the block's right, and only when the blocks still to be planned
+ *    after this one can still be given rows after that row (see {@link findReusableRow}).
+ *    Deleting bytes moves every fence below the deletion UP the document, so a fence's
+ *    offset SHRINKS: the block that survived a deletion now sits at a SMALLER offset than
+ *    the row it already owns, which is exactly why that row is to the block's RIGHT, and
+ *    the smallest such offset is the smallest shift that explains the block's new
+ *    position. An insertion moves fences DOWN, so a row to the RIGHT never belongs to a
+ *    block that merely had bytes added above it. This is the step that keeps occurrence 3
+ *    at 3 when occurrence 2 of three identical blocks goes away: the survivor's new offset
+ *    equals no row's old offset, and without this step the occurrence fallback would
+ *    renumber it and delete the wrong row;
+ * 3. else the lowest unclaimed occurrence for that hash, which is what keeps a key when the
+ *    block merely moved DOWN because something was inserted above it: there every row of
+ *    that hash sits to the block's LEFT, step 2 abstains, and the low occurrence still
+ *    names that block.
+ *
+ * Nothing is ever renumbered: a row no block claims is removed, and its occurrence is never
+ * handed out again.
  *
  * @param input - Captured blocks plus the live rows the store holds for that source.
  * @returns The writes to apply and the live rows no captured block claims.
@@ -154,9 +172,15 @@ export function planBlockWrites(input: BlockWritePlanInput): BlockWritePlan {
   const claimed = new Set<string>();
   const assignedThisPass = new Map<string, number>();
   const writes: PlannedBlockWrite[] = [];
+  const remainingByHash = new Map<string, number>();
+  for (const block of input.blocks) {
+    remainingByHash.set(block.contentHash, (remainingByHash.get(block.contentHash) ?? 0) + 1);
+  }
 
   for (const block of input.blocks) {
-    const reusable = findReusableRow(input.liveRows, claimed, block);
+    const blocksAfter = (remainingByHash.get(block.contentHash) ?? 0) - 1;
+    remainingByHash.set(block.contentHash, blocksAfter);
+    const reusable = findReusableRow(input.liveRows, claimed, block, blocksAfter);
     if (reusable !== null) {
       claimed.add(rowKey(reusable));
       writes.push({ ...block, occurrence: reusable.occurrence, reused: true });
@@ -280,19 +304,64 @@ function rowKey(row: LiveBlockRow): string {
   return `${row.contentHash}:${row.occurrence}`;
 }
 
-/** Find the live row an extracted block may claim, preferring an exact position match. */
+/**
+ * Find the live row an extracted block may claim.
+ *
+ * Preference order, stopping at the first step that applies, over the unclaimed rows with
+ * the block's content hash:
+ *
+ * 1. the row at the block's OWN position -- an unchanged document reuses every key it had;
+ * 2. the row nearest to the block's RIGHT, meaning the smallest stored offset that is
+ *    greater than the block's position. Deleting bytes moves every fence below the
+ *    deletion UP the document, so a fence's offset SHRINKS: a block that survived a
+ *    deletion sits at a SMALLER offset than the row it already owns, which is exactly why
+ *    that row is to the block's right, and the nearest one is the smallest shift that
+ *    explains the block's new position. A row to its left would have had to move DOWN,
+ *    which only an insertion above the block does, so it is not a candidate here -- the
+ *    exact match in step 1 already covers an offset that did not change at all. This step
+ *    is also ORDER-PRESERVING gated: it applies only when at least `blocksAfter` of the
+ *    unclaimed same-hash rows, in occurrence order, still stand after the candidate, so
+ *    the blocks still to be planned can still find rows of their own. Without the gate a
+ *    paragraph inserted above two identical blocks would hand the FIRST block the SECOND
+ *    block's row and swap both identities;
+ * 3. else the lowest unclaimed occurrence for that hash, which is what keeps a key when the
+ *    block moved DOWN because something was inserted above it: the row then sits to the
+ *    block's left, step 2 abstains, and the lowest occurrence is the one that block owns.
+ *
+ * Rows this function does not return are removed by the planner; no occurrence is
+ * renumbered here.
+ *
+ * @param rows - Every live row the store holds for this source.
+ * @param claimed - Rows already claimed by an earlier block, keyed by {@link rowKey}.
+ * @param block - The extracted block looking for a row.
+ * @param blocksAfter - Extracted blocks with this block's content hash still to be planned.
+ * @returns The row to reuse, or null when the block needs a fresh occurrence.
+ */
 function findReusableRow(
   rows: readonly LiveBlockRow[],
   claimed: ReadonlySet<string>,
   block: ExtractedBlock,
+  blocksAfter: number,
 ): LiveBlockRow | null {
-  let lowest: LiveBlockRow | null = null;
-  for (const row of rows) {
-    if (row.contentHash !== block.contentHash || claimed.has(rowKey(row))) continue;
-    if (row.position === block.position) return row;
-    if (lowest === null || row.occurrence < lowest.occurrence) lowest = row;
+  const open = rows
+    .filter((row) => row.contentHash === block.contentHash && !claimed.has(rowKey(row)))
+    .sort((left, right) => left.occurrence - right.occurrence);
+
+  const exact = open.find((row) => row.position === block.position);
+  if (exact !== undefined) return exact;
+
+  let nearestRight: LiveBlockRow | null = null;
+  for (const row of open) {
+    if (row.position > block.position && (nearestRight === null || row.position < nearestRight.position)) {
+      nearestRight = row;
+    }
   }
-  return lowest;
+  // Order-preserving gate: claiming this row must leave a row after it, in occurrence order,
+  // for every same-hash block the planner has not reached yet.
+  if (nearestRight !== null && blocksAfter <= open.length - 1 - open.indexOf(nearestRight)) {
+    return nearestRight;
+  }
+  return open[0] ?? null;
 }
 
 /** The next occurrence for a content hash: max ever assigned for it, plus one. */

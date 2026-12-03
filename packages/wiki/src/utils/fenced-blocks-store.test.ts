@@ -245,6 +245,37 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     ]);
   });
 
+  it("keeps occurrence 3 as 3 when the MIDDLE of three identical blocks disappears", async () => {
+    // Three identical fences with two DISTINGUISHABLE gaps between them. The gaps are
+    // load-bearing: with the same separator around all three blocks, deleting the middle
+    // one yields a body byte-identical to truncating the last one, and no implementation
+    // could decide which row went away. Different gap text makes the two scenarios
+    // different inputs, which is what makes this case discriminate the middle hole.
+    const threeCopies = `${JS_BLOCK}\n\nfirst gap\n\n${JS_BLOCK}\n\nsecond gap\n\n${JS_BLOCK}`;
+    const middleRemoved = `${JS_BLOCK}\n\nfirst gap\n\nsecond gap\n\n${JS_BLOCK}`;
+
+    await capture(harness, threeCopies);
+    const before = await storedBlocks(harness);
+    expect(before.map((row) => row.occurrence)).toEqual([1, 2, 3]);
+
+    await captureSourceBlocks(harness.db, harness.stackId, SOURCE, middleRemoved);
+    const after = await storedBlocks(harness);
+
+    // Occurrence 3 SURVIVES at its key -- the hole at 2 is recorded, not refilled -- and
+    // the survivor's own position is the offset of the fence that is still last.
+    expect(after.map((row) => row.occurrence)).toEqual([1, 3]);
+    expect(after.some((row) => row.occurrence === 2)).toBe(false);
+    expect(after).toEqual([
+      { content_hash: hashBlockBytes(JS_BLOCK), occurrence: 1, position: 0, block: JS_BLOCK },
+      {
+        content_hash: hashBlockBytes(JS_BLOCK),
+        occurrence: 3,
+        position: middleRemoved.lastIndexOf(JS_BLOCK),
+        block: JS_BLOCK,
+      },
+    ]);
+  });
+
   it("captures the blocks of a document saved through the ingest seam", async () => {
     const document = `---\ntitle: Fenced\n---\n\n${JS_BLOCK}`;
 

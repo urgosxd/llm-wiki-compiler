@@ -139,8 +139,8 @@ describe("the planner keeps a key when its neighbour disappears, and never refil
   it("keeps the survivor's occurrence and reports the removal", () => {
     const body = ["Intro.", "", JS_BLOCK, "", JS_BLOCK, ""].join("\n");
     const liveRows: LiveBlockRow[] = [
-      { contentHash: JS_BLOCK_SHA256, occurrence: 1, position: 7 },
-      { contentHash: JS_BLOCK_SHA256, occurrence: 2, position: 33 },
+      { contentHash: JS_BLOCK_SHA256, occurrence: 1, position: 8 },
+      { contentHash: JS_BLOCK_SHA256, occurrence: 2, position: 38 },
     ];
     // One of the two identical blocks is deleted from the source.
     const plan = planBlockWrites({
@@ -149,7 +149,7 @@ describe("the planner keeps a key when its neighbour disappears, and never refil
     });
 
     expect(plan.writes.map((write) => write.occurrence)).toEqual([1]);
-    expect(plan.removals).toEqual([{ contentHash: JS_BLOCK_SHA256, occurrence: 2, position: 33 }]);
+    expect(plan.removals).toEqual([{ contentHash: JS_BLOCK_SHA256, occurrence: 2, position: 38 }]);
   });
 
   it("assigns max+1 to a second identical block and leaves the live key alone", () => {
@@ -176,6 +176,30 @@ describe("the planner keeps a key when its neighbour disappears, and never refil
     expect(plan.writes).toHaveLength(1);
     expect(plan.writes[0]!.occurrence).toBe(8);
     expect(plan.writes[0]!.reused).toBe(false);
+    expect(plan.removals).toEqual([]);
+  });
+});
+
+describe("the planner keeps both keys when bytes are inserted above two identical blocks", () => {
+  it("leaves both keys alone when a paragraph is inserted above two identical blocks", () => {
+    const old = `intro\n\n${JS_BLOCK}\n\noutro\n\n${JS_BLOCK}\n\nend`;
+    const inserted = `an extra inserted paragraph\n\n${old}`;
+    const pass1 = planBlockWrites({ blocks: extractFencedBlocks(old), liveRows: [] });
+    expect(pass1.writes.map((write) => write.occurrence)).toEqual([1, 2]);
+
+    // An insertion moves fences DOWN, so a row sitting to the RIGHT of a block belongs to
+    // a LATER block and must not be claimed.
+    const plan = planBlockWrites({
+      blocks: extractFencedBlocks(inserted),
+      liveRows: pass1.writes.map(({ contentHash, occurrence, position }) => ({
+        contentHash,
+        occurrence,
+        position,
+      })),
+    });
+
+    expect(plan.writes.map((write) => write.occurrence)).toEqual([1, 2]);
+    expect(plan.writes.every((write) => write.reused)).toBe(true);
     expect(plan.removals).toEqual([]);
   });
 });

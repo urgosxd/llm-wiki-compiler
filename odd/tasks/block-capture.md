@@ -43,7 +43,7 @@ And the gate is a measurement, not a promise:
 
 > "**Name which chunker path you hook and what you do about the other.** The recon found two: `packages/wiki/src/utils/retrieval.ts` and `packages/llmwiki-kg/ts/src/core/chunking.ts`. If phase 1 captures on one only, **say so and say why** — do not leave it implicit."
 
-Phase 1 captures on the wiki path only — `splitIntoChunks` (`packages/wiki/src/utils/retrieval.ts:37`), whose input is a wiki page body at all five call sites. The KG chunker `splitText` (`packages/llmwiki-kg/ts/src/core/chunking.ts:262`) is untouched: its input is raw document text chunked with token overlap (`DEFAULT_CHUNK_SIZE = 1024` `:23`, `DEFAULT_CHUNK_OVERLAP = 200` `:26`) and every chunk trimmed in `postprocessChunks` (`:241`, trim at `:244`), so capturing there would record mangled bytes twice for one source. The reasons are recorded in `docs/fenced-blocks.md` under "The two chunker paths".
+Phase 1 captures on the wiki path only — `splitIntoChunks` (`packages/wiki/src/utils/retrieval.ts:37`), whose input is a wiki page body at all five call sites. The KG chunker `splitText` (`packages/llmwiki-kg/ts/src/core/chunking.ts:262`) is untouched: its input is raw document text chunked with token overlap (`DEFAULT_CHUNK_SIZE = 1024` `:23`, `DEFAULT_CHUNK_OVERLAP = 200` `:26`) and every chunk trimmed in `postprocessChunks` (`:241`, trim at `:244`), so capturing there would record mangled bytes twice for one source. The reasons are recorded in `docs/fenced-blocks.md` §"The decided seam: capture on the source markdown".
 
 **S6 corrected by L3/L4 (the number of sites stands, the placement does not).** Capture is
 not placed inside the wiki chunker path at all: it is placed on the SOURCE markdown at the
@@ -101,7 +101,7 @@ Each phase-1 test asserts every observable effect of the rule it covers (exit co
 **S11 — the historical absence is attributed, not assumed away.** Decision (L4): a
 deterministic, provider-free, idempotent **backfill** over the existing
 `wiki.source_documents.content`, plus a **capture marker** on the source row
-(`wiki.source_documents.blocks_captured_at`, `timestamptz null`). With capture only at
+(`wiki.source_documents.fenced_blocks_captured_at`, `timestamptz null`). With capture only at
 `saveSourceDocument`, every already-ingested document would show zero blocks, and an empty
 store is then indistinguishable from "there are no blocks" — **that state is not
 accepted**. The marker makes the two states separable: marker `null` = not captured yet
@@ -125,9 +125,18 @@ point leaves the guarantee half-built. Phase 1 implements neither and must not.
 | T1 | S1-S6, S10 | Lead | The design document `docs/fenced-blocks.md` (closed design, verbatim literals, damage mechanism with verified `path:line`, the two chunker paths, the phase-1 boundary) and this feature document | done (uncommitted) |
 | T2 | S1, S2, S7, S8 | Writer | Fenced-block extraction in the markdown phase plus the stable key, with RED observed for pin A (byte-identical artifact vs. a mangled chunker output) and pin B (key set identical across two compiles of unchanged input) | in progress |
 | T3 | S4 | Writer | The artifact row: DDL in `packages/wiki/src/dimensions/wiki/schema.sql`, a new `migration_wiki_<topic>.sql`, registration in `SCHEMA_FILES` and `REQUIRED_TENANT_TABLES`, RLS + policy so `--check` passes for an existing database as well as a fresh one | pending |
-| T4 | S3, S9 | Writer | The store: live-reuse / max+1 occurrence with a hole never refilled, and pin C's round trip at three positions (fence as FIRST byte, as LAST byte, and in the middle as the control) | pending |
+| T4 | S3, S9 | Writer | The store: live-reuse / max+1 occurrence with a hole never refilled, and pin C's round trip at three positions (fence as FIRST byte, as LAST byte, and in the middle as the control) | done (`7f685f7e`) |
 | T5 | S5, S10 | Lead | The gates: `pnpm exec vitest related`, `tsc --noEmit`, `typecheck:tests`, `pnpm run lint`, `fallow:ci` — plus the invisibility measurement S5 and the report demand (the existing-suite result stated as a number, files/tests, and confirmation that no existing test was edited), taken from the gate of record rather than by running the full suite here | pending |
-| T6 | S11 | Writer | The historical absence: the deterministic, provider-free, idempotent backfill over the existing `wiki.source_documents.content` plus the `blocks_captured_at` capture marker on the source row, so a zero block count is a MEASURED zero and never "nobody looked"; publication is three separate counts, never a sum | pending |
+| T6 | S11 | Writer | The historical absence: the deterministic, provider-free, idempotent backfill over the existing `wiki.source_documents.content` plus the `fenced_blocks_captured_at` capture marker on the source row, so a zero block count is a MEASURED zero and never "nobody looked"; publication is three separate counts, never a sum | pending |
+
+- **Slice boundary.** The block-capture capture phase closes at commit `d456cbfc`; the fenced-block planner middle-hole defect fix is a SEPARATE slice on its own branch `fix/block-planner-middle-hole`, carrying its discriminating three-copy pin test and the fix; the trailing-hole and kind/lang items are in NO slice because the frozen DDL has no column for them, so they are open decisions and not deferred work.
+
+## Open decisions — recorded, not fixed
+
+- The TRAILING hole: reissuing the highest occurrence to a new row needs persistence the frozen DDL does not have (no tombstone, no high-water column) — OPEN — needs a decision
+- kind / lang: `wiki.fenced_blocks` has no column for either, so the accepted classification rule has nowhere to live — OPEN — needs a decision
+- A COMBINED edit (insert a paragraph above AND delete the middle of three in one save) plans occurrences `[2,3]` where the design states `[1,3]`, and neither reaches it — OPEN — needs a decision
+- MULTI-ROW deletion (two middle rows of four) plans `[1,3]` where byte-consistency says `[1,4]` — OPEN — needs a decision
 
 ## Log
 

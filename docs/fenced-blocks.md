@@ -90,6 +90,10 @@ occurrence 2 of three goes away, occurrence 3 stays 3, which is what makes pin 2
 the survivor keeps its key, and the removal is recorded rather than absorbed by
 renumbering.
 
+**The limit:** the rule decides only while the context distinguishes which occurrence went;
+three identical blocks separated by IDENTICAL text make deleting the middle one byte-identical
+to truncating the last, so the planner produces whichever of the two its input allows.
+
 ## The two migration costs, paid once and named here
 
 Both are consequences of blocks existing at all, and both are recorded so nobody
