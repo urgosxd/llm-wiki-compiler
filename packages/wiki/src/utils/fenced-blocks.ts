@@ -12,6 +12,12 @@
  * rows a store already holds and returns the writes and the removals, so a SQL layer maps
  * the plan onto rows without this module knowing that SQL exists.
  *
+ * This module also owns the tree's ONE fence stripper, {@link stripFencedBlocks}, moved
+ * here from `linter/missing-link.ts` where it served the missing-link linter alone. It lives
+ * in `utils/` because the dependency direction is `linter/ -> utils/` and never the reverse.
+ * Its behaviour is unchanged by the move: a page chunker that needs fence-free text imports
+ * this function rather than growing a second stripper that drifts by one rule.
+ *
  * Hashing note: the full sha256 hex digest is computed with `node:crypto` directly. The
  * repository's existing helper, `hashChunkText` (`./retrieval.ts`), truncates its digest
  * to 16 hex characters because it only needs change detection within one chunk table;
@@ -372,6 +378,102 @@ function findReusableRow(
     return nearestRight;
   }
   return open[0] ?? null;
+}
+
+/**
+ * A line that could open or close a code fence: up to three spaces, then three or more.
+ */
+const FENCE_MARKER = /^ {0,3}(`{3,}|~{3,})(.*)$/u;
+
+/** A code fence that is currently open, and what will close it. */
+interface OpenFence {
+  /** The fence character: a backtick or a tilde. */
+  readonly char: string;
+  /** How many of that character opened it; a shorter run inside cannot close it. */
+  readonly length: number;
+}
+
+/**
+ * Whether a marker line closes the fence that is open.
+ *
+ * The character must match — a tilde fence is not closed by backticks — and the run must be
+ * at least as long as the one that opened it, so a nested longer fence stays content. The
+ * tail must be blank: a closing fence carries no info string, and reading `` ```ts `` inside
+ * a fence as its end would reopen the prose early and resume matching inside the code.
+ *
+ * @param marker - The marker line's capture: run first, tail second.
+ * @param open - The fence currently open.
+ * @returns True when this line ends the open fence.
+ */
+function closesFence(marker: RegExpExecArray, open: OpenFence): boolean {
+  return marker[1][0] === open.char && marker[1].length >= open.length &&
+    marker[2].trim() === "";
+}
+
+/**
+ * What an opening fence that nothing closes means to {@link stripFencedBlocks}.
+ *
+ * BOTH READINGS ARE DEFENSIBLE, THEY DISAGREE, AND NEITHER IS A DEFAULT IN DISGUISE: every
+ * caller states which one it wants, and the default only preserves the behaviour this
+ * function already had before a second caller existed.
+ *
+ * - `drop-remainder` — the reading markdown gives: a block nobody closed runs to the end of
+ *   the text. Inventing a close nobody wrote would resume reading inside a block that never
+ *   ended, which is what the missing-link linter must not do: a name in code is not a mention.
+ *   THE DEFAULT, byte for byte, so no existing caller changes by omission.
+ * - `keep-as-text` — the reading `extractFencedBlocks` already applies to the same bytes: an
+ *   unclosed fence is NOT a block, so nothing is dropped. The page chunker takes this one,
+ *   because page bodies are model output, where a malformed fence is expected, and because
+ *   dropping the remainder would silently truncate the text a model receives.
+ */
+export type UnterminatedFencePolicy = "drop-remainder" | "keep-as-text";
+
+/**
+ * The body with every fenced code block removed.
+ *
+ * Pure, line-oriented and deliberately small: a fence becomes invisible NOT because it is
+ * reformatted but because it is never copied into the result, so nothing downstream can read
+ * a name out of it. What an unterminated fence means is the caller's decision, stated by
+ * {@link UnterminatedFencePolicy}: by default it runs to the end of the text, which is what
+ * the markdown it imitates does — inventing a close nobody wrote would resume matching inside
+ * a block that never ended — while `keep-as-text` restores the whole unclosed tail instead.
+ *
+ * @param body - Markdown with the frontmatter block already removed.
+ * @param unterminated - What an opening fence nothing closes means; defaults to
+ *   `drop-remainder`, this function's original behaviour.
+ * @returns The same markdown minus its fenced blocks.
+ */
+export function stripFencedBlocks(
+  body: string,
+  unterminated: UnterminatedFencePolicy = "drop-remainder",
+): string {
+  const kept: string[] = [];
+  // The open fence's opening line and every line it has swallowed so far, in order: a fence
+  // that never closes is only knowable at the end, so the lines are held, not yet decided.
+  const swallowed: string[] = [];
+  let open: OpenFence | undefined;
+  for (const line of body.split("\n")) {
+    const marker = FENCE_MARKER.exec(line);
+    if (open === undefined) {
+      if (marker === null) kept.push(line);
+      else {
+        open = { char: marker[1][0], length: marker[1].length };
+        swallowed.push(line);
+      }
+      continue;
+    }
+    if (marker !== null && closesFence(marker, open)) {
+      open = undefined;
+      swallowed.length = 0;
+      continue;
+    }
+    swallowed.push(line);
+  }
+  // Still open at the end of the text: the tail belongs to a fence nobody closed. Discard it
+  // under `drop-remainder`, or put every swallowed line back — opening fence included — under
+  // `keep-as-text`, so that reading loses no byte of the page.
+  if (open !== undefined && unterminated === "keep-as-text") kept.push(...swallowed);
+  return kept.join("\n");
 }
 
 /** The next occurrence for a content hash: max ever assigned for it, plus one. */

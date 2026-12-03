@@ -5,9 +5,10 @@
  * PIN A IS A NECESSITY ARGUMENT, NOT AN ORDERING PROOF. "Capture before the chunker"
  * proves nothing here: the chunker never receives source markdown — all five call sites
  * of `splitIntoChunks` consume page bodies, and pages are model output, not copies. What
- * pin A proves is that the chunker DESTROYS these bytes — it collapses an interior blank
- * line, replaces newlines with spaces and hard-cuts mid-fence — so an artifact produced
- * from its output could never be byte-identical to the source. Every pin A case asserts
+ * pin A proves is that the chunker DESTROYS these bytes — it now drops a fenced block
+ * entirely (T3), where it used to collapse an interior blank line, replace newlines with
+ * spaces and hard-cut mid-fence — so an artifact produced from its output could never be
+ * byte-identical to the source. Every pin A case asserts
  * both sides: the captured block equals the exact source slice, and the chunker's own
  * output for the same bytes differs.
  *
@@ -64,38 +65,33 @@ const onlyCapturedBlock = (body: string): ExtractedBlock => {
 };
 
 describe("pin A NECESSITY - the chunker destroys these bytes", () => {
-  it("collapses an interior blank line that the captured block keeps", () => {
+  // T3 (`odd/tasks/fenced-block-search.md` S2/S4) made the chunker drop fenced blocks, so this case now pins their absence instead of the collapsed interior blank line it used to measure.
+  it("a block whose interior blank line used to be collapsed now yields no chunk", () => {
     const block = ["```text", "first line", "", "", "second line", "```"].join("\n");
+    expect(block).toContain("first line\n\n\nsecond line");
 
-    // The measured destruction: the two blank lines inside the block become one.
     const chunks = captureThenChunk(block);
-    expect(chunks).toEqual(["```text\nfirst line\n\nsecond line\n```"]);
-    expect(chunks.some((chunk) => chunk.includes(block))).toBe(false);
+    expect(chunks).toEqual([]);
   });
 
-  it("cuts mid-fence when the block exceeds CHUNK_MAX_CHARS", () => {
+  // T3 (`odd/tasks/fenced-block-search.md` S2/S4) made the chunker drop fenced blocks, so this case now pins their absence instead of the mid-fence cut it used to measure.
+  it("an oversized block that used to be cut at CHUNK_MAX_CHARS now yields no chunk", () => {
     const line = "const value = compute(alpha, beta, gamma);";
     const block = ["```ts", ...Array.from({ length: 40 }, () => line), "```"].join("\n");
+    expect(block.length).toBeGreaterThan(CHUNK_MAX_CHARS);
 
     const chunks = captureThenChunk(block);
-    expect(chunks).toHaveLength(2);
-    // The first piece is exactly the cap, and the cap does not land on a line boundary.
-    expect(chunks[0]).toHaveLength(CHUNK_MAX_CHARS);
-    expect(chunks[0]!.endsWith("\n")).toBe(false);
-    expect(chunks.some((chunk) => chunk.includes(block))).toBe(false);
-    // Only the fence coherence is lost: the pieces still concatenate back to the bytes.
-    expect(chunks.join("")).toBe(block);
+    expect(chunks).toEqual([]);
   });
 
-  it("turns a multi-line block's newlines into spaces when it is sentence-split", () => {
+  // T3 (`odd/tasks/fenced-block-search.md` S2/S4) made the chunker drop fenced blocks, so this case now pins their absence instead of the sentence-split that used to replace their newlines.
+  it("a long multi-line block that used to be sentence-split now yields no chunk", () => {
     const line = "log the event as a plain sentence.";
     const block = ["```text", ...Array.from({ length: 45 }, () => line), "```"].join("\n");
     expect(block).toContain("sentence.\nlog the event");
 
     const chunks = captureThenChunk(block);
-    expect(chunks.some((chunk) => chunk.includes(block))).toBe(false);
-    expect(chunks.some((chunk) => chunk.includes("sentence.\nlog the event"))).toBe(false);
-    expect(chunks.join(" ")).toContain("sentence. log the event");
+    expect(chunks).toEqual([]);
   });
 });
 
