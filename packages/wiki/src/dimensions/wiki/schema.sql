@@ -521,6 +521,86 @@ create table if not exists wiki.removed_fenced_blocks (
 create index if not exists idx_wiki_removed_fenced_blocks_source
     on wiki.removed_fenced_blocks (stack_id, source_identity);
 
+-- ------------------------------------------------------------
+-- The fenced-block chunk index: the block rows, cut for retrieval
+-- ------------------------------------------------------------
+-- One row per chunk of one captured block. `wiki.page_chunk_embeddings` cannot hold
+-- these: its primary key is `(stack_id, page_directory, slug, chunk_index)`, which is
+-- PAGE identity, while a block's identity starts at the SOURCE and the page is only an
+-- ATTRIBUTE of it (S5). So the key here is the BLOCK's own identity, extended by the
+-- piece's ordinal -- nothing in it names a page.
+--
+-- The composite foreign key to `wiki.fenced_blocks` is on that table's
+-- `unique_fenced_block_per_source` key, and it cascades, which is the retraction rule
+-- (S6) expressed once in the database: rows, not files, so a block that goes takes its
+-- chunks with it in the same transaction.
+--
+-- `vector` is NULLABLE and the capture-time writer stores NULL. Capture runs INSIDE the
+-- compile transaction, so it must not acquire a model call; an embedding pass fills the
+-- column in later, on its own schedule. A zero vector is deliberately not used as the
+-- placeholder: it is a real value whose cosine distance to every query is wrong, while a
+-- NULL is simply not indexed by HNSW and therefore absent from similarity search.
+--
+-- Mirrored statement for statement from `migration_wiki_fenced_block_chunks.sql`, so a
+-- fresh database and a MIGRATED one agree. There is no migration runner: this file must
+-- be self-sufficient for a clean install, while a database that already exists needs
+-- that migration.
+create table if not exists wiki.fenced_block_chunks (
+    -- Whose block. Declared without its own `stacks` reference, exactly as
+    -- `wiki.fenced_blocks` does: the composite foreign key below reaches the tenant
+    -- through the block row, and a stack's removal cascades from there.
+    stack_id uuid not null,
+
+    -- The document that stated the block this chunk is a piece of.
+    source_identity text not null,
+
+    -- SHA-256 (hex) of the WHOLE block, not of this chunk: it is the block's identity,
+    -- which is what makes this key the block's key rather than one invented for chunks.
+    content_hash text not null,
+
+    -- Which occurrence of those bytes within this source: the reason two identical
+    -- blocks yield two independent chunk sequences.
+    occurrence integer not null,
+
+    -- This piece's ordinal within the block, from 0, in the order the chunker produced.
+    -- A block's chunking is a pure function of its bytes, so the same key always yields
+    -- the same ordinal for the same text.
+    chunk_index integer not null,
+
+    -- The piece's bytes, verbatim, cut on the block's own line boundaries. Joining the
+    -- pieces of one block with a single newline (what `utils/block-chunks.ts` guarantees)
+    -- recovers the block exactly.
+    text text not null,
+
+    -- The embedding of `text`, NULL until an embedding pass fills it -- never a zero
+    -- vector, for the reason the header above gives.
+    vector vector(768),
+
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+
+    constraint valid_fenced_block_chunk_index check (chunk_index >= 0),
+
+    -- The chunk's identity: its block's identity plus its own ordinal. Enforced by the
+    -- database rather than by the writer, so a duplicated piece is a loud violation
+    -- instead of a second row a reader has to de-duplicate.
+    primary key (stack_id, source_identity, content_hash, occurrence, chunk_index),
+
+    -- The pair that makes a chunk part of a block, and the cascade that retracts it with
+    -- the block. The target is the block table's `unique_fenced_block_per_source` key.
+    constraint fenced_block_chunks_block_fkey
+        foreign key (stack_id, source_identity, content_hash, occurrence)
+        references wiki.fenced_blocks (stack_id, source_identity, content_hash, occurrence)
+        on delete cascade
+);
+
+-- HNSW for cosine similarity, the same operator class the page embedding indexes use,
+-- because the query this index serves is "which block chunks are nearest this query
+-- vector". It is this table's own index: a block chunk is not a page chunk.
+create index if not exists idx_fenced_block_chunks_vector
+    on wiki.fenced_block_chunks
+    using hnsw (vector vector_cosine_ops);
+
 -- ============================================================
 -- The compile state that used to be `.llmwiki/state.json`
 -- ============================================================
@@ -587,6 +667,8 @@ alter table wiki.fenced_blocks enable row level security;
 alter table wiki.fenced_blocks force row level security;
 alter table wiki.removed_fenced_blocks enable row level security;
 alter table wiki.removed_fenced_blocks force row level security;
+alter table wiki.fenced_block_chunks enable row level security;
+alter table wiki.fenced_block_chunks force row level security;
 
 drop policy if exists tenant_isolation on wiki.source_documents;
 create policy tenant_isolation on wiki.source_documents
@@ -605,6 +687,14 @@ create policy tenant_isolation on wiki.fenced_blocks
 
 drop policy if exists tenant_isolation on wiki.removed_fenced_blocks;
 create policy tenant_isolation on wiki.removed_fenced_blocks
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- A chunk row is verbatim source content and its vector is a lossy encoding of that
+-- content, so this policy is not only about counts: without it, similarity search would
+-- reach another tenant's code.
+drop policy if exists tenant_isolation on wiki.fenced_block_chunks;
+create policy tenant_isolation on wiki.fenced_block_chunks
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
     with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 

@@ -213,6 +213,14 @@ readonly SCHEMA_FILES=(
   # mirrored-only because an operator file the runner never applies is a deployment whose
   # blocks carry no classification at all, which the store then cannot write.
   "packages/wiki/src/dimensions/wiki/migration_wiki_fenced_blocks_classification.sql"
+  # The fenced-block CHUNK index: the block rows cut on their own line boundaries, plus its own
+  # HNSW cosine index over `vector(768)`. It references `wiki.fenced_blocks`, which the three files
+  # above create and classify, so it must follow them -- and it is ALSO mirrored into
+  # `wiki/schema.sql`, which is what a fresh volume actually executes. Registered rather than
+  # mirrored-only for the reason every entry here gives: an operator file the runner never applies
+  # is a deployment whose blocks have no index at all, so the embedding pass and the search it
+  # feeds would find nothing to embed and nothing to return.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_fenced_block_chunks.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_compile_config.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_graph.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_candidates.sql"
@@ -327,6 +335,11 @@ readonly REQUIRED_TENANT_TABLES=(
   # COLLISION: a session that could write this table unbound could claim another tenant's
   # occurrence numbers. Absent from this list, `--check` could never fail on it.
   "wiki.removed_fenced_blocks"
+  # The block rows cut for retrieval. Rows are verbatim source content and their vectors are a
+  # lossy encoding of it, so a missing policy here is a cross-tenant read of another Stack's code
+  # through similarity search -- not merely a leaked count. Absent from this list, `--check` could
+  # never fail on it, whatever its row-level security said.
+  "wiki.fenced_block_chunks"
   "wiki.compile_config"
   "wiki.project_config"
   "wiki.event_log"
