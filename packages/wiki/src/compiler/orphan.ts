@@ -39,6 +39,9 @@ import {
  * @param sourceFile - Source file path being deleted.
  * @param draft - In-memory CompileStateDraft the function reads/mutates instead of disk state.
  *   root stays first (needed for the confined file write); draft follows.
+ * @returns The slugs this call actually MARKED, in the order it marked them. A slug that was shared
+ *   (deferred to reconciliation), absent, unsafe, or already orphaned is not in the list: this is
+ *   the run's own record of pages it changed, not of pages it considered.
  */
 export async function markOrphaned(
   root: string,
@@ -48,10 +51,10 @@ export async function markOrphaned(
   sink?: PageSink,
   remover?: PageRemover,
   transaction?: PageBatchTransaction,
-): Promise<void> {
+): Promise<readonly string[]> {
   const state = draft.read();
   const sourceEntry = state.sources[sourceFile];
-  if (!sourceEntry) return;
+  if (!sourceEntry) return [];
 
   const sharedSlugs = findSharedConcepts(sourceFile, state);
 
@@ -70,6 +73,9 @@ export async function markOrphaned(
   await applyCompilePageWritesLocked(root, writes, pageStoreOptions(sink, remover, transaction));
 
   draft.removeSource(sourceFile);
+  // The SLUGS, not the writes: a caller reporting what the run did needs the page names a reader
+  // can recognise, and the batch entry's other members are inert to it.
+  return writes.map((write) => write.slug);
 }
 
 /**

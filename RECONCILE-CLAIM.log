@@ -1,0 +1,290 @@
+# RECONCILE-CLAIM.log
+
+Evidence for `odd/tasks/delete-compile-reconcile-claim.md` (S1-S6). Appended as each observation is
+obtained; a section that says `source: code-read` is a STRUCTURAL reading of the code and is not a
+substitute for an observed run.
+
+## T1 — no literal observation yet
+
+- Status: no delete-triggered job has been run against a scratch stack in this worktree yet. There is
+  no observed `stage`/`status`/`message`/`progress` tuple at this point in the log.
+- The pre-fix tuple below is read from the code, not observed. Marked accordingly.
+
+### Pre-fix terminal tuple — `source: code-read, not observed`
+
+```
+stage    detect_changes
+status   succeeded
+message  "Reconciled the wiki after the source was deleted."
+progress null
+```
+
+Where each member comes from (`packages/api/src/host/api-source-retraction.ts`):
+
+- `stage=detect_changes` — written ONCE, at job creation, `:648`
+  (`registry.patchCompile(job.id, { status: "running", stage: "detect_changes" }, now())`), and never
+  advanced: `compileAndReport(input.root, { env: ... })` at `:649-651` passes no `jobObserver`, unlike
+  `packages/wiki/src/services/ingest/jobs/compile-half.ts:202`, so every `reportCompileStage` returns
+  immediately (`compile-observer.ts:79-81`).
+- `status=succeeded` and `message="Reconciled the wiki after the source was deleted."` — written by
+  `settleCompiled` at `:673` (constant `COMPILED`, defined at `:128`), unconditionally on the
+  non-busy branch, with no reference to a page, a count, or an orphan result.
+- `progress=null` — written literally beside it at `:672`.
+
+## T2 — RED
+
+### RED — observed
+
+- command: `pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`
+- exit code: `1`
+- tier: integration (Docker postgres, `llmwiki-kg-db-1` up on `:5434`; the per-run database harness started its own
+  ephemeral `pgvector/pgvector:pg16` container for this run, named in the header line below). It ran; it did not skip.
+- the earlier `source: code-read, not observed` tuple is now confirmed at run time and superseded by this
+  observation: `stage=detect_changes status=succeeded message="Reconciled the wiki after the source was deleted."
+  progress=null` — exactly what the code read predicted, on a real scratch stack.
+- ANSI colour codes are the only thing removed from the capture below; no line was dropped or reordered.
+
+```text
+ RUN  v3.2.7 /home/urgosxd/.herdr/worktrees/llm-wiki-compiler/fix-delete-compile-claims-reconciliation
+
+[test-database] started pgvector/pgvector:pg16 container trusting_stonebraker on postgres://test:test@localhost:39652/test; fsync=off synchronous_commit=off full_page_writes=off wal_level=minimal max_wal_senders=0; schema replayed
+stage=detect_changes status=succeeded message=Reconciled the wiki after the source was deleted. progress=null
+ ❯ packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts (1 test | 1 failed) 1417ms
+   × the terminal state of the compile a DELETE enqueues (S3, S5) > names the page the run marked, and reports a stage the run reached 1416ms
+     → expected 'detect_changes' not to be 'detect_changes' // Object.is equality
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts > the terminal state of the compile a DELETE enqueues (S3, S5) > names the page the run marked, and reports a stage the run reached
+AssertionError: expected 'detect_changes' not to be 'detect_changes' // Object.is equality
+ ❯ packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts:196:31
+    194|     // B (S5, the RED half): the terminal tuple describes what the run…
+    195|     // (a) `detect_changes` is the stage the job was CREATED with, nev…
+    196|     expect(compile.stage).not.toBe("detect_changes");
+       |                               ^
+    197|     // (b) a run that marked a page names that page, so it cannot answ…
+    198|     // sentence a run that marked none answers with.
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed (1)
+   Start at  23:31:38
+   Duration  22.29s (transform 3.27s, setup 14ms, collect 6.10s, tests 1.42s, environment 0ms, prepare 73ms)
+```
+
+### What this RED establishes
+
+- The failing assertion is the FIRST of the two claim assertions, `:196`
+  `expect(compile.stage).not.toBe("detect_changes")`, so the A half above it
+  (`expect(await orphanedPages(world)).toContain("alfa")`) PASSED: on this scratch stack the page derived
+  from the retracted identity IS marked and the public listing DOES surface it. A is reachable; B is false.
+- The two claim assertions after `:196` (`message` not the unconditional sentence, `message` names the page)
+  were never reached in this run, so their RED is inferred from the same printed tuple — which shows the
+  unconditional sentence — and not observed as separate failures.
+- No source file was modified to make this pass. No build, no `test:affected`, no full suite.
+
+### Open question for the fix (T3)
+
+`api-source-retraction.ts` is untouched by this task by design. The fix has to both (a) pass a
+`jobObserver` so `stage` becomes a stage the run reached, and (b) derive the terminal `message` from what
+was marked, naming the page (this file asserts the slug, e.g. `…: alfa`), so the sentence cannot be the
+same for a run that marked a page and one that marked none.
+
+## T3 — the fix
+
+### F1 — observed: the stage is now MEASURED
+
+- changed: `packages/wiki/src/services/ingest/jobs/compile-observer.ts` (new `compileOnlyObserver`),
+  `packages/api/src/host/api-source-retraction.ts` (the `compileAndReport` call now passes it, exactly as
+  `compile-half.ts` passes the ingest run's bundle).
+- command: `pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`
+- exit code: `1` — expected at this point: F2 (the message) is NOT applied yet, so the two message
+  assertions are still the only failures.
+- literal tuples observed (both printed by the test itself, before its assertions):
+
+```
+marked branch (alfa compiled, then deleted):
+stage=embeddings status=succeeded message=Reconciled the wiki after the source was deleted. progress=null
+
+nothing-to-reconcile branch (beta ingested with compile:false, then deleted):
+stage=embeddings status=succeeded message=Reconciled the wiki after the source was deleted. progress=null
+```
+
+- comparison, pre-fix (observed in T2, and confirmed as code-read before that):
+
+```
+stage=detect_changes status=succeeded message=Reconciled the wiki after the source was deleted. progress=null
+```
+
+- What moved and what did not: `stage` is now `embeddings`, a stage `compiler/index.ts` MEASURED with its
+  own `timeStage` boundary (the last one a run with no generation work reaches) — the `detect_changes`
+  assertion and the A assertion both pass now. `message` is UNCHANGED and still the unconditional
+  sentence in BOTH branches, which is exactly the second half of the defect and F2's work.
+
+### F2 — blocked on one authorization (not applied)
+
+F2 needs the marked slugs to travel out of the compile pipeline on the run's result. `markOrphaned`
+(`packages/wiki/src/compiler/orphan.ts`) and `markDeletedAsOrphaned` (`packages/wiki/src/compiler/index.ts`)
+now RETURN the slugs they marked, but the value has nowhere to land: `CompileResult` is declared in
+`packages/wiki/src/utils/types.ts:193` and constructed by `summarizeCompile` in
+`packages/wiki/src/compiler/compile-report.ts:66` — neither file is in this task's allowed edit surfaces.
+Awaiting the owner's choice before editing either.
+
+### F2 — applied (authorized: the two extra files)
+
+Owner decision: option (A). `CompileResult` (`packages/wiki/src/utils/types.ts`) gained
+`orphanedPages?: readonly string[]` — OPTIONAL, absent when the run marked nothing — and
+`summarizeCompile` (`packages/wiki/src/compiler/compile-report.ts`) carries it. `markOrphaned`
+(`compiler/orphan.ts`) and `markDeletedAsOrphaned` (`compiler/index.ts`) now RETURN the slugs they
+marked, and the deletion path hands them to `summarizeCompile`. `api-source-retraction.ts` derives the
+terminal message from that result (`settledMessageOf`).
+
+## GREEN — observed
+
+- command: `pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`
+- exit code: `0`
+- literal tuples, printed by the test before its assertions (ANSI colour only removed):
+
+```
+stage=embeddings status=succeeded message=Reconciled the wiki after the source was deleted: orphaned alfa.md. progress=null
+stage=embeddings status=succeeded message=Nothing to mark: no page lost its last source, so the wiki already matched the removal. progress=null
+```
+
+- verbatim tail of the run:
+
+```
+ ✓ packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts (2 tests) 2121ms
+   ✓ the terminal state of the compile a DELETE enqueues (S3, S5) > names the page the run marked, and reports a stage the run reached  1426ms
+   ✓ the terminal state of the compile a DELETE enqueues (S3, S5) > claims no reconciliation when the run found nothing to reconcile  693ms
+
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+```
+
+### Before and after, side by side
+
+```
+BEFORE (observed in T2)   stage=detect_changes status=succeeded message=Reconciled the wiki after the source was deleted. progress=null
+AFTER, marked a page      stage=embeddings     status=succeeded message=Reconciled the wiki after the source was deleted: orphaned alfa.md. progress=null
+AFTER, marked none        stage=embeddings     status=succeeded message=Nothing to mark: no page lost its last source, so the wiki already matched the removal. progress=null
+```
+
+`embeddings` is not a value written by this fix: it is the LAST stage the pipeline reported through
+`reportCompileStage`/`jobStageFor`'s exhaustive `TIMED_STAGE_TO_JOB_STAGE` mapping
+(`compile-observer.ts`) on a run that generates no pages, so the job shows a stage the run MEASURED.
+The second case is the incident's branch (S1): `compile:false` leaves no `source_compile_state` row,
+the delete detects no change, the run reaches `finalizeNothingToCompile`, marks nothing, and now says
+so instead of claiming reconciliation.
+
+## Checks (T4)
+
+Each with the exact command, its scope and its exit code. **The full suite was NOT run: CI is the gate
+of record.**
+
+1. `pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`
+   — scope: this feature's two cases. exit `0` (2 passed).
+2. `pnpm exec vitest run packages/api/src/host/api-source-retraction-both-dimensions.test.ts packages/api/src/host/api-source-retraction-coherence.test.ts packages/api/src/host/api-source-retraction-document-id.test.ts`
+   — scope: the three retraction suites, i.e. the regression scope for the shared `CompileResult`
+   field and for the reconciliation job. exit `0` (3 files, 18 tests passed).
+3. `pnpm exec vitest related packages/api/src/host/api-source-retraction.ts packages/wiki/src/compiler/index.ts`
+   — scope: every test in the static import graph of the two changed entry points. exit `0`
+   (186 files, 827 tests passed, 184.80s).
+4. `pnpm exec tsc --noEmit` — scope: the whole workspace type check. exit `0`.
+5. `pnpm run lint` — scope: the repository's ESLint ratchet (2363 files scanned; 550 baseline
+   violations in 392 files; no regression). exit `0`.
+
+### Noise observed during check 2, recorded rather than hidden
+
+That run printed stderr the checks above do not fail on, so it is reported, not silently dropped:
+`api-source-retraction-document-id.test.ts` ("the id form, asked twice") races the background
+reconciliation compile with its own second `DELETE`, and the compile logged
+`Failed query: insert into wiki.derived_artifact …` into its job row; the same file's ledger case
+logged a provider auth retry (`Could not resolve authentication method`) for the SURVIVOR's
+re-extraction, because that case installs no provider double. Neither case asserts on the compile, and
+both pass; whether this noise also occurs on the base commit is `unknown` here (no base run was made).
+
+## The pre-change `COMPILED` grep (what the old claim was called, and who read it)
+
+The constant that carried the sentence existed in exactly ONE place, and no other test pinned it:
+
+```
+packages/api/src/host/api-source-retraction.ts:128   const COMPILED = "Reconciled the wiki after the source was deleted.";
+packages/api/src/host/api-source-retraction.ts:673     : { status: "succeeded", progress: null, message: COMPILED },
+packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts:92  (a comment naming the constant)
+```
+
+Grep hits for `COMPILED` elsewhere in the tree are different identifiers (`COMPILED_SOURCE_TYPE`,
+`COMPILED_AT`, `NEVER_COMPILED_SOURCE`, `NOTHING COMPILED` prose) and never this sentence. Grep for
+the sentence itself returned only: the constant, the test's `UNCONDITIONAL_CLAIM`, and
+`odd/tasks/delete-compile-reconcile-claim.md` S1 (the quoted incident). No test asserted the string
+as an outcome, so nothing had to be re-pinned.
+
+## T3 (final form) — GREEN re-observed after the two dedupes the codebase-health gate demanded
+
+The repo's pre-commit gate (`scripts/fallow-ci.sh`, `fallow audit --gate new-only`) blocks a commit
+that introduces clone groups, and `AGENTS.md` forbids `--no-verify`, so the first commit attempt was
+refused with FOUR clone groups. Two were mine and were deduped inside my own files:
+
+- the poll loop now reuses the existing `pause` fixture (`test/fixtures/ingest-job-rows.ts`) and is
+  ONE function (`settledJob`) instead of a copied `jobOf` + `settleJob` pair;
+- the two cases share `deleteAndSettle` instead of repeating the ingest → delete → settle block;
+- the suite now runs the WIKI dimension alone with a seeded `stack_documents` row
+  (`seedDocumentRow`, the harness's own probe), which removed the whole kg-doubles bootstrap it had
+  copied from `api-source-retraction-both-dimensions.test.ts`. Nothing it ASSERTS changed.
+
+The remaining group was real duplication of the compile reporter, so it was removed where it
+belongs: `compileReporterFor`/`guarded` now live in `compile-observer.ts`, and `run.ts` DELETES its
+local copies and calls it (the per-dimension echo it alone needs travels as the `onStage` hook, so
+its behavior is unchanged: guarded stage patch, then `dimensionCompile.stage(COMPILER_DIMENSION, …)`).
+Evidence for that move, the whole diff of `run.ts`:
+
+```
++import { compileReporterFor, guarded } from "./compile-observer.js";
+-function guarded(work: () => void): void { … }          (5 lines deleted)
+-  const compile: CompileProgressReporter = { … };      (16 lines deleted)
++  const compile: CompileProgressReporter = compileReporterFor(registry, jobId, clock, (stage) => {
++    dimensionCompile.stage(COMPILER_DIMENSION, stage);
++  });
+```
+
+- gate: `./node_modules/.bin/fallow --root . audit --gate new-only` -> `✓ No issues in 13 changed files`.
+- GREEN re-observed (same command, exit `0`, 2 tests passed), literal tuples unchanged:
+
+```
+stage=embeddings status=succeeded message=Reconciled the wiki after the source was deleted: orphaned alfa.md. progress=null
+stage=embeddings status=succeeded message=Nothing to mark: no page lost its last source, so the wiki already matched the removal. progress=null
+```
+
+### Why `embeddings` is a MEASURED stage and not a literal this change wrote
+
+The value comes from the pipeline's own timing boundaries through the exhaustive mapping in
+`packages/wiki/src/services/ingest/jobs/compile-observer.ts`
+`TIMED_STAGE_TO_JOB_STAGE`: `"compile.embeddings": "embeddings"` (`:50`), reached by
+`jobStageFor(...)` (`:63`) and written by `reportCompileStage` (`:81`), which the pipeline
+calls at `packages/wiki/src/compiler/index.ts:2011`
+(`() => reportCompileStage(jobObserver?.compile, "compile.embeddings")`). No new stage name and no
+hand-written stage literal was added anywhere; `detect_changes` at job creation
+(`api-source-retraction.ts`) is now merely the FIRST value, which the run immediately overwrites
+through that same mapping.
+
+## Checks (final state of the branch)
+
+1. focused: `pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`
+   -> exit `0` (2 passed).
+2. `pnpm exec vitest run ...both-dimensions.test.ts ...coherence.test.ts ...document-id.test.ts` plus the focused file
+   -> exit `0` (4 files, 20 tests passed).
+3. `pnpm exec vitest related packages/api/src/host/api-source-retraction.ts packages/wiki/src/compiler/index.ts`
+   -> exit `0` (186 files, 827 tests).
+4. `pnpm exec vitest run packages/wiki/src/services/ingest/jobs/` -> exit `0`, but that directory holds
+   ONE suite (`lint-findings.test.ts`, 3 tests) and does not cover the compile reporter, so the guard
+   for the shared `run.ts` change is the ingest-job suites instead:
+   `test/services/ingest-job-dimensions.test.ts`, `…-per-dimension-steps`, `…-durable-settle`,
+   `…-contradictions`, `…-corpus-lint`, `…-lint-by-dimension`, `…-lint-runs`
+   -> exit `0` (7 files, 55 tests).
+5. `pnpm exec tsc --noEmit` -> exit `0`.
+6. `pnpm run lint` -> exit `0` (2363 files, 550 baseline violations, no regression).
+7. `fallow audit --gate new-only` -> `✓ No issues in 13 changed files`.
+
+Full suite: NOT run — CI is the gate of record.

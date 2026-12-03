@@ -75,6 +75,7 @@ import { buildIngestEnv } from "@repo/wiki/ingest-env";
 import type { JobRegistry } from "@repo/wiki/job-registry";
 import { saveIngestJob } from "@repo/wiki/job-store";
 import type { IngestJob } from "@repo/wiki/job-types";
+import type { CompileResult } from "@repo/wiki/utils-types";
 import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
 import { forgetExtractedChunkLedger } from "../../../llmwiki-kg/ts/src/core/chunk-ledger-invalidation.js";
 import { forgetDocumentRows } from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
@@ -82,6 +83,7 @@ import {
   markSourceRetracted,
   sourceRetractionState,
 } from "../../../wiki/src/dimensions/wiki/source-documents-store.js";
+import { compileOnlyObserver } from "../../../wiki/src/services/ingest/jobs/compile-observer.js";
 import { bindStack } from "../../../wiki/src/utils/embeddings-tenant.js";
 import { passesOriginPolicy } from "./api.js";
 import type { ApiDeps } from "./api.js";
@@ -124,8 +126,25 @@ const LEDGER_NOT_KEYED_BY_ROW =
 /** The compile-half message for a run another mutation's lock kept from starting. */
 const BUSY_COMPILE = "Another compile holds the lock; retry.";
 
-/** The compile-half message for a run that settled. */
-const COMPILED = "Reconciled the wiki after the source was deleted.";
+/**
+ * The opening of the terminal message for a run that MARKED pages orphaned.
+ *
+ * Not a whole sentence any more: the sentence ends with the pages, which is the point. It used to be
+ * the constant `COMPILED`, written on every success branch whether or not the run marked anything,
+ * so a run that reconciled nothing and a run that reconciled a page emitted the same words.
+ */
+const COMPILED_PREFIX = "Reconciled the wiki after the source was deleted";
+
+/**
+ * The terminal message for a run that marked NO page.
+ *
+ * This is the incident's branch (S1, S3): the retraction left the deleted bucket empty, so the run
+ * reached `finalizeNothingToCompile` having marked nothing, and the old message still said
+ * `Reconciled the wiki after the source was deleted.` — the word describing work that never
+ * happened. The sentence cannot contain `Reconciled`, because nothing was.
+ */
+const NOTHING_RECONCILED =
+  "Nothing to mark: no page lost its last source, so the wiki already matched the removal.";
 
 /** The concrete handle `forgetDocumentRows` names, derived so no driver type is imported here. */
 type ForgetHandle = Parameters<typeof forgetDocumentRows>[0];
@@ -647,9 +666,15 @@ async function runReconciliationCompile(input: ReconciliationRun): Promise<void>
     );
     registry.patchCompile(job.id, { status: "running", stage: "detect_changes" }, now());
     const compiled = await compileAndReport(input.root, {
+      // The run REPORTS its stages, exactly as the ingest compile half does
+      // (`compile-half.ts`: `compileAndReport(root, { jobObserver: observer, env })`). Without this
+      // the pipeline's own `timeStage` boundaries reached no reporter, so the job kept the
+      // `detect_changes` a finished run was CREATED with and said "reconciled" for a run whose
+      // stage nobody had measured.
+      jobObserver: compileOnlyObserver(registry, job.id, now),
       env: buildIngestEnv(input.target.stackId),
     });
-    settleCompiled(registry, job.id, compiled.busy === true, now);
+    settleCompiled(registry, job.id, compiled, now);
   } catch (error) {
     registry.patchCompile(
       job.id,
@@ -659,18 +684,34 @@ async function runReconciliationCompile(input: ReconciliationRun): Promise<void>
   }
 }
 
+/**
+ * Say what the reconciliation run did, in the pages it actually marked.
+ *
+ * A message is a claim about work, so it may only name work THIS run performed: the pages come from
+ * the run's own result (`CompileResult.orphanedPages`), and a run that marked none says so rather
+ * than borrowing the sentence a productive run uses.
+ *
+ * @param compiled - The run's own result.
+ * @returns One sentence naming the marked pages, or the sentence for having marked none.
+ */
+function settledMessageOf(compiled: CompileResult): string {
+  const orphaned = compiled.orphanedPages ?? [];
+  if (orphaned.length === 0) return NOTHING_RECONCILED;
+  return `${COMPILED_PREFIX}: orphaned ${orphaned.map((slug) => `${slug}.md`).join(", ")}.`;
+}
+
 /** Record how the reconciliation compile ended. */
 function settleCompiled(
   registry: JobRegistry,
   jobId: string,
-  busy: boolean,
+  compiled: CompileResult,
   now: () => Date,
 ): void {
   registry.patchCompile(
     jobId,
-    busy
+    compiled.busy === true
       ? { status: "busy", progress: null, message: BUSY_COMPILE }
-      : { status: "succeeded", progress: null, message: COMPILED },
+      : { status: "succeeded", progress: null, message: settledMessageOf(compiled) },
     now(),
   );
 }

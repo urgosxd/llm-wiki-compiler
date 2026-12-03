@@ -1247,7 +1247,10 @@ async function runCompilePipeline(
   // after it can only find `undefined`, which is how graph retirement went two
   // verifiers without retiring a single source.
   const retiredIdentities = deletedSourceIdentities(state, buckets.deleted);
-  await markDeletedAsOrphaned(root, buckets.deleted, draft, seams);
+  // The slugs this run MARKED, returned by the marking itself: the reconciliation job's terminal
+  // message has to name them, and a later re-read of the corpus could not tell this run's marks from
+  // an earlier run's.
+  const orphanedPages = await markDeletedAsOrphaned(root, buckets.deleted, draft, seams);
   // Graph retirement reuses the identities captured above rather than re-reading the
   // state the orphaning just deleted them from.
   forgetErrors.push(
@@ -1332,7 +1335,8 @@ async function runCompilePipeline(
   };
   await logCompile(root, buckets, reportGeneration, existingIds, stackEnv);
   verbose(`compile finished in ${Date.now() - startMs} ms`);
-  return summarizeCompile(buckets, reportGeneration, canonicalExtractions, options, forgetErrors);
+  return summarizeCompile(
+    buckets, reportGeneration, canonicalExtractions, options, forgetErrors, orphanedPages);
 }
 
 /**
@@ -1430,11 +1434,13 @@ async function markDeletedAsOrphaned(
   deleted: SourceChange[],
   draft: CompileStateDraft,
   seams: PageSeams = {},
-): Promise<void> {
+): Promise<readonly string[]> {
+  const marked: string[] = [];
   for (const del of deleted) {
-    await markOrphaned(
-      root, del.file, draft, seams.content, seams.sink, seams.remover, seams.transaction);
+    marked.push(...(await markOrphaned(
+      root, del.file, draft, seams.content, seams.sink, seams.remover, seams.transaction)));
   }
+  return marked;
 }
 
 /**

@@ -58,6 +58,7 @@ import { contradictionsStateOf, findingsByDimensionOf, findingsByThreatOf, findi
 import type { JobRegistry } from "./registry.js";
 import { dimensionCompileReporter } from "./dimension-compile.js";
 import { dimensionLintReporter, type LintSteps } from "./dimension-lint.js";
+import { compileReporterFor, guarded } from "./compile-observer.js";
 import { lintWikiAfterCompile, runCompileHalf } from "./compile-half.js";
 import { lintRunsOf } from "./types.js";
 import type {
@@ -118,15 +119,6 @@ export interface RunJobInput {
   readonly classifyThreats?: (input: DimensionInput) => readonly LintResult[];
 }
 
-/** Swallow an observer call's failure; a status bug must not fail the ingest. */
-function guarded(work: () => void): void {
-  try {
-    work();
-  } catch {
-    // Deliberately swallowed. See the file overview.
-  }
-}
-
 /**
  * The dimension whose compile phase is the compiler's own `timeStage` walk.
  *
@@ -165,22 +157,11 @@ function jobObserverFor(
     },
   };
 
-  const compile: CompileProgressReporter = {
-    stage(stage) {
-      guarded(() => registry.patchCompile(jobId, { status: "running", stage }, clock()));
-      // The same instant, on the per-dimension entry: the compiler's walk IS the wiki's compile, and
-      // a reader of the dimension's own state must see the step it is in, not only the half's.
-      dimensionCompile.stage(COMPILER_DIMENSION, stage);
-    },
-    progress(progress) {
-      guarded(() => registry.patchCompile(jobId, { progress }, clock()));
-    },
-    detail(detail) {
-      // Passing `undefined` through deletes the field (see `mergeCompile`), which
-      // is how a cleared detail becomes genuinely absent instead of empty.
-      guarded(() => registry.patchCompile(jobId, { detail: detail ?? undefined }, clock()));
-    },
-  };
+  const compile: CompileProgressReporter = compileReporterFor(registry, jobId, clock, (stage) => {
+    // The same instant, on the per-dimension entry: the compiler's walk IS the wiki's compile, and a
+    // reader of the dimension's own state must see the step it is in, not only the half's.
+    dimensionCompile.stage(COMPILER_DIMENSION, stage);
+  });
 
   return {
     ingest,

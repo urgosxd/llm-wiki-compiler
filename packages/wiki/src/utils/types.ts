@@ -207,6 +207,20 @@ export interface CompileResult {
    * discriminator.
    */
   busy?: true;
+  /**
+   * The pages this run MARKED orphaned, by slug, in the order it marked them.
+   *
+   * PRESENT only when the run marked at least one: a compile that detected no deleted source, or
+   * whose deleted source owned no page exclusively, omits the field entirely, so a caller can tell
+   * "marked nothing" from "marked these" by key presence and never by an empty array.
+   *
+   * Why it is a member of the result rather than a log line: the terminal message of the
+   * delete-triggered compile has to NAME what that run did, and a run that marked a page must not be
+   * able to emit the same sentence as a run that marked none. These slugs are the run's own record
+   * of the marking — not a re-read of the corpus afterwards, which could attribute another run's
+   * page to this one.
+   */
+  orphanedPages?: readonly string[];
 }
 
 /** Optional behaviour controls for the compile pipeline. */

@@ -69,6 +69,7 @@ export function summarizeCompile(
   extractions: ExtractionResult[],
   options: CompileOptions,
   retireErrors: readonly string[] = [],
+  orphanedPages: readonly string[] = [],
 ): CompileResult {
   output.header("Compilation complete");
   output.status("✓", output.success(
@@ -109,6 +110,10 @@ export function summarizeCompile(
     concepts: generation.pages.map((entry) => entry.concept.concept),
     pages: [...conceptSlugs, ...generation.seedSlugs],
     errors,
+    // ABSENT, not empty, when nothing was marked: a consumer distinguishes "this run marked no
+    // page" from "this run marked these pages" by key presence, and an empty array would erase
+    // that distinction while looking identical in a log line. Only the deletion path can fill it.
+    ...(orphanedPages.length === 0 ? {} : { orphanedPages }),
   };
   return baseResult;
 }
