@@ -21,13 +21,22 @@
  * module retracts that dimension's own row on the SAME transaction, which is what stops the source
  * being listed while keeping "retracted" distinguishable from "never ingested".
  *
+ * ## The segment takes TWO forms, and the value alone decides which
+ *
+ * A `storage_path` addresses every row that shares it; a `stack_documents.id` addresses exactly one.
+ * Both are accepted, and `resolveSource` states the precedence and why it is decided by the value's
+ * own shape rather than by trying one query and then the other. The id form exists because
+ * `storage_path` is not unique: it is what makes the remedy the `409` recommends a real operation.
+ *
  * ## TWO answers before the deletion, and neither of them deletes
  *
  * `storage_path` carries no unique constraint (only `unique_hash_per_stack` does), so one identity
- * can name several documents. A request that named two rows is refused by name (`ambiguous_source`)
- * rather than served by picking one: a delete that guesses is a delete nobody can predict. And a
- * Stack with a job in flight is refused `busy` before anything is written, because the compile this
- * endpoint enqueues could not run beside it.
+ * can name several documents. A request that named two rows BY PATH is refused by name
+ * (`ambiguous_source`) rather than served by picking one: a delete that guesses is a delete nobody
+ * can predict. A document id never has that problem — it is the row's own primary key — so the id
+ * form can never answer `409`, by construction rather than by a check. And a Stack with a job in
+ * flight is refused `busy` before anything is written, because the compile this endpoint enqueues
+ * could not run beside it.
  *
  * ## Atomicity: one transaction, and the job store JOINS it
  *
@@ -60,7 +69,10 @@ import type { IngestJob } from "@repo/wiki/job-types";
 import { writeJson, writeJsonError } from "@repo/wiki/viewer-respond";
 import { forgetExtractedChunkLedger } from "../../../llmwiki-kg/ts/src/core/chunk-ledger-invalidation.js";
 import { forgetDocumentRows } from "../../../llmwiki-kg/ts/src/core/document-consolidation.js";
-import { markSourceRetracted } from "../../../wiki/src/dimensions/wiki/source-documents-store.js";
+import {
+  markSourceRetracted,
+  sourceRetractionState,
+} from "../../../wiki/src/dimensions/wiki/source-documents-store.js";
 import { bindStack } from "../../../wiki/src/utils/embeddings-tenant.js";
 import { passesOriginPolicy } from "./api.js";
 import type { ApiDeps } from "./api.js";
@@ -73,6 +85,16 @@ const RETRACTION_PATH = /^\/stacks\/([^/]+)\/sources\/(.+)$/;
 /** The refusal for a path whose identity does not survive percent-decoding. */
 const UNREADABLE_IDENTITY =
   "`identity` is not a valid percent-encoded path segment, so it names no source.";
+
+/**
+ * The canonical UUID TEXT form, case-insensitive.
+ *
+ * The shape `stack_documents.id` arrives in over the wire, and the only thing that decides a segment
+ * is an ID rather than a path: it is a test on the VALUE's shape, not a probe of the database. The
+ * Postgres uuid parser is what accepts the uppercase spelling, so this test only has to agree with
+ * it about which strings are ids at all.
+ */
+const DOCUMENT_ID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The file-authority refusal: a deletion is recorded against rows, and this host has none. */
 const REQUIRES_STACK =
@@ -95,9 +117,28 @@ type ForgetHandle = Parameters<typeof forgetDocumentRows>[0];
 interface RetractionTarget {
   /** Stack the request addresses, REQUIRED in the path and never defaulted. */
   readonly stackId: string;
-  /** Source identity, which is this Stack's `storage_path` for the rows to delete. */
+  /**
+   * The path segment verbatim: either a source identity (this Stack's `storage_path`) or a
+   * `stack_documents.id`. Which one it is is decided by {@link resolveSource}, from the value alone.
+   */
   readonly identity: string;
 }
+
+/** What the segment resolved to: one source, and how many document rows it holds here. */
+interface ResolvedSource {
+  /** `storage_path` of the resolved row, which is the source identity every statement below uses. */
+  readonly storagePath: string;
+  /** The row the ID form named; `undefined` when the locator form named the source. */
+  readonly documentId: string | undefined;
+  /** How many document rows this Stack holds under {@link storagePath}. */
+  readonly rowsForPath: number;
+}
+
+/** The resolution's three answers: one source, several rows under one path, or nothing at all. */
+type SourceResolution =
+  | { readonly kind: "absent" }
+  | { readonly kind: "ambiguous"; readonly documents: number }
+  | { readonly kind: "resolved"; readonly source: ResolvedSource };
 
 /** Everything one request needs, gathered once so the pieces below take one parameter. */
 interface RemovalRequest {
@@ -252,7 +293,16 @@ async function answerRemoval(request: RemovalRequest): Promise<void> {
   const { db, res, target } = request;
   const outcome = await db.transaction((tx) => attemptRemoval(tx, request));
   if (outcome.kind === "absent") {
-    writeJsonError(res, 404, "source_not_found", absentMessage(target));
+    // The refusal carries the STATE the source is in, not a blanket "not found": a second removal
+    // of the same source must not be told what a source this Stack never held is told. Read through
+    // the wiki dimension's own store on the pooled handle, exactly as `api-retraction.ts` does, and
+    // outside the transaction because an `absent` outcome wrote nothing to read a state beside.
+    writeJsonError(
+      res,
+      404,
+      "source_not_found",
+      absentMessage(target, await sourceRetractionState(db, target.stackId, target.identity)),
+    );
     return;
   }
   if (outcome.kind === "ambiguous") {
@@ -265,6 +315,9 @@ async function answerRemoval(request: RemovalRequest): Promise<void> {
   }
   // BOTH writes are durable by the time this answers: the transaction above committed them
   // together, so a 202 never names a job the store does not hold.
+  //
+  // `deleted` echoes the value the caller NAMED, whichever form that was: an id form answered with a
+  // `storage_path` would be answering a question the request did not ask.
   writeJson(res, 202, { deleted: target.identity, jobId: outcome.job.id });
   void runReconciliationCompile({ ...request, job: outcome.job });
 }
@@ -285,30 +338,140 @@ async function attemptRemoval(
 ): Promise<RemovalOutcome> {
   const { target, registry } = request;
   await bindStack(tx, target.stackId);
-  const documents = await countDocuments(tx, target);
-  if (documents === 0) return { kind: "absent" };
-  if (documents > 1) return { kind: "ambiguous", documents };
+  const resolution = await resolveSource(tx, target);
+  if (resolution.kind === "absent") return { kind: "absent" };
+  if (resolution.kind === "ambiguous") return { kind: "ambiguous", documents: resolution.documents };
   if (await stackIsBusy(tx, target.stackId)) return { kind: "busy" };
+  const { source } = resolution;
   // The ledger FIRST, then the rows: the shared statement's own header explains why a source
   // whose hashes survive its document rows comes back with an empty graph.
-  await forgetExtractedChunkLedger(forgetHandle(tx), target.stackId, target.identity);
-  await forgetDocumentRows(forgetHandle(tx), target.stackId, target.identity);
-  // The wiki dimension keeps its OWN row for this source, and `listSourceDocuments` is what the
-  // public `wiki_status` and `lint_wiki` reads list their sources from. Deleting the graph rows
-  // alone left that row live, so the source the request removed was still reported as one of the
-  // Stack's sources. This is that dimension's own mark, on the SAME transaction: the row stays (a
-  // retracted source and a never-ingested one must stay distinguishable) and stops being listed.
-  await markSourceRetracted(tx, target.stackId, target.identity);
-  const job = registry.create(target.identity, new Date(), target.stackId);
+  await forgetExtractedChunkLedger(forgetHandle(tx), target.stackId, source.storagePath);
+  if (source.documentId !== undefined && source.rowsForPath > 1) {
+    // ONE OF SEVERAL rows under this path, which ONLY the id form can reach. The path-wide routine
+    // in the other branch would take the siblings with it — the exact outcome the id form exists to
+    // avoid — and the graph retirement it also does is keyed by the source STRING, so running it
+    // would retire rows a surviving row still supports. That surviving row IS the source, so it
+    // keeps its ledger mark too: the source is retired only when its last row goes.
+    await deleteDocumentRow(tx, target.stackId, source.documentId);
+  } else {
+    await forgetDocumentRows(forgetHandle(tx), target.stackId, source.storagePath);
+    // The wiki dimension keeps its OWN row for this source, and `listSourceDocuments` is what the
+    // public `wiki_status` and `lint_wiki` reads list their sources from. Deleting the graph rows
+    // alone left that row live, so the source the request removed was still reported as one of the
+    // Stack's sources. This is that dimension's own mark, on the SAME transaction: the row stays (a
+    // retracted source and a never-ingested one must stay distinguishable) and stops being listed.
+    await markSourceRetracted(tx, target.stackId, source.storagePath);
+  }
+  // The job names the SOURCE, never the segment: a reconciliation compile is about a source
+  // identity, and an id form would otherwise stamp the row with a uuid no compiler has seen.
+  const job = registry.create(source.storagePath, new Date(), target.stackId);
   await saveIngestJob(tx, target.stackId, job);
   return { kind: "deleted", job };
 }
 
-/** How many document rows this Stack holds for one source identity. */
-async function countDocuments(tx: DatabaseHandle, target: RetractionTarget): Promise<number> {
+/**
+ * Resolve `:identity` to the source it names — the ONE branch the two forms meet at.
+ *
+ * ## The precedence, and why the VALUE decides it
+ *
+ * 1. A uuid-SHAPED segment ({@link DOCUMENT_ID_TEXT}, any case) is looked up as `stack_documents.id`
+ *    within this Stack FIRST. A hit is the target: the segment named one row by its primary key, so
+ *    the id cannot be ambiguous and `409 ambiguous_source` is unreachable on that path — not guarded
+ *    against, IMPOSSIBLE, because a unique key names one row.
+ * 2. A uuid-shape with no such row falls through to the locator — step 2 of this route's original
+ *    behaviour. That fallback is required, not polite: `storage_path` is written VERBATIM
+ *    (`packages/wiki/src/dimensions/wiki/source-documents-store.ts:256-281`) and nothing on that path
+ *    demands a separator, so a source whose stored path is a bare uuid exists and must keep working.
+ * 3. Anything else resolves as `storage_path` only, and never queries the id at all.
+ *
+ * The locator is therefore tried SECOND: nothing that works today becomes unreachable, because every
+ * `storage_path` that is not uuid-shaped resolves exactly as before, and a uuid-shaped one still
+ * resolves that way whenever no row in this Stack carries it as an id.
+ *
+ * @param tx - The bound transaction the lookups run on.
+ * @param target - The Stack and the segment verbatim.
+ * @returns The one source it names, why it names none, or how many rows the locator matched.
+ */
+async function resolveSource(
+  tx: DatabaseHandle,
+  target: RetractionTarget,
+): Promise<SourceResolution> {
+  if (DOCUMENT_ID_TEXT.test(target.identity)) {
+    const row = await documentRowById(tx, target);
+    if (row !== undefined) {
+      return {
+        kind: "resolved",
+        source: {
+          storagePath: row.storage_path,
+          documentId: row.id,
+          rowsForPath: await countDocuments(tx, target.stackId, row.storage_path),
+        },
+      };
+    }
+  }
+  const documents = await countDocuments(tx, target.stackId, target.identity);
+  if (documents === 0) return { kind: "absent" };
+  if (documents > 1) return { kind: "ambiguous", documents };
+  return {
+    kind: "resolved",
+    source: { storagePath: target.identity, documentId: undefined, rowsForPath: documents },
+  };
+}
+
+/**
+ * The ONE row this Stack holds with that id, if it holds one.
+ *
+ * `stack_id` is in the WHERE, not merely in the tenant binding: a lookup that lost its filter would
+ * reach another Stack's document, and `stack_documents` is the table where that mistake destroys
+ * data instead of returning extra rows. The `::uuid` cast is safe because this runs only for a
+ * segment that already matched {@link DOCUMENT_ID_TEXT}.
+ *
+ * @param tx - The bound transaction.
+ * @param target - The Stack and the uuid-shaped segment.
+ * @returns The row's id and stored path, or undefined when this Stack holds no such row.
+ */
+async function documentRowById(
+  tx: DatabaseHandle,
+  target: RetractionTarget,
+): Promise<{ id: string; storage_path: string } | undefined> {
+  const rows = await tx.execute<{ id: string; storage_path: string }>(sql`
+    select id, storage_path from stack_documents
+    where stack_id = ${target.stackId} and id = ${target.identity}::uuid
+  `);
+  return rows[0];
+}
+
+/**
+ * Delete exactly one document row, leaving its siblings under the same `storage_path` in place.
+ *
+ * Chunk and support rows cascade from that row's foreign keys, which is why a delete by id needs no
+ * second statement; the chunk-hash ledger is NOT one of those keys, so the caller removes it. The
+ * Stack stays in the WHERE for the reason {@link documentRowById} states.
+ *
+ * @param tx - The bound transaction.
+ * @param stackId - Stack the row must belong to.
+ * @param documentId - The row to delete.
+ */
+async function deleteDocumentRow(
+  tx: DatabaseHandle,
+  stackId: string,
+  documentId: string,
+): Promise<void> {
+  await tx.execute(sql`
+    delete from stack_documents
+    where stack_id = ${stackId} and id = ${documentId}::uuid
+  `);
+}
+
+/** How many document rows this Stack holds under one `storage_path`. */
+async function countDocuments(
+  tx: DatabaseHandle,
+  stackId: string,
+  storagePath: string,
+): Promise<number> {
   const rows = await tx.execute<{ n: number }>(sql`
     select count(*)::int as n from stack_documents
-    where stack_id = ${target.stackId} and storage_path = ${target.identity}
+    where stack_id = ${stackId} and storage_path = ${storagePath}
   `);
   return rows[0]?.n ?? 0;
 }
@@ -384,11 +547,32 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The `404` sentence: the Stack holds nothing this identity names. */
-function absentMessage(target: RetractionTarget): string {
+/** What a `404` adds once the Stack holds nothing under the segment: WHICH kind of nothing. */
+const ABSENT_CLAUSE = {
+  absent: "it was never ingested",
+  retracted: "it was already retracted from this Stack",
+  ingested: "this Stack's wiki ledger still holds it as ingested and no document row names it",
+} as const;
+
+/**
+ * The `404` sentence: the Stack holds nothing this identity names, and which kind of nothing it is.
+ *
+ * The state is the wiki dimension's own three-way answer (`sourceRetractionState`), so a second
+ * removal of the same source is never told what a source this Stack never held is told. Composing it
+ * here instead of adding a member to the envelope keeps the body the single shape every refusal on
+ * this mount carries.
+ *
+ * @param target - The Stack and the segment the request named.
+ * @param state - Which of the three facts the wiki ledger holds for that identity.
+ * @returns The refusal sentence, with the state split spelled out.
+ */
+function absentMessage(
+  target: RetractionTarget,
+  state: keyof typeof ABSENT_CLAUSE,
+): string {
   return (
     `Stack ${target.stackId} holds no source with the identity ${target.identity}, ` +
-    "so there is nothing to delete."
+    `so there is nothing to delete: ${ABSENT_CLAUSE[state]}.`
   );
 }
 
