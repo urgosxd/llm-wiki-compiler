@@ -156,6 +156,10 @@ import { resolveStackForDimensions } from "../services/stacks/resolve-stack.js";
 import type { EmbeddingStoreLocation } from "../utils/embeddings.js";
 import { databaseEmbeddingLocation } from "../utils/embeddings-database.js";
 import {
+  safelyRefreshBlockChunkEmbeddings,
+  type BlockChunkEmbeddingTarget,
+} from "../utils/block-chunk-embeddings.js";
+import {
   sourceDocumentsChangeSource,
   sourceDocumentsContentSource,
 } from "../dimensions/wiki/source-documents-store.js";
@@ -870,7 +874,7 @@ async function seedThenFinalize(
   options: CompileOptions,
   draft: CompileStateDraft | null,
   env: NodeJS.ProcessEnv,
-  embeddingStore?: EmbeddingStoreLocation,
+  embeddingStage?: EmbeddingStageSeams,
   resolverSource?: ResolverPageSource,
   embeddingPageSource?: EmbeddingPageSource,
   seams: PageSeams = {},
@@ -892,7 +896,7 @@ async function seedThenFinalize(
     scoped: options.changeFilter !== undefined || regenerating,
     regenerateOnly: regenerating,
     embeddings: options.embeddings !== false,
-    embeddingStore,
+    embeddingStore: embeddingStage?.store,
     resolverSource,
     embeddingPageSource,
     seams,
@@ -901,6 +905,14 @@ async function seedThenFinalize(
     totals,
     jobObserver: options.jobObserver,
   });
+  // The block index is filled here, AFTER the page store's own refresh and outside every
+  // transaction the compile used: `finalizeWiki` has returned, so its writes are committed.
+  // The pass makes a model call, which may not run inside a transaction that writes rows, and
+  // the switch that turns embeddings off turns this pass off too -- a caller keeping its own
+  // semantic index must not be charged for one behind its back.
+  if (options.embeddings !== false && embeddingStage?.blockChunks !== undefined) {
+    await safelyRefreshBlockChunkEmbeddings(embeddingStage.blockChunks);
+  }
 }
 
 /**
@@ -1147,7 +1159,7 @@ async function finalizeNothingToCompile(
     // The draft, and the environment this run resolved its Stack into: threaded
     // through this branch too, so its seed-page artifacts are stored in that Stack.
     hasOwnerlessFrozen ? draft : null, env,
-    embeddingStoreLocation(db, stackAuthority),
+    embeddingStageSeams(db, stackAuthority),
     resolverSourceReading(db, stackAuthority),
     embeddingPageReading(db, stackAuthority),
     seams,
@@ -1316,7 +1328,7 @@ async function runCompilePipeline(
   // commits.
   await timeStage("compile.finalize", () => seedThenFinalize(
     root, schema, generation, options, draft, stackEnv,
-    embeddingStoreLocation(db, stackAuthority),
+    embeddingStageSeams(db, stackAuthority),
     resolverSourceReading(db, stackAuthority),
     embeddingPageReading(db, stackAuthority),
     seams,
@@ -2253,12 +2265,40 @@ function wikiStateRowsBackend(
   return createWikiStateRowsBackend(db, authority.stackId);
 }
 
-function embeddingStoreLocation(
+/**
+ * The embeddings stage's row-backed seams: the page store, and the block index.
+ *
+ * One value rather than two parameters because they are the SAME stage and share one gate: a
+ * wiki that holds no rows has neither, so a caller either moves both or neither. Keeping them
+ * apart let a run fill pages and leave blocks NULL with nothing to notice.
+ */
+interface EmbeddingStageSeams {
+  /** Where the page store is read and written; absent keeps the on-disk store. */
+  readonly store?: EmbeddingStoreLocation;
+  /** Where the block-chunk fill runs; absent means there is no row-backed block index. */
+  readonly blockChunks?: BlockChunkEmbeddingTarget;
+}
+
+/**
+ * Where this compile's embeddings stage reads, writes and fills.
+ *
+ * Same gate for both halves and for the same reason: a file-backed wiki has no block index to
+ * fill, so the pass is not merely empty there -- it does not run. A Stack, on the other hand,
+ * has both, because `wiki.fenced_block_chunks` is written by the ingest that writes its pages.
+ *
+ * @param db - The run's database handle.
+ * @param authority - The Stack this run resolved once, or the named file-backed mode.
+ * @returns The stage's seams, or undefined to keep the file store and run no block fill.
+ */
+function embeddingStageSeams(
   db: DimensionsDatabaseHandle,
   authority: StackAuthority,
-): EmbeddingStoreLocation | undefined {
+): EmbeddingStageSeams | undefined {
   if (authority.kind === "file") return undefined;
-  return databaseEmbeddingLocation(db, authority.stackId);
+  return {
+    store: databaseEmbeddingLocation(db, authority.stackId),
+    blockChunks: { db, stackId: authority.stackId },
+  };
 }
 
 async function safelyUpdateEmbeddings(
