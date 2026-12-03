@@ -23,10 +23,10 @@
  *
  * ## What it cannot reach (S6)
  *
- *  - A page whose every owner is gone is KEPT, not deleted, and its frontmatter is marked
- *    `orphaned`. This file asserts it is still served and reported orphaned; it does not re-compare
- *    the page body, because "mark, never delete" is the ingest-retraction feature's contract and it
- *    has its own suite.
+ *  - A page whose every owner is gone is DELETED with its source (the retraction decision this
+ *    file now pins): the case below asserts it leaves the served slugs, leaves `orphanedPages`
+ *    (a removal is not a mark) and leaves the disk. A page still owned by a live source is
+ *    untouched, which is what the survivor cases assert byte for byte.
  *  - `curated_links` and citations have no retraction path at all — nothing in the removal
  *    pipeline touches them — so they are named here and deliberately NOT asserted.
  *  - `document_chunks` and `kg_evidence` leave through `on delete cascade` from the removed
@@ -42,7 +42,7 @@
 // `process.env` at import time, so the provider double has to be in place before anything reads it.
 import "../../../../test/dimensions/kg-runtime-provider-env.js";
 
-import { writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isSettled } from "@repo/wiki/job-registry";
@@ -291,6 +291,16 @@ async function pageSlugs(world: World): Promise<readonly string[]> {
   return (body.pages ?? []).map((page) => String(page.slug));
 }
 
+/** Whether a page's `.md` artifact is on disk, checked rather than assumed. */
+async function artifactExists(world: World, slug: string): Promise<boolean> {
+  try {
+    await stat(path.join(world.root, "wiki", "concepts", `${slug}.md`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The live source identities the row-backed listing answers with. */
 async function liveSources(): Promise<readonly string[]> {
   return await withSourceDocuments(process.env, async (listing) =>
@@ -363,13 +373,15 @@ describe("the wiki dimension after a source is deleted (S1)", () => {
       // THE LISTING `wiki_status` consumes: A's row was live before (baseline asserts it is in
       // `before.sources`), and the listing now answers with the neighbour alone.
       expect(after.sources).toEqual([world.beta]);
-      // THE TOOL: the page A alone owned is now reported orphaned, and B's is not.
-      expect(after.status.orphanedPages).toContain(ALFA_SLUG);
+      // THE TOOL: A's page lost its last owner, so it is GONE — not marked and served, and B's
+      // page, which still has one, is neither removed nor reported orphaned.
+      expect(after.status.orphanedPages).not.toContain(ALFA_SLUG);
       expect(after.status.orphanedPages).not.toContain(BETA_SLUG);
-      // Mark, never delete: the page is still served, which is why A is not "gone from the wiki".
-      expect(after.pageSlugs).toEqual(expect.arrayContaining([ALFA_SLUG]));
-      // What DID leave is the tool's own page count, which excludes orphaned pages by design:
-      // exactly one page out of the two it counted before the removal.
+      // Deleted, never marked: the page leaves the served slugs and leaves the disk.
+      expect(after.pageSlugs).not.toContain(ALFA_SLUG);
+      expect(await artifactExists(world, ALFA_SLUG)).toBe(false);
+      // What DID leave is the tool's own page count: exactly one page out of the two it counted
+      // before the removal.
       expect(after.status.pages.total).toBe(before.status.pages.total - 1);
     });
   });

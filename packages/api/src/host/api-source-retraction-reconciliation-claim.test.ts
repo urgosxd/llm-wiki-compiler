@@ -14,15 +14,17 @@
  * (`api-source-retraction.ts:673`), with no reference to a page, a count, or an orphan result.
  *
  * So the assertion below is the CONTRACT the fix must satisfy: the terminal `stage` is a stage the
- * run reached, and the terminal `message` names the page the run marked. A run that marked a page
- * cannot emit the sentence a run that marked none emits — which is exactly what this file checks.
+ * run reached, and the terminal `message` names the page the run REMOVED. A run that removed a page
+ * cannot emit the sentence a run that removed none emits — which is exactly what this file checks.
  *
  * ## Why every read is a public one
  *
  * The job is read through `GET /api/ingest/jobs/:jobId?stackId=`, the route a poller uses, and the
- * page is read through `wiki_status`'s `orphanedPages`, the tool's own word for "the page's only
- * owning source is no longer live". A case that inspected `wiki.pages` would prove the column moved,
- * not that the product says so.
+ * page is read through `wiki_status`'s `orphanedPages`, the tool's word for "a page whose only owning
+ * source is no longer live". Since `odd/tasks/retraction-deletes-its-pages.md` (S1) a page that lost
+ * its last owner is REMOVED instead of marked, so that list must be EMPTY after the run: the page is
+ * gone, which is a stronger claim than "it appears in the mark list". A case that inspected
+ * `wiki.pages` would prove the row moved, not that the product says so.
  *
  * ## The one piece of SETUP that is not a request, and why
  *
@@ -235,24 +237,25 @@ async function deleteAndSettle(
 }
 
 describe("the terminal state of the compile a DELETE enqueues (S3, S5)", () => {
-  it("names the page the run marked, and reports a stage the run reached", async () => {
+  it("names the page the run removed, and reports a stage the run reached", async () => {
     const world = await bootWorld();
     const compile = await deleteAndSettle(world, ALFA_FILE, true);
-    // A (S5): the page derived from the retracted identity is marked, and the listing surfaces it.
-    expect(await orphanedPages(world)).toContain(ALFA_SLUG);
+    // A (S5): the page derived from the retracted identity is REMOVED, so no surface reports it as
+    // a marked page any more — the list this file used to require it in is now the wrong list.
+    expect(await orphanedPages(world)).not.toContain(ALFA_SLUG);
     // The whole terminal tuple, EXACT — the same contract case 2 pins for its own sentence. The
-    // message can only be this one if the run really marked this page, so the value pins both the
+    // message can only be this one if the run really removed this page, so the value pins both the
     // derivation and the page set; `progress` is null because a run reports counts, not a ratio.
     expect(compile.status).toBe("succeeded");
     expect(compile.message).toBe(
-      "Reconciled the wiki after the source was deleted: orphaned alfa.md.",
+      "Removed 1 page whose last owner was deleted: alfa.md.",
     );
     expect(compile.progress).toBeNull();
     // B (S5): the terminal tuple describes what the run did.
     // (a) `detect_changes` is the stage the job was CREATED with, never one it stopped at.
     expect(compile.stage).not.toBe("detect_changes");
-    // (b) a run that marked a page names that page, so it cannot answer with the unconditional
-    // sentence a run that marked none answers with.
+    // (b) a run that removed a page names that page, so it cannot answer with the unconditional
+    // sentence a run that removed none answers with.
     expect(compile.message).not.toBe(UNCONDITIONAL_CLAIM);
     expect(compile.message).toContain(ALFA_SLUG);
   });

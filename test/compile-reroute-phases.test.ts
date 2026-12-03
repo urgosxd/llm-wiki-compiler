@@ -1,13 +1,13 @@
 /**
  * @file test/compile-reroute-phases.test.ts
  * @description Integration coverage for routing the REMAINING FOUR compile
- * page-write sites (deletion-orphan, frozen-orphan, seed, resolution) through
- * the unified planner/executor — each as its OWN ordered journalled batch.
+ * page-write sites (deletion-removal, frozen-orphan, seed, resolution) through
+ * the unified planner/executor — each as its OWN ordered batch.
  *
  * Pins:
  *  - ordered per-site batches: a compile with a deleted source, a frozen slug,
  *    a seed page, and link-bearing pages opens one executor batch per applying
- *    site, in the deletion-orphan → generation → frozen-orphan → seed →
+ *    site, in the deletion-removal → generation → frozen-orphan → seed →
  *    resolution order;
  *  - committed read-after-write: the seed page (which weaves a related concept)
  *    renders from that concept's COMMITTED, link-resolved body, not an
@@ -15,21 +15,22 @@
  *  - no-source-changes branch: an up-to-date project whose schema declares a
  *    seed routes the early-return branch's seed + resolution through executor
  *    batches (no direct atomicWrite);
- *  - (H3) orphan idempotency: re-orphaning an already-`orphaned: true` page is a
- *    clean no-op — byte-identical output, NO batch entry for that page.
+ *  - (H3) removal idempotency: a page whose last owner is already gone is not
+ *    removed twice — the second run opens no removal for it and leaves the tree
+ *    byte-identical.
  */
 
 import "./fixtures/file-mode.js";
 import { describe, it, expect, vi } from "vitest";
 import { existsSync } from "fs";
-import { readFile, writeFile, mkdir, rm } from "fs/promises";
+import { writeFile, mkdir, rm } from "fs/promises";
 import path from "path";
 import { compileAndReport } from "../packages/wiki/src/compiler/index.js";
 import { AnthropicProvider } from "../packages/wiki/src/providers/anthropic.js";
 import { CONCEPTS_DIR } from "../packages/wiki/src/utils/constants.js";
 import { buildFrontmatter } from "../packages/wiki/src/utils/markdown.js";
 import * as journal from "../packages/wiki/src/trust/journal.js";
-import * as compileWrite from "../packages/wiki/src/compiler/compile-write.js";
+import * as executor from "../packages/wiki/src/trust/executor.js";
 import { useCompileProject } from "./fixtures/compile-project.js";
 
 const ctx = useCompileProject({
@@ -61,11 +62,6 @@ async function writeConceptPage(slug: string, fields: Record<string, unknown>, b
   await writeFile(path.join(ctx.dir, CONCEPTS_DIR, `${slug}.md`), `${fm}\n\n${body}\n`, "utf-8");
 }
 
-/** Read a concept page's full bytes. */
-async function readConceptPage(slug: string): Promise<string> {
-  return readFile(path.join(ctx.dir, CONCEPTS_DIR, `${slug}.md`), "utf-8");
-}
-
 /** Write a schema declaring one overview seed page (optionally related to a slug). */
 async function writeSeedSchema(seedTitle: string, relatedSlugs: string[] = []): Promise<void> {
   await mkdir(path.join(ctx.dir, ".llmwiki"), { recursive: true });
@@ -93,17 +89,20 @@ describe("ordered per-site executor batches", () => {
     await writeSeedSchema("Overview");
     stubProvider("Gamma overview content mentioning Beta here.");
 
-    const applySpy = vi.spyOn(compileWrite, "applyCompilePageWritesLocked");
+    const batchSpy = vi.spyOn(journal, "openBatch");
     const result = await compileAndReport(ctx.dir);
 
-    // beta source is gone → its page is orphaned; gamma generated; seed + index built.
+    // beta source is gone → its page is REMOVED, artifact included; gamma generated; seed + index
+    // built.
     expect(result.errors).toEqual([]);
-    expect((await readConceptPage("beta")).includes("orphaned: true")).toBe(true);
+    expect(existsSync(path.join(ctx.dir, CONCEPTS_DIR, "beta.md"))).toBe(false);
     expect(existsSync(path.join(ctx.dir, CONCEPTS_DIR, "gamma.md"))).toBe(true);
     expect(existsSync(path.join(ctx.dir, CONCEPTS_DIR, "overview.md"))).toBe(true);
-    // Each applying site opened its own batch: deletion-orphan, generation,
-    // seed, resolution (frozen-orphan had no frozen slug this run).
-    expect(applySpy.mock.calls.length).toBeGreaterThanOrEqual(4);
+    // Each applying site opened its own batch: deletion-removal, generation, seed, resolution
+    // (frozen-orphan had no frozen slug this run). Counted at the journal because the removal is
+    // now a DELETE batch rather than a page-WRITE batch: it does not pass through the write
+    // adapter, but it opens exactly the same kind of unit.
+    expect(batchSpy.mock.calls.length).toBeGreaterThanOrEqual(4);
   });
 });
 
@@ -147,12 +146,11 @@ describe("no-source-changes branch routes through executor", () => {
   });
 });
 
-describe("H3: orphan idempotency", () => {
-  it("re-orphaning an already-orphaned page is a clean no-op with no batch entry", async () => {
-    // A page already marked orphaned, owned by a deleted source.
-    await writeConceptPage(
-      "stale", { title: "Stale", summary: "s", sources: ["stale.md"], orphaned: true }, "Stale body.",
-    );
+describe("H3: removal idempotency", () => {
+  it("does not remove an already-removed page twice, and opens no second removal for it", async () => {
+    // A page owned by a source that is about to disappear, and a state that says the source
+    // produced it. NO `orphaned: true`: a marked page is exactly what this pass now replaces.
+    await writeConceptPage("stale", { title: "Stale", summary: "s", sources: ["stale.md"] }, "Stale body.");
     await writeFile(
       path.join(ctx.dir, ".llmwiki", "state.json"),
       JSON.stringify({
@@ -164,16 +162,28 @@ describe("H3: orphan idempotency", () => {
     await rm(path.join(ctx.dir, "sources", "alpha.md")); // delete the only live source too
     stubProvider("unused");
 
-    const before = await readConceptPage("stale");
-    const orphanBatchSpy = vi.spyOn(compileWrite, "applyCompilePageWritesLocked");
-    const result = await compileAndReport(ctx.dir);
+    const executorSpy = vi.spyOn(executor, "applyApprovedMutationsLocked");
+    const first = await compileAndReport(ctx.dir);
 
-    expect(result.errors).toEqual([]);
-    // Byte-identical: the already-orphaned page is untouched.
-    expect(await readConceptPage("stale")).toBe(before);
-    // The deletion-orphan batch for stale.md carried ZERO items (guard returned
-    // null), so no orphan batch wrote it.
-    const orphanItems = orphanBatchSpy.mock.calls.flatMap((c) => c[1] as { slug: string }[]);
-    expect(orphanItems.some((it) => it.slug === "stale")).toBe(false);
+    expect(first.errors).toEqual([]);
+    // REMOVED: the page whose last owner is deleted does not survive the run, marked or not.
+    expect(existsSync(path.join(ctx.dir, CONCEPTS_DIR, "stale.md"))).toBe(false);
+    // ...and it was removed THROUGH the executor as a delete, which is the removal primitive.
+    const firstDeletes = executorSpy.mock.calls
+      .flatMap((call) => call[1] as { operation?: string; target?: { slug?: string } }[])
+      .filter((mutation) => mutation.operation === "delete");
+    expect(firstDeletes.map((mutation) => mutation.target?.slug)).toContain("stale");
+
+    // The SECOND run has nothing left to remove: the source is gone from state and so is the
+    // page, so no delete mutation names it again and the artifact stays gone.
+    executorSpy.mockClear();
+    const second = await compileAndReport(ctx.dir);
+
+    expect(second.errors).toEqual([]);
+    expect(existsSync(path.join(ctx.dir, CONCEPTS_DIR, "stale.md"))).toBe(false);
+    const secondDeletes = executorSpy.mock.calls
+      .flatMap((call) => call[1] as { operation?: string; target?: { slug?: string } }[])
+      .filter((mutation) => mutation.operation === "delete");
+    expect(secondDeletes.map((mutation) => mutation.target?.slug)).not.toContain("stale");
   });
 });

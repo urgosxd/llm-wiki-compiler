@@ -1247,9 +1247,9 @@ async function runCompilePipeline(
   // after it can only find `undefined`, which is how graph retirement went two
   // verifiers without retiring a single source.
   const retiredIdentities = deletedSourceIdentities(state, buckets.deleted);
-  // The slugs this run MARKED, returned by the marking itself: the reconciliation job's terminal
-  // message has to name them, and a later re-read of the corpus could not tell this run's marks from
-  // an earlier run's.
+  // The slugs this run REMOVED, returned by the removal itself: the reconciliation job's
+  // terminal message has to name them, and a later re-read of the corpus could not tell this
+  // run's removals from an earlier run's.
   const orphanedPages = await markDeletedAsOrphaned(root, buckets.deleted, draft, seams);
   // Graph retirement reuses the identities captured above rather than re-reading the
   // state the orphaning just deleted them from.
@@ -1428,19 +1428,20 @@ function augmentWithAffectedSources(changes: SourceChange[], affected: string[])
   }
 }
 
-/** Mark wiki pages owned solely by deleted sources as orphaned. */
+/** Remove the wiki pages owned solely by deleted sources. */
 async function markDeletedAsOrphaned(
   root: string,
   deleted: SourceChange[],
   draft: CompileStateDraft,
   seams: PageSeams = {},
 ): Promise<readonly string[]> {
-  const marked: string[] = [];
+  const removed: string[] = [];
   for (const del of deleted) {
-    marked.push(...(await markOrphaned(
-      root, del.file, draft, seams.content, seams.sink, seams.remover, seams.transaction)));
+    removed.push(...(await markOrphaned(
+      root, del.file, draft, seams.content, seams.sink, seams.remover,
+      seams.transaction, seams.removalLedger)));
   }
-  return marked;
+  return removed;
 }
 
 /**

@@ -27,7 +27,8 @@ import {
 } from "../dimensions/wiki/page-scan-source.js";
 import { countCandidates } from "../compiler/candidates.js";
 import { isPlainObject } from "../utils/state.js";
-import { readStateClassifiedFor } from "../dimensions/wiki/page-source-seam.js";
+import { readStateClassifiedFor, readRemovedPagesFor } from "../dimensions/wiki/page-source-seam.js";
+import type { RemovedPageEntry } from "../dimensions/wiki/removed-pages-store.js";
 import type { StateStatus } from "../utils/state.js";
 import { buildProjectFreshnessSnapshot, computeFreshness } from "../freshness/index.js";
 import { CONCEPTS_DIR } from "../utils/constants.js";
@@ -126,6 +127,35 @@ export interface WikiStatus {
    */
   sourceDocuments?: ReadonlyArray<{ readonly identity: string; readonly state: "live" | "retracted" }>;
   /**
+   * Pages REMOVED because their last owning source was retracted, newest identity first.
+   *
+   * ## The question only this member answers
+   *
+   * A page that vanished with its source and a page that was never compiled both leave
+   * `wiki.pages`, `/api/pages`, `read_page` and `search_pages` saying nothing at all. This
+   * member is the difference: an entry here means this slug WAS a page, and the identity
+   * named beside it is the retraction that took it. `removedCount` is the true total, so a
+   * health or status read reports the figure without guessing from a capped list.
+   *
+   * It is a LEDGER OF REMOVALS, not a claim of absence: a page compiled again afterwards
+   * is live, and its entry still describes the removal that happened earlier. Nothing here
+   * is deleted, because a removal is a fact.
+   *
+   * ## Optional, and what its absence means
+   *
+   * ABSENT (key omitted) when there is no ledger to read -- a project with no Stack keeps
+   * its pages on disk and has nowhere durable to record a removal. It is never replaced by
+   * `[]`, which would spell the different and false claim "nothing was ever removed here".
+   * This is the contract `sourceDocuments` above already follows. Both members are present
+   * or absent together with `removedCount`, which counts this same population.
+   *
+   * Capped at {@link MAX_STATUS_LIST}, sorted by slug ascending by CODE UNIT (never
+   * `localeCompare`), for the reason stated at `sourceDocuments`.
+   */
+  removedPages?: ReadonlyArray<RemovedPageEntry>;
+  /** True total of removed pages (may exceed removedPages.length when capped). */
+  removedCount?: number;
+  /**
    * Read-surface health warnings carried alongside the status payload. ABSENT
    * (key omitted) for a healthy project, so a clean status envelope is
    * byte-identical (parity-safe); present ONLY when the journal is `pending`
@@ -216,6 +246,34 @@ function byIdentityCodeUnits(
 ): number {
   if (left.identity < right.identity) return -1;
   return left.identity > right.identity ? 1 : 0;
+}
+
+/**
+ * Sort removed-page entries by slug, by CODE UNIT.
+ *
+ * The same rule and reason as {@link byIdentityCodeUnits}: the arrangement is part of the
+ * answer, so it may not depend on the host's collation.
+ *
+ * @param left - One entry.
+ * @param right - The other.
+ * @returns A negative number, zero, or a positive number, as `Array.prototype.sort` expects.
+ */
+function bySlugCodeUnits(left: RemovedPageEntry, right: RemovedPageEntry): number {
+  if (left.slug < right.slug) return -1;
+  return left.slug > right.slug ? 1 : 0;
+}
+
+/**
+ * Sort a removed-page list by slug ascending and cap it at {@link MAX_STATUS_LIST}.
+ *
+ * Deterministic truncation, matching {@link capSlugs}: the same Stack answers the same
+ * subset on repeated calls, and `removedCount` carries the true total.
+ *
+ * @param entries - The ledger's entries.
+ * @returns The published subset.
+ */
+function capRemovedPages(entries: readonly RemovedPageEntry[]): RemovedPageEntry[] {
+  return entries.slice().sort(bySlugCodeUnits).slice(0, MAX_STATUS_LIST);
 }
 
 /**
@@ -334,6 +392,10 @@ export async function collectStatus(
   // which rows exist and which of them is marked. Sequential rather than concurrent with the
   // snapshot below, so one connection's work stays one call wide.
   const sourceDocuments = await readSourceDocumentStates(options.sourceDocuments);
+  // The third read of the run's own record, and the only one that can tell a page removed with
+  // its source from a page that never existed. `undefined` means this project keeps no ledger
+  // (no Stack), which leaves the payload's keys OMITTED rather than answering `[]`.
+  const removedPages = await readRemovedPagesFor(options.env);
   // Hand the listing over explicitly. Letting the helper resolve its own corpus would
   // make the snapshot and the pending list read two different sources: an injected
   // listing (how the status tests, and the MCP tool, drive this) reached the pending
@@ -424,6 +486,11 @@ export async function collectStatus(
     pendingChangesCount: pendingChanges.length,
     // Omitted, not empty, when the states could not be read: see the member's own contract.
     ...(sourceDocuments === undefined ? {} : { sourceDocuments }),
+    // Same contract, same reason: a project with no ledger omits both keys instead of
+    // claiming nothing was ever removed.
+    ...(removedPages === undefined
+      ? {}
+      : { removedPages: capRemovedPages(removedPages), removedCount: removedPages.length }),
     ...(warnings.length ? { warnings } : {}),
   };
 }

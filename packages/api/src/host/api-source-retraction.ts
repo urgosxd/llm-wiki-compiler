@@ -127,15 +127,6 @@ const LEDGER_NOT_KEYED_BY_ROW =
 const BUSY_COMPILE = "Another compile holds the lock; retry.";
 
 /**
- * The opening of the terminal message for a run that MARKED pages orphaned.
- *
- * Not a whole sentence any more: the sentence ends with the pages, which is the point. It used to be
- * the constant `COMPILED`, written on every success branch whether or not the run marked anything,
- * so a run that reconciled nothing and a run that reconciled a page emitted the same words.
- */
-const COMPILED_PREFIX = "Reconciled the wiki after the source was deleted";
-
-/**
  * The terminal message for a run that marked NO page.
  *
  * This is the incident's branch (S1, S3): the retraction left the deleted bucket empty, so the run
@@ -685,19 +676,22 @@ async function runReconciliationCompile(input: ReconciliationRun): Promise<void>
 }
 
 /**
- * Say what the reconciliation run did, in the pages it actually marked.
+ * Say what the reconciliation run did, in the pages it actually removed.
  *
  * A message is a claim about work, so it may only name work THIS run performed: the pages come from
- * the run's own result (`CompileResult.orphanedPages`), and a run that marked none says so rather
- * than borrowing the sentence a productive run uses.
+ * the run's own result (`CompileResult.orphanedPages`), and a run that removed none says so rather
+ * than borrowing the sentence a productive run uses. The field keeps its published name because the
+ * superseded-alias path still populates it; only the sentence changed, because the action did.
  *
  * @param compiled - The run's own result.
- * @returns One sentence naming the marked pages, or the sentence for having marked none.
+ * @returns One sentence naming the removed pages, or the sentence for having removed none.
  */
 function settledMessageOf(compiled: CompileResult): string {
-  const orphaned = compiled.orphanedPages ?? [];
-  if (orphaned.length === 0) return NOTHING_RECONCILED;
-  return `${COMPILED_PREFIX}: orphaned ${orphaned.map((slug) => `${slug}.md`).join(", ")}.`;
+  const removed = compiled.orphanedPages ?? [];
+  if (removed.length === 0) return NOTHING_RECONCILED;
+  const pages = removed.map((slug) => `${slug}.md`).join(", ");
+  const noun = removed.length === 1 ? "page" : "pages";
+  return `Removed ${removed.length} ${noun} whose last owner was deleted: ${pages}.`;
 }
 
 /** Record how the reconciliation compile ended. */

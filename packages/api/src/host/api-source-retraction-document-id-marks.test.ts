@@ -3,39 +3,31 @@
  * @description `odd/tasks/by-id-delete-marks-ledger.md`, T1 (S6, S7, S8): what the row-scoped
  * by-id delete leaves in the wiki ledger, and what it discloses when it cannot mark.
  *
- * ## These are REGRESSION PINS, not the RED the feature document predicts
+ * ## What these pins assert, after the retraction decision (S1, S2, S3)
  *
- * The feature document (S1) claims the by-id form deletes the `stack_documents` row and leaves the
- * ledger clean, so detection finds an empty deleted bucket and the page keeps serving. The source at
- * this commit says the opposite: `api-source-retraction.ts:456` makes the row-scoped removal the
- * exception (`rowsForPath > 1`), so a sole row on its `storage_path` takes the else-branch at
- * `:483-490` and `markSourceRetracted` IS called. The "retraction mark is not touched" sentence is
- * the comment on the OTHER branch (`:477-481`), the shared-path case, which also discloses
- * `notCleaned`. So no RED is observable here and none is fabricated: both cases assert behaviour
- * that already holds, and they fail the day it stops holding.
- *
- * ## Why every read is a public one
- *
- * The listing is `GET /stacks/:stackId/sources`, the surface that publishes the `documentId` this
- * form consumes; the page is `wiki_status`'s `orphanedPages` and `/api/pages`, the surfaces that say
- * a page lost its last owner and that it is still served; the job is the route a poller uses. The
- * two seeded facts (a `stack_documents` row and, in the shared case, the ledger row count) are the
- * SETUP an ingest leaves, not the claim: nothing here asserts against `wiki.pages` or a store the
- * product does not read.
+ * Both cases drive the row-scoped by-id delete, which makes the removal the exception
+ * (`api-source-retraction.ts:456`, `rowsForPath > 1`); a sole row on its `storage_path` takes the
+ * else-branch at `:483-490`, so `markSourceRetracted` IS called and a compile reconciles the wiki.
+ * The page that sole row owned is now DELETED and the deletion is RECORDED, so case 1 asserts the
+ * removal and the record it leaves, and case 2 asserts the survivor stays byte-identical and
+ * records nothing. Reads are the published ones only: `wiki_status` (`orphanedPages`,
+ * `removedPages`, `removedCount`), `/api/pages`, `read_page` and the job route. The two seeded
+ * facts (a `stack_documents` row and, in the shared case, the ledger row count) are the SETUP an
+ * ingest leaves, not the claim.
  *
  * ## Why the literals are printed
  *
- * `stubOwnerClosureProvider` replaces `console.log` with a no-op, so a compile's chatter would bury
- * evidence printed with it. The tuples and bodies go to `process.stdout` directly, which is what
- * `BY-ID-MARKS-LEDGER.log` quotes.
+ * `stubOwnerClosureProvider` no-ops `console.log`, so the tuples and bodies go to `process.stdout`,
+ * which is what `RETRACTION-DELETES-PAGES.log` quotes.
  */
 // FIRST, and from the ONE module that owns this environment: the vendored config parses
 // `process.env` at import time, so the provider double has to be in place before anything reads it.
 import "../../../../test/dimensions/kg-runtime-provider-env.js";
 
-import { writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
 import { isSettled } from "@repo/wiki/job-registry";
 import type { CompileDimensionState, IngestJob } from "@repo/wiki/job-types";
 import { sourceRetractionState } from "../../../wiki/src/dimensions/wiki/source-documents-store.js";
@@ -158,9 +150,17 @@ function printAnswer(label: string, answer: WireAnswer): void {
   process.stdout.write(`${label} status=${answer.status} body=${JSON.stringify(answer.body)}\n`);
 }
 
+/** One removal `wiki_status` publishes (S3): what vanished, whose it was, and when. */
+interface RemovedPage {
+  readonly slug: string;
+  readonly sourceIdentity: string | null;
+  readonly removedAt: string;
+}
+
+/** The artifact a compile writes for the one page this file is about. */
+const ARTIFACT = path.join("wiki", "concepts", `${SLUG}.md`);
 /**
- * The four surfaces a pin reads, taken in ONE round so that both cases measure the same things and
- * neither can quietly read a fifth one to make its claim.
+ * The surfaces a pin reads in ONE round, so neither case can quietly read a fifth to make its claim.
  */
 interface Surfaces {
   /** `GET /stacks/:stackId/sources`, narrowed to the one `storage_path` the case is about. */
@@ -171,6 +171,47 @@ interface Surfaces {
   readonly orphaned: readonly string[];
   /** The slugs `/api/pages` still serves, which is what a reader can still reach. */
   readonly slugs: readonly string[];
+  /** The removals `wiki_status` publishes (S3), and the count it reports beside them. */
+  readonly removed: readonly RemovedPage[];
+  readonly removedCount: number;
+  /** `wiki.pages` rows the Stack holds: the count a removal must move by one. */
+  readonly pageRows: number;
+  /** Whether the page's `.md` artifact is on disk, checked rather than assumed. */
+  readonly artifact: boolean;
+}
+
+/**
+ * How many `wiki.pages` rows the Stack holds: read raw because NO public surface counts rows for a
+ * page that is gone, `/api/pages` being the surface that lists the survivors.
+ */
+async function pageRowCount(stackId: string): Promise<number> {
+  return await withDatabase(async (db) => {
+    const rows = await db.execute<{ n: number }>(
+      sql`select count(*)::int as n from wiki.pages where stack_id = ${stackId}`,
+    );
+    return rows[0]?.n ?? 0;
+  });
+}
+
+/** Whether a path exists, as a check rather than an assumption. */
+const exists = (target: string): Promise<boolean> =>
+  stat(target).then(
+    () => true,
+    () => false,
+  );
+
+/** What `read_page` answers for the one slug; a miss is that tool's own rejection naming it. */
+async function readPageAnswer(world: HostWorld): Promise<{ served: boolean; body: string | null }> {
+  try {
+    const envelope = await callTool(buildServer(world.root), "read_page", {
+      slug: SLUG,
+      stackId: world.stackId,
+    });
+    const page = envelope.structuredContent?.result as { body?: string } | null;
+    return { served: true, body: page?.body ?? null };
+  } catch {
+    return { served: false, body: null };
+  }
 }
 
 /**
@@ -184,7 +225,11 @@ async function readSurfaces(world: HostWorld, identity: string): Promise<Surface
   const envelope = await callTool(buildServer(world.root), "wiki_status", {
     stackId: world.stackId,
   });
-  const status = envelope.structuredContent?.result as { orphanedPages: readonly string[] };
+  const status = envelope.structuredContent?.result as {
+    orphanedPages: readonly string[];
+    removedPages?: readonly RemovedPage[];
+    removedCount?: number;
+  };
   const pagesAnswer = await WIRE_FETCH(`${world.origin}/api/pages?stackId=${world.stackId}`);
   const { pages = [] } = (await pagesAnswer.json()) as {
     pages?: readonly { slug?: string }[];
@@ -196,6 +241,10 @@ async function readSurfaces(world: HostWorld, identity: string): Promise<Surface
     ledger: await withDatabase((db) => sourceRetractionState(db, world.stackId, identity)),
     orphaned: status.orphanedPages,
     slugs: pages.flatMap((page) => (page.slug === undefined ? [] : [String(page.slug)])),
+    removed: status.removedPages ?? [],
+    removedCount: status.removedCount ?? 0,
+    pageRows: await pageRowCount(world.stackId),
+    artifact: await exists(path.join(world.root, ARTIFACT)),
   };
 }
 
@@ -224,44 +273,69 @@ function uncleanedLedger(
   };
 }
 
-describe("the id form's ledger mark, when it names the ONLY row on the path (S6, S8)", () => {
-  it("marks the source retracted and lets detection orphan the page it alone owned", async () => {
+describe("the id form's ledger, when it names the ONLY row on the path (S1, S3, S8)", () => {
+  it("deletes the page the source alone owned and leaves a record of the removal", async () => {
     const world = await bootWorld("by-id-marks-sole-");
     const identity = path.join(world.root, FILE);
     const id = await seedDocumentRow(identity, "hash-gamma-sole");
     await ingest(world, identity);
-    // Non-vacuity: the page exists, is served, and is NOT orphaned before the removal.
+    // Non-vacuity: the page exists, is served, is NOT orphaned and is NOT yet recorded as removed.
     const before = await readSurfaces(world, identity);
     expect(before.slugs).toContain(SLUG);
     expect(before.orphaned).not.toContain(SLUG);
-
+    expect(before.removedCount).toBe(0);
     const answer = await deleteSource(world, id);
-
-    printAnswer("case-1-delete", answer);
     expect(answer.status).toBe(202);
     expect(answer.body).toEqual({ deleted: id, jobId: expect.any(String) });
     const compile = await settledCompile(world, String(answer.body["jobId"]));
     const after = await readSurfaces(world, identity);
-    process.stdout.write(
-      `case-1-marks listing=${JSON.stringify(after.listing)} ledger=${after.ledger}` +
-        ` orphanedPages=${JSON.stringify(after.orphaned)}` +
-        ` pageSlugs=${JSON.stringify(after.slugs)}\n`,
-    );
-    // The listing the client addresses no longer offers this identity...
+    const evidence = { listing: after.listing, ledger: after.ledger, orphaned: after.orphaned,
+      slugs: after.slugs, pageRows: [before.pageRows, after.pageRows],
+      artifact: [before.artifact, after.artifact], removed: after.removed,
+      removedCount: after.removedCount, readPage: await readPageAnswer(world) };
+    process.stdout.write(`case-1-removes ${JSON.stringify(evidence)}\n`);
+    // The identity leaves the listing (its mark was written), and so does the PAGE — S1's removal
+    // in both halves: the row count here, the artifact below, which a Stack-backed compile never
+    // writes at all, so that check guards rather than measures.
     expect(after.listing).toEqual([]);
-    // ...because the ledger mark the LOCATOR form writes was written by the id form too.
     expect(after.ledger).toBe("retracted");
-    // The derived page lost its last owner: reported orphaned, still served (mark, never delete).
-    expect(after.orphaned).toContain(SLUG);
-    expect(after.slugs).toContain(SLUG);
-    // The terminal tuple, EXACT — the same contract the reconciliation-claim suite pins.
+    expect(after.slugs).not.toContain(SLUG);
+    expect(after.orphaned).not.toContain(SLUG);
+    expect(after.pageRows).toBe(before.pageRows - 1);
+    expect(after.artifact).toBe(false);
+    // S3: the removal is RECORDED, with the identity that took it, on the status read itself.
+    expect(after.removedCount).toBeGreaterThanOrEqual(1);
+    expect(after.removed.find((entry) => entry.slug === SLUG)?.sourceIdentity).toBe(identity);
+    expect(after.removed.find((entry) => entry.slug === SLUG)?.removedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+    // The terminal tuple, EXACT — and it names the REMOVAL, not a mark.
     expect(compile.status).toBe("succeeded");
-    expect(compile.message).toBe(
-      `Reconciled the wiki after the source was deleted: orphaned ${SLUG}.md.`,
-    );
+    expect(compile.message).toBe(`Removed 1 page whose last owner was deleted: ${SLUG}.md.`);
     expect(compile.progress).toBeNull();
     expect(compile.stage).not.toBe("detect_changes");
-    expect(compile.message).not.toBe(UNCONDITIONAL_CLAIM);
+  });
+});
+
+describe("the removal record's other half (S3): never compiled is not never removed", () => {
+  it("leaves the removal count alone when the retracted source compiled no page", async () => {
+    const world = await bootWorld("by-id-marks-never-");
+    const identity = path.join(world.root, FILE);
+    const id = await seedDocumentRow(identity, "hash-gamma-never");
+    // NO ingest at all: this Stack never compiled this source, so it holds no page to lose — which
+    // is the half the record must tell apart from a removal.
+    const before = await readSurfaces(world, identity);
+    expect(before.slugs).toEqual([]);
+    expect(before.removedCount).toBe(0);
+
+    const answer = await deleteSource(world, id);
+
+    expect(answer.status).toBe(202);
+    await settledCompile(world, String(answer.body["jobId"]));
+    const after = await readSurfaces(world, identity);
+    // A page that never existed and a page removed with its source must not look identical, so
+    // the record the FIRST case reads must stay empty here rather than gain an entry.
+    expect(after.removed).toEqual([]);
+    expect(after.removedCount).toBe(before.removedCount);
+    expect(after.listing).toEqual([]);
   });
 });
 
@@ -275,27 +349,30 @@ describe("the id form's disclosure, when a sibling still holds the path (S7, S8)
     const removedId = await seedDocumentRow(identity, "hash-gamma-second");
     expect(await documentsFor(identity)).toBe(2);
     const ledgerRows = await extractedHashCount(world.stackId, identity);
+    // The survivor's served bytes BEFORE the neighbour's removal, on the read a client uses.
+    const before = await readSurfaces(world, identity);
+    const beforeBytes = await readPageAnswer(world);
+    expect(beforeBytes).toEqual({ served: true, body: expect.any(String) });
 
     const answer = await deleteSource(world, removedId);
-
-    printAnswer("case-2-delete", answer);
     expect(answer.status).toBe(202);
     // A value, not prose: the table, the shared source and the real count left in place.
-    expect(answer.body).toEqual({
-      deleted: removedId,
-      jobId: expect.any(String),
-      notCleaned: [uncleanedLedger(identity, ledgerRows)],
-    });
+    expect(answer.body).toEqual({ deleted: removedId, jobId: expect.any(String),
+      notCleaned: [uncleanedLedger(identity, ledgerRows)] });
     await settledCompile(world, String(answer.body["jobId"]));
     const after = await readSurfaces(world, identity);
-    process.stdout.write(
-      `case-2-marks orphanedPages=${JSON.stringify(after.orphaned)}` +
-        ` pageSlugs=${JSON.stringify(after.slugs)}` +
-        ` listing=${JSON.stringify(after.listing)} ledger=${after.ledger}\n`,
-    );
-    // The survivor's page is NOT orphaned, and the page is still served.
+    const evidence = { orphaned: after.orphaned, slugs: after.slugs, listing: after.listing,
+      ledger: after.ledger, pageRows: [before.pageRows, after.pageRows], removed: after.removed,
+      removedCount: after.removedCount };
+    process.stdout.write(`case-2-marks ${JSON.stringify(evidence)}\n`);
+    // S2: the survivor's page is NOT orphaned, still served and byte-identical; not deleted
+    // either, since the row survived and nothing was recorded as removed.
     expect(after.orphaned).not.toContain(SLUG);
     expect(after.slugs).toContain(SLUG);
+    expect(await readPageAnswer(world)).toEqual(beforeBytes);
+    expect(after.pageRows).toBe(before.pageRows);
+    expect(after.removed).toEqual([]);
+    expect(after.removedCount).toBe(0);
     // Still live and still addressable: the listing publishes the id it kept, and the id works.
     expect(after.listing).toEqual([
       { documentId: survivorId, storagePath: identity, sourceIdentity: identity, state: "live" },

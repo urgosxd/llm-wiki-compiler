@@ -179,6 +179,13 @@ describe("payloads the retired parity captures used to freeze", () => {
         { file: STALE_IDENTITY, status: "changed" },
       ],
       pendingChangesCount: 2,
+      // The removal ledger, read from `wiki.removed_pages` through the same Stack-backed seam.
+      // PRESENT and EMPTY: this fixture retracts nothing and removes no page, so an entry here
+      // would be this literal inventing a removal the fixture never produced -- and the keys are
+      // pinned rather than omitted for the same reason `sourceDocuments` is, because a Stack-backed
+      // status always carries the ledger's answer, even when the answer is "none".
+      removedPages: [],
+      removedCount: 0,
       // The per-identity states, read from `wiki.source_documents` with the retraction mark
       // INCLUDED — the one read here that is not the compile's live listing. It is PRESENT because
       // this status is built through the Stack-backed seam (`withSourceDocuments`), and all three

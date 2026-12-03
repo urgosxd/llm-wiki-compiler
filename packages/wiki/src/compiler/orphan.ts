@@ -1,17 +1,25 @@
 /**
  * Orphan management for deleted source files.
  *
- * When a source is deleted, its exclusively-owned concept pages are marked
- * orphaned (orphaned: true in frontmatter). Shared concepts are deferred so
- * the compiler can rebuild them from their surviving owners in the same run.
+ * When a source is deleted, its exclusively-owned concept pages are REMOVED -- the
+ * row in the store and the artifact on disk -- because a page whose last owner is
+ * gone has nothing left to render it from, and a mark on such a page is a page that
+ * reads live and says nothing. Shared concepts are deferred so the compiler can
+ * rebuild them from their surviving owners in the same run, and a page still owned
+ * by a live source is untouched.
  *
- * After compilation, reconciliation candidates and extraction-frozen slugs
- * are checked against the updated state. Any that lost ALL owners are orphaned
- * as a cleanup pass.
+ * A removal that is not recorded is indistinguishable from a page that never
+ * existed, so it is written to the removed-pages ledger in the same transaction.
+ *
+ * After compilation, reconciliation candidates and extraction-frozen slugs are
+ * checked against the updated state. Any that lost ALL owners are MARKED as before:
+ * that is a different population with a different reason, and it keeps its bytes.
  */
 
 import path from "path";
+import { unlink } from "node:fs/promises";
 import { parseFrontmatter } from "../utils/markdown.js";
+import { confineUnderRoot } from "../utils/path-confine.js";
 import {
   readConfinedWikiPage,
   warnDroppedWikiReadIfPresent,
@@ -23,25 +31,49 @@ import { isSafeFilenameComponent } from "../profile/identity.js";
 import { applyCompilePageWritesLocked, type CompilePageWrite } from "./compile-write.js";
 import type { CompileStateDraft } from "./compile-state-draft.js";
 import type { PageContentSource } from "../dimensions/wiki/page-scan-source.js";
+import { COMPILE_ORIGIN } from "../trust/checks.js";
+import { applyApprovedMutationsLocked } from "../trust/executor.js";
+import type { PagePlannedMutation } from "../trust/planner.js";
 import {
   pageStoreOptions,
   type PageBatchTransaction,
+  type PageRemovalLedger,
   type PageRemover,
   type PageSink,
 } from "../trust/page-apply.js";
 
 /**
- * Mark wiki pages as orphaned when their source is deleted.
- * Only orphans concepts exclusively owned by the deleted source.
- * Shared concepts (contributed to by other live sources) are deferred to the
- * deletion-reconciliation generation pass.
+ * The reason recorded for every removal this pass performs.
+ *
+ * One value, shared by the log line, the ledger row and the caller that reports it, so the
+ * three cannot describe the same removal in three different ways.
+ */
+const SOURCE_DELETED = "source deleted";
+
+/**
+ * REMOVE the wiki pages a deleted source exclusively owned.
+ *
+ * Only pages exclusively owned by the deleted source go: a concept another live source
+ * still claims is deferred to the deletion-reconciliation generation pass, which rebuilds
+ * it from its surviving owners. That rule is `findSharedConcepts` and it is untouched --
+ * losing the LAST owner is the condition, and it is the same condition it always was.
+ *
+ * WHAT CHANGED IS THE ACTION, not the reach: the page is removed instead of marked. A
+ * marked page keeps its bytes and reads as a live page that says nothing, which is why the
+ * human ruling replaced the mark with a removal -- and why the removal is RECORDED, because
+ * a page that vanished with its source must not look like a page that was never compiled.
+ *
  * @param root - Project root directory (needed for the confined file write; stays first).
  * @param sourceFile - Source file path being deleted.
  * @param draft - In-memory CompileStateDraft the function reads/mutates instead of disk state.
- *   root stays first (needed for the confined file write); draft follows.
- * @returns The slugs this call actually MARKED, in the order it marked them. A slug that was shared
- *   (deferred to reconciliation), absent, unsafe, or already orphaned is not in the list: this is
- *   the run's own record of pages it changed, not of pages it considered.
+ * @param source - Row-backed page reader, or undefined to read `wiki/concepts`.
+ * @param sink - Row writer, or undefined to keep writing files.
+ * @param remover - Row remover, or undefined to unlink files.
+ * @param transaction - Runs the whole removal as one unit, for the row backend.
+ * @param ledger - Records each removal, or undefined when this project keeps no ledger.
+ * @returns The slugs this call actually REMOVED, in the order it removed them. A slug that was
+ *   shared (deferred to reconciliation), absent, or unsafe is not in the list: this is the run's
+ *   own record of pages it changed, not of pages it considered.
  */
 export async function markOrphaned(
   root: string,
@@ -51,6 +83,7 @@ export async function markOrphaned(
   sink?: PageSink,
   remover?: PageRemover,
   transaction?: PageBatchTransaction,
+  ledger?: PageRemovalLedger,
 ): Promise<readonly string[]> {
   const state = draft.read();
   const sourceEntry = state.sources[sourceFile];
@@ -58,24 +91,230 @@ export async function markOrphaned(
 
   const sharedSlugs = findSharedConcepts(sourceFile, state);
 
-  // Compute the orphan write for each exclusively-owned slug (skipping shared
-  // ones), then apply the non-null results as ONE journalled deletion-orphan
-  // batch under compile's held lock — mirroring the generation reroute.
-  const writes: CompilePageWrite[] = [];
+  // Compute the removal for each exclusively-owned slug (skipping the shared ones, whose
+  // rule is untouched), then apply the non-null results as ONE batch under compile's held
+  // lock -- the same batching the marking pass used, with the row delete in place of the
+  // frontmatter write.
+  const removals: PageRemoval[] = [];
   for (const slug of sourceEntry.concepts) {
     if (sharedSlugs.has(slug)) {
       output.status("i", output.dim(`Kept: ${slug}.md (shared with other sources)`));
       continue;
     }
-    const write = await orphanPage(root, slug, "source deleted", source);
-    if (write) writes.push(write);
+    const removal = await removalForOrphan(root, slug, SOURCE_DELETED, source);
+    if (removal) removals.push(removal);
   }
-  await applyCompilePageWritesLocked(root, writes, pageStoreOptions(sink, remover, transaction));
+  const removed = await applyRemovalsLocked(root, removals, {
+    sourceIdentity: sourceFile, sink, remover, transaction, ledger,
+  });
 
   draft.removeSource(sourceFile);
-  // The SLUGS, not the writes: a caller reporting what the run did needs the page names a reader
-  // can recognise, and the batch entry's other members are inert to it.
-  return writes.map((write) => write.slug);
+  // The SLUGS, not the mutations: a caller reporting what the run did needs the page names a
+  // reader can recognise, and nothing else about the batch is its business.
+  return removed;
+}
+
+/**
+ * One page this pass will remove: its slug, and the bytes it expects to find.
+ *
+ * The body travels because a page removal is a mutation like any other and the executor
+ * re-derives its target from this structure; carrying the bytes the removal was decided ON
+ * keeps the decision and the action describing the same page.
+ */
+interface PageRemoval {
+  /** Concept slug to remove. */
+  readonly slug: string;
+  /** The page's current markdown, as read before the removal. */
+  readonly body: string;
+}
+
+/**
+ * The capabilities one removal batch needs, resolved once by the caller.
+ *
+ * One object rather than four more positional parameters: the sink, the remover, the
+ * transaction and the ledger are one decision ("this run stores pages in rows"), and
+ * passing them separately is how a caller ends up with a sink and no remover.
+ */
+interface RemovalOptions {
+  /** The retracted source identity, recorded with every removal of this batch. */
+  readonly sourceIdentity: string;
+  /** Row writer, or undefined to keep writing files. */
+  readonly sink?: PageSink;
+  /** Row remover, or undefined to unlink files. */
+  readonly remover?: PageRemover;
+  /** Runs the whole batch as one unit, for the row backend. */
+  readonly transaction?: PageBatchTransaction;
+  /** Records each removal, or undefined when this project keeps no ledger. */
+  readonly ledger?: PageRemovalLedger;
+}
+
+/**
+ * Read the page an orphan pass is about to remove, or `null` to SKIP it.
+ *
+ * TWO GUARDS, both preserved from the marking pass and for the same reasons:
+ *  1. UNSAFE slug (`!isSafeFilenameComponent`) -- an out-of-tree slug must never
+ *     path-join into a removal; the independent floor at this site.
+ *  2. ABSENT/DROPPED page -- there is nothing to remove, and nothing to record. A
+ *     retraction whose source compiled no page therefore leaves the ledger untouched
+ *     instead of inventing a removal of a page that never existed.
+ *
+ * The third guard the marking pass had -- "already orphaned, so no-op" -- has no
+ * counterpart here and must not grow one: a page whose last owner is deleted is removed
+ * whether or not an earlier run marked it, because the mark is exactly the state this
+ * change replaces.
+ *
+ * @param root - Project root directory.
+ * @param slug - Concept slug to remove.
+ * @param reason - Human-readable reason for the log message.
+ * @param source - Row-backed page reader, or undefined to read `wiki/concepts`.
+ * @returns The removal to apply, or `null` when either guard skips it.
+ */
+async function removalForOrphan(
+  root: string,
+  slug: string,
+  reason: string,
+  source?: PageContentSource,
+): Promise<PageRemoval | null> {
+  if (!isSafeFilenameComponent(slug)) return null;
+  const content = await readPageForOrphan(root, slug, source);
+  if (content === null) return null;
+  output.status("⚠", output.warn(`Removed: ${slug}.md (${reason})`));
+  return { slug, body: content };
+}
+
+/**
+ * Apply a set of page REMOVALS as ONE batch, under the caller's already-held lock.
+ *
+ * ROUTED THROUGH THE EXISTING REMOVAL PRIMITIVE, not a new one: the batch is a set of
+ * `delete` page mutations, so it inherits path confinement, the identity floor, the
+ * journal on the file backend and the transaction on the row backend from
+ * `applyPageMutationLocked` -- the same code every other removal already uses.
+ *
+ * THE RECORD IS WRITTEN BY THE REMOVER, and that placement is the whole point. The
+ * remover is called INSIDE the batch's transaction, so the row delete and the ledger
+ * insert commit together: there is no instant, visible to any other statement, in which
+ * the page is gone and nothing says it was ever there. Writing the record afterwards
+ * would leave exactly that window, and a crash inside it would restore the defect this
+ * change exists to fix.
+ *
+ * @param root - Absolute project root the removals stay confined to.
+ * @param removals - The pages to remove; an empty set is a no-op with no batch.
+ * @param options - The batch's capabilities and the identity to record.
+ * @returns The slugs the batch removed, in the order it was given them.
+ */
+async function applyRemovalsLocked(
+  root: string,
+  removals: readonly PageRemoval[],
+  options: RemovalOptions,
+): Promise<readonly string[]> {
+  if (removals.length === 0) return [];
+  await applyApprovedMutationsLocked(
+    root,
+    removals.map(toDeleteMutation),
+    pageStoreOptions(
+      options.sink,
+      recordingRemover(options.remover, options.ledger, options.sourceIdentity),
+      options.transaction,
+    ),
+  );
+  await unlinkRemovedArtifacts(root, removals.map((removal) => removal.slug), options.remover);
+  return removals.map((removal) => removal.slug);
+}
+
+/**
+ * A `delete` page mutation for one concept page.
+ *
+ * HAND-BUILT rather than planned, which is the shape `deletePageLocked` documents: a
+ * delete writes no bytes, so the content floor (which validates the bytes a mutation
+ * WRITES) has nothing to validate, and the executor re-asserts the identity and the path
+ * confinement at the removing boundary anyway. The provenance is compile's own, so the
+ * batch is attributed to the surface that asked for it.
+ *
+ * @param removal - The page to remove.
+ * @returns The mutation the executor applies.
+ */
+function toDeleteMutation(removal: PageRemoval): PagePlannedMutation {
+  return {
+    kind: "page",
+    operation: "delete",
+    target: { directory: "concepts", slug: removal.slug },
+    body: removal.body,
+    provenance: { origin: COMPILE_ORIGIN, decision: "allow", reviewRouted: false },
+  };
+}
+
+/**
+ * The remover the batch actually gets: the row delete, then the record of it.
+ *
+ * ADJACENT STATEMENTS IN ONE TRANSACTION, in this order, because the two facts have to be
+ * true together: the delete removes what the record describes, and the record describes
+ * what the delete removed. The ledger write re-derives nothing -- the identity and the
+ * reason come from the caller that decided the removal -- so the two can never disagree
+ * about which page went or whose retraction took it.
+ *
+ * @param remover - The row remover, or undefined for the file backend.
+ * @param ledger - The ledger writer, or undefined when this project keeps none.
+ * @param sourceIdentity - The retracted identity recorded with each removal.
+ * @returns The remover to hand the batch, or undefined to leave files to the journal path.
+ */
+function recordingRemover(
+  remover: PageRemover | undefined,
+  ledger: PageRemovalLedger | undefined,
+  sourceIdentity: string,
+): PageRemover | undefined {
+  if (remover === undefined) return undefined;
+  return async (request) => {
+    await remover(request);
+    if (ledger !== undefined) {
+      await ledger({
+        directory: request.directory,
+        slug: request.slug,
+        sourceIdentity,
+        reason: SOURCE_DELETED,
+      });
+    }
+  };
+}
+
+/**
+ * Unlink the ARTIFACT of each page a row-backed batch removed.
+ *
+ * THE ROW COMES FIRST, THEN THE FILE, and that order is only admissible because the
+ * intermediate state is unreachable from every named surface: a page is RESOLVED FROM ITS
+ * ROW (`createPageContentSource`, `createPageListingSource`, the status scan and every
+ * reader answer from `wiki.pages`), so an artifact whose row is already gone is a file
+ * nothing lists, reads, searches or renders. The opposite order is the observable one --
+ * a row without its file is a page that reads live and cannot be rendered -- which is why
+ * the file does not go first.
+ *
+ * A row remover deletes the row and never touches the filesystem, so this half is the
+ * caller's responsibility rather than the remover's. On the file backend the batch's own
+ * journalled `deletePageLocked` already unlinked the page (and can still revert it), so
+ * there is nothing left to do and `remover` is undefined here.
+ *
+ * A missing artifact is not an error: the goal state is "not present", and a Stack-backed
+ * compile never writes one in the first place.
+ *
+ * @param root - Absolute project root the unlink stays confined to.
+ * @param slugs - The slugs whose artifacts to remove.
+ * @param remover - The row remover; undefined means the file path already handled it.
+ */
+async function unlinkRemovedArtifacts(
+  root: string,
+  slugs: readonly string[],
+  remover: PageRemover | undefined,
+): Promise<void> {
+  if (remover === undefined) return;
+  for (const slug of slugs) {
+    const artifact = await confineUnderRoot(
+      path.join(CONCEPTS_DIR, `${slug}.md`), root, { mustExist: false },
+    );
+    try {
+      await unlink(artifact);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
 }
 
 /**

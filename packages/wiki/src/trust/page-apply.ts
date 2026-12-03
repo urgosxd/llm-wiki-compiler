@@ -68,6 +68,28 @@ export type PageSink = (request: {
 export type PageRemover = (request: { directory: string; slug: string }) => Promise<void>;
 
 /**
+ * Record one REMOVAL, for the caller that must leave evidence the page was there.
+ *
+ * A remover deletes; this records why. They are separate capabilities because they
+ * answer different questions and only some removals need the second: a page removed
+ * because its last owning source was retracted must be distinguishable from a page
+ * that never existed, while a page removed by an operator's explicit `rm` needs no
+ * such record.
+ *
+ * DELIBERATELY STRUCTURAL, like {@link PageSink} and {@link PageRemover}: the trust
+ * path takes a function and never a database, so it stays usable with no Stack at
+ * all. The row owner supplies the implementation (`createRemovedPageSink`), the
+ * compiler supplies the identity and the reason, and nothing on this side learns
+ * what a ledger is stored in.
+ */
+export type PageRemovalLedger = (request: {
+  directory: string;
+  slug: string;
+  sourceIdentity: string;
+  reason: string;
+}) => Promise<void>;
+
+/**
  * Run a set of work as ONE all-or-nothing unit.
  *
  * Declared HERE beside {@link PageSink} and {@link PageRemover}, and for the same
