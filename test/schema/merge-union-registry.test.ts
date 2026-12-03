@@ -1,8 +1,8 @@
 /**
  * @file test/schema/merge-union-registry.test.ts
- * @description Pin the UNION that `scripts/apply-schemas.sh` is: the two arrays every gate reads,
- * so a merge that resolves a conflict by keeping one side's lines cannot drop an entry and leave
- * every check green.
+ * @description Pin what `scripts/apply-schemas.sh` is the union of: the single-side entries a merge
+ * conflict silently loses, each named BY NAME, plus the resolution, ordering, duplicate and
+ * declarer facts every entry in both arrays must satisfy.
  *
  * ## The hazard this file exists for
  *
@@ -13,6 +13,31 @@
  * knowledge-graph half and drops the wiki half is a syntactically valid bash array, so the apply
  * run still starts, `--check` still prints its ok line for whatever remains, and the missing
  * migration is discovered on a database that never got it.
+ *
+ * The entries case one names are the ones those chains ADDED: they are the lines a keep-one-side
+ * resolution loses while every other gate stays green, which is why they are pinned individually.
+ *
+ * ## What this pin covers, and where it stops
+ *
+ * Covered: the single-side entries case one names, the resolution of every SURVIVING entry, the
+ * six dependency edges case three names, duplicates in either array, and a registered declarer for
+ * every `REQUIRED_TENANT_TABLES` entry.
+ *
+ * NOT covered, stated here because a reader would otherwise assume it: the MEMBERSHIP of an
+ * ordinary entry. Delete an unpinned line such as `migration_claim_supersession.sql` from
+ * `SCHEMA_FILES` and every case below stays green — the entry is gone, so nothing that iterates
+ * the parsed list can report it as missing. Whole-registry membership has no witness to assert
+ * against in this repository, by explicit design: the parity guide states that the declaration side
+ * is read from `SCHEMA_FILES` itself "so there is no second manifest that can drift from the
+ * runner" (`docs/guides/wiki-db-parity-migration.mdx`, the section on the column comparison), and
+ * the one disk-derived candidate rule — "every `.sql` under the two schema directories is applied
+ * by the runner" — is false on purpose: `docs/turborepo.md`'s migration-inventory section records
+ * migrations that no default selector applies and a drop migration that "is applied by nothing, by
+ * design". Writing the expected list out here would prove only that two copies agree, which the
+ * next section rejects as the whole point.
+ *
+ * So this file is a pin on NAMES, ORDER and DECLARERS, not a completeness proof. Widening it needs
+ * a machine-readable source of expected membership, and the repository deliberately has none.
  *
  * ## Why the lists are PARSED and not restated
  *
@@ -35,8 +60,8 @@
  * ## Why this file has an environment knob
  *
  * Case one has to be provably able to fail, and proving it means running THIS file against a
- * runner whose array is missing one single-side entry — never against the tree, because the tree
- * is the artifact under test. `LLMWIKI_SCHEMA_RUNNER` therefore selects the runner's path:
+ * runner whose array is missing one pinned single-side entry — never against the tree, because the
+ * tree is the artifact under test. `LLMWIKI_SCHEMA_RUNNER` therefore selects the runner's path:
  * unset (the default, and what any ordinary `vitest run` sees) it reads the repository's real
  * `scripts/apply-schemas.sh`; set to a path it reads that instead, which is how the mutation proof
  * runs the identical assertions against a scratch copy. The knob changes WHICH FILE is read and
@@ -49,7 +74,7 @@
  * It never reads git, never names a commit and never touches a database: the runner's text and
  * the files it registers are all it needs, so the pin cannot rot with history.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -96,8 +121,11 @@ const RUNNER_PATH_TEMPLATE = "$REPO_ROOT/$file";
 /** The schema every unqualified `create table` in this repository lands in (`search_path` unset). */
 const PUBLIC_SCHEMA = "public";
 
-/** A table that certainly has a declarer, used as the control for the declarer sweep itself. */
+/** A table that certainly has a declarer, used as the positive half of the sweep's control. */
 const BASE_STACKS_TABLE = "public.stacks";
+
+/** A table no registered file declares, used as the negative half: a sweep must not pass on any text. */
+const UNDECLARED_TABLE = "public.no_such_table_here";
 
 /** The file that declares `wiki.source_documents`, the ordering anchor for the table below it. */
 const SOURCES = "packages/wiki/src/dimensions/wiki/migration_wiki_sources.sql";
@@ -254,6 +282,10 @@ function literalName(name: string): string {
  * entry; accepting it for any other schema would let a table in the wrong schema answer for the
  * entry, which is the shape this half of the contract exists to catch.
  *
+ * The trailing `(?![\w$])` is the other half: without it the pattern is a PREFIX test, so
+ * `create table stacks_backup` would answer for `public.stacks` and `create table wiki.pages_v2`
+ * for `wiki.pages`, and a rename that lengthens a table would leave the entry reported as declared.
+ *
  * @param table - A `schema.table` entry, or a bare name meaning `public`.
  * @returns A case-insensitive pattern over comment-blanked SQL.
  */
@@ -261,7 +293,29 @@ function declarerPattern(table: string): RegExp {
   const [schema, name] = table.includes(".") ? table.split(".") : [PUBLIC_SCHEMA, table];
   const qualified = `${literalName(schema)}\\.${literalName(name)}`;
   const target = schema === PUBLIC_SCHEMA ? `(?:${qualified}|${literalName(name)})` : qualified;
-  return new RegExp(`create\\s+(?:unlogged\\s+)?table\\s+(?:if\\s+not\\s+exists\\s+)?${target}`, "i");
+  return new RegExp(
+    `create\\s+(?:unlogged\\s+)?table\\s+(?:if\\s+not\\s+exists\\s+)?${target}(?![\\w$])`,
+    "i",
+  );
+}
+
+/**
+ * Whether `file` is a regular file — the predicate the runner's own guard applies.
+ *
+ * The apply loop tests `[[ -f "$path" ]]` and exits 1 with `error: missing <file>` when it fails,
+ * so a directory named by a registry entry is a missing entry to the runner. A bare existence test
+ * would accept it here and let the runner fail later, which is the drift this case exists to stop.
+ * A path that cannot be stat-ed at all is not a regular file either.
+ *
+ * @param file - An absolute path.
+ * @returns True when it exists and is a regular file.
+ */
+function isRegularFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
 }
 
 describe("single-side entries the merged registry must keep", () => {
@@ -286,8 +340,9 @@ describe("every SCHEMA_FILES entry", () => {
         true,
       );
       expect(
-        existsSync(path.join(REPO_ROOT, file)),
-        `${file} does not resolve at ${REPO_ROOT}/${file}: the runner appends nothing to the entry`,
+        isRegularFile(path.join(REPO_ROOT, file)),
+        `${file} does not resolve to a regular file at ${REPO_ROOT}/${file}: the runner appends ` +
+          "nothing to the entry and its guard is [[ -f \"$path\" ]]",
       ).toBe(true);
     }
   });
@@ -319,6 +374,10 @@ describe("REQUIRED_TENANT_TABLES registration", () => {
       declarerPattern(BASE_STACKS_TABLE).test(sql),
       `the declarer sweep must find ${BASE_STACKS_TABLE}, or every entry would read as declared`,
     ).toBe(true);
+    expect(
+      declarerPattern(UNDECLARED_TABLE).test(sql),
+      `${UNDECLARED_TABLE} is declared nowhere: a pattern that matched it would make the sweep vacuous`,
+    ).toBe(false);
     const orphaned = requiredTables().filter((table) => !declarerPattern(table).test(sql));
     expect(orphaned, "each of these is required but no registered schema file declares it").toEqual([]);
   });
