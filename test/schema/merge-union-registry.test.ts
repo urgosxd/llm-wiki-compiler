@@ -46,9 +46,11 @@
  * are read out of the runner's own source, following the parsing approach its existing consumer
  * uses (`scripts/schema-parity-check.ts`, the `schemaFiles`/`quotedPaths` pair): find
  * `<NAME>=(`, stop at the `)` in column zero the runner closes every array with, drop blank and
- * whole-line-comment lines, and take the double-quoted literals. The only names written out below
- * are the entries case one pins BY NAME and the ordering anchors case three names — nothing else
- * is restated, and the numbers 35 and 44 appear in this header as prose, never as assertions.
+ * whole-line-comment lines, and take the double-quoted literals. So the only names written out below
+ * are these three groups and nothing else: the entries case one pins BY NAME, the ordering anchors
+ * case three names, and the two control literals the declarer sweep is calibrated with (a table that
+ * is certainly declared and one that is certainly not). Neither array is copied into this file, and
+ * the numbers 35 and 44 appear in this header as prose, never as assertions.
  *
  * ## Why every failure names its entry
  *
