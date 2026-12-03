@@ -8,7 +8,7 @@ S1 — The action changes; the reach does not. On retraction, delete the pages w
 
 S2 — A page with another live owner is NOT deleted. Losing the LAST owner is the condition, exactly as `findSharedConcepts` (`deps.ts`) already decides it, and that rule must survive the change of action. A page still owned by a live source is untouched, byte for byte: same row, same artifact bytes.
 
-S3 — The deletion must LEAVE A RECORD, and this is the hard one. A page that vanished with its source and a page that was never compiled must not look identical from any surface. Form: a durable ledger table `wiki.removed_pages` written in the same transaction as the row removal, carrying `stack_id`, `page_directory`, `slug`, `source_identity` (the retracted identity), `reason`, `removed_at`. Named surface: the status read `collectStatus` → `WikiStatus.removedPages` (entries carrying slug + source identity + removedAt) plus `WikiStatus.removedCount`, served by the existing `wiki_status` MCP tool and the existing status HTTP route. Requirements, non-negotiable:
+S3 — The deletion must LEAVE A RECORD, and this is the hard one. A page that vanished with its source and a page that was never compiled must not look identical from any surface. Form: a durable ledger table `wiki.removed_pages` written in the same transaction as the row removal, carrying `stack_id`, `page_directory`, `slug`, `source_identity` (the retracted identity), `reason`, `removed_at`. Named surface: the status read `collectStatus` → `WikiStatus.removedPages` (entries carrying slug + source identity + removedAt) plus `WikiStatus.removedCount`, served by the existing `wiki_status` MCP tool (`registerStatusTool`, `packages/wiki/src/mcp/wiki-read-tools.ts`) and by the existing SDK `status` read (`packages/wiki/src/sdk/core.ts:190`). There is no status HTTP route (`packages/wiki/src/viewer/server.ts:313-316`), so none is named. Requirements, non-negotiable:
 ```
 it is READABLE from a NAMED surface — name the surface, and prove it with a literal read
 it survives the process: a record that only exists in a log line is the defect we have
@@ -33,6 +33,7 @@ S6 — Scope. This is the retraction/compile page path and its tests. NOT the pa
 | T2 | S1-S4 | worker: removal action, ledger + status read, focused GREEN | tip of `feat/retraction-deletes-its-pages` (this commit; sha in the delivery report) |
 | T3 | S4 | worker: literal evidence on a scratch stack into `RETRACTION-DELETES-PAGES.log` | done — tip of `feat/retraction-deletes-its-pages` after T2 (sha in the T3 delivery report) |
 | T4 | S1-S6 | gentle-ai-verify: independent per-`S#` verdict | pending |
+| T5 | S3 | worker: correct S3's surface names, make the `wiki_status` description true, record the two verified defects unfixed | done — sha in the T5 delivery report |
 
 ## Literals (S4, measured on a scratch stack)
 
@@ -250,3 +251,55 @@ snapshot, so it is not evidence either. Two more scope facts, so a green suite c
 was measured: a Stack-backed compile writes no `.md` (the artifact check is a guard, and the artifact
 proof of record is T2's file-backed literal), and S3 is Stack-only by construction
 (`page-source-seam.ts:663-668`, `status/collect.ts:491-493`).
+
+L4 — T5: S3's surface names corrected, the `wiki_status` description made true, and two verified
+defects recorded WITHOUT being fixed. Source: `result:t4-independent-verify#1` (the independent
+per-`S#` verdict). No behaviour changed by this entry's task.
+
+**The surface naming in S3 was wrong.** It said the record is "served by the existing `wiki_status`
+MCP tool and the existing status HTTP route". There is no status HTTP route: the viewer registers
+`/api/pages`, `/api/health`, `/api/graph`, `/api/reviews` and nothing under `/api/status`
+(`packages/wiki/src/viewer/server.ts:313-316`). S3 now names the two surfaces that exist — the
+`wiki_status` MCP tool (`registerStatusTool`, `packages/wiki/src/mcp/wiki-read-tools.ts`) and the SDK
+`status` read (`packages/wiki/src/sdk/core.ts:190`). The REQUIREMENT did not weaken: still readable
+from a named surface, durable, carrying the identity of what was removed plus a count, carrying a
+value. Only the names moved; the four non-negotiable bullets are untouched.
+
+**The surface S3 rests on was describing itself untruthfully.** `packages/wiki/src/mcp/wiki-read-tools.ts`
+told callers `orphanedPages` lists "concept slugs whose every owning source was deleted", and its
+capping note enumerated only stale/orphaned/pending, omitting `removedPages`/`removedCount`
+entirely — false for the retraction population and silent about the member S3 depends on. The
+description now states that a page removed at retraction is in `removedPages` with its source
+identity, is NOT in `orphanedPages` (that list holds the still-present marked populations),
+that `removedCount` is the true figure while `removedPages` is capped, and that both are OMITTED,
+never `[]`, when there is no ledger to read. No test pinned that string, so no pin moved.
+
+**Recorded, not fixed — because both are open human decisions.** Quoted from
+`result:t4-independent-verify#1`:
+
+1. **S1 reach verdict: FAIL.** Same probe, same inputs, file backend, no API retraction, no
+   deselection — only `rm sources/only/a.md` and then a plain `compileAndReport`:
+   base `{"pageBefore":true,"pageAfter":true,"markedAfter":true,"conceptsDir":["exclusive-topic.md"]}`
+   vs HEAD `{"pageBefore":true,"pageAfter":false,"conceptsDir":[]}`. Producers of the
+   `buckets.deleted` bucket that drives the removal: `packages/wiki/src/compiler/index.ts:463-468`
+   (`status === "deleted"`), fed by `hasher.ts:43` `detectChanges` → `:74` `findDeletedFiles`
+   (file key vanished, or `reason:"deselected"`, `hasher.ts:185-195`) / `:75`
+   `findDeletedDocuments` (row identity gone, `:172-177`). Consequence, plainly: `rm`, `mv` or a
+   deselection of a source file now **permanently deletes** its page, and on the file backend
+   **nothing records it**.
+2. **The file-backend S3 hole.** On the file backend `readRemovedPagesFor` returns `undefined`
+   (`packages/wiki/src/dimensions/wiki/page-source-seam.ts:663-668`), so a page that vanished with
+   its source and a page that was never compiled are **indistinguishable** there — a distinction the
+   base branch DID have (`orphaned: true` in the page bytes). This doc does not soften it: S3's
+   named read exists only on a Stack.
+
+Not implemented, by instruction: no scoping change, no file-backend record store, no
+backend-dependent deletion. Each of those would pre-empt the human's decision.
+
+Two mechanical notes for the same entry. The `rm` probe above was **re-derived** here, not copied:
+re-run in the verifier's own `/tmp/gv-probe-Jg49WD` copies, base answered
+`{"pageBefore":true,"pageAfter":true,"markedAfter":true,"bytesIdentical":false,"conceptsDir":["exclusive-topic.md"]}`
+and HEAD answered `{"pageBefore":true,"pageAfter":false,"markedAfter":null,"bytesIdentical":false,"conceptsDir":[]}`
+— the verifier's literals, reproduced. And the longer description pushed `registerStatusTool` past
+the `max-lines-per-function` ratchet, so the string moved to a module-level
+`STATUS_TOOL_DESCRIPTION`; the emitted text is byte-identical and the baseline was not refreshed.

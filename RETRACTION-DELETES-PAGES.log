@@ -546,3 +546,109 @@ The full suite was NOT run: CI is the gate of record.
 Scratch directories outside the worktree created by this task: `/tmp/gpsDz3Sn` (the testcontainer +
 `mktemp` roots of the evidence runs). The scratch test file itself lived at
 `.llmwiki/t3-evidence.test.ts` and was deleted before the commit.
+
+## T5 — the surface describes itself truthfully, S3 names surfaces that exist, and two defects are recorded unfixed
+
+Specs covered: **S3** only (surface naming, and the description of the surface that serves the
+record). No behaviour changed: no compiler, seam, store, schema or test was touched. The two defects
+below are RECORDED, not fixed, because each one is an open human decision.
+
+### A — `wiki_status` said something false about its own payload
+
+`packages/wiki/src/mcp/wiki-read-tools.ts`, `registerStatusTool` (`wiki_status`):
+
+| | text |
+|---|---|
+| OLD | `orphanedPages lists concept slugs whose every owning source was deleted OR that are frontmatter-flagged orphaned (superset of prior behavior).` |
+| NEW | `orphanedPages lists concept slugs of pages STILL PRESENT that are frontmatter-flagged orphaned OR whose recorded owners have all disappeared; a page REMOVED at retraction is deliberately not here.` |
+| NEW (added) | `removedPages lists the pages that were removed because their last owning source was retracted, each entry carrying its slug, the retracted `sourceIdentity` and `removedAt`, so a page that vanished with its source is distinguishable from a page that was never compiled; removedPages and removedCount are OMITTED, never empty, when this project keeps no removal ledger, because `[]` would assert that nothing was ever removed.` |
+
+| | capping note |
+|---|---|
+| OLD | `Each list (stalePages, orphanedPages, pendingChanges) is capped at 100 entries for response size; the corresponding *Count fields (staleCount, orphanedCount, pendingChangesCount) give the true totals.` |
+| NEW | `Each list (stalePages, orphanedPages, pendingChanges, removedPages) is capped at 100 entries for response size; the corresponding *Count fields (staleCount, orphanedCount, pendingChangesCount, removedCount) give the true totals, so removedCount is the real figure and removedPages is the capped one.` |
+
+**No test pinned that string** (`grep -rn "superset of prior behavior" --include=*.test.ts` → no
+match; `grep -rn "orphanedPages" --include=*.test.ts` matches only payload assertions, never the
+description), so no pin moved and nothing was loosened.
+
+Why it mattered: S3's requirement is "READABLE from a NAMED surface — name the surface". A surface
+that misdescribes its own contents is not a named read. Read literally, the old text told a caller
+that the retraction population would be in `orphanedPages`, which after this change is exactly where
+it is not, and never mentioned `removedPages`/`removedCount` at all.
+
+### B — S3 named a surface that does not exist
+
+| | S3's named surfaces |
+|---|---|
+| OLD | "served by the existing `wiki_status` MCP tool and the existing status HTTP route" |
+| NEW | "served by the existing `wiki_status` MCP tool (`registerStatusTool`, `packages/wiki/src/mcp/wiki-read-tools.ts`) and by the existing SDK `status` read (`packages/wiki/src/sdk/core.ts:190`)" |
+
+There is no status HTTP route: `packages/wiki/src/viewer/server.ts:313-316` registers
+`/api/pages`, `/api/health`, `/api/graph`, `/api/reviews`; `grep -rn "/api/status" packages/` → no
+match. The requirement did NOT weaken — readable from a named surface, durable across the process,
+carrying the identity of what was removed plus a count, carrying a VALUE: all four bullets are
+untouched. Only two of the names moved, and both to surfaces that exist.
+
+### Recorded unfixed — the two facts for the human, verbatim from `result:t4-independent-verify#1`
+
+**1. S1 reach verdict: FAIL.** Head `e80aa2c6`, base `781f737f`, same probe, same inputs, file
+backend, no API retraction, no deselection — only `rm sources/only/a.md` then a plain
+`compileAndReport`:
+
+```
+base: {"pageBefore":true,"pageAfter":true,"markedAfter":true,"conceptsDir":["exclusive-topic.md"]}
+HEAD: {"pageBefore":true,"pageAfter":false,"conceptsDir":[]}
+```
+
+Producers of the `buckets.deleted` bucket that drives the removal: `compiler/index.ts:463-468`
+(`status === "deleted"`), fed by `hasher.ts:43 detectChanges` → `:74 findDeletedFiles` (file key
+vanished **or** `reason:"deselected"`, `hasher.ts:185-195`) / `:75 findDeletedDocuments` (row identity
+gone, `:172-177`); `markOrphaned` runs on every compile whose deleted bucket is non-empty. So `rm`,
+`mv` or deselection of a source file now **permanently deletes** its page, and on the file backend
+**nothing records it** (previously it was a reversible mark).
+
+**2. The file-backend S3 hole.** `readRemovedPagesFor` returns `undefined` on a file authority
+(`packages/wiki/src/dimensions/wiki/page-source-seam.ts:663-668`), so on the file backend a page that
+vanished with its source and a page that was **never compiled** are now **indistinguishable** — a
+distinction the base branch DID have (`orphaned: true` present in the page bytes). Stated plainly:
+S3's named read exists only on a Stack.
+
+Not implemented, by instruction: no scoping change, no file-backend record store, no
+backend-dependent deletion. Each would pre-empt the human's decision, and a green suite must not
+imply otherwise.
+
+### The `rm` probe, re-derived here (not copied)
+
+Re-run in `/tmp/gv-probe-Jg49WD` (the verifier's own base/HEAD copies, one probe source
+`probe.tsrc`), same inputs, file backend, no API retraction, no deselection:
+
+```
+base  PROBE {"pageBefore":true,"pageAfter":true,"markedAfter":true,"bytesIdentical":false,"conceptsDir":["exclusive-topic.md"]}
+HEAD  PROBE {"pageBefore":true,"pageAfter":false,"markedAfter":null,"bytesIdentical":false,"conceptsDir":[]}
+```
+
+That reproduces the verifier's literal on both sides (`secondErrors: []` and `bytesIdentical: false`
+are the only fields this run adds; `markedAfter: null` is this run's spelling of "there are no bytes
+to search for `orphaned: true`"). The probe files were written inside the two `/tmp` copies and
+nothing was written into this worktree.
+
+### One accommodation the lint ratchet forced (no behaviour change)
+
+The longer description pushed `registerStatusTool` to 43 lines against the
+`max-lines-per-function` budget (39), which the ratchet rejected as a NEW violation. The description
+string — a constant — moved to a module-level `STATUS_TOOL_DESCRIPTION` beside the other tool-string
+constants, and the tool now passes it by name. The emitted string is byte-identical to what the edit
+above states; only its declaration site moved. The ratchet was NOT refreshed (`lint:update` not run).
+
+### Checks (T5) — descriptions and documents only
+
+| command | scope | result |
+|---------|-------|--------|
+| `corepack pnpm exec vitest run test/mcp/retired-parity-payloads.test.ts` | the only test asserting the `wiki_status` payload shape | **1 file, 3 tests passed**, exit 0 |
+| `corepack pnpm exec vitest run test/mcp/retired-parity-payloads.test.ts test/mcp/tools-list-requires-stack.test.ts` | the payload pin + the tool-listing pin, after the constant extraction | **2 files, 12 tests passed**, exit 0 |
+| `corepack pnpm exec vitest related packages/wiki/src/mcp/wiki-read-tools.ts` | related | **48 files, 253 tests passed**, exit 0 |
+| `corepack pnpm exec tsc --noEmit` | repo | exit 0 |
+| `corepack pnpm run lint` | repo | `2365 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression.` exit 0 |
+
+The full suite was NOT run: CI is the gate of record.
