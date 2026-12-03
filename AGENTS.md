@@ -393,6 +393,12 @@ whether anyone who could see the file ever resolved it.**
 One broken pointer is a symptom; the class is citing a line into a document
 that gets revised.
 
+A change to documentation or to a comment is not a review round. When it describes behaviour that is
+already coded, write it and commit it: it needs no test, no gate, no verification pass and no branch
+of its own, because nothing in this repository gates documentation content and a prose pin would
+certify form while truth rots. When the prose and the behaviour disagree, the behaviour is the fact
+and the prose is the bug — but fixing the bug is still an edit, not a ceremony.
+
 ## General Rules
 
 - First think through the problem, read the codebase for relevant files.

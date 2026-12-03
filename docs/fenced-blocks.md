@@ -293,19 +293,41 @@ and `packages/wiki/src/utils/fenced-blocks.test.ts` pins them.
   tag-delimited ones, can only ever suppress a capture CommonMark also would not treat as
   code.
 
-## The table phase 1 creates
+## The tables phase 1 creates
 
-One table, `wiki.fenced_blocks`, so T3 has a contract: columns `stack_id uuid`,
-`source_identity text`, `content_hash text`, `occurrence integer`, `position integer`,
-`block text`; a foreign key `(stack_id, source_identity)` references
-`wiki.source_documents` on delete cascade (inert on this base — see above), which is the
-primary key it depends on (`packages/wiki/src/dimensions/wiki/schema.sql:325`); unique
-`(stack_id, source_identity, content_hash, occurrence)`, which is the key; and row-level
-security with a `tenant_isolation` policy on `stack_id`, matching the triple `wiki.pages`
-uses (`packages/wiki/src/dimensions/wiki/schema.sql:251`, `:254`, `:258`). Registration
-goes in both `SCHEMA_FILES` (`scripts/apply-schemas.sh:77`) and `REQUIRED_TENANT_TABLES`
-(`:231`), because a registered table without `relrowsecurity` fails
-`check_tenant_isolation` (`:383`–`:398`).
+`wiki.fenced_blocks` is the capture artifact, so T3 has a contract. Its columns are
+`id uuid` (a surrogate primary key — the identity is the unique constraint below, not this
+one), `stack_id uuid`, `source_identity text`, `content_hash text`, `occurrence integer`,
+`position integer`, `block text`, and `created_at` / `updated_at timestamptz` for when the
+row was written and last rewritten. Two of them classify the block. `kind text not null
+default 'code'` says what the block IS, from a closed set of two that `valid_block_kind`
+refuses to contradict (`kind in ('code', 'diagram')`): `'diagram'` for a `mermaid` fence
+and `'code'` for everything else — which is also the default, because every row the table
+already held was captured as code. `lang text` is the fence's language tag **exactly as
+the opening line wrote it**, and it is **nullable with no default on purpose**: the
+recognition contract above makes the info string optional, so a fence that carries no tag
+has no language, and NULL is how that absence is recorded — a default of `''` would spell
+it with a zero-length tag no reader could tell from a fence whose tag really was empty.
+The constraints are the key itself, unique `(stack_id, source_identity, content_hash,
+occurrence)`; the two domain checks, `occurrence >= 1` and `position >= 0` (`position`
+allows zero because a fence at the first character of the body is a real position); the
+deliberate surrogate reference target `unique (id, stack_id)`; and a foreign key
+`(stack_id, source_identity)` referencing `wiki.source_documents` on delete cascade (inert
+on this base — see above), which is the primary key it depends on
+(`packages/wiki/src/dimensions/wiki/schema.sql:325`). The table carries row-level security
+with a `tenant_isolation` policy on `stack_id`, matching the triple `wiki.pages` uses
+(`packages/wiki/src/dimensions/wiki/schema.sql:251`, `:254`, `:258`).
+
+**`wiki.fenced_blocks` is not the only table phase 1 creates.**
+`wiki.removed_fenced_blocks` records the occurrences that were live and are gone — the
+same `(stack_id, source_identity, content_hash, occurrence)` plus a `removed_at
+timestamptz` — so a removed number is never reissued: a record with no live row is a
+normal hole, and a key both live and recorded is a defect, asserted rather than made
+impossible by a single-table constraint.
+
+Registration goes in both `SCHEMA_FILES` (`scripts/apply-schemas.sh:77`) and
+`REQUIRED_TENANT_TABLES` (`:231`), because a registered table without `relrowsecurity`
+fails `check_tenant_isolation` (`:383`–`:398`).
 
 **`position` carries a character index, not a byte offset**, and the unit is part of the
 contract rather than an implementation detail: it is the **UTF-16 code-unit index** of the
