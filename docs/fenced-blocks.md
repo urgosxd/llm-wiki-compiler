@@ -320,15 +320,19 @@ with a `tenant_isolation` policy on `stack_id`, matching the triple `wiki.pages`
 (`packages/wiki/src/dimensions/wiki/schema.sql:251`, `:254`, `:258`).
 
 **`wiki.fenced_blocks` is not the only table phase 1 creates.**
-`wiki.removed_fenced_blocks` records the occurrences that were live and are gone — the
-same `(stack_id, source_identity, content_hash, occurrence)` plus a `removed_at
+`wiki.removed_fenced_blocks`, created by
+`packages/wiki/src/dimensions/wiki/migration_wiki_removed_fenced_blocks.sql`, records the
+occurrences that were live and are gone — the same `(stack_id, source_identity,
+content_hash, occurrence)` plus a `removed_at
 timestamptz` — so a removed number is never reissued: a record with no live row is a
 normal hole, and a key both live and recorded is a defect, asserted rather than made
 impossible by a single-table constraint.
 
 Registration goes in both `SCHEMA_FILES` (`scripts/apply-schemas.sh:77`) and
-`REQUIRED_TENANT_TABLES` (`:261`), because a registered table without `relrowsecurity`
-fails `check_tenant_isolation` (`:422`–`:437`).
+`REQUIRED_TENANT_TABLES` in the same file, because a registered table without
+`relrowsecurity` fails `check_tenant_isolation` in `scripts/apply-schemas.sh`.
+`scripts/apply-schemas.sh` grows by about two lines every time a table is registered, so a
+line number into it is not a stable anchor.
 
 **`position` carries a character index, not a byte offset**, and the unit is part of the
 contract rather than an implementation detail: it is the **UTF-16 code-unit index** of the
