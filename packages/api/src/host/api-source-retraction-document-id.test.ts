@@ -34,6 +34,7 @@
  * invents a row shape.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
 import { isSettled } from "@repo/wiki/job-registry";
 import type { IngestJob } from "@repo/wiki/job-types";
 import {
@@ -53,6 +54,7 @@ import {
   type HostWorld,
   type WireAnswer,
 } from "./retraction-harness.js";
+import { extractedHashCount } from "./chunk-ledger-probe.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
 import {
   conceptResponse,
@@ -84,6 +86,26 @@ async function seedLedger(world: HostWorld, identity: string): Promise<void> {
       source: identity,
     }),
   );
+}
+
+/**
+ * Record chunk hashes as already extracted for one source, as a real ingest leaves them.
+ *
+ * `wiki.kg_extracted_chunks` has no public read by design, so a case about the CACHE asserts it
+ * through `extractedHashCount`, the probe the removal-auth suites already use.
+ *
+ * @param world - The host and Stack the rows belong to.
+ * @param identity - Source identity the ledger is keyed by, which is a row's `storage_path`.
+ */
+async function seedExtractedHashes(world: HostWorld, identity: string): Promise<void> {
+  await withDatabase(async (db) => {
+    for (const contentHash of ["chunk-hash-one", "chunk-hash-two"]) {
+      await db.execute(sql`
+        insert into wiki.kg_extracted_chunks (stack_id, source, content_hash)
+        values (${world.stackId}, ${identity}, ${contentHash})
+      `);
+    }
+  });
 }
 
 /** The `404` sentence a state earns, spelled out so a case pins the split rather than a prefix. */
@@ -365,5 +387,69 @@ describe("two rows sharing one storage_path (S3, S4)", () => {
     expect(survivor.body).toEqual({ deleted: firstId, jobId: expect.any(String) });
     expect(await documentsFor(identity)).toBe(0);
     expect(await ledgerState(world, identity)).toBe("retracted");
+  });
+});
+
+describe("the id form against a sibling whose PATH spells that uuid (S1)", () => {
+  it("resolves the segment as an id, never as the row whose path looks like one", async () => {
+    const path = "notes/precedence-path-row.md";
+    const rowAId = await seedDocumentRow(path, "hash-precedence-row-a");
+    // Row B's `storage_path` IS row A's id. The id is looked up first, so it wins.
+    await seedDocumentRow(rowAId, "hash-precedence-row-b");
+    const world = await startRetractionHost("e-id-precedence-");
+
+    const answer = await deleteSource(world, rowAId);
+
+    expect(answer.status).toBe(202);
+    expect(answer.body).toEqual({ deleted: rowAId, jobId: expect.any(String) });
+    // The ID decided it: row A's own path is gone...
+    expect(await documentsFor(path)).toBe(0);
+    // ...and the row that merely SPELLS that uuid as its path is untouched.
+    expect(await documentsFor(rowAId)).toBe(1);
+  });
+});
+
+describe("the id form, asked twice (S2)", () => {
+  it("answers 404 with the state clause and moves no row or job counter", async () => {
+    const identity = "notes/twice-by-id.md";
+    const id = await seedDocumentRow(identity, "hash-twice-by-id");
+    const world = await startRetractionHost("e-id-twice-");
+    expect((await deleteSource(world, id)).status).toBe(202);
+    const before = await storedRowCounts();
+
+    const again = await deleteSource(world, id);
+
+    await expectRefusal(again, 404, "source_not_found", before);
+    // The state model has no history keyed by ID, so the second answer is the absent clause against
+    // the segment itself. Pinned exactly, because redesigning that is a separate decision.
+    expect(again.body).toEqual({
+      error: {
+        code: "source_not_found",
+        message: notFoundMessage(world, id, "it was never ingested"),
+      },
+    });
+  });
+});
+
+describe("a live sibling's chunk-reuse cache (S5)", () => {
+  it("survives the id form deleting the OTHER row of the shared path", async () => {
+    const identity = "notes/survivor-ledger.md";
+    const firstId = await seedDocumentRow(identity, "hash-ledger-first");
+    const secondId = await seedDocumentRow(identity, "hash-ledger-second");
+    const world = await startRetractionHost("e-id-ledger-");
+    await seedExtractedHashes(world, identity);
+    // NON-VACUITY: the same probe reads the rows BEFORE the removal, so a survivor count cannot be
+    // an unbound read or a cache that was never there.
+    const before = await extractedHashCount(world.stackId, identity);
+    expect(before).toBe(2);
+
+    const removed = await deleteSource(world, secondId);
+
+    expect(removed.status).toBe(202);
+    expect(await documentsFor(identity)).toBe(1);
+    // The surviving row still holds the path, so the skip decisions recorded for that source are
+    // still ITS decisions: wiping them makes the next ingest pay to extract every chunk again.
+    expect(await extractedHashCount(world.stackId, identity)).toBe(before);
+    expect(await documentsFor(firstId)).toBe(0);
   });
 });
