@@ -26,6 +26,17 @@
  * gone, which is a stronger claim than "it appears in the mark list". A case that inspected
  * `wiki.pages` would prove the row moved, not that the product says so.
  *
+ * ## The removal is REMOVE-ONCE, and the third case is the only pin of that
+ *
+ * A page can only be removed once, and "once" has to survive a SECOND compile of the same state:
+ * the ledger is keyed by `(stack_id, page_directory, slug)` and records with `on conflict ... do
+ * update`, so a second removal of the same slug would not grow the row count — it would REWRITE the
+ * row's `removedAt`, and would report the slug to the caller as removed a second time. That is what
+ * the third case reads: the second `POST /api/compile` reports no removal, changes no page, and
+ * leaves `removedCount` at 1 with the SAME `removedAt`, which a rewritten row could not answer.
+ * Every value comes from a public read (status, the compile report, `/api/pages`); the ledger table
+ * is never opened, because the surface already answers the question.
+ *
  * ## The one piece of SETUP that is not a request, and why
  *
  * The delete route resolves a source through the graph dimension's `stack_documents` row, and this
@@ -88,6 +99,12 @@ const POLL_MS = 50;
 /** The slug of the concept page derived from the retracted identity. */
 const ALFA_SLUG = "alfa";
 
+/** The concept the OTHER source answers with, which is the page a removal must leave alone. */
+const BETA_CONCEPT = "Beta";
+
+/** Its slug, as `/api/pages` publishes it. */
+const BETA_SLUG = "beta";
+
 /** The two source files the scratch project holds, and the names their requests send. */
 const ALFA_FILE = "alfa.md";
 const BETA_FILE = "beta.md";
@@ -115,9 +132,18 @@ const UNCONDITIONAL_CLAIM = "Reconciled the wiki after the source was deleted.";
 const NOTHING_RECONCILED =
   "Nothing to remove: no page lost its last source, so the wiki already matched the removal.";
 
-/** The `wiki_status` field this file reads, as the tool answers it. */
+/** One removal `wiki_status` publishes (S3): what vanished, whose it was, and when. */
+interface RemovedPage {
+  readonly slug: string;
+  readonly sourceIdentity: string | null;
+  readonly removedAt: string;
+}
+
+/** The `wiki_status` fields this file reads, as the tool answers them. */
 interface StatusView {
   readonly orphanedPages: readonly string[];
+  readonly removedPages?: readonly RemovedPage[];
+  readonly removedCount?: number;
 }
 
 /** The compile half of a job, as the job read answers it. */
@@ -149,7 +175,9 @@ async function bootWorld(): Promise<HostWorld> {
     await writeFile(path.join(root, BETA_FILE), BETA_BODY, "utf-8");
     // Keyed on the source TEXT, which the compile puts in the extraction prompt, so each source gets
     // its own concept without this file counting calls.
-    stubOwnerClosureProvider(() => conceptResponse("Alfa"));
+    stubOwnerClosureProvider((system) =>
+      conceptResponse(system.includes("BETA") ? BETA_CONCEPT : "Alfa"),
+    );
   });
 }
 
@@ -190,12 +218,127 @@ async function settledJob(world: HostWorld, jobId: string): Promise<Record<strin
   }
 }
 
-/** The pages `wiki_status` reports as orphaned, called as the registered MCP tool. */
-async function orphanedPages(world: HostWorld): Promise<readonly string[]> {
+/** The whole `wiki_status` read, called as the registered MCP tool. */
+async function statusOf(world: HostWorld): Promise<StatusView> {
   const envelope = await callTool(buildServer(world.root), "wiki_status", {
     stackId: world.stackId,
   });
-  return (envelope.structuredContent?.result as StatusView).orphanedPages;
+  return envelope.structuredContent?.result as StatusView;
+}
+
+/** The pages `wiki_status` reports as orphaned. */
+async function orphanedPages(world: HostWorld): Promise<readonly string[]> {
+  return (await statusOf(world)).orphanedPages;
+}
+
+/**
+ * The removals `wiki_status` publishes, and the count it reports beside them (S3).
+ *
+ * Both keys are read together: the list is CAPPED and the count is the true total, so a case that
+ * asserted only the list would not be checking how many rows the ledger holds.
+ *
+ * @param world - The host and Stack to address.
+ * @returns Every removal this Stack recorded, and its count.
+ */
+async function removals(
+  world: HostWorld,
+): Promise<{ readonly removed: readonly RemovedPage[]; readonly count: number }> {
+  const status = await statusOf(world);
+  return { removed: status.removedPages ?? [], count: status.removedCount ?? 0 };
+}
+
+/**
+ * The ONE removal this Stack recorded for the page a case just retracted.
+ *
+ * Non-vacuity for the second compile's case: the idempotency pin is about a removal that really
+ * happened, so the removal and its identity are asserted BEFORE anything is compiled again.
+ *
+ * @param world - The host and Stack to address.
+ * @param identity - The source identity the retraction named.
+ * @returns The removals the ledger held at that instant.
+ */
+async function oneRemovalOf(
+  world: HostWorld,
+  identity: string,
+): Promise<readonly RemovedPage[]> {
+  const first = await removals(world);
+  expect(first.count).toBe(1);
+  expect(first.removed.find((entry) => entry.slug === ALFA_SLUG)?.sourceIdentity).toBe(identity);
+  return first.removed;
+}
+
+/**
+ * Compile the same state AGAIN and assert it removes nothing further — the remove-once pin.
+ *
+ * Three effects, each read from a public surface, and each one a way the second run could lie:
+ * (a) it reports no removal (the field is ABSENT, this result's word for "removed nothing");
+ * (b) it deletes nothing further (the served page set is unchanged);
+ * (c) it leaves exactly ONE ledger row for the slug — the count did not grow AND the row was not
+ * rewritten. Both halves of (c) are needed: the ledger writes with `on conflict ... do update`, so
+ * a second removal keeps the count at 1 while moving `removedAt`, which only the value exposes.
+ *
+ * @param world - The host and Stack to address.
+ * @param recordedOnce - The removals recorded before the second run.
+ * @param servedBefore - The slugs `/api/pages` served before the second run.
+ */
+async function expectNoSecondRemoval(
+  world: HostWorld,
+  recordedOnce: readonly RemovedPage[],
+  servedBefore: readonly string[],
+): Promise<void> {
+  const again = await compileAgain(world);
+  expect(again.orphanedPages).toBeUndefined();
+  expect(again.errors).toEqual([]);
+  expect(await servedSlugs(world)).toEqual(servedBefore);
+  const second = await removals(world);
+  process.stdout.write(
+    `remove-once before=${JSON.stringify(recordedOnce)} after=${JSON.stringify(second.removed)}` +
+      ` count=${second.count} served=${JSON.stringify(servedBefore)}\n`,
+  );
+  expect(second.count).toBe(1);
+  // The row itself, entry for entry: `removedAt` is the member a rewrite would move.
+  expect(second.removed).toEqual(recordedOnce);
+  expect(second.removed.find((entry) => entry.slug === ALFA_SLUG)?.removedAt).toBe(
+    recordedOnce.find((entry) => entry.slug === ALFA_SLUG)?.removedAt,
+  );
+}
+
+/** The slugs `GET /api/pages` still serves, which is what a reader can still reach. */
+async function servedSlugs(world: HostWorld): Promise<readonly string[]> {
+  const res = await WIRE_FETCH(`${world.origin}/api/pages?stackId=${world.stackId}`);
+  expect(res.status).toBe(200);
+  const { pages = [] } = (await res.json()) as { pages?: readonly { slug?: string }[] };
+  return pages.flatMap((page) => (page.slug === undefined ? [] : [String(page.slug)]));
+}
+
+/** The compile half of a `POST /api/compile` answer, narrowed to the members a run reports. */
+interface CompileReport {
+  readonly compiled: number;
+  readonly skipped: number;
+  readonly deleted: number;
+  readonly orphanedPages?: readonly string[];
+  readonly errors: readonly string[];
+}
+
+/**
+ * Compile the same project a SECOND time through the compile route, and print what it reported.
+ *
+ * `POST /api/compile` is the surface a client uses to ask for a compile of the current state, and
+ * the answer is the run's own report — the same `CompileResult` the retraction route settles the job
+ * from, so the two cannot disagree about what a run removed.
+ *
+ * @param world - The host and Stack to address.
+ * @returns The report the route answered with.
+ */
+async function compileAgain(world: HostWorld): Promise<CompileReport> {
+  const res = await WIRE_FETCH(`${world.origin}/api/compile?stackId=${world.stackId}`, {
+    method: "POST",
+  });
+  expect(res.status).toBe(200);
+  const { compiled, skipped, deleted, orphanedPages, errors } = (await res.json()) as CompileReport;
+  const report = { compiled, skipped, deleted, orphanedPages, errors };
+  process.stdout.write(`second-compile ${JSON.stringify(report)}\n`);
+  return report;
 }
 
 /**
@@ -262,6 +405,22 @@ describe("the terminal state of the compile a DELETE enqueues (S3, S5)", () => {
     // sentence a run that removed none answers with.
     expect(compile.message).not.toBe(UNCONDITIONAL_CLAIM);
     expect(compile.message).toContain(ALFA_SLUG);
+  });
+
+  it("does not remove the same page twice when the same state is compiled again", async () => {
+    const world = await bootWorld();
+    // TWO pages: alfa is the one the retraction takes, beta the SURVIVOR. Without a survivor the
+    // served page set would be empty before the second run and "nothing further was deleted"
+    // could not be observed at all.
+    await ingest(world, BETA_FILE, true);
+    // The removal itself, through the real retraction route: one page, one ledger row.
+    const compile = await deleteAndSettle(world, ALFA_FILE, true);
+    expect(compile.message).toBe(`Removed 1 page whose last owner was deleted: ${ALFA_FILE}.`);
+    const recordedOnce = await oneRemovalOf(world, path.join(world.root, ALFA_FILE));
+    // The survivor is still served and the removed page is not: the non-vacuity half.
+    const servedBefore = await servedSlugs(world);
+    expect(servedBefore).toEqual([BETA_SLUG]);
+    await expectNoSecondRemoval(world, recordedOnce, servedBefore);
   });
 
   it("claims no reconciliation when the run found nothing to reconcile", async () => {

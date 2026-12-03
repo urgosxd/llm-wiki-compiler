@@ -15,15 +15,17 @@
  *  - no-source-changes branch: an up-to-date project whose schema declares a
  *    seed routes the early-return branch's seed + resolution through executor
  *    batches (no direct atomicWrite);
- *  - (H3) idempotency, re-derived for BOTH causes after D1: a page MARKED because its source
- *    vanished is not marked twice (byte-identical output, NO batch entry for that page), and a
- *    page REMOVED because its retraction took it is not removed twice — which is not reachable
- *    on this backend at all, because a selection change or an `rm` never removes anything now;
- *    that direction is pinned where a removal really happens,
- *    `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts` ("claims no
- *    reconciliation when the run found nothing to reconcile") and
- *    `api-source-retraction-document-id-marks.test.ts` (a retraction that compiled no page
- *    records no removal).
+ *  - (H3) idempotency — the MARK half, which is the only half this backend can reach: a page
+ *    MARKED because its source vanished is not marked twice. Asserted as three effects together:
+ *    the page still exists, its bytes are byte-identical, and the deletion batch carries NO entry
+ *    for its slug. THAT is what H3 pins here and it says nothing about removals — a selection
+ *    change or an `rm` never removes a page on this backend, they only mark.
+ *  - remove-once (the other half of the idempotency story) is pinned in
+ *    `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`, case "does not
+ *    remove the same page twice when the same state is compiled again": after a retraction
+ *    removed a page, a SECOND compile of the same state reports no removal, deletes nothing
+ *    further, and leaves exactly ONE `wiki.removed_pages` row with the SAME `removedAt` the first
+ *    run recorded. It is pinned there and nowhere else.
  */
 
 import "./fixtures/file-mode.js";

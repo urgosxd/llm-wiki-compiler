@@ -43,6 +43,7 @@ S6 — Scope. This is the retraction/compile page path and its tests. NOT the pa
 | T5 | S3 | worker: correct S3's surface names, make the `wiki_status` description true, record the two verified defects unfixed | done — sha in the T5 delivery report |
 | T6 | S1, S2, S5, S6 | worker: narrow the removal to retracted identities, split by cause, pin both directions | done — sha in the T6 delivery report |
 | T7 | S4, S1 | worker: close three evidence gaps — pin the reader-level `search_pages` exclusion, name the `.md`-file count, name the backend difference and fix the stale docstring | done — sha in the T7 delivery report |
+| T9 | S1, S3 | worker: pin remove-once (a second compile of the same state removes nothing, records nothing) and correct the reroute header's false pointer | done — this commit; sha in the T9 delivery report |
 
 ## Literals (S4, measured on a scratch stack)
 
@@ -432,3 +433,41 @@ invented; that section already existed. `CompileResult.orphanedPages`
 carries REMOVALS, that `markOrphaned` reports nothing there any more, that a marked page is visible
 through the status read's own `orphanedPages`, and that the field is always absent on a file-backed
 project.
+
+L7 — T9: remove-once is pinned where it happens, and the reroute header stops claiming a pin that
+did not exist. **No behaviour change**: `packages/wiki/src/compiler/orphan.ts` and
+`packages/wiki/src/compiler/index.ts` are untouched in this commit. Source: the ONE advisory left by
+`result:t4-independent-verify#2`, quoted in `RETRACTION-DELETES-PAGES.log` `## T9`.
+
+**Pin.** `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`, third case
+`"does not remove the same page twice when the same state is compiled again"`: two pages (beta the
+survivor, compiled first), alfa retracted through the real `DELETE`, then a SECOND compile of the same
+state through `POST /api/compile?stackId=`. Literal:
+
+```
+second-compile {"compiled":0,"skipped":1,"deleted":0,"errors":[]}      ← `orphanedPages` ABSENT
+remove-once    before/after identical: [{slug:"alfa", sourceIdentity:"…/alfa.md",
+                                        removedAt:"2026-12-03T08:44:07.832564Z"}]
+               count=1 served=["beta"]
+```
+
+(a) no removal reported, (b) the survivor still served, (c) exactly one ledger row AND the same
+`removedAt`. The `removedAt` half is load-bearing: the ledger writes with `insert … on conflict … do
+update set … removed_at = now()`, so a second removal keeps the COUNT at 1 and moves only the
+timestamp — a pin that counted rows would call that run clean. Every value is a public read
+(`wiki_status`, the compile report, `GET /api/pages`); the ledger table is never opened.
+
+**It passed on its first run** — the behaviour was already correct, and no RED is claimed. What was
+measured instead is the falsification, on the final test shape: with the state bookkeeping that drops
+the retracted source (`orphan.ts:161`) removed, the second compile reports `deleted:1` and the pin
+still PASSES (an absent page cannot become a removal). With ALSO the absent-page guard in
+`removalForOrphan` removed, it fails — `expected [ 'alfa' ] to be undefined`, and with that assertion
+relaxed the (c) half fails on `removedAt` `08:44:59.022883Z → 08:44:59.394759Z` while `count` stayed
+1. So no single revert fails this pin; the production change that does is exactly those two guards
+together, which is recorded rather than asserted. Both mutations were restored before the commit.
+
+**Header.** `test/compile-reroute-phases.test.ts` no longer claims H3 pins both halves: H3 pins the
+MARK path only (mark-once: the page exists, its bytes are byte-identical, the batch carries no entry
+for its slug), and remove-once is named as pinned in the case above "and nowhere else". The two
+pointers that were wrong — `reconciliation-claim` case 2 and `document-id-marks` case 2, which pin "a
+run with nothing to remove claims nothing" — are gone. Old → new quoted in full in the log's `## T9`.

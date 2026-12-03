@@ -998,3 +998,130 @@ corepack pnpm run fallow:ci         → 0 dead-code, 0 complexity, 0 duplication
 `fallow:ci` failed on its first run with one 24-line clone group (the job-settling helper copied from
 the sibling retraction suite); it was rewritten to a different shape and the re-run passed. The
 mutation used to falsify the new pin was reverted before the run recorded above.
+
+## T9 — remove-once gets the pin it never had, and the reroute header stops claiming one it does not
+
+**No behaviour change.** `packages/wiki/src/compiler/orphan.ts` and
+`packages/wiki/src/compiler/index.ts` are untouched in the commit (`git diff` on both is empty); only a
+pin and a header comment changed. No removal, mark, eligibility, provider or route decision moved.
+
+### The advisory this closes, verbatim (the independent verifier, `result:t4-independent-verify#2`)
+
+> the reroute header says H3's remove-once half is "pinned in" `reconciliation-claim` case 2 /
+> `document-id-marks` case 2, but those pin "a run with nothing to remove claims nothing", not "an
+> already-removed page is not removed twice". No base contract lost (removal did not exist at base);
+> the pointer is imprecise.
+
+Two defects, and the second one is why the first mattered: a header CLAIMING a pin that did not exist
+(the "comment promising a mark" class this branch exists to eliminate), and removal idempotency with no
+direct pin at all (the verifier's own `unknown`).
+
+### 1. The pin, and the literal it produces
+
+`packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`, third case —
+`"does not remove the same page twice when the same state is compiled again"`. It lives in the file
+that already owns the terminal-sentence contract; the world holds TWO pages (beta the survivor,
+compiled first, so "nothing further was deleted" is measured against a non-empty page set), the
+retraction takes alfa through the real `DELETE /stacks/:stackId/sources/:identity`, and the second
+compile is `POST /api/compile?stackId=` — the public route a client uses to compile the current state,
+answering the run's own `CompileResult`.
+
+```
+first run        stage=embeddings status=succeeded
+                 message="Removed 1 page whose last owner was deleted: alfa.md." progress=null
+second-compile   {"compiled":0,"skipped":1,"deleted":0,"errors":[]}        ← `orphanedPages` ABSENT
+remove-once      before=[{"slug":"alfa","sourceIdentity":"/tmp/gprq4UAf/reconcile-claim-l8EvZT/alfa.md",
+                          "removedAt":"2026-12-03T08:44:07.832564Z"}]
+                 after =[{"slug":"alfa","sourceIdentity":"/tmp/gprq4UAf/reconcile-claim-l8EvZT/alfa.md",
+                          "removedAt":"2026-12-03T08:44:07.832564Z"}]
+                 count=1 served=["beta"]
+```
+
+(a) the second run reports NO removal — the field is absent, which is this result's word for "removed
+nothing"; (b) nothing further was deleted — the survivor is still served, unchanged; (c) exactly ONE
+ledger row, `removedCount` 1 **and** the same `removedAt`, which is the half a rewritten row cannot
+answer. Every value is a public read (`wiki_status`, the compile report, `GET /api/pages`); the ledger
+table is never opened.
+
+### 2. It passed on the first run — stated plainly, and falsified instead
+
+**No RED was observed for the pin as authored**, because the behaviour is already correct. What was
+measured is the falsification, in two steps, on the final shape of the test:
+
+```
+MUTATION A only — `draft.removeSource(retractedIdentity)` (compiler/orphan.ts:161) commented out:
+  second-compile {"compiled":0,"skipped":1,"deleted":1,"errors":[]}
+  → the retracted source is seen as deleted AGAIN, but the run still removes nothing: the pin PASSES.
+    (An absent page cannot become a removal — `removalForOrphan`'s absent-page guard.)
+
+MUTATION A + B — also `if (content === null) return null;` in `removalForOrphan` commented out:
+  second-compile {"compiled":0,"skipped":1,"deleted":1,"orphanedPages":["alfa"],"errors":[]}
+  × does not remove the same page twice … → AssertionError: expected [ 'alfa' ] to be undefined
+  and with (a) relaxed, the (c) half fires on the same run:
+  -   "removedAt": "2026-12-03T08:44:59.022883Z"
+  +   "removedAt": "2026-12-03T08:44:59.394759Z"
+      count=1 served=["beta"]
+```
+
+The `count=1` line is the whole reason the pin reads `removedAt` and not only the count: the ledger
+records with `insert … on conflict … do update set … removed_at = now()`, so a second removal of the
+same slug leaves the row COUNT at 1 while rewriting WHEN it went. A pin that only counted rows would
+have called that run clean.
+
+So: no SINGLE production revert makes this pin fail, because the outcome is guarded twice (the state
+bookkeeping that drops the retracted source from the recorded corpus, and the guard that skips a page
+that is not there to remove). The production change that WOULD make it fail is stated above and was
+executed: remove both guards and the second compile reports the slug as removed again and rewrites the
+ledger row. Both mutations were restored from a copy (`grep -c MUTATION` → 0, `git status` clean on
+both production files) and the run recorded under **Checks** is the restored tree.
+
+### 3. The reroute header: old → new, verbatim
+
+`test/compile-reroute-phases.test.ts`, the H3 bullet of the file header.
+
+```
+OLD:  - (H3) idempotency, re-derived for BOTH causes after D1: a page MARKED because its source
+        vanished is not marked twice (byte-identical output, NO batch entry for that page), and a
+        page REMOVED because its retraction took it is not removed twice — which is not reachable
+        on this backend at all, because a selection change or an `rm` never removes anything now;
+        that direction is pinned where a removal really happens,
+        `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts` ("claims no
+        reconciliation when the run found nothing to reconcile") and
+        `api-source-retraction-document-id-marks.test.ts` (a retraction that compiled no page
+        records no removal).
+
+NEW:  - (H3) idempotency — the MARK half, which is the only half this backend can reach: a page
+        MARKED because its source vanished is not marked twice. Asserted as three effects together:
+        the page still exists, its bytes are byte-identical, and the deletion batch carries NO entry
+        for its slug. THAT is what H3 pins here and it says nothing about removals — a selection
+        change or an `rm` never removes a page on this backend, they only mark.
+      - remove-once (the other half of the idempotency story) is pinned in
+        `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`, case "does not
+        remove the same page twice when the same state is compiled again": after a retraction
+        removed a page, a SECOND compile of the same state reports no removal, deletes nothing
+        further, and leaves exactly ONE `wiki.removed_pages` row with the SAME `removedAt` the first
+        run recorded. It is pinned there and nowhere else.
+```
+
+The two old pointers are gone, and neither of the cases they named is quoted as pinning remove-once any
+more: they pin "a run with nothing to remove claims nothing", which is a different fact about a
+different run. The header's claim is now the assertion, and the assertion is now the case it names.
+
+### Checks (this task; the full suite was NOT run — CI is the gate of record)
+
+```
+corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts \
+  test/compile-reroute-phases.test.ts
+  → 2 files, 7 tests passed, exit 0
+corepack pnpm exec vitest related <changed source file>
+  → NOT APPLICABLE: no production source file changed. The diff is one test file and one header
+    comment; `vitest related` takes changed SOURCE files as its input.
+corepack pnpm exec tsc --noEmit                                    → exit 0
+corepack pnpm run typecheck:tests   → 2269 files checked; 234 baseline diagnostics in 85 files; no regression
+corepack pnpm run lint              → 2367 files scanned; 550 baseline violations in 392 files; no regression
+corepack pnpm run fallow:ci         → 0 dead-code, 0 complexity, 0 duplication introduced (verdict pass)
+```
+
+`lint` failed on its first run with one real finding — `max-lines-per-function` on the new case (44
+lines, maximum 39) — which was fixed by extracting the second-run assertions into
+`expectNoSecondRemoval` rather than by refreshing the baseline. The re-run is the one recorded above.
