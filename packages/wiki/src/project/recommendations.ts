@@ -101,9 +101,17 @@ function hasLintErrors(state: ProjectState): boolean {
   return state.lint.entry !== null && state.lint.entry.errors > 0;
 }
 
-/** True when the wiki carries any concept page. */
+/**
+ * True when `wiki/concepts` holds at least one markdown FILE.
+ *
+ * That is the file-backed definition of "the wiki has pages", and it is not the Stack-backed one:
+ * a Stack keeps pages in `wiki.pages` rows, so this is false there while pages exist and the
+ * classification falls through to `fresh`/`sources-only`. The field is named `conceptFiles` for
+ * exactly that reason ({@link ProjectState}), and the row-backed read is an open decision, not a
+ * behaviour this function may invent.
+ */
 function hasWikiPages(state: ProjectState): boolean {
-  return state.conceptCount > 0;
+  return state.conceptFiles > 0;
 }
 
 /** Map a state kind to its primary recommended action. */

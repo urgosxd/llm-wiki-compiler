@@ -39,13 +39,13 @@ import {
 } from "../stack-authority.js";
 import { generateIndex } from "../../compiler/indexgen.js";
 import { generateMOC } from "../../compiler/obsidian.js";
-import { createPageRemoveSink, createPageWriteSink } from "./page-write-sink.js";
+import { createPageRemoveSink, createPageWriteSink, createRemovedPageSink } from "./page-write-sink.js";
 import { withPageBatchTransaction } from "./page-batch-transaction.js";
 import { sql } from "drizzle-orm";
 import type { PageBatchTransaction } from "../../trust/page-apply.js";
 import { createResolverPageSource } from "./page-scan-source.js";
 import type { ResolverPageSource } from "../../compiler/resolver.js";
-import type { PageRemover, PageSink } from "../../trust/page-apply.js";
+import type { PageRemovalLedger, PageRemover, PageSink } from "../../trust/page-apply.js";
 import { readStateClassified, writeState, type StateStatus } from "../../utils/state.js";
 import type { WikiState } from "../../utils/types.js";
 import { readStateClassifiedFromRows, writeWikiStateToRows } from "./wiki-state-source.js";
@@ -59,6 +59,7 @@ import { createFileCategoryStore } from "../../categories/store.js";
 import type { CuratedLinkStorePort } from "../../compiler/curated-links.js";
 import type { CategoryStorePort } from "../../categories/types.js";
 import { listSourceDocumentStates, listSourceDocuments } from "./source-documents-store.js";
+import { listRemovedPages, type RemovedPageEntry } from "./removed-pages-store.js";
 import type { SourceDocumentListing } from "../../status/collect.js";
 import type { EmbeddingStoreSource } from "../../utils/embeddings-load.js";
 import type { RegistryPageSource } from "../../utils/page-registry.js";
@@ -385,6 +386,30 @@ export interface PageSeams {
   sink?: PageSink;
   /** Remove a page from the row store instead of unlinking a file. */
   remover?: PageRemover;
+  /**
+   * Record a REMOVAL, so a page that went with its source is distinguishable from one
+   * that never existed.
+   *
+   * Resolved beside the remover and never without it: a record with no removal would
+   * claim a page was deleted that is still there, and a removal with no record is the
+   * state this ledger exists to make impossible.
+   */
+  removalLedger?: PageRemovalLedger;
+  /**
+   * Name the identities this Stack holds a RETRACTION MARK for.
+   *
+   * The removal pass needs it to decide BY CAUSE: a page whose last owner is one of these
+   * identities is deleted, and a page whose last owner merely vanished (`rm`, `mv`, a
+   * selection change, a deleted row) is marked. Those causes reach the compiler looking
+   * identical — one `{ file, status: "deleted" }` bucket entry each — so the retraction fact
+   * has to be read from where it is recorded rather than inferred from the bucket.
+   *
+   * ABSENT on the file backend, and that is the truthful answer rather than an empty set: a
+   * file-backed project has no `wiki.source_documents` row and no retraction route, so it has
+   * no retracted identities at all and nothing it can retract. A run that cannot name one must
+   * not delete, which is why this is a capability and not a boolean defaulting to removal.
+   */
+  retractedSources?: RetractedSourceReader;
   /** Enumerate concept pages for link RESOLUTION (a different shape than `scan`). */
   resolver?: ResolverPageSource;
   /**
@@ -429,6 +454,22 @@ export interface PageSeams {
 }
 
 /**
+ * The identities a Stack has RETRACTED, as the removal pass asks for them.
+ *
+ * One read per compile rather than one per deleted identity: `listSourceDocumentStates`
+ * answers for the whole Stack in one statement, and a per-identity query would be N round
+ * trips to answer a question that is already a set.
+ */
+export interface RetractedSourceReader {
+  /**
+   * Every identity this Stack holds a retraction mark for.
+   *
+   * @returns A set of identities; empty when this Stack has retracted nothing.
+   */
+  list(): Promise<ReadonlySet<string>>;
+}
+
+/**
  * Resolve the page seams this run should use.
  *
  * @param db - The run's database handle.
@@ -455,10 +496,40 @@ export function resolvePageSeams(
     scan: createPageScanSource(db, resolved.stackId),
     sink: createPageWriteSink(db as never, resolved.stackId),
     remover: createPageRemoveSink(db as never, resolved.stackId),
+    removalLedger: createRemovedPageSink(db as never, resolved.stackId),
+    retractedSources: createRetractedSourceReader(db as never, resolved.stackId),
     resolver: createResolverPageSource(db as never, resolved.stackId),
     transaction: createPageBatchTransaction(db as never, resolved.stackId),
     curatedLinks: createRowCuratedLinkStore(db as never, resolved.stackId),
     categories: createRowCategoryStore(db as never, resolved.stackId),
+  };
+}
+
+/**
+ * Build the reader that names this Stack's retracted identities.
+ *
+ * Reuses {@link listSourceDocumentStates} — the read that already answers "which stored rows
+ * does this Stack hold, and which of them is marked" — instead of adding a statement of its own,
+ * so the set the compile deletes on cannot disagree with the set the status read reports.
+ *
+ * Only `retracted` entries become members: a `live` row is still a source, and an identity with
+ * no row at all is not retracted — it is ABSENT, which is the other cause and must keep marking.
+ *
+ * Typed `PageStoreHandle` and narrowed at the call, like the sink and the ledger beside it: this
+ * file must not name a pooled-handle type its DTS graph cannot resolve.
+ *
+ * @param db - The run's database handle.
+ * @param stackId - The tenant to read the marks for.
+ * @returns The reader the removal pass asks for the set.
+ */
+function createRetractedSourceReader(db: PageStoreHandle, stackId: string): RetractedSourceReader {
+  return {
+    list: async () => {
+      const entries = await listSourceDocumentStates(db as never, stackId);
+      return new Set(
+        entries.filter((entry) => entry.state === "retracted").map((entry) => entry.identity),
+      );
+    },
   };
 }
 
@@ -606,7 +677,7 @@ function rowBackedCategoryStore(seams: PageSeams): CategoryStorePort {
  * ONE function so the seven read-only callers do not each repeat the
  * stack-check / open-handle / close-handle dance. Lives here rather than in
  * `wiki-state-source.ts` because that module is reachable from the compile path,
- * which must not pull the dimensions database into its graph — the same rule that
+ * which must not pull the dimensions database into its graph -- the same rule that
  * governs every other seam in this file.
  *
  * @param root - Project root, used only by the file backend.
@@ -625,6 +696,39 @@ export async function readStateClassifiedFor(
   const dimensionsDb = createDimensionsDatabase(env);
   try {
     return await readStateClassifiedFromRows(dimensionsDb.db, resolved.stackId);
+  } finally {
+    await dimensionsDb.close();
+  }
+}
+
+/**
+ * Read this Stack's REMOVED-PAGES ledger, when there is a Stack to read it from.
+ *
+ * The read half of the removal record, and the reason it lives here rather than in
+ * `status/collect.ts`: the status read must not learn how to open a database, exactly
+ * as it must not learn how to read pages. Every backend decision in this codebase is
+ * settled in one place, and a second opinion about "is this a Stack" is how two
+ * answers to one question start disagreeing.
+ *
+ * `undefined` means "this project keeps no ledger", which is the truthful answer for
+ * the file backend: a page removed there is unlinked and nothing durable records it,
+ * because the file backend has no database to record it in. Returning `[]` instead
+ * would spell the different and false claim "this Stack has removed no page".
+ *
+ * @param env - Environment to read the Stack from; defaults to `process.env`.
+ * @param authority - The Stack this run already resolved; omitted, this call resolves
+ *   one from `env`.
+ * @returns The recorded removals, or `undefined` when there is no ledger to read.
+ */
+export async function readRemovedPagesFor(
+  env: NodeJS.ProcessEnv = process.env,
+  authority?: StackAuthority,
+): Promise<RemovedPageEntry[] | undefined> {
+  const resolved = await authorityFor(env, authority);
+  if (resolved.kind === "file") return undefined;
+  const dimensionsDb = createDimensionsDatabase(env);
+  try {
+    return await listRemovedPages(dimensionsDb.db, resolved.stackId);
   } finally {
     await dimensionsDb.close();
   }

@@ -44,6 +44,7 @@ import {
   markOrphaned,
   orphanSupersededAliasPages,
   orphanUnownedFrozenPages,
+  removeRetractedSourcePages,
 } from "./orphan.js";
 import { linkGateOptions, resolveAndApplyLinks } from "./resolver.js";
 import type { LinkGateOptions } from "./resolver.js";
@@ -1247,7 +1248,10 @@ async function runCompilePipeline(
   // after it can only find `undefined`, which is how graph retirement went two
   // verifiers without retiring a single source.
   const retiredIdentities = deletedSourceIdentities(state, buckets.deleted);
-  await markDeletedAsOrphaned(root, buckets.deleted, draft, seams);
+  // The slugs this run REMOVED, returned by the removal itself: the reconciliation job's
+  // terminal message has to name them, and a later re-read of the corpus could not tell this
+  // run's removals from an earlier run's.
+  const orphanedPages = await reconcileDeletedSources(root, buckets.deleted, draft, seams);
   // Graph retirement reuses the identities captured above rather than re-reading the
   // state the orphaning just deleted them from.
   forgetErrors.push(
@@ -1332,7 +1336,8 @@ async function runCompilePipeline(
   };
   await logCompile(root, buckets, reportGeneration, existingIds, stackEnv);
   verbose(`compile finished in ${Date.now() - startMs} ms`);
-  return summarizeCompile(buckets, reportGeneration, canonicalExtractions, options, forgetErrors);
+  return summarizeCompile(
+    buckets, reportGeneration, canonicalExtractions, options, forgetErrors, orphanedPages);
 }
 
 /**
@@ -1424,17 +1429,70 @@ function augmentWithAffectedSources(changes: SourceChange[], affected: string[])
   }
 }
 
-/** Mark wiki pages owned solely by deleted sources as orphaned. */
-async function markDeletedAsOrphaned(
+/**
+ * Reconcile the pages of deleted sources, splitting the action BY CAUSE.
+ *
+ * THE SPLIT IS BY CAUSE, NOT BY A FLAG, and not by backend:
+ *
+ *   - the source's identity is RETRACTED (a Stack recorded the retraction) → the pages it
+ *     exclusively owned are REMOVED and each removal is recorded;
+ *   - the source VANISHED ANY OTHER WAY — `rm`, `mv`, a selection change, a deleted row — → the
+ *     pages are MARKED (`orphaned: true`), exactly as they were before the retraction work
+ *     began.
+ *
+ * WHY THE CAUSE HAS TO BE READ RATHER THAN INFERRED. Every one of those causes reaches this
+ * point as the same entry in `buckets.deleted` — `{ file, status: "deleted" }`, with a `reason`
+ * only for `deselected` (`hasher.ts:172`-`:195`) — so the bucket cannot tell a retraction from a
+ * rename, and a removal keyed on it destroys pages for an `rm` that nobody decided anything
+ * about. `seams.retractedSources` is the recorded fact, and its ABSENCE (the file backend, which
+ * has no `wiki.source_documents` row and no retraction route) means no identity can be retracted,
+ * so nothing is removed there.
+ *
+ * ONLY REMOVALS ARE RETURNED. The caller publishes this list as the run's own account of what it
+ * removed, so a marked page must not appear in it: a mark is not a removal, and the terminal
+ * message of the retraction job reads this list literally.
+ *
+ * @param root - Project root directory.
+ * @param deleted - The run's deleted bucket, in change order.
+ * @param draft - In-memory compile state the removal/mark pass reads and mutates.
+ * @param seams - This run's page seams; empty for the file backend.
+ * @returns The slugs REMOVED this run, in removal order. Marked slugs are not included.
+ */
+async function reconcileDeletedSources(
   root: string,
   deleted: SourceChange[],
   draft: CompileStateDraft,
   seams: PageSeams = {},
-): Promise<void> {
+): Promise<readonly string[]> {
+  const retracted = await retractedIdentitiesOf(seams);
+  const removed: string[] = [];
   for (const del of deleted) {
-    await markOrphaned(
-      root, del.file, draft, seams.content, seams.sink, seams.remover, seams.transaction);
+    if (retracted.has(del.file)) {
+      removed.push(...(await removeRetractedSourcePages(
+        root, del.file, draft, seams.content, seams.sink, seams.remover,
+        seams.transaction, seams.removalLedger)));
+      continue;
+    }
+    await markOrphaned(root, del.file, draft, seams.content, seams.sink, seams.remover,
+      seams.transaction);
   }
+  return removed;
+}
+
+/**
+ * The identities this run may REMOVE pages for: the ones a Stack has marked retracted.
+ *
+ * Read ONCE per compile, before any orphaning, and empty when the seam cannot answer. An empty
+ * set is the file backend's truthful answer — it has no retraction concept at all — and it is
+ * also what a Stack that has retracted nothing answers, so the code path for "cannot name a
+ * retraction" is the same as "there is none", and both mean MARK.
+ *
+ * @param seams - This run's page seams.
+ * @returns The retracted identities, or an empty set when this run cannot name any.
+ */
+async function retractedIdentitiesOf(seams: PageSeams): Promise<ReadonlySet<string>> {
+  if (seams.retractedSources === undefined) return new Set<string>();
+  return await seams.retractedSources.list();
 }
 
 /**
@@ -1525,7 +1583,7 @@ async function graphRetirementDimensions(
  *
  * WHY THIS IS ITS OWN STEP, AND WHY IT RUNS BEFORE ORPHANING. `state` is the LIVE
  * object `draft.read()` returns — `compile-state-draft.ts:73`, "returns the LIVE
- * internal reference, not a copy" — and `markDeletedAsOrphaned` empties exactly these
+ * internal reference, not a copy" — and `reconcileDeletedSources` empties exactly these
  * entries via `draft.removeSource(...)` → `removeSourceFrom` →
  * `delete state.sources[...]` (`utils/state.ts:274`). An identity read AFTER that call
  * therefore always misses: if the entry existed, orphaning just deleted it; if it did
@@ -1572,7 +1630,7 @@ function deletedSourceIdentities(
  * document, chunks, entities, and contributions in Postgres forever, so the graph
  * kept answering with text the project no longer had.
  *
- * The wiki is skipped because it owns its own removal story (`markDeletedAsOrphaned`
+ * The wiki is skipped because it owns its own removal story (`reconcileDeletedSources`
  * preserves pages other sources still support); retiring here too would duplicate
  * that decision in a second place.
  *

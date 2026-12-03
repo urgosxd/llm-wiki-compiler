@@ -28,9 +28,10 @@ import {
 } from "../../pages/list.js";
 import { parseFrontmatter } from "../../utils/markdown.js";
 import { deleteStoredPage, getStoredPage, listStoredPages, upsertStoredPage } from "./page-store.js";
+import { recordRemovedPage, type RemovedPageRecord } from "./removed-pages-store.js";
 import { stringList } from "./page-string-list.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
-import type { PageRemover } from "../../trust/page-apply.js";
+import type { PageRemovalLedger, PageRemover } from "../../trust/page-apply.js";
 
 /**
  * Where compiled pages are written.
@@ -115,6 +116,34 @@ export function createPageRemoveSink(db: DatabaseHandle, stackId: string): PageR
       db, stackId, request.directory as PageDirectory, request.slug,
       activePageBatchTransaction(),
     );
+  };
+}
+
+/**
+ * Build a row-writing REMOVAL LEDGER for one Stack.
+ *
+ * The record half of {@link createPageRemoveSink}, supplied together with it by the
+ * same seam (`resolvePageSeams`), because a removal that leaves no record is the
+ * defect this pair closes: the page is gone and nothing can say it was ever there.
+ *
+ * It joins the ambient batch transaction for the same reason the remover does. The
+ * delete and the record must commit together, or a crash between them leaves a page
+ * removed with no evidence it existed -- exactly the state the ledger exists to make
+ * impossible.
+ *
+ * @param db - The database handle.
+ * @param stackId - Stack that owns these pages.
+ * @returns A ledger writer the compiler can call beside its remover.
+ */
+export function createRemovedPageSink(db: DatabaseHandle, stackId: string): PageRemovalLedger {
+  return async (request) => {
+    const record: RemovedPageRecord = {
+      pageDirectory: request.directory as PageDirectory,
+      slug: request.slug,
+      sourceIdentity: request.sourceIdentity,
+      reason: request.reason,
+    };
+    await recordRemovedPage(db, stackId, record, activePageBatchTransaction());
   };
 }
 

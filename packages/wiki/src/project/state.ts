@@ -70,7 +70,27 @@ export interface ProjectState {
   hasWikiDir: boolean;
   hasInternalDir: boolean;
   sourceCount: number;
-  conceptCount: number;
+  /**
+   * Markdown FILES under `wiki/concepts` on disk — a file count, not a page population.
+   *
+   * It was named `conceptCount` and read as the wiki's page count, which it never measured: it
+   * counts every `.md` entry in that directory, unconditionally and without consulting a row, so a
+   * file that outlived its record is counted as a page. Both directions of that gap are real and
+   * neither is this field's to fix:
+   *
+   * - A Stack-backed project keeps its pages in `wiki.pages` rows and writes no artifact at all, so
+   *   this is ZERO there while pages exist. Everything derived from it — the `index-missing` and
+   *   `sources-not-compiled` warnings, and the `wiki-ready` classification — is then answering about
+   *   files rather than about the wiki. That product decision (a row-backed project-state read) is
+   *   recorded as open in `odd/tasks/test-alignment.md`, not taken here.
+   * - A leftover `.md` whose row is gone — the state a project migrated off the file backend is in —
+   *   IS counted here, as if it were a page.
+   *
+   * After the retraction change this can no longer arise FROM a retraction on a file-backed project:
+   * that backend has no retraction concept, never deletes a page, and marks instead, so the file and
+   * the page cannot diverge there. What remains is the two cases above, which is what the name says.
+   */
+  conceptFiles: number;
   pendingCandidates: number;
   hasIndex: boolean;
   lint: LintCacheStatus;
@@ -114,7 +134,7 @@ function brokenProjectState(root: string): ProjectState {
     hasWikiDir: false,
     hasInternalDir: false,
     sourceCount: 0,
-    conceptCount: 0,
+    conceptFiles: 0,
     pendingCandidates: 0,
     hasIndex: false,
     lint: { present: false, entry: null },
@@ -139,7 +159,8 @@ interface DirPresence {
 /** Raw page counts surfaced into ProjectState; computed in one pass to keep collectProjectState short. */
 interface PageCounts {
   sourceCount: number;
-  conceptCount: number;
+  /** Markdown files under `wiki/concepts`, not pages — see {@link ProjectState.conceptFiles}. */
+  conceptFiles: number;
   pendingCandidates: number;
   hasIndex: boolean;
 }
@@ -166,13 +187,13 @@ async function collectPageCounts(
   dirs: DirPresence,
   env: NodeJS.ProcessEnv,
 ): Promise<PageCounts> {
-  const [sources, conceptCount, pendingCandidates, hasIndex] = await Promise.all([
+  const [sources, conceptFiles, pendingCandidates, hasIndex] = await Promise.all([
     listSelectedSourceFiles(root),
     dirs.hasWikiDir ? countMarkdownFiles(path.join(root, CONCEPTS_DIR)) : 0,
     dirs.hasInternalDir ? safeCountCandidates(root, env) : 0,
     dirs.hasWikiDir ? isFile(path.join(root, INDEX_FILE)) : false,
   ]);
-  return { sourceCount: sources.length, conceptCount, pendingCandidates, hasIndex };
+  return { sourceCount: sources.length, conceptFiles, pendingCandidates, hasIndex };
 }
 
 /** Read directory mtimes only when the directories exist; absent dirs report null. */
@@ -305,8 +326,12 @@ function appendStructuralWarnings(
   dirs: DirPresence,
   counts: PageCounts,
 ): void {
-  const hasPages = counts.conceptCount > 0;
-  if (hasPages && !counts.hasIndex) {
+  // A FILE count, so the two warnings below speak about `wiki/concepts` artifacts and not about
+  // `wiki.pages` rows. Naming it `hasPages` is what let a Stack-backed project be told no pages
+  // existed while they sat in rows; the row-backed read this would need is an open decision
+  // (`odd/tasks/test-alignment.md`), and this rename does not take it.
+  const hasPageFiles = counts.conceptFiles > 0;
+  if (hasPageFiles && !counts.hasIndex) {
     warnings.push({
       code: "index-missing",
       message: "wiki/index.md is missing even though pages exist.",
@@ -318,7 +343,7 @@ function appendStructuralWarnings(
       message: `${counts.pendingCandidates} generated candidate${counts.pendingCandidates === 1 ? "" : "s"} waiting for review.`,
     });
   }
-  if (dirs.hasSourcesDir && counts.sourceCount > 0 && !hasPages) {
+  if (dirs.hasSourcesDir && counts.sourceCount > 0 && !hasPageFiles) {
     warnings.push({
       code: "sources-not-compiled",
       message: "Sources exist but no wiki pages were found. Call the MCP tool `compile_wiki`.",
@@ -420,7 +445,12 @@ async function safeMtime(target: string): Promise<number | null> {
   }
 }
 
-/** Count `.md` files in a directory; 0 for missing dirs or any other error. */
+/**
+ * Count `.md` files in a directory; 0 for missing dirs or any other error.
+ *
+ * UNCONDITIONAL by design: it opens nothing, checks no record, and cannot tell a page artifact from
+ * a stale file, which is why its result is published as `conceptFiles` rather than as a page count.
+ */
 async function countMarkdownFiles(dir: string): Promise<number> {
   try {
     const entries = await readdir(dir, { withFileTypes: true });

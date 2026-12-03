@@ -24,7 +24,13 @@
  */
 
 import type { TimedStage } from "../../../utils/stage-timing.js";
-import type { CompileProgressReporter, CompileStage, JobProgress } from "./types.js";
+import type { JobRegistry } from "./registry.js";
+import type {
+  CompileProgressReporter,
+  CompileStage,
+  IngestJobObserver,
+  JobProgress,
+} from "./types.js";
 
 /**
  * Every compile stage a job can report, keyed by the timing stage it comes from.
@@ -110,4 +116,95 @@ export function reportCompileProgress(
   }
   const progress: JobProgress = { completed: Math.min(completed, total), total };
   reporter.progress(progress);
+}
+
+/** Swallow an observer call's failure; a status bug must not fail the compile. */
+export function guarded(work: () => void): void {
+  try {
+    work();
+  } catch {
+    // Deliberately swallowed, for the reason `run.ts` keeps the same guard: the job row REPORTS a
+    // run, so a job-store fault must never turn a completed compile into a failed one.
+  }
+}
+
+/**
+ * Build the reporter that writes a compile's stage, progress and detail into its job row.
+ *
+ * ONE construction for every caller: the ingest run (`run.ts`) and a run with no ingest half (the
+ * reconciliation compile a `DELETE` enqueues) differ only in whether each stage is ALSO echoed onto
+ * a dimension's own entry, which is what `onStage` decides. Two copies of this object is how the
+ * reconciliation path ended up writing a stage nothing measured.
+ *
+ * @param registry - Store the job lives in.
+ * @param jobId - Identity of the job being reported.
+ * @param clock - The run's clock, injected so a caller can pin timestamps.
+ * @param onStage - Extra publish for each stage, for a run that also tracks a dimension's compile.
+ * @returns The reporter the pipeline's `timeStage` boundaries write through.
+ */
+export function compileReporterFor(
+  registry: JobRegistry,
+  jobId: string,
+  clock: () => Date,
+  onStage?: (stage: CompileStage) => void,
+): CompileProgressReporter {
+  return {
+    stage(stage) {
+      guarded(() => registry.patchCompile(jobId, { status: "running", stage }, clock()));
+      onStage?.(stage);
+    },
+    progress(progress) {
+      guarded(() => registry.patchCompile(jobId, { progress }, clock()));
+    },
+    detail(detail) {
+      // `undefined` DELETES the field, which is how a cleared detail becomes absent rather than
+      // empty; same rule the run's own reporter has always had.
+      guarded(() => registry.patchCompile(jobId, { detail: detail ?? undefined }, clock()));
+    },
+  };
+}
+
+/** The nothing-call these empty channels answer with; see {@link compileOnlyObserver}. */
+const noop = (): void => undefined;
+
+/**
+ * Build the observer bundle a COMPILE-ONLY run speaks through.
+ *
+ * ## Why this exists beside `run.ts`'s own bundle
+ *
+ * `runIngestJob` fills five channels because it runs an ingest, each dimension's own compile phase,
+ * that phase's lint and a transaction with attempts. The reconciliation compile a `DELETE` enqueues
+ * is not that run: it ingests nothing, opens no transaction and is followed by no lint, so four of
+ * the five channels carry nothing. What it DOES have is a compile, and the pipeline reads exactly
+ * that one (`compiler/index.ts` reads `options.jobObserver?.compile` and nothing else from the
+ * bundle), so the reporter assembled here is the same construction `run.ts` uses, on the channel
+ * that matters.
+ *
+ * ## Why the absence of this bundle was a defect
+ *
+ * `reportCompileStage` returns at once when the reporter is `undefined`, so a caller that passed no
+ * observer left `stage` at the value the job was CREATED with. A finished run then reported
+ * `stage=detect_changes` — the stage of a step it had already completed — beside a message claiming
+ * it had reconciled the wiki. The stage a job reports has to be one the run reached, which is only
+ * possible if the run reports.
+ *
+ * @param registry - Store the job lives in.
+ * @param jobId - Identity of the job being reported.
+ * @param clock - The run's clock, injected so a caller can pin timestamps.
+ * @returns The bundle, with only the compile channel carrying anything.
+ */
+export function compileOnlyObserver(
+  registry: JobRegistry,
+  jobId: string,
+  clock: () => Date,
+): IngestJobObserver {
+  return {
+    // The four empty channels are EMPTY BY FACT, not by omission: this run has no ingest stage, no
+    // dimension-owned compile phase to settle, no lint to trigger, and no transaction attempt.
+    ingest: { stage: noop },
+    compile: compileReporterFor(registry, jobId, clock),
+    dimensionCompile: { started: noop, stage: noop, settled: noop },
+    dimensionLint: { triggered: noop, running: noop, arrived: noop, skipped: noop },
+    attempts: { attemptStarted: noop, attemptSettled: noop },
+  };
 }

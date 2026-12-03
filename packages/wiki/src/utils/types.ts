@@ -207,6 +207,30 @@ export interface CompileResult {
    * discriminator.
    */
   busy?: true;
+  /**
+   * The pages this run REMOVED, by slug, in the order it removed them.
+   *
+   * PRESENT only when the run removed at least one: a compile that detected no deleted source, or
+   * whose deleted source owned no page exclusively, or whose deleted source was not a RETRACTED
+   * identity, omits the field entirely, so a caller can tell "removed nothing" from "removed these"
+   * by key presence and never by an empty array.
+   *
+   * Why it is a member of the result rather than a log line: the terminal message of the
+   * delete-triggered compile has to NAME what that run did, and a run that removed a page must not
+   * be able to emit the same sentence as a run that removed none. These slugs are the run's own
+   * record of the removal — not a re-read of the corpus afterwards, which could attribute another
+   * run's page to this one.
+   *
+   * REMOVALS ONLY, and the field name predates that. It carried the MARKED slugs before the
+   * retraction decision narrowed the action by cause; the mark path now (`markOrphaned`,
+   * `compiler/orphan.ts`) reports nothing here at all, and only `removeRetractedSourcePages` fills
+   * it. A marked page still EXISTS, so it is not one of these slugs, and a reader that needs the
+   * marked population asks the status read's own `orphanedPages` (`src/status/collect.ts`), which is
+   * the surface that carries it. On a file-backed project this field is always absent: retraction
+   * exists only as a Stack row (`wiki.source_documents.retracted_at`), so that backend marks every
+   * cause and removes none.
+   */
+  orphanedPages?: readonly string[];
 }
 
 /** Optional behaviour controls for the compile pipeline. */

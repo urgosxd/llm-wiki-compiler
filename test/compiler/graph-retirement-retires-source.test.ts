@@ -15,7 +15,7 @@
  * `const state = draft.read()` (`packages/wiki/src/compiler/index.ts:1149`), and
  * `CompileStateDraft.read()` returns the LIVE internal reference rather than a copy
  * (`packages/wiki/src/compiler/compile-state-draft.ts:73`, the docstring of `read()`,
- * whose own words say so). `markDeletedAsOrphaned` then mutates that same object through
+ * whose own words say so). `reconcileDeletedSources` then mutates that same object through
  * `draft.removeSource(...)` → `removeSourceFrom` (`packages/wiki/src/utils/state.ts:274`,
  * `delete state.sources[...]`). `forgetDeletedSources` used to receive that same
  * object and read `state.sources[change.file]?.source` AFTER the delete, so the
@@ -51,7 +51,7 @@
  * `Object.keys(prevState.sources)` (`packages/wiki/src/compiler/hasher.ts:174` for
  * rows, `:191` for files), so every deletion the pipeline sees names a key that
  * existed when change detection ran, and nothing between that point and
- * `markDeletedAsOrphaned` removes it, because the only removal is
+ * `reconcileDeletedSources` removes it, because the only removal is
  * `orphan.ts:72`'s `draft.removeSource(...)` and it runs AFTER the capture. C3
  * therefore covers the nearest reachable analogue instead of faking the unreachable
  * one.

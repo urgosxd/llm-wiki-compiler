@@ -740,3 +740,52 @@ create policy tenant_isolation on wiki.compile_config
     with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
 grant select, insert, update, delete on wiki.compile_config to llmwiki_app;
+
+-- ============================================================
+-- wiki.removed_pages — the ledger of pages removed with their source
+--
+-- ## Why this table exists
+--
+-- A page that vanished because its last owning source was retracted, and a page
+-- that was never compiled, must not look identical from any surface. Before this
+-- table both were simply "no `wiki.pages` row": the only surviving evidence of the
+-- removal was the compile's terminal message, which is a log line rather than a
+-- record -- the defect this table fixes.
+--
+-- ## One row per removed page, keyed by the page's own identity
+--
+-- The primary key is `(stack_id, page_directory, slug)`, so a page that is
+-- compiled again and removed again can never accumulate two rows: the second
+-- removal UPDATES the record instead of appending one. A retraction that removes
+-- nothing writes nothing, so the ledger never invents a fact about a page nobody
+-- removed.
+--
+-- ## No foreign key to `wiki.pages`, deliberately
+--
+-- The page row is GONE by the time this record is read, and a reference to it
+-- would make the record die with the row it exists to outlive.
+-- ============================================================
+create table if not exists wiki.removed_pages (
+    stack_id        uuid        not null references public.stacks(id) on delete cascade,
+    page_directory  text        not null check (page_directory in ('concepts')),
+    slug            text        not null,
+    -- The identity whose retraction left the page ownerless: the `state.sources`
+    -- key, which on a Stack-backed run is the retracted document's `storage_path`.
+    source_identity text        not null,
+    -- Why it went, in the words the compile logs (`source deleted`).
+    reason          text        not null,
+    -- When the removal happened. Not the source's own retraction instant: the page
+    -- can be removed by a later run than the one that retracted the source.
+    removed_at      timestamptz not null default now(),
+    primary key (stack_id, page_directory, slug)
+);
+
+alter table wiki.removed_pages enable row level security;
+alter table wiki.removed_pages force row level security;
+
+drop policy if exists tenant_isolation on wiki.removed_pages;
+create policy tenant_isolation on wiki.removed_pages
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+grant select, insert, update, delete on wiki.removed_pages to llmwiki_app;

@@ -224,6 +224,16 @@ readonly SCHEMA_FILES=(
   # Alters `wiki.embedding_store_meta`, so it must follow the file that creates it.
   "packages/wiki/src/dimensions/wiki/migration_wiki_embedding_store_inputs.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_jobs.sql"
+  # The ledger of pages removed with their source. A new TABLE that references
+  # `public.stacks` (created by the KG schema, first above) and grants to
+  # `llmwiki_app` (created by the tenancy migration, earlier), so it needs both and
+  # depends on nothing else. Registered rather than mirrored-only because an operator
+  # file the runner never applies is a deployment that silently misses the table --
+  # and it is ALSO mirrored into `wiki/schema.sql`, which is what a fresh volume
+  # actually executes. The two copies are compared by
+  # `test/dimensions/db-parity-migration.test.ts`: a table that only the fresh install
+  # reaches is precisely the drift that suite exists to catch.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_removed_pages.sql"
   # Last on purpose. It alters `wiki.pages` and creates three tables whose foreign keys
   # reach `public.stacks`, so it needs both the KG schema (first in this list) and
   # `wiki/schema.sql` to have run. Nothing after it depends on it, and its `if not exists`
@@ -301,6 +311,10 @@ readonly REQUIRED_TENANT_TABLES=(
   "wiki.page_chunk_embeddings"
   "wiki.page_embeddings"
   "wiki.pages"
+  # What a retraction removed and what it left, so a page that went with its source is
+  # never confused with a page that was never compiled. Absent from this list, `--check`
+  # could never fail on it, whatever its row-level security said.
+  "wiki.removed_pages"
   "wiki.source_documents"
   "wiki.source_compile_state"
   # The fenced blocks captured from each source before the chunker alters them. Rows are one

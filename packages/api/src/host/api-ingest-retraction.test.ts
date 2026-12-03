@@ -29,7 +29,7 @@
 // `process.env` at import time, so the provider double has to be in place before anything reads it.
 import "../../../../test/dimensions/kg-runtime-provider-env.js";
 
-import { writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
@@ -54,6 +54,7 @@ import { startHost } from "./server.js";
 import type { HostHandle } from "./server.js";
 import { scratchProjectRoot } from "../../../../test/fixtures/host-scratch.js";
 import { useStackEnv } from "../../../../test/fixtures/stack-env.js";
+import { buildServer, callTool } from "../../../../test/fixtures/mcp-test-env.js";
 import {
   conceptResponse,
   stubOwnerClosureProvider,
@@ -518,23 +519,71 @@ async function getPages(world: World): Promise<Record<string, unknown>> {
   return (await res.json()) as Record<string, unknown>;
 }
 
-describe("the wiki half of a retraction: a mark, never a deletion", () => {
-  it("keeps the page its source alone owned, and marks its frontmatter orphaned", async () => {
+describe("the wiki half of a retraction: the page its source alone owned is DELETED", () => {
+  it("removes it from the listing, the by-slug read, the row store and the disk", async () => {
     await withWorld(async (world) => {
-      // Non-vacuity on the same instrument: the page exists, UNMARKED, before the retraction.
+      // Non-vacuity on the same instruments: the page exists, UNMARKED, before the retraction.
       const before = await servedPages(world);
       expect(before.some((page) => page.slug === CONCEPT_SLUG)).toBe(true);
       expect(before.find((page) => page.slug === CONCEPT_SLUG)?.frontmatter["orphaned"]).not.toBe(true);
+      const rowsBefore = await pageRowCount(world);
+      expect(rowsBefore).toBeGreaterThan(0);
 
       expectRemoval(await retract(world, world.source), world.source);
 
-      // Mark, never delete: the page the retracted source alone owned is still served.
+      // Deleted, never marked: gone from the listing a client reads...
       const served = ((await getPages(world))["pages"] ?? []) as readonly { slug: string }[];
-      expect(served.map((page) => page.slug)).toContain(CONCEPT_SLUG);
-
-      const marked = (await servedPages(world)).find((page) => page.slug === CONCEPT_SLUG);
-      if (marked === undefined) throw new Error("a retraction DELETED the page it must only mark");
-      expect(marked.frontmatter["orphaned"]).toBe(true);
+      expect(served.map((page) => page.slug)).not.toContain(CONCEPT_SLUG);
+      // ...from the compile's own page set, which is the snapshot the route builds...
+      expect((await servedPages(world)).some((page) => page.slug === CONCEPT_SLUG)).toBe(false);
+      // ...from the by-slug read, which no longer answers for it...
+      expect(await servedByReadPage(world)).toBe(false);
+      // ...and from the row store, which is the half a mark would have LEFT in place.
+      expect(await pageRowCount(world)).toBe(rowsBefore - 1);
+      expect(await artifactExists(world)).toBe(false);
     });
   });
 });
+
+/**
+ * How many `wiki.pages` rows the Stack holds.
+ *
+ * Read raw because NO public surface counts rows for a page that is gone: `/api/pages` lists what
+ * survives, which is the claim itself, so it cannot also measure the half that must have left.
+ *
+ * @param world - The world whose Stack to count.
+ */
+async function pageRowCount(world: World): Promise<number> {
+  const { db, close } = createDimensionsDatabase();
+  try {
+    const rows = await db.execute<{ n: number }>(
+      sql`select count(*)::int as n from wiki.pages where stack_id = ${world.stackId}`,
+    );
+    return rows[0]?.n ?? 0;
+  } finally {
+    await close();
+  }
+}
+
+/** Whether the page's `.md` artifact is on disk, checked rather than assumed (S1's second half). */
+async function artifactExists(world: World): Promise<boolean> {
+  try {
+    await stat(path.join(world.root, "wiki", "concepts", `${CONCEPT_SLUG}.md`));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `read_page` still serves the slug; a miss is the tool's own rejection naming it. */
+async function servedByReadPage(world: World): Promise<boolean> {
+  try {
+    await callTool(buildServer(world.root), "read_page", {
+      slug: CONCEPT_SLUG,
+      stackId: world.stackId,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}

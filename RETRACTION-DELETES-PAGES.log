@@ -1,0 +1,1127 @@
+# RETRACTION-DELETES-PAGES — literal readings, as they were obtained
+
+Feature document: `odd/tasks/retraction-deletes-its-pages.md`. Branch
+`feat/retraction-deletes-its-pages`, base `781f737f`.
+
+## T1 — feature document + test changes, RED observed
+
+Specs covered by this task's test edits: **S1, S2, S3, S5** (S4 is T3's literal evidence on a
+scratch stack; S6 is the scope line, honoured by NOT editing the frozen/unowned case).
+
+### RED, verbatim — the command the task named
+
+```
+$ corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-document-id-marks.test.ts packages/api/src/host/api-ingest-retraction.test.ts
+...
+[test-database] started pgvector/pgvector:pg16 container … ; schema replayed
+stage=embeddings status=succeeded message=Reconciled the wiki after the source was deleted: orphaned gamma.md. progress=null
+case-1-removes {"listing":[],"ledger":"retracted","orphaned":["gamma"],"slugs":["gamma"],"pageRows":[1,1],"artifact":[false,false],"removed":[],"removedCount":0,"readPage":{"served":false,"body":null}}
+stage=embeddings status=succeeded message=Nothing to mark: no page lost its last source, so the wiki already matched the removal. progress=null
+stage=embeddings status=succeeded message=Nothing to mark: no page lost its last source, so the wiki already matched the removal. progress=null
+case-2-marks {"orphaned":[],"slugs":["gamma"],"listing":[{"documentId":"0187aeb9-…","storagePath":"/tmp/…/by-id-marks-shared-ZunlLz/gamma.md","sourceIdentity":"/tmp/…/by-id-marks-shared-ZunlLz/gamma.md","state":"live"}],"ledger":"ingested","pageRows":[1,1],"removed":[],"removedCount":0}
+case-2-survivor-delete status=202 body={"deleted":"0187aeb9-…","jobId":"ing_01M8X99X5PFTXHS4ZYZDVEK3A8"}
+
+ Test Files  2 failed (2)
+      Tests  2 failed | 14 passed (16)
+```
+
+```
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  packages/api/src/host/api-ingest-retraction.test.ts > the wiki half of a retraction: the page its source alone owned is DELETED > removes it from the listing, the by-slug read, the row store and the disk
+AssertionError: expected [ 'informe', 'note' ] to not include 'informe'
+ ❯ packages/api/src/host/api-ingest-retraction.test.ts:536:51
+    534|       // Deleted, never marked: gone from the listing a client reads...
+    535|       const served = ((await getPages(world))["pages"] ?? []) as reado…
+    536|       expect(served.map((page) => page.slug)).not.toContain(CONCEPT_SL…
+       |                                                   ^
+    537|       // ...from the compile's own page set, which is the snapshot the…
+    538|       expect((await servedPages(world)).some((page) => page.slug === C…
+ ❯ withWorld packages/api/src/host/api-ingest-retraction.test.ts:258:5
+ ❯ packages/api/src/host/api-ingest-retraction.test.ts:524:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  packages/api/src/host/api-source-retraction-document-id-marks.test.ts > the id form's ledger, when it names the ONLY row on the path (S1, S3, S8) > deletes the page the source alone owned and leaves a record of the removal
+AssertionError: expected [ 'gamma' ] to not include 'gamma'
+ ❯ packages/api/src/host/api-source-retraction-document-id-marks.test.ts:302:29
+    300|     expect(after.listing).toEqual([]);
+    301|     expect(after.ledger).toBe("retracted");
+    302|     expect(after.slugs).not.toContain(SLUG);
+       |                             ^
+    303|     expect(after.orphaned).not.toContain(SLUG);
+    304|     expect(after.pageRows).toBe(before.pageRows - 1);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+```
+
+### RED, verbatim — the other two touched API files (run together, same reason)
+
+```
+$ corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-both-dimensions.test.ts packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts
+...
+ Test Files  2 failed (2)
+      Tests  2 failed | 3 passed (5)
+
+ FAIL  packages/api/src/host/api-source-retraction-both-dimensions.test.ts > the wiki dimension after a source is deleted (S1) > stops reporting the removed source as a live source
+AssertionError: expected [ 'alfa' ] to not include 'alfa'
+ ❯ packages/api/src/host/api-source-retraction-both-dimensions.test.ts:378:46
+    376|       // THE TOOL: A's page lost its last owner, so it is GONE — not m…
+    377|       // page, which still has one, is neither removed nor reported or…
+    378|       expect(after.status.orphanedPages).not.toContain(ALFA_SLUG);
+       |                                              ^
+ ❯ withBothSources packages/api/src/host/api-source-retraction-both-dimensions.test.ts:355:3
+ ❯ packages/api/src/host/api-source-retraction-both-dimensions.test.ts:369:5
+
+ FAIL  packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts > the terminal state of the compile a DELETE enqueues (S3, S5) > names the page the run removed, and reports a stage the run reached
+AssertionError: expected [ 'alfa' ] to not include 'alfa'
+ ❯ packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts:245:44
+    243|     // A (S5): the page derived from the retracted identity is REMOVED…
+    244|     // a marked page any more — the list this file used to require it …
+    245|     expect(await orphanedPages(world)).not.toContain(ALFA_SLUG);
+       |                                            ^
+```
+
+Every failure is the SAME claim failing for the same reason: at `781f737f` the page that lost its
+last owner is still a live row, so it is still served and still reported orphaned. None of the three
+fails for a harness reason.
+
+### Literal observations from the RED run that bound T2
+
+| what | before → after | reading |
+|------|----------------|---------|
+| `wiki.pages` rows (case 1) | `1 → 1` | the row survives the retraction today |
+| `.md` artifact (case 1) | `false → false` | **a Stack-backed compile writes NO page file**; the artifact half of S1 is a GUARD here, not a measurement of a file that existed. File-backed evidence belongs to the compile-level suites / T3's scratch stack |
+| `read_page` (case 1) | `{"served":false}` before and after | `read_page` already SKIPS orphaned pages (`wiki-read-tools.ts`, `readPageBySlug` → `if (page === null || page.orphaned) continue`), so this read does NOT discriminate mark from delete; the discriminating reads are `/api/pages`, the row count and `wiki_status` |
+| `wiki_status.removedPages` / `removedCount` | `[]` / `0` after a real removal | absent today: no field on `WikiStatus`, no `wiki.removed_pages` table |
+| terminal message (case 1) | `Reconciled the wiki after the source was deleted: orphaned gamma.md.` | must become `Removed 1 page whose last owner was deleted: gamma.md.` |
+| terminal message (never compiled) | `Nothing to mark: no page lost its last source, so the wiki already matched the removal.` | unchanged by these edits — **T2 must decide whether it survives verbatim**; if T2 rewords it, `api-source-retraction-reconciliation-claim.test.ts` (`NOTHING_RECONCILED`) and nothing else must follow |
+
+### Old assertion → new assertion, per test
+
+**`packages/api/src/host/api-source-retraction-document-id-marks.test.ts`**
+
+1. Test `"marks the source retracted and lets detection orphan the page it alone owned"` →
+   **`"deletes the page the source alone owned and leaves a record of the removal"`**
+   (describe `"the id form's ledger mark, when it names the ONLY row on the path (S6, S8)"` →
+   `"the id form's ledger, when it names the ONLY row on the path (S1, S3, S8)"`).
+   - `expect(after.orphaned).toContain(SLUG)` under `// … reported orphaned, still served (mark,
+     never delete).` → `expect(after.orphaned).not.toContain(SLUG)` (a removal leaves no mark).
+   - `expect(after.slugs).toContain(SLUG)` → `expect(after.slugs).not.toContain(SLUG)`.
+   - ADDED `expect(after.pageRows).toBe(before.pageRows - 1)` (`wiki.pages` count, raw read).
+   - ADDED `expect(after.artifact).toBe(false)` (guard; see the artifact row above).
+   - ADDED `expect(after.removedCount).toBeGreaterThanOrEqual(1)`,
+     `expect(after.removed.find(e => e.slug === SLUG)?.sourceIdentity).toBe(identity)`,
+     `expect(…?.removedAt).toMatch(/^\d{4}-\d\d-\d\dT/)` — S3's record on the named status read.
+   - ADDED non-vacuity `expect(before.removedCount).toBe(0)`.
+   - `expect(compile.message).toBe("Reconciled the wiki after the source was deleted: orphaned
+     gamma.md.")` → `expect(compile.message).toBe("Removed 1 page whose last owner was deleted:
+     gamma.md.")`.
+   - REMOVED `expect(compile.message).not.toBe(UNCONDITIONAL_CLAIM)`: strictly weaker than the exact
+     `toBe` above it, which already forbids that sentence.
+   - KEPT unchanged: `after.listing` empty, `after.ledger === "retracted"`, `status === "succeeded"`,
+     `progress === null`, `stage !== "detect_changes"`.
+
+2. NEW test `"leaves the removal count alone when the retracted source compiled no page"` (S3's
+   other half, the "removed with its source" vs "never existed" distinction): seeds a
+   `stack_documents` row and NOTHING ELSE, retracts it, and asserts
+   `before.slugs === []`, `after.removed === []`, `after.removedCount === before.removedCount`.
+   Passes today by construction (there is no ledger yet) and is what forbids an implementation that
+   records a removal it never made.
+   NOTE: an earlier draft of this case used `{ compile: false }` and failed its own non-vacuity
+   premise — the harness produced a `gamma` page anyway — so the case now uses a Stack in which
+   nothing was ever compiled, which is the honest form of "never compiled".
+
+3. Test `"keeps the survivor live and addressable, and discloses that nothing was marked"` — KEPT,
+   strengthened for S2:
+   - ADDED `const before = await readSurfaces(...)` + `beforeBytes = await readPageAnswer(...)`
+     with `expect(beforeBytes).toEqual({ served: true, body: expect.any(String) })` (non-vacuity).
+   - ADDED `expect(await readPageAnswer(world)).toEqual(beforeBytes)` — the survivor's served bytes,
+     byte-identical after the neighbour's removal (the row-backed equivalent of "same artifact
+     bytes", since a Stack-backed compile writes no file).
+   - ADDED `expect(after.pageRows).toBe(before.pageRows)`, `expect(after.removed).toEqual([])`,
+     `expect(after.removedCount).toBe(0)` — not deleted, and nothing recorded as removed.
+   - KEPT: `after.orphaned` does not contain the slug, `after.slugs` does, the `notCleaned` value,
+     the survivor's listing entry, `after.ledger === "ingested"`, the survivor's own `202`.
+
+**`packages/api/src/host/api-ingest-retraction.test.ts`**
+
+4. Describe `"the wiki half of a retraction: a mark, never a deletion"` →
+   **`"the wiki half of a retraction: the page its source alone owned is DELETED"`**; test
+   `"keeps the page its source alone owned, and marks its frontmatter orphaned"` →
+   **`"removes it from the listing, the by-slug read, the row store and the disk"`**.
+   - `expect(served.map(p => p.slug)).toContain(CONCEPT_SLUG)` → `.not.toContain(CONCEPT_SLUG)`.
+   - REMOVED `if (marked === undefined) throw new Error("a retraction DELETED the page it must only
+     mark")` — it inverted the contract.
+   - REMOVED `expect(marked.frontmatter["orphaned"]).toBe(true)` — there is no marked page to read;
+     its place is taken by the four removal reads below.
+   - KEPT `expect(before.some(p => p.slug === CONCEPT_SLUG)).toBe(true)` and
+     `expect(…frontmatter["orphaned"]).not.toBe(true)` as non-vacuity.
+   - ADDED `expect((await servedPages(world)).some(p => p.slug === CONCEPT_SLUG)).toBe(false)`,
+     `expect(await servedByReadPage(world)).toBe(false)` (new `read_page` probe),
+     `expect(await pageRowCount(world)).toBe(rowsBefore - 1)`,
+     `expect(await artifactExists(world)).toBe(false)` (guard: this world is row-backed).
+
+**`packages/api/src/host/api-source-retraction-both-dimensions.test.ts`**
+
+5. Test `"stops reporting the removed source as a live source"` (S1):
+   - `expect(after.status.orphanedPages).toContain(ALFA_SLUG)` → `.not.toContain(ALFA_SLUG)`.
+   - `expect(after.pageSlugs).toEqual(expect.arrayContaining([ALFA_SLUG]))` under `// Mark, never
+     delete: the page is still served` → `expect(after.pageSlugs).not.toContain(ALFA_SLUG)`.
+   - ADDED `expect(await artifactExists(world, ALFA_SLUG)).toBe(false)`.
+   - KEPT unchanged: `after.sources === [world.beta]`,
+     `orphanedPages` does not contain `BETA_SLUG`, `pages.total === before - 1`.
+   - The file header's "What it cannot reach (S6)" bullet said an ownerless page is KEPT and marked;
+     rewritten to state the removal this file now pins.
+
+**`packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`**
+
+6. Test `"names the page the run marked, and reports a stage the run reached"` →
+   **`"names the page the run removed, and reports a stage the run reached"`**.
+   - `expect(await orphanedPages(world)).toContain(ALFA_SLUG)` → `.not.toContain(ALFA_SLUG)`.
+   - `expect(compile.message).toBe("Reconciled the wiki after the source was deleted: orphaned
+     alfa.md.")` → `expect(compile.message).toBe("Removed 1 page whose last owner was deleted:
+     alfa.md.")` — the terminal wording T2 must produce, naming WHAT was removed.
+   - KEPT unchanged: `status === "succeeded"`, `progress === null`, `stage !== "detect_changes"`,
+     `message !== UNCONDITIONAL_CLAIM`, `message` contains the slug; and the whole of case 2
+     (`"claims no reconciliation when the run found nothing to reconcile"`, `orphanedPages === []`,
+     `message === NOTHING_RECONCILED`).
+   - Header paragraphs that described "the page the run marked" rewritten to the removal.
+
+**`test/compile-source-deletion-reconciliation.test.ts`** — **NOT TOUCHED, deliberately.**
+The frozen/unowned case at `:125` keeps `expect(page.meta.orphaned).toBe(true)`, unchanged (S6: the
+unowned-page population is outside this change). No case in that file descends from a retracted
+source: case 1's `shared-topic` keeps a live owner (`b.md`), case 3's page keeps `b.md` too, and
+case 2 is the frozen/unowned page. There was nothing to update and nothing was quietly weakened.
+
+### Findings for the parent (not fixed here — outside this task's edit surfaces)
+
+- `test/recursive-source-compile.test.ts:58` — `expect((await page("exclusive-topic")).meta.orphaned)
+  .toBe(true)` asserts the mark for a page whose ONLY owner was deselected, which is the same
+  `buckets.deleted` → `markDeletedAsOrphaned` population. Under T2 this page stops existing, so that
+  assertion (and the reselect check at `:66`) will need rewriting.
+- `test/compile-reroute-phases.test.ts:101` — `expect((await readConceptPage("beta"))
+  .includes("orphaned: true")).toBe(true)` with the comment "beta source is gone → its page is
+  orphaned": same population, will break. So will the H3 orphan-idempotency case at `:151-172`
+  (`readConceptPage("stale")` won't exist) and its `applySpy` call-count at `:105`.
+- Neither file is in T1's allowed edit surfaces, and nothing in them was touched.
+
+## T2 — the removal action, the ledger, the status read, focused GREEN
+
+Commit: ONE commit on `feat/retraction-deletes-its-pages`, base `781f737f`, no push. Its sha is in the
+T2 delivery report: the document records the branch tip rather than a literal, because a literal
+written into this same commit cannot survive its own amendment (`odd/tasks/by-id-delete-marks-ledger.md`
+uses the same convention for the same reason).
+
+Specs covered: **S1, S2, S3** (the action, the untouched survivor, the record), and **S5** through
+the two compile-path tests that asserted the mark. S4's scratch-stack evidence stays T3's.
+
+### What deletes what, and in what order
+
+| step | code | what it removes |
+|------|------|-----------------|
+| 1 | `packages/wiki/src/compiler/orphan.ts` → `markOrphaned` (`removalForOrphan`, `applyRemovalsLocked`) | one batch of `delete` page mutations for the slugs whose LAST owner was deleted; the shared-owner branch is still the untouched `continue` (S2) |
+| 2 | `applyRemovalsLocked` → `applyApprovedMutationsLocked` → `packages/wiki/src/trust/page-apply.ts:deletePageLocked` | the ROW through `pageRemover`; on a file backend, the journal pre-state + `unlink` |
+| 3 | `recordingRemover` (orphan.ts) → `packages/wiki/src/dimensions/wiki/page-write-sink.ts:createRemovedPageSink` → `removed-pages-store.ts:recordRemovedPage` | the LEDGER ROW, in the SAME transaction as step 2 (both join `activePageBatchTransaction()`) |
+| 4 | `unlinkRemovedArtifacts` (orphan.ts) | the ARTIFACT, only on the row backend (a remover never touches the filesystem); the file backend already unlinked inside the journal batch |
+
+ORDER: row, then artifact — and the intermediate state is not observable because **no named surface
+resolves an artifact that has no row**: `read_page`/`getPage` go through `createPageContentSource` →
+`getStoredPage` (`wiki.pages`), the listing through `createPageListingSource` → `listStoredPages`, the
+status scan through `createPageScanSource`, and the file branch is only chosen when no Stack is
+configured at all (`resolvePageSeams` returns `{}` for `file`). A file outliving its row is a file
+nothing lists, reads, searches or renders; a row outliving its file is a page that reads live and
+cannot render — so the opposite order is the observable one, which is why it was not chosen.
+
+### Literal evidence obtained here
+
+DB-backed, the ROW + the LEDGER + the terminal tuple (the API case T1 flipped):
+
+```
+stage=embeddings status=succeeded message=Removed 1 page whose last owner was deleted: gamma.md. progress=null
+case-1-removes {"listing":[],"ledger":"retracted","orphaned":[],"slugs":[],"pageRows":[1,0],
+"artifact":[false,false],"removed":[{"slug":"gamma","sourceIdentity":"/tmp/gpUxZ8wk/by-id-marks-sole-CCrnzS/gamma.md","removedAt":"2026-12-03T06:40:16.070390Z"}],
+"removedCount":1,"readPage":{"served":false,"body":null}}
+```
+
+`pageRows` `1 → 0` is the row half; `removedCount: 1` with the retracted identity and an ISO instant
+is S3's record read back from the named surface (`wiki_status` → `collectStatus`); `readPage` is the
+`read_page` MCP tool. A Stack-backed compile writes no `.md`, so `artifact` is a guard there, not a
+measurement — which is why the artifact half is measured where a page really is a file:
+
+```
+$ corepack pnpm exec vitest run test/recursive-source-compile.test.ts
+before-deselect {"ls":["c-only-topic.md","exclusive-topic.md","shared-topic.md"],"exclusiveTopicArtifact":true}
+after-deselect {"ls":["c-only-topic.md","shared-topic.md"],"exclusiveTopicArtifact":false,
+"survivorSlug":"c-only-topic","survivorBytesIdentical":true,"survivorBytes":"---\ntitle: C Only Topic\nsummary: Evidence summary.\nsources:\n  - c/notes.md\nkind: concept\ncreatedAt: \"2026-12-03T06:50:12.975Z\"\nupdatedAt: \"2026-12-03T06:50:12.975Z\"\ntags: []\naliases:\n  - c-only-topic\n  - COT\nmodelId: claude-sonnet-4-6\npromptVersion: v9\n---\n\nEvidence-based claim. ^[a/notes.md:1-2, b/notes.md:1-2]\n"}
+```
+
+`exclusive-topic.md` is GONE from the tree (before: present) and the S2 survivor's bytes are
+IDENTICAL. The survivor had to be a page the run does not regenerate: `shared-topic` is legitimately
+re-rendered when `a`'s contribution is withdrawn (`sources` and `updatedAt` change), so it is the
+wrong subject for a byte-identity claim, and the fixture now carries a third source that shares no
+concept with the others.
+
+### The empty population, and the sentence that must not claim a removal
+
+```
+stage=embeddings status=succeeded message=Nothing to mark: no page lost its last source, so the wiki already matched the removal. progress=null
+case-2-marks {"orphaned":[],"slugs":["gamma"],"listing":[…,"state":"live"],"ledger":"ingested","pageRows":[1,1],"removed":[],"removedCount":0}
+```
+
+`removed: []` / `removedCount: 0` after a survivor-only retraction is the ledger NOT inventing a
+fact, and `NOTHING_RECONCILED` is left verbatim: its only pin lives in
+`api-source-retraction-reconciliation-claim.test.ts`, outside T2's edit surfaces, so rewording the
+sentence and its pin has to happen together or not at all. It does not claim a removal occurred.
+
+### Test changes made by this task (old → new)
+
+| file | old assertion | new assertion |
+|------|---------------|---------------|
+| `test/recursive-source-compile.test.ts` | title "…without deleting files and recompiles on reselection" | "removes the page a deselected source alone produced, and rebuilds it on reselection" |
+| same | `expect((await page("exclusive-topic")).meta.orphaned).toBe(true)` | `expect(conceptPageExists("exclusive-topic")).toBe(false)` + the printed `before-deselect`/`after-deselect` literals above |
+| same | `Object.keys(state.sources).sort()` = `["a/notes.md","b/notes.md"]`, then `["b/notes.md"]` | adds `c/notes.md` to both lists (the fixture's third source) |
+| same | (no byte check) | `expect(survivorBytesAfter).toBe(survivorBytesBefore)` for `c-only-topic` |
+| same | `expect((await page("exclusive-topic")).meta.orphaned).not.toBe(true)` after reselection | kept, and preceded by `expect(conceptPageExists("exclusive-topic")).toBe(true)` |
+| `test/compile-reroute-phases.test.ts` | `expect((await readConceptPage("beta")).includes("orphaned: true")).toBe(true)` | `expect(existsSync(wiki/concepts/beta.md)).toBe(false)` |
+| same | `applySpy` on `applyCompilePageWritesLocked`, `>= 4` calls | `batchSpy` on `journal.openBatch`, `>= 4` calls (the removal is a DELETE batch, so it is counted at the batch, not at the page-WRITE adapter it no longer passes through) |
+| same | H3 "re-orphaning an already-orphaned page is a clean no-op" (`orphaned: true` seeded, byte-identical, no write batch item) | H3 "does not remove an already-removed page twice": the page is NOT seeded marked, the first run removes it (asserted through a `delete` mutation carrying `stale`), and the SECOND run carries no delete for it and leaves the tree without it — the idempotency contract, still true |
+
+Deleted helper: `readConceptPage` (its only two callers were the assertions above); deleted import:
+`compileWrite` in that file.
+
+### Checks
+
+| command | scope | result |
+|---------|-------|--------|
+| `corepack pnpm exec vitest run <the six touched test files>` | focused | **6 files, 26 tests passed**, exit 0 |
+| `corepack pnpm exec vitest related <changed TS source files>` | related | **333 files, 1864 tests passed**, exit 0 |
+| `corepack pnpm exec vitest run <the three schema/payload invariant files>` | the surfaces expanded for this task | **3 files, 14 tests passed**, exit 0 |
+| `corepack pnpm exec vitest run test/schema-parity-check.test.ts test/apply-schemas-check-flag.test.ts test/schema/` | `--check` mode + tenant registration over the registered file set | **7 files, 47 tests passed**, exit 0 |
+| `corepack pnpm exec tsc --noEmit` | repo | exit 0 |
+| `corepack pnpm run typecheck:tests` | tests | 2267 files, 234 baseline diagnostics, **no regression** |
+| `corepack pnpm run typecheck:kg` | KG | 686 files, 0 diagnostics, **no regression** |
+| `corepack pnpm run lint` | ESLint ratchet | 2365 files, 550 baseline, **no regression** |
+| `corepack pnpm run fallow:ci` | dead-code/complexity/duplication | **0 dead-code, 0 complexity, 0 duplication introduced** (verdict pass) |
+| `corepack pnpm exec vitest run test/compile-concept-identity.test.ts test/compile-source-deletion-reconciliation.test.ts` | S6 preservation | **9 tests passed** — the superseded-alias mark and the frozen/unowned mark did not move |
+
+The full suite was NOT run: CI is the gate of record.
+
+### Evidence that contradicted the task's edit surfaces — and what the parent then approved
+
+`wiki.removed_pages` is a NEW table, so two repo invariants fire the moment `schema.sql` declares it,
+and both were measured rather than assumed:
+
+```
+$ corepack pnpm exec vitest run test/dimensions/db-parity-migration.test.ts
+"label": "migrated (A + migration) vs fresh install (mirror)", "dimension": "tables",
+"missing": ["wiki.removed_pages"]
+$ corepack pnpm exec vitest run test/schema/tenant-registration-coverage.test.ts
+AssertionError: expected [ 'wiki.removed_pages' ] to deeply equal []
+```
+
+and the new status member breaks the whole-payload pin of a third file:
+
+```
+FAIL test/mcp/retired-parity-payloads.test.ts > answers wiki_status with the whole row-derived status object
++ "removedCount": 0,
++ "removedPages": [],
+```
+
+Three paths outside T2's allowed edit surfaces were reported to the parent and APPROVED, and only
+those three were added:
+
+| path | change | why it is not optional |
+|------|--------|------------------------|
+| `packages/wiki/src/dimensions/wiki/migration_wiki_removed_pages.sql` (new) | the DDL mirrored statement for statement (table, RLS, tenant policy, grant) | this is where an EXISTING database gets the DDL; `migration_wiki_db_parity` proves the migrated path equals a fresh install, and a table only a fresh install reaches is the split brain it exists to catch |
+| `scripts/apply-schemas.sh` | `SCHEMA_FILES` registration + `"wiki.removed_pages"` in `REQUIRED_TENANT_TABLES` | an unregistered file is a deployment that silently misses the table; an unlisted tenant table can never fail `--check`, whatever its RLS says |
+| `test/mcp/retired-parity-payloads.test.ts` | the pinned `wiki_status` payload gains `removedPages: []` and `removedCount: 0` | it pins the whole published payload with `toEqual`, so a new member is a contract fact it has to record |
+
+### S5, one more changed test (the published payload)
+
+`test/mcp/retired-parity-payloads.test.ts` — "answers wiki_status with the whole row-derived status
+object":
+
+- OLD: `toEqual({ pages, sources, lastCompiledAt, stalePages, staleCount, orphanedPages,
+  orphanedCount, stateStatus, pendingCandidates, pendingChanges, pendingChangesCount,
+  sourceDocuments })` — twelve top-level members.
+- NEW: the SAME literal with `removedPages: [], removedCount: 0` added — fourteen.
+- The pin is NOT loosened: it is still one exact `toEqual`, no `toMatchObject`, no
+  `objectContaining`, no deleted member. The two additions assert the ledger keys are PRESENT and
+  EMPTY for a Stack that has removed nothing, which is the same present-and-empty claim
+  `sourceDocuments` carries there.
+
+That file is the evidence that `wiki_status` is a PUBLISHED payload shape, so this diff both deletes
+stored data and adds members to a consumed contract.
+
+## T3 — the leftover wording closed, and the S4 literals measured on a scratch stack
+
+Specs covered: **S4** (five of its six bullets with a real literal; the sixth carries a measured
+truth instead of a claim — see "search_pages" below), plus the `NOTHING_RECONCILED` leftover T1 and
+T2 deliberately left alone.
+
+### A — `NOTHING_RECONCILED`: the sentence that still said "mark"
+
+| where | before | after |
+|-------|--------|-------|
+| `packages/api/src/host/api-source-retraction.ts:137-149` (the constant) | `Nothing to mark: no page lost its last source, so the wiki already matched the removal.` | `Nothing to remove: no page lost its last source, so the wiki already matched the removal.` |
+| `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts:111-123` (the pin) | same old string | same new string |
+
+Text and pin moved in ONE change, which is why neither is a leftover: the pin is
+`expect(compile.message).toBe(NOTHING_RECONCILED)` (case 2, `:275`) against the whole sentence.
+
+**Why this is not a weaker check.** It is still one exact string equality against the whole message,
+not a `toContain`, not a regex, not a shortened assertion. The constant is the only producer of that
+sentence on that branch (`settledMessageOf` → `api-source-retraction.ts:691`), so the pin still binds
+production text end to end. The claim did not grow either: `Nothing to remove` asserts that NO page
+was removed, which is exactly what this branch reports — the vocabulary moved with the action, and a
+run that removed a page still cannot answer with this sentence (case 1 pins the other exact string).
+
+Observed, focused run (both sentences are printed by the case itself):
+
+```
+$ corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts
+stage=embeddings status=succeeded message=Removed 1 page whose last owner was deleted: alfa.md. progress=null
+stage=embeddings status=succeeded message=Nothing to remove: no page lost its last source, so the wiki already matched the removal. progress=null
+ ✓ packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts (2 tests) 1338ms
+ Test Files  1 passed (1)
+      Tests  2 passed (2)
+```
+
+Historical quotes of the OLD sentence remain at `RECONCILE-CLAIM.log:152,171,257,363` and
+`odd/tasks/by-id-delete-marks-ledger.md:176,186`. Those are records of what was observed at the time
+and rewriting them would corrupt the record, so they were left untouched.
+
+### B — the S4 literals on a scratch stack
+
+Instrument: one throwaway vitest file under `.llmwiki/` (gitignored, DELETED after the run; the
+worktree is clean of it), booting the real host (`startRetractionHost` → `startHost`) over a scratch
+root against a real testcontainer Stack. Ingest is the real `POST /api/ingest` with `compile: true`
+(exactly as `api-source-retraction-document-id-marks.test.ts` drives it), the removal is a real
+`DELETE /stacks/:stackId/sources/:documentId` naming the sole row on `gamma.md`, and the job is
+settled through the public `GET /api/ingest/jobs/:id`.
+
+#### 1. `read_page` on the slug — the ACTUAL tool (`packages/wiki/src/mcp/wiki-read-tools.ts:324`)
+
+BEFORE (served):
+
+```
+before.read_page {"ok":true,"envelope":{"content":[{"type":"text","text":"{\n  \"slug\": \"gamma\",\n  \"title\": \"Gamma\",\n  \"summary\": \"Gamma summary.\",\n  \"body\": \"Generated page.\",\n  \"links\": []\n}"}],"structuredContent":{"result":{"slug":"gamma","title":"Gamma","summary":"Gamma summary.","body":"Generated page.","links":[]}}}}
+```
+
+AFTER (nothing):
+
+```
+after.read_page {"ok":false,"error":"Page not found: gamma"}
+```
+
+That sentence is the tool's own rejection (`wiki-read-tools.ts:364`,
+`throw new Error(\`Page not found: ${slug}\`)`), not a substitute read.
+
+#### 2. `search_pages` — refused on the provider guard, and what runs past it still ranks nothing
+
+Ambient environment, same before AND after (the guard fires before any read,
+`wiki-read-tools.ts:157` → `packages/wiki/src/utils/provider-guard.ts:97`):
+
+```
+before.search_pages (ambient env) {"ok":false,"error":"Anthropic credentials are required for the \"anthropic\" provider.\n  Set one of: export ANTHROPIC_API_KEY=<your-key> OR export ANTHROPIC_AUTH_TOKEN=<your-token>"}
+after.search_pages (ambient env)  {"ok":false,"error":"Anthropic credentials are required for the \"anthropic\" provider.\n  Set one of: export ANTHROPIC_API_KEY=<your-key> OR export ANTHROPIC_AUTH_TOKEN=<your-token>"}
+```
+
+Best effort PAST the guard, with a provider that needs no credential at all
+(`LLMWIKI_PROVIDER=offline`, one of the two `null` key vars at `provider-guard.ts:57,59`). The tool
+really RAN — and answered the same both times:
+
+```
+before.search_pages (LLMWIKI_PROVIDER=offline) {"ok":true,"envelope":{"content":[{"type":"text","text":"{\n  \"pages\": [],\n  \"refs\": [],\n  \"warnings\": [\n    {\n      \"code\": \"embedding-index-outdated\",\n      \"message\": \"No embedding index found.\"\n    }\n  ]\n}"}],"structuredContent":{"result":{"pages":[],"refs":[],"warnings":[{"code":"embedding-index-outdated","message":"No embedding index found."}]}}}}
+after.search_pages (LLMWIKI_PROVIDER=offline)  {"ok":true,"envelope":{…"pages":[],"refs":[],"warnings":[{"code":"embedding-index-outdated","message":"No embedding index found."}]}}
+```
+
+(identical envelope; the AFTER line is elided only in the middle, the members are literally the same)
+
+The other two credential-free providers are also unavailable here, measured:
+`ollama` needs a local server — `curl -s -m 2 http://localhost:11434/api/tags` → `ollama_http=000`
+(nothing listening); `claude-agent` needs the Claude CLI — `which claude claude-code` → no output.
+
+**The truth, stated as the three different facts they are:** `search_pages` is **REFUSED** in the
+ambient configuration (credential guard, verbatim above); **forced past the guard it RUNS but ranks
+nothing** (`pages: []`, `refs: []`, "No embedding index found.") and its answer is identical before
+and after the removal. So it is NOT "does not reach it" — the S4 line as written is **not
+established** in this environment, for provider reasons, and no weaker sentence is substituted for it.
+
+#### 3. The provider-free reads that DO discriminate
+
+| read | surface | before | after |
+|------|---------|--------|-------|
+| the served listing | `GET /api/pages` (`packages/wiki/src/viewer/api-pages.ts:78`, dispatched at `packages/wiki/src/viewer/server.ts:313`) | `{"status":200,"slugs":["gamma"]}` | `{"status":200,"slugs":[]}` |
+| the row store | `wiki.pages` count (raw; no public surface counts a gone page) | `1` | `0` |
+| the by-slug read | `read_page` (above) | served | `Page not found: gamma` |
+
+`GET /api/search?q=gamma` (`packages/wiki/src/viewer/server.ts:636`) is provider-free but reads the
+**startup snapshot**, frozen when the host booted — before this compile — so it answers
+`{"status":200,"ids":[],"count":0}` BEFORE and after. It does not discriminate, and quoting it as
+proof would be a vacuous `false`.
+
+#### 4. The `.md` artifact — a scratch STACK materialises none
+
+```
+before.artifact wiki/concepts/gamma.md false
+after.artifact  wiki/concepts/gamma.md false
+```
+
+Stated plainly: a Stack-backed compile writes NO page file (`storeRowLocked` in
+`packages/wiki/src/trust/page-apply.ts` stores the row and skips the file), so this check is a GUARD,
+not a measurement, and `false → false` proves nothing about deletion. The artifact half of S1 is
+proved where a page really is a file, by T2's file-backed literal in `## T2` above:
+`before-deselect {"ls":["c-only-topic.md","exclusive-topic.md","shared-topic.md"],"exclusiveTopicArtifact":true}`
+→ `after-deselect {"ls":["c-only-topic.md","shared-topic.md"],"exclusiveTopicArtifact":false,…}` from
+`test/recursive-source-compile.test.ts`. That is the artifact proof of record; this scratch stack
+cannot contribute one.
+
+#### 5. The record — `removedPages` / `removedCount` from the status read
+
+Surface: `wiki_status` MCP tool (`packages/wiki/src/mcp/wiki-read-tools.ts:411`, the read at `:438`)
+→ `collectStatus` (`packages/wiki/src/status/collect.ts:398`, the members at `:491-493`). Over HTTP
+the same handler is mounted at `/mcp` (`packages/api/src/host/mcp-http.ts:92`); there is no separate
+`/api/...` status route, so `wiki_status` is the named surface and `/mcp` is its transport.
+
+```
+before.wiki_status.removed {"removedPages":[],"removedCount":0,"orphanedPages":[]}
+after.wiki_status.removed  {"removedPages":[{"slug":"gamma","sourceIdentity":"/tmp/gpsDz3Sn/t3-evidence-EgEh4g/gamma.md","removedAt":"2026-12-03T07:11:53.291684Z"}],"removedCount":1,"orphanedPages":[]}
+```
+
+The entry carries the slug, the RETRACTED identity and an instant; `orphanedPages` is `[]`, because
+the page is gone rather than flagged — the two lists cannot be confused any more.
+
+#### 6. The job's terminal tuple
+
+Through `GET /api/ingest/jobs/:id` (`packages/wiki/src/viewer/api-ingest-jobs.ts:53-56`) and the
+`ingest_job_status` tool (`packages/wiki/src/mcp/job-tools.ts:65`), both agreeing:
+
+```
+retraction.job.GET /api/ingest/jobs/:id {"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md.","ingestStatus":"unchanged"}
+retraction.job.ingest_job_status {"ok":true,"error":null,"compile":{"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md.","progress":null}}
+```
+
+#### 7. The two distinction reads that make S3 meaningful
+
+(a) a retraction that removes NOTHING leaves `removedCount` at its prior value (a second source,
+`beta.md`, ingested with `compile: false` so the run finds nothing to reconcile):
+
+```
+nothing-removed.job {"stage":"embeddings","status":"succeeded","message":"Nothing to remove: no page lost its last source, so the wiki already matched the removal.","ingestStatus":"unchanged"}
+distinction-1.nothing-removed {"removedCountBefore":1,"removedCountAfter":1,"removedPages":[{"slug":"gamma","sourceIdentity":"/tmp/gpsDz3Sn/t3-evidence-EgEh4g/gamma.md","removedAt":"2026-12-03T07:11:53.291684Z"}]}
+```
+
+(b) a page NEVER COMPILED must not appear as a removal (a `stack_documents` row for `delta.md` that
+was never ingested, then deleted):
+
+```
+never-compiled.job {"stage":"embeddings","status":"succeeded","message":"Nothing to remove: no page lost its last source, so the wiki already matched the removal.","ingestStatus":"unchanged"}
+distinction-2.never-compiled {"removedCount":1,"slugs":["gamma"]}
+```
+
+`delta` is absent from the ledger and the count did not move: "removed with its source" and "never
+existed" are distinguishable on the named surface, which is the whole of S3.
+
+#### 8. Scope honesty — S3 confirms as Stack-only
+
+`readRemovedPagesFor` returns `undefined` for a file authority
+(`packages/wiki/src/dimensions/wiki/page-source-seam.ts:663-668`, the `if (resolved.kind === "file")
+return undefined;` at `:668`), and `collectStatus` then OMITS both keys rather than answering `[]`
+(`packages/wiki/src/status/collect.ts:491-493`). So a file-backed wiki has no ledger and therefore no
+named read for one: **S3 is confirmed Stack-only**, and this document does not claim otherwise. The
+`false → false` artifact check in §4 is the same kind of scope line drawn in the opposite direction.
+
+### Checks (T3)
+
+| command | scope | result |
+|---------|-------|--------|
+| `corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts` | focused, after part A | **1 file, 2 tests passed**, exit 0 |
+| `corepack pnpm exec vitest related packages/api/src/host/api-source-retraction.ts` | related | see the delivery report for the literal counts |
+| `corepack pnpm exec tsc --noEmit` | repo | exit 0 |
+
+The full suite was NOT run: CI is the gate of record.
+
+Scratch directories outside the worktree created by this task: `/tmp/gpsDz3Sn` (the testcontainer +
+`mktemp` roots of the evidence runs). The scratch test file itself lived at
+`.llmwiki/t3-evidence.test.ts` and was deleted before the commit.
+
+## T5 — the surface describes itself truthfully, S3 names surfaces that exist, and two defects are recorded unfixed
+
+Specs covered: **S3** only (surface naming, and the description of the surface that serves the
+record). No behaviour changed: no compiler, seam, store, schema or test was touched. The two defects
+below are RECORDED, not fixed, because each one is an open human decision.
+
+### A — `wiki_status` said something false about its own payload
+
+`packages/wiki/src/mcp/wiki-read-tools.ts`, `registerStatusTool` (`wiki_status`):
+
+| | text |
+|---|---|
+| OLD | `orphanedPages lists concept slugs whose every owning source was deleted OR that are frontmatter-flagged orphaned (superset of prior behavior).` |
+| NEW | `orphanedPages lists concept slugs of pages STILL PRESENT that are frontmatter-flagged orphaned OR whose recorded owners have all disappeared; a page REMOVED at retraction is deliberately not here.` |
+| NEW (added) | `removedPages lists the pages that were removed because their last owning source was retracted, each entry carrying its slug, the retracted `sourceIdentity` and `removedAt`, so a page that vanished with its source is distinguishable from a page that was never compiled; removedPages and removedCount are OMITTED, never empty, when this project keeps no removal ledger, because `[]` would assert that nothing was ever removed.` |
+
+| | capping note |
+|---|---|
+| OLD | `Each list (stalePages, orphanedPages, pendingChanges) is capped at 100 entries for response size; the corresponding *Count fields (staleCount, orphanedCount, pendingChangesCount) give the true totals.` |
+| NEW | `Each list (stalePages, orphanedPages, pendingChanges, removedPages) is capped at 100 entries for response size; the corresponding *Count fields (staleCount, orphanedCount, pendingChangesCount, removedCount) give the true totals, so removedCount is the real figure and removedPages is the capped one.` |
+
+**No test pinned that string** (`grep -rn "superset of prior behavior" --include=*.test.ts` → no
+match; `grep -rn "orphanedPages" --include=*.test.ts` matches only payload assertions, never the
+description), so no pin moved and nothing was loosened.
+
+Why it mattered: S3's requirement is "READABLE from a NAMED surface — name the surface". A surface
+that misdescribes its own contents is not a named read. Read literally, the old text told a caller
+that the retraction population would be in `orphanedPages`, which after this change is exactly where
+it is not, and never mentioned `removedPages`/`removedCount` at all.
+
+### B — S3 named a surface that does not exist
+
+| | S3's named surfaces |
+|---|---|
+| OLD | "served by the existing `wiki_status` MCP tool and the existing status HTTP route" |
+| NEW | "served by the existing `wiki_status` MCP tool (`registerStatusTool`, `packages/wiki/src/mcp/wiki-read-tools.ts`) and by the existing SDK `status` read (`packages/wiki/src/sdk/core.ts:190`)" |
+
+There is no status HTTP route: `packages/wiki/src/viewer/server.ts:313-316` registers
+`/api/pages`, `/api/health`, `/api/graph`, `/api/reviews`; `grep -rn "/api/status" packages/` → no
+match. The requirement did NOT weaken — readable from a named surface, durable across the process,
+carrying the identity of what was removed plus a count, carrying a VALUE: all four bullets are
+untouched. Only two of the names moved, and both to surfaces that exist.
+
+### Recorded unfixed — the two facts for the human, verbatim from `result:t4-independent-verify#1`
+
+**1. S1 reach verdict: FAIL.** Head `e80aa2c6`, base `781f737f`, same probe, same inputs, file
+backend, no API retraction, no deselection — only `rm sources/only/a.md` then a plain
+`compileAndReport`:
+
+```
+base: {"pageBefore":true,"pageAfter":true,"markedAfter":true,"conceptsDir":["exclusive-topic.md"]}
+HEAD: {"pageBefore":true,"pageAfter":false,"conceptsDir":[]}
+```
+
+Producers of the `buckets.deleted` bucket that drives the removal: `compiler/index.ts:463-468`
+(`status === "deleted"`), fed by `hasher.ts:43 detectChanges` → `:74 findDeletedFiles` (file key
+vanished **or** `reason:"deselected"`, `hasher.ts:185-195`) / `:75 findDeletedDocuments` (row identity
+gone, `:172-177`); `markOrphaned` runs on every compile whose deleted bucket is non-empty. So `rm`,
+`mv` or deselection of a source file now **permanently deletes** its page, and on the file backend
+**nothing records it** (previously it was a reversible mark).
+
+**2. The file-backend S3 hole.** `readRemovedPagesFor` returns `undefined` on a file authority
+(`packages/wiki/src/dimensions/wiki/page-source-seam.ts:663-668`), so on the file backend a page that
+vanished with its source and a page that was **never compiled** are now **indistinguishable** — a
+distinction the base branch DID have (`orphaned: true` present in the page bytes). Stated plainly:
+S3's named read exists only on a Stack.
+
+Not implemented, by instruction: no scoping change, no file-backend record store, no
+backend-dependent deletion. Each would pre-empt the human's decision, and a green suite must not
+imply otherwise.
+
+### The `rm` probe, re-derived here (not copied)
+
+Re-run in `/tmp/gv-probe-Jg49WD` (the verifier's own base/HEAD copies, one probe source
+`probe.tsrc`), same inputs, file backend, no API retraction, no deselection:
+
+```
+base  PROBE {"pageBefore":true,"pageAfter":true,"markedAfter":true,"bytesIdentical":false,"conceptsDir":["exclusive-topic.md"]}
+HEAD  PROBE {"pageBefore":true,"pageAfter":false,"markedAfter":null,"bytesIdentical":false,"conceptsDir":[]}
+```
+
+That reproduces the verifier's literal on both sides (`secondErrors: []` and `bytesIdentical: false`
+are the only fields this run adds; `markedAfter: null` is this run's spelling of "there are no bytes
+to search for `orphaned: true`"). The probe files were written inside the two `/tmp` copies and
+nothing was written into this worktree.
+
+### One accommodation the lint ratchet forced (no behaviour change)
+
+The longer description pushed `registerStatusTool` to 43 lines against the
+`max-lines-per-function` budget (39), which the ratchet rejected as a NEW violation. The description
+string — a constant — moved to a module-level `STATUS_TOOL_DESCRIPTION` beside the other tool-string
+constants, and the tool now passes it by name. The emitted string is byte-identical to what the edit
+above states; only its declaration site moved. The ratchet was NOT refreshed (`lint:update` not run).
+
+### Checks (T5) — descriptions and documents only
+
+| command | scope | result |
+|---------|-------|--------|
+| `corepack pnpm exec vitest run test/mcp/retired-parity-payloads.test.ts` | the only test asserting the `wiki_status` payload shape | **1 file, 3 tests passed**, exit 0 |
+| `corepack pnpm exec vitest run test/mcp/retired-parity-payloads.test.ts test/mcp/tools-list-requires-stack.test.ts` | the payload pin + the tool-listing pin, after the constant extraction | **2 files, 12 tests passed**, exit 0 |
+| `corepack pnpm exec vitest related packages/wiki/src/mcp/wiki-read-tools.ts` | related | **48 files, 253 tests passed**, exit 0 |
+| `corepack pnpm exec tsc --noEmit` | repo | exit 0 |
+| `corepack pnpm run lint` | repo | `2365 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression.` exit 0 |
+
+The full suite was NOT run: CI is the gate of record.
+
+## T6 — the removal splits BY CAUSE: a retracted identity deletes, everything else marks
+
+Specs covered: **S1** (rewritten to the ruling), **S2** (population unchanged, untouched code),
+**S5** (the pins and their third state), **S6** (alias / frozen / unowned populations byte-identical).
+S3 and S4 are unchanged by this commit.
+
+The ruling this implements, recorded verbatim as L5 in the feature document: **narrow it** — only
+retracted identities remove pages, every other way a source can vanish marks as base did, and the
+split is by CAUSE, with an assertion in both directions.
+
+### Step 0 — established before writing code
+
+**1. "Retracted" is a column on a Stack row, and the set is reachable at compile time.**
+
+- `wiki.source_documents.retracted_at timestamptz` (`packages/wiki/src/dimensions/wiki/schema.sql:313`);
+  `null` means the document is still a source.
+- Written only by `markSourceRetracted` (`packages/wiki/src/dimensions/wiki/source-documents-store.ts:337`,
+  `set retracted_at = now()` at `:346`), which takes `(db, stackId, source)`.
+- Read as a SET by `listSourceDocumentStates` (`source-documents-store.ts:547`), whose statement is
+  `select source_identity, retracted_at is not null as retracted from wiki.source_documents where
+  stack_id = …` (`:554-558`) — every stored row, live and retracted alike.
+- Reachable from the compile: `resolvePageSeams(db, stackEnv, stackAuthority)`
+  (`packages/wiki/src/dimensions/wiki/page-source-seam.ts:489`) already holds `db` and the resolved
+  Stack, so the seam bundle can carry the read. It now does:
+  `retractedSources: createRetractedSourceReader(...)` (`page-source-seam.ts:500`, built at `:525`),
+  the reader type at `:463`, the `PageSeams` field at `:412`.
+- The compile's own change detector deliberately does NOT see the mark: `listSourceDocuments` filters
+  `retracted_at is null` (`source-documents-store.ts:465`), which is the entire mechanism by which a
+  retraction is applied. So the identity reaches the compiler as a DELETED entry and the retraction
+  fact has to be read from somewhere else. That is why it is threaded.
+
+**2. The FILE backend has no retraction concept at all — established, not inferred.**
+
+- Retraction exists only as that column, written only through `markSourceRetracted(db, stackId, …)`
+  (`source-documents-store.ts:337`), and the only route that calls it is
+  `DELETE /stacks/:stackId/sources/:identity`
+  (`packages/api/src/host/api-source-retraction.ts:288`, Stack id at `:150`, dimensions handle at
+  `:324`). A file-backed project has neither a Stack nor that table.
+- `resolvePageSeams` returns `{}` for a file authority (`page-source-seam.ts:493`), so `seams.retractedSources`
+  is `undefined` there and `retractedIdentitiesOf` answers the empty set
+  (`packages/wiki/src/compiler/index.ts:1493`).
+- `grep -rln "retract" packages/wiki/src/sources/` → no match: the file-mode source-removal path knows
+  nothing about retraction.
+- **CONSEQUENCE, stated for T7: after this narrowing the file backend never deletes a page.** It
+  always marks. A backend that cannot record "this identity was retracted" therefore does not remove
+  pages — the ruling's own principle — and the file backend needs no removal ledger, because the mark
+  in the page's own bytes is the record. The removal ledger and `removedPages` stay Stack-only
+  (`page-source-seam.ts:663-668`, `status/collect.ts:491-493`).
+
+**3. What the deleted bucket actually carries — and why the cause test may not key on it.**
+
+- `hasher.detectChanges` (`packages/wiki/src/compiler/hasher.ts:43`) appends the deleted entries from
+  `findDeletedFiles` (`:185`, file backend) or `findDeletedDocuments` (`:172`, Stack).
+- `findDeletedDocuments` returns `{ file: identity, status: "deleted" }` — no reason, no marker, no
+  identity of the cause. `findDeletedFiles` adds `reason: "deselected"` only when the selection
+  excludes the path (`:191-195`).
+- So a retraction, an `rm`, a `mv`, a selection change and a vanished row are INDISTINGUISHABLE in the
+  bucket. The cause test keys on the retraction fact (`retracted.has(del.file)`), never on a `reason`
+  string, and the absent seam means "cannot name a retraction", which means MARK.
+- Key space matches: the bucket's `file` is a `state.sources` key, which on a Stack run is the
+  document's `source_identity` (`source-documents-store.ts:583-590` lists `sourceIdentity`, the
+  detector uses it as the key at `hasher.ts:56-60`), which is exactly what `listSourceDocumentStates`
+  returns (`:555`, `:561`). Same string, same table.
+
+### Step 1 — what now deletes, what now marks
+
+```
+buckets.deleted entry whose key is in the RETRACTED set  → removeRetractedSourcePages  → page DELETED + recorded
+any other deleted entry (rm, mv, deselection, gone row)  → markOrphaned                → page MARKED, bytes kept
+```
+
+- Decision site: `packages/wiki/src/compiler/index.ts:1461` `reconcileDeletedSources`, split at `:1470`
+  (`if (retracted.has(del.file))`), the two branches at `:1470-1475` (removal) and `:1476-1477` (mark).
+  The retracted set is read ONCE per compile at `:1467` via `retractedIdentitiesOf` (`:1493`).
+- `markOrphaned` (`packages/wiki/src/compiler/orphan.ts:83`) is back to base's body: `orphanPage`
+  writes `orphaned: true` through `applyCompilePageWritesLocked`, one journalled batch, and the
+  `meta.orphaned === true` guard keeps a re-orphan a no-op.
+- `removeRetractedSourcePages` (`orphan.ts:134`) is the removal: `applyRemovalsLocked` (`:279`) →
+  `applyApprovedMutationsLocked` with `delete` mutations → `recordingRemover` (ledger row inside the
+  batch transaction) → `unlinkRemovedArtifacts` (`:376`) for the artifact half.
+- The population rule is shared, not duplicated: `exclusivelyOwnedSlugs` (`orphan.ts:176`) is the one
+  home for "skip what another live source still claims" (`findSharedConcepts`, unchanged), and both
+  causes go through it. S2 is therefore the same rule it always was.
+- Naming: the two actions are two functions with two names, not one entry point with a mode flag — a
+  boolean there is how a caller passes the destroying value by default.
+- Only REMOVALS are returned to the compile (`index.ts:1468-1480`), so `CompileResult.orphanedPages`
+  never names a marked page and the retraction job's `Removed N page(s)…` sentence cannot claim a
+  removal that did not happen.
+
+### Step 2 — the two directions, and the test that catches each
+
+| direction | test | catching literal |
+|---|---|---|
+| retraction → DELETES (+ record) | `packages/api/src/host/api-source-retraction-document-id-marks.test.ts` case 1 | `case-1-removes {"pageRows":[1,0],"artifact":[true,false],"removedCount":1,"readPage":{"served":false}}` |
+| vanished any other way → MARKS | `test/compile-source-file-vanished-removal.test.ts` (`rm`), same file (`mv` out of the corpus) | `after-rm {"artifactExists":true,"meta":{"orphaned":true,…},"orphanedPages":["exclusive-topic"]}` |
+| deselection → MARKS | `test/recursive-source-compile.test.ts:123-125` | `after-deselect {…"exclusiveTopicArtifact":true,…}` |
+| `mv` inside the corpus does not remove | `test/compile-source-file-vanished-removal.test.ts` case 2 | `after-mv-inside-selection {…"orphanedPages":[]}`, page rebuilt live from `moved/a.md` |
+
+- A `mv` that deletes is caught by the `mv`-out-of-selection case (`after-mv-out-of-selection` would
+  read `artifactExists:false` on the old code — measured, see the RED below).
+- A retraction that only marks is caught by the Stack case 1: `pageRows` would stay `1`, `removedCount`
+  `0`, and `read_page` would still serve the page.
+
+RED observed on HEAD before the fix (all three new mark-side cases failing):
+
+```
+after-rm {"artifactExists":false,"meta":null,"orphanedPages":[]}
+after-mv-inside-selection {…"meta":{…"sources":["moved/a.md"]},"orphanedPages":[]}   ← but the run reported removed: ['exclusive-topic']
+after-mv-out-of-selection {"artifactExists":false,"meta":null,"orphanedPages":[]}
+AssertionError: expected false to be true          (rm, mv-out: artifact destroyed)
+AssertionError: expected [ 'exclusive-topic' ] to deeply equal []   (mv-inside: the run claimed a removal)
+```
+
+### Step 3 — every test that changed, in THREE states (base → T2 → final)
+
+| test | base `781f737f` | T2 (flipped, wrong cause) | final |
+|---|---|---|---|
+| `test/recursive-source-compile.test.ts` (deselection) | `expect((await page("exclusive-topic")).meta.orphaned).toBe(true)` | `expect(conceptPageExists("exclusive-topic")).toBe(false)` | `conceptPageExists(...) === true` **and** `meta.orphaned === true` **and** `collectStatus(...).orphanedPages` contains it (base's claim, plus a public read); survivor byte-identity kept |
+| `test/compile-reroute-phases.test.ts` case 1 (`rm` population) | `expect((await readConceptPage("beta")).includes("orphaned: true")).toBe(true)` + `applyCompilePageWritesLocked` spy ≥ 4 | `expect(existsSync(beta.md)).toBe(false)` + `journal.openBatch` ≥ 4 | base restored exactly: `includes("orphaned: true")` + `applyCompilePageWritesLocked` spy ≥ 4 (the mark is a write batch again) |
+| `test/compile-reroute-phases.test.ts` H3 | already-`orphaned: true` page is byte-identical, no batch entry for it (`applyCompilePageWritesLocked` spy) | the page is REMOVED; first run produces a `delete` mutation for it, second run none (`applyApprovedMutationsLocked` spy) | base restored (mark-once). The REMOVE-once half is re-derived where a removal exists: header names `api-source-retraction-reconciliation-claim.test.ts` case 2 (`Nothing to remove`, `removedCount` unchanged) and `api-source-retraction-document-id-marks.test.ts` case 2 (a retraction that compiled no page records nothing) |
+| `packages/api/src/host/api-source-retraction-document-id-marks.test.ts` case 1 | (suite did not exist) | `expect(after.artifact).toBe(false)` — vacuous: a Stack compile writes no `.md`, so it was `false → false` | a leftover artifact is PLANTED after the ingest: `expect(before.artifact).toBe(true)` and `expect(after.artifact).toBe(false)` — measured, and falsified below |
+| `test/compile-source-file-vanished-removal.test.ts` | (did not exist) | — | NEW: the MARK side of the split on the file backend, three cases (`rm`, `mv` inside the corpus, `mv` out of the corpus) |
+| `test/compiler/graph-retirement-{retires-source,port-invocation}.test.ts` | comments naming `markDeletedAsOrphaned` | same | comments renamed to `reconcileDeletedSources` (comment-only; the function those docstrings describe was renamed) |
+
+No assertion was deleted without a replacement, nothing was weakened, and no `.skip`/`.only`/`todo`
+was added.
+
+### Step 4 — the artifact half, honestly
+
+- On a **Stack**, a compile materialises no `.md`, so `after.artifact === false` used to be a guard,
+  not a measurement.
+- It IS reachable: a row-backed Stack with a **leftover artifact on disk** whose page is retracted —
+  exactly the state of a project migrated off the file backend. `plantLeftoverArtifact`
+  (`api-source-retraction-document-id-marks.test.ts:207`) creates `wiki/concepts/gamma.md` after the
+  ingest; `unlinkRemovedArtifacts` (`packages/wiki/src/compiler/orphan.ts:376`) is the only code that
+  can remove it, since every page read resolves from rows.
+- Measured: `artifact:[true,false]`.
+- **Falsified, so it is not a vacuous check:** with `unlinkRemovedArtifacts`' guard inverted so it
+  returns before unlinking, the same test printed `artifact:[true,true]` and failed with
+  `expected true to be false`. Reverted immediately (`git diff` unchanged afterwards).
+
+### Checks (T6)
+
+| command | scope | result |
+|---|---|---|
+| `corepack pnpm exec vitest run test/compile-source-file-vanished-removal.test.ts test/recursive-source-compile.test.ts test/compile-reroute-phases.test.ts` | the three touched mark-side files | **3 files, 8 tests passed**, exit 0 |
+| `corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-document-id-marks.test.ts` | the Stack removal + planted artifact | **1 file, 3 tests passed**, exit 0 |
+| `corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-*.test.ts packages/api/src/host/api-ingest-retraction.test.ts test/compile-source-deletion-reconciliation.test.ts test/compile-concept-identity.test.ts` | the retraction API suite + S6's two mark populations (frozen/unowned, alias) | **11 files, 55 tests passed**, exit 0 |
+| `corepack pnpm exec vitest related packages/wiki/src/compiler/orphan.ts packages/wiki/src/compiler/index.ts packages/wiki/src/dimensions/wiki/page-source-seam.ts` | related | **305 files, 1675 tests passed**, exit 0 |
+| `corepack pnpm exec tsc --noEmit` | repo | `TSC_EXIT=0` |
+| `corepack pnpm run typecheck:tests` | repo tests | `2268 files checked; 234 baseline diagnostics in 85 files; no regression.` |
+| `corepack pnpm run lint` | repo | `2366 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression.` |
+| `corepack pnpm run fallow:ci` | repo, new-only since `7d7860e1` | `0 dead-code, 0 complexity, 0 duplication introduced (verdict pass)`. First run FAILED: 1 new duplication clone group (12 lines) inside the new test file; fixed by extracting `expectMarkedAndPublished`, re-run green |
+
+The full suite was NOT run: CI is the gate of record.
+
+### Untouched, on purpose
+
+`orphanUnownedFrozenPages` and `orphanSupersededAliasPages` (`orphan.ts`, unchanged hunks after the
+new function) still MARK, byte-identical — S6's two suites pass unchanged. No panel/viewer file, no
+`schema.sql`, no `project/state.ts`, no `search_pages` pin, no file-backend record store (all three
+are T7's, and one of them is now moot: the file backend never deletes, so it needs no ledger).
+
+### Scratch outside the worktree
+
+`/tmp/gpJ86d8L` (the retraction harness / testcontainer roots) and `/tmp/llmwiki-compile-*` (the
+compile fixtures' temp roots) were created by the checks. Nothing scratch was written inside the
+worktree; `git status --short` shows only this commit's files.
+
+## T7 — three evidence gaps closed: the `search_pages` claim re-pinned at the reader, the `.md` count named, the backend difference named
+
+**No behaviour change.** No removal, mark, eligibility, provider or route decision moved; nothing that
+deletes stored data was touched. Every change below is a pin, a name, or a docstring.
+
+### 1. The `search_pages` bullet was UNSATISFIED, not passed — the provider-backed take is owed
+
+The Manager's words: *"Offline it returns the same empty result before and after — a check that cannot
+fail is not a check. Pin the exclusion at the reader/list function that produces results, so the
+evidence does not depend on a provider being present. Record the provider-backed take as owed, in
+those words, and do not let the pinned version stand in for it."*
+
+**The function.** `search_pages` (`packages/wiki/src/mcp/wiki-read-tools.ts:174`-`:181`) RANKS with
+`pickSearchRefs`, then HYDRATES every selected ref through `loadSelectedRefs`
+(`packages/wiki/src/search/retrieval.ts:383`) → `createRegistryPageSource(...).records`
+(`packages/wiki/src/dimensions/wiki/page-registry-source.ts:110`) → `resolveRecordPairs` (`:259`).
+That last function is the listing read that produces the tool's `pages`: it resolves ids against
+`wiki.pages` rows and drops every id with no row, so a removed page cannot be served from it. No
+provider and no embedding store participate.
+
+**The pin.** `packages/api/src/host/api-source-retraction-search-reader-exclusion.test.ts` (new): two
+sources, two concepts, two pages; one source retracted through the real `DELETE
+/stacks/:stackId/sources/:id`; the job settled through the public read; then the same hydration call
+run TWICE over the same refs — once with the Stack's registry source and once with none (files).
+
+```
+search-reader {"before":{"rows":["gamma","delta"],"files":[]},
+  "after":{"rows":["delta"],"files":["gamma"]},
+  "job":{"stage":"embeddings","status":"succeeded","message":"Removed 1 page whose last owner was deleted: gamma.md."}}
+```
+
+`gamma` is ABSENT from the row-backed result after the retraction, and `delta` — a page that still
+exists — is PRESENT with it. The falsifying half is measured in the same run: the file branch returns
+`gamma`, from a leftover `.md` planted AFTER the removal settled, so an exclusion that "works" because
+nothing exists anywhere cannot pass this pin.
+
+**What would make it fail**, stated in the test file header: if the row-backed hydration ever resolved
+a page from `wiki/concepts/<slug>.md` instead of from its row — the branch `resolvePageRecord`
+(`packages/wiki/src/utils/page-registry.ts:410`) implements — `gamma` would come back from the planted
+artifact and `expect(after.rows).toEqual([SURVIVOR])` would fail. **Verified by mutation**, not
+asserted: with that fallback added to `resolveRecordPairs`, the same run printed
+`"after":{"rows":["gamma","delta"],"files":["gamma"]}` and failed with
+`expected [ 'gamma', 'delta' ] to deeply equal [ 'delta' ]`; the mutation was reverted and `git diff`
+on that file is empty.
+
+**Where "the provider-backed take is owed" is now written**, in those words:
+- `odd/tasks/retraction-deletes-its-pages.md` **S4** (the spec itself), plus `## Literals` bullet **2**/
+  **2b**, plus `## Log` **L6**;
+- this section.
+Each says the same three things: the ambient call is credential-refused and non-discriminating; the
+pinned reader-level exclusion is a SUBSTITUTE and not the same evidence; and it does not stand in for
+the owed take.
+
+### 2. The `.md` count that claimed to be a population
+
+`countMarkdownFiles` (`packages/wiki/src/project/state.ts:454`) counts every `.md` entry under
+`wiki/concepts`, unconditionally, opening nothing. Every publication of that number:
+
+| Where | What it is |
+| --- | --- |
+| `packages/wiki/src/project/state.ts:73`-`:93` | the field `ProjectState.conceptCount` (renamed here) |
+| `state.ts:137` | `brokenProjectState`'s default |
+| `state.ts:162`-`:163` | `PageCounts` |
+| `state.ts:190`-`:196` | `collectPageCounts`, the one read |
+| `state.ts:333`-`:349` | the `hasPages` gate behind `index-missing` and `sources-not-compiled` |
+| `packages/wiki/src/project/recommendations.ts:106`-`:114` | `hasWikiPages`, the `wiki-ready` / `empty-wiki` / `sources-only` classifier; its verdict reaches `get_context_pack` as `recommendation.state` |
+| `test/project-state.test.ts:167` | the pin that read the number |
+| `odd/tasks/test-alignment.md:150` | a doc that explains it (historical observation, left as written) |
+
+**NOT a published JSON surface.** No payload emits the number: `buildProject`
+(`packages/wiki/src/context/build.ts:445`-`:452`) publishes `snapshot.pages.length`, a different
+count, and `project/state.ts` is not in `packages/wiki/package.json`'s `exports`. So this is an
+internal name, and the rename is **not** a contract change (Risk item 3 not triggered).
+
+**The fix, smallest honest one: rename the field to say what it measures.** `conceptCount` →
+`conceptFiles`, with a docstring that states it is a FILE count and names both cases where that is not
+a page population. Consumers updated in the same change: `recommendations.ts` (`hasWikiPages` now reads
+`state.conceptFiles`, with a docstring saying a Stack keeps pages in rows so this is false there) and
+`state.ts`'s `hasPages` local, renamed `hasPageFiles`. Literal output change: **none** — the number was
+never printed, so there is no old → new string; the only literal that moved is the field name in the
+pin (`state.conceptCount` → `state.conceptFiles`).
+
+**New pin, the falsifying half of the name** (`test/project-state.test.ts`, "counts a markdown file
+that is not a page"): a frontmatter-less `notes.md` under `wiki/concepts` is counted
+(`conceptFiles === 1`) although it is not a page by any other read. That is why the field is not
+called a page count.
+
+**Can the count still mislead?** Yes, in two ways, and neither is fixed here:
+1. A **Stack-backed** project keeps pages in `wiki.pages` and writes no artifact, so the count is
+   ZERO there while pages exist; everything derived from it (`index-missing`, `sources-not-compiled`,
+   the `wiki-ready` classification) then answers about files, not about the wiki. That defect — a
+   row-backed project-state read — is an OPEN product decision recorded in
+   `odd/tasks/test-alignment.md` ("This is a product bug, not a test bug"), not something T7 may take.
+   The derived warning MESSAGES still say "pages" for that reason; changing the text would not fix the
+   claim, only soften it.
+2. A leftover `.md` whose row is gone (a project migrated off the file backend) is counted as if it
+   were a page.
+   **What T6 removed from this list:** a retraction can no longer CREATE such a leftover on a
+   file-backed project — that backend has no retraction concept, never deletes a page, and marks
+   instead — so the count's misleading cases are the two above and not "a page the compiler deleted".
+
+### 3. D2: the backend difference is NAMED, and the stale docstring fixed
+
+**Named where a reader meets it:** `docs/concepts/wiki-model.mdx`, new subsection
+`### The one rule that does differ: retraction`, inside `## Where a Stack-backed Run Keeps Them` —
+the section that already compared the two storages and claimed "Only the location changes; the rules
+do not". Literal text added:
+
+```text
+### The one rule that does differ: retraction
+
+Everything above holds on both storages. Retraction does not, and saying so is part of the
+behaviour rather than a footnote to it:
+
+| On: | A source whose last owner is retracted | Where the record is |
+| --- | --- | --- |
+| a Stack-backed project | the page is **DELETED** - its `wiki.pages` row and any leftover `.md` artifact - and the removal is written to `wiki.removed_pages`, readable as `removedPages`/`removedCount` on `wiki_status` | a durable row, carrying the slug, the retracted `sourceIdentity` and `removedAt` |
+| a file-backed project | **no page is ever deleted for a source's disappearance.** The page is marked `orphaned: true` in its own frontmatter, for every cause | the mark in the page's own bytes, which is still there to be read |
+
+A file-backed project has no retraction at all: retraction exists only as the
+`wiki.source_documents.retracted_at` column, written only by
+`DELETE /stacks/:stackId/sources/:identity`. With no such column there, the compile can never
+name a retracted identity, so it marks every deleted source instead of removing one - and it keeps
+no removal ledger, which is why `removedPages` and `removedCount` are **absent** from `wiki_status`
+there rather than empty (`[]` would claim that nothing was ever removed).
+
+Two backends behaving differently is acceptable here only because each one's behaviour is stated
+and the difference is named: a Stack-backed project destroys the page and has to say so out of
+band, while a file-backed project neither destroys nor needs to, because the page it keeps still
+says what happened to it.
+```
+
+No doc was invented: that section already described both storages, and the claim it made ("the rules
+do not change") is the one this change falsified for retraction.
+
+**The stale docstring**, `CompileResult.orphanedPages` (`packages/wiki/src/utils/types.ts:211`-`:233`) —
+old → new, in substance:
+
+```
+OLD: "The pages this run MARKED orphaned, by slug, in the order it marked them."
+     … "a run that marked a page must not be able to emit the same sentence as a run that marked
+     none. These slugs are the run's own record of the marking…"
+
+NEW: "The pages this run REMOVED, by slug, in the order it removed them."
+     … "REMOVALS ONLY, and the field name predates that. It carried the MARKED slugs before the
+     retraction decision narrowed the action by cause; the mark path now (`markOrphaned`,
+     `compiler/orphan.ts`) reports nothing here at all, and only `removeRetractedSourcePages` fills
+     it. A marked page still EXISTS, so it is not one of these slugs, and a reader that needs the
+     marked population asks the status read's own `orphanedPages` (`src/status/collect.ts`), which is
+     the surface that carries it. On a file-backed project this field is always absent: retraction
+     exists only as a Stack row (`wiki.source_documents.retracted_at`), so that backend marks every
+     cause and removes none."
+```
+
+Confirmed against the code, not assumed: `reconcileDeletedSources` (`packages/wiki/src/compiler/index.ts:1461`)
+returns removals only, and `summarizeCompile` (`packages/wiki/src/compiler/compile-report.ts:116`) puts
+exactly that list on the field.
+
+### Checks (this task; the full suite was NOT run — CI is the gate of record)
+
+```
+corepack pnpm exec vitest run test/project-state.test.ts \
+  packages/api/src/host/api-source-retraction-search-reader-exclusion.test.ts
+  → 2 files, 27 tests passed, exit 0
+corepack pnpm exec vitest related packages/wiki/src/project/state.ts \
+  packages/wiki/src/project/recommendations.ts packages/wiki/src/utils/types.ts test/project-state.test.ts
+  → 84 files, 465 tests passed, exit 0
+corepack pnpm exec tsc --noEmit                                    → exit 0
+corepack pnpm run typecheck:tests   → 2269 files checked; 234 baseline diagnostics in 85 files; no regression
+corepack pnpm run lint              → 2367 files scanned; 550 baseline violations; no regression
+corepack pnpm run fallow:ci         → 0 dead-code, 0 complexity, 0 duplication introduced (verdict pass)
+```
+
+`fallow:ci` failed on its first run with one 24-line clone group (the job-settling helper copied from
+the sibling retraction suite); it was rewritten to a different shape and the re-run passed. The
+mutation used to falsify the new pin was reverted before the run recorded above.
+
+## T9 — remove-once gets the pin it never had, and the reroute header stops claiming one it does not
+
+**No behaviour change.** `packages/wiki/src/compiler/orphan.ts` and
+`packages/wiki/src/compiler/index.ts` are untouched in the commit (`git diff` on both is empty); only a
+pin and a header comment changed. No removal, mark, eligibility, provider or route decision moved.
+
+### The advisory this closes, verbatim (the independent verifier, `result:t4-independent-verify#2`)
+
+> the reroute header says H3's remove-once half is "pinned in" `reconciliation-claim` case 2 /
+> `document-id-marks` case 2, but those pin "a run with nothing to remove claims nothing", not "an
+> already-removed page is not removed twice". No base contract lost (removal did not exist at base);
+> the pointer is imprecise.
+
+Two defects, and the second one is why the first mattered: a header CLAIMING a pin that did not exist
+(the "comment promising a mark" class this branch exists to eliminate), and removal idempotency with no
+direct pin at all (the verifier's own `unknown`).
+
+### 1. The pin, and the literal it produces
+
+`packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`, third case —
+`"does not remove the same page twice when the same state is compiled again"`. It lives in the file
+that already owns the terminal-sentence contract; the world holds TWO pages (beta the survivor,
+compiled first, so "nothing further was deleted" is measured against a non-empty page set), the
+retraction takes alfa through the real `DELETE /stacks/:stackId/sources/:identity`, and the second
+compile is `POST /api/compile?stackId=` — the public route a client uses to compile the current state,
+answering the run's own `CompileResult`.
+
+```
+first run        stage=embeddings status=succeeded
+                 message="Removed 1 page whose last owner was deleted: alfa.md." progress=null
+second-compile   {"compiled":0,"skipped":1,"deleted":0,"errors":[]}        ← `orphanedPages` ABSENT
+remove-once      before=[{"slug":"alfa","sourceIdentity":"/tmp/gprq4UAf/reconcile-claim-l8EvZT/alfa.md",
+                          "removedAt":"2026-12-03T08:44:07.832564Z"}]
+                 after =[{"slug":"alfa","sourceIdentity":"/tmp/gprq4UAf/reconcile-claim-l8EvZT/alfa.md",
+                          "removedAt":"2026-12-03T08:44:07.832564Z"}]
+                 count=1 served=["beta"]
+```
+
+(a) the second run reports NO removal — the field is absent, which is this result's word for "removed
+nothing"; (b) nothing further was deleted — the survivor is still served, unchanged; (c) exactly ONE
+ledger row, `removedCount` 1 **and** the same `removedAt`, which is the half a rewritten row cannot
+answer. Every value is a public read (`wiki_status`, the compile report, `GET /api/pages`); the ledger
+table is never opened.
+
+### 2. It passed on the first run — stated plainly, and falsified instead
+
+**No RED was observed for the pin as authored**, because the behaviour is already correct. What was
+measured is the falsification, in two steps, on the final shape of the test:
+
+```
+MUTATION A only — `draft.removeSource(retractedIdentity)` (compiler/orphan.ts:161) commented out:
+  second-compile {"compiled":0,"skipped":1,"deleted":1,"errors":[]}
+  → the retracted source is seen as deleted AGAIN, but the run still removes nothing: the pin PASSES.
+    (An absent page cannot become a removal — `removalForOrphan`'s absent-page guard.)
+
+MUTATION A + B — also `if (content === null) return null;` in `removalForOrphan` commented out:
+  second-compile {"compiled":0,"skipped":1,"deleted":1,"orphanedPages":["alfa"],"errors":[]}
+  × does not remove the same page twice … → AssertionError: expected [ 'alfa' ] to be undefined
+  and with (a) relaxed, the (c) half fires on the same run:
+  -   "removedAt": "2026-12-03T08:44:59.022883Z"
+  +   "removedAt": "2026-12-03T08:44:59.394759Z"
+      count=1 served=["beta"]
+```
+
+The `count=1` line is the whole reason the pin reads `removedAt` and not only the count: the ledger
+records with `insert … on conflict … do update set … removed_at = now()`, so a second removal of the
+same slug leaves the row COUNT at 1 while rewriting WHEN it went. A pin that only counted rows would
+have called that run clean.
+
+So: no SINGLE production revert makes this pin fail, because the outcome is guarded twice (the state
+bookkeeping that drops the retracted source from the recorded corpus, and the guard that skips a page
+that is not there to remove). The production change that WOULD make it fail is stated above and was
+executed: remove both guards and the second compile reports the slug as removed again and rewrites the
+ledger row. Both mutations were restored from a copy (`grep -c MUTATION` → 0, `git status` clean on
+both production files) and the run recorded under **Checks** is the restored tree.
+
+### 3. The reroute header: old → new, verbatim
+
+`test/compile-reroute-phases.test.ts`, the H3 bullet of the file header.
+
+```
+OLD:  - (H3) idempotency, re-derived for BOTH causes after D1: a page MARKED because its source
+        vanished is not marked twice (byte-identical output, NO batch entry for that page), and a
+        page REMOVED because its retraction took it is not removed twice — which is not reachable
+        on this backend at all, because a selection change or an `rm` never removes anything now;
+        that direction is pinned where a removal really happens,
+        `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts` ("claims no
+        reconciliation when the run found nothing to reconcile") and
+        `api-source-retraction-document-id-marks.test.ts` (a retraction that compiled no page
+        records no removal).
+
+NEW:  - (H3) idempotency — the MARK half, which is the only half this backend can reach: a page
+        MARKED because its source vanished is not marked twice. Asserted as three effects together:
+        the page still exists, its bytes are byte-identical, and the deletion batch carries NO entry
+        for its slug. THAT is what H3 pins here and it says nothing about removals — a selection
+        change or an `rm` never removes a page on this backend, they only mark.
+      - remove-once (the other half of the idempotency story) is pinned in
+        `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`, case "does not
+        remove the same page twice when the same state is compiled again": after a retraction
+        removed a page, a SECOND compile of the same state reports no removal, deletes nothing
+        further, and leaves exactly ONE `wiki.removed_pages` row with the SAME `removedAt` the first
+        run recorded. It is pinned there and nowhere else.
+```
+
+The two old pointers are gone, and neither of the cases they named is quoted as pinning remove-once any
+more: they pin "a run with nothing to remove claims nothing", which is a different fact about a
+different run. The header's claim is now the assertion, and the assertion is now the case it names.
+
+### Checks (this task; the full suite was NOT run — CI is the gate of record)
+
+```
+corepack pnpm exec vitest run packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts \
+  test/compile-reroute-phases.test.ts
+  → 2 files, 7 tests passed, exit 0
+corepack pnpm exec vitest related <changed source file>
+  → NOT APPLICABLE: no production source file changed. The diff is one test file and one header
+    comment; `vitest related` takes changed SOURCE files as its input.
+corepack pnpm exec tsc --noEmit                                    → exit 0
+corepack pnpm run typecheck:tests   → 2269 files checked; 234 baseline diagnostics in 85 files; no regression
+corepack pnpm run lint              → 2367 files scanned; 550 baseline violations in 392 files; no regression
+corepack pnpm run fallow:ci         → 0 dead-code, 0 complexity, 0 duplication introduced (verdict pass)
+```
+
+`lint` failed on its first run with one real finding — `max-lines-per-function` on the new case (44
+lines, maximum 39) — which was fixed by extracting the second-run assertions into
+`expectNoSecondRemoval` rather than by refreshing the baseline. The re-run is the one recorded above.

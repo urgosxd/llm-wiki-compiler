@@ -161,11 +161,22 @@ describe("collectProjectState — structural warnings", () => {
     expect(state.warnings.map((w) => w.code)).toContain("sources-not-compiled");
   });
 
-  it("counts a concept page toward wiki-ready classification", async () => {
+  it("counts a concept page FILE toward wiki-ready classification", async () => {
     await touchMarkdown(path.join(tmpDir, CONCEPTS_DIR), "a.md");
     const state = await collectProjectState(tmpDir);
-    expect(state.conceptCount).toBe(1);
+    // `conceptFiles`, because that is the measurement: an entry under `wiki/concepts` on disk. On a
+    // file-backed project that file IS the page, which is why the classification below still holds.
+    expect(state.conceptFiles).toBe(1);
     expect(recommendNextAction(state).state).toBe("wiki-ready");
+  });
+
+  it("counts a markdown file that is not a page, because it counts files", async () => {
+    // The falsifying half of the name: this directory entry is counted although it is not a page by
+    // any other read (no frontmatter, no title, no row). That is exactly why the field is not called
+    // a page count — `countMarkdownFiles` opens nothing and consults no record.
+    await touchMarkdown(path.join(tmpDir, CONCEPTS_DIR), "notes.md");
+    const state = await collectProjectState(tmpDir);
+    expect(state.conceptFiles).toBe(1);
   });
 });
 

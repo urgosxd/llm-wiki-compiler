@@ -406,26 +406,40 @@ function registerLintTool(server: McpServer, root: string): void {
   );
 }
 
+/**
+ * The `wiki_status` description. Module-level, not inline, because the tool function is
+ * already at its line budget (`max-lines-per-function`) and a description is a constant.
+ */
+const STATUS_TOOL_DESCRIPTION =
+  "Summarize the wiki: page count, source count, last compile time, pending source " +
+  "changes, and freshness-derived page health. stalePages lists concept slugs whose " +
+  "source changed or partially disappeared since last compile. orphanedPages lists " +
+  "concept slugs of pages STILL PRESENT that are frontmatter-flagged orphaned OR whose " +
+  "recorded owners have all disappeared; a page REMOVED at retraction is deliberately " +
+  "not here. removedPages lists the pages that were removed because their last owning " +
+  "source was retracted, each entry carrying its slug, the retracted `sourceIdentity` " +
+  "and `removedAt`, so a page that vanished with its source is distinguishable from a " +
+  "page that was never compiled; removedPages and removedCount are OMITTED, never " +
+  "empty, when this project keeps no removal ledger, because `[]` would assert that " +
+  "nothing was ever removed. stateStatus reports state.json readability " +
+  "(ok | missing | corrupt) so corrupt state is never silent. sourceDocuments lists every " +
+  "stored source identity with its state (`live`, or `retracted` for a source this Stack has " +
+  "deleted but still holds a row for), so a REMOVED source is distinguishable from one that " +
+  "was never ingested; the key is omitted when this read cannot report states, and its length " +
+  "need not match `sources`, which counts files on disk. Each list (stalePages, " +
+  "orphanedPages, pendingChanges, removedPages) is capped at 100 entries for response " +
+  "size; the corresponding *Count fields (staleCount, orphanedCount, " +
+  "pendingChangesCount, removedCount) give the true totals, so removedCount is the " +
+  "real figure and removedPages is the capped one. Read-only — never modifies the " +
+  "workspace. " +
+  STACK_ARG_REQUIRED_NOTE;
+
 function registerStatusTool(server: McpServer, root: string): void {
   server.registerTool(
     "wiki_status",
     {
       title: "Wiki Status",
-      description:
-        "Summarize the wiki: page count, source count, last compile time, pending source " +
-        "changes, and freshness-derived page health. stalePages lists concept slugs whose " +
-        "source changed or partially disappeared since last compile. orphanedPages lists " +
-        "concept slugs whose every owning source was deleted OR that are frontmatter-flagged " +
-        "orphaned (superset of prior behavior). stateStatus reports state.json readability " +
-        "(ok | missing | corrupt) so corrupt state is never silent. sourceDocuments lists every " +
-        "stored source identity with its state (`live`, or `retracted` for a source this Stack has " +
-        "deleted but still holds a row for), so a REMOVED source is distinguishable from one that " +
-        "was never ingested; the key is omitted when this read cannot report states, and its length " +
-        "need not match `sources`, which counts files on disk. Each list (stalePages, " +
-        "orphanedPages, pendingChanges) is capped at 100 entries for response size; the " +
-        "corresponding *Count fields (staleCount, orphanedCount, pendingChangesCount) give " +
-        "the true totals. Read-only — never modifies the workspace. " +
-        STACK_ARG_REQUIRED_NOTE,
+      description: STATUS_TOOL_DESCRIPTION,
       inputSchema: { stackId: STACK_ID_SCHEMA },
     },
     async ({ stackId }) => {

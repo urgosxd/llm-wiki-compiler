@@ -1,13 +1,13 @@
 /**
  * @file test/compile-reroute-phases.test.ts
  * @description Integration coverage for routing the REMAINING FOUR compile
- * page-write sites (deletion-orphan, frozen-orphan, seed, resolution) through
- * the unified planner/executor — each as its OWN ordered journalled batch.
+ * page-write sites (deletion-removal, frozen-orphan, seed, resolution) through
+ * the unified planner/executor — each as its OWN ordered batch.
  *
  * Pins:
  *  - ordered per-site batches: a compile with a deleted source, a frozen slug,
  *    a seed page, and link-bearing pages opens one executor batch per applying
- *    site, in the deletion-orphan → generation → frozen-orphan → seed →
+ *    site, in the deletion-removal → generation → frozen-orphan → seed →
  *    resolution order;
  *  - committed read-after-write: the seed page (which weaves a related concept)
  *    renders from that concept's COMMITTED, link-resolved body, not an
@@ -15,8 +15,17 @@
  *  - no-source-changes branch: an up-to-date project whose schema declares a
  *    seed routes the early-return branch's seed + resolution through executor
  *    batches (no direct atomicWrite);
- *  - (H3) orphan idempotency: re-orphaning an already-`orphaned: true` page is a
- *    clean no-op — byte-identical output, NO batch entry for that page.
+ *  - (H3) idempotency — the MARK half, which is the only half this backend can reach: a page
+ *    MARKED because its source vanished is not marked twice. Asserted as three effects together:
+ *    the page still exists, its bytes are byte-identical, and the deletion batch carries NO entry
+ *    for its slug. THAT is what H3 pins here and it says nothing about removals — a selection
+ *    change or an `rm` never removes a page on this backend, they only mark.
+ *  - remove-once (the other half of the idempotency story) is pinned in
+ *    `packages/api/src/host/api-source-retraction-reconciliation-claim.test.ts`, case "does not
+ *    remove the same page twice when the same state is compiled again": after a retraction
+ *    removed a page, a SECOND compile of the same state reports no removal, deletes nothing
+ *    further, and leaves exactly ONE `wiki.removed_pages` row with the SAME `removedAt` the first
+ *    run recorded. It is pinned there and nowhere else.
  */
 
 import "./fixtures/file-mode.js";
@@ -96,13 +105,15 @@ describe("ordered per-site executor batches", () => {
     const applySpy = vi.spyOn(compileWrite, "applyCompilePageWritesLocked");
     const result = await compileAndReport(ctx.dir);
 
-    // beta source is gone → its page is orphaned; gamma generated; seed + index built.
+    // beta source is gone and NOTHING recorded its retraction → its page is MARKED, as base did;
+    // gamma generated; seed + index built. A page that outlives its source by a mark is the whole
+    // of what an `rm` or a deselection may do (D1): only a retracted identity removes.
     expect(result.errors).toEqual([]);
     expect((await readConceptPage("beta")).includes("orphaned: true")).toBe(true);
     expect(existsSync(path.join(ctx.dir, CONCEPTS_DIR, "gamma.md"))).toBe(true);
     expect(existsSync(path.join(ctx.dir, CONCEPTS_DIR, "overview.md"))).toBe(true);
-    // Each applying site opened its own batch: deletion-orphan, generation,
-    // seed, resolution (frozen-orphan had no frozen slug this run).
+    // Each applying site opened its own write batch: deletion-mark, generation, seed, resolution
+    // (frozen-orphan had no frozen slug this run).
     expect(applySpy.mock.calls.length).toBeGreaterThanOrEqual(4);
   });
 });
@@ -147,9 +158,10 @@ describe("no-source-changes branch routes through executor", () => {
   });
 });
 
-describe("H3: orphan idempotency", () => {
-  it("re-orphaning an already-orphaned page is a clean no-op with no batch entry", async () => {
-    // A page already marked orphaned, owned by a deleted source.
+describe("H3: mark idempotency", () => {
+  it("re-marking an already-orphaned page is a clean no-op with no batch entry", async () => {
+    // A page ALREADY marked orphaned, owned by a vanished source and NOT retracted: the mark side
+    // of the split, which is where an `rm` lands now that only a retraction removes.
     await writeConceptPage(
       "stale", { title: "Stale", summary: "s", sources: ["stale.md"], orphaned: true }, "Stale body.",
     );
@@ -169,11 +181,13 @@ describe("H3: orphan idempotency", () => {
     const result = await compileAndReport(ctx.dir);
 
     expect(result.errors).toEqual([]);
-    // Byte-identical: the already-orphaned page is untouched.
+    // SURVIVES, byte-identical: an already-marked page is not re-marked and not removed.
+    expect(existsSync(path.join(ctx.dir, CONCEPTS_DIR, "stale.md"))).toBe(true);
     expect(await readConceptPage("stale")).toBe(before);
-    // The deletion-orphan batch for stale.md carried ZERO items (guard returned
-    // null), so no orphan batch wrote it.
-    const orphanItems = orphanBatchSpy.mock.calls.flatMap((c) => c[1] as { slug: string }[]);
-    expect(orphanItems.some((it) => it.slug === "stale")).toBe(false);
+    // The deletion-mark batch for stale.md carried ZERO items (the `meta.orphaned` guard returned
+    // null), so no batch wrote it. This is the mark-once half of H3; the remove-once half is a
+    // Stack fact and is pinned in the retraction suites named in the file header.
+    const orphanItems = orphanBatchSpy.mock.calls.flatMap((call) => call[1] as { slug: string }[]);
+    expect(orphanItems.some((item) => item.slug === "stale")).toBe(false);
   });
 });
