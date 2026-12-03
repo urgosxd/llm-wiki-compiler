@@ -131,8 +131,13 @@ const SEARCH_PAGES_DESCRIPTION =
   "LLM-based selection over the wiki index. Ranking from embeddings embeds " +
   "the question, so that path needs an embedding provider and bills one " +
   "embedding request per call. Requires an LLM provider. " +
-  "Returns `{ pages, refs, warnings }`: `pages` holds the full page " +
-  "records, `refs` the ranked references. Each ref is " +
+  "Returns `{ pages, refs, warnings, discards }`: `pages` holds the full page " +
+  "records, `refs` the ranked references. `discards` is ALWAYS present and ALWAYS " +
+  "full: it reports what the read threw away, keyed by store (`page_body`, " +
+  "`search_index`) and then by reason (`unknown_key`, `source_retracted`, " +
+  "`stale_entry`), with every bucket at 0 when nothing was dropped. It is never " +
+  "collapsed into a total, and a 0 means \"attributed, nothing dropped\", not " +
+  "\"not attributed\". Each ref is " +
   "`{ pageId, slug, title, kind, score? }` where `kind` is `chunk`, `page` " +
   "or `index`; `score` is present only when an embedding scored that ref: " +
   "it is the cosine similarity between the query embedding and that page's " +
@@ -186,7 +191,9 @@ function registerSearchTool(server: McpServer, root: string): void {
       // `records` is the internal name; the envelope has always called it `pages`.
       // S6: surface degrade warnings in the RESULT payload (not a log) so an
       // agent SEES that an outdated index meant lexical-only contribution.
-      return jsonResult({ pages: found.records, refs: found.refs, warnings: found.warnings });
+      // S2: `discards` rides the same envelope, because a payload that forwarded only
+      // `{ pages, refs, warnings }` would leave the attribution where no client reads it.
+      return jsonResult({ pages: found.records, refs: found.refs, warnings: found.warnings, discards: found.discards });
     },
   );
 }

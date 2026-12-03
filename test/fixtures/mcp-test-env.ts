@@ -237,6 +237,30 @@ export async function callTool(
 }
 
 /**
+ * Call `search_pages` and return the JSON payload a client receives.
+ *
+ * The tool-level error is thrown rather than returned, so a suite asserting the PAYLOAD
+ * cannot mistake a refusal for a result shape. Shared by every search-pages suite: the
+ * call is the same three steps in each of them, and two copies drift.
+ *
+ * @param root - Project root the server was registered against.
+ * @param stackId - Stack the call names.
+ * @param question - Query to rank pages for.
+ * @returns The tool's `{ pages, refs, warnings, discards }` payload.
+ */
+export async function searchPagesPayload(
+  root: string,
+  stackId: string,
+  question: string,
+): Promise<unknown> {
+  const outcome = await callTool(buildServer(root), "search_pages", { question, stackId });
+  if (outcome.isError === true) {
+    throw new Error(`search_pages failed: ${JSON.stringify(outcome.content)}`);
+  }
+  return outcome.structuredContent?.result;
+}
+
+/**
  * Snapshot every file under `rootDir` by relative path so tests can
  * assert "this tool did not mutate the workspace" via a round-trip
  * equality check.

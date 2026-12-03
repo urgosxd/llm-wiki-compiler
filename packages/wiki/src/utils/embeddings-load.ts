@@ -44,6 +44,11 @@ import {
   type LiveRegistryEntry,
 } from "./page-registry.js";
 import { splitIntoChunks } from "./retrieval.js";
+import {
+  countSearchDiscards,
+  emptySearchDiscards,
+  type SearchDiscardCounts,
+} from "./search-discards.js";
 import { parseQualifiedPageId, qualifiedPageId, type PageId } from "./page-id.js";
 import type { LoadedProfile } from "../profile/types.js";
 import type { PageRecord } from "../pages/read.js";
@@ -457,7 +462,8 @@ function degraded(code: EmbeddingWarning["code"], message: string): EmbeddingLoa
  * the ids dropped for staleness this read (reported, never written).
  */
 /**
- * Build the reader and the candidate set shared by BOTH retrieval pipelines.
+ * Build the reader, the candidate set, and the prefilter attribution shared by BOTH
+ * retrieval pipelines.
  *
  * The page and chunk pipelines differ only in what they filter and how they verify
  * freshness; everything up to that point was duplicated line for line, and fallow
@@ -469,23 +475,25 @@ function degraded(code: EmbeddingWarning["code"], message: string): EmbeddingLoa
  * @param surface - Retrieval surface deciding eligibility.
  * @param profile - Loaded profile, when one is in play.
  * @param source - Registry page source, when rows back the corpus.
- * @returns The reader plus the entries that passed the prefilter.
+ * @returns The reader, the entries that passed the prefilter, and the attribution for
+ *   the ones that did not: a dropped index key is one the live registry does not know.
  */
-async function buildRankingScope<T extends { readonly pageId: PageId }>(
+async function openRanking<T extends { readonly pageId: PageId }>(
   root: string,
   entries: readonly T[],
   surface: RetrievalSurface,
   profile: LoadedProfile | undefined,
   source: RegistryPageSource | undefined,
-): Promise<{ readonly reader: PageReader; readonly eligible: T[] }> {
+): Promise<{ readonly reader: PageReader; readonly eligible: T[]; readonly discards: SearchDiscardCounts }> {
   const namespaceDirs = buildNamespaceDirs(profile?.profile);
   const reader: PageReader = { root, namespaceDirs, source };
   const liveIds = await buildLiveIdSet(
     root, await activeNamespaces(root, profile), namespaceDirs, profile, source,
   );
   const eligible = entries.filter((e) => passesPrefilter(e.pageId, liveIds, surface, profile));
-  // Copied into a mutable array because the scoring helpers take `T[]`.
-  return { reader, eligible: [...eligible] };
+  // A prefiltered entry is an index key the live registry does not know; the array is a
+  // mutable copy because the scoring helpers take `T[]`.
+  return { reader, eligible: [...eligible], discards: countSearchDiscards("search_index", "unknown_key", entries.length - eligible.length) };
 }
 
 export async function findRelevantPagesV3(
@@ -496,17 +504,17 @@ export async function findRelevantPagesV3(
   k: number,
   profile?: LoadedProfile,
   source?: RegistryPageSource,
-): Promise<{ hits: PageHitV3[]; stalePageIds: PageId[] }> {
-  const { reader, eligible } = await buildRankingScope(
+): Promise<{ hits: PageHitV3[]; stalePageIds: PageId[]; discards: SearchDiscardCounts }> {
+  const { reader, eligible, discards } = await openRanking(
     root, store.entries, surface, profile, source,
   );
   // Nothing to rank against — return before embedding. Skips a billed provider
   // round-trip whose result could only be scored against an empty pool.
-  if (eligible.length === 0) return { hits: [], stalePageIds: [] };
+  if (eligible.length === 0) return { hits: [], stalePageIds: [], discards };
   const queryVec = await embedQuery(question, store.dimensions);
   const ranked = scorePageEntries(queryVec, eligible);
-  if (!levelHasSignal(ranked, store.minSimilarity)) return { hits: [], stalePageIds: [] };
-  return walkFreshPages(reader, ranked, k);
+  if (!levelHasSignal(ranked, store.minSimilarity)) return { hits: [], stalePageIds: [], discards };
+  return { ...(await walkFreshPages(reader, ranked, k)), discards };
 }
 
 /**
@@ -551,7 +559,7 @@ export async function findRelevantChunksV3(
   source?: RegistryPageSource,
   embeddingSource?: EmbeddingStoreSource,
   pageScope?: readonly PageId[],
-): Promise<{ hits: ChunkHitV3[]; stalePageIds: PageId[] }> {
+): Promise<{ hits: ChunkHitV3[]; stalePageIds: PageId[]; discards: SearchDiscardCounts }> {
   // When the backend can rank without materializing vectors, it does. The store is
   // then only a source of `dimensions` and `minSimilarity`, which the lightweight
   // load took from the header -- `store.chunks` is empty and MUST NOT be read, or
@@ -562,15 +570,15 @@ export async function findRelevantChunksV3(
   if (canRankWithoutStore(embeddingSource) && isMetaOnlyStore(store)) {
     return rankChunksViaSource(root, embeddingSource, store, { surface, question, k, profile, source, pageScope });
   }
-  const { reader, eligible } = await buildRankingScope(
+  const { reader, eligible, discards } = await openRanking(
     root, store.chunks ?? [], surface, profile, source,
   );
   // See findRelevantPagesV3 — no candidates means no reason to embed the query.
-  if (eligible.length === 0) return { hits: [], stalePageIds: [] };
+  if (eligible.length === 0) return { hits: [], stalePageIds: [], discards };
   const queryVec = await embedQuery(question, store.dimensions);
   const ranked = scoreChunkEntries(queryVec, eligible);
-  if (!levelHasSignal(ranked, store.minSimilarity)) return { hits: [], stalePageIds: [] };
-  return walkFreshChunks(reader, ranked, k);
+  if (!levelHasSignal(ranked, store.minSimilarity)) return { hits: [], stalePageIds: [], discards };
+  return { ...(await walkFreshChunks(reader, ranked, k)), discards };
 }
 
 /** Everything the source-backed chunk path needs, grouped to keep the call readable. */
@@ -605,7 +613,10 @@ async function rankChunksViaSource(
   embeddingSource: Extract<EmbeddingStoreSource, { readMeta: unknown }>,
   store: EmbeddingStoreV3,
   input: SourceRankingInput,
-): Promise<{ hits: ChunkHitV3[]; stalePageIds: PageId[] }> {
+): Promise<{ hits: ChunkHitV3[]; stalePageIds: PageId[]; discards: SearchDiscardCounts }> {
+  // The exclusions this path applies are the SQL query's own, and it reports no
+  // rejected count, so this level attributes nothing rather than guessing.
+  const discards = emptySearchDiscards();
   const queryVec = await embedQuery(input.question, store.dimensions);
   const namespaceDirs = buildNamespaceDirs(input.profile?.profile);
   const outcome = await embeddingSource.rankChunks(queryVec, input.k * RANK_SCOPE_OVERSCAN, {
@@ -616,7 +627,7 @@ async function rankChunksViaSource(
   // A degraded ranking is NOT an empty result: returning [] would tell the caller
   // there is nothing relevant, which is a different claim from "I could not rank".
   if (outcome.kind === "degraded") throw new EmbeddingIntegrityError(`${outcome.code}: ${outcome.reason}`);
-  if (outcome.hits.length === 0) return { hits: [], stalePageIds: [] };
+  if (outcome.hits.length === 0) return { hits: [], stalePageIds: [], discards };
   const ranked = outcome.hits.map((hit) => ({
     entry: {
       pageId: qualifiedPageId(hit.pageDirectory, hit.slug),
@@ -630,9 +641,9 @@ async function rankChunksViaSource(
     score: hit.cosine,
   }));
   // The floor compares the EXACT cosine the source returned, never a re-derived one.
-  if (!levelHasSignal(ranked, store.minSimilarity)) return { hits: [], stalePageIds: [] };
+  if (!levelHasSignal(ranked, store.minSimilarity)) return { hits: [], stalePageIds: [], discards };
   const reader: PageReader = { root, namespaceDirs, source: input.source };
-  return walkFreshChunks(reader, ranked, input.k);
+  return { ...(await walkFreshChunks(reader, ranked, input.k)), discards };
 }
 
 /**

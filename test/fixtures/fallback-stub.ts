@@ -10,7 +10,7 @@
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
 import { vi } from "vitest";
-import { makeTempRoot } from "./temp-root.js";
+import { makeTempRoot, useManagedTempRoots } from "./temp-root.js";
 import { writePage } from "./write-page.js";
 import { writeProfileFile } from "./profile-fixtures.js";
 import type { ProfilePack } from "../../packages/wiki/src/profile/types.js";
@@ -42,11 +42,51 @@ export async function seedFallbackProject(
   slugs: { concept: string; typed: string },
   profile: ProfilePack = SEARCH_PAPERS_PROFILE,
 ): Promise<string> {
-  const root = await makeTempRoot(prefix);
+  return seedFallbackIntoRoot(await makeTempRoot(prefix), slugs, profile);
+}
+
+/**
+ * Write the fallback corpus into an EXISTING root (see {@link seedFallbackProject}).
+ *
+ * Local, not exported: it exists so a caller that already owns a root can seed it
+ * without minting a second one, and every such caller is in this file.
+ *
+ * @param root - Project root to write the pages, profile, and index into.
+ * @param slugs - `{ concept, typed }` slugs to seed.
+ * @param profile - Profile to write (defaults to {@link SEARCH_PAPERS_PROFILE}).
+ * @returns The same root, for chaining.
+ */
+async function seedFallbackIntoRoot(
+  root: string,
+  slugs: { concept: string; typed: string },
+  profile: ProfilePack = SEARCH_PAPERS_PROFILE,
+): Promise<string> {
   await mkdir(path.join(root, "wiki/papers"), { recursive: true });
   await writePage(path.join(root, "wiki/concepts"), slugs.concept, { title: "Concept Page", summary: "s" }, "Concept body.");
   await writePage(path.join(root, "wiki/papers"), slugs.typed, { title: "Typed Page", summary: "s" }, "Typed body.");
   await writeProfileFile(root, profile);
   await writeFile(path.join(root, "wiki", "index.md"), "# Knowledge Wiki\n");
   return root;
+}
+
+/**
+ * Register a per-case fallback project: each call seeds a fresh root and the case's
+ * teardown removes it.
+ *
+ * A suite that seeds one project per case wrote the same create-then-remove lifecycle
+ * by hand in every file, and two copies of a teardown drift (one forgets, and the
+ * leftover roots pile up under the system temp directory).
+ *
+ * @param prefix - Temp-root name prefix.
+ * @param slugs - `{ concept, typed }` slugs to seed per case.
+ * @returns An async factory for the current case's project root.
+ */
+export function useFallbackProject(
+  prefix: string,
+  slugs: { concept: string; typed: string },
+): () => Promise<string> {
+  // The lifecycle is the shared temp-root manager's, so a case that fails still leaves
+  // nothing behind and this file does not restate a teardown that already exists.
+  const roots = useManagedTempRoots();
+  return async () => seedFallbackIntoRoot(await roots.tempRoot(prefix), slugs);
 }

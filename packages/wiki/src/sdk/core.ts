@@ -131,12 +131,15 @@ export function createWikiCoreAtRoot(root: string, options: CreateWikiOptions): 
         // hit would then be dropped as absent against files a Stack does not have.
         const selected = await withEmbeddingStoreSource(env, (embeddingStoreSource) =>
           withRegistrySource(env, async (registrySource) => {
-            const { refs, warnings } = await pickSearchRefs(root, question, {
+            const { refs, warnings, discards } = await pickSearchRefs(root, question, {
               ...opts,
               registrySource,
               embeddingStoreSource,
             });
-            return { refs, warnings, pages: await loadSelectedRefs(root, refs, registrySource) };
+            // `discards` is forwarded, not swallowed: this facade is the SDK's own answer
+            // surface, and a field the selection carries but the facade drops is invisible
+            // to every SDK consumer (S2).
+            return { refs, warnings, discards, pages: await loadSelectedRefs(root, refs, registrySource) };
           }),
         );
         return selected;

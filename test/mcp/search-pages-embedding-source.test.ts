@@ -27,7 +27,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { buildServer, callTool } from "../fixtures/mcp-test-env.js";
+import { searchPagesPayload } from "../fixtures/mcp-test-env.js";
 import { stubSelectPages } from "../fixtures/fallback-stub.js";
 import {
   refKinds,
@@ -41,22 +41,6 @@ import { callClaude } from "../../packages/wiki/src/utils/llm.js";
 
 vi.mock("../../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
 
-/**
- * Drive the registered `search_pages` handler and return its JSON payload.
- *
- * @param root - Project root the tool was registered against.
- * @param stackId - Stack the call names.
- * @param question - Query to rank pages for.
- * @returns The tool's `{ pages, refs, warnings }` payload.
- */
-async function searchStack(root: string, stackId: string, question: string): Promise<unknown> {
-  const outcome = await callTool(buildServer(root), "search_pages", { question, stackId });
-  if (outcome.isError === true) {
-    throw new Error(`search_pages failed: ${JSON.stringify(outcome.content)}`);
-  }
-  return outcome.structuredContent?.result;
-}
-
 const fixture = useSearchStackFixture("search-pages-emb", "search-pages-emb-");
 
 describe("search_pages on a Stack-backed corpus", () => {
@@ -66,7 +50,7 @@ describe("search_pages on a Stack-backed corpus", () => {
     // The stub the fallback would use, so a fallback cannot hide behind "no refs".
     await stubSelectPages(["concepts/alpha"]);
 
-    const payload = await searchStack(root, harness.stackId, "what is alpha");
+    const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
 
     expect(refSlugs(payload)).toEqual(["alpha", "beta"]);
     expect(refKinds(payload)).not.toContain("index");
@@ -83,7 +67,7 @@ describe("search_pages on a Stack-backed corpus", () => {
     await seedPages(harness);
     await stubSelectPages(["concepts/alpha"]);
 
-    const payload = await searchStack(root, harness.stackId, "what is alpha");
+    const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
 
     expect(refKinds(payload)).toEqual(["index"]);
     expect(refSlugs(payload)).toEqual(["alpha"]);

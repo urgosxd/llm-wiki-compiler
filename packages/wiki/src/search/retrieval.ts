@@ -61,6 +61,14 @@ import type { LoadedProfile } from "../profile/types.js";
 import type { PageRecord } from "../pages/read.js";
 import { journalHealthWarning } from "../trust/journal-health-warning.js";
 import type { JournalWarning } from "../trust/journal-health-warning.js";
+import {
+  countSearchDiscards,
+  emptySearchDiscards,
+  mergeSearchDiscards,
+  type SearchDiscardCounts,
+} from "../utils/search-discards.js";
+
+export type { SearchDiscardCounts } from "../utils/search-discards.js";
 
 /**
  * A warning surfaced on a search result: an embedding-degrade signal OR the
@@ -100,6 +108,17 @@ export interface SelectedPageRef {
 export interface SearchSelection {
   refs: SelectedPageRef[];
   warnings: SearchWarning[];
+  /**
+   * What this read threw away, keyed by the store it was addressed to and then by the
+   * reason it left (S2).
+   *
+   * ALWAYS present and always FULL: every store carries every reason, at zero when
+   * nothing landed there. A client must be able to read "attributed, nothing dropped"
+   * and tell it from "this build does not attribute that store", which an absent key
+   * cannot do — and there is deliberately no total, because a single number hides the
+   * split that makes a discard actionable.
+   */
+  discards: SearchDiscardCounts;
 }
 
 /** Opt-in recovery from embedding EMBEDDER failures; omitted preserves public error semantics. */
@@ -172,7 +191,7 @@ function dedupeRefs(refs: SelectedPageRef[]): SelectedPageRef[] {
  *
  * @param root - Absolute path to the wiki workspace root.
  * @param question - The query used to rank pages.
- * @returns Ordered refs (pageId-keyed) plus structured warnings.
+ * @returns Ordered refs (pageId-keyed), structured warnings, and the discard attribution.
  */
 export async function pickSearchRefs(root: string, question: string, options: RetrievalOptions = {}): Promise<SearchSelection> {
   const profile = await loadProfile(root);
@@ -187,25 +206,51 @@ export async function pickSearchRefs(root: string, question: string, options: Re
   const journalWarning = await journalHealthWarning(root);
   const base: SearchWarning[] = journalWarning ? [journalWarning, ...outcome.warnings] : outcome.warnings;
   let warnings = base;
+  // Nothing discarded yet. Kept as the answer when no store was reachable at all, so
+  // the fallback's own discards are merged onto a FULL record rather than a partial one.
+  let discards = emptySearchDiscards();
   if (outcome.store) {
     const semantic = await selectViaEmbeddings(root, outcome.store, question, profile, options);
+    discards = semantic.discards;
     // Stale entries are a read-path signal regardless of hit count, so enrich the
     // warnings BEFORE branching — the all-stale/zero-hits fallback must keep it;
     // an embedding-degrade warning rides the same channel.
     const withDegrade = semantic.warning ? [...base, semantic.warning] : base;
     warnings = withStaleWarning(withDegrade, semantic.stalePageIds);
-    if (semantic.refs.length > 0) return { refs: dedupeRefs(semantic.refs), warnings };
+    if (semantic.refs.length > 0) return { refs: dedupeRefs(semantic.refs), warnings, discards };
   }
-  const { refs } = await selectFallbackRefs(root, question, "search", profile, undefined, options.registrySource);
-  return { refs, warnings };
+  const { refs, discardedKeys } = await selectFallbackSelection(root, question, "search", profile, undefined, options.registrySource);
+  // A selector key that named no candidate page is a discard from the live page store.
+  const fallbackDiscards = countSearchDiscards("page_body", "unknown_key", discardedKeys);
+  return { refs, warnings, discards: mergeSearchDiscards(discards, fallbackDiscards) };
 }
 
 /** Outcome of the v3 selection: ordered refs plus the ids dropped for staleness. */
 interface SemanticSelection {
   refs: SelectedPageRef[];
   stalePageIds: PageId[];
+  /** What the chunk and page levels threw away, before the fallback runs. */
+  discards: SearchDiscardCounts;
   /** Set when the embedding call failed and selection degraded to zero refs. */
   warning?: SearchWarning;
+}
+
+/**
+ * Attribute the entries a freshness walk dropped as `search_index` / `stale_entry`.
+ *
+ * A dropped entry is not an unknown key: the store holds it and the page is live, but
+ * the row's recorded hash describes text that has since changed, which is a different
+ * repair (rebuild that entry) from a key nothing resolves (drop it).
+ *
+ * @param discards - What the level already attributed.
+ * @param stalePageIds - Ids the walk dropped; one count per drop, not per distinct id.
+ * @returns The record with the stale drops added.
+ */
+function withStaleDiscards(
+  discards: SearchDiscardCounts,
+  stalePageIds: readonly PageId[],
+): SearchDiscardCounts {
+  return mergeSearchDiscards(discards, countSearchDiscards("search_index", "stale_entry", stalePageIds.length));
 }
 
 /**
@@ -238,12 +283,12 @@ async function selectViaEmbeddings(
   options: RetrievalOptions,
 ): Promise<SemanticSelection> {
   try {
-    const { hits: chunkHits, stalePageIds: chunkStale } = await findRelevantChunksV3(
+    const { hits: chunkHits, stalePageIds: chunkStale, discards: chunkDiscards } = await findRelevantChunksV3(
       root, store, "search", question, CHUNK_TOP_K, profile,
       options.registrySource, options.embeddingStoreSource,
     );
     if (chunkHits.length > 0) {
-      return { refs: chunkHitsToRefs(chunkHits), stalePageIds: chunkStale };
+      return { refs: chunkHitsToRefs(chunkHits), stalePageIds: chunkStale, discards: withStaleDiscards(chunkDiscards, chunkStale) };
     }
     // The page level needs `store.entries`, and a lightweight store deliberately
     // has none: it carries the header only. Falling through with `entries: []`
@@ -252,12 +297,14 @@ async function selectViaEmbeddings(
     const pageStore = isMetaOnlyStore(store)
       ? await materializeForPages(root, options.embeddingStoreSource)
       : store;
-    if (pageStore === null) return { refs: [], stalePageIds: chunkStale };
-    const { hits: pageHits, stalePageIds: pageStale } =
+    if (pageStore === null) return { refs: [], stalePageIds: chunkStale, discards: withStaleDiscards(chunkDiscards, chunkStale) };
+    const { hits: pageHits, stalePageIds: pageStale, discards: pageDiscards } =
       await findRelevantPagesV3(root, pageStore, "search", question, EMBEDDING_TOP_K, profile, options.registrySource);
     // Same score the page ranking used (`PageHitV3.score`), carried through so the
     // ordering a caller sees is the ordering the pipeline chose.
-    return { refs: pageHitsToRefs(pageHits), stalePageIds: [...chunkStale, ...pageStale] };
+    const stalePageIds = [...chunkStale, ...pageStale];
+    const bothLevels = mergeSearchDiscards(chunkDiscards, pageDiscards);
+    return { refs: pageHitsToRefs(pageHits), stalePageIds, discards: withStaleDiscards(bothLevels, stalePageIds) };
   } catch (err) {
     // A wrong SPACE is not a failure of the embedding CALL. The opt-in below exists
     // to survive a request that could not complete; this one completed, and its
@@ -270,6 +317,8 @@ async function selectViaEmbeddings(
     return {
       refs: [],
       stalePageIds: [],
+      // A failed call attributed nothing: the counts a level had gathered died with it.
+      discards: emptySearchDiscards(),
       warning: {
         code: "embedding-degraded",
         message: `Semantic retrieval embedding failed (${message}); degraded to LLM/index fallback selection.`,
@@ -337,13 +386,44 @@ export async function selectFallbackRefs(
   pageScope?: readonly string[],
   source?: RegistryPageSource,
 ): Promise<{ refs: SelectedPageRef[]; reasoning: string }> {
+  const { refs, reasoning } = await selectFallbackSelection(root, question, surface, profile, pageScope, source);
+  // The discard count stays INTERNAL to this projection: callers pin this exact shape.
+  return { refs, reasoning };
+}
+
+/** What the fallback selector resolved, and how many of its picks named no candidate. */
+interface FallbackSelection {
+  refs: SelectedPageRef[];
+  reasoning: string;
+  discardedKeys: number;
+}
+
+/**
+ * The fallback selection itself, attribution included (see {@link selectFallbackRefs}).
+ *
+ * @param root - Absolute path to the wiki workspace root.
+ * @param question - The query the model selects pages for.
+ * @param surface - Retrieval surface whose flag gates typed candidates.
+ * @param profile - Active loaded profile (entity types + directories).
+ * @param pageScope - Optional page ids the selector may offer.
+ * @param source - Registry page source, when rows back the corpus.
+ * @returns The refs, the reasoning, and the count of picks that resolved to nothing.
+ */
+async function selectFallbackSelection(
+  root: string,
+  question: string,
+  surface: "search" | "context",
+  profile: LoadedProfile,
+  pageScope?: readonly string[],
+  source?: RegistryPageSource,
+): Promise<FallbackSelection> {
   const namespaces = ["concepts", ...Object.keys(profile.profile.entities)];
   const dirs = buildNamespaceDirs(profile.profile);
   const eligible = await buildSurfaceEligibleCandidates(root, surface, namespaces, dirs, profile, source);
   // D-GROUNDING-SCOPE: a scoped caller may only be offered in-scope pages, here too.
   const candidates = pageScope === undefined ? eligible : eligible.filter((candidate) => pageScope.includes(candidate.pageId));
   if (candidates.length === 0) {
-    return { refs: [], reasoning: "No eligible pages." };
+    return { refs: [], reasoning: "No eligible pages.", discardedKeys: 0 };
   }
   const rendered = candidates.map(renderCandidate).join("\n");
   const { pages, reasoning } = await selectPages(question, rendered);
@@ -354,7 +434,9 @@ export async function selectFallbackRefs(
     // No `score`: index selection picks pages with an LLM over the live index and
     // computes no similarity, so the ref omits the key rather than carrying a 0.
     .map((c) => ({ pageId: c.pageId, slug: c.slug, title: c.title, kind: "index" as const }));
-  return { refs, reasoning };
+  // Every token the selector returned and this map did not resolve is a discarded key:
+  // it named no candidate, so it reached no page and the caller must be able to see it.
+  return { refs, reasoning, discardedKeys: pages.length - refs.length };
 }
 
 /**

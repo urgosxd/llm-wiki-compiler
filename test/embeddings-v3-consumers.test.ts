@@ -37,6 +37,7 @@ vi.mock("../packages/wiki/src/profile/load.js", () => ({
 }));
 
 import { pickSearchRefs } from "../packages/wiki/src/search/retrieval.js";
+import { emptySearchDiscards } from "../packages/wiki/src/utils/search-discards.js";
 import {
   loadEmbeddingsForSearch,
   findRelevantChunksV3,
@@ -76,25 +77,25 @@ describe("v3 consumers — embedding-entry-stale surfacing (search)", () => {
   }
 
   it("surfaces embedding-entry-stale when the chunk pipeline reports stale entries", async () => {
-    mockedChunks.mockResolvedValueOnce({ hits: [chunkHit], stalePageIds: ["concepts/ghost"] });
+    mockedChunks.mockResolvedValueOnce({ hits: [chunkHit], stalePageIds: ["concepts/ghost"], discards: emptySearchDiscards() });
     expect(await warningCodesFromSearch()).toContain("embedding-entry-stale");
   });
 
   it("surfaces embedding-entry-stale when the page pipeline reports stale entries", async () => {
-    mockedChunks.mockResolvedValueOnce({ hits: [], stalePageIds: [] });
-    mockedPages.mockResolvedValueOnce({ hits: [pageHit], stalePageIds: ["concepts/drift"] });
+    mockedChunks.mockResolvedValueOnce({ hits: [], stalePageIds: [], discards: emptySearchDiscards() });
+    mockedPages.mockResolvedValueOnce({ hits: [pageHit], stalePageIds: ["concepts/drift"], discards: emptySearchDiscards() });
     expect(await warningCodesFromSearch()).toContain("embedding-entry-stale");
   });
 
   it("surfaces embedding-entry-stale when stale entries leave ZERO hits (index fallback)", async () => {
     // Every scored candidate was stale → no hits → search falls to the LLM fallback.
-    mockedChunks.mockResolvedValueOnce({ hits: [], stalePageIds: ["concepts/ghost"] });
-    mockedPages.mockResolvedValueOnce({ hits: [], stalePageIds: ["concepts/ghost"] });
+    mockedChunks.mockResolvedValueOnce({ hits: [], stalePageIds: ["concepts/ghost"], discards: emptySearchDiscards() });
+    mockedPages.mockResolvedValueOnce({ hits: [], stalePageIds: ["concepts/ghost"], discards: emptySearchDiscards() });
     expect(await warningCodesFromSearch()).toContain("embedding-entry-stale");
   });
 
   it("does NOT surface embedding-entry-stale for a clean v3 store (no stale entries)", async () => {
-    mockedChunks.mockResolvedValueOnce({ hits: [chunkHit], stalePageIds: [] });
+    mockedChunks.mockResolvedValueOnce({ hits: [chunkHit], stalePageIds: [], discards: emptySearchDiscards() });
     expect(await warningCodesFromSearch()).not.toContain("embedding-entry-stale");
   });
 });
