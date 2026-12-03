@@ -193,6 +193,18 @@ readonly SCHEMA_FILES=(
   # deployment that silently misses the table -- and a table the capture cannot write to is a
   # capture that silently records nothing.
   "packages/wiki/src/dimensions/wiki/migration_wiki_fenced_blocks.sql"
+  # The REMOVED fenced blocks: one row per occurrence that was assigned and is no longer
+  # live, which is what keeps a hole empty after the live row that held its number is
+  # deleted. It creates a table whose foreign key targets `wiki.source_documents
+  # (stack_id, source_identity)`, which the source files above create, so it must follow
+  # them -- and it is ALSO mirrored into `wiki/schema.sql`, which is what a fresh volume
+  # actually executes. Registered HERE, immediately after the file that creates the live
+  # block table it complements, because the two row sets are read together and a reader who
+  # finds one should find the other. Registered rather than mirrored-only because an operator
+  # file the runner never applies is a deployment that silently misses the table -- and a
+  # table the removal cannot record into is a deletion that reissues its number, which is the
+  # exact defect this file exists to end.
+  "packages/wiki/src/dimensions/wiki/migration_wiki_removed_fenced_blocks.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_compile_config.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_graph.sql"
   "packages/wiki/src/dimensions/wiki/migration_wiki_candidates.sql"
@@ -288,6 +300,11 @@ readonly REQUIRED_TENANT_TABLES=(
   # code -- and, worse, a cross-tenant KEY COLLISION: a session that could write this table
   # unbound could claim another tenant's occurrence numbers.
   "wiki.fenced_blocks"
+  # The occurrences that were assigned and are no longer live. Rows say which numbers belong
+  # to a Stack and must never be handed out again, so a missing policy is a cross-tenant KEY
+  # COLLISION: a session that could write this table unbound could claim another tenant's
+  # occurrence numbers. Absent from this list, `--check` could never fail on it.
+  "wiki.removed_fenced_blocks"
   "wiki.compile_config"
   "wiki.project_config"
   "wiki.event_log"

@@ -50,6 +50,15 @@ const JS_BLOCK = "```js\nconst answer = 42;\n```";
 /** A second, different fence, for cases that need two keys. */
 const SH_BLOCK = "```sh\npnpm test\n```";
 
+/** Three identical fences split by TWO distinguishable gaps, so a deletion names one block. */
+const THREE_COPIES = `${JS_BLOCK}\n\nfirst gap\n\n${JS_BLOCK}\n\nsecond gap\n\n${JS_BLOCK}`;
+
+/** The same body with its LAST block removed: occurrence 3 goes away, leaving a trailing hole. */
+const LAST_REMOVED = `${JS_BLOCK}\n\nfirst gap\n\n${JS_BLOCK}\n\nsecond gap`;
+
+/** `LAST_REMOVED` plus one NEW identical block: the reissue a recorded removal alone prevents. */
+const REAPPENDED = `${LAST_REMOVED}\n\nthird gap\n\n${JS_BLOCK}`;
+
 /**
  * One row as the table keeps it.
  *
@@ -103,6 +112,33 @@ async function capturedAt(harness: KgPostgresHarness): Promise<string | null> {
     where stack_id = ${harness.stackId} and source_identity = ${SOURCE}
   `);
   return rows[0]?.at ?? null;
+}
+
+/** One recorded removal as the removals table keeps it. */
+type RecordedRemoval = { content_hash: string; occurrence: number; removed_at: string };
+
+/** Every removal this source has recorded, ordered so a comparison is a fact about rows. */
+async function storedRemovals(harness: KgPostgresHarness): Promise<RecordedRemoval[]> {
+  const rows = await harness.db.execute<RecordedRemoval>(sql`
+    select content_hash, occurrence, removed_at::text as removed_at
+    from wiki.removed_fenced_blocks
+    where stack_id = ${harness.stackId} and source_identity = ${SOURCE}
+    order by content_hash asc, occurrence asc
+  `);
+  return rows.map((row) => ({ ...row }));
+}
+
+/** The keys that are BOTH live and recorded -- the state the record must make impossible. */
+async function liveAndRecorded(harness: KgPostgresHarness): Promise<string[]> {
+  const rows = await harness.db.execute<{ content_hash: string; occurrence: number }>(sql`
+    select live.content_hash, live.occurrence
+    from wiki.fenced_blocks live
+    join wiki.removed_fenced_blocks gone
+      on gone.stack_id = live.stack_id and gone.source_identity = live.source_identity
+     and gone.content_hash = live.content_hash and gone.occurrence = live.occurrence
+    where live.stack_id = ${harness.stackId} and live.source_identity = ${SOURCE}
+  `);
+  return rows.map((row) => `${row.content_hash}:${row.occurrence}`);
 }
 
 /**
@@ -330,6 +366,57 @@ describe.skipIf(!harnessReachable)("the fenced-block store", () => {
     // transaction, not on a connection of its own that the rollback could not reach.
     expect(await storedBlocks(harness)).toEqual([]);
     expect(await capturedAt(harness)).toBeNull();
+  });
+
+  it("records a removed occurrence and never reissues it to a new identical block", async () => {
+    await capture(harness, THREE_COPIES);
+    expect((await storedBlocks(harness)).map((row) => row.occurrence)).toEqual([1, 2, 3]);
+
+    // Removing the LAST block leaves a trailing hole: live [1, 2], occurrence 3 unaccounted for.
+    await captureSourceBlocks(harness.db, harness.stackId, SOURCE, LAST_REMOVED);
+    expect((await storedBlocks(harness)).map((row) => row.occurrence)).toEqual([1, 2]);
+
+    await captureSourceBlocks(harness.db, harness.stackId, SOURCE, REAPPENDED);
+    const afterAppend = await storedBlocks(harness);
+
+    // The new identical block takes 4 and the hole at 3 stays empty forever, even though no
+    // live row carries 3 any more -- the RECORD is what makes the number unavailable.
+    expect(afterAppend.map((row) => row.occurrence)).toEqual([1, 2, 4]);
+    expect(afterAppend.filter((row) => row.occurrence === 4)[0]!.content_hash).toBe(hashBlockBytes(JS_BLOCK));
+    expect(afterAppend.filter((row) => row.occurrence === 4)[0]!.position).toBe(REAPPENDED.lastIndexOf(JS_BLOCK));
+
+    const recorded = await storedRemovals(harness);
+    expect(recorded.map((row) => row.occurrence)).toEqual([3]);
+    expect(recorded[0]!.content_hash).toBe(hashBlockBytes(JS_BLOCK));
+    expect(recorded[0]!.removed_at).not.toBeNull();
+  });
+
+  it("keeps a removal without a live row as the normal state, and a live-and-recorded pair as a defect", async () => {
+    await capture(harness, THREE_COPIES);
+    await captureSourceBlocks(harness.db, harness.stackId, SOURCE, LAST_REMOVED);
+
+    // (i) A removal with NO live row is normal: the hole is the record, not a missing row.
+    expect((await storedRemovals(harness)).some((row) => row.occurrence === 3)).toBe(true);
+    expect((await storedBlocks(harness)).some((row) => row.occurrence === 3)).toBe(false);
+    expect(await liveAndRecorded(harness)).toEqual([]);
+
+    // (ii) A pair both live AND recorded is the defect, so the join stays empty after the
+    // reappend -- where assigning the recorded 3 would put one key in both tables at once.
+    await captureSourceBlocks(harness.db, harness.stackId, SOURCE, REAPPENDED);
+    expect(await liveAndRecorded(harness)).toEqual([]);
+    expect((await storedRemovals(harness)).map((row) => row.occurrence)).toEqual([3]);
+  });
+
+  it("leaves the middle-hole rows alone and records the middle occurrence as removed", async () => {
+    const middleRemoved = `${JS_BLOCK}\n\nfirst gap\n\nsecond gap\n\n${JS_BLOCK}`;
+
+    await capture(harness, THREE_COPIES);
+    await captureSourceBlocks(harness.db, harness.stackId, SOURCE, middleRemoved);
+
+    // The survivor keeps occurrence 3 -- the behaviour that was already correct -- and the
+    // hole it left behind is now RECORDED rather than merely absent.
+    expect((await storedBlocks(harness)).map((row) => row.occurrence)).toEqual([1, 3]);
+    expect((await storedRemovals(harness)).map((row) => row.occurrence)).toEqual([2]);
   });
 
   it("captures a body that is ONLY an untagged fence as exactly one row", async () => {

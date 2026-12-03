@@ -27,18 +27,19 @@
  * suffices. That module binds before it writes the row, so the transaction this module is
  * handed is bound.
  *
- * ## The occurrence rule, and the one hole it cannot close
+ * ## The occurrence rule, and why a removal is RECORDED
  *
  * A live occurrence is reused; a block with no live row of the same content takes
- * `max(live occurrences of that hash) + 1`, and a removal is a DELETE, so nothing is ever
- * renumbered. There is one case the store cannot honour on its own: the table keeps no
- * tombstone, so an occurrence that was the HIGHEST live one and is then removed leaves no
- * trace, and a later identical block is assigned that number again. The design's "a hole
- * is never refilled" therefore holds while a higher live occurrence exists (its max+1
- * skips the hole) and cannot hold for the trailing hole without recording removal history,
- * which is not a column this phase has. Recorded as a finding rather than papered over:
- * the alternative would be renumbering survivors or inventing a tombstone row, and both
- * change the identity contract.
+ * `max(ever assigned occurrence of that hash) + 1`, and a removal is a DELETE plus a record,
+ * so nothing is ever renumbered and nothing is ever reissued. The "ever assigned" figure is
+ * read from the live rows UNION the removals this store records, because `wiki.fenced_blocks`
+ * alone forgets a number the moment its row goes away: a removal of the HIGHEST occurrence used
+ * to leave no trace, so a later identical block was assigned that number again and a consumer
+ * that had already labelled it found it pointing at different bytes. The record is what makes
+ * the hole permanent, without a denormalized high-water column to keep in step with every write.
+ *
+ * The asymmetry is the rule: a record with no live row is NORMAL (that is what a hole is), and
+ * a key that is both live and recorded is a DEFECT, since it would name two claims at once.
  */
 import { sql } from "drizzle-orm";
 
@@ -51,6 +52,12 @@ interface LiveBlockQueryRow extends Record<string, unknown> {
   content_hash: string;
   occurrence: number;
   position: number;
+}
+
+/** One content hash's highest occurrence ever assigned, as the union query returns it. */
+interface HighestAssignedQueryRow extends Record<string, unknown> {
+  content_hash: string;
+  highest: number;
 }
 
 /**
@@ -69,7 +76,8 @@ export async function captureSourceBlocks(
 ): Promise<void> {
   await lockSourceRow(tx, stackId, sourceIdentity);
   const liveRows = await readLiveBlocks(tx, stackId, sourceIdentity);
-  const plan = planBlockWrites({ blocks: extractFencedBlocks(body), liveRows });
+  const highestAssigned = await readHighestAssigned(tx, stackId, sourceIdentity);
+  const plan = planBlockWrites({ blocks: extractFencedBlocks(body), liveRows, highestAssigned });
   for (const write of plan.writes) await applyWrite(tx, stackId, sourceIdentity, write);
   for (const removal of plan.removals) await applyRemoval(tx, stackId, sourceIdentity, removal);
   await markCaptured(tx, stackId, sourceIdentity);
@@ -134,6 +142,40 @@ async function readLiveBlocks(
 }
 
 /**
+ * Read the highest occurrence ever assigned per content hash: live rows UNION recorded removals.
+ *
+ * The two row sets are the two halves of one fact. A live row says a number is in use; a record
+ * says a number was used and must never be used again. `max` over their union is therefore the
+ * high-water mark, derived on read instead of maintained on write -- so there is no second
+ * counter that a path could forget to bump, and a removal is enough to move the figure forward.
+ *
+ * @param tx - Bound transaction handle.
+ * @param stackId - Stack that owns the source.
+ * @param sourceIdentity - Source identity the block rows hang off.
+ * @returns Highest assigned occurrence per content hash; a hash absent here was never assigned.
+ */
+async function readHighestAssigned(
+  tx: DatabaseHandle,
+  stackId: string,
+  sourceIdentity: string,
+): Promise<Record<string, number>> {
+  const rows = await tx.execute<HighestAssignedQueryRow>(sql`
+    select content_hash, max(occurrence) as highest
+    from (
+      select content_hash, occurrence from wiki.fenced_blocks
+      where stack_id = ${stackId} and source_identity = ${sourceIdentity}
+      union all
+      select content_hash, occurrence from wiki.removed_fenced_blocks
+      where stack_id = ${stackId} and source_identity = ${sourceIdentity}
+    ) as ever_assigned
+    group by content_hash
+  `);
+  const highestAssigned: Record<string, number> = {};
+  for (const row of rows) highestAssigned[row.content_hash] = row.highest;
+  return highestAssigned;
+}
+
+/**
  * Apply one planned write: update the row it reuses, or insert the occurrence it was given.
  *
  * A reused occurrence must NOT change -- it is part of the key -- so the update moves the
@@ -170,12 +212,21 @@ async function applyWrite(
 }
 
 /**
- * Remove one block row the body no longer states.
+ * Remove one block row the body no longer states, and RECORD the occurrence it held.
  *
- * The row is deleted rather than flagged, and nothing is renumbered: the survivors keep
- * the occurrences they already have, which is what keeps their keys. The hole left behind
- * is the reason the next identical block takes max+1 of the remaining live numbers instead
- * of the freed one.
+ * Two statements, one transaction: the caller's. The delete is what makes the block stop being
+ * live; the insert is what makes its number unavailable for the rest of the source's life, which
+ * is the half a bare delete was missing. Both run on the transaction the capture was handed, so
+ * a rolled-back capture leaves neither a live row nor a record -- and a record without its
+ * delete would claim a number a live row still holds, which is the defect the pair exists to
+ * keep empty.
+ *
+ * `on conflict ... do nothing` makes the record idempotent: re-applying the same plan (a retried
+ * transaction across a caller's own reconnect) must not duplicate it, and the conflict target is
+ * exactly the identity, so a second attempt is provably the same claim rather than a new one.
+ *
+ * Nothing is renumbered: the survivors keep the occurrences they already have, which is what
+ * keeps their keys.
  *
  * @param tx - Bound transaction handle.
  * @param stackId - Stack that owns the source.
@@ -192,6 +243,12 @@ async function applyRemoval(
     delete from wiki.fenced_blocks
     where stack_id = ${stackId} and source_identity = ${sourceIdentity}
       and content_hash = ${removal.contentHash} and occurrence = ${removal.occurrence}
+  `);
+  await tx.execute(sql`
+    insert into wiki.removed_fenced_blocks
+      (stack_id, source_identity, content_hash, occurrence)
+    values (${stackId}, ${sourceIdentity}, ${removal.contentHash}, ${removal.occurrence})
+    on conflict (stack_id, source_identity, content_hash, occurrence) do nothing
   `);
 }
 

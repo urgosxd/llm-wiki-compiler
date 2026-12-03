@@ -427,6 +427,83 @@ create table if not exists wiki.fenced_blocks (
 create index if not exists idx_wiki_fenced_blocks_source
     on wiki.fenced_blocks (stack_id, source_identity);
 
+-- ------------------------------------------------------------
+-- Removed fenced blocks: the occurrences that are gone, not forgotten
+-- ------------------------------------------------------------
+-- One row per occurrence that WAS assigned to a source and is no longer live. The live
+-- table above states what a source states NOW, so a removal deletes its row there -- and
+-- that row was the only evidence the number had ever been handed out. `max(live) + 1`
+-- then reissued it: measured, three identical fences numbered 1, 2, 3, the third removed,
+-- and a NEW identical fence came back as 3 while a consumer still held 3 as its label.
+--
+-- The fix is a RECORD rather than a high-water column on the live table: a column would be
+-- a second, denormalized answer to "which numbers were used", maintained on every write
+-- and wrong the moment one path forgets it, while the truth is a row SET -- every number
+-- ever handed out that is no longer live. The store reads `max` over the live rows UNION
+-- these records, so a removal alone moves the figure forward and a hole stays empty for the
+-- life of the source, which is the design's "a hole is never refilled".
+--
+-- The asymmetry IS the rule: a record with no live row is NORMAL (that is what a hole is),
+-- and a key both live and recorded is a DEFECT (one occurrence naming two claims), which is
+-- asserted rather than made impossible by a single-table constraint.
+--
+-- Mirrored statement for statement from `migration_wiki_removed_fenced_blocks.sql`, so a
+-- fresh database and a MIGRATED one agree. There is no migration runner: this file must be
+-- self-sufficient for a clean install, while a database that already exists needs that
+-- migration.
+create table if not exists wiki.removed_fenced_blocks (
+    id uuid primary key default gen_random_uuid(),
+
+    -- Whose removal. Declared without its own `stacks` reference, exactly as
+    -- `wiki.fenced_blocks` does: the composite foreign key below already reaches the
+    -- tenant through the source row, and a stack's removal cascades from there.
+    stack_id uuid not null,
+
+    -- The document whose block this occurrence belonged to. The foreign key below is
+    -- what makes a record die with its source, in the same transaction.
+    source_identity text not null,
+
+    -- SHA-256 (hex) of the block bytes this occurrence numbered. The removal is
+    -- per-continuity: the same bytes stated again never take this number back.
+    content_hash text not null,
+
+    -- The occurrence number that must never be reissued. Same domain as the live
+    -- table's column, and the reason the check below mirrors it.
+    occurrence integer not null,
+
+    -- When the block was removed. A timestamp rather than a boolean because a later
+    -- reader can tell last week's recompile from a hole a year old, the same reason the
+    -- live table keeps `created_at`/`updated_at`.
+    removed_at timestamptz not null default now(),
+
+    constraint valid_removed_block_occurrence check (occurrence >= 1),
+
+    -- The occurrence itself, enforced by the database rather than by the store: one
+    -- record per occurrence of one content hash within one source. This is also the
+    -- target the store's `on conflict ... do nothing` names, which is what makes a
+    -- retried removal idempotent instead of a second row.
+    constraint unique_removed_fenced_block_per_source
+        unique (stack_id, source_identity, content_hash, occurrence),
+
+    -- The tenant-carrying reference target, the same shape `wiki.fenced_blocks`
+    -- carries: a later child that also stores its own `stack_id` can then let the
+    -- database refuse one whose tenant disagrees with its record's tenant. Redundant
+    -- with the primary key as a uniqueness rule, and deliberate, for the same reason it
+    -- is redundant there.
+    constraint unique_removed_fenced_block_id_per_stack unique (id, stack_id),
+
+    constraint removed_fenced_blocks_source_fkey
+        foreign key (stack_id, source_identity)
+        references wiki.source_documents (stack_id, source_identity)
+        on delete cascade
+);
+
+-- Reading one source's recorded removals is the only access pattern this phase
+-- defines, and it is also the predicate `tenant_isolation` filters on, so the index
+-- leads with the tenant key exactly as the policy does.
+create index if not exists idx_wiki_removed_fenced_blocks_source
+    on wiki.removed_fenced_blocks (stack_id, source_identity);
+
 -- ============================================================
 -- The compile state that used to be `.llmwiki/state.json`
 -- ============================================================
@@ -491,6 +568,8 @@ alter table wiki.source_compile_state enable row level security;
 alter table wiki.source_compile_state force row level security;
 alter table wiki.fenced_blocks enable row level security;
 alter table wiki.fenced_blocks force row level security;
+alter table wiki.removed_fenced_blocks enable row level security;
+alter table wiki.removed_fenced_blocks force row level security;
 
 drop policy if exists tenant_isolation on wiki.source_documents;
 create policy tenant_isolation on wiki.source_documents
@@ -504,6 +583,11 @@ create policy tenant_isolation on wiki.source_compile_state
 
 drop policy if exists tenant_isolation on wiki.fenced_blocks;
 create policy tenant_isolation on wiki.fenced_blocks
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+drop policy if exists tenant_isolation on wiki.removed_fenced_blocks;
+create policy tenant_isolation on wiki.removed_fenced_blocks
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
     with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
 
