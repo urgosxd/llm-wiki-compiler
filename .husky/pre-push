@@ -21,5 +21,12 @@ llmwiki_hook_use_node pre-push "$@"
 #
 # `test:affected` is deliberately NOT here. When the scope resolves to the full
 # unit tier it declines to run it and exits non-zero, so a push gate built on it
-# could decide to gate nothing. CI's one full-suite verdict is `pnpm exec turbo run test --filter=//`.
+# could decide to gate nothing.
+#
+# The full-suite verdict is `pnpm exec turbo run test --filter=//`, the same command
+# CI's `//#test` task would run. It is the gate of record, and it is the gate because it
+# is run BY HAND: the hand-run is recorded with the commit sha it ran against and the
+# counts it reported. CI declares `on: push: branches: [main]`, but it has not created a
+# run since `2026-11-29T21:44:01Z`, so no CI verdict exists for a push to inherit and
+# nothing here may cite one as a protection.
 node scripts/pnpm-invocation.ts run build

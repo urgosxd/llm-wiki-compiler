@@ -15,8 +15,11 @@
 #
 # WHY the major is fixed at 24, and why it is not `engines`' `>=24`
 # ----------------------------------------------------------------
-# The gate of record is CI: `.github/workflows/ci.yml` runs a single `node-version: [24]`.
-# The commit gate has to decide what CI decides, so it looks for major 24 and nothing else.
+# `.github/workflows/ci.yml` DECLARES a single `node-version: [24]` for `build-and-test`,
+# and that declaration is what fixes the major here: the gate has to decide the runtime the
+# declared job would, so it looks for major 24 and nothing else. CI is NOT the gate of
+# record — it has created no run since `2026-11-29T21:44:01Z`. The gate of record is the
+# full suite run BY HAND, and it has to run on the major this hook insists on.
 # `>=24` is not interchangeable: a host whose only Node is 25 would be re-executed into 25
 # and then refused, which is a measured defect of this chain — a hook that runs the gate
 # under a runtime CI never uses has measured nothing. When no major-24 binary can be
