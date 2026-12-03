@@ -40,10 +40,21 @@
  *
  * The asymmetry is the rule: a record with no live row is NORMAL (that is what a hole is), and
  * a key that is both live and recorded is a DEFECT, since it would name two claims at once.
+ *
+ * ## The second table this writes, and why it joins the same transaction
+ *
+ * Every live block is also cut into `wiki.fenced_block_chunks`, so the retrieval index is a
+ * consequence of capture rather than a pass someone has to remember to run afterwards. The rows
+ * are written on the SAME transaction, right after the block they hang off, which is what the
+ * foreign key to `wiki.fenced_blocks` requires and what makes retraction transactional by
+ * construction (S6): a block that goes takes its chunks with it, and a rolled-back capture leaves
+ * neither. The `vector` column is deliberately left NULL -- see {@link writeBlockChunks} for why
+ * capture must not acquire a model call.
  */
 import { sql } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
+import { splitBlockIntoChunks } from "./block-chunks.js";
 import { extractFencedBlocks, planBlockWrites } from "./fenced-blocks.js";
 import type { LiveBlockRow, PlannedBlockWrite } from "./fenced-blocks.js";
 
@@ -78,7 +89,10 @@ export async function captureSourceBlocks(
   const liveRows = await readLiveBlocks(tx, stackId, sourceIdentity);
   const highestAssigned = await readHighestAssigned(tx, stackId, sourceIdentity);
   const plan = planBlockWrites({ blocks: extractFencedBlocks(body), liveRows, highestAssigned });
-  for (const write of plan.writes) await applyWrite(tx, stackId, sourceIdentity, write);
+  for (const write of plan.writes) {
+    await applyWrite(tx, stackId, sourceIdentity, write);
+    await writeBlockChunks(tx, stackId, sourceIdentity, write);
+  }
   for (const removal of plan.removals) await applyRemoval(tx, stackId, sourceIdentity, removal);
   await markCaptured(tx, stackId, sourceIdentity);
 }
@@ -216,6 +230,66 @@ async function applyWrite(
     values (${stackId}, ${sourceIdentity}, ${write.contentHash},
             ${write.occurrence}, ${write.position}, ${write.block},
             ${write.kind}, ${write.lang})
+  `);
+}
+
+/**
+ * Write this block's chunk rows into the retrieval index, in the caller's transaction.
+ *
+ * ## The chunking is the block's, not the page chunker's
+ *
+ * {@link splitBlockIntoChunks} cuts on the block's own line boundaries, so the pieces of one block
+ * join back with a single newline to the block byte for byte. `splitIntoChunks` cannot be used
+ * here: it trims every paragraph, collapsing interior blank-line runs, and `hardCut` slices
+ * mid-fence -- the damage `wiki.fenced_blocks` exists to escape, applied a second time.
+ *
+ * ## Why `vector` is written NULL
+ *
+ * Capture is a pure database path inside the compile transaction, so it must not acquire a model
+ * call. The column is filled by a later embedding pass keyed by the same identity. NULL is the
+ * honest "not embedded yet": a zero vector would be a real value with a wrong distance to every
+ * query, while a NULL is not indexed by HNSW at all and so is absent from similarity search.
+ *
+ * ## Why the upsert is written this way
+ *
+ * A capture of UNCHANGED bytes produces the same key (the key contains the block's own hash) and
+ * therefore the same chunk texts, so the ordinary repeated capture is a no-op that must not erase
+ * a vector the embedding pass already wrote. The `text = excluded.text` half keeps the row honest
+ * if the chunking RULE ever changes: the new text wins, and the vector is nulled only when the text
+ * actually changed, because a vector of the old text is a stale answer rather than a saved round
+ * trip. The trailing delete drops an ordinal a shortening rule no longer produces, so the row set
+ * is always exactly the current chunking -- never a stale tail a reader would rank.
+ *
+ * @param tx - Bound transaction handle.
+ * @param stackId - Stack that owns the source.
+ * @param sourceIdentity - Source identity the block rows hang off.
+ * @param write - The block, which the caller has already written to `wiki.fenced_blocks`.
+ */
+async function writeBlockChunks(
+  tx: DatabaseHandle,
+  stackId: string,
+  sourceIdentity: string,
+  write: PlannedBlockWrite,
+): Promise<void> {
+  const chunks = splitBlockIntoChunks(write.block);
+  for (const [chunkIndex, text] of chunks.entries()) {
+    await tx.execute(sql`
+      insert into wiki.fenced_block_chunks
+        (stack_id, source_identity, content_hash, occurrence, chunk_index, text, vector)
+      values (${stackId}, ${sourceIdentity}, ${write.contentHash}, ${write.occurrence},
+              ${chunkIndex}, ${text}, null)
+      on conflict (stack_id, source_identity, content_hash, occurrence, chunk_index) do update
+        set text = excluded.text,
+            vector = case when wiki.fenced_block_chunks.text = excluded.text
+                          then wiki.fenced_block_chunks.vector else null end,
+            updated_at = now()
+    `);
+  }
+  await tx.execute(sql`
+    delete from wiki.fenced_block_chunks
+    where stack_id = ${stackId} and source_identity = ${sourceIdentity}
+      and content_hash = ${write.contentHash} and occurrence = ${write.occurrence}
+      and chunk_index >= ${chunks.length}
   `);
 }
 
