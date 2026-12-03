@@ -56,6 +56,7 @@ S6  Rows, not files: retraction is transactional by construction.
 | T5 | S3, S6 | Writer | Join the index write to the pages transaction: pass a caller handle instead of opening an inner `db.transaction` (`packages/wiki/src/utils/embeddings-database-write.ts:191-196`) and stop swallowing stage-2 failure (`packages/wiki/src/utils/embeddings-refresh.ts:106`). **Risk item 1** — durable write semantics reorder, so a mistake is hard to detect. | pending |
 | T6 | S3, S4 | Writer | Retraction lifecycle covering all three stores — page body, artifact, search index — in the SAME transaction as the source's pages, including the block rows and the tombstone write (`packages/wiki/src/utils/fenced-blocks-store.ts:250-254`, `:256-260`). **Risk item 1** — destructive deletion path. | pending |
 | T7 | S2, S4 | Writer | The block-path exclusion reader, keyed on `source_identity`: the block index T1 writes is keyed `(stack_id, source_identity, content_hash, occurrence)`, so excluding a withdrawn or retracted source by the source its rows already name cannot hide a live source whose `content_hash` collides. No tombstone dependency (L11). **Risk item 3** — it decides what block search returns, so an over-broad exclusion silently hides a live copy's blocks. | pending |
+| T8 | S1, S4 | Writer | The embeddings pass that fills `wiki.fenced_block_chunks.vector`: T1 left `vector` NULL, so the index is written but not similarity-queryable. Keep the model call OUT of the compile transaction — rows are written NULL and filled later, like the page path. **Risk item 1** — durable index writes whose damage is hard to detect. | pending |
 
 ## Log
 
@@ -169,3 +170,8 @@ path, and the block path T1 introduces. The settlement separates them:
   the text a model receives is neither the page nor the block.
 
   E8 is RESOLVED, not deferred. T3 is unblocked.
+
+**L12 — T1 and T3 evidence, with their shas.**
+
+T1 = `763ae241` + merge `42db8714`: added `wiki.fenced_block_chunks` with HNSW cosine; the writer runs inside the capture transaction; FK cascade from `fenced_blocks` means retraction removes chunks by database rule.
+T3 = `b297f47e`: the stripper moved into `splitIntoChunks` because the read side recomputes live chunk hashes and rehydrates model text from the raw body; `UnterminatedFencePolicy` with the chunker on `keep-as-text` and the linter unchanged on `drop-remainder`.
