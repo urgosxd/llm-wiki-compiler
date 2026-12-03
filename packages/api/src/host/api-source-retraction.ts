@@ -343,22 +343,28 @@ async function attemptRemoval(
   if (resolution.kind === "ambiguous") return { kind: "ambiguous", documents: resolution.documents };
   if (await stackIsBusy(tx, target.stackId)) return { kind: "busy" };
   const { source } = resolution;
+  // The ledger FIRST, then the rows: the shared statement's own header explains why a source
+  // whose hashes survive its document rows comes back with an empty graph.
+  //
+  // FOR BOTH FORMS, and for a partial delete too, because the table is keyed by `storage_path` and
+  // holds no row id: a recorded hash cannot be attributed to the row it came from, and the table's
+  // key carries nothing that could narrow a delete to one generation. Narrowing it anyway would
+  // keep the deleted row's derived chunks in the table for good — an incomplete delete — so the
+  // whole path's cache goes, and the surviving row re-extracts on its next ingest. That cost is
+  // accepted; retaining derived data of a row that no longer exists is not.
+  await forgetExtractedChunkLedger(forgetHandle(tx), target.stackId, source.storagePath);
   if (source.documentId !== undefined && source.rowsForPath > 1) {
     // ONE OF SEVERAL rows under this path, which ONLY the id form can reach. The path-wide routine
     // in the other branch would take the siblings with it — the exact outcome the id form exists to
     // avoid — and the graph retirement it also does is keyed by the source STRING, so running it
     // would retire rows a surviving row still supports.
     //
-    // THE SURVIVING ROW KEEPS THE SOURCE ALIVE, so nothing source-wide is touched here: not the
-    // wiki ledger's retraction mark (the source is still listed) and not the chunk-reuse cache,
-    // whose rows are the skip decisions for THAT path and would have to be re-earned by the sibling
-    // on its next ingest. Only the row the id named goes; its chunks and support rows cascade.
+    // THE WIKI LEDGER'S RETRACTION MARK IS NOT TOUCHED HERE, and that is the whole difference from
+    // the branch below: the surviving row still holds the path, so the source is still listed and
+    // must not be reported as retracted. Only the row the id named goes; its chunks and support
+    // rows cascade. The chunk-reuse cache is a separate matter and was invalidated above.
     await deleteDocumentRow(tx, target.stackId, source.documentId);
   } else {
-    // The ledger FIRST, then the rows: the shared statement's own header explains why a source
-    // whose hashes survive its document rows comes back with an empty graph. It belongs to THIS
-    // branch because this is the branch that retires the source itself — its last row is going.
-    await forgetExtractedChunkLedger(forgetHandle(tx), target.stackId, source.storagePath);
     await forgetDocumentRows(forgetHandle(tx), target.stackId, source.storagePath);
     // The wiki dimension keeps its OWN row for this source, and `listSourceDocuments` is what the
     // public `wiki_status` and `lint_wiki` reads list their sources from. Deleting the graph rows

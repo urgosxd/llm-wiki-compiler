@@ -431,25 +431,29 @@ describe("the id form, asked twice (S2)", () => {
   });
 });
 
-describe("a live sibling's chunk-reuse cache (S5)", () => {
-  it("survives the id form deleting the OTHER row of the shared path", async () => {
+describe("the id form and the chunk-reuse cache (S5)", () => {
+  it("invalidates the path's cache and leaves the survivor and its ledger state alone", async () => {
     const identity = "notes/survivor-ledger.md";
     const firstId = await seedDocumentRow(identity, "hash-ledger-first");
     const secondId = await seedDocumentRow(identity, "hash-ledger-second");
+    stubOwnerClosureProvider(() => conceptResponse("Survivor ledger"));
     const world = await startRetractionHost("e-id-ledger-");
+    await seedLedger(world, identity);
     await seedExtractedHashes(world, identity);
-    // NON-VACUITY: the same probe reads the rows BEFORE the removal, so a survivor count cannot be
+    // NON-VACUITY: the same probe reads the rows BEFORE the removal, so a zero afterwards cannot be
     // an unbound read or a cache that was never there.
-    const before = await extractedHashCount(world.stackId, identity);
-    expect(before).toBe(2);
+    expect(await extractedHashCount(world.stackId, identity)).toBe(2);
 
     const removed = await deleteSource(world, secondId);
 
     expect(removed.status).toBe(202);
+    // The cache is PATH-keyed and holds no row id, so it cannot be narrowed to one generation: the
+    // whole path's cache goes, read here before the 202's queued compile can write anything of its
+    // own. The surviving row therefore re-extracts on its next ingest.
+    expect(await extractedHashCount(world.stackId, identity)).toBe(0);
+    // What a partial delete must NOT touch: the sibling row, its published id, and the source's
+    // ledger state — the source is still listed, so it must not read as retracted.
     expect(await documentsFor(identity)).toBe(1);
-    // The surviving row still holds the path, so the skip decisions recorded for that source are
-    // still ITS decisions: wiping them makes the next ingest pay to extract every chunk again.
-    expect(await extractedHashCount(world.stackId, identity)).toBe(before);
-    expect(await documentsFor(firstId)).toBe(0);
+    await expectSurvivor(world, identity, firstId);
   });
 });
