@@ -156,9 +156,8 @@ export interface SearchSelection {
   /**
    * Fenced-block hits for the same query, nearest first (S1, S2).
    *
-   * ALWAYS present, and empty in FIVE different situations. Four of them the payload separates
-   * on its own, through `population.block_chunks` and `warnings`; the fifth is a ranking-stage
-   * drop that leaves both fields looking like a successful, fully-attributed read:
+   * ALWAYS present, and empty in FIVE different situations. All five are distinguishable from the
+   * payload alone, through `population.block_chunks` and `warnings`:
    *
    * | #   | state                                             | `population.block_chunks` | warning |
    * | --- | ------------------------------------------------- | ------------------------- | ------- |
@@ -176,9 +175,10 @@ export interface SearchSelection {
    * the table between those two statements. It is also why `blocks` may hold fewer entries than
    * `returned` for a second reason beyond the fixed top-K truncation.
    *
-   * So this table is not a bijection, and the payload is not claimed to prove which of these a
-   * response came from:
-   * (i)-(iv) are what the fields above distinguish, and (v) is the one the payload cannot deny.
+   * State (v) is IDENTIFIED, not merely undeniable: the shipped path ranks at most the fixed
+   * `BLOCK_TOP_K` (10, `utils/constants.ts`), so slicing a non-empty scored set always yields at
+   * least one entry -- which makes `blocks: []` with `returned > 0` reachable only when every
+   * admitted row was absent from the similarity read.
    *
    * `discards.block_chunks` is the partition of `considered - returned` -- `source_retracted`,
    * `unknown_key` and `vector_missing` -- and is a measured zero in the first state, never an

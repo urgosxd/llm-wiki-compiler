@@ -466,7 +466,7 @@ function unmeasuredStoresCase(): void {
 }
 
 /**
- * S5 -- the four situations an empty `blocks` can come from, told apart from the payload.
+ * S5 -- the block-store situations an empty `blocks` can come from, told apart from the payload.
  *
  * Every case asserts the ONE field that separates it from its neighbour, so a field that
  * became constant fails the pair rather than all four equally: (i) and (iv) differ on

@@ -138,14 +138,18 @@ const SEARCH_PAGES_DESCRIPTION =
   "`{ sourceIdentity, contentHash, occurrence, chunkIndex, text, kind, lang, score }`, where " +
   "`kind` (`code` or `diagram`) and `lang` say what the snippet is, so a `ts` block from a " +
   "source is distinguishable from a prose page. " +
-  "`blocks` is always present, and `population.block_chunks` says which of four " +
+  "`blocks` is always present, and `population.block_chunks` says which of five " +
   "situations produced it: `{ considered: 0, returned: 0 }` means the block index was " +
   "read and holds no row for this Stack; `{ considered: n, returned: 0 }` with n > 0 " +
   "means the rows it holds were all attributed to a discard reason; " +
   "`{ considered: null, returned: null }` WITH a `block-search-unavailable` warning " +
-  "means the read FAILED; and the same nulls with NO such warning mean no block index " +
-  "was consulted at all. `blocks` may hold fewer entries than `returned`: the fixed " +
-  "top-K limit this tool applies truncates the ranking. " +
+  "means the read FAILED; the same nulls with NO such warning mean no block index was " +
+  "consulted at all; and `{ considered: n, returned: r }` with r > 0 means rows were " +
+  "admitted to ranking, of which `blocks` holds the ones the ranking answered. `blocks` " +
+  "may hold fewer entries than `returned`: the fixed top-K limit this tool applies " +
+  "truncates the ranking, and a rankable row the similarity read does not answer is " +
+  "dropped there. Neither is a store discard. An empty `blocks` with `returned > 0` " +
+  "therefore means every admitted row went unanswered by the ranking. " +
   "`discards` is ALWAYS present and ALWAYS " +
   "full: it reports what the read threw away, keyed by store (`page_body`, " +
   "`search_index`, `block_chunks`) and then by reason (`unknown_key`, `source_retracted`, " +

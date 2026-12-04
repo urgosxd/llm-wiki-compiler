@@ -84,8 +84,8 @@ this read owns no candidate population for them (`page_body` counts keys a selec
 not own). `null` -- never `0`, never an absent key -- is the only spelling that cannot be read as
 "measured zero".
 
-An empty `blocks` has FIVE situations behind it. Four are visible from the payload, and the fifth
-is not -- it is the one the payload cannot deny:
+An empty `blocks` has FIVE situations behind it, and all five are distinguishable from the
+payload:
 
 | # | state | `population.block_chunks` | warning |
 | --- | --- | --- | --- |
@@ -99,8 +99,10 @@ State (v) is a RANKING-stage drop, not a store discard, and it gets no bucket of
 passed attribution and was admitted to ranking, and the ranking keeps only the rows the similarity
 statement answered. Producing it needs a write BETWEEN the two statements of one search --
 `searchBlockChunks` reads the candidates, then `readSimilarities` reads the ranking -- so no
-single read can produce it, and no consumer can tell it apart from a fully-served read either,
-which is why this table is not a bijection. Giving it a sixth reason key was rejected: S4
+single read can produce it. It IS identifiable, though: the shipped path ranks at most the fixed
+`BLOCK_TOP_K` (10, `packages/wiki/src/utils/constants.ts:860`), so slicing a non-empty scored set
+always yields at least one entry, which makes `blocks: []` with `returned > 0` reachable only when
+every admitted row went unanswered by the ranking. Giving it a sixth reason key was rejected: S4
 guarantees those four names to existing consumers, and a state reachable only by a concurrent
 write does not justify breaking that guarantee.
 
