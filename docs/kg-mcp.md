@@ -380,6 +380,8 @@ returns `review` for a finding that declares the blocking tier — which no ship
 and that decision is the one the compile route answers as `409`
 (`packages/llmwiki-kg/ts/src/routes/ingest/compile.ts:191`).
 
+**The questions a finding owes and the `res_` token that holds it are a published consumer contract of their own: see [Finding questions and the run token](finding-questions-contract.md).**
+
 **Every finding carries a `tier`, and today every finding is `deterministic`.** The tier
 answers a different question from the severity: not how bad the finding is but whether it can
 be reproduced. `deterministic` means it follows from stored rows alone, with no model in the
