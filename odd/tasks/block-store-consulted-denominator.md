@@ -38,8 +38,14 @@ S5 — a pin that can tell its two sides apart. A stack with zero block rows and
 ## Tasks
 
 - T1 — this document: specs S1-S5 quoted, the consumer report verbatim, the Manager's decisions as constraints. Route: inline. Commit: `ebb9a94c` (commit 1, `docs(odd)`).
-- T2 — S1, S2, S5: `StorePopulation` + `SearchStorePopulations` in `utils/search-discards.ts`, `population` on the block read's every return path, `population` forwarded by `retrieval.ts`, emitted as a SIBLING of `discards` by the MCP payload and forwarded by the SDK facade. Four-state pins written first, RED observed on 12 cases before any source edit. Route: inline, test-first. Commit: commit 2 (`fix(search)`); a commit cannot name itself, so commit 3 records its sha.
-- T3 — S3, S4: the false MCP description sentence, the stale `SearchSelection.blocks` docstring, and every `docs/` copy of the claim, corrected in one commit; the four discard key names pinned as a regression. Route: inline. Commit: commit 3 (`docs(search)`).
+- T2 — S1, S2, S5: `StorePopulation` + `SearchStorePopulations` in `utils/search-discards.ts`, `population` on the block read's every return path, `population` forwarded by `retrieval.ts`, emitted as a SIBLING of `discards` by the MCP payload and forwarded by the SDK facade. Four-state pins written first, RED observed on 12 cases before any source edit. Route: inline, test-first. Commit: `8356ea13` (commit 2, `fix(search)`).
+- T3 — S3, S4: the false MCP description sentence, the stale `SearchSelection.blocks` docstring, the `withBlockHits` docstring that admitted the limitation this change removed, every `docs/` copy of the claim, and the three doc-comments that enumerate the envelope with four keys; plus the S4 regression pin. Route: inline. Commit: commit 3 (`docs(search)`); a commit cannot name itself.
+
+Slice boundary: commit 2 (`8356ea13`) closes the behaviour slice — 614 authored changed lines across commits 1 and 2, which is past the ~400-line reviewable slice. Commit 3 is prose and pins only, so it is the smaller second slice rather than a mixed one.
+
+Reported gap, not delivered work: C2's `page_body` and `search_index` denominators. Both report `null`/`null` because this read owns no candidate population for them, which is stated in prose at the field and in the corrected contract text.
+
+Structural finding, stated and not fixed: this repo has no exhaustiveness aid for the envelope (no `Record<keyof SearchSelection, …>`, no `satisfies` on `SearchPagesPayload`), so a hand-built payload literal that forgets a member is a silent trim only a test catches.
 
 ## Log
 

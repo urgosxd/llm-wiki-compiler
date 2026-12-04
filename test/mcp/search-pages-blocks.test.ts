@@ -7,8 +7,9 @@
  * ## Why every case goes through `callTool`
  *
  * `pickSearchRefs` may well carry `blocks`, and a tool that forwards
- * `{ pages, refs, warnings, discards }` by hand would leave it on the floor. The shape an
- * agent reads is the envelope, so the assertions are about what a client sees.
+ * `{ pages, refs, warnings, discards }` by hand would leave it on the floor -- and the same
+ * trim takes `population` with it, which is the field that says what the block store held.
+ * The shape an agent reads is the envelope, so the assertions are about what a client sees.
  *
  * ## Why the corpus is seeded through the production writes
  *
@@ -133,6 +134,32 @@ function stubFailingBlockSource(): void {
       throw new Error("block index unreachable");
     },
   });
+}
+
+/**
+ * Run one call with the seam's "this project keeps no block index" answer, restoring it after.
+ *
+ * @param run - The call to make while the seam reports no block source.
+ * @returns Whatever the call returned.
+ */
+async function withoutBlockIndex<T>(run: () => Promise<T>): Promise<T> {
+  blockSeam.skip = true;
+  try {
+    return await run();
+  } finally {
+    blockSeam.skip = false;
+  }
+}
+
+/**
+ * The payload of ONE query against a Stack whose deployment keeps no block index at all.
+ *
+ * @returns The tool's payload, whose block store was never consulted.
+ */
+async function noBlockIndexPayload(): Promise<unknown> {
+  const { harness, root } = fixture();
+  await seedEmbeddedCorpus(harness);
+  return await withoutBlockIndex(async () => await searchPagesPayload(root, harness.stackId, "what is alpha"));
 }
 
 /** The expected block hit for one source, without its score (asserted by closeness). */
@@ -372,18 +399,30 @@ function readFailedCase(): void {
 /** S5(iv) -- never consulted: the same nulls with NO warning, which is all that separates it from (iii). */
 function neverConsultedCase(): void {
   it("reports the same nulls and NO warning when no block index was consulted at all", async () => {
-    const { harness, root } = fixture();
-    await seedEmbeddedCorpus(harness);
-    blockSeam.skip = true;
-    try {
-      const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
+    const payload = await noBlockIndexPayload();
 
-      expect(blockHits(payload)).toEqual([]);
-      expect(populationOf(payload, "block_chunks")).toEqual({ considered: null, returned: null });
-      expect(warningCodes(payload)).toEqual([]);
-    } finally {
-      blockSeam.skip = false;
-    }
+    expect(blockHits(payload)).toEqual([]);
+    expect(populationOf(payload, "block_chunks")).toEqual({ considered: null, returned: null });
+    expect(warningCodes(payload)).toEqual([]);
+  });
+}
+
+/**
+ * S4 -- the new field is ADDITIVE: the discard record is still full and spelled as before.
+ *
+ * A population of nulls is the state most likely to tempt a writer into trimming the record
+ * ("nothing was measured, so nothing to report"), so this pins the whole three-store,
+ * four-reason shape beside it, at zero. That `vector_missing` still means "row exists with a
+ * NULL vector" is pinned by the NULL-vector case above, which counts exactly those rows.
+ */
+function discardsUnderUnmeasuredPopulationCase(): void {
+  it("keeps every discard bucket, spelled as before, when no population was measured", async () => {
+    const payload = await noBlockIndexPayload();
+
+    expect((payload as { discards: unknown }).discards).toEqual(NOTHING_DISCARDED);
+    const reasons = Object.entries(bucketOf(payload, "block_chunks") ?? {});
+    expect(reasons.map(([reason]) => reason).sort()).toEqual(REASONS);
+    expect(reasons.every(([, count]) => typeof count === "number")).toBe(true);
   });
 }
 
@@ -418,4 +457,5 @@ describe("search_pages block store population (S1, S5)", () => {
   readFailedCase();
   neverConsultedCase();
   unmeasuredStoresCase();
+  discardsUnderUnmeasuredPopulationCase();
 });

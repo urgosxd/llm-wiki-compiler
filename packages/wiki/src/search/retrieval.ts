@@ -156,15 +156,25 @@ export interface SearchSelection {
   /**
    * Fenced-block hits for the same query, nearest first (S1, S2).
    *
-   * ALWAYS present, and empty in three different situations: the caller supplied no block source,
-   * this Stack holds no block it may serve, or the block read itself FAILED.
+   * ALWAYS present, and empty in FOUR different situations, which `population.block_chunks`
+   * separates from the payload alone -- exactly one row of this table per response:
    *
-   * `discards.block_chunks` separates the first two from a read that dropped rows: it counts what
-   * a rule withheld, at zero when nothing was withheld -- a measured zero, never an absent key.
-   * It does NOT distinguish those from a FAILED read, and cannot: a failure classified no row, so
-   * its bucket is zero as well. A failure is reported in `warnings` under
-   * `block-search-unavailable`, which names the block read and says no block hit is being
-   * reported.
+   * | state                                | `population.block_chunks`         | warning                     |
+   * | ------------------------------------ | --------------------------------- | --------------------------- |
+   * | consulted, holds no row              | `{ considered: 0, returned: 0 }`  | none                        |
+   * | consulted, every row attributed away | `{ considered: n, returned: 0 }`  | none                        |
+   * | the read FAILED                      | `{ considered: null, returned: null }` | `block-search-unavailable` |
+   * | no block index was consulted         | `{ considered: null, returned: null }` | none                       |
+   *
+   * `discards.block_chunks` is the partition of `considered - returned` -- `source_retracted`,
+   * `unknown_key` and `vector_missing` -- and is a measured zero in the first state, never an
+   * absent key. It cannot separate the states by itself: a store that was never read and a read
+   * that FAILED both classified no row, so both report zeros there. The denominator and the
+   * warning are what separate them, so neither is optional.
+   *
+   * Only `block_chunks` is measured. `page_body` and `search_index` report `null`/`null` because
+   * this read owns no candidate population for them -- see `population` above -- and `null` is
+   * the only spelling that cannot be misread as a measured zero.
    *
    * These are NOT pages: a block's identity is `(source, contentHash, occurrence, chunkIndex)`
    * and its `kind`/`lang` say what it is, which is what lets a model tell a `ts` snippet from a
@@ -321,8 +331,10 @@ async function resolvePageSelection(
  * a table the page path never reads. A failure on that read -- a database error, or an
  * embedding provider that cannot answer for a block row -- therefore returns no blocks rather
  * than no search: turning an additive source into a reason to fail the whole request would be a
- * regression for every existing consumer. The discard record still travels, because it is what
- * says whether the block store was read at all.
+ * regression for every existing consumer. What travels instead is the block store's population,
+ * left UNMEASURED (`null`, never `0`) and paired with `block-search-unavailable` in `warnings`:
+ * those two together say the store was never successfully read, which a discard record of zeros
+ * cannot say on its own.
  *
  * ## Why the query embedding is created here
  *
@@ -335,7 +347,8 @@ async function resolvePageSelection(
  * @param question - The same query text the page half ranked with.
  * @param options - Retrieval options, whose block source is the one thing used here.
  * @param queryVectors - The SAME embedding source the page half ranked with.
- * @returns The selection with `blocks` filled and the block discards merged in.
+ * @returns The selection with `blocks` filled, the block store's population recorded, and the block
+ *   discards merged in.
  */
 async function withBlockHits(
   pages: Omit<SearchSelection, "blocks">,

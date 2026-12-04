@@ -132,13 +132,20 @@ const SEARCH_PAGES_DESCRIPTION =
   "LLM-based selection over the wiki index. Ranking from embeddings embeds " +
   "the question, so that path needs an embedding provider and bills one " +
   "embedding request per call. Requires an LLM provider. " +
-  "Returns `{ pages, refs, blocks, warnings, discards }`: `pages` holds the full page " +
+  "Returns `{ pages, refs, blocks, warnings, discards, population }`: `pages` holds the full page " +
   "records, `refs` the ranked references, and `blocks` the fenced-block hits this query " +
   "matched, nearest first. A block is NOT a page: it carries " +
   "`{ sourceIdentity, contentHash, occurrence, chunkIndex, text, kind, lang, score }`, where " +
   "`kind` (`code` or `diagram`) and `lang` say what the snippet is, so a `ts` block from a " +
-  "source is distinguishable from a prose page. `blocks` is always present and empty when " +
-  "nothing matched, when this project keeps no block index, or when the read failed. " +
+  "source is distinguishable from a prose page. " +
+  "`blocks` is always present, and `population.block_chunks` says which of four " +
+  "situations produced it: `{ considered: 0, returned: 0 }` means the block index was " +
+  "read and holds no row for this Stack; `{ considered: n, returned: 0 }` with n > 0 " +
+  "means the rows it holds were all attributed to a discard reason; " +
+  "`{ considered: null, returned: null }` WITH a `block-search-unavailable` warning " +
+  "means the read FAILED; and the same nulls with NO such warning mean no block index " +
+  "was consulted at all. `blocks` may hold fewer entries than `returned` because the " +
+  "caller's `limit` truncates the ranking. " +
   "`discards` is ALWAYS present and ALWAYS " +
   "full: it reports what the read threw away, keyed by store (`page_body`, " +
   "`search_index`, `block_chunks`) and then by reason (`unknown_key`, `source_retracted`, " +

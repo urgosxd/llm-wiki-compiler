@@ -246,7 +246,7 @@ export async function callTool(
  * @param root - Project root the server was registered against.
  * @param stackId - Stack the call names.
  * @param question - Query to rank pages for.
- * @returns The tool's `{ pages, refs, warnings, discards }` payload.
+ * @returns The tool's `{ pages, refs, blocks, warnings, discards, population }` payload.
  */
 export async function searchPagesPayload(
   root: string,

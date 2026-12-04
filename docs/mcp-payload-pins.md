@@ -34,7 +34,7 @@ confident wrong number on every result.
 
 ## A block hit is its own field, and the discard record gained a third store
 
-`search_pages` returns `{ pages, refs, blocks, warnings, discards }`. `blocks` is an ADDED key:
+`search_pages` returns `{ pages, refs, blocks, warnings, discards, population }`. `blocks` is an ADDED key:
 nothing existing was renamed, removed or restructured, and every exact pin on the old shape was
 updated with the new key's real value rather than relaxed.
 
@@ -73,12 +73,37 @@ for what the store HOLDS (`page_body` the page bodies, `search_index` the embedd
 these are fenced-block index rows. Attributing them to `search_index` reported a drop from a
 store the block read never touches.
 
-One limit, stated because a reader would otherwise assume otherwise: a failure of the block read
-itself (a database error, or an embedding provider that cannot answer) returns `blocks: []` and
-nothing else. A block hit is an ADDITION to a result whose primary contract is its pages, so
-failing the whole search over the additive source would be a regression for every existing
-consumer. The discard record still travels, which is what says whether the block store was read
-at all.
+`discards` attributes what was DISCARDED, so it carries no denominator: four zeros over zero rows
+read are byte-identical to four zeros over a store that was never asked. `population` is the
+sibling that closes that hole, and it is a SIBLING rather than a member of `discards` because a
+consumer already reads `discards` bucket by bucket and re-nesting anything under it breaks that
+read. Only `block_chunks` carries a measured denominator, and only when the block source was
+consulted; `page_body` and `search_index` report `{ considered: null, returned: null }` because
+this read owns no candidate population for them (`page_body` counts keys a selector invented, and
+`search_index`'s `stale_entry` term comes from a different walk over a population the search does
+not own). `null` -- never `0`, never an absent key -- is the only spelling that cannot be read as
+"measured zero".
+
+The four situations an empty `blocks` can come from are therefore visible from the payload alone:
+
+| state | `population.block_chunks` | warning |
+| --- | --- | --- |
+| the block index was read and holds no row for this Stack | `{ considered: 0, returned: 0 }` | none |
+| it was read and every row was attributed to a discard reason | `{ considered: n, returned: 0 }` | none |
+| the read FAILED | `{ considered: null, returned: null }` | `block-search-unavailable` |
+| no block index was consulted at all | `{ considered: null, returned: null }` | none |
+
+A failure of the block read itself (a database error, or an embedding provider that cannot
+answer) is still not a failed search: a block hit is an ADDITION to a result whose primary
+contract is its pages, so failing the whole search over the additive source would be a regression
+for every existing consumer. What it does instead is leave the population unmeasured and append
+`block-search-unavailable`, which is the pair that says the store was never successfully read.
+
+`returned` is the rows that survived every attribution rule, and it is deliberately NOT
+`blocks.length`: the ranking ends in `slice(0, limit)` with the caller's own limit, so `blocks`
+may hold fewer entries than `returned`. Truncating a ranking is the caller's policy, not a row
+the store discarded, and counting hits as `returned` would make the partition close at one limit
+and break at another.
 
 ## A page's outgoing links are its body wikilinks, not `wiki.curated_links`
 
