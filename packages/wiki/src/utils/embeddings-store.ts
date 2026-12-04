@@ -49,6 +49,7 @@ import type { EmbeddingStoreSink } from "./embeddings-storage.js";
 export type { EmbeddingStoreSink };
 
 import type { EmbeddingStoreSource } from "./embeddings-load.js";
+import type { DatabaseHandle } from "@repo/foundation";
 export { parseEmbeddingStore, type ParsedStore } from "./embeddings-storage.js";
 export { EmbeddingStoreFullError } from "./embeddings-errors.js";
 
@@ -210,12 +211,30 @@ export async function readEmbeddingStore(root: string): Promise<EmbeddingStore |
  * file: every compile would then update a store nothing consults, and every query
  * would rank vectors that no longer describe the corpus. Bundling them makes that
  * mismatch unrepresentable.
+ *
+ * ## Why the caller's transaction is part of the location
+ *
+ * "Where" a read-modify-write goes includes WHEN it becomes visible. A caller that
+ * already owns a transaction -- a retraction deleting a source's pages, its blocks and
+ * its index rows as one unit (S3, S6) -- must have the store read AND written inside
+ * that transaction, or the read sees a corpus the caller is in the middle of changing
+ * and the write commits separately from the pages it is supposed to accompany. Carrying
+ * the handle here, rather than as a seventh argument on every refresh, also lets the
+ * drain tell a joined write from a standalone one: only the joined one may not reduce a
+ * failure to a warning.
  */
 export interface EmbeddingStoreLocation {
   /** Where the reconcile reads the current store. */
   readonly source: EmbeddingStoreSource;
   /** Where the write persists the reconciled store. */
   readonly sink: EmbeddingStoreSink;
+  /**
+   * The transaction this read-modify-write joins, or absent when the caller owns none.
+   *
+   * Present means both halves run on that handle and NOTHING here may commit on its
+   * own; absent means the file store or a self-opening row store, exactly as before.
+   */
+  readonly callerTx?: DatabaseHandle;
 }
 
 /**

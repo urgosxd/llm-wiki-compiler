@@ -20,6 +20,16 @@
  * being retrievable from the corpus that is supposed to have dropped it. The
  * transaction therefore ends by deleting every row this write did not cover, so the
  * table describes exactly the store that was passed in.
+ *
+ * ## The caller's transaction wins, and an inner one is NOT nested
+ *
+ * `callerTx` exists because a nested `db.transaction` is not a nested transaction: the
+ * pool hands the inner call a DIFFERENT connection, so its rows commit on their own
+ * schedule instead of with the caller's pages (two commits, one of which can fail after
+ * the other landed -- S3 is unachievable while that is possible), and an inner write on
+ * a row the caller has already touched waits on a lock the caller will not release while
+ * it waits for this call. So a caller that owns a transaction passes its handle and this
+ * write joins it; a caller that owns none gets the single transaction described above.
  */
 import { sql } from "drizzle-orm";
 import type { DatabaseHandle } from "@repo/foundation";
@@ -192,15 +202,36 @@ export async function writeEmbeddingStoreToDb(
   db: DatabaseHandle,
   stackId: string,
   store: EmbeddingStoreV3,
+  callerTx?: DatabaseHandle,
 ): Promise<void> {
+  if (callerTx !== undefined) return writeStoreInScope(callerTx, stackId, store);
   await db.transaction(async (tx) => {
-    await bindStack(tx, stackId);
-    await upsertMeta(tx, stackId, store);
-    await upsertPageVectors(tx, stackId, store.entries);
-    await upsertChunkVectors(tx, stackId, store.chunks ?? []);
-    await deleteAbsentPageVectors(tx, stackId, store.entries);
-    await deleteAbsentChunkVectors(tx, stackId, store.chunks ?? []);
+    await writeStoreInScope(tx as unknown as DatabaseHandle, stackId, store);
   });
+}
+
+/**
+ * Write header, page vectors and chunk vectors on ONE handle.
+ *
+ * The statements are grouped here rather than left in the two branches above so the
+ * joined and self-opened paths cannot drift apart: the difference between them is whose
+ * transaction they run in, never what they write.
+ *
+ * @param tx - The transaction carrying the tenant binding.
+ * @param stackId - Stack that owns these vectors.
+ * @param store - The complete store to persist.
+ */
+async function writeStoreInScope(
+  tx: DatabaseHandle,
+  stackId: string,
+  store: EmbeddingStoreV3,
+): Promise<void> {
+  await bindStack(tx, stackId);
+  await upsertMeta(tx, stackId, store);
+  await upsertPageVectors(tx, stackId, store.entries);
+  await upsertChunkVectors(tx, stackId, store.chunks ?? []);
+  await deleteAbsentPageVectors(tx, stackId, store.entries);
+  await deleteAbsentChunkVectors(tx, stackId, store.chunks ?? []);
 }
 
 /**

@@ -158,34 +158,53 @@ async function readMetaInScope(
  *
  * @param db - The database handle.
  * @param stackId - Stack whose store to read.
+ * @param callerTx - Transaction to join, when the caller owns one (see
+ *   {@link EmbeddingStoreLocation}).
  * @returns The reassembled store, or null when this Stack has none.
  */
 export async function readEmbeddingStoreFromDb(
   db: DatabaseHandle,
   stackId: string,
+  callerTx?: DatabaseHandle,
 ): Promise<EmbeddingStoreV3 | null> {
   // One transaction for the header AND the vectors: the binding is
   // transaction-local, so reading the header in one transaction and the vectors in
   // another would leave the second read unbound and return zero rows for a Stack
-  // that has vectors.
-  return db.transaction(async (tx) => {
-    const scoped = tx as unknown as DatabaseHandle;
-    const meta = await readMetaInScope(scoped, stackId);
-    if (meta === null) return null;
+  // that has vectors. A caller's transaction is that one transaction, and reading
+  // outside it would answer from a corpus the caller is still changing.
+  if (callerTx !== undefined) return await readStoreInScope(callerTx, stackId);
+  return db.transaction(async (tx) => await readStoreInScope(tx as unknown as DatabaseHandle, stackId));
+}
 
-    // The tenant predicate is explicit as well as policy-backed. Under a superuser
-    // owner the policy is inert, so a query relying on it alone would return every
-    // Stack's vectors -- measured on `ingest_outbox`, same shape, same fix.
-    const pageRows = await scoped.execute<PageVectorRow>(
-      sql`select page_directory, slug, title, summary, embedding_text_hash, vector::text as vector, updated_at
-          from wiki.page_embeddings where stack_id = ${stackId}`,
-    );
-    const chunkRows = await scoped.execute<ChunkVectorRow>(
-      sql`select page_directory, slug, chunk_index, title, content_hash, text, vector::text as vector, updated_at
-          from wiki.page_chunk_embeddings where stack_id = ${stackId} order by chunk_index asc`,
-    );
-    return assembleStore(meta, pageRows, chunkRows);
-  });
+/**
+ * Read header and vectors on ONE already-bound handle.
+ *
+ * Split out so the joined and self-opened paths cannot drift: they differ in whose
+ * transaction they read in, never in what they read.
+ *
+ * @param scoped - The transaction carrying the tenant binding.
+ * @param stackId - Stack whose store to read.
+ * @returns The reassembled store, or null when this Stack has none.
+ */
+async function readStoreInScope(
+  scoped: DatabaseHandle,
+  stackId: string,
+): Promise<EmbeddingStoreV3 | null> {
+  const meta = await readMetaInScope(scoped, stackId);
+  if (meta === null) return null;
+
+  // The tenant predicate is explicit as well as policy-backed. Under a superuser
+  // owner the policy is inert, so a query relying on it alone would return every
+  // Stack's vectors -- measured on `ingest_outbox`, same shape, same fix.
+  const pageRows = await scoped.execute<PageVectorRow>(
+    sql`select page_directory, slug, title, summary, embedding_text_hash, vector::text as vector, updated_at
+        from wiki.page_embeddings where stack_id = ${stackId}`,
+  );
+  const chunkRows = await scoped.execute<ChunkVectorRow>(
+    sql`select page_directory, slug, chunk_index, title, content_hash, text, vector::text as vector, updated_at
+        from wiki.page_chunk_embeddings where stack_id = ${stackId} order by chunk_index asc`,
+  );
+  return assembleStore(meta, pageRows, chunkRows);
 }
 
 /**
@@ -297,9 +316,15 @@ function toIsoString(value: Date | string): string {
  *
  * @param db - The database handle.
  * @param stackId - Stack whose store to read.
+ * @param callerTx - Transaction the reads join, when the caller owns one. `rankChunks`
+ *   is a query path a write never uses, so it stays on the pooled handle.
  * @returns A source the loaders can gate.
  */
-export function databaseEmbeddingSource(db: DatabaseHandle, stackId: string): EmbeddingStoreSource {
+export function databaseEmbeddingSource(
+  db: DatabaseHandle,
+  stackId: string,
+  callerTx?: DatabaseHandle,
+): EmbeddingStoreSource {
   return {
     // Rows can rank without materializing the store, which is the whole point of
     // the row store: the file path must read every vector to score anything.
@@ -314,7 +339,7 @@ export function databaseEmbeddingSource(db: DatabaseHandle, stackId: string): Em
      */
     readMeta: async (): Promise<EmbeddingStoreMeta | null> => {
       try {
-        const meta = await readEmbeddingMeta(db, stackId);
+        const meta = await readEmbeddingMeta(db, stackId, callerTx);
         if (meta === null) return null;
         return {
           model: meta.model,
@@ -333,7 +358,7 @@ export function databaseEmbeddingSource(db: DatabaseHandle, stackId: string): Em
     },
     read: async (): Promise<StoredEmbeddingRead> => {
       try {
-        const store = await readEmbeddingStoreFromDb(db, stackId);
+        const store = await readEmbeddingStoreFromDb(db, stackId, callerTx);
         // A Stack with no header has never been embedded. That is absence, not
         // unavailability: the caller should build, not warn.
         if (store === null) return { kind: "absent" };
@@ -367,9 +392,14 @@ function describeReadFailure(err: unknown): string {
  *
  * @param db - The database handle.
  * @param stackId - Stack that owns these vectors.
+ * @param callerTx - Transaction the write joins, when the caller owns one.
  * @returns A sink the writer can persist through.
  */
-export function databaseEmbeddingSink(db: DatabaseHandle, stackId: string): EmbeddingStoreSink {
+export function databaseEmbeddingSink(
+  db: DatabaseHandle,
+  stackId: string,
+  callerTx?: DatabaseHandle,
+): EmbeddingStoreSink {
   return {
     write: async (store): Promise<void> => {
       if (store.version !== 3) {
@@ -378,7 +408,7 @@ export function databaseEmbeddingSink(db: DatabaseHandle, stackId: string): Embe
             "the tables only describe v3 records, and guessing a v3 shape would attach vectors to the wrong pages",
         );
       }
-      await writeEmbeddingStoreToDb(db, stackId, store);
+      await writeEmbeddingStoreToDb(db, stackId, store, callerTx);
     },
   };
 }
@@ -393,11 +423,19 @@ export function databaseEmbeddingSink(db: DatabaseHandle, stackId: string): Embe
  *
  * @param db - The database handle.
  * @param stackId - Stack that owns these vectors.
+ * @param callerTx - Transaction this read-modify-write joins, when the caller owns one.
+ *   Supplied, the pair is joined; omitted, every existing caller keeps its own
+ *   transaction per direction.
  * @returns A location the writer and reader both accept.
  */
-export function databaseEmbeddingLocation(db: DatabaseHandle, stackId: string): EmbeddingStoreLocation {
+export function databaseEmbeddingLocation(
+  db: DatabaseHandle,
+  stackId: string,
+  callerTx?: DatabaseHandle,
+): EmbeddingStoreLocation {
   return {
-    source: databaseEmbeddingSource(db, stackId),
-    sink: databaseEmbeddingSink(db, stackId),
+    source: databaseEmbeddingSource(db, stackId, callerTx),
+    sink: databaseEmbeddingSink(db, stackId, callerTx),
+    ...(callerTx === undefined ? {} : { callerTx }),
   };
 }

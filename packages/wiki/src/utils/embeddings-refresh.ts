@@ -21,10 +21,17 @@
  * import's own lock), so re-locking here would deadlock. Any new caller MUST
  * likewise hold the lock.
  *
- * ## Non-fatal
+ * ## Non-fatal, unless the caller owns the transaction
  * Embeddings are a non-critical enhancement: a missing API key or a transient
  * provider error settles the marker for a retry and warns. Strict embedding mode
  * rethrows after settlement so automation can detect a broken provider.
+ *
+ * A drain that runs with a JOINED store location (`store.callerTx`) is the exception,
+ * and the opposite rule applies there: the failure is rethrown. Inside the caller's
+ * transaction a warning would be a lie with consequences -- the transaction goes on to
+ * commit the pages it holds while the index rows it was supposed to include are missing,
+ * which is exactly the hole S3 closes. The marker is still settled before the rethrow,
+ * so the durable retry survives the rollback.
  */
 
 import { updateEmbeddingsLockedCore, type EmbeddingStoreLocation } from "./embeddings.js";
@@ -102,6 +109,12 @@ export async function refreshEmbeddingsDrainingPending(
     await retry.succeed([...embedded, ...pruned], eligible);
   } catch (err) {
     await retry.fail();
+    // A JOINED write cannot be reduced to a warning: the caller owns the transaction the
+    // index write was supposed to commit with, so swallowing here leaves its pages
+    // committed and the index missing (S3). With no caller transaction there is nothing
+    // to roll back, and the marker settled above is the durable record -- the existing
+    // non-fatal contract stands.
+    if (store?.callerTx !== undefined) throw err;
     const message = err instanceof Error ? err.message : String(err);
     handleSafeEmbeddingFailure(err, `Skipped embeddings update: ${message}`);
   }
