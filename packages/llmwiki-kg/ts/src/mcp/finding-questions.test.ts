@@ -148,7 +148,8 @@ describe.skipIf(skipReason !== false)("a published finding states the questions 
 
     expect(high.threat).toBe("HIGH");
     expect(Array.isArray(high.questions)).toBe(true);
-    const questions = high.questions ?? [];
+    const questions = high.questions;
+    if (questions === undefined) throw new Error("the HIGH row published no questions key");
     expect(questions.length).toBeGreaterThan(0);
     for (const question of questions) {
       expect(question.findingId).toBe(high.id);
