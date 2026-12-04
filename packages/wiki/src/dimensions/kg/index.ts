@@ -648,6 +648,29 @@ async function deleteGraphRows(options: KgDimensionOptions, source: string): Pro
 }
 
 /**
+ * Retire one source's graph rows on the transaction the CALLER owns.
+ *
+ * WHY THIS EXISTS BESIDE {@link deleteGraphRows}. That function opens the unit, because the
+ * retirement it serves is the whole operation. This one belongs to an operation it does not own:
+ * the wiki's page-removal batch deletes a retracted source's pages, its block index and its graph
+ * rows as ONE commit (S3 of `odd/tasks/fenced-block-kg-entities.md`), so a version of the same
+ * routine that opened a transaction here would commit an entity deletion while the pages it died
+ * with were still pending — the split the batch exists to prevent.
+ *
+ * It is `forgetDocumentRows` and not a statement of its own: the entity half
+ * (`retireGraphRowsOnlySupportedBy`) and the edge half (`retireRelationshipsOnlySupportedBy`) are
+ * ordered and attributed there, and a second sweep written here would be the drift that routine
+ * exists to prevent.
+ *
+ * @param tx - The caller's transaction, already bound to `stackId`.
+ * @param stackId - Stack the source belongs to.
+ * @param source - Source identity recorded in `stack_documents.storage_path` at ingest time.
+ */
+export async function retireSourceGraphRows(tx: DatabaseHandle, stackId: string, source: string): Promise<void> {
+  await forgetDocumentRows(tx as unknown as GraphTransaction, stackId, source);
+}
+
+/**
  * Describe the embedding backend the active embedding provider resolved.
  *
  * The default for {@link KgDimensionOptions.describeEmbeddingBackend}: this is

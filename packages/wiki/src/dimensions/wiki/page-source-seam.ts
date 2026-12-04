@@ -41,6 +41,7 @@ import { generateIndex } from "../../compiler/indexgen.js";
 import { generateMOC } from "../../compiler/obsidian.js";
 import { createPageRemoveSink, createPageWriteSink, createRemovedPageSink } from "./page-write-sink.js";
 import { activePageBatchTransaction, withPageBatchTransaction } from "./page-batch-transaction.js";
+import { retireSourceGraphRows } from "../kg/index.js";
 import { retractSourceBlocks } from "../../utils/fenced-blocks-store.js";
 import { sql } from "drizzle-orm";
 import type { PageBatchTransaction, SourceRetractionCleanup } from "../../trust/page-apply.js";
@@ -549,12 +550,20 @@ function createRetractedSourceReader(db: PageStoreHandle, stackId: string): Retr
 }
 
 /**
- * Build the cleanup that retires a retracted source's block rows and their tombstone.
+ * Build the cleanup that retires a retracted source's rows that are not pages.
  *
  * IT RUNS ON THE BATCH'S TRANSACTION, taken from the ambient scope rather than passed in, for
  * the reason that scope exists: a page batch's sinks join it without every call site threading
  * a handle, and this cleanup is the same kind of participant. The scope is entered by
  * `createPageBatchTransaction` below, so a removal batch that is running at all has it set.
+ *
+ * TWO STORES, ONE HANDLE. The wiki's block index and tombstone go first
+ * (`retractSourceBlocks`), then the graph rows this source alone supported
+ * (`retireSourceGraphRows`, which is `forgetDocumentRows` on this same handle): a block entity
+ * carries no document column, so neither the page delete nor any foreign key can reach it, and a
+ * retirement that left it behind would keep serving a block whose source and page are gone
+ * (`odd/tasks/fenced-block-kg-entities.md` S3). Both statements run on the ONE transaction above,
+ * so an entity delete can never commit while the pages it died with are still pending.
  *
  * A call OUTSIDE a batch transaction THROWS instead of opening one. There is no correct answer
  * for that shape: opening a transaction here would commit the block deletion on its own while
@@ -576,6 +585,7 @@ function createSourceRetractionCleanup(stackId: string): SourceRetractionCleanup
       );
     }
     await retractSourceBlocks(tx, stackId, sourceIdentity);
+    await retireSourceGraphRows(tx, stackId, sourceIdentity);
   };
 }
 
