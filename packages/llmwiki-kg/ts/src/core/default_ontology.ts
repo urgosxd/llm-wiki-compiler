@@ -77,6 +77,30 @@ import { validateOntology, type Ontology } from "./ontology.js";
  * `TECHNOLOGY`, `CONCEPT`, `EVENT`, `LOCATION`, `TIME`. `MISCELLANEOUS` is
  * deliberately absent: a type that means "anything" reintroduces the free-text
  * column this default exists to remove.
+ *
+ * ## Why `CODE` and `DIAGRAM` are here although no document sentence names them
+ *
+ * A captured fenced block becomes a node of the graph in phase 3
+ * (`odd/tasks/fenced-block-kg-entities.md`, S1), and its type is the fence's kind:
+ * `code` or `diagram` (`packages/wiki/src/dimensions/wiki/schema.sql:404`, `:421`).
+ * The block's writer does not travel through the parser, so nothing folds that kind
+ * for it, and this list is the allowlist an unconfigured Stack is enforced against —
+ * a type absent from it is stored `rejected` with reason `UNKNOWN_ENTITY_TYPE`
+ * (`ontology.ts:599-601`) however storable the row is. Declaring the two kinds is
+ * therefore what admits a block entity at all, and it is a CODE-LEVEL default: no
+ * DDL, no migration (S4).
+ *
+ * The spelling is upper case because `isEntityTypeAllowed` compares literally —
+ * `required.includes(type)` at `ontology.ts:556`, no folding of any kind — so the
+ * kind is folded on the caller's side, through the same `normalizeType`
+ * (`ontology-declaration.ts:50-52`) a declaration passes through. Declaring `CODE`
+ * and writing `code` would satisfy this list and still be refused, which is the
+ * failure the fold exists to remove.
+ *
+ * These two are also the only entries a model is unlikely to propose on its own:
+ * they are the vocabulary of a stored artifact, not of a sentence. They are listed
+ * because the graph must classify rows that exist, not because extraction should be
+ * encouraged to emit them.
  */
 export const DEFAULT_ENTITY_TYPES = [
   "COMPANY",
@@ -95,6 +119,8 @@ export const DEFAULT_ENTITY_TYPES = [
   "EVENT",
   "LOCATION",
   "TIME",
+  "CODE",
+  "DIAGRAM",
 ] as const;
 
 /**
