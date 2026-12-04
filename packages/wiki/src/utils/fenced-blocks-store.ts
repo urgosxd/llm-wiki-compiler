@@ -50,6 +50,15 @@
  * construction (S6): a block that goes takes its chunks with it, and a rolled-back capture leaves
  * neither. The `vector` column is deliberately left NULL -- see {@link writeBlockChunks} for why
  * capture must not acquire a model call.
+ *
+ * ## The other end of that lifecycle
+ *
+ * {@link retractSourceBlocks} is the removal this module's cascade was built for: it deletes every
+ * block its source still owns and records each occurrence it took away, on the transaction the
+ * caller already has. It opens nothing. That is the whole contract, because the caller is a page
+ * REMOVAL batch: the pages, the page-side index rows, the block rows and the tombstone have to be
+ * one commit or S3's "blocks die with their source in the same transaction as its pages" is a
+ * promise the block table keeps and the retraction does not.
  */
 import { sql } from "drizzle-orm";
 
@@ -326,12 +335,68 @@ async function applyRemoval(
     where stack_id = ${stackId} and source_identity = ${sourceIdentity}
       and content_hash = ${removal.contentHash} and occurrence = ${removal.occurrence}
   `);
+  await recordRemoval(tx, stackId, sourceIdentity, removal);
+}
+
+/**
+ * Record one occurrence as gone, so its number is never reissued.
+ *
+ * ONE home for the tombstone insert, because two callers need the same statement for the same
+ * reason: a block whose body stopped stating it (`applyRemoval`) and a block whose whole source
+ * was retracted (`retractSourceBlocks`) leave the same hole, and a hole is only a hole if the
+ * number it held is still readable afterwards. Writing the pair twice is how one of them ends up
+ * with a plain `insert` and takes a removal batch down on a re-run.
+ *
+ * @param tx - Bound transaction handle.
+ * @param stackId - Stack that owns the source.
+ * @param sourceIdentity - Source identity the block rows hang off.
+ * @param removal - The row that was just deleted.
+ */
+async function recordRemoval(
+  tx: DatabaseHandle,
+  stackId: string,
+  sourceIdentity: string,
+  removal: LiveBlockRow,
+): Promise<void> {
   await tx.execute(sql`
     insert into wiki.removed_fenced_blocks
       (stack_id, source_identity, content_hash, occurrence)
     values (${stackId}, ${sourceIdentity}, ${removal.contentHash}, ${removal.occurrence})
     on conflict (stack_id, source_identity, content_hash, occurrence) do nothing
   `);
+}
+
+/**
+ * Delete every block a RETRACTED source still owns, recording each occurrence, in the caller's
+ * transaction.
+ *
+ * ## Why this exists, and why it opens nothing
+ *
+ * The block rows hang off their source by foreign key, but a retraction is a MARK, not a delete of
+ * the `wiki.source_documents` row -- that row is what keeps "removed" distinguishable from "never
+ * ingested". So nothing cascades here: the rows have to go explicitly, and the tombstone has to be
+ * written beside them, or occurrence numbering reissues the numbers they held.
+ *
+ * It runs on the transaction the caller hands it, which is the page-removal batch's own. A version
+ * that opened its own would satisfy every happy path and split the retraction into two commits, so
+ * the pages could be gone while the blocks came back -- the exact hole S3 names.
+ *
+ * The source row lock is the one capture takes ({@link lockSourceRow}), for the same reason: a
+ * concurrent re-ingest of this source plans its occurrences against what it commits, and a
+ * retraction that ran beside it must not delete rows the capture just wrote.
+ *
+ * @param tx - Bound transaction handle the removal batch is already running on.
+ * @param stackId - Stack that owns the source.
+ * @param sourceIdentity - Source identity being retracted.
+ */
+export async function retractSourceBlocks(
+  tx: DatabaseHandle,
+  stackId: string,
+  sourceIdentity: string,
+): Promise<void> {
+  await lockSourceRow(tx, stackId, sourceIdentity);
+  const liveRows = await readLiveBlocks(tx, stackId, sourceIdentity);
+  for (const removal of liveRows) await applyRemoval(tx, stackId, sourceIdentity, removal);
 }
 
 /**

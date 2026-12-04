@@ -40,9 +40,10 @@ import {
 import { generateIndex } from "../../compiler/indexgen.js";
 import { generateMOC } from "../../compiler/obsidian.js";
 import { createPageRemoveSink, createPageWriteSink, createRemovedPageSink } from "./page-write-sink.js";
-import { withPageBatchTransaction } from "./page-batch-transaction.js";
+import { activePageBatchTransaction, withPageBatchTransaction } from "./page-batch-transaction.js";
+import { retractSourceBlocks } from "../../utils/fenced-blocks-store.js";
 import { sql } from "drizzle-orm";
-import type { PageBatchTransaction } from "../../trust/page-apply.js";
+import type { PageBatchTransaction, SourceRetractionCleanup } from "../../trust/page-apply.js";
 import { createResolverPageSource } from "./page-scan-source.js";
 import type { ResolverPageSource } from "../../compiler/resolver.js";
 import type { PageRemovalLedger, PageRemover, PageSink } from "../../trust/page-apply.js";
@@ -410,6 +411,19 @@ export interface PageSeams {
    * not delete, which is why this is a capability and not a boolean defaulting to removal.
    */
   retractedSources?: RetractedSourceReader;
+  /**
+   * Retire the ROWS a retracted source owns that are not pages: its block index and the
+   * tombstone that keeps their occurrence numbers.
+   *
+   * Resolved beside the remover, the ledger and the batch transaction because it belongs to
+   * the same act: a removal that takes the page rows and leaves the block rows is S3's hole,
+   * and one that takes neither is a retraction that did nothing. The batch's own transaction
+   * is what it runs in -- see {@link SourceRetractionCleanup} for why that placement, and not
+   * the implementation, is the contract.
+   *
+   * ABSENT on the file backend, which has no block index and no retraction route.
+   */
+  sourceCleanup?: SourceRetractionCleanup;
   /** Enumerate concept pages for link RESOLUTION (a different shape than `scan`). */
   resolver?: ResolverPageSource;
   /**
@@ -498,6 +512,7 @@ export function resolvePageSeams(
     remover: createPageRemoveSink(db as never, resolved.stackId),
     removalLedger: createRemovedPageSink(db as never, resolved.stackId),
     retractedSources: createRetractedSourceReader(db as never, resolved.stackId),
+    sourceCleanup: createSourceRetractionCleanup(resolved.stackId),
     resolver: createResolverPageSource(db as never, resolved.stackId),
     transaction: createPageBatchTransaction(db as never, resolved.stackId),
     curatedLinks: createRowCuratedLinkStore(db as never, resolved.stackId),
@@ -530,6 +545,37 @@ function createRetractedSourceReader(db: PageStoreHandle, stackId: string): Retr
         entries.filter((entry) => entry.state === "retracted").map((entry) => entry.identity),
       );
     },
+  };
+}
+
+/**
+ * Build the cleanup that retires a retracted source's block rows and their tombstone.
+ *
+ * IT RUNS ON THE BATCH'S TRANSACTION, taken from the ambient scope rather than passed in, for
+ * the reason that scope exists: a page batch's sinks join it without every call site threading
+ * a handle, and this cleanup is the same kind of participant. The scope is entered by
+ * `createPageBatchTransaction` below, so a removal batch that is running at all has it set.
+ *
+ * A call OUTSIDE a batch transaction THROWS instead of opening one. There is no correct answer
+ * for that shape: opening a transaction here would commit the block deletion on its own while
+ * the caller's page deletions were still to come, which is the split commit S3 forbids. Failing
+ * loudly leaves nothing deleted, and the removal is retried by the next compile.
+ *
+ * No pooled handle is taken: a handle here would be exactly the thing that makes an inner
+ * transaction possible, and the tenant comes from the scope's own binding.
+ *
+ * @param stackId - The tenant to clean.
+ * @returns The cleanup the removal batch invokes.
+ */
+function createSourceRetractionCleanup(stackId: string): SourceRetractionCleanup {
+  return async (sourceIdentity) => {
+    const tx = activePageBatchTransaction();
+    if (tx === undefined) {
+      throw new Error(
+        "source retraction cleanup ran outside a removal batch transaction — its rows would commit alone",
+      );
+    }
+    await retractSourceBlocks(tx, stackId, sourceIdentity);
   };
 }
 

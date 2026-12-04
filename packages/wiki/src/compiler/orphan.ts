@@ -45,6 +45,7 @@ import {
   type PageRemovalLedger,
   type PageRemover,
   type PageSink,
+  type SourceRetractionCleanup,
 } from "../trust/page-apply.js";
 
 /**
@@ -128,6 +129,8 @@ export async function markOrphaned(
  * @param remover - Row remover, or undefined to unlink files.
  * @param transaction - Runs the whole removal as one unit, for the row backend.
  * @param ledger - Records each removal, or undefined when this project keeps no ledger.
+ * @param sourceCleanup - Retires the ROWS a retracted source owns that are not pages (its block
+ *   index and its tombstone), or undefined when this project has no block index.
  * @returns The slugs this call actually REMOVED, in the order it removed them. A slug that was
  *   shared, absent, or unsafe is not in the list.
  */
@@ -140,6 +143,7 @@ export async function removeRetractedSourcePages(
   remover?: PageRemover,
   transaction?: PageBatchTransaction,
   ledger?: PageRemovalLedger,
+  sourceCleanup?: SourceRetractionCleanup,
 ): Promise<readonly string[]> {
   const state = draft.read();
   const sourceEntry = state.sources[retractedIdentity];
@@ -155,7 +159,7 @@ export async function removeRetractedSourcePages(
     if (removal) removals.push(removal);
   }
   const removed = await applyRemovalsLocked(root, removals, {
-    sourceIdentity: retractedIdentity, sink, remover, transaction, ledger,
+    sourceIdentity: retractedIdentity, sink, remover, transaction, ledger, sourceCleanup,
   });
 
   draft.removeSource(retractedIdentity);
@@ -220,6 +224,8 @@ interface RemovalOptions {
   readonly transaction?: PageBatchTransaction;
   /** Records each removal, or undefined when this project keeps no ledger. */
   readonly ledger?: PageRemovalLedger;
+  /** Retires the source's non-page rows (its block index and tombstone), when it has one. */
+  readonly sourceCleanup?: SourceRetractionCleanup;
 }
 
 /**
@@ -271,8 +277,23 @@ async function removalForOrphan(
  * would leave exactly that window, and a crash inside it would restore the defect this
  * change exists to fix.
  *
+ * THE TRANSACTION IS OPENED HERE, ONCE, AND IT COVERS THE SOURCE CLEANUP TOO. Two
+ * things a retraction destroys are not pages: the source's artifact (a file, unlinked
+ * after the commit -- see {@link unlinkRemovedArtifacts} for why that order is the only
+ * admissible one) and the rows it owns in the block index, which are rows and therefore
+ * belong INSIDE this transaction. Opening the unit here rather than handing it to the
+ * batch is what lets the block rows, the tombstone and the page deletions be one
+ * commit: the batch's sinks join the ambient scope below, exactly as they join it when
+ * the executor opens the unit itself. A retraction whose pages committed and whose
+ * blocks came back is the hole S3 names, and it is one call away if these two are
+ * allowed separate transactions.
+ *
+ * A SOURCE THAT OWNS NO EXCLUSIVE PAGE STILL GETS CLEANED: its block rows and their
+ * tombstone are retired even when `removals` is empty, because a source compiles no page
+ * and still states blocks.
+ *
  * @param root - Absolute project root the removals stay confined to.
- * @param removals - The pages to remove; an empty set is a no-op with no batch.
+ * @param removals - The pages to remove; an empty set is a no-op unless a cleanup runs.
  * @param options - The batch's capabilities and the identity to record.
  * @returns The slugs the batch removed, in the order it was given them.
  */
@@ -281,16 +302,21 @@ async function applyRemovalsLocked(
   removals: readonly PageRemoval[],
   options: RemovalOptions,
 ): Promise<readonly string[]> {
-  if (removals.length === 0) return [];
-  await applyApprovedMutationsLocked(
-    root,
-    removals.map(toDeleteMutation),
-    pageStoreOptions(
-      options.sink,
-      recordingRemover(options.remover, options.ledger, options.sourceIdentity),
-      options.transaction,
-    ),
-  );
+  if (removals.length === 0 && options.sourceCleanup === undefined) return [];
+  const retireSource = async (): Promise<void> => {
+    await applyApprovedMutationsLocked(
+      root,
+      removals.map(toDeleteMutation),
+      pageStoreOptions(
+        options.sink,
+        recordingRemover(options.remover, options.ledger, options.sourceIdentity),
+      ),
+    );
+    // The rows that are not pages: the block index and the tombstone its deletion writes.
+    await options.sourceCleanup?.(options.sourceIdentity);
+  };
+  if (options.transaction === undefined) await retireSource();
+  else await options.transaction(retireSource);
   await unlinkRemovedArtifacts(root, removals.map((removal) => removal.slug), options.remover);
   return removals.map((removal) => removal.slug);
 }

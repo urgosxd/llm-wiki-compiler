@@ -104,6 +104,29 @@ export type PageRemovalLedger = (request: {
 export type PageBatchTransaction = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /**
+ * Clean up the rows a RETRACTED source still owns that are NOT pages.
+ *
+ * S3 says the blocks die "in the same transaction as its pages", and S4 that the page body, the
+ * artifact and the search index are all cleaned or the guarantee has a hole. The page rows and
+ * the page side of the index travel as page `delete` mutations, and the artifact is unlinked
+ * after the batch commits. The BLOCK rows travel as neither: they are not pages, and they are
+ * not a file. They are index rows keyed by the source, so they need this one capability -- and
+ * it exists as a seam rather than as a database handle in the compile for the reason every other
+ * seam does: the trust path stays usable with no database, and the row owner decides where the
+ * rows are.
+ *
+ * The contract is the placement, not the name: an implementation is invoked INSIDE the removal
+ * batch's transaction, so its work commits or rolls back with the page deletes around it. One
+ * that opened a transaction of its own would leave a retraction in two commits -- the pages gone
+ * and the blocks restored, or the reverse -- which is the hole this type exists to close.
+ *
+ * ABSENT on the file backend, where there are no block rows and no retraction at all: a
+ * file-backed project unlinks its page and records it in the journal, and nothing else was ever
+ * written for that source.
+ */
+export type SourceRetractionCleanup = (sourceIdentity: string) => Promise<void>;
+
+/**
  * Both page-store options a batch call takes, narrowed together.
  *
  * `ApplyOptions` declares both fields OPTIONAL, and under `exactOptionalPropertyTypes`

@@ -1464,6 +1464,12 @@ function augmentWithAffectedSources(changes: SourceChange[], affected: string[])
  * removed, so a marked page must not appear in it: a mark is not a removal, and the terminal
  * message of the retraction job reads this list literally.
  *
+ * A RETRACTION TAKES EVERY STORE WITH IT. The page rows, the page side of the search index (by
+ * the foreign key from `wiki.pages`), the block index rows and their tombstone (`seams.sourceCleanup`)
+ * are all deleted inside ONE transaction, and the artifact is unlinked once it commits (S3, S4).
+ * The block rows are not page mutations, so they travel as the cleanup seam beside the batch
+ * rather than as part of it -- the transaction is what makes them one act.
+ *
  * @param root - Project root directory.
  * @param deleted - The run's deleted bucket, in change order.
  * @param draft - In-memory compile state the removal/mark pass reads and mutates.
@@ -1482,7 +1488,7 @@ async function reconcileDeletedSources(
     if (retracted.has(del.file)) {
       removed.push(...(await removeRetractedSourcePages(
         root, del.file, draft, seams.content, seams.sink, seams.remover,
-        seams.transaction, seams.removalLedger)));
+        seams.transaction, seams.removalLedger, seams.sourceCleanup)));
       continue;
     }
     await markOrphaned(root, del.file, draft, seams.content, seams.sink, seams.remover,
