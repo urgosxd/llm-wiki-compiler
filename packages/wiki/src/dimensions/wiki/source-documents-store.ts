@@ -199,39 +199,86 @@ async function uniqueFilename(
 /**
  * What the stored row says before a write decides whether there is any work to do.
  *
- * Two answers in one value because the write needs them TOGETHER: a row that is still
- * marked retracted must be written even when its bytes are identical, so the mark can
- * never be judged against a hash read at a different instant.
+ * Three answers in one value because the write needs them TOGETHER: a row that is still
+ * marked retracted must be written even when its bytes are identical, and a row nobody has
+ * ever captured must be captured even when nothing else changes -- so neither the mark nor
+ * the capture marker can be judged against a hash read at a different instant.
  */
 interface StoredSourceState {
   /** Stored content hash, or undefined when this Stack holds no row for the source. */
   readonly priorHash: string | undefined;
   /** True when the row still carries its retraction mark, which makes any write an update. */
   readonly retracted: boolean;
+  /**
+   * True when no capture has ever measured this row -- `fenced_blocks_captured_at` is null.
+   *
+   * This is the only state that licenses a capture on the otherwise no-op path: a stamp with
+   * zero block rows is a MEASURED zero and must be left alone, while a null marker means
+   * "nobody looked" (see `docs/fenced-blocks.md:372-376`).
+   */
+  readonly capturePending: boolean;
 }
 
 /**
- * Read one source's stored hash and retraction mark, on the caller's transaction.
+ * Read one source's stored hash, retraction mark and capture marker, on the caller's transaction.
  *
- * The caller is responsible for the tenant binding; this helper issues statements on the
+ * The three columns are read in ONE statement on purpose: they answer one question -- what may
+ * this write skip -- and a value read at a different instant could describe a row that no longer
+ * exists. The caller is responsible for the tenant binding; this helper issues statements on the
  * transaction it is handed for the reason {@link bindStack} documents.
  *
  * @param tx - Stack-bound transaction.
  * @param stackId - Stack that owns the source.
  * @param source - Source identity the ingest used.
- * @returns The stored hash and whether the row is retracted.
+ * @returns The stored hash, whether the row is retracted, and whether capture ever measured it.
  */
 async function readStoredSourceState(
   tx: DatabaseHandle,
   stackId: string,
   source: string,
 ): Promise<StoredSourceState> {
-  const rows = await tx.execute<{ content_hash: string; live: boolean }>(
-    sql`select content_hash, retracted_at is null as live from wiki.source_documents
+  const rows = await tx.execute<{ content_hash: string; live: boolean; capture_pending: boolean }>(
+    sql`select content_hash, retracted_at is null as live,
+               fenced_blocks_captured_at is null as capture_pending
+        from wiki.source_documents
         where stack_id = ${stackId} and source_identity = ${source}`,
   );
   const row = rows[0];
-  return { priorHash: row?.content_hash, retracted: row?.live === false };
+  return {
+    priorHash: row?.content_hash,
+    retracted: row?.live === false,
+    capturePending: row?.capture_pending === true,
+  };
+}
+
+/**
+ * Answer the identical-bytes path: measure a source nobody has captured, then report the no-op.
+ *
+ * The marker is the entire condition, and it is a semantic one rather than an optimization: a
+ * stamped row whose block count is zero is a MEASURED zero and must be left exactly as it is,
+ * while a null marker means nobody has read these bytes for fences yet (`docs/fenced-blocks.md`
+ * states the contract). That is what makes the otherwise no-op path the one place a source
+ * ingested before capture shipped can still be measured.
+ *
+ * Capture only reads the body it is given: it writes no source text, so the caller's `content`,
+ * `content_hash` and `changed_at` stay untouched, and it stamps the marker on the caller's
+ * transaction -- so the marker can never claim a capture that did not commit. The status stays
+ * `unchanged`, which is what the coordinator's no-op and its journal suppression read.
+ *
+ * @param tx - Bound transaction that already decided this write is a no-op.
+ * @param stackId - Stack that owns the source.
+ * @param write - Filename to report, source identity the blocks hang off, and the stripped body.
+ * @param stored - The state read in the SAME transaction, whose marker decides the capture.
+ * @returns The filename and the `unchanged` status the caller reports.
+ */
+async function reportUnchanged(
+  tx: DatabaseHandle,
+  stackId: string,
+  write: { filename: string; source: string; body: string },
+  stored: StoredSourceState,
+): Promise<{ filename: string; writeStatus: "unchanged" }> {
+  if (stored.capturePending) await captureSourceBlocks(tx, stackId, write.source, write.body);
+  return { filename: write.filename, writeStatus: "unchanged" };
 }
 
 /**
@@ -263,6 +310,10 @@ export async function saveSourceDocument(
   const baseFilename = sourceFilename(document.title);
   const contentHash = hashSourceContent(stableSourceContent(document.document));
   const sizeBytes = Buffer.byteLength(document.document, "utf-8");
+  // Parsed ONCE, because both branches below capture from it: the update path always, and the
+  // unchanged path whenever the row has never been measured. A second parse would be a second
+  // chance for the two to disagree about the same bytes.
+  const body = parseFrontmatterStatus(document.document).body;
 
   return runInScope(db, callerTx, async (tx) => {
     await bindStack(tx, stackId);
@@ -275,13 +326,12 @@ export async function saveSourceDocument(
     // trust it as the needs-recompiling signal. A row still carrying its retraction
     // mark is the exception: it is not a no-op, the source is coming back.
     //
-    // Fenced-block capture is skipped here with everything else, deliberately: the
-    // bytes are the bytes, so there is nothing new to capture, and stamping the capture
-    // marker without measuring would be the exact lie the marker exists to prevent. A
-    // row that predates capture keeps a null marker -- "nobody looked" -- until the
-    // backfill task measures it.
+    // The ONE exception inside the branch is a row no capture has ever measured -- see
+    // {@link reportUnchanged}: without it a source that predates capture keeps zero block
+    // rows forever while `search_pages` answers `blocks: []` with every discard bucket at
+    // zero, because "identical bytes" says nothing about whether anyone ever looked.
     if (stored.priorHash === contentHash && !stored.retracted) {
-      return { filename, writeStatus: "unchanged" as const };
+      return await reportUnchanged(tx, stackId, { filename, source: document.source, body }, stored);
     }
 
     await tx.execute(sql`
@@ -308,7 +358,7 @@ export async function saveSourceDocument(
     // outside this transaction could outlive a rolled-back ingest or be lost by a commit
     // that never saw it. Capture only READS the markdown just stored -- it writes no text
     // back and returns nothing, which is what keeps phase 1 invisible to its readers.
-    await captureSourceBlocks(tx, stackId, document.source, parseFrontmatterStatus(document.document).body);
+    await captureSourceBlocks(tx, stackId, document.source, body);
 
     return { filename, writeStatus: stored.priorHash === undefined ? ("created" as const) : ("updated" as const) };
   });
