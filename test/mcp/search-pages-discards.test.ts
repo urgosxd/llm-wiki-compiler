@@ -14,6 +14,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { searchPagesPayload } from "../fixtures/mcp-test-env.js";
+import { NOTHING_DISCARDED } from "../fixtures/search-discard-record.js";
 import { stubSelectPages } from "../fixtures/fallback-stub.js";
 import {
   seedEmbeddedCorpus,
@@ -22,12 +23,6 @@ import {
 } from "../fixtures/search-embedding-corpus.js";
 
 vi.mock("../../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
-
-/** The record a search that discarded nothing must carry, bucket for bucket. */
-const NOTHING_DISCARDED = {
-  page_body: { unknown_key: 0, source_retracted: 0, stale_entry: 0 },
-  search_index: { unknown_key: 0, source_retracted: 0, stale_entry: 0 },
-};
 
 const fixture = useSearchStackFixture("search-pages-discards", "search-pages-discards-");
 
@@ -50,8 +45,9 @@ describe("search_pages discard attribution (S2)", () => {
     const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
 
     expect((payload as { discards: unknown }).discards).toEqual({
-      page_body: { unknown_key: 1, source_retracted: 0, stale_entry: 0 },
+      page_body: { unknown_key: 1, source_retracted: 0, stale_entry: 0, vector_missing: 0 },
       search_index: NOTHING_DISCARDED.search_index,
+      block_chunks: NOTHING_DISCARDED.block_chunks,
     });
   });
 });

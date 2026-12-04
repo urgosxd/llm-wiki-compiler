@@ -33,17 +33,12 @@ import {
   type ChunkEmbeddingV3,
 } from "../packages/wiki/src/utils/embeddings-store.js";
 import { pickSearchRefs } from "../packages/wiki/src/search/retrieval.js";
+import { NOTHING_DISCARDED } from "./fixtures/search-discard-record.js";
 
 vi.mock("../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
 
 /** Dimensions of the hand-written store vectors and of the scripted query vector. */
 const DIMS = 3;
-
-/** The record a search that discarded nothing must carry, bucket for bucket. */
-const NOTHING_DISCARDED = {
-  page_body: { unknown_key: 0, source_retracted: 0, stale_entry: 0 },
-  search_index: { unknown_key: 0, source_retracted: 0, stale_entry: 0 },
-};
 
 /** One live concept page and no embedding store, freshly seeded per case. */
 const seedProject = useFallbackProject("search-discards", { concept: "alpha", typed: "p-one" });
@@ -93,7 +88,7 @@ describe("SearchSelection.discards — presence and the reason split (S2)", () =
 
     expect(selection.refs).toHaveLength(1);
     expect(selection.discards).toEqual(NOTHING_DISCARDED);
-    expect(Object.keys(selection.discards).sort()).toEqual(["page_body", "search_index"]);
+    expect(Object.keys(selection.discards).sort()).toEqual(["block_chunks", "page_body", "search_index"]);
   });
 
   it("splits by reason: an unknown selector key counts under unknown_key, source_retracted stays 0", async () => {
@@ -107,8 +102,10 @@ describe("SearchSelection.discards — presence and the reason split (S2)", () =
       unknown_key: 1,
       source_retracted: 0,
       stale_entry: 0,
+      vector_missing: 0,
     });
     expect(selection.discards.search_index).toEqual(NOTHING_DISCARDED.search_index);
+    expect(selection.discards.block_chunks).toEqual(NOTHING_DISCARDED.block_chunks);
   });
 });
 
@@ -123,8 +120,9 @@ describe("SearchSelection.discards — attributed per (store, reason) (S2)", () 
     const selection = await pickSearchRefs(root, "what is alpha");
 
     expect(selection.discards).toEqual({
-      page_body: { unknown_key: 1, source_retracted: 0, stale_entry: 0 },
-      search_index: { unknown_key: 1, source_retracted: 0, stale_entry: 0 },
+      page_body: { unknown_key: 1, source_retracted: 0, stale_entry: 0, vector_missing: 0 },
+      search_index: { unknown_key: 1, source_retracted: 0, stale_entry: 0, vector_missing: 0 },
+      block_chunks: NOTHING_DISCARDED.block_chunks,
     });
   });
 
@@ -137,7 +135,7 @@ describe("SearchSelection.discards — attributed per (store, reason) (S2)", () 
 
     for (const [store, reasons] of Object.entries(discards)) {
       expect(reasons, `${store} must hold a reason map, not a count`).toBeTypeOf("object");
-      expect(Object.keys(reasons).sort()).toEqual(["source_retracted", "stale_entry", "unknown_key"]);
+      expect(Object.keys(reasons).sort()).toEqual(["source_retracted", "stale_entry", "unknown_key", "vector_missing"]);
     }
   });
 
@@ -154,6 +152,7 @@ describe("SearchSelection.discards — attributed per (store, reason) (S2)", () 
       unknown_key: 0,
       source_retracted: 0,
       stale_entry: 1,
+      vector_missing: 0,
     });
     expect(selection.discards.page_body).toEqual(NOTHING_DISCARDED.page_body);
   });

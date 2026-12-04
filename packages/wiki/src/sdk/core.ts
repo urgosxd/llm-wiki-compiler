@@ -39,6 +39,7 @@ import {
 import { collectStatus } from "../status/collect.js";
 import { pickSearchRefs, loadSelectedRefs } from "../search/retrieval.js";
 import { getPage, listPages } from "../pages/list.js";
+import { withBlockSearchSource } from "../dimensions/wiki/block-search-source.js";
 import {
   withEmbeddingStoreSource,
   withPageScan,
@@ -129,18 +130,29 @@ export function createWikiCoreAtRoot(root: string, options: CreateWikiOptions): 
         // with index refs and an `embedding-index-outdated` warning while the
         // vectors sat in `wiki.page_chunk_embeddings`. With only the store, every
         // hit would then be dropped as absent against files a Stack does not have.
-        const selected = await withEmbeddingStoreSource(env, (embeddingStoreSource) =>
-          withRegistrySource(env, async (registrySource) => {
-            const { refs, warnings, discards } = await pickSearchRefs(root, question, {
-              ...opts,
-              registrySource,
-              embeddingStoreSource,
-            });
-            // `discards` is forwarded, not swallowed: this facade is the SDK's own answer
-            // surface, and a field the selection carries but the facade drops is invisible
-            // to every SDK consumer (S2).
-            return { refs, warnings, discards, pages: await loadSelectedRefs(root, refs, registrySource) };
-          }),
+        const selected = await withBlockSearchSource(env, (blockSource) =>
+          withEmbeddingStoreSource(env, (embeddingStoreSource) =>
+            withRegistrySource(env, async (registrySource) => {
+              const { refs, warnings, discards, blocks } = await pickSearchRefs(root, question, {
+                ...opts,
+                registrySource,
+                embeddingStoreSource,
+                blockSource,
+              });
+              // `discards` is forwarded, not swallowed: this facade is the SDK's own answer
+              // surface, and a field the selection carries but the facade drops is invisible
+              // to every SDK consumer (S2). `blocks` rides the same rule: the selection ranks
+              // them, so a facade that omitted them would leave the block index unpublishable
+              // on the one surface an embedder reads.
+              return {
+                refs,
+                warnings,
+                discards,
+                blocks,
+                pages: await loadSelectedRefs(root, refs, registrySource),
+              };
+            }),
+          ),
         );
         return selected;
       }),

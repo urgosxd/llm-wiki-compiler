@@ -25,8 +25,8 @@
  * exist only for migration/reuse and are NOT a tamper boundary (S8).
  */
 
-import { getEmbeddingProvider } from "./embedding-provider.js";
-import { assertVectorValid, EmbeddingIntegrityError } from "./embeddings-validate.js";
+import { rankQueryVector, type QueryVectorSource } from "./query-vector-source.js";
+import { EmbeddingIntegrityError } from "./embeddings-validate.js";
 import {
   validateV3ForSearch,
   embeddingSpaceMismatch,
@@ -504,6 +504,7 @@ export async function findRelevantPagesV3(
   k: number,
   profile?: LoadedProfile,
   source?: RegistryPageSource,
+  queryVectors?: QueryVectorSource,
 ): Promise<{ hits: PageHitV3[]; stalePageIds: PageId[]; discards: SearchDiscardCounts }> {
   const { reader, eligible, discards } = await openRanking(
     root, store.entries, surface, profile, source,
@@ -511,7 +512,7 @@ export async function findRelevantPagesV3(
   // Nothing to rank against — return before embedding. Skips a billed provider
   // round-trip whose result could only be scored against an empty pool.
   if (eligible.length === 0) return { hits: [], stalePageIds: [], discards };
-  const queryVec = await embedQuery(question, store.dimensions);
+  const queryVec = await rankQueryVector(question, store.dimensions, queryVectors);
   const ranked = scorePageEntries(queryVec, eligible);
   if (!levelHasSignal(ranked, store.minSimilarity)) return { hits: [], stalePageIds: [], discards };
   return { ...(await walkFreshPages(reader, ranked, k)), discards };
@@ -559,6 +560,7 @@ export async function findRelevantChunksV3(
   source?: RegistryPageSource,
   embeddingSource?: EmbeddingStoreSource,
   pageScope?: readonly PageId[],
+  queryVectors?: QueryVectorSource,
 ): Promise<{ hits: ChunkHitV3[]; stalePageIds: PageId[]; discards: SearchDiscardCounts }> {
   // When the backend can rank without materializing vectors, it does. The store is
   // then only a source of `dimensions` and `minSimilarity`, which the lightweight
@@ -568,14 +570,14 @@ export async function findRelevantChunksV3(
   // chunks. A full store still ranks in memory, so this path cannot change an
   // answer anywhere it was not explicitly asked for.
   if (canRankWithoutStore(embeddingSource) && isMetaOnlyStore(store)) {
-    return rankChunksViaSource(root, embeddingSource, store, { surface, question, k, profile, source, pageScope });
+    return rankChunksViaSource(root, embeddingSource, store, { surface, question, k, profile, source, pageScope, queryVectors });
   }
   const { reader, eligible, discards } = await openRanking(
     root, store.chunks ?? [], surface, profile, source,
   );
   // See findRelevantPagesV3 — no candidates means no reason to embed the query.
   if (eligible.length === 0) return { hits: [], stalePageIds: [], discards };
-  const queryVec = await embedQuery(question, store.dimensions);
+  const queryVec = await rankQueryVector(question, store.dimensions, queryVectors);
   const ranked = scoreChunkEntries(queryVec, eligible);
   if (!levelHasSignal(ranked, store.minSimilarity)) return { hits: [], stalePageIds: [], discards };
   return { ...(await walkFreshChunks(reader, ranked, k)), discards };
@@ -589,6 +591,8 @@ interface SourceRankingInput {
   readonly profile?: LoadedProfile;
   readonly source?: RegistryPageSource;
   readonly pageScope?: readonly PageId[];
+  /** The query embedding, shared with every other store this search ranks. */
+  readonly queryVectors?: QueryVectorSource;
 }
 
 /**
@@ -617,7 +621,7 @@ async function rankChunksViaSource(
   // The exclusions this path applies are the SQL query's own, and it reports no
   // rejected count, so this level attributes nothing rather than guessing.
   const discards = emptySearchDiscards();
-  const queryVec = await embedQuery(input.question, store.dimensions);
+  const queryVec = await rankQueryVector(input.question, store.dimensions, input.queryVectors);
   const namespaceDirs = buildNamespaceDirs(input.profile?.profile);
   const outcome = await embeddingSource.rankChunks(queryVec, input.k * RANK_SCOPE_OVERSCAN, {
     ...(input.pageScope === undefined ? {} : { pageScope: input.pageScope }),
@@ -663,21 +667,6 @@ function excludedNamespacesFor(
   _profile: LoadedProfile | undefined,
 ): string[] {
   return [];
-}
-
-/**
- * Embed the query string and assert the returned vector matches the store dim.
- *
- * A non-positive `dimensions` means the store declares none — an empty store
- * written by a rebuild that had nothing to embed carries 0. Passing that through
- * would assert `vector.length === 0` and throw on every query, permanently:
- * nothing rewrites the store, so it never recovers. Treat it as UNKNOWN instead
- * and let the vector's own integrity check stand alone.
- */
-async function embedQuery(question: string, dimensions: number): Promise<number[]> {
-  const vec = await getEmbeddingProvider().embed(question, "query");
-  assertVectorValid(vec, dimensions > 0 ? dimensions : undefined);
-  return vec;
 }
 
 /** The namespaces a load scans: reserved dirs plus any profile entity types. */

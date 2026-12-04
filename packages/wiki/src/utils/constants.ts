@@ -847,6 +847,18 @@ export const EMBEDDING_TOP_K = 15;
 /** Number of chunk candidates to retain after the semantic-similarity step. */
 export const CHUNK_TOP_K = 30;
 
+/**
+ * Number of fenced-block hits one search returns, nearest first.
+ *
+ * Smaller than {@link CHUNK_TOP_K} because a block hit is BESIDE the page answer, not instead
+ * of it: a search already returns full page records, and ten blocks is enough for an agent to
+ * see the snippet it asked about without burying the pages under code fragments. It is a
+ * LIMIT and not a threshold -- the block index stores no calibrated similarity floor (the page
+ * store keeps one in its header, the block index has no header), so inventing a number here
+ * would hide blocks from a corpus nobody calibrated.
+ */
+export const BLOCK_TOP_K = 10;
+
 /** Number of chunk candidates to keep after reranking. */
 export const CHUNK_RERANK_KEEP = 12;
 

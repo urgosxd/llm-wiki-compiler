@@ -22,9 +22,11 @@
  *
  * `page_body` is the live page store a read enumerates and hydrates (the page records
  * the registry resolves, body included); `search_index` is the embedding store, whether
- * it lives in a file or in a Stack's rows. These are the two stores a search read can
- * drop FROM today. The rendered artifact is not read by this path and so is not a
- * bucket: a key for a store nothing reads would report coverage that does not exist.
+ * it lives in a file or in a Stack's rows; `block_chunks` is the fenced-block index
+ * (`wiki.fenced_block_chunks`), which a search reads for block hits beside its pages.
+ * These are the three stores a search read can drop FROM today. The rendered artifact is
+ * not read by this path and so is not a bucket: a key for a store nothing reads would
+ * report coverage that does not exist.
  *
  * ## The reasons
  *
@@ -35,22 +37,26 @@
  *   zero rather than guessed at. The block-path reader is its producer.
  * - `stale_entry` — the row exists but its recorded hash no longer describes live text,
  *   which is the drop the `embedding-entry-stale` warning already reports.
+ * - `vector_missing` — the row is servable but carries no vector yet (the block index
+ *   writes NULL at capture and an embedding pass fills it later), so a similarity read
+ *   cannot rank it. Reported instead of omitted: a row that appears in neither the
+ *   answer nor a count is the unattributed discard this record forbids.
  */
 
 /** The store a discarded row or key was addressed to. */
-export type SearchDiscardStore = "page_body" | "search_index";
+export type SearchDiscardStore = "page_body" | "search_index" | "block_chunks";
 
 /** Why a row or key was discarded. */
-export type SearchDiscardReason = "unknown_key" | "source_retracted" | "stale_entry";
+export type SearchDiscardReason = "unknown_key" | "source_retracted" | "stale_entry" | "vector_missing";
 
 /** Discards keyed by store, then by reason. Never a total: the split IS the report. */
 export type SearchDiscardCounts = Record<SearchDiscardStore, Record<SearchDiscardReason, number>>;
 
 /** Every store a bucket exists for, in report order. */
-const SEARCH_DISCARD_STORES = ["page_body", "search_index"] as const;
+const SEARCH_DISCARD_STORES = ["page_body", "search_index", "block_chunks"] as const;
 
 /** Every reason a bucket exists for, in report order. */
-const SEARCH_DISCARD_REASONS = ["unknown_key", "source_retracted", "stale_entry"] as const;
+const SEARCH_DISCARD_REASONS = ["unknown_key", "source_retracted", "stale_entry", "vector_missing"] as const;
 
 /**
  * The record a search that discarded nothing carries: every bucket, at zero.

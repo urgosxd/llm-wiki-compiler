@@ -300,7 +300,10 @@ function failureLeavesNothingDeletedCase(): void {
     // withholds them by the mark rather than by their absence.
     expect(before.pageBody).not.toBeNull();
     expect(before.blocks.chunks).toEqual([]);
-    expect(before.blocks.discards.search_index.source_retracted).toBe(2);
+    expect(before.blocks.discards.block_chunks.source_retracted).toBe(2);
+    // Not the embedding store: these are block-index rows, and `search_index` reports a store
+    // this read never touches.
+    expect(before.blocks.discards.search_index.source_retracted).toBe(0);
 
     const seams = resolvePageSeams(harness.db, runEnv());
     const cleanup = seams.sourceCleanup;

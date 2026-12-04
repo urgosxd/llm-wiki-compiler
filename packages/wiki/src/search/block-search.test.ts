@@ -81,19 +81,22 @@ async function ingest(identity: string, body: string): Promise<void> {
 }
 
 /**
- * The full bucket record for one `search_index` reason, every other bucket at zero.
+ * The full bucket record for one `block_chunks` reason, every other bucket at zero.
+ *
+ * The bucket is the BLOCK store's, not the embedding store's: these rows are block-index rows,
+ * so `search_index` would report a drop from a store this read never touches.
  *
  * Written as a builder rather than a literal so a case names only the ONE number it is about,
  * while the comparison still pins the whole record: a sparse map, an omitted store or a summed
  * total all fail `toEqual` against it.
  *
- * @param reason - The `search_index` reason the read attributed.
+ * @param reason - The `block_chunks` reason the read attributed.
  * @param count - How many rows landed in it.
  * @returns The full record the reader must answer with.
  */
-function searchIndexOnly(reason: "source_retracted" | "unknown_key", count: number): SearchDiscardCounts {
+function blockChunksOnly(reason: "source_retracted" | "unknown_key", count: number): SearchDiscardCounts {
   const counts = emptySearchDiscards();
-  counts.search_index[reason] = count;
+  counts.block_chunks[reason] = count;
   return counts;
 }
 
@@ -124,7 +127,7 @@ function collidingContentHashCase(): void {
     // The live source's byte-identical block survives, because the key names the source too.
     expect(after.chunks).toEqual([servedFrom(LIVE_SOURCE, SHARED_BLOCK)]);
     // And the withheld row is attributed, under the store it was addressed to.
-    expect(after.discards).toEqual(searchIndexOnly("source_retracted", 1));
+    expect(after.discards).toEqual(blockChunksOnly("source_retracted", 1));
   });
 }
 
@@ -139,7 +142,7 @@ function retractedSourceCase(): void {
     expect(read.chunks).toEqual([]);
     // Two block rows, one retracted source: a source-counting reader reports 1 and the
     // per-row contract `stale_entry` already follows reports 2.
-    expect(read.discards).toEqual(searchIndexOnly("source_retracted", 2));
+    expect(read.discards).toEqual(blockChunksOnly("source_retracted", 2));
   });
 }
 

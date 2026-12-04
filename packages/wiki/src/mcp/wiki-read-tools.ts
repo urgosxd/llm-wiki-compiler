@@ -40,13 +40,14 @@ import { pageLinkRefs } from "../pages/read.js";
 import type { PageLinkRef } from "../pages/read.js";
 import { assertSafeSlug } from "../viewer/path-safety.js";
 import { parseQualifiedPageId, qualifiedPageId } from "../utils/page-id.js";
-import { pickSearchRefs, loadSelectedRefs } from "../search/retrieval.js";
+import { loadSelectedRefs } from "../search/retrieval.js";
 import { collectStatus } from "../status/collect.js";
 import { ensureProviderAvailable } from "../utils/provider-guard.js";
 import { jsonResult } from "./result.js";
 import { isRefusal, refusalResult, withRequestEnv } from "./tenant-db.js";
 import type { Refusal } from "./tenant-db.js";
 import { STACK_ARG_REQUIRED_NOTE, STACK_ID_SCHEMA } from "./stack-arg.js";
+import { searchPagesPayload } from "./search-pages-payload.js";
 
 /** The namespace `read_page` searches. */
 const READ_DIRECTORIES = ["concepts"] as const;
@@ -131,11 +132,17 @@ const SEARCH_PAGES_DESCRIPTION =
   "LLM-based selection over the wiki index. Ranking from embeddings embeds " +
   "the question, so that path needs an embedding provider and bills one " +
   "embedding request per call. Requires an LLM provider. " +
-  "Returns `{ pages, refs, warnings, discards }`: `pages` holds the full page " +
-  "records, `refs` the ranked references. `discards` is ALWAYS present and ALWAYS " +
+  "Returns `{ pages, refs, blocks, warnings, discards }`: `pages` holds the full page " +
+  "records, `refs` the ranked references, and `blocks` the fenced-block hits this query " +
+  "matched, nearest first. A block is NOT a page: it carries " +
+  "`{ sourceIdentity, contentHash, occurrence, chunkIndex, text, kind, lang, score }`, where " +
+  "`kind` (`code` or `diagram`) and `lang` say what the snippet is, so a `ts` block from a " +
+  "source is distinguishable from a prose page. `blocks` is always present and empty when " +
+  "nothing matched, when this project keeps no block index, or when the read failed. " +
+  "`discards` is ALWAYS present and ALWAYS " +
   "full: it reports what the read threw away, keyed by store (`page_body`, " +
-  "`search_index`) and then by reason (`unknown_key`, `source_retracted`, " +
-  "`stale_entry`), with every bucket at 0 when nothing was dropped. It is never " +
+  "`search_index`, `block_chunks`) and then by reason (`unknown_key`, `source_retracted`, " +
+  "`stale_entry`, `vector_missing`), with every bucket at 0 when nothing was dropped. It is never " +
   "collapsed into a total, and a 0 means \"attributed, nothing dropped\", not " +
   "\"not attributed\". Each ref is " +
   "`{ pageId, slug, title, kind, score? }` where `kind` is `chunk`, `page` " +
@@ -160,40 +167,17 @@ function registerSearchTool(server: McpServer, root: string): void {
     },
     async ({ question, stackId }) => {
       ensureProviderAvailable();
-      // TWO sources, composed exactly as `query_wiki` composes them, because they
-      // answer different questions and neither substitutes for the other: the
-      // embedding store says which VECTORS exist (a Stack keeps them in
-      // `wiki.page_embeddings` / `wiki.page_chunk_embeddings` and has no
-      // `embeddings.json` to find), and the registry says which of their pages are
-      // still live.
-      //
-      // Supplying only the registry source -- which is what this tool did -- made
-      // `pickSearchRefs` take its ON-DISK branch and rank nothing, so a corpus with
-      // 114 chunk embeddings answered with index refs plus "No embedding index
-      // found." Dropping the registry source instead would rank from rows and then
-      // hydrate against files that a Stack does not have, discarding every hit as
-      // absent. Both, or the answer is wrong either way.
-      const found = await withRequestEnv(stackId, (env) =>
-        withEmbeddingStoreSource(env, (embeddingStoreSource) =>
-          withRegistrySource(env, async (registrySource) => {
-            const selected = await pickSearchRefs(root, question, {
-              registrySource,
-              embeddingStoreSource,
-            });
-            return {
-              ...selected,
-              records: await loadSelectedRefs(root, selected.refs, registrySource),
-            };
-          }),
-        ),
-      );
+      // The three hit sources are composed in `search-pages-payload.ts`, which is why this body
+      // is three statements: the tool decides WHICH tools exist and how a refusal is reported,
+      // and that module decides what a search result IS.
+      const found = await searchPagesPayload(root, question, stackId);
       if (isRefusal(found)) return refusalResult(found);
-      // `records` is the internal name; the envelope has always called it `pages`.
-      // S6: surface degrade warnings in the RESULT payload (not a log) so an
-      // agent SEES that an outdated index meant lexical-only contribution.
-      // S2: `discards` rides the same envelope, because a payload that forwarded only
-      // `{ pages, refs, warnings }` would leave the attribution where no client reads it.
-      return jsonResult({ pages: found.records, refs: found.refs, warnings: found.warnings, discards: found.discards });
+      // S6: degrade warnings ride the RESULT payload (not a log) so an agent SEES that an
+      // outdated index meant lexical-only contribution. S2: `discards` rides it for the same
+      // reason -- an envelope that forwarded only `{ pages, refs, warnings }` would leave the
+      // attribution where no client reads it. `blocks` is present unconditionally: an ADDED key
+      // beside the rest, never a renamed or removed one.
+      return jsonResult(found);
     },
   );
 }

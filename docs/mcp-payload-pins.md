@@ -32,6 +32,54 @@ reason the key is omitted, so:
 A synthetic zero against index-fallback refs would have been worse than absent: it would have been a
 confident wrong number on every result.
 
+## A block hit is its own field, and the discard record gained a third store
+
+`search_pages` returns `{ pages, refs, blocks, warnings, discards }`. `blocks` is an ADDED key:
+nothing existing was renamed, removed or restructured, and every exact pin on the old shape was
+updated with the new key's real value rather than relaxed.
+
+A block hit is not a page and must not be squeezed into one. Its identity is the block's --
+`(stack, source, content_hash, occurrence)` extended by the chunk ordinal -- and nothing in it
+names a page: the page is an ATTRIBUTE of a block, so a compile that reproduces the same source
+block on a different page changes an attribute and leaves identity untouched. A page-shaped
+carrier would therefore have to invent a `slug` and a `pageId` for something that has neither.
+
+What makes a hit READABLE travels with it:
+
+- `kind` is `code` or `diagram` (`wiki.fenced_blocks`' own closed set, enforced by
+  `valid_block_kind`), and `lang` is the fence's language tag exactly as the source wrote it, or
+  `null` when it named none. Without them a model holds a fragment with no way to tell a `ts`
+  snippet from a prose page -- and it will paraphrase code as prose.
+- `score` is the cosine similarity between the SAME query embedding the page ranking used, in
+  `-1..1`. One embedding per search, shared: the page index and the block index are separate
+  tables with separate vectors, so ranking both against one question means embedding that
+  question once. Two independent embeddings would bill two provider requests and, with a provider
+  that is not deterministic, compare two stores against slightly different questions.
+
+`discards` gained the store `block_chunks` beside `page_body` and `search_index`, and the reason
+`vector_missing` beside `unknown_key`, `source_retracted` and `stale_entry`. Both are ADDITIVE
+members of an already-FULL record: every store still carries every reason at zero, nothing is
+summed into a total, and an empty bucket is still present.
+
+`vector_missing` exists because the block index writes `vector` NULL at capture (a model call
+cannot run inside the capture transaction) and an embedding pass fills it later. A servable row
+that has no vector yet cannot be ranked, and returning only the embedded rows would leave it in
+neither the answer nor a count. So the count says how many rows are waiting for that pass -- and
+the read does not embed the query AT ALL when no row has a vector, because a corpus with nothing
+to score must not cost a provider request.
+
+Why the store is named `block_chunks` and not `search_index`: the two existing names are the noun
+for what the store HOLDS (`page_body` the page bodies, `search_index` the embedding index), and
+these are fenced-block index rows. Attributing them to `search_index` reported a drop from a
+store the block read never touches.
+
+One limit, stated because a reader would otherwise assume otherwise: a failure of the block read
+itself (a database error, or an embedding provider that cannot answer) returns `blocks: []` and
+nothing else. A block hit is an ADDITION to a result whose primary contract is its pages, so
+failing the whole search over the additive source would be a regression for every existing
+consumer. The discard record still travels, which is what says whether the block store was read
+at all.
+
 ## A page's outgoing links are its body wikilinks, not `wiki.curated_links`
 
 When `read_page` reports the links a page carries, the source is the page BODY, parsed

@@ -40,6 +40,7 @@ import {
   type EmbeddingWarning,
   type EmbeddingStoreSource,
 } from "../utils/embeddings-load.js";
+import { createQueryVectorSource, type QueryVectorSource } from "../utils/query-vector-source.js";
 import type { EmbeddingStoreV3 } from "../utils/embeddings-store.js";
 // A VALUE import, not a type: the refusal is recognised by CLASS below, so that no
 // message text ever has to be matched to tell it from an embedder failure.
@@ -56,7 +57,7 @@ import {
 import type { PageId } from "../utils/page-id.js";
 import { loadProfile } from "../profile/load.js";
 import { selectPages } from "../commands/page-selection.js";
-import { CHUNK_TOP_K, EMBEDDING_TOP_K } from "../utils/constants.js";
+import { CHUNK_TOP_K, EMBEDDING_TOP_K, BLOCK_TOP_K } from "../utils/constants.js";
 import type { LoadedProfile } from "../profile/types.js";
 import type { PageRecord } from "../pages/read.js";
 import { journalHealthWarning } from "../trust/journal-health-warning.js";
@@ -67,6 +68,7 @@ import {
   mergeSearchDiscards,
   type SearchDiscardCounts,
 } from "../utils/search-discards.js";
+import type { BlockHit, BlockSearchSource } from "./block-search.js";
 
 export type { SearchDiscardCounts } from "../utils/search-discards.js";
 
@@ -119,6 +121,18 @@ export interface SearchSelection {
    * split that makes a discard actionable.
    */
   discards: SearchDiscardCounts;
+  /**
+   * Fenced-block hits for the same query, nearest first (S1, S2).
+   *
+   * ALWAYS present, empty when the caller supplied no block source or when this Stack holds
+   * no block it may serve -- the two cases a client cannot tell apart from the field alone, so
+   * `discards.block_chunks` is what says which of them happened.
+   *
+   * These are NOT pages: a block's identity is `(source, contentHash, occurrence, chunkIndex)`
+   * and its `kind`/`lang` say what it is, which is what lets a model tell a `ts` snippet from a
+   * prose page instead of having to guess from the text.
+   */
+  blocks: BlockHit[];
 }
 
 /** Opt-in recovery from embedding EMBEDDER failures; omitted preserves public error semantics. */
@@ -141,6 +155,15 @@ export interface RetrievalOptions {
    * that no longer exists while its row sits right there.
    */
   registrySource?: RegistryPageSource;
+  /**
+   * Where to read fenced-block hits from.
+   *
+   * Omitted is the answer for a caller with no Stack: the block index is row-backed and has no
+   * file form, so there is nothing to read and `blocks` comes back empty. A caller holding a
+   * database handle passes one here, and the same selection path then returns blocks beside its
+   * pages -- one path for the SDK and the MCP tool, never two that could disagree.
+   */
+  blockSource?: BlockSearchSource;
 }
 
 /**
@@ -185,15 +208,38 @@ function dedupeRefs(refs: SelectedPageRef[]): SelectedPageRef[] {
 }
 
 /**
- * Resolve search candidates through the v3 pipeline. Tries chunk-level retrieval
- * first (highest precision), then page-level embeddings, then LLM-driven index
- * selection. Carries forward any degrade warning from the embedding load.
+ * Resolve a query against the wiki: pages, blocks, warnings, and what the read threw away.
+ *
+ * The ONE selection path. The MCP tool and the SDK facade both call it, so a hit source added
+ * here reaches both surfaces by construction rather than by two edits that could drift.
+ *
+ * @param root - Absolute path to the wiki workspace root.
+ * @param question - The query used to rank pages and blocks.
+ * @param options - Store sources, and the block source when the caller has a Stack.
+ * @returns Ordered refs (pageId-keyed), block hits, structured warnings, and the attribution.
+ */
+export async function pickSearchRefs(root: string, question: string, options: RetrievalOptions = {}): Promise<SearchSelection> {
+  // ONE query embedding per search, shared by every store that ranks: the page index and the
+  // block index are separate tables holding separate vectors, and a search asks both.
+  const queryVectors = createQueryVectorSource(question);
+  const pages = await resolvePageSelection(root, question, options, queryVectors);
+  return await withBlockHits(pages, question, options, queryVectors);
+}
+
+/**
+ * The page half of a search: the existing pipeline, unchanged and unaware of blocks.
  *
  * @param root - Absolute path to the wiki workspace root.
  * @param question - The query used to rank pages.
- * @returns Ordered refs (pageId-keyed), structured warnings, and the discard attribution.
+ * @param options - Store and registry sources.
+ * @returns Ordered refs, warnings, and the page-side discard attribution.
  */
-export async function pickSearchRefs(root: string, question: string, options: RetrievalOptions = {}): Promise<SearchSelection> {
+async function resolvePageSelection(
+  root: string,
+  question: string,
+  options: RetrievalOptions,
+  queryVectors: QueryVectorSource,
+): Promise<Omit<SearchSelection, "blocks">> {
   const profile = await loadProfile(root);
   // The header-only load applies only when a backend can rank without a store. The
   // file-backed path has no header, so it takes the ordinary materializing load.
@@ -210,7 +256,7 @@ export async function pickSearchRefs(root: string, question: string, options: Re
   // the fallback's own discards are merged onto a FULL record rather than a partial one.
   let discards = emptySearchDiscards();
   if (outcome.store) {
-    const semantic = await selectViaEmbeddings(root, outcome.store, question, profile, options);
+    const semantic = await selectViaEmbeddings(root, outcome.store, question, profile, options, queryVectors);
     discards = semantic.discards;
     // Stale entries are a read-path signal regardless of hit count, so enrich the
     // warnings BEFORE branching — the all-stale/zero-hits fallback must keep it;
@@ -223,6 +269,47 @@ export async function pickSearchRefs(root: string, question: string, options: Re
   // A selector key that named no candidate page is a discard from the live page store.
   const fallbackDiscards = countSearchDiscards("page_body", "unknown_key", discardedKeys);
   return { refs, warnings, discards: mergeSearchDiscards(discards, fallbackDiscards) };
+}
+
+/**
+ * Add the block half to a resolved page selection, sharing the ONE query embedding.
+ *
+ * ## Why the block read cannot fail the page answer
+ *
+ * A block hit is an ADDITION to a result whose primary contract is its pages, and it comes from
+ * a table the page path never reads. A failure on that read -- a database error, or an
+ * embedding provider that cannot answer for a block row -- therefore returns no blocks rather
+ * than no search: turning an additive source into a reason to fail the whole request would be a
+ * regression for every existing consumer. The discard record still travels, because it is what
+ * says whether the block store was read at all.
+ *
+ * ## Why the query embedding is created here
+ *
+ * The block read is handed a RESOLVER, not a vector, so it asks for the embedding only when it
+ * has a row to score. That keeps a corpus whose block vectors have not been filled yet at zero
+ * provider requests, and when the page path did need the vector this returns it without a
+ * second call.
+ *
+ * @param pages - The page-side selection.
+ * @param question - The same query text the page half ranked with.
+ * @param options - Retrieval options, whose block source is the one thing used here.
+ * @param queryVectors - The SAME embedding source the page half ranked with.
+ * @returns The selection with `blocks` filled and the block discards merged in.
+ */
+async function withBlockHits(
+  pages: Omit<SearchSelection, "blocks">,
+  question: string,
+  options: RetrievalOptions,
+  queryVectors: QueryVectorSource,
+): Promise<SearchSelection> {
+  const source = options.blockSource;
+  if (source === undefined) return { ...pages, blocks: [] };
+  try {
+    const ranked = await source.search({ resolveQueryVector: async (dimensions) => await queryVectors.get(dimensions), limit: BLOCK_TOP_K });
+    return { ...pages, blocks: ranked.blocks, discards: mergeSearchDiscards(pages.discards, ranked.discards) };
+  } catch {
+    return { ...pages, blocks: [] };
+  }
 }
 
 /** Outcome of the v3 selection: ordered refs plus the ids dropped for staleness. */
@@ -281,30 +368,10 @@ async function selectViaEmbeddings(
   question: string,
   profile: LoadedProfile,
   options: RetrievalOptions,
+  queryVectors?: QueryVectorSource,
 ): Promise<SemanticSelection> {
   try {
-    const { hits: chunkHits, stalePageIds: chunkStale, discards: chunkDiscards } = await findRelevantChunksV3(
-      root, store, "search", question, CHUNK_TOP_K, profile,
-      options.registrySource, options.embeddingStoreSource,
-    );
-    if (chunkHits.length > 0) {
-      return { refs: chunkHitsToRefs(chunkHits), stalePageIds: chunkStale, discards: withStaleDiscards(chunkDiscards, chunkStale) };
-    }
-    // The page level needs `store.entries`, and a lightweight store deliberately
-    // has none: it carries the header only. Falling through with `entries: []`
-    // would quietly delete a whole level from the cascade, so the full store is
-    // materialized here -- only on the rare path where chunk ranking found nothing.
-    const pageStore = isMetaOnlyStore(store)
-      ? await materializeForPages(root, options.embeddingStoreSource)
-      : store;
-    if (pageStore === null) return { refs: [], stalePageIds: chunkStale, discards: withStaleDiscards(chunkDiscards, chunkStale) };
-    const { hits: pageHits, stalePageIds: pageStale, discards: pageDiscards } =
-      await findRelevantPagesV3(root, pageStore, "search", question, EMBEDDING_TOP_K, profile, options.registrySource);
-    // Same score the page ranking used (`PageHitV3.score`), carried through so the
-    // ordering a caller sees is the ordering the pipeline chose.
-    const stalePageIds = [...chunkStale, ...pageStale];
-    const bothLevels = mergeSearchDiscards(chunkDiscards, pageDiscards);
-    return { refs: pageHitsToRefs(pageHits), stalePageIds, discards: withStaleDiscards(bothLevels, stalePageIds) };
+    return await rankLevels(root, store, question, profile, options, queryVectors);
   } catch (err) {
     // A wrong SPACE is not a failure of the embedding CALL. The opt-in below exists
     // to survive a request that could not complete; this one completed, and its
@@ -325,6 +392,52 @@ async function selectViaEmbeddings(
       },
     };
   }
+}
+
+/**
+ * The chunk level, then the page level, against one store and ONE query embedding.
+ *
+ * Split out of {@link selectViaEmbeddings} so the failure policy stays readable in one place
+ * while the cascade stays a plain sequence: a level that finds nothing falls through, and the
+ * query vector both levels score against comes from the caller's shared source.
+ *
+ * @param root - Absolute path to the wiki workspace root.
+ * @param store - The loaded store the levels rank.
+ * @param question - The query, embedded once per width by the shared source.
+ * @param profile - Active profile, for the candidate prefilter.
+ * @param options - Store and registry sources.
+ * @param queryVectors - The query embedding shared with every other store this search ranks.
+ * @returns The refs the cascade selected, and what it dropped.
+ */
+async function rankLevels(
+  root: string,
+  store: EmbeddingStoreV3,
+  question: string,
+  profile: LoadedProfile,
+  options: RetrievalOptions,
+  queryVectors?: QueryVectorSource,
+): Promise<SemanticSelection> {
+  const { hits: chunkHits, stalePageIds: chunkStale, discards: chunkDiscards } = await findRelevantChunksV3(
+    root, store, "search", question, CHUNK_TOP_K, profile,
+    options.registrySource, options.embeddingStoreSource, undefined, queryVectors,
+  );
+  const chunkOnly: SemanticSelection = { refs: chunkHitsToRefs(chunkHits), stalePageIds: chunkStale, discards: withStaleDiscards(chunkDiscards, chunkStale) };
+  if (chunkHits.length > 0) return chunkOnly;
+  // The page level needs `store.entries`, and a lightweight store deliberately
+  // has none: it carries the header only. Falling through with `entries: []`
+  // would quietly delete a whole level from the cascade, so the full store is
+  // materialized here -- only on the rare path where chunk ranking found nothing.
+  const pageStore = isMetaOnlyStore(store)
+    ? await materializeForPages(root, options.embeddingStoreSource)
+    : store;
+  if (pageStore === null) return { ...chunkOnly, refs: [] };
+  const { hits: pageHits, stalePageIds: pageStale, discards: pageDiscards } =
+    await findRelevantPagesV3(root, pageStore, "search", question, EMBEDDING_TOP_K, profile, options.registrySource, queryVectors);
+  // Same score the page ranking used (`PageHitV3.score`), carried through so the
+  // ordering a caller sees is the ordering the pipeline chose.
+  const stalePageIds = [...chunkStale, ...pageStale];
+  const bothLevels = mergeSearchDiscards(chunkDiscards, pageDiscards);
+  return { refs: pageHitsToRefs(pageHits), stalePageIds, discards: withStaleDiscards(bothLevels, stalePageIds) };
 }
 
 /**

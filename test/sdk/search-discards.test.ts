@@ -19,18 +19,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubSelectPages, useFallbackProject } from "../fixtures/fallback-stub.js";
+import { NOTHING_DISCARDED } from "../fixtures/search-discard-record.js";
 import { bindSearchEnvironment } from "../fixtures/search-embedding-corpus.js";
 import { usePerCaseFileMode, withFileMode } from "../fixtures/file-mode.js";
 import { createWikiCore } from "../../packages/wiki/src/sdk/core.js";
 
 usePerCaseFileMode();
 vi.mock("../../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
-
-/** The record a search that discarded nothing must carry, bucket for bucket. */
-const NOTHING_DISCARDED = {
-  page_body: { unknown_key: 0, source_retracted: 0, stale_entry: 0 },
-  search_index: { unknown_key: 0, source_retracted: 0, stale_entry: 0 },
-};
 
 /** One live concept page, no Stack, and no embedding store, seeded per case. */
 const seedProject = useFallbackProject("sdk-search-discards", { concept: "alpha", typed: "p-one" });
@@ -79,8 +74,9 @@ describe("SDK search discard attribution (S2)", () => {
     const outcome = await searchFiles(root, "what is alpha");
 
     expect(outcome["discards"]).toEqual({
-      page_body: { unknown_key: 1, source_retracted: 0, stale_entry: 0 },
+      page_body: { unknown_key: 1, source_retracted: 0, stale_entry: 0, vector_missing: 0 },
       search_index: NOTHING_DISCARDED.search_index,
+      block_chunks: NOTHING_DISCARDED.block_chunks,
     });
   });
 });

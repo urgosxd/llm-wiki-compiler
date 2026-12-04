@@ -1,0 +1,243 @@
+/**
+ * @file test/mcp/search-pages-blocks.test.ts
+ * @description S1-S4 of `odd/tasks/block-search-tool.md` as an MCP client receives them:
+ * `search_pages` returns fenced-block hits beside the pages, as their own payload field,
+ * with the block store's own discard bucket.
+ *
+ * ## Why every case goes through `callTool`
+ *
+ * `pickSearchRefs` may well carry `blocks`, and a tool that forwards
+ * `{ pages, refs, warnings, discards }` by hand would leave it on the floor. The shape an
+ * agent reads is the envelope, so the assertions are about what a client sees.
+ *
+ * ## Why the corpus is seeded through the production writes
+ *
+ * Pages come from `seedEmbeddedCorpus` (rows plus a v3 store whose hashes match the live
+ * rows) and blocks come from `saveSourceDocument` plus the embedding pass, so a hit that
+ * comes back provably came from rows a real ingest wrote.
+ *
+ * ## Why R3 measures BOTH sources before retracting
+ *
+ * The collision case is the whole point of excluding by `source_identity` rather than by
+ * `content_hash`, and a suite that only ever saw one hit could pass for the wrong reason
+ * -- a reader that dropped every block would satisfy "the retracted one is gone". So the
+ * shared-hash premise is measured first, and after the retraction the surviving hit's
+ * identity is asserted to be the LIVE source.
+ */
+
+import { describe, expect, it, vi } from "vitest";
+import { searchPagesPayload } from "../fixtures/mcp-test-env.js";
+import {
+  FAR_BLOCK,
+  TS_BLOCK,
+  fillBlockVectors,
+  ingestBlockSource,
+} from "../fixtures/block-search-corpus.js";
+import {
+  seedEmbeddedCorpus,
+  seedPages,
+  useSearchStackFixture,
+} from "../fixtures/search-embedding-corpus.js";
+import { markSourceRetracted } from "../../packages/wiki/src/dimensions/wiki/source-documents-store.js";
+import { hashBlockBytes } from "../../packages/wiki/src/utils/fenced-blocks.js";
+
+vi.mock("../../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
+
+const fixture = useSearchStackFixture("search-pages-blocks", "search-pages-blocks-");
+
+/** Live source that states {@link TS_BLOCK}. */
+const LIVE_SOURCE = "https://block-search-tool.test/live";
+
+/** Source that states the SAME bytes and is then retracted; the collision case. */
+const RETRACTED_SOURCE = "https://block-search-tool.test/retracted";
+
+/** Live source whose block is embedded far from the query, so it must not win. */
+const FAR_SOURCE = "https://block-search-tool.test/far";
+
+/** Every reason a bucket carries, sorted: four of them, and never a total beside them. */
+const REASONS = ["source_retracted", "stale_entry", "unknown_key", "vector_missing"];
+
+/** One block hit as the tool's payload carries it. */
+interface BlockHit {
+  sourceIdentity: string;
+  contentHash: string;
+  occurrence: number;
+  chunkIndex: number;
+  text: string;
+  kind: string;
+  lang: string | null;
+  score: number;
+}
+
+/** The block hits a payload carries, or none when the key is missing entirely. */
+function blockHits(payload: unknown): BlockHit[] {
+  return (payload as { blocks?: BlockHit[] }).blocks ?? [];
+}
+
+/** What one store's bucket carries, or `undefined` when the store is absent. */
+function bucketOf(payload: unknown, store: string): Record<string, number> | undefined {
+  return (payload as { discards?: Record<string, Record<string, number>> }).discards?.[store];
+}
+
+/** The slugs of the page records a payload carries, in returned order. */
+function pageSlugs(payload: unknown): string[] {
+  const pages = (payload as { pages?: Array<{ slug: string }> }).pages ?? [];
+  return pages.map((page) => page.slug);
+}
+
+/** The expected block hit for one source, without its score (asserted by closeness). */
+function expectedHit(identity: string, block: string): Omit<BlockHit, "score"> {
+  return {
+    sourceIdentity: identity,
+    contentHash: hashBlockBytes(block),
+    occurrence: 1,
+    chunkIndex: 0,
+    text: block,
+    kind: "code",
+    lang: "ts",
+  };
+}
+
+/** R1 -- S1/S2: a matching block comes back through the tool, with its kind and its source. */
+function blockThroughTheToolCase(): void {
+  it("returns a matching block through search_pages, carrying its kind, lang and source", async () => {
+    const { harness, root } = fixture();
+    await ingestBlockSource(harness, LIVE_SOURCE, TS_BLOCK);
+    await fillBlockVectors(harness);
+
+    const payload = await searchPagesPayload(root, harness.stackId, "how do I type a constant");
+
+    expect(blockHits(payload)).toHaveLength(1);
+    expect(blockHits(payload)[0]).toMatchObject(expectedHit(LIVE_SOURCE, TS_BLOCK));
+    expect(blockHits(payload)[0]?.score).toBeCloseTo(1, 4);
+  });
+}
+
+/** R2 -- S2: a page hit and a block hit in one response, both present and distinguishable. */
+function pageAndBlockTogetherCase(): void {
+  it("returns a page hit and a block hit in the same response, and neither is dropped", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+    await ingestBlockSource(harness, LIVE_SOURCE, TS_BLOCK);
+    await ingestBlockSource(harness, FAR_SOURCE, FAR_BLOCK);
+    const embedded = await fillBlockVectors(harness);
+    const query = "what is alpha";
+
+    const payload = await searchPagesPayload(root, harness.stackId, query);
+
+    // The page half is the one every current consumer already reads.
+    expect(pageSlugs(payload)).toEqual(["alpha", "beta"]);
+    // The block half arrives as its OWN field: two blocks, ordered by cosine, nearest first.
+    expect(blockHits(payload).map((hit) => hit.sourceIdentity)).toEqual([LIVE_SOURCE, FAR_SOURCE]);
+    // Distinguishable on the wire: a page is a `concepts/<slug>` ref, a block names a SOURCE.
+    const refIds = ((payload as { refs?: Array<{ pageId: string }> }).refs ?? []).map((ref) => ref.pageId);
+    expect(refIds.every((id) => id.startsWith("concepts/"))).toBe(true);
+    expect(blockHits(payload).every((hit) => hit.sourceIdentity.startsWith("https://"))).toBe(true);
+    // A block is not disguised as a page: no page record carries the block's text.
+    expect(JSON.stringify((payload as { pages?: unknown }).pages)).not.toContain("const answer: number = 42;");
+    // ONE query embedding for BOTH stores: the page index and the block index are separate
+    // tables, and ranking both against one question must not bill two provider requests.
+    expect(embedded.filter((text) => text === query)).toHaveLength(1);
+  });
+}
+
+/** R3 -- S1/S7: the collision case, through the tool, measured in BOTH directions. */
+function retractedSourceCollisionCase(): void {
+  it("keeps the live source's block when a retracted source quotes the SAME content hash", async () => {
+    const { harness, root } = fixture();
+    await seedPages(harness);
+    await ingestBlockSource(harness, RETRACTED_SOURCE, TS_BLOCK);
+    await ingestBlockSource(harness, LIVE_SOURCE, TS_BLOCK);
+    await fillBlockVectors(harness);
+
+    const before = await searchPagesPayload(root, harness.stackId, "how do I type a constant");
+    // The premise, measured before anything is retracted: one content hash, two sources,
+    // so a reader keyed on the hash cannot tell these rows apart afterwards.
+    expect(blockHits(before).map((hit) => hit.sourceIdentity).sort()).toEqual([LIVE_SOURCE, RETRACTED_SOURCE].sort());
+    expect(new Set(blockHits(before).map((hit) => hit.contentHash))).toEqual(new Set([hashBlockBytes(TS_BLOCK)]));
+
+    expect(await markSourceRetracted(harness.db, harness.stackId, RETRACTED_SOURCE)).toBe(1);
+
+    const after = await searchPagesPayload(root, harness.stackId, "how do I type a constant");
+    // BOTH directions: the survivor is the LIVE source, and the retracted identity is gone.
+    expect(blockHits(after).map((hit) => hit.sourceIdentity)).toEqual([LIVE_SOURCE]);
+    expect(blockHits(after).map((hit) => hit.sourceIdentity)).not.toContain(RETRACTED_SOURCE);
+    // The withheld row is attributed to the block store, not to the page or index stores.
+    expect(bucketOf(after, "block_chunks")?.["source_retracted"]).toBe(1);
+  });
+}
+
+/** R4 -- S3/S4: the block bucket is always present, at zero, and never summed into a total. */
+function blockBucketAlwaysPresentCase(): void {
+  it("carries the block store's bucket at zero when nothing was discarded, with no total", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+
+    const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
+
+    expect(Object.keys((payload as { discards: object }).discards).sort()).toEqual([
+      "block_chunks",
+      "page_body",
+      "search_index",
+    ]);
+    expect(blockHits(payload)).toEqual([]);
+    expect(bucketOf(payload, "block_chunks")).toEqual({
+      source_retracted: 0,
+      stale_entry: 0,
+      unknown_key: 0,
+      vector_missing: 0,
+    });
+    // No reason is summed: the bucket is the four reasons and nothing beside them.
+    expect(Object.keys(bucketOf(payload, "block_chunks") ?? {}).sort()).toEqual(REASONS);
+  });
+
+  it("counts a block chunk with a NULL vector under vector_missing instead of omitting it", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+    await ingestBlockSource(harness, LIVE_SOURCE, TS_BLOCK);
+    await fillBlockVectors(harness);
+    // Ingested AFTER the pass, so this row is served-but-unembedded: the state S4 names.
+    await ingestBlockSource(harness, FAR_SOURCE, FAR_BLOCK);
+
+    const payload = await searchPagesPayload(root, harness.stackId, "how do I type a constant");
+
+    expect(blockHits(payload).map((hit) => hit.sourceIdentity)).toEqual([LIVE_SOURCE]);
+    expect(bucketOf(payload, "block_chunks")).toEqual({
+      source_retracted: 0,
+      stale_entry: 0,
+      unknown_key: 0,
+      vector_missing: 1,
+    });
+  });
+}
+
+/** R5 -- S9: the page-only payload every current consumer reads, pinned value for value. */
+function pageOnlyUnchangedCase(): void {
+  it("returns the page-only payload unchanged when the query matches no block", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+
+    const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
+
+    // The keys are exactly these: `blocks` is ADDED, and nothing existing moved or went away.
+    expect(Object.keys(payload as object).sort()).toEqual(["blocks", "discards", "pages", "refs", "warnings"]);
+    expect(blockHits(payload)).toEqual([]);
+    expect(pageSlugs(payload)).toEqual(["alpha", "beta"]);
+    expect((payload as { refs: unknown[] }).refs.map((ref) => (ref as { slug: string }).slug)).toEqual(["alpha", "beta"]);
+    expect((payload as { refs: unknown[] }).refs.map((ref) => (ref as { kind: string }).kind)).toEqual(["chunk", "chunk"]);
+    expect((payload as { warnings: unknown[] }).warnings).toEqual([]);
+    expect((payload as { discards: unknown }).discards).toEqual({
+      page_body: { source_retracted: 0, stale_entry: 0, unknown_key: 0, vector_missing: 0 },
+      search_index: { source_retracted: 0, stale_entry: 0, unknown_key: 0, vector_missing: 0 },
+      block_chunks: { source_retracted: 0, stale_entry: 0, unknown_key: 0, vector_missing: 0 },
+    });
+  });
+}
+
+describe("search_pages block hits", () => {
+  blockThroughTheToolCase();
+  pageAndBlockTogetherCase();
+  retractedSourceCollisionCase();
+  blockBucketAlwaysPresentCase();
+  pageOnlyUnchangedCase();
+});
