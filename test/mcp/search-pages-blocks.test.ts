@@ -40,10 +40,32 @@ import {
 } from "../fixtures/search-embedding-corpus.js";
 import { markSourceRetracted } from "../../packages/wiki/src/dimensions/wiki/source-documents-store.js";
 import * as blockSearch from "../../packages/wiki/src/search/block-search.js";
+import type { BlockSearchSource } from "../../packages/wiki/src/search/block-search.js";
 import { hashBlockBytes } from "../../packages/wiki/src/utils/fenced-blocks.js";
 import { NOTHING_DISCARDED } from "../fixtures/search-discard-record.js";
 
 vi.mock("../../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
+
+/**
+ * The block seam, switchable to the answer it gives a project that keeps no block index.
+ *
+ * S5's fourth state is not a failing read and not an empty store: it is a deployment with
+ * no block index at all, which the seam reports as `undefined` rather than as an empty
+ * source. Reaching it through the backend resolver would mean a second corpus, so the seam
+ * itself is switched and every other case keeps the real one.
+ */
+const blockSeam = vi.hoisted(() => ({ skip: false }));
+
+vi.mock("../../packages/wiki/src/dimensions/wiki/block-search-source.js", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("../../packages/wiki/src/dimensions/wiki/block-search-source.js")
+  >();
+  return {
+    ...actual,
+    withBlockSearchSource: async (env: NodeJS.ProcessEnv, fn: (source: BlockSearchSource | undefined) => Promise<unknown>) =>
+      blockSeam.skip ? await fn(undefined) : await actual.withBlockSearchSource(env, fn),
+  };
+});
 
 const fixture = useSearchStackFixture("search-pages-blocks", "search-pages-blocks-");
 
@@ -87,6 +109,32 @@ function pageSlugs(payload: unknown): string[] {
   return pages.map((page) => page.slug);
 }
 
+/** What one store's population carries, or `undefined` when the field is absent. */
+function populationOf(payload: unknown, store: string): { considered: number | null; returned: number | null } | undefined {
+  return (payload as { population?: Record<string, { considered: number | null; returned: number | null }> })
+    .population?.[store];
+}
+
+/** The warning codes a payload carries, so a case names only the ones it is about. */
+function warningCodes(payload: unknown): string[] {
+  return ((payload as { warnings?: Array<{ code: string }> }).warnings ?? []).map((warning) => warning.code);
+}
+
+/**
+ * Replace the block source with one whose read throws: the state S1 calls a FAILED read.
+ *
+ * Extracted because two cases measure that one state from different angles -- the warning and
+ * the full discard record on one side, the unmeasured population on the other -- and a second
+ * copy of the stub would drift from this one.
+ */
+function stubFailingBlockSource(): void {
+  vi.spyOn(blockSearch, "createBlockSearchSource").mockReturnValue({
+    search: async () => {
+      throw new Error("block index unreachable");
+    },
+  });
+}
+
 /** The expected block hit for one source, without its score (asserted by closeness). */
 function expectedHit(identity: string, block: string): Omit<BlockHit, "score"> {
   return {
@@ -112,6 +160,8 @@ function blockThroughTheToolCase(): void {
     expect(blockHits(payload)).toHaveLength(1);
     expect(blockHits(payload)[0]).toMatchObject(expectedHit(LIVE_SOURCE, TS_BLOCK));
     expect(blockHits(payload)[0]?.score).toBeCloseTo(1, 4);
+    // `returned` counts servable rows, so it is 1 here and not a constant zero.
+    expect(populationOf(payload, "block_chunks")).toEqual({ considered: 1, returned: 1 });
   });
 }
 
@@ -222,7 +272,8 @@ function pageOnlyUnchangedCase(): void {
     const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
 
     // The keys are exactly these: `blocks` is ADDED, and nothing existing moved or went away.
-    expect(Object.keys(payload as object).sort()).toEqual(["blocks", "discards", "pages", "refs", "warnings"]);
+    expect(Object.keys(payload as object).sort())
+      .toEqual(["blocks", "discards", "pages", "population", "refs", "warnings"]);
     expect(blockHits(payload)).toEqual([]);
     expect(pageSlugs(payload)).toEqual(["alpha", "beta"]);
     expect((payload as { refs: unknown[] }).refs.map((ref) => (ref as { slug: string }).slug)).toEqual(["alpha", "beta"]);
@@ -245,11 +296,7 @@ function blockReadFailureCase(): void {
   it("reports a failed block read in warnings, keeping blocks empty and every discard bucket", async () => {
     const { harness, root } = fixture();
     await seedEmbeddedCorpus(harness);
-    vi.spyOn(blockSearch, "createBlockSearchSource").mockReturnValue({
-      search: async () => {
-        throw new Error("block index unreachable");
-      },
-    });
+    stubFailingBlockSource();
 
     const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
 
@@ -276,4 +323,99 @@ describe("search_pages block hits", () => {
   blockBucketAlwaysPresentCase();
   blockReadFailureCase();
   pageOnlyUnchangedCase();
+});
+
+/** S5(i) -- read, and holds no row: a measured zero, which `considered: null` would deny. */
+function measuredZeroCase(): void {
+  it("reports a measured zero when the block index was read and holds no row", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+
+    const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
+
+    expect(populationOf(payload, "block_chunks")).toEqual({ considered: 0, returned: 0 });
+    expect(warningCodes(payload)).toEqual([]);
+  });
+}
+
+/** S5(ii) -- read, and every row attributed away: the same empty `blocks`, a different count. */
+function allAttributedAwayCase(): void {
+  it("reports rows it read and attributed away, which a zero-row store cannot produce", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+    await ingestBlockSource(harness, RETRACTED_SOURCE, TS_BLOCK);
+    expect(await markSourceRetracted(harness.db, harness.stackId, RETRACTED_SOURCE)).toBe(1);
+
+    const payload = await searchPagesPayload(root, harness.stackId, "how do I type a constant");
+
+    expect(blockHits(payload)).toEqual([]);
+    expect(populationOf(payload, "block_chunks")).toEqual({ considered: 1, returned: 0 });
+    expect(bucketOf(payload, "block_chunks")?.["source_retracted"]).toBe(1);
+    expect(warningCodes(payload)).toEqual([]);
+  });
+}
+
+/** S5(iii) -- the read FAILED: nulls, never `0`, plus the warning that names the failure. */
+function readFailedCase(): void {
+  it("reports nulls and the failure warning when the block read threw", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+    stubFailingBlockSource();
+
+    const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
+
+    expect(populationOf(payload, "block_chunks")).toEqual({ considered: null, returned: null });
+    expect(warningCodes(payload)).toEqual(["block-search-unavailable"]);
+  });
+}
+
+/** S5(iv) -- never consulted: the same nulls with NO warning, which is all that separates it from (iii). */
+function neverConsultedCase(): void {
+  it("reports the same nulls and NO warning when no block index was consulted at all", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+    blockSeam.skip = true;
+    try {
+      const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
+
+      expect(blockHits(payload)).toEqual([]);
+      expect(populationOf(payload, "block_chunks")).toEqual({ considered: null, returned: null });
+      expect(warningCodes(payload)).toEqual([]);
+    } finally {
+      blockSeam.skip = false;
+    }
+  });
+}
+
+/** C2 -- the two stores this read does not own are `null`/`null`, never a measured-looking zero. */
+function unmeasuredStoresCase(): void {
+  it("reports the two stores it does not own as unmeasured, beside a measured block store", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+
+    const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
+
+    // C2: `null`, never `0` -- "not measured" must not be readable as "measured zero".
+    expect(populationOf(payload, "page_body")).toEqual({ considered: null, returned: null });
+    expect(populationOf(payload, "search_index")).toEqual({ considered: null, returned: null });
+    // And the block store in the SAME payload is measured, so the nulls are not a global constant.
+    expect(populationOf(payload, "block_chunks")).toEqual({ considered: 0, returned: 0 });
+  });
+}
+
+/**
+ * S5 -- the four situations an empty `blocks` can come from, told apart from the payload.
+ *
+ * Every case asserts the ONE field that separates it from its neighbour, so a field that
+ * became constant fails the pair rather than all four equally: (i) and (iv) differ on
+ * `considered` being a measured `0` rather than `null`, (i) and (ii) on that `0` being a
+ * real count, and (iii) and (iv) on the warning the failed read appends. C2's two unmeasured
+ * stores are pinned beside them, so a `null` that spread to every store would fail too.
+ */
+describe("search_pages block store population (S1, S5)", () => {
+  measuredZeroCase();
+  allAttributedAwayCase();
+  readFailedCase();
+  neverConsultedCase();
+  unmeasuredStoresCase();
 });

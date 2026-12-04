@@ -66,7 +66,9 @@ import {
   countSearchDiscards,
   emptySearchDiscards,
   mergeSearchDiscards,
+  unmeasuredPopulations,
   type SearchDiscardCounts,
+  type SearchStorePopulations,
 } from "../utils/search-discards.js";
 import type { BlockHit, BlockSearchSource } from "./block-search.js";
 
@@ -134,6 +136,23 @@ export interface SearchSelection {
    * split that makes a discard actionable.
    */
   discards: SearchDiscardCounts;
+  /**
+   * The rows each store held and returned, beside the records of what it discarded (S2).
+   *
+   * ALWAYS present and always one entry per store, exactly as `discards` is. A store this read
+   * did not measure reports `{ considered: null, returned: null }` — `null`, never `0`, because
+   * an unread store's population is unknown and a zero there would be a measured claim about a
+   * population nobody counted.
+   *
+   * Only `block_chunks` is measured today, and only when a block source was consulted: the
+   * block read owns its candidate population, so it can state both numbers. `page_body` has no
+   * candidate population at its counting site (it counts keys a selector invented), and
+   * `search_index` does not reconcile — its `stale_entry` term comes from a different walk over
+   * a population this read does not own — so emitting a denominator for either would be the
+   * unreconciled partition this field exists to forbid. Both stay `null` until a read that owns
+   * such a population exists to measure it.
+   */
+  population: SearchStorePopulations;
   /**
    * Fenced-block hits for the same query, nearest first (S1, S2).
    *
@@ -274,6 +293,9 @@ async function resolvePageSelection(
   // Nothing discarded yet. Kept as the answer when no store was reachable at all, so
   // the fallback's own discards are merged onto a FULL record rather than a partial one.
   let discards = emptySearchDiscards();
+  // Nothing measured yet either: this half of the search owns no candidate population, so every
+  // store starts unknown and only a store's own read may replace its entry.
+  const population = unmeasuredPopulations();
   if (outcome.store) {
     const semantic = await selectViaEmbeddings(root, outcome.store, question, profile, options, queryVectors);
     discards = semantic.discards;
@@ -282,12 +304,12 @@ async function resolvePageSelection(
     // an embedding-degrade warning rides the same channel.
     const withDegrade = semantic.warning ? [...base, semantic.warning] : base;
     warnings = withStaleWarning(withDegrade, semantic.stalePageIds);
-    if (semantic.refs.length > 0) return { refs: dedupeRefs(semantic.refs), warnings, discards };
+    if (semantic.refs.length > 0) return { refs: dedupeRefs(semantic.refs), warnings, discards, population };
   }
   const { refs, discardedKeys } = await selectFallbackSelection(root, question, "search", profile, undefined, options.registrySource);
   // A selector key that named no candidate page is a discard from the live page store.
   const fallbackDiscards = countSearchDiscards("page_body", "unknown_key", discardedKeys);
-  return { refs, warnings, discards: mergeSearchDiscards(discards, fallbackDiscards) };
+  return { refs, warnings, discards: mergeSearchDiscards(discards, fallbackDiscards), population };
 }
 
 /**
@@ -322,15 +344,24 @@ async function withBlockHits(
   queryVectors: QueryVectorSource,
 ): Promise<SearchSelection> {
   const source = options.blockSource;
+  // No block index was consulted at all: `population.block_chunks` therefore stays unknown, and
+  // that is a DIFFERENT payload from a store that was read and held nothing. No warning either —
+  // a deployment with no block index is a supported answer, not a degradation.
   if (source === undefined) return { ...pages, blocks: [] };
   try {
     const ranked = await source.search({ resolveQueryVector: async (dimensions) => await queryVectors.get(dimensions), limit: BLOCK_TOP_K });
-    return { ...pages, blocks: ranked.blocks, discards: mergeSearchDiscards(pages.discards, ranked.discards) };
+    return {
+      ...pages,
+      blocks: ranked.blocks,
+      // The block store's OWN measurement, in its own slot: no other store's entry is touched.
+      population: { ...pages.population, block_chunks: ranked.population },
+      discards: mergeSearchDiscards(pages.discards, ranked.discards),
+    };
   } catch (err) {
-    // A read that FAILED is not a read that matched nothing, and the discard record cannot say so:
-    // a discard is a row a rule withheld, while a failure produced no rows to classify, so every
-    // bucket is zero either way. So the failure rides `warnings` -- the channel a degrade signal
-    // already uses -- and the block half stays empty rather than failing the page answer.
+    // A read that FAILED is not a read that matched nothing: it classified no row, so every
+    // bucket is zero while the population stays UNMEASURED (`null`, never `0`) and the failure
+    // rides `warnings`. Those two facts together are what tell a caller the store was never
+    // successfully read, which a discard record of zeros cannot say.
     return { ...pages, blocks: [], warnings: [...pages.warnings, blockSearchWarning(detailOf(err))] };
   }
 }

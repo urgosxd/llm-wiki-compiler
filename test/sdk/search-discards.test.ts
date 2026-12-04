@@ -33,6 +33,9 @@ const seedProject = useFallbackProject("sdk-search-discards", { concept: "alpha"
 /** Environment as it was before {@link bindSearchEnvironment} rewrote it. */
 let savedEnv: NodeJS.ProcessEnv;
 
+/** What a store reports when this read did not measure its population: `null`, never `0`. */
+const NOTHING_MEASURED = { considered: null, returned: null };
+
 beforeEach(() => {
   savedEnv = bindSearchEnvironment();
 });
@@ -57,6 +60,22 @@ afterEach(() => {
 });
 
 describe("SDK search discard attribution (S2)", () => {
+  it("carries a population for every store, unmeasured on the file backend", async () => {
+    const root = await seedProject();
+    await stubSelectPages(["concepts/alpha"]);
+
+    const outcome = await searchFiles(root, "what is alpha");
+
+    // A file-backed project keeps no block index, so no store's population was measured;
+    // `null` says so, and `0` would claim a measurement this read never took. The SDK
+    // facade must forward it, or the payload is truthful on the MCP surface and silent here.
+    expect(outcome["population"]).toEqual({
+      page_body: NOTHING_MEASURED,
+      search_index: NOTHING_MEASURED,
+      block_chunks: NOTHING_MEASURED,
+    });
+  });
+
   it("carries every bucket at zero when nothing was discarded", async () => {
     const root = await seedProject();
     await stubSelectPages(["concepts/alpha"]);

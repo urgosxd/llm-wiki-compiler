@@ -37,8 +37,8 @@ S5 — a pin that can tell its two sides apart. A stack with zero block rows and
 
 ## Tasks
 
-- T1 — this document: specs S1-S5 quoted, the consumer report verbatim, the Manager's decisions as constraints. Route: inline. Commit: commit 1 of this task (`docs(odd)`); a document cannot name the commit it is created in without an amend, which is out of bounds here, so commit 2 records it.
-- T2 — S1, S2, S5: `StorePopulation` + `SearchStorePopulations` in `utils/search-discards.ts`, `population` on the block read's every return path, `population` forwarded by `retrieval.ts` and emitted as a SIBLING of `discards`. Four-state pins written first, RED observed. Route: inline, test-first. Commit: commit 2 (`fix(search)`).
+- T1 — this document: specs S1-S5 quoted, the consumer report verbatim, the Manager's decisions as constraints. Route: inline. Commit: `ebb9a94c` (commit 1, `docs(odd)`).
+- T2 — S1, S2, S5: `StorePopulation` + `SearchStorePopulations` in `utils/search-discards.ts`, `population` on the block read's every return path, `population` forwarded by `retrieval.ts`, emitted as a SIBLING of `discards` by the MCP payload and forwarded by the SDK facade. Four-state pins written first, RED observed on 12 cases before any source edit. Route: inline, test-first. Commit: commit 2 (`fix(search)`); a commit cannot name itself, so commit 3 records its sha.
 - T3 — S3, S4: the false MCP description sentence, the stale `SearchSelection.blocks` docstring, and every `docs/` copy of the claim, corrected in one commit; the four discard key names pinned as a regression. Route: inline. Commit: commit 3 (`docs(search)`).
 
 ## Log

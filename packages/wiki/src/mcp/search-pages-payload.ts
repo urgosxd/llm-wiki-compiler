@@ -32,7 +32,7 @@ import {
 import { pickSearchRefs, loadSelectedRefs } from "../search/retrieval.js";
 import type { BlockHit } from "../search/block-search.js";
 import type { SelectedPageRef, SearchWarning } from "../search/retrieval.js";
-import type { SearchDiscardCounts } from "../utils/search-discards.js";
+import type { SearchDiscardCounts, SearchStorePopulations } from "../utils/search-discards.js";
 import type { PageRecord } from "../pages/read.js";
 
 /** The envelope `search_pages` returns. `blocks` is ADDED beside the four existing keys. */
@@ -47,6 +47,22 @@ export interface SearchPagesPayload {
   warnings: SearchWarning[];
   /** What the read threw away, per store and reason (S2). */
   discards: SearchDiscardCounts;
+  /**
+   * The rows each store held and returned, a SIBLING of `discards` and never nested inside it (S2,
+   * S4).
+   *
+   * `discards` alone cannot report a denominator, so `{ ...zero }` over a store that was never
+   * read looks exactly like `{ ...zero }` over one that was read and held nothing. This key is
+   * what makes those two payloads differ: `population.block_chunks` is `{ considered: 0, returned:
+   * 0 }` for a store that was read and is empty, `{ considered: n, returned: 0 }` for one whose
+   * rows were all attributed away, and `{ considered: null, returned: null }` for one that was not
+   * measured — which is the read having failed (`block-search-unavailable` in `warnings`) or
+   * never having run (no warning).
+   *
+   * Kept OUT of `discards` on purpose: a consumer already reads `discards` bucket by bucket, and
+   * re-nesting anything under it would break that read for a field that is not a discard count.
+   */
+  population: SearchStorePopulations;
 }
 
 /**
@@ -77,6 +93,7 @@ export async function searchPagesPayload(
             blocks: selected.blocks,
             warnings: selected.warnings,
             discards: selected.discards,
+            population: selected.population,
           };
         }),
       ),

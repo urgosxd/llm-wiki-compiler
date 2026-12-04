@@ -133,7 +133,7 @@ export function createWikiCoreAtRoot(root: string, options: CreateWikiOptions): 
         const selected = await withBlockSearchSource(env, (blockSource) =>
           withEmbeddingStoreSource(env, (embeddingStoreSource) =>
             withRegistrySource(env, async (registrySource) => {
-              const { refs, warnings, discards, blocks } = await pickSearchRefs(root, question, {
+              const { refs, warnings, discards, population, blocks } = await pickSearchRefs(root, question, {
                 ...opts,
                 registrySource,
                 embeddingStoreSource,
@@ -143,11 +143,14 @@ export function createWikiCoreAtRoot(root: string, options: CreateWikiOptions): 
               // surface, and a field the selection carries but the facade drops is invisible
               // to every SDK consumer (S2). `blocks` rides the same rule: the selection ranks
               // them, so a facade that omitted them would leave the block index unpublishable
-              // on the one surface an embedder reads.
+              // on the one surface an embedder reads. `population` rides it for the same reason:
+              // a discard record without its denominator is the defect this change fixes, and a
+              // facade that dropped the denominator would ship it on a second surface.
               return {
                 refs,
                 warnings,
                 discards,
+                population,
                 blocks,
                 pages: await loadSelectedRefs(root, refs, registrySource),
               };

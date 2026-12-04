@@ -65,8 +65,10 @@ import { bindStack } from "../utils/embeddings-tenant.js";
 import { toVectorLiteral } from "../utils/embeddings-database-write.js";
 import {
   countSearchDiscards,
+  measuredPopulation,
   mergeSearchDiscards,
   type SearchDiscardCounts,
+  type StorePopulation,
 } from "../utils/search-discards.js";
 
 /** One block chunk a block search may serve, identified by its block's key plus its ordinal. */
@@ -91,12 +93,14 @@ export interface BlockSearchRead {
   discards: SearchDiscardCounts;
 }
 
-/** What one block-path read discards, and the rows it may serve. */
+/** What one block-path read discards, the rows it may serve, and the rows it read. */
 interface ClassifiedRead {
   /** Candidate rows whose source is live, in the read's stable order. */
   served: CandidateRow[];
   /** What this read withheld, keyed by store and then by reason; always present and FULL. */
   discards: SearchDiscardCounts;
+  /** Every candidate row the query returned for this Stack, served or attributed away. */
+  considered: number;
 }
 
 /** One candidate as the join returns it, with its source's live/retracted state beside it. */
@@ -180,8 +184,12 @@ async function readClassifiedCandidates(db: DatabaseHandle, stackId: string): Pr
  * `unknown_key`, because the alternative is a total partition with a silent hole in it: a row that
  * appears in neither the answer nor a count is exactly the unattributed discard S2 forbids.
  *
+ * `considered` is counted HERE, from the rows the query returned, rather than derived from the
+ * discards afterwards: a denominator reconstructed from the buckets would be a number no read ever
+ * measured, and the buckets are exactly what a bug in this split would corrupt.
+ *
  * @param rows - Candidate rows, source state included.
- * @returns Servable rows, and the full discard record.
+ * @returns Servable rows, the full discard record, and how many rows were read.
  */
 function classifyCandidates(rows: readonly CandidateRow[]): ClassifiedRead {
   const served: CandidateRow[] = [];
@@ -196,7 +204,7 @@ function classifyCandidates(rows: readonly CandidateRow[]): ClassifiedRead {
     countSearchDiscards("block_chunks", "source_retracted", retracted),
     countSearchDiscards("block_chunks", "unknown_key", unknownSource),
   );
-  return { served, discards };
+  return { served, discards, considered: rows.length };
 }
 
 /**
@@ -241,12 +249,32 @@ export interface BlockHit {
   score: number;
 }
 
-/** What one block search returns: ranked hits plus what the read withheld (S2, S4). */
+/** What one block search returns: ranked hits, what the read withheld, and what it read (S2, S4). */
 export interface BlockSearchResult {
   /** Ranked hits, nearest first. Empty when nothing could be ranked. */
   blocks: BlockHit[];
   /** What this read withheld, keyed by store and then by reason; always present and FULL. */
   discards: SearchDiscardCounts;
+  /**
+   * The block store's rows: how many this read enumerated, and how many it could serve.
+   *
+   * `considered` is every chunk row the store held for this Stack; `returned` is the rows that
+   * survived every attribution rule, which is what the similarity read was allowed to rank. The
+   * per-reason discards partition `considered - returned` exactly:
+   *
+   *     considered - returned
+   *       === discards.block_chunks.source_retracted
+   *         + discards.block_chunks.unknown_key
+   *         + discards.block_chunks.vector_missing
+   *
+   * `returned` is NOT `blocks.length`. The ranking ends in `slice(0, limit)` with the CALLER's
+   * limit, so `blocks` may hold fewer entries than `returned`: truncating a ranking is a policy
+   * decision the caller made, not a row this store discarded. Counting hits as `returned` would
+   * make the partition close at one limit and break at another, which is the defect one level
+   * down from the one this field exists to fix (`stale_entry` is always 0 on this path: a chunk
+   * row's hash is not compared with live text here, so it is reported rather than implied).
+   */
+  population: StorePopulation;
 }
 
 /** How one block search gets the query embedding, and how many hits it may return. */
@@ -311,10 +339,18 @@ interface SimilarityRow extends Record<string, unknown> {
  * `block_chunks` / `vector_missing`, one count per row, which is the state an operator can act
  * on: run the embedding pass.
  *
+ * ## Why the population rides EVERY return path
+ *
+ * A read that ranked nothing still READ the store, and saying so is the whole point of the
+ * field: `{ considered: 0, returned: 0 }` is "read, holds nothing" and `{ considered: n,
+ * returned: 0 }` is "read, everything attributed away", while only a read that never ran -- or
+ * threw -- reports nulls. So the early return carries it too, and `returned` counts the rows
+ * that survived attribution, never the hits the caller's limit left standing.
+ *
  * @param db - The database handle.
  * @param stackId - Tenant whose block chunks to rank.
  * @param query - How to obtain the query embedding, and the hit limit.
- * @returns The ranked hits, and the full discard record for the block store.
+ * @returns The ranked hits, the full discard record, and the rows the store held.
  */
 async function searchBlockChunks(
   db: DatabaseHandle,
@@ -327,11 +363,12 @@ async function searchBlockChunks(
     read.discards,
     countSearchDiscards("block_chunks", "vector_missing", read.served.length - rankable.length),
   );
+  const population = measuredPopulation(read.considered, rankable.length);
   // Nothing to score, so nothing is embedded: an unembedded corpus costs no provider request.
-  if (rankable.length === 0) return { blocks: [], discards };
+  if (rankable.length === 0) return { blocks: [], discards, population };
   const queryVector = await query.resolveQueryVector(BLOCK_CHUNK_VECTOR_WIDTH);
   const similarities = await readSimilarities(db, stackId, queryVector);
-  return { blocks: rankServableRows(rankable, similarities, query.limit), discards };
+  return { blocks: rankServableRows(rankable, similarities, query.limit), discards, population };
 }
 
 /**

@@ -41,6 +41,22 @@
  *   writes NULL at capture and an embedding pass fills it later), so a similarity read
  *   cannot rank it. Reported instead of omitted: a row that appears in neither the
  *   answer nor a count is the unattributed discard this record forbids.
+ *
+ * ## Why the denominator is `null` and never `0`
+ *
+ * This record says what a read threw away, and it carries no denominator, so four zeros over
+ * zero rows read are byte-identical to four zeros over a store nobody asked. {@link
+ * SearchStorePopulations} closes that hole: `considered` is how many rows the store held and
+ * this read enumerated, `returned` how many survived every attribution rule, and the
+ * per-reason discards partition `considered - returned` exactly.
+ *
+ * `null` is how "this read did NOT measure that store" is spelled, and it is not zero. An
+ * unread store's population is UNKNOWN -- it may hold a thousand rows -- so a `0` there would
+ * be a confident measurement of a population nobody counted. That is the exact lie this field
+ * exists to stop, one level up from the defect that motivated it. Every store therefore
+ * carries a population on every response, at `{ considered: null, returned: null }` when the
+ * read did not own it: `null`, never `0`, and never an absent key, because an absent key reads
+ * as "this build has no such field" and cannot be told from a build that omits it.
  */
 
 /** The store a discarded row or key was addressed to. */
@@ -51,6 +67,23 @@ export type SearchDiscardReason = "unknown_key" | "source_retracted" | "stale_en
 
 /** Discards keyed by store, then by reason. Never a total: the split IS the report. */
 export type SearchDiscardCounts = Record<SearchDiscardStore, Record<SearchDiscardReason, number>>;
+
+/** Rows a store held for this stack, and rows it handed back as servable. */
+export interface StorePopulation {
+  /** Rows the store held and this read enumerated. `null` when the read did not run. */
+  readonly considered: number | null;
+  /** Rows that survived every attribution rule. `null` when the read did not run. */
+  readonly returned: number | null;
+}
+
+/**
+ * One population per store, every store present on every response.
+ *
+ * The three names are {@link SearchDiscardStore}'s, so a population and a discard record can
+ * never disagree about which stores exist. `null` on both numbers is the honest answer for a
+ * store this read does not own: see this module's header on why that is not `0`.
+ */
+export type SearchStorePopulations = Record<SearchDiscardStore, StorePopulation>;
 
 /** Every store a bucket exists for, in report order. */
 const SEARCH_DISCARD_STORES = ["page_body", "search_index", "block_chunks"] as const;
@@ -70,6 +103,34 @@ export function emptySearchDiscards(): SearchDiscardCounts {
     for (const reason of SEARCH_DISCARD_REASONS) counts[store][reason] = 0;
   }
   return counts;
+}
+
+/**
+ * The population record for a read that measured no store: every store unknown, never zero.
+ *
+ * @returns A fresh full record, safe to extend before it is returned to a caller.
+ */
+export function unmeasuredPopulations(): SearchStorePopulations {
+  const populations = {} as SearchStorePopulations;
+  for (const store of SEARCH_DISCARD_STORES) {
+    populations[store] = { considered: null, returned: null };
+  }
+  return populations;
+}
+
+/**
+ * The population one store's own read measured.
+ *
+ * Called only from a read that actually enumerated the store, so both numbers are real and a
+ * `null` here would claim the read did not happen. The caller states them, rather than this
+ * function deriving `returned`, because only the read knows which rows survived.
+ *
+ * @param considered - Rows the store held and this read enumerated.
+ * @param returned - Rows that survived every attribution rule.
+ * @returns The population, both numbers measured.
+ */
+export function measuredPopulation(considered: number, returned: number): StorePopulation {
+  return { considered, returned };
 }
 
 /**
