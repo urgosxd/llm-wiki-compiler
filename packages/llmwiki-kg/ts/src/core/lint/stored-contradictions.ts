@@ -25,8 +25,9 @@
  *
  * Reading the stored rows is not judging again. The engine bills once, at the assessment, in a
  * short transaction of its own (`./contradiction-store.ts`); every reader after that reads what it
- * wrote. So this module issues ONE `select` and no provider call, and the report it answers is the
- * same report on every run over unchanged data.
+ * wrote. So this module issues two `select`s — the judgements, and the blocks that still hold them
+ * — and no provider call, and the report it answers is the same report on every run over unchanged
+ * data.
  *
  * ## Why this is a sibling and not a third parameter on `lintKgStack`
  *
@@ -45,6 +46,17 @@
  * reader cannot see is exactly how two mints diverge). So the rules' findings are stamped, the
  * stored ones are carried, and `accept-finding-composed.test.ts` proves the carried id is also the
  * one `deriveFindingId` answers for that content.
+ *
+ * ## Why the QUESTION and the TOKEN travel on the finding itself (S2, S3)
+ *
+ * A judged contradiction used to reach a reader with the sentence that demands an answer and no
+ * channel to answer it: the questions a human owed lived in the job record's contradictions member,
+ * and the handle that closes one lived in the block table, so a consumer holding this report had to
+ * reconstruct both. Both are now published ON the composed finding, additively and optionally:
+ * `questions` states what is asked (an EMPTY list where nothing is, ABSENT on the rules' own
+ * findings, which ask nobody anything) and `token` names the open block when one still holds it.
+ * Nothing is derived a second time: the text is the row's judged sentence and the token is the
+ * handle the write collected, so this module still composes and never re-mints.
  *
  * ## Why the verdict is recomputed over the composed list
  *
@@ -68,7 +80,7 @@
  * wrapped in one transaction (a savepoint when it is already a transaction), and the rules' reads
  * run inside it too, which is what makes the two halves of one report a single snapshot.
  *
- * Read-only and deterministic: one `select`, no model call, nothing written.
+ * Read-only and deterministic: two `select`s, no model call, nothing written.
  */
 import { lintVerdict } from "@repo/foundation";
 
@@ -76,6 +88,7 @@ import { createTransactionRunner } from "../../db.js";
 import type { Database } from "../../db.js";
 import type { SemanticSeverityBand } from "../semantic/questions.js";
 import { SEVERITY_BANDS } from "../semantic/questions.js";
+import { readContradictionBlocks } from "./contradiction-quarantine-store.js";
 import { readContradictionFindings } from "./contradiction-store.js";
 import type { StoredContradictionFinding } from "./contradiction-store.js";
 import type { KgFinding, KgIdentifiedFinding, KgTier } from "./findings.js";
@@ -128,10 +141,31 @@ function bandOf(stored: string | null): SemanticSeverityBand | undefined {
  * row DID record, through the assessor's own table (`judgedSeverity`), and never recomputed from
  * the stored `threat`: the threat is the row's, always.
  *
+ * ## `questions` is STATED on every judged row, and the two answers are different ones
+ *
+ * A `HIGH` is the class a human owes an answer for, so its list carries the one question the judged
+ * sentence already states, and it is uncapped: every `HIGH` travels, because capping would leave a
+ * block nobody was told about. A non-grave judgement is reported and asks nothing, so it carries an
+ * EMPTY list rather than no member — the producer decided, and `[]` is how a decided "nothing to
+ * ask" is spelled. That distinction is load-bearing: the rules' own findings, composed by
+ * `lintKgStack` and published beside these, carry NO such member, and a consumer must read the KEY
+ * PRESENCE, not the length.
+ *
+ * The two halves need no second generator: the text is the row's own `message`, which is the
+ * sentence the contradictions member of a job record publishes as its question text.
+ *
+ * ## The token is PAIRED, never inferred
+ *
+ * `token` is the `res_` handle of the block that still holds this finding, collected by the write
+ * that stored the judgement and read here from the block table: a lookup on the id, never a
+ * re-derivation. A `HIGH` whose block a human already answered has no open block and therefore no
+ * token, and stays published all the same — it is still a stored finding.
+ *
  * @param row - The stored finding.
+ * @param token - The open block's `res_` handle for this finding, or `undefined` when none is open.
  * @returns The finding the report carries, identified by the id the row already holds.
  */
-function composedFindingOf(row: StoredContradictionFinding): KgIdentifiedFinding {
+function composedFindingOf(row: StoredContradictionFinding, token: string | undefined): KgIdentifiedFinding {
   const band = bandOf(row.severityBand);
   return {
     id: row.findingId,
@@ -147,6 +181,9 @@ function composedFindingOf(row: StoredContradictionFinding): KgIdentifiedFinding
     classification: row.classification ?? undefined,
     severityBand: row.severityBand ?? undefined,
     explanation: row.explanation ?? undefined,
+    questions:
+      row.threat === "HIGH" ? [{ findingId: row.findingId, text: row.message }] : [],
+    ...(token === undefined ? {} : { token }),
   };
 }
 
@@ -170,7 +207,15 @@ export async function lintKgStackWithContradictions(
   return await inTransaction(async (tx) => {
     const lint = await lintKgStack(tx, stackId);
     const stored = await readContradictionFindings(tx, stackId);
-    const findings = [...lint.findings, ...stored.map(composedFindingOf)];
+    // The blocks that still hold a judgement, read from the table that minted the handles: an
+    // answered block is deliberately not in this read, so a resolved finding is published with no
+    // token rather than with the one that already closed it.
+    const open = await readContradictionBlocks(tx, stackId, "open");
+    const tokens = new Map(open.map((block) => [block.findingId, block.token]));
+    const findings = [
+      ...lint.findings,
+      ...stored.map((row) => composedFindingOf(row, tokens.get(row.findingId))),
+    ];
     return { findings, verdict: lintVerdict(findings), axes: lint.axes };
   });
 }

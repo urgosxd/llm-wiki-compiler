@@ -194,6 +194,33 @@ export type FindingEngine = "semantic" | "deterministic";
 export type FindingAssumption = "closed-world" | "open-world";
 
 /**
+ * One question a published finding asks, and the finding it must be answered against (S2).
+ *
+ * ## Why the entry repeats the finding's id
+ *
+ * So a consumer attaches a question to a ROW without matching on text. The id is the same string
+ * {@link KgIdentifiedFinding.id} carries — copied, never re-derived here, because a second mint of
+ * one identity is a second place it can stop agreeing (`finding-id.ts` states the derivation, and
+ * that derivation does not read this entry). Without it a panel holding a late-arriving question
+ * set could pair it to a drawn row only by comparing prose, which is a heuristic that hides one
+ * finding behind another.
+ *
+ * ## Why `text` is the judged sentence and not a second generator
+ *
+ * The question channel this package already publishes is the contradictions member of a job record
+ * (`JobContradictionState.questions`), and the text it carries for a finding is that finding's own
+ * judged `message` — the sentence quoting both stored assertions. This entry serves that SAME
+ * source, because a second wording of "what must a human answer" would be a second definition of
+ * the question, and the two would drift the first time either was edited.
+ */
+export interface KgFindingQuestion {
+  /** The stable `kgf:` id of the finding this question is about; the SAME string its row carries. */
+  readonly findingId: string;
+  /** What the human must answer to unblock, in the judged sentence the finding already states. */
+  readonly text: string;
+}
+
+/**
  * One finding of the KG lint: a rule, a severity, a provenance tier, a class, a subject, a
  * sentence.
  *
@@ -277,6 +304,42 @@ export interface KgFinding {
    * safe to serve: it says which rule decided the pair, not what a vendor felt about it.
    */
   readonly explanation?: string | undefined;
+  /**
+   * The questions a human owes about this finding, when the producer has DECIDED about them (S2).
+   *
+   * ## Present-and-empty is a different answer from absent, and this is the field that keeps them
+   *
+   * `[]` means the producer looked and there is genuinely nothing to ask — the shape of a `MEDIUM`
+   * judgement, which is reported and never blocks. An ABSENT key means the producer did not decide
+   * at all: the deterministic rules answer no questions, so their findings are published without
+   * this member rather than with an empty list that would claim a decision nobody made. Absence and
+   * emptiness are therefore two readings of one payload, and a consumer must branch on PRESENCE
+   * (`"questions" in finding`), never on truthiness.
+   *
+   * ## Why it is optional on the TYPE and unconditional on the producer
+   *
+   * Optional because the member is additive: a finding a rule answered, and every report a
+   * pre-cutover reader holds, carries no such key and must keep meaning exactly what it meant.
+   * Unconditional in `stored-contradictions.ts`, the one composer that pairs a question with a
+   * finding, so a judged row always STATES its answer.
+   *
+   * Nothing here is capped: capping would be a question never asked, and the grave tier is what a
+   * human owes an answer for, one finding at a time.
+   */
+  readonly questions?: readonly KgFindingQuestion[] | undefined;
+  /**
+   * The `res_` block token the finding is held by, when one is still OPEN (S3).
+   *
+   * The same handle the block channel publishes (`list_contradiction_blocks`, the compile refusal's
+   * `pending.tokens`), carried on the row so a reader that drew a finding already holds what
+   * answers it. ABSENT when no block holds this finding — an answered block, or a judgement no
+   * block was ever opened for — which is a statement, never an empty string.
+   *
+   * Never an input to the finding's id: `finding-id.ts` hashes an explicit array of
+   * `[stackId, rule, class, subject, message, occurrence]`, so carrying a token cannot rename a
+   * finding a consumer already holds.
+   */
+  readonly token?: string | undefined;
 }
 
 /**
