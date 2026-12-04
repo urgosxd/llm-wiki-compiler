@@ -83,6 +83,7 @@ import {
   configuresOwnEmbeddingBackend,
   consolidateEntityRows,
   consolidateRelationshipRows,
+  createBlockEntities,
   registerDocumentRow,
   committedAssessmentAfterCommit, createClient,
   createDatabase,
@@ -116,6 +117,7 @@ import {
 } from "@repo/foundation/extraction-request-cap";
 import type { CompileChangeInput, ExtractionOutcome, ExtractionResult, KgIdentifiedFinding, Ontology } from "@repo/kg";
 
+import { readBlockSource } from "./block-source-read.js";
 import { createLedgerReader, recordExtractedChunkHashes } from "./chunk-reuse.js";
 import { KgCompileRefusal } from "./compile-refusal.js";
 import { lintRunOf } from "../../services/ingest/jobs/types.js";
@@ -562,40 +564,41 @@ async function writeGraphRows(
   handle: KgHandle,
 ): Promise<void> {
   handle.documentId = await registerDocumentRow(tx, {
-    stackId: options.stackId,
-    source: handle.registration.source,
-    body: handle.registration.body,
-    title: handle.registration.title,
+    stackId: options.stackId, source: handle.registration.source,
+    body: handle.registration.body, title: handle.registration.title,
   });
-  const nameToId = await consolidateEntityRows(
-    tx,
-    options.stackId,
-    handle.documentId,
-    handle.entities,
-  );
-  const outcome = await consolidateRelationshipRows(
-    tx, options.stackId, handle.relationships, nameToId,
-  );
-  // THE CHANGE SET, off the two writes above: the rows this compile touched, and how much of it. Read
-  // here because this is the only frame that holds both answers, and stored on the handle because the
+  const nameToId = await consolidateEntityRows(tx, options.stackId, handle.documentId, handle.entities);
+  const outcome = await consolidateRelationshipRows(tx, options.stackId, handle.relationships, nameToId);
+  // THE BLOCKS OF THIS SOURCE, as entities of their own kind (S1, S2, S5): phase 1 captured them into
+  // the wiki rows this same compile already wrote, and they are read HERE for the same reason the
+  // document is registered here -- one handle, one transaction, so a rolled-back compile leaves no
+  // block entity and no parent link behind. The descriptors cross the boundary as data: the KG module
+  // never reads `wiki.*`. A handle with no resolved declaration is one `prepare` never produced (it
+  // always resolves one) and a block entity's class cannot be guessed, so nothing is created from it.
+  const blocks = await readBlockSource(tx, options.stackId, handle.registration.source);
+  const blockEntities = handle.ontology === undefined ? undefined : await createBlockEntities(tx, {
+    stackId: options.stackId, documentId: handle.documentId, pageSlug: blocks.pageSlug,
+    ontology: handle.ontology, blocks: blocks.blocks,
+  });
+  // The block entities join the change set the assessment reads, by the same name→id rule every other
+  // entity row arrives with.
+  for (const [name, id] of blockEntities ?? []) nameToId.set(name, id);
+  // THE CHANGE SET, off the writes above: the rows this compile touched, and how much of it. Read here
+  // because this is the only frame that holds both answers, and stored on the handle because the
   // post-commit assessment runs after this transaction is gone.
   handle.change = { entityIds: nameToId, writtenRelationships: outcome.written };
   // Carried from the writes, for the summary in {@link summaryFor}: the class a collision
   // decided is only observable in the row Postgres returned, and an entity's class is decided
-  // the same way. Both numbers are the graph's own, so a reader can check them against it.
+  // the same way. Both numbers are the graph's own, so a reader can check them against it. The
+  // block write is a second entity pass, so its refusals ride here rather than being dropped.
   handle.storedRejectedRows = {
     relationships: outcome.rejectedRows,
-    entities: nameToId.rejectedRows,
+    entities: nameToId.rejectedRows + (blockEntities?.rejectedRows ?? 0),
   };
   // LAST, and in the SAME transaction: the graph write and the record of what was
   // extracted for this source cannot disagree, and a rolled-back commit leaves no hash
   // claiming an extraction that never landed.
-  await recordExtractedChunkHashes(
-    tx,
-    options.stackId,
-    handle.registration.source,
-    handle.extractedHashes,
-  );
+  await recordExtractedChunkHashes(tx, options.stackId, handle.registration.source, handle.extractedHashes);
 }
 
 /**

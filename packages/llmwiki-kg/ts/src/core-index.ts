@@ -260,6 +260,8 @@ export type { EvidenceAssessment, EvidenceProvenance } from "./core/evidence/ind
 export { deriveIdentityKey, isDisambiguatedIdentityKey } from "./core/identity/key.js";
 export { deriveBlockEntityName } from "./core/identity/block-entity-name.js";
 export { blockEntityType } from "./core/identity/block-entity-type.js";
+export { createBlockEntities } from "./core/block-entities.js";
+export type { BlockEntityWrite, FencedBlockDescriptor } from "./core/block-entities.js";
 export { resolveIdentities } from "./core/identity/resolve.js";
 export type { IdentityResolution, KnownIdentity } from "./core/identity/types.js";
 

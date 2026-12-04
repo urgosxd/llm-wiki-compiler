@@ -71,5 +71,9 @@ export function prepareCoreExports(core: CoreModule, databaseUrl: string) {
     // boundaries. Re-exporting it here repairs every factory that spreads this helper at
     // once, instead of four copies of the same line drifting apart.
     splitText: core.splitText,
+    // The block-entity writer the `kg` dimension's compile calls (phase 3, T3). Forwarded for the same
+    // reason as the two readers above: the adapter reaches it through the BARREL, so a factory that
+    // omitted it would answer `undefined` at ACCESS time rather than fail at the type level.
+    createBlockEntities: core.createBlockEntities,
   };
 }
