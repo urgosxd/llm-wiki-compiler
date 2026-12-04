@@ -47,7 +47,8 @@
  * This record says what a read threw away, and it carries no denominator, so four zeros over
  * zero rows read are byte-identical to four zeros over a store nobody asked. {@link
  * SearchStorePopulations} closes that hole: `considered` is how many rows the store held and
- * this read enumerated, `returned` how many survived every attribution rule, and the
+ * this read enumerated, `returned` how many survived every attribution rule and were admitted to
+ * ranking, and the
  * per-reason discards partition `considered - returned` exactly.
  *
  * `null` is how "this read did NOT measure that store" is spelled, and it is not zero. An
@@ -72,7 +73,7 @@ export type SearchDiscardCounts = Record<SearchDiscardStore, Record<SearchDiscar
 export interface StorePopulation {
   /** Rows the store held and this read enumerated. `null` when the read did not run. */
   readonly considered: number | null;
-  /** Rows that survived every attribution rule. `null` when the read did not run. */
+  /** Rows that survived every attribution rule **and were admitted to ranking**. `null` when the read did not run. */
   readonly returned: number | null;
 }
 

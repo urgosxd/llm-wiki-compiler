@@ -84,14 +84,25 @@ this read owns no candidate population for them (`page_body` counts keys a selec
 not own). `null` -- never `0`, never an absent key -- is the only spelling that cannot be read as
 "measured zero".
 
-The four situations an empty `blocks` can come from are therefore visible from the payload alone:
+An empty `blocks` has FIVE situations behind it. Four are visible from the payload, and the fifth
+is not -- it is the one the payload cannot deny:
 
-| state | `population.block_chunks` | warning |
-| --- | --- | --- |
-| the block index was read and holds no row for this Stack | `{ considered: 0, returned: 0 }` | none |
-| it was read and every row was attributed to a discard reason | `{ considered: n, returned: 0 }` | none |
-| the read FAILED | `{ considered: null, returned: null }` | `block-search-unavailable` |
-| no block index was consulted at all | `{ considered: null, returned: null }` | none |
+| # | state | `population.block_chunks` | warning |
+| --- | --- | --- | --- |
+| i | the block index was read and holds no row for this Stack | `{ considered: 0, returned: 0 }` | none |
+| ii | it was read and every row was attributed to a discard reason | `{ considered: n, returned: 0 }` | none |
+| iii | the read FAILED | `{ considered: null, returned: null }` | `block-search-unavailable` |
+| iv | no block index was consulted at all | `{ considered: null, returned: null }` | none |
+| v | a rankable row the similarity read did not answer | `{ considered: n, returned: r }`, 0 < r | none |
+
+State (v) is a RANKING-stage drop, not a store discard, and it gets no bucket of its own: the row
+passed attribution and was admitted to ranking, and the ranking keeps only the rows the similarity
+statement answered. Producing it needs a write BETWEEN the two statements of one search --
+`searchBlockChunks` reads the candidates, then `readSimilarities` reads the ranking -- so no
+single read can produce it, and no consumer can tell it apart from a fully-served read either,
+which is why this table is not a bijection. Giving it a sixth reason key was rejected: S4
+guarantees those four names to existing consumers, and a state reachable only by a concurrent
+write does not justify breaking that guarantee.
 
 A failure of the block read itself (a database error, or an embedding provider that cannot
 answer) is still not a failed search: a block hit is an ADDITION to a result whose primary
@@ -99,11 +110,13 @@ contract is its pages, so failing the whole search over the additive source woul
 for every existing consumer. What it does instead is leave the population unmeasured and append
 `block-search-unavailable`, which is the pair that says the store was never successfully read.
 
-`returned` is the rows that survived every attribution rule, and it is deliberately NOT
-`blocks.length`: the ranking ends in `slice(0, limit)` with the caller's own limit, so `blocks`
-may hold fewer entries than `returned`. Truncating a ranking is the caller's policy, not a row
-the store discarded, and counting hits as `returned` would make the partition close at one limit
-and break at another.
+`returned` is the rows that survived every attribution rule AND were admitted to ranking -- never
+"the rows that came back in `blocks`". It is deliberately NOT `blocks.length`, for two reasons.
+The ranking keeps at most the fixed top-K limit this tool applies (`BLOCK_TOP_K`,
+`packages/wiki/src/utils/constants.ts:860`; `search_pages` takes no limit argument of its own), so
+`blocks` may hold fewer entries than `returned`; and a rankable row the similarity read does not
+answer is dropped there without a bucket. Neither is a row the store discarded, and counting hits
+as `returned` would make the partition close at one limit and break at another.
 
 ## A page's outgoing links are its body wikilinks, not `wiki.curated_links`
 

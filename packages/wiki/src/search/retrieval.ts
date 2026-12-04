@@ -156,15 +156,29 @@ export interface SearchSelection {
   /**
    * Fenced-block hits for the same query, nearest first (S1, S2).
    *
-   * ALWAYS present, and empty in FOUR different situations, which `population.block_chunks`
-   * separates from the payload alone -- exactly one row of this table per response:
+   * ALWAYS present, and empty in FIVE different situations. Four of them the payload separates
+   * on its own, through `population.block_chunks` and `warnings`; the fifth is a ranking-stage
+   * drop that leaves both fields looking like a successful, fully-attributed read:
    *
-   * | state                                | `population.block_chunks`         | warning                     |
-   * | ------------------------------------ | --------------------------------- | --------------------------- |
-   * | consulted, holds no row              | `{ considered: 0, returned: 0 }`  | none                        |
-   * | consulted, every row attributed away | `{ considered: n, returned: 0 }`  | none                        |
-   * | the read FAILED                      | `{ considered: null, returned: null }` | `block-search-unavailable` |
-   * | no block index was consulted         | `{ considered: null, returned: null }` | none                       |
+   * | #   | state                                             | `population.block_chunks` | warning |
+   * | --- | ------------------------------------------------- | ------------------------- | ------- |
+   * | i   | consulted, holds no row                           | `{ considered: 0, returned: 0 }` | none |
+   * | ii  | consulted, every row attributed away              | `{ considered: n, returned: 0 }` | none |
+   * | iii | the read FAILED                                   | `{ considered: null, returned: null }` | `block-search-unavailable` |
+   * | iv  | no block index was consulted                      | `{ considered: null, returned: null }` | none |
+   * | v   | a rankable row the similarity read did not answer | `{ considered: n, returned: r }`, 0 < r | none |
+   *
+   * State (v) is NOT a store discard and gets no bucket of its own. The row passed attribution and
+   * was ADMITTED TO RANKING -- which is what `returned` counts, never "rows answered in `blocks`"
+   * -- and the ranking keeps only the rows the similarity statement returned, so a row removed by
+   * a write BETWEEN the candidate read and the similarity read vanishes from `blocks` while
+   * staying counted. It is not producible within a single read: nothing in one read can change
+   * the table between those two statements. It is also why `blocks` may hold fewer entries than
+   * `returned` for a second reason beyond the fixed top-K truncation.
+   *
+   * So this table is not a bijection, and the payload is not claimed to prove which of these a
+   * response came from:
+   * (i)-(iv) are what the fields above distinguish, and (v) is the one the payload cannot deny.
    *
    * `discards.block_chunks` is the partition of `considered - returned` -- `source_retracted`,
    * `unknown_key` and `vector_missing` -- and is a measured zero in the first state, never an

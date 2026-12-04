@@ -267,12 +267,15 @@ export interface BlockSearchResult {
    *         + discards.block_chunks.unknown_key
    *         + discards.block_chunks.vector_missing
    *
-   * `returned` is NOT `blocks.length`. The ranking ends in `slice(0, limit)` with the CALLER's
-   * limit, so `blocks` may hold fewer entries than `returned`: truncating a ranking is a policy
-   * decision the caller made, not a row this store discarded. Counting hits as `returned` would
-   * make the partition close at one limit and break at another, which is the defect one level
-   * down from the one this field exists to fix (`stale_entry` is always 0 on this path: a chunk
-   * row's hash is not compared with live text here, so it is reported rather than implied).
+   * `returned` is NOT `blocks.length`, for two reasons. The ranking ends in `slice(0, limit)` with
+   * the limit its caller supplies, so `blocks` may hold fewer entries than `returned`: truncating
+   * a ranking is a policy decision, not a row this store discarded. And a rankable row the
+   * similarity read does not answer -- a write landing between the two statements -- is dropped by
+   * the ranking without a bucket of its own, so `returned` counts rows ADMITTED TO RANKING, never
+   * rows answered in `blocks`. Counting hits as `returned` would make the partition close at one
+   * limit and break at another, which is the defect one level down from the one this field exists
+   * to fix (`stale_entry` is always 0 on this path: a chunk row's hash is not compared with live
+   * text here, so it is reported rather than implied).
    */
   population: StorePopulation;
 }

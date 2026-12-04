@@ -426,6 +426,29 @@ function discardsUnderUnmeasuredPopulationCase(): void {
   });
 }
 
+/**
+ * The equivalence the state table relies on, pinned so a SIXTH disappearance cannot hide.
+ *
+ * A warning-less response whose block population is unmeasured can only be the never-consulted
+ * state: every other empty-`blocks` situation either measures the store (`considered` a number)
+ * or warns. The converse -- a warning implies the nulls -- is `readFailedCase`, so this case
+ * pins the pair, not one half of it.
+ */
+function neverConsultedIsTheOnlyWarninglessNullCase(): void {
+  it("reports an unmeasured block population without a warning only when nothing was consulted", async () => {
+    const payload = await noBlockIndexPayload();
+
+    expect(populationOf(payload, "block_chunks")).toEqual({ considered: null, returned: null });
+    expect(warningCodes(payload)).not.toContain("block-search-unavailable");
+    expect(blockHits(payload)).toEqual([]);
+    // No store measured anywhere in this payload: that is what makes it the never-consulted one.
+    const populations = Object.values(
+      (payload as { population: Record<string, { considered: unknown }> }).population,
+    );
+    expect(populations.every((entry) => entry.considered === null)).toBe(true);
+  });
+}
+
 /** C2 -- the two stores this read does not own are `null`/`null`, never a measured-looking zero. */
 function unmeasuredStoresCase(): void {
   it("reports the two stores it does not own as unmeasured, beside a measured block store", async () => {
@@ -458,4 +481,5 @@ describe("search_pages block store population (S1, S5)", () => {
   neverConsultedCase();
   unmeasuredStoresCase();
   discardsUnderUnmeasuredPopulationCase();
+  neverConsultedIsTheOnlyWarninglessNullCase();
 });

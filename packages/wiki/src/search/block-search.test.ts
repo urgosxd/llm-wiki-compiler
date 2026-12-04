@@ -298,6 +298,31 @@ function partitionCase(): void {
   });
 }
 
+/**
+ * The documented meaning of `returned`, pinned against the state that could quietly redefine it.
+ *
+ * A rankable row the similarity read does not answer is dropped by the RANKING, not by a store
+ * rule, so it gets no bucket -- and it must not lower `returned` either: `returned` counts rows
+ * ADMITTED TO RANKING. A pin written as "returned is 1" would assert a fantasy and force the
+ * next writer to attribute a concurrent write to a discard reason.
+ */
+function servableRowAbsentFromSimilarityReadCase(): void {
+  it("keeps returned counting admitted rows when the similarity read omits one", async () => {
+    const handle = scriptedHandle([SERVED_CANDIDATE, candidateRow("ghost", true, true)], [SERVED_SIMILARITY]);
+
+    const result = await createBlockSearchSource(handle as never, "stack-1")
+      .search({ resolveQueryVector: async () => QUERY_VECTOR, limit: 5 });
+
+    expect(result.blocks.map((hit) => hit.sourceIdentity)).toEqual(["served"]);
+    expect(result.population).toEqual({ considered: 2, returned: 2 });
+    const reasons = result.discards.block_chunks;
+    // The partition still closes, and no bucket absorbed the row the ranking never saw.
+    expect(reasons.unknown_key + reasons.source_retracted + reasons.vector_missing)
+      .toBe((result.population.considered ?? -1) - (result.population.returned ?? -1));
+    expect(Object.values(reasons).every((count) => count === 0)).toBe(true);
+  });
+}
+
 /** S1(i) -- a store that WAS read and holds nothing: a measured zero, not an unknown. */
 function measuredZeroRowsCase(): void {
   it("reports a measured zero for a Stack that holds no block chunk", async () => {
@@ -358,6 +383,7 @@ function limitIsNotADiscardCase(): void {
 
 describe("the block read's population (S1, S2)", () => {
   partitionCase();
+  servableRowAbsentFromSimilarityReadCase();
 });
 
 describe.skipIf(!harnessReachable)("the block-path exclusion reader", () => {

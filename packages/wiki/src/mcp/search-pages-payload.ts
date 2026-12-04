@@ -35,7 +35,7 @@ import type { SelectedPageRef, SearchWarning } from "../search/retrieval.js";
 import type { SearchDiscardCounts, SearchStorePopulations } from "../utils/search-discards.js";
 import type { PageRecord } from "../pages/read.js";
 
-/** The envelope `search_pages` returns. `blocks` is ADDED beside the four existing keys. */
+/** The envelope `search_pages` returns: `blocks` and `population` are ADDED beside the original `pages`, `refs`, `warnings` and `discards`. */
 export interface SearchPagesPayload {
   /** The full page records the refs resolved to. */
   pages: PageRecord[];
