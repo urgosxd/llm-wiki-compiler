@@ -39,7 +39,9 @@ import {
   useSearchStackFixture,
 } from "../fixtures/search-embedding-corpus.js";
 import { markSourceRetracted } from "../../packages/wiki/src/dimensions/wiki/source-documents-store.js";
+import * as blockSearch from "../../packages/wiki/src/search/block-search.js";
 import { hashBlockBytes } from "../../packages/wiki/src/utils/fenced-blocks.js";
+import { NOTHING_DISCARDED } from "../fixtures/search-discard-record.js";
 
 vi.mock("../../packages/wiki/src/utils/llm.js", () => ({ callClaude: vi.fn() }));
 
@@ -226,11 +228,44 @@ function pageOnlyUnchangedCase(): void {
     expect((payload as { refs: unknown[] }).refs.map((ref) => (ref as { slug: string }).slug)).toEqual(["alpha", "beta"]);
     expect((payload as { refs: unknown[] }).refs.map((ref) => (ref as { kind: string }).kind)).toEqual(["chunk", "chunk"]);
     expect((payload as { warnings: unknown[] }).warnings).toEqual([]);
-    expect((payload as { discards: unknown }).discards).toEqual({
-      page_body: { source_retracted: 0, stale_entry: 0, unknown_key: 0, vector_missing: 0 },
-      search_index: { source_retracted: 0, stale_entry: 0, unknown_key: 0, vector_missing: 0 },
-      block_chunks: { source_retracted: 0, stale_entry: 0, unknown_key: 0, vector_missing: 0 },
+    // The canonical zero record, unchanged: three stores, four reasons, every one at zero.
+    expect((payload as { discards: unknown }).discards).toEqual(NOTHING_DISCARDED);
+  });
+}
+
+/**
+ * S1 -- a block read that FAILED is reported, not answered with silent emptiness.
+ *
+ * A failed read and an empty block store look identical on `blocks` and on the discard record: a
+ * discard is a row a rule withheld, and a failure withheld nothing because it produced no rows to
+ * classify. So the failure has to travel somewhere a client reads, or the one case it most needs
+ * to see -- "there may be blocks you are not getting" -- is the one it cannot see.
+ */
+function blockReadFailureCase(): void {
+  it("reports a failed block read in warnings, keeping blocks empty and every discard bucket", async () => {
+    const { harness, root } = fixture();
+    await seedEmbeddedCorpus(harness);
+    vi.spyOn(blockSearch, "createBlockSearchSource").mockReturnValue({
+      search: async () => {
+        throw new Error("block index unreachable");
+      },
     });
+
+    const payload = await searchPagesPayload(root, harness.stackId, "what is alpha");
+
+    // The page answer survives the failure: no rethrow, and nothing on the page side moved.
+    expect(pageSlugs(payload)).toEqual(["alpha", "beta"]);
+    expect(blockHits(payload)).toEqual([]);
+    // The record is still FULL, every bucket at zero -- a failed read classified no row.
+    expect((payload as { discards: unknown }).discards).toEqual(NOTHING_DISCARDED);
+    // So the failure rides `warnings`, naming the block search and what it cost the caller.
+    expect((payload as { warnings: unknown }).warnings).toEqual([
+      {
+        code: "block-search-unavailable",
+        message: "The fenced-block index could not be read (block index unreachable), "
+          + "so no block hit is reported beside these pages; the page results are unaffected.",
+      },
+    ]);
   });
 }
 
@@ -239,5 +274,6 @@ describe("search_pages block hits", () => {
   pageAndBlockTogetherCase();
   retractedSourceCollisionCase();
   blockBucketAlwaysPresentCase();
+  blockReadFailureCase();
   pageOnlyUnchangedCase();
 });

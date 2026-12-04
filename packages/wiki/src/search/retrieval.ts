@@ -73,12 +73,25 @@ import type { BlockHit, BlockSearchSource } from "./block-search.js";
 export type { SearchDiscardCounts } from "../utils/search-discards.js";
 
 /**
- * A warning surfaced on a search result: an embedding-degrade signal OR the
- * shared journal-health warning (`incomplete-compile` / `journal-unavailable`).
- * The two share a `{ code, message }` shape; a healthy, fully-compiled project
- * surfaces neither, so the default search warnings list stays empty.
+ * A warning surfaced on a search result: an embedding-degrade signal, the
+ * shared journal-health warning (`incomplete-compile` / `journal-unavailable`),
+ * or a block-read failure (`block-search-unavailable`). Every member shares a
+ * `{ code, message }` shape; a healthy, fully-compiled project surfaces none of
+ * them, so the default search warnings list stays empty.
  */
-export type SearchWarning = EmbeddingWarning | JournalWarning;
+export type SearchWarning = EmbeddingWarning | JournalWarning | BlockSearchWarning;
+
+/**
+ * The warning a block read that FAILED carries, so a caller can tell it from an empty answer.
+ *
+ * Its own member of {@link SearchWarning} rather than a new member of `EmbeddingWarning`: this is
+ * not an embedding signal, and a reader that branches on the embedding codes must not have to
+ * learn about the fenced-block index to stay correct.
+ */
+export interface BlockSearchWarning {
+  code: "block-search-unavailable";
+  message: string;
+}
 
 /** A selected page reference carrying its qualified identity plus derived slug. */
 export interface SelectedPageRef {
@@ -124,9 +137,15 @@ export interface SearchSelection {
   /**
    * Fenced-block hits for the same query, nearest first (S1, S2).
    *
-   * ALWAYS present, empty when the caller supplied no block source or when this Stack holds
-   * no block it may serve -- the two cases a client cannot tell apart from the field alone, so
-   * `discards.block_chunks` is what says which of them happened.
+   * ALWAYS present, and empty in three different situations: the caller supplied no block source,
+   * this Stack holds no block it may serve, or the block read itself FAILED.
+   *
+   * `discards.block_chunks` separates the first two from a read that dropped rows: it counts what
+   * a rule withheld, at zero when nothing was withheld -- a measured zero, never an absent key.
+   * It does NOT distinguish those from a FAILED read, and cannot: a failure classified no row, so
+   * its bucket is zero as well. A failure is reported in `warnings` under
+   * `block-search-unavailable`, which names the block read and says no block hit is being
+   * reported.
    *
    * These are NOT pages: a block's identity is `(source, contentHash, occurrence, chunkIndex)`
    * and its `kind`/`lang` say what it is, which is what lets a model tell a `ts` snippet from a
@@ -307,9 +326,36 @@ async function withBlockHits(
   try {
     const ranked = await source.search({ resolveQueryVector: async (dimensions) => await queryVectors.get(dimensions), limit: BLOCK_TOP_K });
     return { ...pages, blocks: ranked.blocks, discards: mergeSearchDiscards(pages.discards, ranked.discards) };
-  } catch {
-    return { ...pages, blocks: [] };
+  } catch (err) {
+    // A read that FAILED is not a read that matched nothing, and the discard record cannot say so:
+    // a discard is a row a rule withheld, while a failure produced no rows to classify, so every
+    // bucket is zero either way. So the failure rides `warnings` -- the channel a degrade signal
+    // already uses -- and the block half stays empty rather than failing the page answer.
+    return { ...pages, blocks: [], warnings: [...pages.warnings, blockSearchWarning(detailOf(err))] };
   }
+}
+
+/**
+ * The warning one failed block read carries.
+ *
+ * The message names the cause (the failure's own text), the loss (no block hit is reported) and
+ * what survived (the page results), because the two things a caller must decide from it are "can
+ * I trust this answer" and "is it worth retrying".
+ *
+ * @param detail - The failure's own message.
+ * @returns The warning the selection appends.
+ */
+function blockSearchWarning(detail: string): BlockSearchWarning {
+  return {
+    code: "block-search-unavailable",
+    message: `The fenced-block index could not be read (${detail}), `
+      + "so no block hit is reported beside these pages; the page results are unaffected.",
+  };
+}
+
+/** The text of a caught error, for a warning that must say what went wrong. */
+function detailOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 /** Outcome of the v3 selection: ordered refs plus the ids dropped for staleness. */
