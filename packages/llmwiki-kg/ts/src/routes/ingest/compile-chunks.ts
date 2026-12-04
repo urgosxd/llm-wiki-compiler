@@ -110,7 +110,7 @@ import {
   extractGraphFromChunks,
   synthesizeEntityDescriptions,
 } from "../../core/extraction.js";
-import { defaultOntology } from "../../core/default_ontology.js";
+import { defaultOntology, withDefaultVocabulary } from "../../core/default_ontology.js";
 import { normalizeCatalogName } from "../../core/catalog/names.js";
 import { graphChangeFromCompile } from "../../core/contradiction/changeset.js";
 import { lintCompile } from "../../core/lint/compile-lint.js";
@@ -146,7 +146,7 @@ import type { ExtractionContract, ExtractionOptions, ExtractionOutcome } from ".
 import { deriveIdentityKey } from "../../core/identity/key.js";
 import { resolveIdentities } from "../../core/identity/resolve.js";
 import type { KnownIdentity } from "../../core/identity/types.js";
-import { validateOntology } from "../../core/ontology.js";
+import { readStackOntology } from "../../core/stack_ontology.js";
 import type { Ontology } from "../../core/ontology.js";
 import {
   consolidateEntityRows,
@@ -570,8 +570,9 @@ function extractionOptions(params: IngestParams): ExtractionOptions {
  * @throws {OntologyError} When the stored value is present but not a valid declaration.
  */
 function ontologyArgument(stored: unknown): Ontology {
-  if (stored === null || stored === undefined) return defaultOntology();
-  return validateOntology(stored);
+  // The floor is applied HERE and not in the reader: the reader answers "what is stored"
+  // and the linters read that answer, while admission is this boundary's question.
+  return withDefaultVocabulary(readStackOntology(stored) ?? defaultOntology());
 }
 
 /**

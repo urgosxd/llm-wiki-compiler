@@ -86,9 +86,10 @@ import { validateOntology, type Ontology } from "./ontology.js";
  * The block's writer does not travel through the parser, so nothing folds that kind
  * for it, and this list is the allowlist an unconfigured Stack is enforced against —
  * a type absent from it is stored `rejected` with reason `UNKNOWN_ENTITY_TYPE`
- * (`ontology.ts:599-601`) however storable the row is. Declaring the two kinds is
- * therefore what admits a block entity at all, and it is a CODE-LEVEL default: no
- * DDL, no migration (S4).
+ * (`ontology.ts:599-601`) however storable the row is. This list is a FLOOR under
+ * every Stack, not only under one that declared nothing: {@link withDefaultVocabulary}
+ * merges it into a declaration, so a declared ontology narrows the vocabulary instead
+ * of replacing it. It is a CODE-LEVEL default: no DDL, no migration (S4).
  *
  * The spelling is upper case because `isEntityTypeAllowed` compares literally —
  * `required.includes(type)` at `ontology.ts:556`, no folding of any kind — so the
@@ -253,4 +254,33 @@ export function defaultOntology(): Ontology {
       ranges: [...constraint.ranges],
     })),
   });
+}
+
+/**
+ * Widens an ontology's vocabulary with the default entity types.
+ *
+ * The default list is a FLOOR under a declaration, never a replacement: a Stack that
+ * declares its own ontology still admits every default type, and keeps the hierarchy,
+ * relationship types and constraints it declared. Only the vocabulary moves, so a
+ * declared subtype edge, a pair constraint or an acyclicity axiom is untouched.
+ *
+ * Why a merge rather than a fallback: `CODE` and `DIAGRAM` are the two entity types a
+ * captured fenced block can carry, and the block's own writer does not travel through
+ * the parser, so nothing else can admit them for a Stack that declared a narrower
+ * list. Without this, `resolveOntology` rejected every block entity of a configured
+ * Stack with `UNKNOWN_ENTITY_TYPE` -- silently, because the row is still storable and
+ * nothing throws.
+ *
+ * Declared types keep their declaration order and the missing defaults are appended,
+ * so the vocabulary advertised to a model stays the one the human wrote, with the
+ * floor after it.
+ *
+ * @param ontology - The resolved ontology, declared or default.
+ * @returns The same object when it already lists every default, otherwise a copy with
+ *   the missing defaults appended to `entityTypes`.
+ */
+export function withDefaultVocabulary(ontology: Ontology): Ontology {
+  const missing = DEFAULT_ENTITY_TYPES.filter((type) => !ontology.entityTypes.includes(type));
+  if (missing.length === 0) return ontology;
+  return { ...ontology, entityTypes: [...ontology.entityTypes, ...missing] };
 }

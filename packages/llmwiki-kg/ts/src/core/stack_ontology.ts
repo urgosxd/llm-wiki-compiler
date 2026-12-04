@@ -22,6 +22,12 @@
  * and the boundary that knows a Stack exists decides what a missing declaration
  * means.
  *
+ * A declaration that IS present is returned VERBATIM, and the default vocabulary is
+ * merged in by the admission boundaries instead (`withDefaultVocabulary`). The split is
+ * deliberate: a merge here would also reach the type linters, which would then report
+ * every default type as a declared-but-unused type — attributing to a human a
+ * declaration they never made.
+ *
  * ## What this module does, and what it does not
  *
  * The job here is the conversion between the column and an `Ontology`:
@@ -98,7 +104,11 @@ export interface StoredOntology {
  *
  * @param stored - The raw column value: null, undefined, or a stored declaration.
  * @returns `undefined` when unset — meaning the oracle behaves as it always has —
- *   or the validated ontology when a declaration is present.
+ *   or the validated ontology, verbatim as declared. The default vocabulary is NOT
+ *   merged here (see `withDefaultVocabulary`): this reader answers "what is stored",
+ *   and the admission boundaries are what answer "what is enforced". Merging here
+ *   would also make the type linters report every default type as a declared-but-unused
+ *   type, which is a claim about a human's intent that no one made.
  * @throws {OntologyError} When a declaration is present but malformed. Failing
  *   loudly beats silently admitting everything the model emits, which is what a
  *   swallowed validation error would amount to.

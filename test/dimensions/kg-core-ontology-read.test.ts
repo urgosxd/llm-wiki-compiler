@@ -167,10 +167,17 @@ describe("kg dimension ontology wiring", () => {
     );
   });
 
-  it("passes the Stack's stored declaration as the third argument", async () => {
+  it("passes the Stack's stored declaration as the third argument, floor included", async () => {
     await build(async () => ONTOLOGY).prepare(INPUT);
 
-    expect(extractGraphFromChunks).toHaveBeenCalledWith(expect.anything(), "demo", ONTOLOGY);
+    expect(extractGraphFromChunks).toHaveBeenCalledWith(
+      expect.anything(),
+      "demo",
+      expect.objectContaining({
+        entityTypes: expect.arrayContaining(["COMPANY", "CODE", "DIAGRAM"]),
+        relationshipTypes: ["SUPPLIES"],
+      }),
+    );
   });
 
   it("reads the declaration for the dimension's own Stack", async () => {
@@ -223,7 +230,15 @@ describe("kg dimension ontology wiring", () => {
     }).prepare(INPUT);
 
     expect(loadOntology).not.toHaveBeenCalled();
-    expect(extractGraphFromChunks).toHaveBeenCalledWith(expect.anything(), "demo", explicit);
+    // The override wins as the SOURCE, but it is a Stack too: the floor is merged
+    // into it, so an override that omits `CODE`/`DIAGRAM` cannot reject block entities.
+    expect(extractGraphFromChunks).toHaveBeenCalledWith(
+      expect.anything(),
+      "demo",
+      expect.objectContaining({
+        entityTypes: expect.arrayContaining(["COMPANY", "CODE", "DIAGRAM"]),
+      }),
+    );
   });
 });
 
@@ -254,7 +269,7 @@ describe("kg dimension default ontology source", () => {
     expect(extractGraphFromChunks).toHaveBeenCalledWith(
       expect.anything(),
       "demo",
-      expect.objectContaining({ entityTypes: ["COMPANY"] }),
+      expect.objectContaining({ entityTypes: expect.arrayContaining(["COMPANY"]) }),
     );
   });
 });

@@ -125,7 +125,10 @@ describe("kg dimension with a declared ontology", () => {
       describeEmbeddingBackend: () => undefined,
     }).prepare(INPUT);
 
-    expect(extractGraphFromChunks).toHaveBeenCalledWith([CHUNK], "demo", ONTOLOGY);
+    // `ONTOLOGY` is never handed over verbatim: the default floor is merged at admission.
+    expect(extractGraphFromChunks.mock.calls[0]?.[2]).toMatchObject({
+      entityTypes: expect.arrayContaining(["COMPANY", "PERSON", "CODE", "DIAGRAM"]),
+    });
   });
 
   it("reports rejections in the commit summary instead of hiding them", async () => {

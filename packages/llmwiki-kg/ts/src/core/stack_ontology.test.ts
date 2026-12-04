@@ -17,6 +17,8 @@
 
 import { describe, expect, it } from "vitest";
 
+import { admitStandaloneEntities, validateOntology } from "./ontology.js";
+import { withDefaultVocabulary } from "./default_ontology.js";
 import { readStackOntology, toStoredOntology } from "./stack_ontology.js";
 
 /** A Stack row carrying a declaration. */
@@ -78,6 +80,42 @@ describe("toStoredOntology", () => {
     const read = readStackOntology(stored);
     expect(read?.entityTypes).toEqual(["ORGANIZATION", "COMPANY"]);
     expect(read?.subtypes).toEqual([{ child: "COMPANY", parent: "ORGANIZATION" }]);
+  });
+});
+
+/**
+ * The default vocabulary is a FLOOR under a declaration, never a replacement.
+ *
+ * The merge belongs to ADMISSION, not to the reader: `readStackOntology` answers "what is
+ * stored" and the type linters read that answer, so merging there would report every
+ * default type as a declared-but-unused type -- attributing to a human a declaration they
+ * never made. The admission boundaries (`resolveOntology` in the kg dimension,
+ * `ontologyArgument` in the HTTP ingest) apply this before they enforce.
+ *
+ * The control type matters as much as the admitted one: a merge that widened the allowlist
+ * to "anything" would pass the first assertion and destroy the point of declaring a
+ * vocabulary at all.
+ */
+describe("withDefaultVocabulary", () => {
+  it("merges the defaults under a declaration and leaves its hierarchy untouched", () => {
+    const ontology = withDefaultVocabulary(validateOntology(STORED));
+    expect(ontology.entityTypes).toEqual(
+      expect.arrayContaining(["ORGANIZATION", "COMPANY", "CODE", "DIAGRAM"]),
+    );
+    expect(ontology.subtypes).toEqual([{ child: "COMPANY", parent: "ORGANIZATION" }]);
+    expect(ontology.relationshipTypes).toEqual(["SUPPLIES"]);
+  });
+
+  it("admits a block kind the declaration never listed and still refuses an undeclared type", () => {
+    const ontology = withDefaultVocabulary(validateOntology(STORED));
+    const admitted = admitStandaloneEntities(
+      [
+        { name: "flow", type: "DIAGRAM" },
+        { name: "yacht", type: "BOAT" },
+      ],
+      ontology,
+    );
+    expect(admitted.map((entity) => entity.type)).toEqual(["DIAGRAM"]);
   });
 });
 

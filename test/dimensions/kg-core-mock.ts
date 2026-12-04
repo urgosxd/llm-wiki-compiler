@@ -37,6 +37,10 @@ export function prepareCoreExports(core: CoreModule, databaseUrl: string) {
       GATEWAY_API_KEY: "",
     } as const,
     readStackOntology: core.readStackOntology,
+    // The floor the reader merges into a declaration. Forwarded for the same reason as the
+    // reader itself: the dimension reaches it through the BARREL, and a factory that omitted
+    // it would answer `undefined` at access time instead of failing at the type level.
+    withDefaultVocabulary: core.withDefaultVocabulary,
     // The reader that supplies it. Forwarded because the dimension reaches it
     // through the BARREL: a factory that omitted it would hand the dimension an
     // undefined function and fail at runtime, not at the type level.

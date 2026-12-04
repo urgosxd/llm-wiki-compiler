@@ -82,6 +82,7 @@ export { loadStoredOntology } from "./ontology-store.js";
 // declared nothing", and the two answers are deliberately different.
 export {
   defaultOntology,
+  withDefaultVocabulary,
   DEFAULT_ENTITY_TYPES,
   DEFAULT_RELATIONSHIP_TYPES,
 } from "./core/default_ontology.js";

@@ -101,6 +101,7 @@ import {
   refusalForFindings,
   splitText,
   withChatBackend,
+  withDefaultVocabulary,
   withEmbeddingBackend,
   type ChunkResult,
   type ChatBackendDescriptor,
@@ -420,10 +421,14 @@ export interface KgDimensionOptions {
  * @throws {OntologyError} When the stored declaration is present but invalid.
  */
 async function resolveOntology(options: KgDimensionOptions): Promise<Ontology> {
-  if (options.ontology !== undefined) return options.ontology;
+  // The default vocabulary is a FLOOR under whatever this Stack resolved, override
+  // included: an ontology that omits `CODE`/`DIAGRAM` would reject every block entity,
+  // and it would do so silently, since the row is still storable. The floor belongs to
+  // ADMISSION, which is why `readStackOntology` stays verbatim and the merge is here.
+  if (options.ontology !== undefined) return withDefaultVocabulary(options.ontology);
   const load = options.loadOntology ?? loadStoredOntology;
   const stored = await load(options.stackId, options.databaseUrl);
-  return readStackOntology(stored) ?? defaultOntology();
+  return withDefaultVocabulary(readStackOntology(stored) ?? defaultOntology());
 }
 
 /**

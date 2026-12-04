@@ -120,16 +120,24 @@ async function send(
 const scratch = await mkdtemp(join(tmpdir(), "kg-verdict-disagreement-"));
 
 /** The declaration the first compile runs under: it admits the whole document. */
-const DECLARATION_BEFORE = { entityTypes: ["COMPANY", "PERSON"], relationshipTypes: ["EMPLOYS"] };
+const DECLARATION_BEFORE = { entityTypes: ["SUPPLIER", "PERSON"], relationshipTypes: ["EMPLOYS"] };
 
 /** The same declaration with the verb REMOVED, so only the edge's verdict can flip. */
 const DECLARATION_WITHOUT_THE_VERB = {
-  entityTypes: ["COMPANY", "PERSON"],
+  entityTypes: ["SUPPLIER", "PERSON"],
   relationshipTypes: ["WORKS_AT"],
 };
 
 /** The same declaration with the subject's TYPE removed, so only an entity verdict can flip. */
-const DECLARATION_WITHOUT_COMPANY = { entityTypes: ["PERSON"], relationshipTypes: ["EMPLOYS"] };
+/**
+ * The same declaration with the subject's TYPE removed, so only an entity verdict can flip.
+ *
+ * `SUPPLIER` and deliberately NOT `COMPANY`: the default vocabulary is a FLOOR merged into
+ * every declaration (L4 of `odd/tasks/fenced-block-kg-entities.md`), so no declaration can
+ * exclude a default type — a declaration naming `PERSON` alone still admits `COMPANY`. Only a
+ * type outside the defaults can actually leave an allowlist, which is what this case needs.
+ */
+const DECLARATION_WITHOUT_SUPPLIER = { entityTypes: ["PERSON"], relationshipTypes: ["EMPLOYS"] };
 
 /** The document text, unchanged across every compile this file runs. */
 const BODY = "Acme employs Ada.";
@@ -137,7 +145,7 @@ const BODY = "Acme employs Ada.";
 /** The one triplet the stubbed model answers with, every time it is asked. */
 const TRIPLETS = [
   {
-    subject: { name: "Acme", type: "COMPANY" },
+    subject: { name: "Acme", type: "SUPPLIER" },
     relation: { type: "EMPLOYS" },
     object: { name: "Ada", type: "PERSON" },
   },
@@ -361,8 +369,8 @@ async function pinTheEntityTableIsCounted(): Promise<void> {
   const before = await theEntityRow(run.stackId, "Acme");
   expect([before.verdict, before.reason]).toEqual(["accepted", null]);
 
-  // `COMPANY` leaves the allowlist, so the subject is refused while `Ada` (PERSON) is not.
-  await patchOntology(run.stackId, DECLARATION_WITHOUT_COMPANY);
+  // `SUPPLIER` leaves the allowlist, so the subject is refused while `Ada` (PERSON) is not.
+  await patchOntology(run.stackId, DECLARATION_WITHOUT_SUPPLIER);
   await compile(run, false);
 
   // HALF ONE: the stored acceptance stands, still with no reason and no offending type.
