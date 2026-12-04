@@ -4,16 +4,20 @@
  *
  * ## The state this exists for
  *
- * Capture runs in exactly one place: `saveSourceDocument` captures on the SAME transaction that
- * writes the source row (`packages/wiki/src/dimensions/wiki/source-documents-store.ts:311`). So
- * every document ingested before that line existed holds `fenced_blocks_captured_at = NULL` and
- * zero block rows -- and the read surfaces report it honestly as NOT VERIFIED. Honest, and useless
- * for history: a block retrieval over a pre-existing document returns nothing, and a NULL marker
- * cannot be told apart from "the body held no fence".
+ * Capture is decided in one function, `saveSourceDocument`
+ * (`packages/wiki/src/dimensions/wiki/source-documents-store.ts`), and always on the SAME
+ * transaction that writes the source row. A document ingested before capture existed holds
+ * `fenced_blocks_captured_at = NULL` and zero block rows -- and the read surfaces report it
+ * honestly as NOT VERIFIED. Honest, and useless for history: a block retrieval over a pre-existing
+ * document returns nothing, and a NULL marker cannot be told apart from "the body held no fence".
  *
- * This script closes that gap for the rows that already exist. It is the SAME measurement, run
- * later: it selects the sources whose marker is NULL and hands each one to the existing
- * `captureSourceBlocks`, which owns extraction, occurrence assignment, and the marker stamp.
+ * The NULL marker is the whole condition, and re-ingest clears it too: `saveSourceDocument` also
+ * captures on the identical-bytes path, through the `reportUnchanged` it delegates that path to,
+ * so a source whose bytes never change is measured the moment it is ingested again. This script is
+ * for the rows that already exist and no ingest has reached yet. Both are the SAME measurement,
+ * handed to the existing `captureSourceBlocks`, which owns extraction, occurrence assignment, and
+ * the marker stamp -- and both leave a STAMPED marker alone, because zero block rows under a stamp
+ * is a MEASURED zero rather than an unread body.
  *
  * ## Deterministic and provider-free, by construction
  *
