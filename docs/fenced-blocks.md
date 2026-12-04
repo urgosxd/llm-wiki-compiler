@@ -228,18 +228,24 @@ The seam has to be where the source bytes exist.
 
 ## The decided seam: capture on the source markdown
 
-Capture happens on the SOURCE markdown, inside the ingest transaction that writes the
+Capture happens on the SOURCE markdown, inside the ingest transaction that decides the
 source row:
 
 `packages/wiki/src/services/ingest/document.ts:76` `buildDocument` (returns at `:96`) →
-`packages/wiki/src/dimensions/wiki/source-documents-store.ts:257` `saveSourceDocument`
-(joins the caller's transaction at `:267`, inserts at `:288`) →
+`packages/wiki/src/dimensions/wiki/source-documents-store.ts` `saveSourceDocument`
+(joins the caller's transaction, inserts the row for a changed source) →
 `wiki.source_documents.content` (`packages/wiki/src/dimensions/wiki/schema.sql:291`),
 written intact.
 
 That site is upstream of both chunkers **by construction**: the stored source body is the
 text both chunkers' inputs are derived from, so nothing has altered it yet. Capture stores
 the bytes and changes no text — the document written is the document written today.
+
+**Capture is not a side effect of the write.** An ingest of bytes the source row already
+holds writes no source text, and it still runs capture in that same transaction when the
+row's capture marker is `null` — see "The historical absence is attributed" below, where
+the marker is the license. A stamped marker is never re-captured: those bytes were
+measured, and an unchanged re-ingest has nothing new to measure.
 
 **Phase 1 captures at ONE site.** The second chunker,
 `packages/llmwiki-kg/ts/src/core/chunking.ts` (`splitText`, `:262`), is **not hooked**: a
@@ -364,18 +370,25 @@ whole block.
 Decision: a deterministic, provider-free, idempotent **backfill** over the existing
 `wiki.source_documents.content`, plus a **capture marker** on the source row.
 
-The consequence of capture only at `saveSourceDocument` is plain: every document ingested
-before this branch would show zero blocks, and an empty store is then indistinguishable
-from "there are no blocks". **That state is not accepted.** The marker separates the two
-states:
+Without the marker or the backfill, every document ingested before capture shipped would
+show zero blocks, and an empty store is then indistinguishable from "there are no
+blocks". **That state is not accepted.** The marker separates the two states, and it is
+what licenses a capture where nothing else changes:
 
-- marker `null` → **not captured yet** (unverified, nothing claimed);
-- marker set with zero rows → **a measured zero**.
+- marker `null` → **not captured yet** (unverified, nothing claimed) — an ingest of these
+  same bytes captures, inside the transaction it already has;
+- marker set with zero rows → **a measured zero** — left alone by every later re-ingest,
+  because there is nothing left to measure.
+
+Re-ingesting a source with unchanged bytes is therefore enough to repair it: the row keeps
+its `content`, `content_hash` and `changed_at`, and only the marker is newly stamped. The
+backfill below stays available, and it is no longer the only way to close the gap — it is
+the remedy for the sources no re-ingest will reach.
 
 Publication is a count query over those states, kept **separate and never summed**. With
 the marker as `wiki.source_documents.fenced_blocks_captured_at` (`timestamptz null`,
-`packages/wiki/src/dimensions/wiki/schema.sql:323`, written by the backfill task), the
-reference figure is:
+`packages/wiki/src/dimensions/wiki/schema.sql:323`, stamped by capture itself — the save
+path and the backfill alike), the reference figure is:
 
 ```sql
 select
