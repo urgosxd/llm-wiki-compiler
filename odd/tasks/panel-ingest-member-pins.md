@@ -109,3 +109,21 @@ authored changed lines across four commits on `test/panel-ingest-member-pins`, a
 fixture and this document; no production file is touched. The follow-up named in L5 (pin
 `lint.byDimension[].skippedReason` against a payload whose dimensions all carry a skip decision) is the
 next unit and does not belong to this slice.
+
+L7 — Correction unit: the fixture's `declaredAt` numbers were WRONG and every one was re-derived
+mechanically with `grep -n` against `odd/tasks/agentdocumentor-wire-answers.md` at
+`6b2803fce0f4e1393c369b66ddf8e105138b7fe3`. The shift, as independent verification established and the
+greps confirm: `:61` is the D1 table header and `:62` its `| --- |` separator, so the nine member rows are
+`:63-71` (verdict 63, findingsByThreat 64, findingCount 65, untieredCount 66, blocked 67, byDimension 68,
+findingsByDimension 69, unstampedCount 70, lintRuns 71); the three page members are named together on the
+`findingsByDimension` row (`:69`); the `LintRun` superset statement carrying `dimension`/`scope`/`outcome`
+is `:202`, and `:210` is a `---` rule; their `dimensions[]` element `{ name, status, reason }` is `:158`.
+The exclusion block's citations were shifted by the same amounts and were corrected with it —
+`steps` `:72`/`:198`, `omittedQuestions` `:83`, per-dimension `untieredCount` `:84`, `endedAt`/`durationMs`
+`:186`/`:202`, `dimensions[].reason` `:158` — comments only, no path added or removed (20 stay 20), and
+provenance `lineRange` is now `63-72, 83-84, 156-158, 178, 186, 202`. No test asserts a `declaredAt`
+against the document, and the test the verifier recommended is REFUSED: `AGENTS.md` forbids a test, gate or
+CI check that fails because a document drifted, is uncited, miscited or short of a count. Commit: the
+`fix(test): correct the fixture's second-hand declarations to the lines that carry them` commit whose only
+content is this correction and this Log entry; no sha is written into this sentence because a commit cannot
+name itself (the convention stated at `odd/tasks/agentdocumentor-wire-answers.md:20`).

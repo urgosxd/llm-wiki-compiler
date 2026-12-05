@@ -27,20 +27,21 @@
  * These are transcribed positions that are NOT part of our payload shape or NOT assertable, and
  * none of them is to be implemented:
  *
- *   - `lint.steps` (`:69`, `:206`) — the panel's mirror declares no `steps` member at all.
+ *   - `lint.steps` (`:72`, `:198`) — the panel's mirror declares no `steps` member at all.
  *   - `lint.steps[].reason` (`:156`) — same: no `steps` position exists there to carry it.
- *   - `lint.omittedQuestions` (`:207`) — "absent there".
- *   - `lint.byDimension[].untieredCount` (`:205`) — their type does not declare it.
+ *   - `lint.omittedQuestions` (`:83`) — "absent there".
+ *   - `lint.byDimension[].untieredCount` (`:84`) — their type does not declare it.
  *   - `lint.byDimension[].skippedReason` (`:157`) — DECLARED BY THE PANEL, but we publish it only on a
  *     bucket with no findings whose report says the dimension was skipped (`run.ts:395-409`), so a
  *     one-payload presence pin cannot assert it on every entry. The value-set problem there is the
  *     panel's three-value union (§1.4), not a missing member. Follow-up
  *     (`odd/tasks/panel-ingest-member-pins.md`, L5): pin it against a payload whose dimensions ALL
  *     carry a skip decision.
- *   - `lint.lintRuns[].endedAt`, `lint.lintRuns[].durationMs` (`:210`) — optional on both sides, so
- *     presence is not assertable.
- *   - `dimensions[].reason` (`:168`, `:174`) — the quoting document records OUR side as
- *     "not established", so it is not known to be part of our payload shape.
+ *   - `lint.lintRuns[].endedAt`, `lint.lintRuns[].durationMs` (`:186`, `:202`) — optional on both
+ *     sides, so presence is not assertable.
+ *   - `dimensions[].reason` (`:158`) — the quoting document records OUR side as "not established", so
+ *     it is not known to be part of our payload shape. (`:170` states that the correspondence is not
+ *     claimed at all.)
  *
  * ## This transcript names one member v0 cannot pin, and it is not presented as complete
  *
@@ -61,34 +62,40 @@ export interface PanelIngestMember {
 /**
  * The panel's declared ingest-job members, exactly as the quoting document names them.
  *
- * `lint` is the one range rather than a line: `:58-69` is the nine-member table whose rows ARE
- * lint's members, and the job-level position they sit at is `job.lint` (`:361`).
+ * Every `declaredAt` below was re-derived MECHANICALLY — `grep -n` for the member token against
+ * `odd/tasks/agentdocumentor-wire-answers.md` at `6b2803fce0f4e1393c369b66ddf8e105138b7fe3` — after
+ * independent verification rejected an earlier set whose numbers were shifted. `lint` is the one
+ * range rather than a line: the D1 table's nine member rows are `:63-71` (`:61` is its header, `:62`
+ * its `| --- |` separator) and those rows ARE lint's members; the container itself is named as
+ * `job.lint` at `:363`.
  */
 export const PANEL_INGEST_MEMBERS: readonly PanelIngestMember[] = [
-  { path: "lint", declaredAt: "58-69" },
-  { path: "lint.verdict", declaredAt: "60" },
-  { path: "lint.findingsByThreat", declaredAt: "61" },
-  { path: "lint.findingCount", declaredAt: "62" },
-  { path: "lint.untieredCount", declaredAt: "63" },
-  { path: "lint.blocked", declaredAt: "64" },
-  { path: "lint.byDimension", declaredAt: "65" },
-  { path: "lint.findingsByDimension", declaredAt: "66" },
-  { path: "lint.unstampedCount", declaredAt: "67" },
-  { path: "lint.lintRuns", declaredAt: "68" },
-  { path: "lint.findingsByDimension[].findings", declaredAt: "66" },
-  { path: "lint.findingsByDimension[].truncated", declaredAt: "66" },
-  { path: "lint.findingsByDimension[].omittedCount", declaredAt: "66" },
-  { path: "lint.lintRuns[].dimension", declaredAt: "210" },
-  { path: "lint.lintRuns[].scope", declaredAt: "210" },
-  { path: "lint.lintRuns[].outcome", declaredAt: "210" },
+  { path: "lint", declaredAt: "63-71" },
+  { path: "lint.verdict", declaredAt: "63" },
+  { path: "lint.findingsByThreat", declaredAt: "64" },
+  { path: "lint.findingCount", declaredAt: "65" },
+  { path: "lint.untieredCount", declaredAt: "66" },
+  { path: "lint.blocked", declaredAt: "67" },
+  { path: "lint.byDimension", declaredAt: "68" },
+  { path: "lint.findingsByDimension", declaredAt: "69" },
+  { path: "lint.unstampedCount", declaredAt: "70" },
+  { path: "lint.lintRuns", declaredAt: "71" },
+  // The page's three members are named together on the `findingsByDimension` row itself.
+  { path: "lint.findingsByDimension[].findings", declaredAt: "69" },
+  { path: "lint.findingsByDimension[].truncated", declaredAt: "69" },
+  { path: "lint.findingsByDimension[].omittedCount", declaredAt: "69" },
+  { path: "lint.lintRuns[].dimension", declaredAt: "202" },
+  { path: "lint.lintRuns[].scope", declaredAt: "202" },
+  { path: "lint.lintRuns[].outcome", declaredAt: "202" },
   // `:178`'s prose compares `DimensionMeasurement` with `DimensionMeasurementRecord`. BOTH names
   // carry "Dimension", so the paragraph describes the PER-DIMENSION record and the earlier
   // lint-level spelling was a transcription error on the Lead's side, corrected here. This is a fix
   // to the transcription, not a new member: `measurement` is on every `byDimension[]` entry.
   { path: "lint.byDimension[].measurement", declaredAt: "178" },
-  { path: "dimensions", declaredAt: "168" },
-  { path: "dimensions[].name", declaredAt: "168" },
-  { path: "dimensions[].status", declaredAt: "168" },
+  // One line carries all three: their `dimensions[]` element, `{ name, status, reason }`.
+  { path: "dimensions", declaredAt: "158" },
+  { path: "dimensions[].name", declaredAt: "158" },
+  { path: "dimensions[].status", declaredAt: "158" },
 ];
 
 /**
@@ -101,7 +108,7 @@ export const PANEL_INGEST_MEMBERS: readonly PanelIngestMember[] = [
  */
 export const PANEL_INGEST_MEMBERS_PROVENANCE = {
   sourcePath: "odd/tasks/agentdocumentor-wire-answers.md",
-  lineRange: "58-69, 156-167, 168, 178, 206-211",
+  lineRange: "63-72, 83-84, 156-158, 178, 186, 202",
   panelRevision: "second-hand via odd/tasks/agentdocumentor-wire-answers.md@6b2803fce0f4e1393c369b66ddf8e105138b7fe3",
   transcription: "second-hand",
 } as const;
