@@ -71,7 +71,7 @@ The question is not "do our two declarations match". It is: **for a row written 
 | 9 | `lintRuns` | optional, `readonly LintRun[]` — `lintRuns` on `JobLintState` and `LintRun`, both same file | optional, `readonly LintRun[]` — `:753`, `LintRun` `:650-669` | AGREE — their type is a **superset** (see 1.7) |
 | 10 | `steps` | optional, via the `JobLintSteps` base — `steps` on `JobLintSteps` in `packages/wiki/src/services/ingest/jobs/types.ts`, with `JobLintState extends JobLintSteps` in the same file | **no member named `steps` exists anywhere in the file** | **THEY CANNOT DECLARE IT** — criterion (a) |
 
-**Re-verification at `6593b1dc`: thirteen stale line numbers in this table, twenty-four across the whole document — and no claim changed.** Counted mechanically rather than estimated: this document carried thirty-five distinct `types.ts` coordinates, eleven of them still resolve at `6593b1dc`, and the other twenty-four do not. Every one of those twenty-four was correct at `6d3a8339`; they moved because the file grew above them, not because a claim was wrong. So the anchors below are restated by CONSTRUCT — a `path:line` into a living file is a coordinate with an expiry date, not an anchor.
+**Re-verification at `6593b1dc`: thirteen stale line numbers in this table, twenty-four across the whole document — and no claim changed.** Counted mechanically rather than estimated: this document carried thirty-five distinct `types.ts` coordinates, eleven of them still resolve at `6593b1dc`, and the other twenty-four do not. Of those twenty-four, **twenty-three were correct at `6d3a8339`** and moved because the file grew above them, not because a claim was wrong. The twenty-fourth is the artifact's own `x-source` pointer, recorded as corrected in §1.2 — not a coordinate this document leans on — and it was **wrong rather than stale**: at `6d3a8339` it held a member of a different interface (`reported` on `JobContradictionLists`), not the declaration it claimed. So the anchors below are restated by CONSTRUCT — a `path:line` into a living file is a coordinate with an expiry date, not an anchor.
 
 The five this document leans on hardest, re-measured at `6593b1dc` in this checkout: `JobLintState` at `types.ts:979`; `untieredCount` on `JobLintState` at `types.ts:1040`; `steps` on `JobLintSteps` at `types.ts:929`; `omittedQuestions` on `JobContradictionLists` at `types.ts:663`; `IngestJob` at `types.ts:1373`. **`IngestJob` is measured here only to fix where it lives — it was never cited by line in this document**, so that construct had nothing to re-anchor, and this document names it rather than pointing at it.
 
@@ -81,7 +81,7 @@ The five this document leans on hardest, re-measured at `6593b1dc` in this check
 
 **The scope of that re-verification, so it is not read for more than it is:** it covers OUR side only — `packages/wiki/src/services/ingest/jobs/types.ts` at `6593b1dc`, read here. Their `d68b6e0` blob belongs to another repository that is not present in this checkout, so their-side anchors stand exactly as the audit recorded them and were **not** re-measured.
 
-**A number survives below only in two stamped places, and never as an anchor.** In this note it is a measurement quoted at `6593b1dc`; in the evidence index it is a `6d3a8339` reading, kept as history. **The body prose carries no coordinate at all** — it names the construct and the file, because a construct survives the file growing and a line does not.
+**A number survives below only in two stamped places, and never as an anchor.** In this note it is a measurement quoted at `6593b1dc`; in the evidence index it is a `6d3a8339` reading, kept as history. **Outside those two places the body carries no `types.ts` coordinate** — it names the construct and the file, because a construct survives the file growing and a line does not — **and the `run.ts` sites are anchored the same way, with no `run.ts` coordinate left anywhere in this document.** Both halves are measured predicates, not style: `grep -c 'types\.ts:[0-9]'` over the file excluding this note and the evidence index returns `0`, and `grep -c 'run\.ts:[0-9]'` over the whole file returns `0`. **This document does still carry coordinates into other files and into test files** — the audit's readings, kept as recorded; this pass did not re-measure them.
 
 ## The two questions the nine-member list implies
 
@@ -112,10 +112,10 @@ So **our type cannot describe our own stored payload**, and `docs/openapi/ingest
 | site | what it does | class |
 | --- | --- | --- |
 | `packages/wiki/src/services/ingest/jobs/lint-findings.ts:79,83,88` | the fold itself: local accumulator, returned unconditionally at `:88` | **not a record read** — never faces absence |
-| `packages/wiki/src/services/ingest/jobs/run.ts:442` | destructures `findingsByThreatOf(findings)` into `{counts, untieredCount}` | **unreachable for historical rows** — the value comes from a same-process fold (`lint-findings.ts:77-88`), never from storage |
-| `packages/wiki/src/services/ingest/jobs/run.ts:446` | writes it into the per-dimension state | write, not a read |
-| `packages/wiki/src/services/ingest/jobs/run.ts:575` | destructures `findingsByThreatOf(stamped)` | **unreachable for historical rows** — same fold, same reason |
-| `packages/wiki/src/services/ingest/jobs/run.ts:589` | writes it into the job lint state | write, not a read |
+| the `findingsByThreatOf(findings)` destructure in `packages/wiki/src/services/ingest/jobs/run.ts` | destructures `findingsByThreatOf(findings)` into `{counts, untieredCount}` | **unreachable for historical rows** — the value comes from a same-process fold (`lint-findings.ts:77-88`), never from storage |
+| the `untieredCount` write into the per-dimension state, same file | writes it into the per-dimension state | write, not a read |
+| the `findingsByThreatOf(stamped)` destructure, same file | destructures `findingsByThreatOf(stamped)` | **unreachable for historical rows** — same fold, same reason |
+| the `untieredCount` write into the job lint state, same file | writes it into the job lint state | write, not a read |
 
 **Cost, measured**: **0 production sites read `untieredCount` from a record; 0 sites need a substitute, so optionality launders nothing.** The only consumers of a stored record's value are tests (`test/services/ingest-job-untiered-findings.test.ts:78-82,115,124,148-152`; `packages/api/src/host/ingest-job-kg-polarity.test.ts:331`; `packages/api/src/host/ingest-kg-compile-corpus.test.ts:344`), and they read records they build. This is a measurement over the directories named above, not a proof of absence of a site outside them.
 
@@ -136,20 +136,20 @@ Three further notes:
 
 ## 1.3 `unstampedCount`: two live meanings, and a named window
 
-`packages/wiki/src/services/ingest/jobs/run.ts:600` withholds the member when it is zero:
+At `6d3a8339` the aggregator in `packages/wiki/src/services/ingest/jobs/run.ts` withheld the member when it was zero:
 
 ```ts
 ...(unstampedCount === 0 ? {} : { unstampedCount }),
 ```
 
-Observed, not inferred: four settled-record assertions in `test/services/ingest-job-lint-by-dimension.test.ts` (`:210`, `:269`, `:402`, `:471`) each assert `expect(lint).not.toHaveProperty("unstampedCount")`, and all four pass. No settled record carrying `unstampedCount: 1` was observed; every such literal in the tree is a hand-built copy (`:248-257`) or a unit assertion on the fold's return value.
+**Measured at `6593b1dc`: that arithmetic is gone from the tree.** `92cffbfc` ("fix(lint): always emit unstampedCount") replaced it with an unconditional write, so the aggregator emits `unstampedCount` on every record it assembles, `0` included — and the four settled-record assertions this paragraph used to cite now assert the opposite, `expect(lint).toHaveProperty("unstampedCount", 0)`, at `test/services/ingest-job-lint-by-dimension.test.ts` `:211`, `:270`, `:403` and `:472`. **So every statement below in this section that describes a withheld zero describes rows written before `92cffbfc`, not the producer at `6593b1dc`** — which also means the `<cutover sha>` placeholder has a candidate commit to carry; an edit this citation fix deliberately does not make. A settled record carrying `unstampedCount: 1` is now an ordinary shape rather than an unobserved one: the suite builds exactly that at `test/services/ingest-job-lint-by-dimension.test.ts:169`.
 
 So on our wire an absent `unstampedCount` has, today, **two live meanings**:
 
 1. a row written before 2026-11-29 (introduced in `aa6fc0b4`) — permanent, UNKNOWN;
-2. a settled record written by the current build whose measured value is **0** — a measurement, withheld.
+2. a settled record written by a build before `92cffbfc` whose measured value was **0** — a measurement, withheld; historical, because the producer at `6593b1dc` emits the member unconditionally.
 
-Both arrive as `undefined`. A fix is dispatched to emit it unconditionally; the type stays optional, so optionality keeps meaning *historical absence* and nothing else. **The window, and it is permanent for rows inside it:**
+Both arrive as `undefined`. **The fix landed as `92cffbfc`**, and it emits the member unconditionally; the type stays optional, so optionality keeps meaning *historical absence* for rows written before the cutover, and nothing else. **The window, and it is permanent for rows inside it:**
 
 > absence before `<cutover sha>` is ambiguous between "not yet computed" and "measured zero and withheld"; after `<cutover sha>` it means historical absence only.
 
@@ -245,7 +245,7 @@ Direction cannot be inferred from shape, and the two directions need **opposite 
 
 ## `lint.steps[k]`
 
-Our step is a union over four arms (`JobLintStep` in `packages/wiki/src/services/ingest/jobs/types.ts`); the skip reason is `"compile-failed" | "dimension-skipped"` (`JobLintSkipReason`, same file). Produced through the reporter: `pendiente` at `dimension-lint.ts:45`, `running` at `:53`, `complete` at `:59` — three arms — while `no-ejecutado` is written by the same file's `skipped()` at `:63-64`, with the reason chosen at the call sites `run.ts:762` (`compile-failed`) and `run.ts:764` (`dimension-skipped`). **Three arms in the producer, the fourth assembled at those two call sites** — which matters because it is the producer of the very states this section certifies.
+Our step is a union over four arms (`JobLintStep` in `packages/wiki/src/services/ingest/jobs/types.ts`); the skip reason is `"compile-failed" | "dimension-skipped"` (`JobLintSkipReason`, same file). Produced through the reporter: `pendiente` at `dimension-lint.ts:45`, `running` at `:53`, `complete` at `:59` — three arms — while `no-ejecutado` is written by the same file's `skipped()` at `:63-64`, with the reason chosen at two call sites in `packages/wiki/src/services/ingest/jobs/run.ts`: one passing `compile-failed`, the other `dimension-skipped`. **Three arms in the producer, the fourth assembled at those two call sites** — which matters because it is the producer of the very states this section certifies.
 
 | arm | pinned? | by what |
 | --- | --- | --- |
@@ -338,12 +338,12 @@ with `SETTLED_INGEST` (`:61`) = `["succeeded", "unchanged", "failed"]`. **Two me
 
 ## What is written at settle
 
-The settle path assembles the lint state and writes it whole: `settledLintOf` (`run.ts:259-266`) — returned shapes are `{ lint: { steps } }` at `:264` and `{ lint: { ...lint, steps } }` at `:265` — and the settle call is `settleIngestFromResult(...)` at `run.ts:806-808`.
+The settle path assembles the lint state and writes it whole: `settledLintOf` in `packages/wiki/src/services/ingest/jobs/run.ts` — its returned shapes are `{ lint: { steps } }` and `{ lint: { ...lint, steps } }` — and the settle call is `settleIngestFromResult(...)`, in the same file.
 
 **Can a count arrive late?** On a settled record written by this build, no — and the distinction that matters is *when the reader looks*:
 
 - **Before settle** the record is readable (that is why `pendiente` and `running` exist in the wire at all), and a count can legitimately be absent. The window is **from the record's creation until the settle**, and what fills it is **the settle itself**, which replaces the entire `lint` member. Evidence for the window: `test/services/ingest-job-per-dimension-steps.test.ts:177-185` shows a live pending step carries no `byDimension` counts.
-- **After settle** every count is present for records written by this build: `findingCount`, `untieredCount` and `blocked` on `JobLintState` in `packages/wiki/src/services/ingest/jobs/types.ts` are required and written in the settle, and `byDimension` / `findingsByDimension` / `steps` / `lintRuns` are optional-but-always-written by this path. **The exception is `unstampedCount`, withheld at zero (1.3).**
+- **After settle** every count is present for records written by this build: `findingCount`, `untieredCount` and `blocked` on `JobLintState` in `packages/wiki/src/services/ingest/jobs/types.ts` are required and written in the settle, and `byDimension` / `findingsByDimension` / `steps` / `lintRuns` are optional-but-always-written by this path. **The exception is `unstampedCount`, which rows written before `92cffbfc` could withhold at a measured zero (1.3).**
 - No code was found that writes these members *after* the settle call. That is a **search result across the directories named in 1.2, not a proof of absence.**
 
 **What a panel may read as settled:** the verdict, the totals that are present, the per-dimension map, the step map, and the pages — read through the presence rules below. Nothing else.
@@ -360,7 +360,7 @@ The settle path assembles the lint state and writes it whole: `settledLintOf` (`
 
 1. **Old row** — written before the member existed. Permanent. Means **UNKNOWN**. For `untieredCount`: before 2026-11-30 (`456d832a`). For `unstampedCount`: before 2026-11-29 (`aa6fc0b4`).
 2. **Not yet computed** — temporary; bounded by settle; filled by the settle.
-3. **A writer that withheld a measured zero** — our producer does this for `unstampedCount` at `run.ts:600`; absence then means **0**, not UNKNOWN.
+3. **A writer that withheld a measured zero** — builds before `92cffbfc` did this for `unstampedCount`; on rows they wrote, absence means **0**, not UNKNOWN. The producer at `6593b1dc` emits it unconditionally.
 
 Arms 2 and 3 arrive as the same `undefined` and demand opposite renderings, and **the type does not distinguish them**. That is the honest answer: optionality alone cannot tell you which arm you are in. What distinguishes them is *when the record was written* relative to the cutover (1.3), which is why the cutover must be named.
 
@@ -384,7 +384,7 @@ Arms 2 and 3 arrive as the same `undefined` and demand opposite renderings, and 
 Two consequences, both load-bearing:
 
 - **`omittedCount` names two different members in two different scopes** — one on a findings page, one on a contradiction list. They are not comparable and must not be summed.
-- **The job-level aggregate is never to be recomposed from the dimensions.** Our own comment on the aggregate says it plainly: each dimension reports its own untiered count, and adding the dimensions up would answer a number the wire never published — and would make the aggregate's own invariant unfalsifiable. **A reader may not arithmeticize across these scopes**: two numbers from different scopes are not comparable, not subtractable and not a sum. The one invariant that does hold is stated with its members: `Σ findingsByThreat.values + untieredCount === findingCount` **within a single record's own scope** — stated on `findingsByThreat` for the per-dimension record and on `findingsByThreat` for the job level, in `packages/wiki/src/services/ingest/jobs/types.ts`.
+- **The job-level aggregate is never to be recomposed from the dimensions.** Our own comment on the aggregate says it plainly: each dimension reports its own untiered count, and adding the dimensions up would answer a number the wire never published — and would make the aggregate's own invariant unfalsifiable. **A reader may not arithmeticize across these scopes**: two numbers from different scopes are not comparable, not subtractable and not a sum. The one invariant that does hold is stated with its members: `Σ findingsByThreat.values + untieredCount === findingCount` **within a single record's own scope** — stated in the declaration comment on `untieredCount` for the per-dimension record and in the declaration comment on `findingCount` for the job level, both in `packages/wiki/src/services/ingest/jobs/types.ts` (verified at `6593b1dc` by reading the two comment blocks: the per-dimension statement sits above the `untieredCount` member, the job-level one above `findingCount`).
 
 ---
 
@@ -435,7 +435,7 @@ A deferred defect without a lifting condition is a freeze in reverse: a provisio
 | # | defect | whose | lifts when | what changes in the rendering |
 | --- | --- | --- | --- | --- |
 | 1 | `untieredCount` required on `JobLintState` (`packages/wiki/src/services/ingest/jobs/types.ts`) while pre-2026-11-30 rows lack it; the artifact requires it too (`:1833`) | **ours** | **DECIDED (Option A)**: the declaration becomes optional with the writer-side comment "optional on read, always present on write since `456d832a`"; the production edit is a separate unit | nothing rendered; absence becomes expressible and must render as UNKNOWN, never 0 |
-| 2 | `unstampedCount` withheld at a measured zero (`run.ts:600`) | **ours** | the dispatched unit emits it unconditionally; cutover named | absence stops meaning two things; a total naming the field is computable again |
+| 2 | `unstampedCount` withheld at a measured zero, on records written before `92cffbfc` | **ours** | the dispatched unit **landed as `92cffbfc`** and emits it unconditionally; **the cutover is still not named in this document**, and naming it is the edit this row asks for | absence stops meaning two things from the cutover on; inside the window it stays ambiguous, and both arrive as `undefined` |
 | 3 | an unguarded consumer of a possibly-absent bucket map blanked the panel (`TypeError … reading 'HIGH'`) — **a failure our key-presence rule prevented, not a live defect** | **theirs** — the failure is a consumer's, and our rule makes such a payload legal | **closed**: the state comes from `readJobLint` (`IngestJobView.tsx:952-958`, identical at `d68b6e0`), with the rule stated at `:939-951` | nothing rendered. **Durable half: a guard present is not a guard required** — the trigger is a legal payload, so only the guarded read closes it, whether or not we stop emitting |
 | 4 | **WITHDRAWN — reclassified as TOLERANCE (type width), not a defect.** It was registered as "our `byDimension[k].skippedReason` emits `not-in-route`, a value outside their accepted `DimensionLintSkipReason`" (`:591`, three values). Measured: the value is unreachable on the ingest route, because `INGEST_DIMENSIONS` equals `KNOWN_DIMENSIONS` (§1.4), so nothing can be emitted at that position that their union rejects | **nobody's** — a wider shared vocabulary is not a defect on a route that cannot reach the extra value | **never, while the two lists stay equal** — the condition, not a date: if `INGEST_DIMENSIONS` and `KNOWN_DIMENSIONS` stop being equal, the fourth value becomes reachable at that position and this reopens as DRIFT for whoever widened the route | none. The runtime fallback at `IngestJobView.tsx:1986` stays correct and is no longer load-bearing; the value itself is still reachable through `compileReportOf` in `packages/api/src/host/compile-report.ts` |
 | 5 | their mirror has no `steps` and no `omittedQuestions` | **theirs** | their types declare them | those two surfaces cannot be drawn at all until then — D2's certification does not reach them |
@@ -461,10 +461,10 @@ The index and the body disagree in **both directions**: it carries supporting an
 - `:392-542` `DimensionLintState` (`findingCount` `:393`, `findingsByThreat` `:394`, `untieredCount` `:422`, `:437` the `skippedReason` comment naming `not-in-route`, `measurement` `:510`, `blocked` `:517`, `skippedReason` `:518`, `contradictions` `:541`)
 - `JobContradictionLists` (`omittedCount`, `omittedQuestions`) · `JobContradictionState`
 - `DimensionFindingsPage` · `DimensionMeasurement` · `JobLintSkipReason` · `JobLintStep` · `JobLintSteps` (`steps`, optional there)
-- `JobLintState` (`verdict`, `findingsByThreat`, the aggregate invariant stated on `findingsByThreat`, `findingCount`, the `untieredCount` declaration comment, `untieredCount`, `blocked`, `byDimension`, `findingsByDimension`, `unstampedCount`, `lintRuns`) — declared `extends JobLintSteps`
-- `:405` the per-record invariant as stated on the per-dimension record
+- `JobLintState` (`verdict`, `findingsByThreat`, the job-level invariant stated in the comment on `findingCount`, `findingCount`, the `untieredCount` declaration comment, `untieredCount`, `blocked`, `byDimension`, `findingsByDimension`, `unstampedCount`, `lintRuns`) — declared `extends JobLintSteps`
+- the per-dimension invariant, stated in the comment on `untieredCount`
 - `:1209-1228` `LintRun` · `dimensions/outcome.ts:55` `DimensionSkipReason` · `:69` `DimensionNotMeasuredReason` · `:78-83` `DimensionNotMeasured`
-- `services/ingest/jobs/dimension-lint.ts:44-64` step producers · `services/ingest/jobs/run.ts:440-446`, `:574-589` count assembly · `:259-266` `settledLintOf` (`:264`, `:265`) · `:806-808` settle call · `:600` `unstampedCount` withheld · `:762`, `:764` skip reasons
+- `services/ingest/jobs/dimension-lint.ts:44-64` step producers · `services/ingest/jobs/run.ts`: the two `findingsByThreatOf` count destructures and the writes they feed, `settledLintOf` and its two returned shapes, the `settleIngestFromResult` call, the `unstampedCount` withholding (at `6d3a8339`; unconditional since `92cffbfc`), and the two `dimensionLint.skipped` call sites
 - `services/ingest/jobs/lint-findings.ts:77-88` `findingsByThreatOf` · `:151` `MAX_FINDINGS_PER_DIMENSION` · `services/ingest/jobs/registry.ts:61` `SETTLED_INGEST`, `:76-82` `isSettled`
 - `docs/openapi/ingest.openapi.json:1829-1835` required array (`untieredCount` at `:1833`) · `:1874-1885` member descriptions · `:1882` the old-row rule · `:1883-1884` the `x-source` pointer, **corrected at `432d4b31`**: it cites `untieredCount` on `JobLintState` with `x-source-anchor` `readonly untieredCount: number;`, where it previously pointed at a line that no longer held the declaration
 
