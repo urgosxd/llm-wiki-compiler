@@ -47,6 +47,7 @@ import { readFile } from "node:fs/promises";
 import { LockBusyError } from "@repo/wiki/utils-lock";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IngestBlockedByThreat } from "../../../wiki/src/dimensions/coordinator.js";
+import ingestWeb from "../../../wiki/src/ingest/web.js";
 import type { FindingRemediation } from "../../../wiki/src/linter/remediation.js";
 import type { LintResult } from "../../../wiki/src/linter/types.js";
 import { findAcceptance } from "../../../wiki/src/services/resolution/acceptance-store.js";
@@ -147,6 +148,62 @@ describe("the two pre-existing throw branches are unchanged (PRESERVE)", () => {
       const failed = await postIngest(context);
       expect(failed.status).toBe(500);
       expect(errorEnvelopeOf(failed.body)).toEqual({ code: "internal_error", message: "boom" });
+    });
+  }, 30_000);
+});
+
+/** A capability secret that exists only in this file. */
+const CAPABILITY_SECRET = "probe-secret-do-not-use";
+
+/** The shape the capability route serves: an id, a secret and a filename. */
+const CAPABILITY_URL = `https://docs.example.test/documents/e6d20161/${CAPABILITY_SECRET}/report.md`;
+
+/**
+ * The error `ingestWeb` really throws for a capability URL whose body will not extract.
+ *
+ * The throw site is what this case measures, so the error is not written by hand: one stubbed
+ * response drives the real module, and the spy is restored before the host is started so no
+ * other request in the case sees it.
+ *
+ * @param url - The capability URL the extraction fails on.
+ * @returns The thrown error, as the route will receive it.
+ */
+async function capabilityUrlExtractionError(url: string): Promise<Error> {
+  const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    new Response("<html><body></body></html>", {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    }),
+  );
+  try {
+    await ingestWeb(url);
+  } catch (error) {
+    if (error instanceof Error) return error;
+    throw error;
+  } finally {
+    spy.mockRestore();
+  }
+  throw new Error("the extraction was expected to fail, and it resolved");
+}
+
+describe("a capability URL never reaches the wire (S1, S3)", () => {
+  it("answers 500 internal_error without the secret, still naming host and reason", async () => {
+    block.error = await capabilityUrlExtractionError(CAPABILITY_URL);
+
+    await withHost(async (context) => {
+      const res = await context.send(`/api/ingest?stackId=${context.stackId}`, { source: CAPABILITY_URL });
+      const raw = await res.clone().text();
+      const envelope = errorEnvelopeOf(await bodyOf(res));
+      const message = envelope.message ?? "";
+
+      expect(res.status).toBe(500);
+      expect(envelope.code).toBe("internal_error");
+      expect(raw).not.toContain(CAPABILITY_SECRET);
+      // Still diagnosable: the host, the placeholder for the opaque segments, and the reason.
+      expect(message).not.toContain(CAPABILITY_SECRET);
+      expect(message).toContain("docs.example.test");
+      expect(message).toContain("<redacted>");
+      expect(message).toContain("Could not extract readable content");
     });
   }, 30_000);
 });
