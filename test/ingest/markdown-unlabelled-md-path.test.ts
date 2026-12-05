@@ -39,6 +39,15 @@
  * content from <url>"). Both fail and write no rows, so nothing was lost -- but the error
  * a caller sees is part of the behaviour, and an unrequested change to it is a regression.
  * The T8 cases pin the baseline message; the line-ending case pins what the rule exists for.
+ *
+ * ## T9: the two shapes the tables left out
+ *
+ * The empty-body table named three of the four combinations the rule reads -- both content
+ * labels for an EMPTY body, and only the unlabelled one for a WHITESPACE-only body. The
+ * missing cell is the one T8's predicate is symmetric across, so it is pinned rather than
+ * assumed (`carriesContent`'s `body.trim() !== ""` cannot tell the two labels apart). And the
+ * rule lowercases the path's extension; nothing pinned that an upper-case `.MD` is the same
+ * document, which a refactor comparing the raw path would silently break.
  */
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
@@ -238,6 +247,17 @@ describe("T7: a markdown document whose response does not label it", () => {
       });
     });
   });
+
+  it.skipIf(!harnessReachable)("stores an upper-case .MD path with NO Content-Type byte-faithfully", async () => {
+    await withStack(async (harness, root) => {
+      // `extname(...).toLowerCase()` is what makes this the same document as `/notes.md`. A
+      // refactor that compared the path as received would answer `false` here and collapse
+      // the body through Readability, and no other case in this file would notice.
+      await inServed({ body: DOC }, "/NOTES.MD", async (url) => {
+        await expectStoredAsServed(harness, root, url);
+      });
+    });
+  });
 });
 
 /**
@@ -263,6 +283,7 @@ const EMPTY_BODIES: ReadonlyArray<readonly [string, string, string | undefined]>
   ["an empty body with NO Content-Type", "", undefined],
   ["an empty body served as application/octet-stream", "", "application/octet-stream"],
   ["a whitespace-only body with NO Content-Type", " \n\t\n", undefined],
+  ["a whitespace-only body served as application/octet-stream", " \n\t\n", "application/octet-stream"],
 ];
 
 describe("T8: a body with no content keeps the pre-T7 extraction failure", () => {
