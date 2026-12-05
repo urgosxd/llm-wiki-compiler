@@ -99,3 +99,40 @@ describe("an unparseable body quotes a redacted URL", () => {
     expect(message).toBe("Could not extract readable content from https://example.test/empty.md");
   });
 });
+
+/**
+ * The shapes in which the credential IS the last named path segment.
+ *
+ * Keeping the basename unconditionally leaked all three: the capability route is external, so
+ * a token can be a lone segment, the last of a short path, or the last before a trailing slash
+ * that the segment split filters away. `POST /api/ingest` accepts any URL string, so each of
+ * these is reachable from a caller.
+ */
+const CREDENTIAL_AS_FINAL_SEGMENT: ReadonlyArray<readonly [string, string]> = [
+  ["a single-segment path", `https://docs.example.test/${SECRET}`],
+  ["a short capability path", `https://docs.example.test/s/${SECRET}`],
+  ["a capability path with a trailing slash", `https://docs.example.test/documents/e6d20161/${SECRET}/`],
+];
+
+describe("a credential in the final path segment is dropped too", () => {
+  for (const [label, url] of CREDENTIAL_AS_FINAL_SEGMENT) {
+    it(`drops the secret from the fetch failure on ${label}`, async () => {
+      serveOnce(503, "", "text/html");
+
+      const message = await rejectionMessage(ingestWeb(url));
+
+      expect(message).not.toContain(SECRET);
+      expect(message).toContain("Failed to fetch https://docs.example.test/");
+      expect(message).toContain("HTTP 503");
+    });
+
+    it(`drops the secret from the extraction failure on ${label}`, async () => {
+      serveOnce(200, "<html><body></body></html>", "text/html");
+
+      const message = await rejectionMessage(ingestWeb(url));
+
+      expect(message).not.toContain(SECRET);
+      expect(message).toContain("Could not extract readable content from https://docs.example.test/");
+    });
+  }
+});

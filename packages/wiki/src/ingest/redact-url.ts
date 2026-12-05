@@ -11,26 +11,37 @@
  * credential it had just been given, and every OTHER consumer of that message (the host's error
  * log, the failure reason stored on a job record) received it too.
  *
- * ## The rule, and why it is this rule
+ * ## The rule
  *
- * Keep the scheme and host. Keep the LAST path segment, which is the filename. Replace EVERY
- * earlier path segment with the fixed literal `<redacted>`. Drop the query string and the
- * fragment entirely.
+ * Keep the scheme and host; userinfo, query string and fragment are dropped entirely. In the
+ * path, a segment is quoted verbatim ONLY when it is the FINAL segment AND carries an extension
+ * from {@link QUOTABLE_PATH_EXTENSIONS} -- the text/markdown set. Every other segment, including
+ * a final segment with no extension or with an extension outside that set, becomes the fixed
+ * literal `<redacted>`.
  *
- * The reason no segment can be treated as safe by inspection: THIS REPOSITORY DOES NOT DEFINE,
- * MINT OR DOCUMENT THE CAPABILITY ROUTE. `/documents/<id>/<secret>/<file>` is somebody else's
- * URL grammar, handed to the compiler as a source string, so no segment can be identified as the
- * secret by position, by name or by entropy -- guessing by length or randomness is exactly the
- * unsound rule that leaks the token on the day it is short. The only path segment this code
- * INTERPRETS is the filename: `titleFromUrlPath` (and `servedAsMarkdown`, which reads the same
- * pathname's extension) reads the basename and nothing else, and that is why the basename is the
- * one segment that carries no credential. Every earlier segment is opaque to this module, so
- * every earlier segment must be assumed to carry one.
+ * Why the earlier version of this rule was wrong, and why this one is not: it kept the last path
+ * segment unconditionally, on the theory that the basename is the one segment that cannot carry
+ * the credential. That theory is simply false. The credential can BE the last named segment --
+ * `/s/<secret>`, `/<secret>`, and `/documents/<id>/<secret>/` (where the trailing slash is a
+ * separator that the segment split filters away) all returned it, and `POST /api/ingest` accepts
+ * any URL string, so every one of those shapes was reachable.
  *
- * The query string and the fragment go because nothing in this module reads them and they are
- * the other documented place a token lives (`?token=...`). A placeholder is used rather than
- * deletion so the reader can still see how deep the path was: `<redacted>/<redacted>/<file>`
- * says the document was nested, where a collapsed path would not.
+ * What makes an extension-bearing basename safe to show is not its position but what this code
+ * DOES with it: a filename with a known text extension is the thing `titleFromUrlPath` reads and
+ * the thing `servedAsMarkdown` classifies, and it is the only path content diagnosis needs. A
+ * segment with nothing this module interprets is opaque, and an opaque segment must be assumed to
+ * carry a credential.
+ *
+ * ## Residual limits, stated rather than hidden
+ *
+ * - The HOST is kept because diagnosis requires it: "which source failed" is unanswerable without
+ *   it. A credential embedded in the host (or in a subdomain) is outside this guard's scope.
+ * - A credential that itself ends in a text extension (`/s/<secret>.md`) is indistinguishable
+ *   from a filename by this rule, and is shown. No rule that preserves the filename can avoid
+ *   that, and no segment can be classified as a credential by position, name or entropy: the
+ *   capability route is external -- this repository does not define, mint or document it -- so
+ *   guessing by length or randomness is exactly the unsound rule that leaks on the day the token
+ *   is short.
  *
  * ## Why this runs where the message is BUILT, not at the HTTP boundary
  *
@@ -46,6 +57,8 @@
  * never the raw input, which may BE the credential.
  */
 
+import { extname } from "node:path";
+
 /** The literal that stands in for every path segment this module cannot vouch for. */
 const REDACTED_SEGMENT = "<redacted>";
 
@@ -56,10 +69,22 @@ const UNPARSEABLE_URL = "<unparseable-url>";
 const PATH_SEPARATOR = "/";
 
 /**
+ * The extensions a final path segment must carry to be quoted verbatim.
+ *
+ * A MIRROR of `MARKDOWN_PATH_EXTENSIONS` in `./web.ts`, which stays the source of truth: that set
+ * is what `servedAsMarkdown` decides a markdown-by-path body with. It is mirrored, not imported,
+ * because `web.ts` imports THIS module and an import back would be a cycle -- and because
+ * redaction must not depend on another module's load order. If the set in `web.ts` ever grows,
+ * this constant has to grow with it.
+ */
+const QUOTABLE_PATH_EXTENSIONS: ReadonlySet<string> = new Set([".md", ".markdown"]);
+
+/**
  * Is this a path segment with something in it?
  *
  * A URL pathname carries the `/` that leads each segment, so `split` produces an empty first
- * element, and a trailing slash produces an empty last one. Neither is a segment the URL named.
+ * element, and a trailing slash produces an empty last one. Neither is a segment the URL named --
+ * and treating the trailing one as "the filename" is one of the ways the old rule leaked.
  *
  * @param segment - One `split` result of the pathname.
  * @returns True when the segment carries a name.
@@ -69,13 +94,27 @@ function namedSegment(segment: string): boolean {
 }
 
 /**
+ * Is this segment a filename this module would read as text?
+ *
+ * The extension is lowercased before the lookup, mirroring `servedAsMarkdown`, which does the
+ * same to the same path: `/NOTES.MD` is a markdown document there, so it is quotable here.
+ *
+ * @param segment - One named path segment.
+ * @returns True when the segment carries an extension from the quotable set.
+ */
+function isQuotableFilename(segment: string): boolean {
+  return QUOTABLE_PATH_EXTENSIONS.has(extname(segment).toLowerCase());
+}
+
+/**
  * Rewrite a URL so it can be quoted in a diagnostic without returning its credential.
  *
- * See the file header for the rule and its justification. Never throws.
+ * See the file header for the rule, its justification and its residual limits. Never throws.
  *
  * @param url - The URL as received, possibly carrying a capability secret.
- * @returns `scheme://host` with every path segment before the filename replaced by
- *   `<redacted>`, no query and no fragment; or a fixed string when `url` does not parse.
+ * @returns `scheme://host` with every path segment replaced by `<redacted>` except a final
+ *   segment that carries a known text/markdown extension; no userinfo, query or fragment; or a
+ *   fixed string when `url` does not parse.
  */
 export function redactUrl(url: string): string {
   let parsed: URL;
@@ -86,9 +125,10 @@ export function redactUrl(url: string): string {
   }
   const origin = `${parsed.protocol}${PATH_SEPARATOR}${PATH_SEPARATOR}${parsed.host}`;
   const segments = parsed.pathname.split(PATH_SEPARATOR).filter(namedSegment);
-  const filename = segments.at(-1);
   // No segment at all is a host with no path: there is nothing in it to hide or to keep.
-  if (filename === undefined) return origin;
-  const opaque = segments.slice(0, -1).map(() => REDACTED_SEGMENT);
-  return [origin, ...opaque, filename].join(PATH_SEPARATOR);
+  if (segments.length === 0) return origin;
+  const last = segments.at(-1) ?? "";
+  const quoted = isQuotableFilename(last) ? [last] : [];
+  const opaque = segments.slice(0, segments.length - quoted.length).map(() => REDACTED_SEGMENT);
+  return [origin, ...opaque, ...quoted].join(PATH_SEPARATOR);
 }
