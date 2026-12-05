@@ -133,9 +133,9 @@ export function measureFreshness(
   const compared = pages
     .filter((page) => pageDirectoryOf(page) === "concepts")
     .map((page) => judgePage(page, snapshot))
-    // `fresh` and `stale` are the only two answers the HASH COMPARISON gives; `orphaned`
-    // and `unverified` mean the page was never compared, so neither belongs in either
-    // number.
+    // `fresh` and `stale` are the only answers the HASH COMPARISON gives; `orphaned`,
+    // `unverified` and `unowned` mean the page was never compared, so none belongs in
+    // either number — `unowned` being "no owner recorded", not "never owned".
     .filter((judged) => judged.status === "fresh" || judged.status === "stale");
   const items = compared
     .filter((judged) => judged.status === "stale")

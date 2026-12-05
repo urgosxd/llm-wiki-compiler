@@ -310,9 +310,10 @@ function buildCounts(
  *
  * Typed entity pages go through the SAME computation rather than being handed a
  * default: source ownership is recorded only for default concepts, so a typed
- * page finds no owners and lands on `unverified` by the path `classify` already
- * documents — while still picking up the `contradicted`/`archived` frontmatter
- * signals if it declares them.
+ * page finds no owners and lands on `unowned` — the snapshot records no owning
+ * source for it, and keeps no record of a retracted owner — by the path `classify`
+ * already documents, while still picking up the
+ * `contradicted`/`archived` frontmatter signals if it declares them.
  */
 function attachFreshness<T extends ViewerPage>(page: T, snapshot: FreshnessSnapshot): T {
   return {
