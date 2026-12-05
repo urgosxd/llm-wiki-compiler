@@ -1317,7 +1317,7 @@ see **Claiming** below).
 | --- | --- | --- |
 | `sources[].documentId` | string | `stack_documents.id` — one entry per document ROW, so a single identity naming two rows is two entries |
 | `sources[].storagePath` | string | `stack_documents.storage_path` **verbatim**: exactly the string `DELETE /stacks/:stackId/sources/:identity` requires. Never recomposed from a base URL, never URL-encoded, never trimmed |
-| `sources[].sourceIdentity` | string or `null` | the wiki ledger's `source_identity`; `null` when this row has no ledger entry |
+| `sources[].sourceIdentity` | string or `null` | the wiki ledger's `source_identity`; `null` when this row has no ledger entry. This is the document's `source`: **secret-bearing**, stored verbatim because identity requires it, so it must not appear in logs, error messages, dumps, exports, document titles, or any UI surface — a diagnostic that must identify a source names the Stack and the document, not the string |
 | `sources[].state` | `"live"`, `"retracted"`, or `null` | the ledger's state; `null` when this row has no ledger entry |
 
 **Two families, and which one has which.** `storage_path` has two writers, and they store different
