@@ -126,3 +126,29 @@ L6. Acceptance verification (`accept-md-html-guard`) closed two gaps AFTER the f
     extension at all, so S1's own `.html` example was unpinned; a `.html` path served
     `text/html` now has its own pin (prose stored, no `<h1>`, row exists). Both pins are
     negative by construction and neither changes the rule, the error or the guard.
+S11. The two refusals coexist, and their reach order is pinned in both directions. Mine
+    decides on the response HEADER before the body is read (`packages/wiki/src/ingest/
+    web.ts:296` calls `refuseMarkdownPathServedAsHtml`, `:297` is `response.text()`); the
+    sibling's inspects the BODY afterwards, inside `servedAsMarkdown` (`web.ts:190` branch
+    -> `web.ts:192` `if (opensAsHtmlDocument(body)) throw new MarkdownHtmlMismatchError(
+    mediaType);`, predicate defined at `web.ts:144`, error name `MarkdownHtmlMismatchError`
+    from `web.ts:96`). Pin A holds mine's direction: a `.md` path served `text/html` whose
+    body opens `<!doctype html` -- the sibling's predicate is satisfiable for that body --
+    throws MY error and stores zero rows. Pin B holds the sibling's: a `.md` path served
+    `text/markdown` with a doctype body throws `MarkdownHtmlMismatchError` and explicitly
+    NOT mine. Both pins assert behaviour that exists only after the merge; neither is a
+    RED-then-GREEN pin of this unit's rule.
+L7. `main` moved to `bb9acab3` (the doctype guard `fe611861`, through
+    `b5da6695 Merge branch 'main' into fix/doctype-under-markdown-header`); `origin/main`
+    was still `6593b1dc` and did NOT contain `fe611861` (`git merge-base --is-ancestor
+    fe611861 origin/main` -> 1, local `main` -> 0), so local `main` was merged: it is the
+    ref that contains `bb9acab3`. Pre-merge HEAD `fabb966d`; clean merge by 'ort', no
+    conflicts, merge commit `61f99dd8`. Measured after the merge: my call site is still
+    `web.ts:296` with `response.text()` at `:297`, so the header race is unchanged, and the
+    sibling's throw is `web.ts:192` inside the markdown-declaration branch. Both coexistence
+    pins pass: Pin A (`text/html` + doctype body) throws `MarkdownPathServedAsHtmlError` with
+    zero rows; Pin B (`text/markdown` + doctype body) throws `MarkdownHtmlMismatchError` and
+    not mine. `redact-url.ts` and `api-resolutions.ts` are unchanged since `aed5e361` (empty
+    `git diff --stat`). The sibling's own suite
+    `test/ingest/markdown-html-doctype-mismatch.test.ts` is still green (12 passed) with my
+    predicate in the tree.
