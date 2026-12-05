@@ -39,12 +39,12 @@ Every S below quotes the Manager verbatim; the Log carries the assignment verbat
 
 - T1 — Baseline measurement: ownerless/total pages and pre-change retrieval count (S6, S7) — route: worker — commit: n/a (measurement folded into L8)
 - T2 — Classify a page with no owning source as the new state (S1, S3) — route: worker — commit: 3104004d
-- T3 — Pin the retraction path's actual value (S5b) and enumerate every retract/remove path (S5c) — route: worker — commit: the commit carrying this line (a commit cannot record its own sha; the goldens half is `9d68c171`)
+- T3 — Pin the retraction path's actual value (S5b) and enumerate every retract/remove path (S5c) — route: worker — commit: dd946401 (goldens half: `9d68c171`)
 - T4 — Publish the count separately on every count surface (S2, S3) — route: worker — commit: 8ee0ac7d
 - T4b — Carry the count through the two thin re-projections that re-list the count keys, so the wire stops trimming it (`/api/pages`, `/api/health`) (S2, S3) — route: worker — commit: 7a51324b
 - T5 — Retrieval-invariance pin and post-change measurement (S4, S6) — route: worker — commit: 83717b9b
-- T6 — Docs and gates (S1-S7) — route: worker — commit: the commit carrying this line (a commit cannot record its own sha)
-- T7 — Record the S7 measurement and close the ledger, then fix the three stale comments and pin the census against a per-page recompute (S7) — route: worker — commit: recorded by the next commit (a commit cannot record its own sha; this line lands in commit A, the comment and census fixes in commit B)
+- T6 — Docs and gates (S1-S7) — route: worker — commit: 598dd64c
+- T7 — Record the S7 measurement and close the ledger, then fix the three stale comments and pin the census against a per-page recompute (S7) — route: worker — commit: 3213b9dd (measurement and ledger), b6255e47 (three stale comments and the census pin)
 - Note — S5(b) case 1 (exclusively-owned page) is NOT OBSERVABLE: the page is removed before classification (compiler/orphan.ts:145 -> removalForOrphan), so it is not a pin. It is covered by S4 and by S6's retrieval-count pin.
 
 ## Log
@@ -286,3 +286,23 @@ L8 — T7, closing the ledger: the S7 measurement is recorded, the inherited fig
 - Project status warning — `packages/wiki/src/project/state.ts:383-386` (`` `${f.stalePages} stale, ${f.orphanedPages} orphaned page(s) as of the last lint …` ``), which publishes only the two inherited buckets. Out of scope: same reason.
 
 The assignment named the MCP surface as `packages/llmwiki-kg/ts/src/status/collect.ts`. That path does not exist in this repo — `packages/llmwiki-kg/ts/src/` carries no `status/` directory — while the quoted line ranges match `packages/wiki/src/status/collect.ts` exactly, so the path recorded above is the verified one and the line numbers are the assignment's own.
+
+## Commits
+
+Every commit on this branch, oldest first, with the task it holds:
+
+| short sha | subject | task |
+| --- | --- | --- |
+| 42ae6b65 | docs(odd): add unowned-page-state feature document | follow-up (the feature document itself; no task) |
+| 3104004d | feat(freshness): classify a page with no owning source as unowned | T2 |
+| 50450784 | docs(odd): record the T2 commit and its measured evidence | T2 (follow-up) |
+| 9d68c171 | test(parity): refresh goldens for the unowned freshness state | T3 (follow-up) |
+| dd946401 | test(freshness): pin the retraction path against the unowned state | T3 |
+| 8ee0ac7d | feat(viewer): publish an unowned page count | T4 |
+| 7a51324b | fix(viewer): carry the unowned count through the pages and health payloads | T4b |
+| 83717b9b | test(search): pin that the unowned state hides no page | T5 |
+| 598dd64c | docs: publish the unowned state in the freshness value lists | T6 |
+| 3213b9dd | docs(odd): record the unowned census and refuse the inherited figure | T7 |
+| b6255e47 | test(viewer): pin the unowned count against a per-page census | T7 (follow-up) |
+
+The commit that adds this table is the only one not listed, because a commit cannot name its own sha.
