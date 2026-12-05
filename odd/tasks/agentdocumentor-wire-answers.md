@@ -17,7 +17,7 @@ Their working tree is **dirty** relative to `d68b6e0`: `git status` shows `web/s
 
 > `git log -1 --format='%h %ad %s' -- odd/tasks/agentdocumentor-wire-answers.md`
 
-No sha is written into this sentence, because a commit cannot name itself and a literal sha would be falsified by the next rebase. The locator is the command, not a number — the same reason the `unstampedCount` cutover is named by predicate rather than by a hash that did not yet exist.
+No sha is written into this sentence, because a commit cannot name itself and a literal sha would be falsified by the next rebase. The locator is the command, not a number — the same reason the `unstampedCount` cutover was listed by predicate while its hash did not yet exist; 1.3 now names it: `92cffbfc`.
 
 **Why this freeze is a stop on amending and not a preference:** a document that moves during its own verification cannot be picked. So "state the gap instead of fixing it" is not a concession — **it is the only behaviour that keeps the artifact pickable.** Gaps declared can be removed later, from `main`; a moving target cannot be removed at all.
 
