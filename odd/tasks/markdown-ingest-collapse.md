@@ -1,5 +1,5 @@
 # markdown-ingest-collapse — branch fix/markdown-ingest-collapse
-Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed), S5-S6 not started
+Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed), S5 done (T5 committed), S6 not started
 This document is the specification subagents read; its `## Specs` are authoritative over any handoff summary.
 
 ## Specs
@@ -24,7 +24,7 @@ This document is the specification subagents read; its `## Specs` are authoritat
 | T2 | S1 | gentle-ai-verify | — |
 | T3 | S3 | gentle-ai-explore | — |
 | T4 | S4 | gentle-ai-worker | 9758c1ea |
-| T5 | S5 | gentle-ai-worker | — |
+| T5 | S5 | gentle-ai-worker | 491279f6 |
 | T6 | S6 | gentle-ai-worker | — |
 
 - T1 — Step 0 verdict: where fenced_blocks rows, fenced_block_chunks rows and vector writes happen, with path:line; verdict on the "compile has no block stage" premise.
@@ -163,3 +163,106 @@ extension), any server that mislabels a markdown document as `text/html`, and ev
 non-UTF-8 charset (the body is decoded with `response.text()`'s own charset handling, not
 re-encoded). Also unaddressed: `application/octet-stream`, which some object stores answer
 for a `.md` download.
+
+### L3 — T5 (S5) delivered: the end-to-end pin, and its negative failing it
+
+`test/ingest/markdown-block-search-pin.test.ts` — a new file, 224 lines (97 effective),
+2 cases, inside the house ceilings. Commit `491279f6`.
+
+**The route under test.** Both cases serve ONE document from a loopback
+`node:http` server on an ephemeral port, at the extensionless path `/doc`, with
+`Content-Type: text/markdown` — so the response's own label is the only thing that makes it a
+markdown document (T4's rule) and not a filename convention. The document is ingested by the
+real `ingestSource` (`services/ingest/service.ts:902`), which selects `web` and reaches
+`ingestWeb` through `fetchContent`. The server is scoped to the case
+(`withServedDocument(body, run)`), so neither case can answer the other's body.
+
+**The tool.** `search_pages` is registered and called exactly as the other MCP search suites
+do it — `searchPagesPayload(root, stackId, question)` (`test/fixtures/mcp-test-env.ts:264`),
+which is `buildServer` over the production `registerWikiTools` plus `callTool` on the
+registered handler, returning `structuredContent.result`. Nothing about the tool is faked.
+
+**Envelope fields actually asserted**, quoted from `SearchPagesPayload`
+(`packages/wiki/src/mcp/search-pages-payload.ts:39`) and the types it names:
+
+- `population.block_chunks.considered` (`StorePopulation.considered`,
+  `utils/search-discards.ts:75`) — asserted `> 0` on the faithful side, `=== 0` on the
+  collapsed side;
+- `population.block_chunks.returned` — asserted `0` on the collapsed side;
+- `blocks` (the `BlockHit[]` field) — length 1 with `kind`, `lang`, `text`; empty on the
+  collapsed side;
+- `blocks[0].kind === "diagram"`, `blocks[0].lang === "mermaid"`, and
+  `blocks[0].text === FENCE` where `FENCE` is the fence byte for byte, both fence lines and
+  the two-space indentation included — the one assertion that a capture reading the fence but
+  mangling the body could not satisfy;
+- the two row counts beside the envelope, from `wiki.fenced_blocks` and
+  `wiki.fenced_block_chunks` for the Stack: `{ blocks: 1, chunks: 1 }` faithful,
+  `{ blocks: 0, chunks: 0 }` collapsed. Both are read, because "blocks captured, chunks not
+  written" is a different defect from "capture never ran".
+
+`assertPin(payload)` holds exactly the envelope assertions and is synchronous, so the
+negative can hand it to `expect(() => …).toThrow()`.
+
+**Per case: did it fail, and on which side.**
+
+- Case 1, `returns the fence as a diagram block through the tool, byte for byte` — **did not
+  fail on `f38dd104` in this run and was never run there.** It is green on this branch
+  because of **T4**, not because of T5: T4's own RED on that commit measured
+  `URL route stored: 0` newlines, so the fence sat mid-line, capture found no block and
+  `considered` was 0. This case would have failed at `assertPin`'s FIRST assertion on the
+  pre-fix commit; it says nothing new about the defect and is a pin against a regression.
+- Case 2, `throws the SAME pin on the document collapsed the way the deployment received it`
+  — **this is where S5's real RED lives**, and it was observed by calling `assertPin` directly
+  on the collapsed side before the `toThrow()` wrapper was put back. Verbatim:
+
+```
+ ❯ test/ingest/markdown-block-search-pin.test.ts (2 tests | 1 failed) 374ms
+   ✓ … returns the fence as a diagram block through the tool, byte for byte 230ms
+   × … throws the SAME pin on the document collapsed the way the deployment received it 142ms
+     → expected 0 to be greater than 0
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+ FAIL  test/ingest/markdown-block-search-pin.test.ts > S5: … > throws the SAME pin on the document collapsed the way the deployment received it
+AssertionError: expected 0 to be greater than 0
+ ❯ assertPin test/ingest/markdown-block-search-pin.test.ts:191:54
+    191|   expect(payload.population.block_chunks.considered).toBeGreaterThan(0…
+       |                                                      ^
+    192|   expect(payload.blocks).toHaveLength(1);
+    193|   expect(payload.blocks[0].kind).toBe("diagram");
+ ❯ test/ingest/markdown-block-search-pin.test.ts:217:7
+ ❯ withServedDocument test/ingest/markdown-block-search-pin.test.ts:116:5
+```
+
+That failure IS the pre-fix failure, reproduced without reverting anything: the collapsed
+literal is the shape T4's RED measured the pre-fix URL route storing, so the same pin that
+fails on this literal would have failed on the faithful document through the pre-fix route.
+The literal is written out in the file and never produced by calling a production conversion,
+so the negative cannot drift with the code it tests.
+
+**GREEN, with the `toThrow()` wrapper in place:** `Test Files 1 passed (1)`,
+`Tests 2 passed (2)` (7.25s).
+
+**Gate friction worth recording.** The file first wrote its own suite-level server and the
+pre-commit fallow gate failed the commit with one NEW clone group:
+`test/ingest/markdown-block-search-pin.test.ts:105-130` vs
+`test/ingest/markdown-url-faithful.test.ts:107-132` (26 identical lines). The codebase's own
+answer to that finding is a shared fixture (see `stack-harness.ts` and `mcp-test-env.ts`
+headers, both extracted for the same reason), but `test/fixtures/**` is outside T5's allowed
+edit surfaces, so the server was re-scoped per case instead: `withServedDocument` serves one
+body for the duration of one case, with no path map and no suite-level lifecycle. That is a
+different contract from T4's eight-path suite server, not the same block re-worded, and the
+gate then reported `0 duplication introduced`. **Reviewer note:** extracting a shared
+`test/fixtures/loopback-markdown-server.ts` used by both ingest suites remains the tidier end
+state and needs an edit surface this task did not have.
+
+**Commit-slice advisory.** The pre-commit run reported `766 authored changed lines in 3
+commits on fix/markdown-ingest-collapse since origin/main`. That is the branch's accumulated
+divergence (`f38dd104` is the merge-base), not this slice: T5 itself is one new test file. The
+slice-boundary decision belongs to the parent.
+
+**What `search_pages` still cannot report, handed to T6 (S6).** The tool publishes
+`population.block_chunks` (`considered`, `returned`) and `discards.block_chunks` (four
+reasons), and `returned` is rows ADMITTED TO RANKING, not hits — but there is **no
+`fenced_blocks` count anywhere on the envelope**. The block ROW count (the table above the
+chunks) is unpublished, so `blocks captured > 0` with `chunks = 0` is indistinguishable from
+`capture never ran`: both answer `considered: 0`. That is exactly the inference the deployment
+had to make, and one more count would have said it outright. Nothing in this pin changes that.
