@@ -250,6 +250,17 @@ describe("viewer counts — the unowned bucket", () => {
     expect(snap.counts.unowned).toBe(0);
   });
 
+  it("publishes unowned: 0 only beside a non-ok stateStatus when nothing was read [S3]", async () => {
+    // The count tells you what was labelled; the status tells you whether anything
+    // was read — asserted together so the count cannot be read on its own.
+    await writePages(["alpha", "beta"]);
+
+    const { snap } = await buildAndFind(root);
+
+    expect(snap.stateStatus).not.toBe("ok");
+    expect(snap.counts.unowned).toBe(0);
+  });
+
   it("returns the same page list with the same order after the count is added [S4]", async () => {
     // NOT a RED: a count is not a filter, so this passes before and after by
     // construction. It pins that the added bucket did not hide or reorder a page.

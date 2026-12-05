@@ -186,6 +186,10 @@ export interface ViewerCounts {
    * and each page's own `unverified`. This is the same contract `stale` and
    * `orphaned` already carry; the new bucket introduces no third shape.
    *
+   * `unowned` reports what the classifier labelled; when `stateStatus` is not
+   * `ok` nothing was labelled, so `0` here means "none labelled", not "none
+   * exist" — read the status, not the count alone.
+   *
    * COUNTED SEPARATELY: never folded into `orphaned` (a different state) and
    * never added to `concepts` (that total already includes these pages). The
    * four state buckets are disjoint from each other, but every page they count
