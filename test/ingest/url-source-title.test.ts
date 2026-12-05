@@ -103,3 +103,15 @@ describe("title from a URL path", () => {
     expect(titleFromUrlPathForTest(NESTED_MD_URL)).toBe("test");
   });
 });
+
+// The boundary row above that names repeated separators (`//a//b`) is a REFUSAL and does
+// not discriminate: it yields `undefined` whether or not the empty segments are filtered,
+// because the tail segment is nested and extensionless either way. This row is the
+// PRESERVATION case that does discriminate, measured both ways: repeated separators are
+// emptied before the segment count is taken, so a double-slashed root page is still a lone
+// segment and keeps its name -- "article" with the filter, `undefined` without it.
+describe("a double-slashed root page", () => {
+  it.each([["https://example.com//article", "article"]])("keeps %s as %s", (url, expected) => {
+    expect(titleFromUrlPathForTest(url)).toBe(expected);
+  });
+});
