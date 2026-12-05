@@ -3,6 +3,13 @@
  * Fetches a URL, extracts readable content using Mozilla Readability,
  * and converts the result to clean markdown via Turndown.
  *
+ * A response that IS markdown is not passed through that pipeline: Readability is an
+ * HTML article extractor, and Turndown escapes the markdown it is handed (`\#`, `\*`,
+ * escaped backticks) while collapsing the newlines between them. A `.md` served by a raw
+ * file URL therefore arrived as one long escaped line, its fences buried mid-line, which
+ * no fence detector can see and no `^[file.md:NNN]` span can resolve. Such a body is
+ * returned exactly as served; every other content type still takes the HTML path.
+ *
  * Throws descriptive errors on network failures or when the page
  * cannot be parsed into readable content.
  */
@@ -15,6 +22,52 @@ import TurndownService from "turndown";
 interface WebIngestResult {
   title: string;
   content: string;
+}
+
+/**
+ * Content types whose body is markdown by declaration, whatever the URL's path says.
+ *
+ * `text/x-markdown` is the pre-standard media type and is still what several servers and
+ * raw-file endpoints answer with, so it is a markdown document on the same footing.
+ */
+const MARKDOWN_CONTENT_TYPES: ReadonlySet<string> = new Set(["text/markdown", "text/x-markdown"]);
+
+/** The one content type whose MEANING depends on the URL's path. */
+const PLAIN_TEXT_CONTENT_TYPE = "text/plain";
+
+/** Path extensions that make a `text/plain` response a markdown document. */
+const MARKDOWN_PATH_EXTENSIONS: ReadonlySet<string> = new Set([".md", ".markdown"]);
+
+/**
+ * The media type a response reports, lowercased and without its parameters.
+ *
+ * The parameters are stripped rather than compared: `text/markdown; charset=utf-8` is a
+ * markdown document, and a charset is a property of the bytes, not of the format.
+ *
+ * @param contentType - The `Content-Type` header as received, possibly `""`.
+ * @returns The bare media type, or `""` when the header named none.
+ */
+function mediaTypeOf(contentType: string): string {
+  return contentType.split(";")[0].trim().toLowerCase();
+}
+
+/**
+ * Is this response a markdown document that must be stored as served?
+ *
+ * Three rules, and the third is why the URL is an argument: a markdown content type is
+ * declarative, while `text/plain` is the type a raw-file endpoint falls back to for every
+ * text format it holds -- so only a markdown PATH makes it markdown. Anything else is an
+ * HTML document as far as this module is concerned, and keeps the extraction pipeline.
+ *
+ * @param contentType - The `Content-Type` header as received, possibly `""`.
+ * @param url - The URL the body came from, whose path decides the `text/plain` case.
+ * @returns True when the body should be stored byte-faithfully instead of converted.
+ */
+function servedAsMarkdown(contentType: string, url: string): boolean {
+  const mediaType = mediaTypeOf(contentType);
+  if (MARKDOWN_CONTENT_TYPES.has(mediaType)) return true;
+  if (mediaType !== PLAIN_TEXT_CONTENT_TYPE) return false;
+  return MARKDOWN_PATH_EXTENSIONS.has(extname(safePathname(url)).toLowerCase());
 }
 
 /** Fetch a URL and return its readable content as markdown. */
@@ -98,15 +151,24 @@ function convertToMarkdown(html: string): string {
 
 /**
  * Ingest a web URL and return its content as markdown.
+ *
+ * A markdown response is returned byte for byte, with no trim and no line-ending
+ * normalisation: those bytes are what the fence detector and every citation span are
+ * measured against, so rewriting them would move every line number in the document.
+ *
  * @param url - The URL to fetch and convert.
  * @returns An object with the extracted title and markdown content.
  * @throws On network failure or unparseable content.
  */
 export default async function ingestWeb(url: string): Promise<WebIngestResult> {
   const response = await fetchAndParse(url);
-  const html = await response.text();
-  const { title, htmlContent } = extractReadableContent(html, url);
-  const content = convertToMarkdown(htmlContent);
+  const body = await response.text();
+  if (servedAsMarkdown(response.headers.get("content-type") ?? "", url)) {
+    // The URL's filename is the only title a document served as a file has: there is no
+    // HTML `<title>` here to prefer over it, because there is no HTML here at all.
+    return { title: titleFromUrlPath(url) ?? "Untitled", content: body };
+  }
+  const { title, htmlContent } = extractReadableContent(body, url);
 
-  return { title, content };
+  return { title, content: convertToMarkdown(htmlContent) };
 }
