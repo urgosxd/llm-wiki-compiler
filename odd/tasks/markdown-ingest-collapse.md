@@ -1,5 +1,5 @@
 # markdown-ingest-collapse — branch fix/markdown-ingest-collapse
-Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed) and extended by T7 (unlabelled `.md` paths, committed at 2d7a0b39) and narrowed by T8 (empty bodies keep the baseline failure), S5 done (T5 committed), S6 done (gap list written, T6 committed at 2a6bb1e6)
+Status: open — every spec is now recorded, none is merely claimed. S1 and S2 are measured in `## Measurements` (T1, T2); S3's site and both newline counts are there too (T3); S4 is done (T4 9758c1ea, extended by T7 2d7a0b39, narrowed by T8 81623f6e); S5 is done (T5 491279f6); S6 is done (the gap list below, T6 2a6bb1e6). What is still open: the gaps themselves, which are named there rather than fixed, and T5's reviewer note that the two ingest suites still carry their own loopback servers (a shared `test/fixtures/loopback-markdown-server.ts` needs an edit surface no task had). T9 (2274db63, plus this document) fixed the record itself and added the two missing pins; it changed no production source.
 This document is the specification subagents read; its `## Specs` are authoritative over any handoff summary.
 
 ## Specs
@@ -20,14 +20,15 @@ This document is the specification subagents read; its `## Specs` are authoritat
 
 | ID | Linked S# | Route (agent) | Commit |
 | --- | --- | --- | --- |
-| T1 | S2 | gentle-ai-explore | — |
-| T2 | S1 | gentle-ai-verify | — |
-| T3 | S3 | gentle-ai-explore | — |
+| T1 | S2 | gentle-ai-explore | recorded in `## Measurements` |
+| T2 | S1 | gentle-ai-verify | recorded in `## Measurements` |
+| T3 | S3 | gentle-ai-explore | recorded in `## Measurements` |
 | T4 | S4 | gentle-ai-worker | 9758c1ea |
 | T5 | S5 | gentle-ai-worker | 491279f6 |
 | T6 | S6 | gentle-ai-worker | 2a6bb1e6 |
 | T7 | S4 (extended) | gentle-ai-worker | 2d7a0b39 |
 | T8 | S4 (narrowed) | gentle-ai-worker | 81623f6e |
+| T9 | S1, S2, S3 (record); S4 (pins) | gentle-ai-worker | 2274db63 (tests), this document (the record) |
 
 - T1 — Step 0 verdict: where fenced_blocks rows, fenced_block_chunks rows and vector writes happen, with path:line; verdict on the "compile has no block stage" premise.
 - T2 — measure the four DB counts (fenced_blocks and fenced_block_chunks, collapsed-source vs multiline-source) on a scratch stack built through the project's own pipeline; paste the scratch-stack recipe.
@@ -37,8 +38,171 @@ This document is the specification subagents read; its `## Specs` are authoritat
 - T6 — named gap list in this document: every ingest route still escaping/collapsing markdown, and every surface that cannot report fenced_blocks when only fenced_block_chunks is published.
 - T7 — extend `servedAsMarkdown` so a `.md`/`.markdown` path whose media type is absent or exactly `application/octet-stream` is stored byte-faithfully, provided the body does not open as HTML; new RED-first cases through the real URL route, the four PRESERVE cases, and the two test-hardening fixes an independent verifier found.
 - T8 — close the one change-caused difference an independent verifier measured (an empty or whitespace-only body at an unlabelled `.md` path must keep the baseline `Could not extract readable content from <url>` failure, not the downstream minimum-content one), pin CRLF bodies byte-identically, and correct three Gaps imprecisions (G4's rule count, G2b's uniform "collapses", L5's line numbers). Re-measured with a differential that INCLUDES empty and whitespace-only bodies.
+- T9 — make this document's own record true for S1 and S2: measure the four counts on a scratch stack and write the S1 recipe and the S2 sites down with re-checked `path:line`, correct the Status line and the task rows that said `—`, fix the `web.ts` citations that had drifted, mark L3's stack frame as historical, and add the two pins the existing tables left out (the fourth empty-body shape, and an upper-case `.MD` path). No production source.
 
 - **T7 exists because T4 was incomplete.** An independent verifier measured, on T4's own tree, that a `.md` served as `application/octet-stream` and a `.md` served with NO `Content-Type` BOTH still collapsed to 0 newlines. A raw-file endpoint and an object-store download answer exactly like that, so the ruling that "a `.md` must be stored byte-faithful" (S4) had a hole in the deployment shape it was written for. S4 is therefore not satisfied by T4 alone.
+
+## Measurements
+
+S1 and S2 were measured before the fix landed and then never written down here, so for a while this
+document said they were unmeasured while T1 and T2 carried a bare `—`. That is a false record, not a
+missing one, and this section replaces it. Everything below was measured on this branch at
+`81623f6e`, and every `path:line` was re-read against the current tree while writing it: line numbers
+drift, and a citation that no longer resolves is the same defect as an unmeasured claim.
+
+### S1 — the four counts, measured
+
+**The scratch-stack recipe, copy-pasteable.** Nothing below touches an operator database, and no
+temporary file lands in the worktree:
+
+```bash
+# 1. A scratch copy of the tree. `.git` and `.llmwiki` are excluded on purpose: the second
+#    holds a previous run's database pointer, and the whole point is to provision a fresh one.
+SCRATCH=$(mktemp -d /tmp/t9-s1-XXXXXX)
+tar --exclude=./.git --exclude=./.llmwiki -cf - . | (cd "$SCRATCH" && tar xf -)
+
+# 2. `node_modules` is REUSED from a sibling worktree with the identical pnpm-lock.yaml, so
+#    nothing is installed and no network is touched.
+ln -s "$PWD/node_modules" "$SCRATCH/node_modules"
+
+# 3. Every cache and every temp file is redirected INSIDE the scratch copy.
+mkdir -p "$SCRATCH/.home" "$SCRATCH/.tmp" "$SCRATCH/.ncc"
+cd "$SCRATCH"
+export HOME="$SCRATCH/.home" TMPDIR="$SCRATCH/.tmp" NODE_COMPILE_CACHE="$SCRATCH/.ncc"
+
+# 4. Direct invocation. NOT `pnpm exec vitest`: pnpm's corepack shim fetches its pinned package
+#    manager over the network and prunes packages as a side effect of doing so.
+node node_modules/vitest/vitest.mjs run test/ingest/<probe>.test.ts
+```
+
+`LLMWIKI_TEST_DATABASE_URL` stays unset, so `test/global-setup.ts` (through
+`test/fixtures/testcontainers-postgres.ts`) provisions its OWN `pgvector/pgvector:pg16` container on a
+random port and refuses any server it did not start. The run says which one it started:
+`[test-database] started pgvector/pgvector:pg16 container … on postgres://test:test@localhost:33655/test`.
+Provisioning publishes `.llmwiki/test-database.json` wherever it runs, which is the second reason the
+scratch copy exists.
+
+The probe is a throwaway file that lives only in the scratch copy and is never committed. It is
+`test/ingest/markdown-block-search-pin.test.ts`'s harness verbatim — `useSearchStackFixture`, one real
+loopback `node:http` server per document, the real `ingestSource` — plus the two columns S1 needs and
+S5 never read: the capture marker and the chunk vector. **DOC-A** is the collapsed literal S5's
+negative already uses (escaped `\#`, escaped backticks, `\*\*`, the fence mid-line, one line);
+**DOC-B** is the same document with real newlines. Both are served as `text/markdown`, so the
+response's own label is the only thing that makes them markdown.
+
+**The four counts.** "body newlines" is the stored body with the pipeline's frontmatter removed
+(`buildDocument` writes the frontmatter, then a blank line, then the body, then one trailing newline,
+so the envelope and that trailing newline are both stripped), which is why DOC-A reads 0 and not 1.
+
+| source | body bytes | body newlines stored | `wiki.fenced_blocks` | `wiki.fenced_block_chunks` | chunks with `vector` NULL | `fenced_blocks_captured_at` |
+| --- | --- | --- | --- | --- | --- | --- |
+| DOC-A collapsed (0 newlines, mid-line fence, escaped) | 360 | **0** | **0** | **0** | 0 | **STAMPED** |
+| DOC-B faithful (same fences, real newlines) | 195 | **10** | **1** | **1** | **1** | **STAMPED** |
+| DOC-B through the file route (control) | 195 | 10 | 1 | 1 | 1 | STAMPED |
+
+The one block row DOC-B wrote is the fence and nothing else, and its single chunk row carries the same
+text with `vector` still NULL:
+
+````text
+block: kind=diagram  lang=mermaid  block="```mermaid\ngraph TD\n  Alpha --> Beta\n```"
+chunk: text = that same fence, vector is null
+````
+
+The marker is STAMPED on the COLLAPSED source — a timestamp with zero
+rows — which is the measured zero the column exists for: `markCaptured`
+(`packages/wiki/src/utils/fenced-blocks-store.ts:413`, its `set fenced_blocks_captured_at = now()` at
+`:416`) runs at the end of every capture.
+
+**The SQL.** The scoping columns are read from the catalogue rather than assumed:
+
+```sql
+select table_name, column_name from information_schema.columns
+where table_schema = 'wiki' and table_name in ('fenced_blocks', 'fenced_block_chunks')
+order by table_name, ordinal_position;
+```
+
+Both tables open with `stack_id` and `source_identity` — `fenced_blocks`
+(`id, stack_id, source_identity, content_hash, occurrence, position, block, kind, lang, created_at, updated_at`)
+and `fenced_block_chunks`
+(`stack_id, source_identity, content_hash, occurrence, chunk_index, text, vector, created_at, updated_at`) — so the pair
+below is a real column on both, not a guess. They are declared at
+`packages/wiki/src/dimensions/wiki/migration_wiki_fenced_blocks.sql:77` (`stack_id`) and `:82`
+(`source_identity`), and at
+`packages/wiki/src/dimensions/wiki/migration_wiki_fenced_block_chunks.sql:84` (`stack_id`) and `:87`
+(`source_identity`).
+
+```sql
+select d.source_identity,
+       length(d.content) - length(replace(d.content, chr(10), ''))  as newlines,
+       d.fenced_blocks_captured_at::text                           as marker,
+       (select count(*) from wiki.fenced_blocks b
+         where b.stack_id = d.stack_id and b.source_identity = d.source_identity)         as blocks,
+       (select count(*) from wiki.fenced_block_chunks c
+         where c.stack_id = d.stack_id and c.source_identity = d.source_identity)         as chunks,
+       (select count(*) from wiki.fenced_block_chunks c
+         where c.stack_id = d.stack_id and c.source_identity = d.source_identity
+           and c.vector is null)                                                         as null_vectors
+from wiki.source_documents d
+where d.stack_id = :stack_id
+order by d.source_identity;
+```
+
+**What it selected.** This is the FIRST of Step 1's three branches: both counts zero on the collapsed
+source, rows on the faithful one, with the capture marker stamped. It rules out "capture never ran on
+this path" — the marker is written only by a capture that completed — and it rules out "blocks
+written without chunks" — the faithful source wrote one block and one chunk in the same call, and the
+collapsed one wrote both as zero. The defect is therefore upstream: the fence detector cannot see a
+fence that is not at line start, and the collapse that put it mid-line happened before the body was
+stored.
+
+### S2 — where each of the three rows is written
+
+Re-checked on the current tree, function by function. The `vector` column is not a third writer of
+rows: it is an `UPDATE` that can only fill rows ingest already created.
+
+| Row | Written by | `path:line` | When |
+| --- | --- | --- | --- |
+| `wiki.fenced_blocks` block rows | `applyWrite`'s `insert` (the fresh-occurrence branch) | `packages/wiki/src/utils/fenced-blocks-store.ts:237`, in `applyWrite` (`:220`), from `captureSourceBlocks`' write loop (`:91`, loop `:101-104`) | INGEST |
+| `wiki.fenced_block_chunks` chunk rows | `writeBlockChunks`' `insert`, with `vector` bound as the literal `null` | `packages/wiki/src/utils/fenced-blocks-store.ts:286` (the `null` at `:289`), in `writeBlockChunks` (`:277`), from the same loop (`:103`) | INGEST, same transaction |
+| `wiki.fenced_block_chunks.vector` | `writeBlockChunkVectors`' `update` | `packages/wiki/src/utils/block-chunk-embeddings.ts:151-152`, in `writeBlockChunkVectors` (`:135`), from `refreshBlockChunkEmbeddings` (`:167`) via `safelyRefreshBlockChunkEmbeddings` (`:208`), called by the compile's embeddings stage at `packages/wiki/src/compiler/index.ts:914` | COMPILE, after `finalizeWiki` returns |
+
+`captureSourceBlocks` runs on the SAME transaction that writes the source row: `saveSourceDocument`
+(`packages/wiki/src/dimensions/wiki/source-documents-store.ts:304`) calls it at `:361`, inside the
+`runInScope` transaction it opened at `:318`. The measured consequence is S1's `vector` NULL column:
+immediately after ingest the chunk row exists with `vector IS NULL` (`null_vectors = 1`), and the only
+statement in the tree that fills it matches `(stack_id, source_identity, content_hash, occurrence,
+chunk_index, text)` — a key it must already find in order to update anything.
+
+**Step 0's verdict, in one line.** The prior report's claim that "the compile has no block extraction
+stage, therefore no stage writes `block_chunks`" is **REFUTED**: the compile's dimension list is
+`["wiki", "kg"]` and nothing else (`packages/wiki/src/dimensions/activation.ts:128`,
+`KNOWN_DIMENSIONS`), it reports the dimensions that COMPILE rather than the stages that exist, so the
+absence of a block dimension is a reporting artefact and not a missing stage — and adding one would
+not have fixed this, because the compile's block pass can only fill `vector` on rows ingest already
+wrote.
+
+### Step 2 evidence — the escaping/collapsing site, and both newline counts
+
+The site is the HTML pipeline reached from `ingestWeb`. **Pre-fix** (`f38dd104`, the merge-base)
+`ingestWeb` (`packages/wiki/src/ingest/web.ts:105`) called `response.text()` at `:107` with no look at
+the response's content type and handed the body unconditionally to `extractReadableContent`
+(Readability, defined `:76`) at `:108` and `convertToMarkdown` (Turndown, defined `:94`) at `:109` —
+Readability + Turndown applied to markdown, which is exactly `\#`, `\*`, escaped backticks and every
+newline collapsed. **Post-fix** (current tree) the same module reads the label at `:227`, returns a
+markdown body unchanged at `:230`, and only a non-markdown body reaches `extractReadableContent`
+(`:232`) and `convertToMarkdown` (`:234`); the decision is `servedAsMarkdown` (`:125`), whose third
+rule's `return` is `:131`.
+
+**The stored newline counts, both routes, measured.** Served document: 10 newlines.
+
+| route | before the fix | on this tree |
+| --- | --- | --- |
+| URL route (`ingest_source` on an http/https URL) | **0** (T4's RED, quoted in L2: `[S3] served markdown: 10 newlines; URL route stored: 0; file route stored: 10`) | **10** (L5's S3 print, and measured again in the probe above) |
+| local-file route (`ingest_source` on an absolute path) | 10 (L2) | 10 (L2, and the third row of the S1 table) |
+
+The deployment's route is the URL route: `ingest_source`'s source string is a URL or an absolute path
+(`packages/wiki/src/mcp/tools.ts:83`), the http/https branch goes to `fetchContent` and then
+`ingestWeb`, and the file branch never did this damage.
 
 ## Gaps
 
@@ -52,7 +216,7 @@ The T4 fix, T7's extension of it and T8's narrowing of that extension are unchan
 section. `servedAsMarkdown` (`packages/wiki/src/ingest/web.ts:125`) decides on four rules and
 nothing else: a declarative markdown media type (`web.ts:40`), `text/plain` at a markdown path
 (`web.ts:43`, `:46`), a markdown path whose media type is absent or `application/octet-stream`
-and whose body neither opens as HTML nor trims to nothing (`web.ts:52`, `:85`, `:102`, `:130`),
+and whose body neither opens as HTML nor trims to nothing (`web.ts:52`, `:85`, `:102`, `:131`),
 and everything else takes the HTML path. That allowlist IS the boundary of what G1-G6 below
 cover.
 
@@ -84,7 +248,7 @@ http/https URL.
 **G2 — the octet-stream hole T7 closed, and the two boundaries that remain.**
 The reported hole is CLOSED: a `.md`/`.markdown` path (lowercased, query and fragment stripped)
 whose media type is absent or exactly `application/octet-stream`, carrying a body that neither
-opens as HTML nor trims to nothing, is stored byte-faithfully — the third rule at `web.ts:130`,
+opens as HTML nor trims to nothing, is stored byte-faithfully — the third rule at `web.ts:131`,
 pinned by
 `test/ingest/markdown-unlabelled-md-path.test.ts` through `ingestSource` on a loopback server
 (byte equality, plus newline count). Object stores and download endpoints routinely label every
@@ -137,7 +301,7 @@ after T7 is narrower, and is named here in two parts:
 A server that answers a markdown document with `text/html` gets the HTML pipeline, because the
 response's own declaration decides and the extension does not. Listed here so no reader files it
 as a defect: the fix's whole premise is that the label is authoritative (`Web` header comment,
-`web.ts:1-23`), and reversing that for `text/html` would run the HTML extractor's job over
+`web.ts:1-22`), and reversing that for `text/html` would run the HTML extractor's job over
 arbitrary pages. The third rule deliberately does not read `text/html`, so a `.md` path served
 as `text/html` keeps the extraction pipeline byte for byte. **Reachable from `ingest_source`:**
 yes, but this is the intended behaviour.
@@ -146,7 +310,7 @@ yes, but this is the intended behaviour.
 `MARKDOWN_CONTENT_TYPES` (`web.ts:40`) is a closed set of `text/markdown` and `text/x-markdown`;
 any other textual type a server uses for a markdown body (`application/markdown`, for one) is
 claimed by NONE of the three markdown rules — not the declarative allowlist (`web.ts:40`), not
-`text/plain` (`web.ts:43`), not the path-based unlabelled rule (`web.ts:130`) — so it reaches
+`text/plain` (`web.ts:43`), not the path-based unlabelled rule (`web.ts:131`) — so it reaches
 the fourth rule, which is the HTML path, and takes Readability + Turndown. With four rules and a
 fallback there is no third outcome: every response is claimed by one of the first three or is
 HTML as far as this module is concerned. The closed set is read from code and is
@@ -453,6 +617,16 @@ AssertionError: expected 0 to be greater than 0
  ❯ test/ingest/markdown-block-search-pin.test.ts:217:7
  ❯ withServedDocument test/ingest/markdown-block-search-pin.test.ts:116:5
 ```
+
+**That frame is HISTORICAL.** Its line numbers are the file as it stood at commit `491279f6`, not
+addresses that resolve at HEAD: L5 narrowed this negative's matcher and later edits moved every line
+below the header, so `:217` and `:116` no longer name this call site and a reader must not be told
+they do. L3's substance -- the mechanism, the literal, and what it is not byte-exact about -- is
+unchanged by the drift. The reproducible verbatim quote is L6's: its RED block was taken on
+`81623f6e`, where the unlabelled-`.md` suite's own failure reads `:276:11` and `inServed:123`; on T9's
+tree those same two calls sit at `:297` and `:132`, because T9 added 21 lines above them. Every
+test-file line number in L4-L6 is a position in the file at its own commit, and none of them is
+offered as an address at HEAD.
 
 That failure is the pre-fix MECHANISM, reproduced without reverting anything — **same mechanism,
 not byte-exact**, and the difference is measurable. The collapsed literal is NOT what the
@@ -809,3 +983,76 @@ test/ingest/markdown-unlabelled-md-path.test.ts` — 10 passed / 10;
 lines in 9 commits since origin/main` — the branch's accumulated divergence, not this slice: T8
 itself is one source file plus one test file, 93 changed lines. The boundary decision and whether
 to run native review on `81623f6e` remain the parent's.
+
+### L7 — T9: the record made true, two citations fixed, two pins added
+
+Commit `2274db63` (the two tests) and this document (the record). No production source was touched.
+
+**The defect was in the record, not in the work.** An independent verifier reported, correctly, that
+this document still said `S1-S2 unmeasured`, that T1 and T2 carried a bare `—`, and that no section
+anywhere stated S2's three writer sites or S1's recipe — while S2's sites had already been established
+by T1 (U4 leaned on its verdict) and S1's counts already existed as observations inside L2 and L3/T5.
+A reader would have concluded two specifications were unstarted. `## Measurements`
+is now the section that holds both, before `## Gaps`, so the order is Specs, Tasks, Measurements,
+Gaps, Log.
+
+**S1 was re-measured for this record rather than copied forward.** The scratch-stack recipe and the
+four counts are in `## Measurements`. Two things there are new observations, not inherited ones: the
+capture marker is STAMPED on the collapsed source (a timestamp with zero rows), and the faithful
+source's chunk row holds `vector IS NULL` immediately after ingest, which is the insert writing `null`
+rather than a claim about it. The frontmatter the pipeline wraps around every source was measured and
+subtracted, so "0 newlines" means the served body and not the envelope.
+
+**S2's three sites were re-read on this tree, line by line.** The brief's descriptions held; the only
+number it supplied was the compile's dimension list, which is `["wiki", "kg"]` at
+`packages/wiki/src/dimensions/activation.ts:128`. Everything else in the S2 table was re-checked
+against the files today, and the two worth naming because they moved under earlier tasks are the
+capture call (`source-documents-store.ts:361`, inside the transaction opened at `:318`) and the
+compile's embeddings stage (`compiler/index.ts:914`), which fills `vector` with an `UPDATE` keyed on
+the row's full primary key and therefore cannot create one.
+
+**Two citation defects, both confirmed.** Gaps and G2 called the third rule's decision
+`web.ts:130`; `:130` is the guard (`if (!atMarkdownPath || !UNLABELLED_MEDIA_TYPES.has(mediaType))
+return false;`) and the decision `return` is `:131`. Fixed there, in G4, which had the same error, and
+in the Gaps intro. One more was off: G3 cited the module's header comment as `web.ts:1-23`, and the
+comment ends at `:22`. Every other `web.ts:` reference in `## Gaps` was re-read and is correct.
+References inside L2 and L5 are left alone on purpose: they describe the file at their own commit, and
+rewriting them would make the log claim a tree it never saw.
+
+**L3's stack frame is now labelled historical.** L5 narrowed the negative's matcher and later edits
+moved every line, so `markdown-block-search-pin.test.ts:217` / `:116` no longer name L3's call site.
+L3 says so, keeps its substance, and points at L6's verbatim RED quote for the reproducible form. That
+also lets L6's own numbers be read correctly: T9 added 21 lines above them, so `:276` / `inServed:123`
+are positions at `81623f6e` and `:297` / `:132` are the same two calls today.
+
+**T3's row carried `—` too.** The brief named T1 and T2; T3 was the same false signal for the same
+reason, so it now points at `## Measurements` as well.
+
+**The two missing pins** (`test/ingest/markdown-unlabelled-md-path.test.ts`, 360 lines, every test far
+under 40):
+
+1. `a whitespace-only body served as application/octet-stream at a .md path` — the fourth shape of the
+   empty-body table, which named both labels for an EMPTY body and only one for a WHITESPACE-only one.
+   It asserts the baseline `Could not extract readable content from <url>` and zero source rows. Not a
+   RED on this tree: it guards T8's `carriesContent` narrowing, and that it does so was measured, not
+   assumed — run against `2d7a0b39`'s `web.ts` (T7 without T8) the case FAILS with the downstream
+   `No readable content could be extracted from the source.` instead.
+2. `stores an upper-case .MD path with NO Content-Type byte-faithfully` — nothing pinned that
+   `extname(...).toLowerCase()` is what makes `/NOTES.MD` the same document as `/notes.md`. Also a
+   guard, and measured as one: against `9758c1ea`'s `web.ts` (pre-T7) it FAILS with
+   `expected +0 to be 11 // Object.is equality`, the collapse the fix removed.
+
+Both runs happened in the same `mktemp -d` scratch copy as S1's measurement, with `node_modules`
+reused, `HOME`/`TMPDIR`/`NODE_COMPILE_CACHE` redirected inside it, and the harness's own pgvector
+container; the scratch copy and `/tmp/verify-final-ktYHrg` were removed afterwards.
+
+**Verification.** `node node_modules/vitest/vitest.mjs run test/ingest/markdown-unlabelled-md-path.test.ts` —
+12 passed / 12 (was 10);
+`node node_modules/vitest/vitest.mjs related --run packages/wiki/src/ingest/web.ts` — 161 files, 806
+tests passed; `pnpm exec tsc --noEmit` — exit 0, no output; `pnpm run lint` — `no regression`
+(2415 files, 550 baseline violations).
+
+**Commit-slice advisory (for the parent).** The pre-commit report counted `1851 authored changed
+lines in 11 commits` for this branch, which is the accumulated divergence from `f38dd104` and not T9:
+T9 is 21 test lines plus this document. Whether to run native review on `2274db63`, and where the
+slice boundary belongs, remain the parent's decisions.
