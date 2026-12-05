@@ -14,8 +14,14 @@
  * `text/x-markdown`, or `text/plain` at a markdown path) and, when the response declares
  * nothing usable, by the path's extension plus a body that does not open as HTML -- because
  * an object store answers `application/octet-stream` for a `.md` it is holding, and a `.md`
- * URL that answers an HTML page is still an HTML page. A `.md` URL that answers nothing at
- * all is neither: it keeps the extraction path, and fails there as it always did.
+ * URL whose UNLABELLED body opens as an HTML page is still an HTML page. A `.md` URL that
+ * answers nothing at all is neither: it keeps the extraction path, and fails there as it
+ * always did.
+ *
+ * One pair is never converted: a markdown path answered `text/html`. The document the caller
+ * asked for is a markdown file and the server sent a different one, so the ingest refuses it
+ * rather than storing the page as the document -- see `./markdown-html-mismatch.ts`, which owns
+ * that decision and its error. Every other media type keeps the route it had.
  *
  * A declaration is not trusted blindly either: a body that opens with an HTML doctype is an HTML
  * document whatever the header said, and it is REFUSED rather than stored as markdown.
@@ -32,6 +38,7 @@ import { JSDOM } from "jsdom";
 import { extname } from "node:path";
 import { Readability } from "@mozilla/readability";
 import TurndownService from "turndown";
+import { refuseMarkdownPathServedAsHtml } from "./markdown-html-mismatch.js";
 import { redactUrl } from "./redact-url.js";
 
 interface WebIngestResult {
@@ -299,6 +306,10 @@ function convertToMarkdown(html: string): string {
  */
 export default async function ingestWeb(url: string): Promise<WebIngestResult> {
   const response = await fetchAndParse(url);
+  // Before the body is read and before anything is returned: the refusal has to precede every
+  // route that could store the page as the document.
+  const mediaType = mediaTypeOf(response.headers.get("content-type") ?? "");
+  refuseMarkdownPathServedAsHtml(mediaType, safePathname(url), url);
   const body = await response.text();
   if (servedAsMarkdown(response.headers.get("content-type") ?? "", url, body)) {
     // The URL's filename is the only title a document served as a file has: there is no

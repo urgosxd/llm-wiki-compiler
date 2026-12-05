@@ -103,7 +103,7 @@ const SERVED = new Map<string, Served>([
   ["/doc.MD", { contentType: "text/plain", body: MARKDOWN }],
   ["/page.html", { contentType: "text/html", body: HTML_PAGE }],
   ["/notes.txt", { contentType: "text/plain", body: HTML_PAGE }],
-  ["/html-at-md.md", { contentType: "text/html", body: HTML_PAGE }],
+  ["/html-noext", { contentType: "text/html", body: HTML_PAGE }],
 ]);
 
 /** The loopback server every case fetches from; its origin is {@link base}. */
@@ -287,10 +287,16 @@ describe("S3: the stored newline count of both routes, printed", () => {
 });
 
 describe("PRESERVE: every other content type still goes through Readability + Turndown", () => {
+  // One content type is NOT "every other": `text/html` at a `.md`/`.markdown` path is refused by
+  // `ingestWeb` (`./packages/wiki/src/ingest/markdown-html-mismatch.ts`), because a `.md` URL asks
+  // for a markdown document and an HTML page answers a different question. The principle these
+  // cases pin survives intact and is what the first case proves: the content type, not the
+  // extension, decides that extraction runs. The refused pair is pinned where it belongs, in
+  // `packages/wiki/src/ingest/web-markdown-path-html-guard.test.ts`.
   for (const [label, pathname] of [
     ["a text/html page", "/page.html"],
     ["text/plain at a path that is not markdown", "/notes.txt"],
-    ["text/html at a .md path", "/html-at-md.md"],
+    ["text/html at a path with no markdown extension", "/html-noext"],
   ] as const) {
     it.skipIf(!harnessReachable)(`converts ${label} to markdown`, async () => {
       await withHarness(async (harness) => {
