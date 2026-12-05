@@ -55,7 +55,7 @@ the file.
 | Field        | Type   | Meaning |
 |--------------|--------|---------|
 | `title`      | string | Human-readable title. Drives the **filename slug** (see below) and the wiki page title. Must contain at least one letter or digit, otherwise the slug is empty and the write is rejected. |
-| `source`     | string | Source identity (URL, file path, or any stable producer-chosen URI). Used for re-ingest idempotency and basename-collision disambiguation. For a git-log producer this would be e.g. a commit URL or `repo@sha:path`. |
+| `source`     | string | Source identity (URL, file path, or any stable producer-chosen URI). Used for re-ingest idempotency and basename-collision disambiguation. For a git-log producer this would be e.g. a commit URL or `repo@sha:path`. **Secret-bearing:** a capability URL (`https://host/s/<token>`) puts a credential in this field by design, so although it is stored verbatim because identity requires it, it must not appear in logs, error messages, dumps, exports, document titles, or any UI surface — a diagnostic that must identify a source names the Stack and the document, not the string. |
 | `ingestedAt` | string | ISO-8601 timestamp of when the source was captured. |
 
 ### Optional

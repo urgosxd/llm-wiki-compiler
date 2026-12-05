@@ -23,11 +23,15 @@
  * rather than storing the page as the document -- see `./markdown-html-mismatch.ts`, which owns
  * that decision and its error. Every other media type keeps the route it had.
  *
- * Throws descriptive errors on network failures or when the page
- * cannot be parsed into readable content. Both messages quote the failing URL through
- * `redactUrl`, because the URL a caller hands this module may be a capability URL whose path
- * carries the credential: the message stays diagnosable (host, placeholder segments, filename,
- * reason) and the secret never reaches it.
+ * A declaration is not trusted blindly either: a body that opens with an HTML doctype is an HTML
+ * document whatever the header said, and it is REFUSED rather than stored as markdown.
+ *
+ * Throws descriptive errors on network failures, when the page cannot be parsed into readable
+ * content, or when a markdown declaration carries an HTML document. The first two quote the failing
+ * URL through `redactUrl`: the message keeps the host, the reason, and the filename only when its
+ * extension is one `redactUrl` recognises, every other segment reads `<redacted>`, and a credential
+ * ending in a recognised extension is indistinguishable from a filename and is shown -- that
+ * module's own stated limit. The third never carries a URL at all, only the media type.
  */
 
 import { JSDOM } from "jsdom";
@@ -69,6 +73,31 @@ const HTML_OPENING = "<";
 const BYTE_ORDER_MARK = "\uFEFF";
 
 /**
+ * The prefix that makes a body an HTML DOCUMENT rather than an HTML fragment.
+ *
+ * Compared case-insensitively, and only at the start: a doctype further down is text, not a
+ * declaration.
+ */
+const HTML_DOCUMENT_PREFIX = "<!doctype html";
+
+/**
+ * Raised when a response that DECLARED itself markdown carries an HTML document.
+ *
+ * A dedicated class rather than a bare `Error`, so the refusal is named at construction and by its
+ * `name` across this module's boundary; unexported, since nothing outside needs `instanceof` it.
+ * The message names the media type and NOTHING else -- a URL-less message cannot leak a secret.
+ */
+class MarkdownHtmlMismatchError extends Error {
+  /**
+   * @param mediaType - The markdown media type the response declared.
+   */
+  constructor(mediaType: string) {
+    super(`a ${mediaType} response opens as an HTML document, which is not stored as markdown`);
+    this.name = "MarkdownHtmlMismatchError";
+  }
+}
+
+/**
  * The media type a response reports, lowercased and without its parameters.
  *
  * The parameters are stripped rather than compared: `text/markdown; charset=utf-8` is a
@@ -96,6 +125,27 @@ function mediaTypeOf(contentType: string): string {
 function looksLikeHtml(body: string): boolean {
   const text = body.startsWith(BYTE_ORDER_MARK) ? body.slice(BYTE_ORDER_MARK.length) : body;
   return text.trimStart().startsWith(HTML_OPENING);
+}
+
+/**
+ * Does this body open with an HTML doctype, once what is not content is stripped?
+ *
+ * The single-character sniff above cannot answer this: markdown may legitimately open with an
+ * HTML BLOCK (`<div align="center">` is markdown, and stays markdown), while a doctype is not
+ * markdown in any dialect. Only that prefix is looked for -- nowhere else in the body -- so a
+ * document that merely mentions or quotes a doctype keeps the markdown path.
+ *
+ * The byte-order mark is stripped by the same idiom {@link looksLikeHtml} uses, so the two
+ * sniffs cannot disagree about where a body really begins.
+ *
+ * @param body - The decoded response body.
+ * @returns True when the body's first significant characters are an HTML doctype.
+ */
+function opensAsHtmlDocument(body: string): boolean {
+  const unmarked = body.startsWith(BYTE_ORDER_MARK) ? body.slice(BYTE_ORDER_MARK.length) : body;
+  // Only the prefix is lowercased, not the whole body: a source may be megabytes long.
+  const opening = unmarked.trimStart().slice(0, HTML_DOCUMENT_PREFIX.length);
+  return opening.toLowerCase() === HTML_DOCUMENT_PREFIX;
 }
 
 /**
@@ -130,12 +180,18 @@ function carriesContent(body: string): boolean {
  *
  * @param contentType - The `Content-Type` header as received, possibly `""`.
  * @param url - The URL the body came from, whose path decides the unlabelled cases.
- * @param body - The decoded body, read only for the unlabelled cases.
+ * @param body - The decoded body, read by the declaration for a doctype and by the unlabelled
+ *   cases for its opening character and its content.
  * @returns True when the body should be stored byte-faithfully instead of converted.
+ * @throws {MarkdownHtmlMismatchError} When a markdown declaration carries an HTML document.
  */
 function servedAsMarkdown(contentType: string, url: string, body: string): boolean {
   const mediaType = mediaTypeOf(contentType);
-  if (MARKDOWN_CONTENT_TYPES.has(mediaType)) return true;
+  if (MARKDOWN_CONTENT_TYPES.has(mediaType)) {
+    // Declining an unlabelled body is honest -- false converts it to prose -- but a declaration may not be silently reinterpreted, so it fails loudly.
+    if (opensAsHtmlDocument(body)) throw new MarkdownHtmlMismatchError(mediaType);
+    return true;
+  }
   const atMarkdownPath = MARKDOWN_PATH_EXTENSIONS.has(extname(safePathname(url)).toLowerCase());
   if (mediaType === PLAIN_TEXT_CONTENT_TYPE) return atMarkdownPath;
   if (!atMarkdownPath || !UNLABELLED_MEDIA_TYPES.has(mediaType)) return false;
@@ -230,7 +286,7 @@ function convertToMarkdown(html: string): string {
  *
  * @param url - The URL to fetch and convert.
  * @returns An object with the extracted title and markdown content.
- * @throws On network failure or unparseable content.
+ * @throws On network failure, unparseable content, or an HTML document declared as markdown.
  */
 export default async function ingestWeb(url: string): Promise<WebIngestResult> {
   const response = await fetchAndParse(url);
