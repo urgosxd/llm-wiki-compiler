@@ -14,7 +14,7 @@ receives it — through the route or the MCP tool, whichever the panel actually 
 importing an internal builder."
 
 **S2.** "this fixture is a transcript and is worthless the day the panel's cast moves without
-re-transcription." Provenance shape: `{ sourcePath, lineRange, panelRevision, transcription:
+re-transcription." Provenance shape: `{ sourcePath, provenanceScope, panelRevision, transcription:
 "second-hand" }`. "A pin must assert every provenance field is non-empty".
 
 **S3.** "every path in the fixture exists in the payload a consumer actually receives, nested
