@@ -14,7 +14,7 @@ receives it — through the route or the MCP tool, whichever the panel actually 
 importing an internal builder."
 
 **S2.** "this fixture is a transcript and is worthless the day the panel's cast moves without
-re-transcription." Provenance shape: `{ sourcePath, lineRange, panelRevision, transcription:
+re-transcription." Provenance shape: `{ sourcePath, provenanceScope, panelRevision, transcription:
 "second-hand" }`. "A pin must assert every provenance field is non-empty".
 
 **S3.** "every path in the fixture exists in the payload a consumer actually receives, nested
@@ -127,3 +127,36 @@ CI check that fails because a document drifted, is uncited, miscited or short of
 `fix(test): correct the fixture's second-hand declarations to the lines that carry them` commit whose only
 content is this correction and this Log entry; no sha is written into this sentence because a commit cannot
 name itself (the convention stated at `odd/tasks/agentdocumentor-wire-answers.md:20`).
+
+L8 — Decision, option (b): the per-member line citations are REMOVED, not re-derived. Three measurements
+decided it. First, nothing in this repository reads `declaredAt` — the only reader of the fixture is the S3
+walk, which reads `path` and the provenance object, so the 20 numbers have no consumer. Second, the one
+test that could verify a citation is forbidden: `AGENTS.md`, "Documentation is consult-only", rules out a
+test, gate or CI check that fails because a document drifted, is uncited, MISCITED or short of a count, and
+a pin asserting `declaredAt` lines carry their member is exactly a miscitation check. Third, the numbers
+already rotted inside a single merge: the document moved `6b2803fc` → `07a6f6bf19a73c9b6ceb1e423835a8f89e8cbf47`
+(observed with `git log -1 --format=%H -- odd/tasks/agentdocumentor-wire-answers.md`) and of the 20
+citations 13 still hit while three groups no longer did, with the pin green throughout. So 20 unverifiable
+numbers were asserting more than anything checks. All 20 per-member `declaredAt` fields are dropped rather
+than re-stamped, along with the `declaredAt` member of `PanelIngestMember` and every comment that promised a
+line — including the exclusion block's citations into the same document, which rot for the same reason and
+are no more checked than the member ones. The document's line numbers are not re-derived anywhere in the
+fixture: a reader recovers a member with `grep -n '<member>' odd/tasks/agentdocumentor-wire-answers.md`. What
+the fixture now claims is what it can support — these members are declared SOMEWHERE in that document at the
+pinned revision. `provenanceScope` survives because the pin asserts every provenance field is non-empty;
+its value is "whole document, no line anchors" rather than a list of numbers, since a range list is the same
+unanchored claim spelled as data that rots. The member paths, their order and their strings are unchanged,
+and the pin's expected key arrays were not touched. **No test may ever read the quoting document** — not a
+line check, not a revision check, not a "fixture is current" check: a test that fails when a document moves
+is forbidden, and a revision check is that same test under another name.
+
+L9 — The two contested anchors, resolved and dropped. An earlier transcription was convicted of citing
+`:367` and `:371` as declaration sites, and the resolution is that no such numbers ever existed in this
+fixture: `git log -S '367'` and `git log -S '371'` over `test/fixtures/panel-ingest-members.ts` both return
+nothing, so they were never written here and there is nothing to repair. Read at the observed revision
+`07a6f6bf` the two numbers do not name a payload member either: line 367 is `---`, a horizontal rule, and
+line 371 is the no-payload table header `| member | scope | where |` that opens the scope-discipline table.
+L2 recorded the same two numbers as the guarded-read paragraph of D4 and as "the original claim was true and
+unevidenced", which is what they were several revisions earlier — the anchors have since moved onto a rule
+and a table header, which is the rot this unit removes. They are not re-derived and not repaired; they are
+dropped as underivable.

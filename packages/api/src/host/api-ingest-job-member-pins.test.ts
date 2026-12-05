@@ -275,7 +275,16 @@ describe("every member the panel declares exists on the wire (S3)", () => {
     // honest value and `panelRevision` must read as second-hand.
     expect(provenance.transcription).toBe("second-hand");
     expect(provenance.panelRevision.startsWith("second-hand via ")).toBe(true);
-    for (const field of ["sourcePath", "lineRange", "panelRevision", "transcription"] as const) {
+    // The exact key set, BIDIRECTIONAL: a missing field is named here as a key-set diff instead of
+    // crashing the loop below on `undefined.trim()`, and a stray extra key fails it too — a
+    // `toContain` or a subset check would let both ride along unnoticed.
+    expect(Object.keys(PANEL_INGEST_MEMBERS_PROVENANCE).sort()).toEqual([
+      "panelRevision",
+      "provenanceScope",
+      "sourcePath",
+      "transcription",
+    ]);
+    for (const field of ["sourcePath", "provenanceScope", "panelRevision", "transcription"] as const) {
       expect(provenance[field].trim().length, `empty provenance field: ${field}`).toBeGreaterThan(0);
     }
     const payload = await wirePayload();
