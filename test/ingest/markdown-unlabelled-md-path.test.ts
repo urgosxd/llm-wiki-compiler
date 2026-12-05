@@ -49,16 +49,20 @@
  * rule lowercases the path's extension; nothing pinned that an upper-case `.MD` is the same
  * document, which a refactor comparing the raw path would silently break.
  */
-import { once } from "node:events";
-import { createServer, type Server } from "node:http";
-import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 
-import { ingestSource } from "../../packages/wiki/src/services/ingest/service.js";
-import { parseFrontmatter } from "../../packages/wiki/src/utils/markdown.js";
 import type { KgPostgresHarness } from "../fixtures/kg-postgres.js";
-import { provisionStack, wikiReachable } from "../fixtures/stack-harness.js";
+import { wikiReachable } from "../fixtures/stack-harness.js";
 import { useManagedTempRoots } from "../fixtures/temp-root.js";
+import {
+  countNewlines,
+  ingestUrl,
+  inServed,
+  sourceRowCount,
+  storedBody,
+  withIngestStack,
+  type Reply,
+} from "./ingest-http-harness.js";
 
 /** The schema must exist for these cases to mean anything. */
 const harnessReachable = await wikiReachable("markdown-unlabelled-md-path");
@@ -98,110 +102,11 @@ const HTML = [
   "</article></body></html>",
 ].join("");
 
-/** One response a case serves: its headers (possibly none) and its bytes. */
-interface Reply {
-  readonly headers?: Readonly<Record<string, string>>;
-  readonly body: string;
-}
-
-/**
- * Answer every request on a fresh loopback port with ONE reply, for as long as `run` takes.
- *
- * The server is scoped to the case rather than to the suite: each case differs by the
- * header the response does or does not carry, and a case-scoped lifecycle cannot answer a
- * previous case's bytes. `headers` is spread rather than defaulted, so a reply that carries
- * none reaches the client as a response with no `Content-Type` at all -- which is exactly
- * the route this file exists to pin.
- *
- * @param reply - Headers and body to answer with.
- * @param pathname - The path the served URL carries, which the rule under test reads.
- * @param run - Work to do with the served URL while the server listens.
- */
-async function inServed(
-  reply: Reply,
-  pathname: string,
-  run: (url: string) => Promise<void>,
-): Promise<void> {
-  const served = createServer((_request, response) => {
-    response.writeHead(200, { ...reply.headers });
-    response.end(reply.body);
-  });
-  served.listen(0, "127.0.0.1");
-  await once(served, "listening");
-  try {
-    await run(`http://127.0.0.1:${portOf(served)}${pathname}`);
-  } finally {
-    served.close();
-    await once(served, "close");
-  }
-}
-
-/**
- * The ephemeral port a bound server answers on.
- *
- * @param server - A server between its `listening` and `close` events.
- * @returns The port the operating system assigned it.
- */
-function portOf(server: Server): number {
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("server is not bound");
-  return address.port;
-}
-
 /** A fresh Stack for one case, plus the scratch project root the ingest writes into. */
 async function withStack(
   run: (harness: KgPostgresHarness, root: string) => Promise<void>,
 ): Promise<void> {
-  const { harness, release } = await provisionStack("markdown-unlabelled-md-path");
-  try {
-    await run(harness, await tempRoot("md-unlabelled-"));
-  } finally {
-    await release();
-  }
-}
-
-/**
- * Ingest one URL through the REAL route `detectSourceType` selects for an http URL.
- *
- * @param root - Project root the ingest writes its source file into.
- * @param harness - Stack that owns the source rows.
- * @param url - The served URL to ingest.
- */
-async function ingestUrl(root: string, harness: KgPostgresHarness, url: string): Promise<void> {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    DATABASE_URL: harness.url,
-    AKS_STACK_ID: harness.stackId,
-    LLMWIKI_DIMENSIONS: "wiki",
-  };
-  await ingestSource(root, url, undefined, env, { stackId: harness.stackId });
-}
-
-/**
- * The body of one stored source, with the pipeline's own envelope removed.
- *
- * `buildDocument` writes `<frontmatter>\n\n<body>\n` and `parseFrontmatter` hands back one
- * newline on each side of the body, so dropping exactly that pair is the inverse. Trimming
- * would hide a trailing-newline normalisation, which is one of the rewrites this file
- * exists to forbid.
- *
- * @param harness - The provisioned Stack.
- * @param identity - The source identity the ingest used, which is this table's key.
- * @returns The body as stored, byte for byte.
- */
-async function storedBody(harness: KgPostgresHarness, identity: string): Promise<string> {
-  const rows = await harness.db.execute<{ content: string }>(sql`
-    select content from wiki.source_documents
-    where stack_id = ${harness.stackId} and source_identity = ${identity}
-  `);
-  expect(rows).toHaveLength(1);
-  const { body } = parseFrontmatter(rows[0].content);
-  return body.replace(/^\n/, "").replace(/\n$/, "");
-}
-
-/** Newlines in a text: the count the collapse destroys. */
-function countNewlines(text: string): number {
-  return text.split("\n").length - 1;
+  await withIngestStack("markdown-unlabelled-md-path", "md-unlabelled-", tempRoot, run);
 }
 
 /**
@@ -259,19 +164,6 @@ describe("T7: a markdown document whose response does not label it", () => {
     });
   });
 });
-
-/**
- * How many source rows this Stack holds: a rejected ingest must leave none behind.
- *
- * @param harness - The provisioned Stack.
- * @returns The row count in `wiki.source_documents` for this Stack.
- */
-async function sourceRowCount(harness: KgPostgresHarness): Promise<number> {
-  const rows = await harness.db.execute<{ count: number }>(sql`
-    select count(*)::int as count from wiki.source_documents where stack_id = ${harness.stackId}
-  `);
-  return rows[0].count;
-}
 
 /**
  * A body that carries no content once trimmed, and the label it is served under.
