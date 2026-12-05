@@ -25,9 +25,9 @@ and it must fail if the provenance field is emptied."
 
 ## Tasks
 
-- T1 / S1 — key-set pins per level, six assertions through `GET /api/ingest/jobs/:jobId` — route: worker — commit: `pending`
-- T2 / S2 — fixture v0 `test/fixtures/panel-ingest-members.ts`, second-hand with provenance — route: worker — commit: `pending`
-- T3 / S3 — one test walking every fixture path, nested resolved, plus provenance non-empty — route: worker — commit: `pending`
+- T1 / S1 — key-set pins per level, six assertions through `GET /api/ingest/jobs/:jobId` — route: worker — commit: `87f49a6e`
+- T2 / S2 — fixture v0 `test/fixtures/panel-ingest-members.ts`, second-hand with provenance — route: worker — commit: `b4cf9c0e`
+- T3 / S3 — one test walking every fixture path, nested resolved, plus provenance non-empty — route: worker — commit: `BLOCKED, see L4`
 
 ## Log
 
@@ -58,3 +58,27 @@ and `:371` of that document name NO payload member — `:367` is the guarded-rea
 from either line, and the Lead's assignment quoted them as if they were declaration sites. Two
 levels therefore remain UNPINNED and are not guessed at: `ingest` and `compile`, whose declaration
 the document never transcribes.
+
+L3 — What T1 and T2 measured. T1 moved the pins OUT of `packages/api/src/host/api-ingest-jobs.test.ts`
+(136 lines, but its host is an in-memory registry driven by `POST /api/ingest`, which cannot produce a
+job that carries lint state) into a sibling suite
+`packages/api/src/host/api-ingest-job-member-pins.test.ts`, because the payload has to come from a real
+`runIngestJob` settlement and be read back over `GET /api/ingest/jobs/:jobId` — a hand-written record
+would pin the fixture's own keys and would never notice the producer dropping a member. The RED was the
+declaration-derived hypothesis of all declared members at each level, and the wire corrected three
+levels: the job object omits `abandonedAt`/`stalledSince`/`statusReason`, a `byDimension` element omits
+`skippedReason`/`contradictions`, and a `completed` `LintRun` omits `reason` — each an optional member
+absent from that payload (category b), never a typo. T2 created the fixture with the 21 declared paths
+exactly as issued, the exclusion block, and the provenance object at
+`second-hand via odd/tasks/agentdocumentor-wire-answers.md@6b2803fce0f4e1393c369b66ddf8e105138b7fe3`.
+
+L4 — Two fixture paths cannot be satisfied by ANY payload we produce, and this needs a decision. The S3
+walk (written, RED, uncommitted) fails on exactly two entries and nothing else:
+`lint.measurement` (`declaredAt 178`) is not a member of `JobLintState` — `measurement` lives on every
+`byDimension[]` ELEMENT (`types.ts:510`), and `:178` of the quoting document is prose about that
+per-dimension member; and `lint.byDimension[].skippedReason` (`declaredAt 157`) resolves per ENTRY, but
+`run.ts:409` attaches `skippedReason` ONLY to a bucket with no findings whose report says the dimension
+was skipped — so on any payload where some dimension RAN (which T1's level 3 and level 4 pins require),
+at least one entry lacks it. There is no payload in which both hold, and S4 forbids changing the route to
+manufacture one. The two demonstrated failures stand as required: dropping `lint.findingCount` from the
+payload makes the walk fail naming it, and emptying `panelRevision` makes the provenance assertion fail.
