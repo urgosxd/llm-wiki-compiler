@@ -413,6 +413,9 @@
  * tone rather than a warning colour — the same rule isWarnFreshness applies
  * in viewer-format.js. */
 .freshness-bar.is-unverified { background: var(--fg-disabled); }
+/* A measured state with no owner recorded: not a problem, and not "nothing known
+ * here" either, so it takes --fg-faint rather than the disabled tone above. */
+.freshness-bar.is-unowned { background: var(--fg-faint); }
 
 /* 400 12.5px/1.55 sans has no matching token — tree line 276. */
 .freshness-note { font: 400 12.5px/1.55 var(--font-sans); color: var(--fg-muted); }

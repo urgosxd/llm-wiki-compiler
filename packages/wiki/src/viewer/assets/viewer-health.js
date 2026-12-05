@@ -41,8 +41,15 @@ import { buildLintPanel } from "./viewer-health-lint.js";
 /** Rendered in place of a bold 0: an empty count is an absence, not news. */
 const EMPTY_COUNT = "—";
 
-/** Freshness statuses, in the order their bars are coloured by CSS modifier. */
-const FRESHNESS_STATUSES = new Set(["fresh", "stale", "orphaned"]);
+/**
+ * Freshness statuses the compiler RESOLVED, in the order their bars are coloured
+ * by CSS modifier. `unowned` belongs in this set: it is a MEASURED state ("the
+ * snapshot records no owning source for this page"), not the absence of a
+ * measurement, so counting it as unresolved would report a measured page as
+ * "freshness could not be checked". `unverified` is the one value that really
+ * means freshness could not be computed, which is why it stays out.
+ */
+const FRESHNESS_STATUSES = new Set(["fresh", "stale", "orphaned", "unowned"]);
 
 /**
  * The CONTENTS strip's five columns. `figure` returns the big number and
@@ -132,6 +139,10 @@ function buildContentsModel(health, envelope) {
     // contradict each other the way two independent sources would.
     stalePages: countStatus(conceptPages, "stale"),
     orphanedPages: countStatus(conceptPages, "orphaned"),
+    // Pages the snapshot records no owning source for. Counted separately: not
+    // part of the orphaned figure beside it (a different state) and not of the
+    // unverified figure below (that one means "could not be measured").
+    unownedPages: countStatus(conceptPages, "unowned"),
     // Pages whose freshness could not be computed at all (missing or corrupt
     // state.json). Counted separately because "not stale" and "we cannot
     // tell" are different facts, and the panel must not report the second as
@@ -376,20 +387,47 @@ function buildFreshnessBars(conceptPages) {
 
 /**
  * Compose the Freshness panel's sentence. Ordered by what the reader most
- * needs to know: real problems first, then the fact that freshness could not
- * be computed, and only then the all-clear — which is the one sentence that
- * would be a lie if either of the earlier cases applied.
+ * needs to know: real problems first (stale/orphaned), then the states that are
+ * measured but not a problem (unverified, unowned — see {@link measuredNote}),
+ * and only then the all-clear, which is the one sentence that would be a lie if
+ * either of the earlier cases applied.
  */
 function freshnessNote(model) {
   const total = model.conceptPages.length;
   if (total === 0) return "No concept pages yet.";
-  if (model.stalePages + model.orphanedPages > 0) {
-    const stale = plural(model.stalePages, "page");
-    const orphaned = plural(model.orphanedPages, "page");
-    return `${stale} stale and ${orphaned} orphaned out of ${total}.`;
-  }
+  const problems = problemNote(model, total);
+  if (problems !== null) return problems;
+  return measuredNote(model, total);
+}
+
+/** The stale/orphaned sentence, or null when neither count has anything to report. */
+function problemNote(model, total) {
+  if (model.stalePages + model.orphanedPages === 0) return null;
+  const stale = plural(model.stalePages, "page");
+  const orphaned = plural(model.orphanedPages, "page");
+  return `${stale} stale and ${orphaned} orphaned out of ${total}.`;
+}
+
+/**
+ * The sentence for a stack with no stale or orphaned page: what could not be
+ * checked, else what has no owning source, else the all-clear — which is only
+ * sayable once both of those are known to be empty.
+ */
+function measuredNote(model, total) {
   if (model.unverifiedPages > 0) return unverifiedNote(model, total);
+  if (model.unownedPages > 0) return unownedNote(model, total);
   return "Every page is newer than its sources. Nothing stale, nothing orphaned.";
+}
+
+/**
+ * Say how many pages have no owning source recorded. The all-clear in
+ * {@link measuredNote} is the one sentence that would be a lie for them: there
+ * is no source to be newer than, so "every page is newer than its sources"
+ * cannot be said. This is not a warning — the page is not wrong, the snapshot
+ * simply records no owner.
+ */
+function unownedNote(model, total) {
+  return `${plural(model.unownedPages, "page")} with no owning source recorded, out of ${total}.`;
 }
 
 /** Say how much of the wiki's freshness could not be checked, and why. */

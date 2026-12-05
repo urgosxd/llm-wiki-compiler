@@ -116,6 +116,8 @@ function unresolvedStackSnapshot(root: string): ViewerSnapshot {
       compiledSources: 0,
       stale: 0,
       orphaned: 0,
+      // No pages at all, so this is the exact count rather than a placeholder.
+      unowned: 0,
     },
     index: { available: false, href: INDEX_HREF, body: "", outgoingLinks: [] },
     recentPages: [],
@@ -295,6 +297,9 @@ function buildCounts(
     compiledSources: Object.keys(sources).length,
     stale: pages.filter((p) => p.freshness.freshnessStatus === "stale").length,
     orphaned: pages.filter((p) => p.freshness.freshnessStatus === "orphaned").length,
+    // Counted, never summed: `concepts` above already includes these pages, and
+    // `unowned` is its own state, not a kind of orphaned.
+    unowned: pages.filter((p) => p.freshness.freshnessStatus === "unowned").length,
   };
 }
 

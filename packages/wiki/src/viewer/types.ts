@@ -172,6 +172,27 @@ export interface ViewerCounts {
   /** Pages computed stale/orphaned at snapshot build. */
   stale: number;
   orphaned: number;
+  /**
+   * Pages whose computed freshness is `unowned` — the snapshot records NO
+   * owning source for them.
+   *
+   * ALWAYS a number, always produced by `buildCounts` in `snapshot.ts`: `0`
+   * means "computed, and not one page carries that label", never "not
+   * measured". Nothing here is `null` or omitted, so a reader can never
+   * mistake an absent axis for a measured zero. When `state.json` is
+   * unreadable, freshness itself is not computable and every page is labelled
+   * `unverified` instead — so `0` stays a true statement about the LABELS, and
+   * the not-measured fact is published beside it: the snapshot's `stateStatus`
+   * and each page's own `unverified`. This is the same contract `stale` and
+   * `orphaned` already carry; the new bucket introduces no third shape.
+   *
+   * COUNTED SEPARATELY: never folded into `orphaned` (a different state) and
+   * never added to `concepts` (that total already includes these pages). The
+   * four state buckets are disjoint from each other, but every page they count
+   * is already inside `concepts`, so no consumer may sum one of them with
+   * `concepts` — or treat any bucket as another bucket's subtotal.
+   */
+  unowned: number;
 }
 
 /**
