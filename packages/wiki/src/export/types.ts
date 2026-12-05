@@ -139,8 +139,11 @@ export interface ExportPage {
    * Advisory per-page source-freshness, computed at export time from
    * `.llmwiki/state.json` + the current `sources/`. A snapshot, not a
    * guarantee. The export is active-page-only, so this is `fresh`, `stale`,
-   * or `unverified` — never `orphaned` (orphaned pages are dropped from the
-   * export and surfaced by lint/the viewer instead).
+   * `unowned` (no owning source is recorded in the snapshot — a fact about
+   * the snapshot, not about the page's history, because a retracted owner
+   * leaves no record behind), or `unverified` — never `orphaned` (orphaned
+   * pages are dropped from the export and surfaced by lint/the viewer
+   * instead).
    */
   freshnessStatus: FreshnessStatus;
   /** True when the page is disputed by another page (`contradictedBy` non-empty). */

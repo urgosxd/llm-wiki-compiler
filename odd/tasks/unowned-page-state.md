@@ -40,9 +40,10 @@ Every S below quotes the Manager verbatim; the Log carries the assignment verbat
 - T1 — Baseline measurement: ownerless/total pages and pre-change retrieval count (S6, S7) — route: worker — commit: pending
 - T2 — Classify a page with no owning source as the new state (S1, S3) — route: worker — commit: 3104004d
 - T3 — Pin the retraction path's actual value (S5b) and enumerate every retract/remove path (S5c) — route: worker — commit: the commit carrying this line (a commit cannot record its own sha; the goldens half is `9d68c171`)
-- T4 — Publish the count separately on every count surface (S2, S3) — route: worker — commit: the commit carrying this line (a commit cannot record its own sha; the same wording T3 used)
-- T5 — Retrieval-invariance pin and post-change measurement (S4, S6) — route: worker — commit: pending
-- T6 — Docs and gates (S1-S7) — route: worker — commit: pending
+- T4 — Publish the count separately on every count surface (S2, S3) — route: worker — commit: 8ee0ac7d
+- T4b — Carry the count through the two thin re-projections that re-list the count keys, so the wire stops trimming it (`/api/pages`, `/api/health`) (S2, S3) — route: worker — commit: 7a51324b
+- T5 — Retrieval-invariance pin and post-change measurement (S4, S6) — route: worker — commit: 83717b9b
+- T6 — Docs and gates (S1-S7) — route: worker — commit: the commit carrying this line (a commit cannot record its own sha)
 - Note — S5(b) case 1 (exclusively-owned page) is NOT OBSERVABLE: the page is removed before classification (compiler/orphan.ts:145 -> removalForOrphan), so it is not a pin. It is covered by S4 and by S6's retrieval-count pin.
 
 ## Log
@@ -223,3 +224,48 @@ Separation (S2): `unowned` is a filter over `freshnessStatus === "unowned"` only
 
 **Left as gaps deliberately, and they need T4b:** the wire is NOT carrying the new count yet. `ViewerCounts.unowned` is computed and typed, and the client panel derives its own per-page `unownedPages` from `/api/pages` rows, but neither `/api/pages.counts` (`api-pages.ts:96-103`) nor `/api/health` (`health.ts:22-52`) serialises it, and MCP `wiki_status` (`status/collect.ts:174-186`) has no unowned bucket at all. Those three files are outside this task's allowed edit surface, so the count is published in the type, the producer and the UI, and trimmed at two of the three thin re-projections — the exact defect this spec was written about, found rather than caused here.
 
+
+L7 — T4b, T5, T6: the wire stops trimming the count, retrieval is pinned by measurement, and the prose lists publish the fifth state. Every pointer below was re-read in the working tree during this task; none is inherited.
+
+**T4b (S2, S3) — the two thin re-projections now carry the bucket.** Both surfaces REBUILD the count key by key, which is why the field `buildCounts` computed was dropped before any consumer saw it:
+
+1. `/api/pages` bootstrap envelope — `packages/wiki/src/viewer/api-pages.ts:96-104`, key-by-key rebuild. Fixed at `:103`: `unowned: snapshot.counts.unowned,`, added after `orphaned`.
+2. `/api/health` response — `packages/wiki/src/viewer/health.ts:22-34` (its OWN `ViewerHealthResponse` interface, so the bucket needed declaring too: `unowned: number;` at `:30`) and the rebuild in `buildHealthResponse` (`:41-56`), fixed at `:52`. The field is a REQUIRED `number` on both, the same shape as `stale`/`orphaned`: no filter, no predicate, no change to the returned page rows. `pageListRow` (`api-pages.ts:321`) still copies `freshness: page.freshness` whole.
+
+The two remaining GAPs L6 named are unchanged and still gaps, both outside every surface this feature was allowed to touch: MCP `wiki_status` (`packages/wiki/src/status/collect.ts:69-77`, `:174-186`) has no unowned bucket, and the lint cache/status counts (`packages/wiki/src/linter/cache.ts:29-30`, `:217-218`; `packages/wiki/src/project/state.ts:383-386`) count stale and orphaned only. No surface was added to the census in this task; the census itself is L6's 19 rows.
+
+**RED, verbatim, before the fix** — four new cases in `test/freshness-viewer.test.ts` (13 tests in the file, `Tests 4 failed | 9 passed`):
+
+- `/api/pages` S2: `AssertionError: expected undefined to be 1 // Object.is equality` at `expect(counts.unowned).toBe(1)`.
+- `/api/pages` S3: `AssertionError: expected false to be true // Object.is equality` at `expect(Object.prototype.hasOwnProperty.call(counts, "unowned")).toBe(true)`.
+- `/api/health` S2: `AssertionError: expected undefined to be 1 // Object.is equality` at `expect(health.unowned).toBe(1)`.
+- `/api/health` S3: `AssertionError: expected false to be true // Object.is equality` at `expect(Object.prototype.hasOwnProperty.call(health, "unowned")).toBe(true)`.
+
+After GREEN: `Tests 13 passed (13)`. The four cases read the WIRE, not the snapshot: `handleApiPages` is driven with a bare `ServerResponse` stand-in that keeps what `writeJson` writes (`captureResponse`, `test/freshness-viewer.test.ts:151`), and the health body is `JSON.stringify` of exactly what the route serialises. Reading the snapshot object would have asserted the producer, which is the site that was already right in T4.
+
+**The frozen inline golden, deliberately moved — the one file outside this task's original surfaces.** `test/viewer-typed-pages-default-parity.test.ts:48-55` freezes the whole pre-change `/api/pages` envelope in `GOLDEN_ENVELOPE` and compares it with `toEqual`, so the authorized wire change broke it: `1 failed | 274 passed` across `vitest related`. The Manager approved the extension BY NAME for one key. Added `unowned: 0,` after `orphaned` (`:59`) with a four-line comment stating the S3 reasoning, and NOTHING else in that file moved — `ENVELOPE_KEYS` and both envelope-order assertions are untouched, which the diff confirms (`5 ++`). The value is `0` because that fixture has no `state.json`: `stateStatus` is `"missing"`, the classifier's first guard answers `unverified` for every page, so no page carries the `unowned` label. `0` there means "nothing was labelled unowned"; the not-measured fact is published beside it as `stateStatus: "missing"` plus each page's own `unverified` — it must never be read as "measured, and none exist". After the edit, `vitest related` on the unit: `Test Files 52 passed (52)` / `Tests 275 passed (275)`.
+
+**T5 (S4, S6) — the measurement, before and after, side by side.** Same recipe both times: `/tmp/odd-unowned/base/measure-m2.ts`, byte-for-byte the query `"what is alpha"`, function `pickSearchRefs`, refs length, vendor mocked with `@copilotkit/aimock` plus `OPENAI_BASE_URL`/`OPENAI_API_KEY`/`LLMWIKI_PROVIDER=openai`/`LLMWIKI_MODEL=gpt-4o`/`LLMWIKI_EMBEDDING_MODEL=text-embedding-3-small` (a mock key, no credential), stack = four concept pages with a HEALTHY state owning only `alpha` so the other three are genuinely ownerless.
+
+- PRE-CHANGE, `cd /tmp/odd-unowned/base && npx tsx measure-m2.ts` -> `"refsCount": 4`, page ids `concepts/alpha`, `-handwritten-a`, `-b`, `-c`, `"candidatePoolCount": 4` (the cross-check agrees).
+- POST-CHANGE, `cd /tmp/odd-s6-post && npx tsx measure-m2.ts` (same script, `packages` and `node_modules` symlinked at the current worktree) -> `"refsCount": 4`, the same four page ids in the same order, `"candidatePoolCount": 4`.
+
+IDENTICAL. Retrieval returns the same pages after the state was added, measured rather than declared.
+
+The committed pin is `test/search-unowned-invariance.test.ts` — the harness is the one the instruction named (`vi.mock` of `utils/llm.js`, `stubSelectPages`, `useFallbackProject`; DB-free, no embeddings, no provider), and the corpus is that measured stack: four concepts, an ownership snapshot owning NONE of them. Two cases:
+
+- `retrieves the ownerless pages for the fixed query [S4, S6]` — asserts the EXACT ref count (`4`), the exact ids in order, and that the ownerless slugs are in the result. It also asserts the corpus is genuinely ownerless through `buildFreshnessSnapshot` (`stateStatus: "ok"`) and `computeFreshness` (`"unowned"`), so an empty answer cannot be excused as never measured.
+- `returns the same refs it returns with those pages' state ignored [S6]` — measures twice in ONE root: with `state.json` (pages `unowned`) and after removing it (`stateStatus: "missing"`, pages `unverified`, a different label through a different `classify` branch), and asserts the two ref lists are equal and still four.
+
+NOT A RED, stated plainly: this test could not be RED before the classifier change — that change landed in `3104004d` — so it is a REGRESSION PIN, not a lifecycle witness. Its job is exactly that: it fails if any FUTURE change adds a filter that hides an ownerless page, either in `selectFallbackSelection`'s candidate pool (`packages/wiki/src/search/retrieval.ts:639-641`, where a selected token that names no candidate is dropped at `:648-653`) or anywhere upstream of it: the count moves off four and the ownerless slugs leave the list.
+
+**T6 (S1) — the two published prose lists now name the fifth state, with its limit.** Both were still the old four-value vocabulary, and the limit is now stated in the same breath as the value:
+
+- `README.md:237` — "Pages can be fresh, stale, orphaned, unverified, or unowned — no owning source is recorded in the snapshot for an unowned page, which is a fact about the snapshot and not about the page's history, because a retracted owner leaves no record behind". The same bullet's export parenthetical was the second copy of the list (`fresh`/`stale`/`unverified`) and now reads `fresh`/`stale`/`unverified`/`unowned` — a list left at four beside a list at five is the dialect this spec forbids.
+- `packages/wiki/src/export/types.ts:138-147` — the `freshnessStatus` docstring now says `fresh`, `stale`, `unowned` (no owning source is recorded in the snapshot — a fact about the snapshot, not about the page's history, because a retracted owner leaves no record behind), or `unverified` — never `orphaned`.
+
+Surrounding prose untouched; no requirement added; neither doc grew a new list. `README.md:316`'s "remain unverified" is about Windows validation, not this axis, and was left alone.
+
+**Runs**, each one alone with `pgrep -af '[v]itest'` printing nothing immediately before it (the pgrep is its own shell invocation: run from the same command line as `npx vitest`, the `-af` output matches that command line itself and is not a second runner): `test/freshness-viewer.test.ts` RED `4 failed | 9 passed`; GREEN `13 passed (13)`; `vitest related --run packages/wiki/src/viewer/api-pages.ts packages/wiki/src/viewer/health.ts test/freshness-viewer.test.ts` -> `Test Files 1 failed | 51 passed (52)` / `Tests 1 failed | 274 passed (275)` (the frozen golden, before the approved edit); `test/viewer-typed-pages-default-parity.test.ts test/freshness-viewer.test.ts` after it -> `Test Files 2 passed (2)` / `Tests 18 passed (18)`; related again on all four unit-1 files -> `Test Files 52 passed (52)` / `Tests 275 passed (275)`; `test/search-unowned-invariance.test.ts test/search-index-fallback-namespace.test.ts` -> `Test Files 2 passed (2)` / `Tests 4 passed (4)`. Gates before each commit: `pnpm run lint` -> `2411 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`; `pnpm exec tsc --noEmit` -> exit 0, no output. `fallow audit --gate new-only` is not on `PATH` in this shell; it ran through the repo's own `pre-commit` hook as `bash scripts/fallow-ci.sh` against merge-base `d64cb060` and reported `Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass)` on both commits. No `--no-verify`, no amend, no rebase, no push.
+
+**Commits.** T4b `7a51324b` (`fix(viewer): carry the unowned count through the pages and health payloads`, 4 files), T5 `83717b9b` (`test(search): pin that the unowned state hides no page`, 1 file), T6 the commit carrying this line (a commit cannot record its own sha). The pre-commit slice advisory fired on both (`835` then `949` authored changed lines since `origin/main`): this feature's delivery strategy is one commit per task, which the instruction fixes, so the boundary is recorded here rather than sliced differently.
