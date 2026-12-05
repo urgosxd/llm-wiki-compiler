@@ -45,7 +45,7 @@
  * `:131`).
  *
  * `ingestedAt` is never asserted: it is volatile by design and excluded from the
- * `stableContent` comparison (`source-writer.ts:127-137`).
+ * `stableContent` comparison (`source-writer.ts:121-129`).
  *
  * ## Test-first reality and the sensitivity obligation
  *
@@ -59,23 +59,35 @@
  *   table. Long values are then emitted as folded block scalars (`source: >-\n
  *    …`) and un-fold back to the identical string, because a single-break fold
  *   restores one space and these values have no ambiguous whitespace runs.
- *   It DOES break a long value with a TRAILING space: the value's trailing
- *   space lands before the final newline, and `buildFrontmatter`'s
- *   `.trimEnd()` on the dumped string then strips it (measured 142 → 141
- *   characters). That combination is not in the table below.
+ *   Folding does cost the space of a long value that ENDS in a space, but only
+ *   when `source` is the LAST dumped key: the trailing space then lands before
+ *   the final newline and `buildFrontmatter`'s `.trimEnd()` strips it (measured
+ *   142 → 141 characters). That object shape is not one this route produces.
+ *   `buildDocument` builds `{title, source, ingestedAt}`, so `source` is never
+ *   the last key, `.trimEnd()` never reaches the value, and the same
+ *   142-character value round-trips identically (measured 142 → 142, with
+ *   folding on or off). The 142-character trailing-space case in the table is
+ *   what pins that ordering.
  * - Removing `quotingType: '"'` (falling back to js-yaml's `'` preference) is
  *   lossless for every case: js-yaml only escapes what the chosen quote style
  *   requires, and both styles reload identically. No case here fails from it.
- * - Trimming or normalising the value (`source.trim()`, lowercasing,
- *   URI-decoding) breaks the trailing-space cases (3 and 4 in the table) and
- *   only those: the other values have no leading or trailing whitespace to lose.
+ * - Mutating the value is the one class that breaks a case, and each mutator
+ *   lands on its own cases: `source.trim()` breaks cases 3 and 4 (trailing
+ *   space, and `#` plus query plus trailing space); `source.toLowerCase()`
+ *   breaks case 8 (`%C3%B1` → `%c3%b1`); `decodeURIComponent()` breaks cases 7
+ *   (`%20` → a space) and 8 (`%C3%B1` → `ñ`).
  *
- * So the equality assertion in this file has genuine teeth through whitespace
- * handling — trimming the value, or folding a long value that ends in a space —
- * and it is honestly insensitive to quote-style changes. For the cases whose
- * value carries neither trailing whitespace nor a fold, no single one of the
- * three changes considered would make the assertion fail: that is stated rather
- * than papered over with a manufactured failure.
+ * The teeth of this pin are therefore exactly two things: the byte-for-byte
+ * equality of the value read back from disk, and the fork detectors a false
+ * comparison at `source-writer.ts:110` would trip — `writeStatus ===
+ * "unchanged"` on the second save, the same `path` returned, and `readdir` on
+ * `sources/` still `toEqual(["round-trip-source.md"])`. They are NOT the
+ * serializer's options: measured across 5 option variants (folding on and off,
+ * quote style default and `"`, plus two trim-the-dumped-string variants) × the
+ * 11 values then in the table, all 55 cells round-trip byte-identically, so no
+ * case here would fail if `lineWidth: -1` or `quotingType: '"'` were removed.
+ * Nothing below pins the option set; what it pins is that a VALUE-mutating
+ * change fails loudly instead of forking a second file.
  *
  * @see packages/wiki/src/utils/source-writer.ts
  * @see packages/wiki/src/utils/markdown.ts
@@ -105,6 +117,9 @@ const LONG_BASE = "https://example.test/";
 /** Exactly 140 characters: LONG_BASE padded with `a` to the boundary length. */
 const LONG_SOURCE = LONG_BASE + "a".repeat(140 - LONG_BASE.length);
 
+/** Exactly 142 characters ending in a space: the folding boundary, spaced. */
+const LONG_TRAILING_SPACE = LONG_BASE + "a".repeat(142 - LONG_BASE.length - 1) + " ";
+
 /** One source identity to push through serialize → write → read → parse. */
 interface RoundTripCase {
   /** Short name used as the test title; kept free of `%` and shell metacharacters. */
@@ -129,6 +144,10 @@ const CASES: RoundTripCase[] = [
   { label: "plus-encoded query survives", source: "https://h/a.md?q=a+b" },
   { label: "embedded double quotes survive", source: 'https://h/a.md?"x"' },
   { label: "embedded tab survives", source: "https://h/a\tb.md" },
+  {
+    label: "142-character trailing space survives (source is not the last key)",
+    source: LONG_TRAILING_SPACE,
+  },
 ];
 
 /** Throwaway project roots, removed after every case by the shared composable. */
