@@ -1,14 +1,48 @@
 /**
  * @file packages/wiki/src/ingest/web-markdown-path-html-guard.test.ts
- * @description T1 of the ingest-md-path-html-refusal feature (S1-S11): a `.md`/`.markdown` path
- * answered `text/html` is refused and stores nothing, plus the exclusions that keep the rule one
- * pair and the coexistence of the sibling doctype guard.
+ * @description T1 of the ingest-md-path-html-refusal feature (S1-S11): a `.md`/`.markdown`
+ * path answered with `text/html` is refused, and the refusal stores nothing.
  *
- * Every pin runs the REAL route (`ingestSource` -> `fetchContent` -> `ingestWeb` ->
- * `saveSourceDocument`) against a provisioned Stack and reads `wiki.source_documents` back with
- * its own SQL: only the real pipe can be asked both "does it throw" and "did it store". The
- * response is a one-shot `fetch` spy, because the media type is the subject and a socket's
- * headers would be one more thing that can be wrong. The verdict is in each test's NAME.
+ * ## Why the ROW is asserted before the rejection
+ *
+ * A rule that refuses an input is only justified by what that input used to do, so pin S5a
+ * checks `wiki.source_documents` first. On the tree before this rule that assertion fails and
+ * prints the stored row -- the HTML page sat in the table as the document's content, under the
+ * URL's own identity -- which is the evidence the refusal exists for. Asserting the rejection
+ * first would have hidden it behind "promise resolved".
+ *
+ * ## Why the whole pipeline, and not `ingestWeb` alone
+ *
+ * The contract is "throws AND stores nothing", and only the real route can be asked both: the
+ * pipe is `ingestSource` -> `fetchContent` -> `ingestWeb` -> `saveSourceDocument`. A unit call of
+ * `ingestWeb` cannot say anything about a row. Every pin therefore runs `ingestSource` against a
+ * provisioned Stack and reads the rows back with its own SQL, through the same harness the
+ * neighbouring dimension suites use.
+ *
+ * ## Why the response is stubbed rather than served
+ *
+ * Each case needs exactly one response whose media type is the whole subject, and a one-shot
+ * `mockResolvedValueOnce` spy (the helper `web-error-redaction.test.ts` already uses) states it
+ * without a socket whose headers are one more thing that can be wrong. The local loopback servers
+ * in `test/ingest/*` exist to vary a URL's PATH across cases; here the path is a constant of the
+ * case and the header is what moves.
+ *
+ * ## What each pin declares
+ *
+ * The verdict is in the test's own name: `RED-then-GREEN` for S5a and S9, and
+ * `negative by construction` for S5b-d, S1's example and S1's xhtml exclusion -- those pass on
+ * both sides of the change, and they are what fails if this rule is written wider than the one
+ * pair it is allowed to be. The S6 coexistence pins declare a third thing: they exist only after
+ * the sibling doctype guard merged, so they are pins on merged behaviour rather than
+ * RED-then-GREEN pins of this rule.
+ *
+ * ## What a coexistence pin does NOT vouch for
+ *
+ * A coexistence pin measures WHICH of the two refusals fires for a given response, and that the
+ * losing one stored nothing. It is not an endorsement of either guard's internals: the sibling's
+ * `opensAsHtmlDocument` and my `refuseMarkdownPathServedAsHtml` are each owned by their unit, and
+ * pinning the boundary between them says nothing about whether either predicate is right on its
+ * own. Neither is exported, and neither is asserted on directly here.
  */
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -71,7 +105,12 @@ const HTML_DOC = [
 /** The heading the extracted prose carries, and the tag the conversion must have removed. */
 const PROSE_HEADING = "## Downloaded Heading";
 
-/** Serve one 200 response, with `contentType`, to the next real `fetch` call. */
+/**
+ * Serve one 200 response to the next real `fetch` call.
+ *
+ * @param body - The decoded body.
+ * @param contentType - The media type the response declares.
+ */
 function serveOnce(body: string, contentType: string): void {
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
     new Response(body, { status: 200, headers: { "content-type": contentType } }),
@@ -90,7 +129,13 @@ async function withStack(
   }
 }
 
-/** Ingest one URL through the REAL route an http URL takes, on one fresh Stack's own env. */
+/**
+ * Ingest one URL through the REAL route an http URL takes.
+ *
+ * @param harness - Stack that owns the source rows.
+ * @param root - Project root the ingest writes its source file into.
+ * @param url - The stubbed URL to ingest.
+ */
 async function ingestUrl(harness: KgPostgresHarness, root: string, url: string): Promise<void> {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -102,8 +147,14 @@ async function ingestUrl(harness: KgPostgresHarness, root: string, url: string):
 }
 
 /**
- * The rows this Stack holds for one source identity, read by this file's own SQL: a refusal and a
- * write that rolled back look identical from the call site, and different here.
+ * The rows this Stack holds for one source identity, read by this file's own SQL.
+ *
+ * The table is the observation, not the writer's answer: a refusal and a write that rolled back
+ * look identical from the call site, and different here.
+ *
+ * @param harness - The provisioned Stack.
+ * @param identity - The source identity the ingest used, which is this table's key.
+ * @returns One entry per stored row, empty when the ingest stored nothing.
  */
 async function rowsFor(
   harness: KgPostgresHarness,
@@ -117,9 +168,15 @@ async function rowsFor(
 }
 
 /**
- * The body of one stored source with the pipeline's envelope removed: `buildDocument` writes
- * `<frontmatter>\n\n<body>\n` and `parseFrontmatter` hands back one newline on each side, so
- * dropping exactly that pair is the inverse. Trimming would hide a trailing-newline rewrite.
+ * The body of one stored source, with the pipeline's own envelope removed.
+ *
+ * `buildDocument` writes `<frontmatter>\n\n<body>\n` and `parseFrontmatter` hands back one
+ * newline on each side, so dropping exactly that pair is the inverse. Trimming would hide the
+ * trailing-newline normalisation this file forbids.
+ *
+ * @param harness - The provisioned Stack.
+ * @param identity - The source identity to read.
+ * @returns The stored body byte for byte, or `undefined` when no row exists.
  */
 async function storedBody(harness: KgPostgresHarness, identity: string): Promise<string | undefined> {
   const rows = await rowsFor(harness, identity);
@@ -128,7 +185,12 @@ async function storedBody(harness: KgPostgresHarness, identity: string): Promise
   return body.replace(/^\n/, "").replace(/\n$/, "");
 }
 
-/** The error a call rejects with, or `undefined` when it resolved. */
+/**
+ * The error a call rejects with, or `undefined` when it resolved.
+ *
+ * @param run - The promise that may reject.
+ * @returns The thrown value, when there is one.
+ */
 async function failureOf(run: Promise<unknown>): Promise<unknown> {
   try {
     await run;
@@ -138,7 +200,17 @@ async function failureOf(run: Promise<unknown>): Promise<unknown> {
   }
 }
 
-/** Ingest one URL that MUST be refused, and assert the refusal and the empty table. */
+/**
+ * Ingest one URL that MUST be refused, and assert the refusal and the empty table.
+ *
+ * @param harness - The provisioned Stack.
+ * @param root - Project root the ingest writes into.
+ * @param url - The stubbed URL that must be refused.
+ * @param expectedMessage - The message this case expects, verbatim.
+ * @returns The value the ingest rejected with, already checked for name, message and the absence
+ *   of a `cause`, so a case can assert further facts about it (the S6 pins compare the name
+ *   against the OTHER refusal's).
+ */
 async function expectRefused(
   harness: KgPostgresHarness,
   root: string,
@@ -151,7 +223,16 @@ async function expectRefused(
   return failure;
 }
 
-/** Ingest one HTML page that must STILL be converted, and assert the prose and the row. */
+/**
+ * Ingest one HTML page that must STILL be converted, and assert the prose and the row.
+ *
+ * Used by both paths S1 protects from the refusal: a URL with no extension at all, and a literal
+ * `.html` one -- the second is S1's own example, and neither may be refused or stored raw.
+ *
+ * @param harness - The provisioned Stack.
+ * @param root - Project root the ingest writes into.
+ * @param url - The stubbed URL that must be converted rather than refused or stored raw.
+ */
 async function expectConvertedToProse(
   harness: KgPostgresHarness,
   root: string,
