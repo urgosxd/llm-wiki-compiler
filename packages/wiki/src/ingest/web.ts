@@ -152,6 +152,9 @@ async function fetchAndParse(url: string): Promise<Response> {
  * Query and fragment are stripped first: `paper.pdf?token=x` otherwise yields
  * `extname === ".pdf?token=x"`, so the stem would keep the whole query string.
  *
+ * A nested segment with no extension is refused rather than named: see the rule on
+ * the function itself for why that position is not a document name.
+ *
  * @param url - The URL the content came from.
  * @returns The cleaned filename stem, or `undefined` when the path has no name.
  */
@@ -163,14 +166,24 @@ function titleFromUrlPath(url: string): string | undefined {
   // `new URL` rather than string slicing: on `https://example.com/` the pathname is
   // `/`, while slicing the whole string hands back `example.com` and `extname` then
   // reads `.com` as a filename extension.
-  const pathname = safePathname(url);
-  const pathOnly = pathname.replace(/\/+$/, "");
-  const basename = pathOnly.slice(pathOnly.lastIndexOf("/") + 1);
-  if (basename === "") return undefined;
-  // Strip a known extension when there is one; a bare segment like `/article` is
-  // already the name and must not be discarded for lacking one. Only a name that
-  // IS an extension (a path ending in `/.md`) yields nothing.
+  const pathOnly = safePathname(url).replace(/\/+$/, "");
+  const segments = pathOnly.split("/").filter((segment) => segment !== "");
+  const basename = segments[segments.length - 1];
+  if (basename === undefined) return undefined;
   const ext = extname(basename);
+  // A nested segment with no extension cannot be vouched for, so it is not a name.
+  // A capability URL puts its credential exactly there (`/s/<token>`), and a
+  // credential has no extension while a document name does: naming the segment
+  // published the credential as a readable title in the document frontmatter and in
+  // the ingest journal, which are both files. The route that carries the capability
+  // is external to this tree and has no parser here, so the rule is POSITION alone --
+  // this function cannot tell a token from a page slug, and a title it cannot vouch
+  // for is not worth the leak. Callers fall back to "Untitled", which is honest.
+  if (ext === "" && segments.length > 1) return undefined;
+  // Strip a known extension when there is one; a bare segment like `/article` is
+  // already the name and must not be discarded for lacking one -- a lone segment is a
+  // root page, not a capability tail. Only a name that IS an extension (a path ending
+  // in `/.md`) yields nothing.
   const stem = (ext === "" ? basename : basename.slice(0, -ext.length))
     .replace(/[-_]+/g, " ")
     .trim();

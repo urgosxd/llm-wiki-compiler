@@ -55,4 +55,24 @@ describe("title from a URL path", () => {
     // query glued onto the stem.
     expect(titleFromUrlPathForTest("http://h/a/paper.pdf?token=x")).toBe("paper");
   });
+
+  it("takes no name from a nested extensionless segment", () => {
+    // A capability URL puts its credential in the LAST segment of a nested path, and a
+    // credential has no extension while a document name does. Deriving a title from it
+    // published the credential as `probe secret do not use` in the document frontmatter
+    // and in the ingest journal, so the segment is unusable as a title whatever it says.
+    expect(
+      titleFromUrlPathForTest("https://docs.example.test/s/probe-secret-do-not-use"),
+    ).toBeUndefined();
+  });
+
+  it("leaves a nested extensionless slug unnamed too", () => {
+    // The trade-off, stated so it is deliberate rather than discovered later: this slug
+    // is an honest page name and it loses its title, because nothing distinguishes it by
+    // position from a capability token. `https://example.com/article` above keeps its
+    // name -- a lone segment is a root page, not a capability tail. "Untitled" is the
+    // fallback, and it is honest where the leaked name was not.
+    expect(titleFromUrlPathForTest("https://docs.example.test/docs/getting-started"))
+      .toBeUndefined();
+  });
 });
