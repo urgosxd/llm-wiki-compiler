@@ -31,10 +31,23 @@
  *   - `lint.steps[].reason` (`:156`) — same: no `steps` position exists there to carry it.
  *   - `lint.omittedQuestions` (`:207`) — "absent there".
  *   - `lint.byDimension[].untieredCount` (`:205`) — their type does not declare it.
+ *   - `lint.byDimension[].skippedReason` (`:157`) — DECLARED BY THE PANEL, but we publish it only on a
+ *     bucket with no findings whose report says the dimension was skipped (`run.ts:395-409`), so a
+ *     one-payload presence pin cannot assert it on every entry. The value-set problem there is the
+ *     panel's three-value union (§1.4), not a missing member. Follow-up
+ *     (`odd/tasks/panel-ingest-member-pins.md`, L5): pin it against a payload whose dimensions ALL
+ *     carry a skip decision.
  *   - `lint.lintRuns[].endedAt`, `lint.lintRuns[].durationMs` (`:210`) — optional on both sides, so
  *     presence is not assertable.
  *   - `dimensions[].reason` (`:168`, `:174`) — the quoting document records OUR side as
  *     "not established", so it is not known to be part of our payload shape.
+ *
+ * ## This transcript names one member v0 cannot pin, and it is not presented as complete
+ *
+ * `lint.byDimension[].skippedReason` is excluded above for the reason given there, not because it
+ * is absent from the panel's declaration. Fixture v0 therefore pins 20 of the 21 transcribed
+ * positions, and the missing one is tracked as its own follow-up rather than softened into a
+ * "contains at least" or a declared-absent allowance — the diff is the mechanism.
  */
 
 /** One member the panel declares, and the line of the quoting document that declares it. */
@@ -62,14 +75,17 @@ export const PANEL_INGEST_MEMBERS: readonly PanelIngestMember[] = [
   { path: "lint.findingsByDimension", declaredAt: "66" },
   { path: "lint.unstampedCount", declaredAt: "67" },
   { path: "lint.lintRuns", declaredAt: "68" },
-  { path: "lint.byDimension[].skippedReason", declaredAt: "157" },
   { path: "lint.findingsByDimension[].findings", declaredAt: "66" },
   { path: "lint.findingsByDimension[].truncated", declaredAt: "66" },
   { path: "lint.findingsByDimension[].omittedCount", declaredAt: "66" },
   { path: "lint.lintRuns[].dimension", declaredAt: "210" },
   { path: "lint.lintRuns[].scope", declaredAt: "210" },
   { path: "lint.lintRuns[].outcome", declaredAt: "210" },
-  { path: "lint.measurement", declaredAt: "178" },
+  // `:178`'s prose compares `DimensionMeasurement` with `DimensionMeasurementRecord`. BOTH names
+  // carry "Dimension", so the paragraph describes the PER-DIMENSION record and the earlier
+  // lint-level spelling was a transcription error on the Lead's side, corrected here. This is a fix
+  // to the transcription, not a new member: `measurement` is on every `byDimension[]` entry.
+  { path: "lint.byDimension[].measurement", declaredAt: "178" },
   { path: "dimensions", declaredAt: "168" },
   { path: "dimensions[].name", declaredAt: "168" },
   { path: "dimensions[].status", declaredAt: "168" },

@@ -27,7 +27,7 @@ and it must fail if the provenance field is emptied."
 
 - T1 / S1 — key-set pins per level, six assertions through `GET /api/ingest/jobs/:jobId` — route: worker — commit: `87f49a6e`
 - T2 / S2 — fixture v0 `test/fixtures/panel-ingest-members.ts`, second-hand with provenance — route: worker — commit: `b4cf9c0e`
-- T3 / S3 — one test walking every fixture path, nested resolved, plus provenance non-empty — route: worker — commit: `BLOCKED, see L4`
+- T3 / S3 — one test walking every fixture path, nested resolved, plus provenance non-empty — route: worker — commit: `recorded in L6`
 
 ## Log
 
@@ -82,3 +82,22 @@ was skipped — so on any payload where some dimension RAN (which T1's level 3 a
 at least one entry lacks it. There is no payload in which both hold, and S4 forbids changing the route to
 manufacture one. The two demonstrated failures stand as required: dropping `lint.findingCount` from the
 payload makes the walk fail naming it, and emptying `panelRevision` makes the provenance assertion fail.
+
+L5 — Decision, option A: correct ONE transcription error and defer ONE member, publishing nothing. The
+Lead's ruling, in its own terms: `:178`'s prose compares `DimensionMeasurement` with
+`DimensionMeasurementRecord`, and since BOTH names carry "Dimension" the paragraph describes the
+PER-DIMENSION record, so the lint-level spelling was the Lead's transcription error and the fixture entry
+becomes `lint.byDimension[].measurement` with `declaredAt` unchanged at `178` — a fix to the
+transcription, not a new member. `lint.byDimension[].skippedReason` leaves fixture v0 entirely and stays
+named in the exclusion block with its source line `:157`: the panel declares it, we publish it only on a
+bucket with no findings whose report says the dimension was skipped (`run.ts:395-409`), so a one-payload
+presence pin cannot assert it, and the value-set problem at that position is the panel's three-value
+union (§1.4) rather than a missing member. A KNOWN-ABSENT allowance and a red committed suite were both
+refused, and correctly: a declared-absent list inside a presence pin is the "contains at least" softening
+S1 forbids, and a red suite is not a deliverable. Fixture v0 is therefore 20 paths and its header says so:
+the transcript names one member this file cannot yet pin, and points at the follow-up (pin
+`skippedReason` against a payload whose dimensions all carry a skip decision). S3 is GREEN on the
+corrected fixture — 20 paths resolved nested, all four provenance fields non-empty — with both required
+failure demonstrations re-shown on it: dropping `lint.findingsByDimension[].truncated` fails naming that
+path, and emptying `panelRevision` fails on provenance. No member was published, removed or changed outside
+the test and fixture files.

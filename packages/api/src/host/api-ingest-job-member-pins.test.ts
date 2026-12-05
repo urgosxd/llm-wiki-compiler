@@ -37,6 +37,10 @@ import {
   releaseScratchRoots,
   runJob,
 } from "../../../../test/fixtures/ingest-job-run.js";
+import {
+  PANEL_INGEST_MEMBERS,
+  PANEL_INGEST_MEMBERS_PROVENANCE,
+} from "../../../../test/fixtures/panel-ingest-members.js";
 
 /** The corpus lint row the wiki double reports, so `lint.lintRuns` has a real element. */
 const CORPUS_RUN = lintRunOf(
@@ -197,5 +201,88 @@ describe("the ingest job payload's member set (S1)", () => {
     expectTopLevels(payload);
     expectLintLevels(payload);
     expectRunLevels(payload);
+  }, 60_000);
+});
+
+/** One plain object, as a container a path can descend INTO. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * The entries a `[]` segment stands for: every element of an array, or every entry of a KEYED
+ * object — the panel reads `byDimension[d]` off a map, so the fixture's `[]` means "each entry",
+ * never "this must be an array". `undefined` when the value is neither, or when it holds nothing.
+ *
+ * @param value - The member a `[]` segment was applied to.
+ * @returns The entries the next segment must resolve on.
+ */
+function collectionOf(value: unknown): readonly unknown[] | undefined {
+  const entries = Array.isArray(value)
+    ? (value as readonly unknown[])
+    : isRecord(value)
+      ? Object.values(value)
+      : undefined;
+  return entries === undefined || entries.length === 0 ? undefined : entries;
+}
+
+/**
+ * Descend one declared path, recording it once per container that does not carry it.
+ *
+ * `[]` marks "every entry of this collection", so a leaf is required on EACH of them: presence on one
+ * of two dimensions is not the contract the cast relies on. Presence is `Object.hasOwn`, never
+ * truthiness — `false`, `0` and `""` are values a consumer reads.
+ *
+ * @param container - The node the remaining segments are read from.
+ * @param parts - The remaining segments of the path.
+ * @param declared - The path as the fixture spells it, for the failure message.
+ * @param missing - Collector the caller asserts on.
+ */
+function descend(
+  container: unknown,
+  parts: readonly string[],
+  declared: string,
+  missing: string[],
+): void {
+  const head = parts[0];
+  if (head === undefined) return;
+  const everyElement = head.endsWith("[]");
+  const key = everyElement ? head.slice(0, -2) : head;
+  if (!isRecord(container) || !Object.hasOwn(container, key)) {
+    missing.push(declared);
+    return;
+  }
+  const value = container[key];
+  const rest = parts.slice(1);
+  if (everyElement) {
+    const entries = collectionOf(value);
+    if (entries === undefined) {
+      missing.push(`${declared} (no entry to resolve it on)`);
+      return;
+    }
+    if (rest.length === 0) return;
+    for (const element of entries) descend(element, rest, declared, missing);
+    return;
+  }
+  descend(value, rest, declared, missing);
+}
+
+describe("every member the panel declares exists on the wire (S3)", () => {
+  it("states where the transcript came from, then resolves every path nested", async () => {
+    const provenance = PANEL_INGEST_MEMBERS_PROVENANCE;
+    // Provenance FIRST: a walk over a transcript nobody can source is a claim about nothing. Every
+    // field is REQUIRED, and the two that can lie are asserted by content — `transcription` has one
+    // honest value and `panelRevision` must read as second-hand.
+    expect(provenance.transcription).toBe("second-hand");
+    expect(provenance.panelRevision.startsWith("second-hand via ")).toBe(true);
+    for (const field of ["sourcePath", "lineRange", "panelRevision", "transcription"] as const) {
+      expect(provenance[field].trim().length, `empty provenance field: ${field}`).toBeGreaterThan(0);
+    }
+    const payload = await wirePayload();
+    const missing: string[] = [];
+    for (const declared of PANEL_INGEST_MEMBERS) {
+      descend(payload, declared.path.split("."), declared.path, missing);
+    }
+    expect(missing).toEqual([]);
   }, 60_000);
 });
