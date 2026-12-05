@@ -84,7 +84,7 @@
       "freshness": {
         "archived": false,
         "contradicted": false,
-        "freshnessStatus": "unverified"
+        "freshnessStatus": "unowned"
       },
       "frontmatter": {
         "createdAt": "2024-01-01T00:00:00.000Z",
@@ -183,7 +183,7 @@
       "freshness": {
         "archived": false,
         "contradicted": false,
-        "freshnessStatus": "unverified"
+        "freshnessStatus": "unowned"
       },
       "frontmatter": {
         "createdAt": "2024-01-01T00:00:00.000Z",
@@ -236,7 +236,7 @@
       "freshness": {
         "archived": false,
         "contradicted": false,
-        "freshnessStatus": "unverified"
+        "freshnessStatus": "unowned"
       },
       "frontmatter": {
         "createdAt": "2024-01-01T00:00:00.000Z",
