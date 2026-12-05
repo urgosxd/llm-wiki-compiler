@@ -1,5 +1,5 @@
 # markdown-ingest-collapse — branch fix/markdown-ingest-collapse
-Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed), S5 done (T5 committed), S6 not started
+Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed), S5 done (T5 committed), S6 done (gap list written, T6 committed)
 This document is the specification subagents read; its `## Specs` are authoritative over any handoff summary.
 
 ## Specs
@@ -25,7 +25,7 @@ This document is the specification subagents read; its `## Specs` are authoritat
 | T3 | S3 | gentle-ai-explore | — |
 | T4 | S4 | gentle-ai-worker | 9758c1ea |
 | T5 | S5 | gentle-ai-worker | 491279f6 |
-| T6 | S6 | gentle-ai-worker | — |
+| T6 | S6 | gentle-ai-worker | pending |
 
 - T1 — Step 0 verdict: where fenced_blocks rows, fenced_block_chunks rows and vector writes happen, with path:line; verdict on the "compile has no block stage" premise.
 - T2 — measure the four DB counts (fenced_blocks and fenced_block_chunks, collapsed-source vs multiline-source) on a scratch stack built through the project's own pipeline; paste the scratch-stack recipe.
@@ -33,6 +33,164 @@ This document is the specification subagents read; its `## Specs` are authoritat
 - T4 — test-first fix upstream of blocks so a `.md` is stored byte-faithful, with the faithful-ingest pin (source line count equals file line count; a real span resolves).
 - T5 — end-to-end pin through real ingest and real MCP `search_pages` on a mermaid fence (block rows, chunk rows, considered > 0, kind "diagram", lang "mermaid", byte-identical text) plus the deliberate-collapse negative that must fail.
 - T6 — named gap list in this document: every ingest route still escaping/collapsing markdown, and every surface that cannot report fenced_blocks when only fenced_block_chunks is published.
+
+## Gaps
+
+Named rather than silently omitted (S6). Each entry says what it is, why it survives, where the
+code is, and how a reader hits it. "Reachable" is judged against the MCP tool that is this
+deployment's only route: `ingest_source`'s `source: z.string()` is described as
+"URL (http/https) or absolute path to a .md/.txt file" (`packages/wiki/src/mcp/tools.ts:83`),
+and every route below is one of those two things.
+
+The T4 fix is unchanged by this section. `servedAsMarkdown`
+(`packages/wiki/src/ingest/web.ts:66`) decides on three rules and nothing else: a declarative
+markdown media type (`web.ts:33`), `text/plain` at a markdown path (`web.ts:36`, `:39`), and
+everything else takes the HTML path. That allowlist IS the boundary of what G1-G5 below cover.
+
+### 1. Ingest routes that can still escape or collapse markdown
+
+**G1 — `text/plain` at a path that is not `.md`/`.markdown` still escapes and collapses.**
+A raw-file endpoint serving markdown with no extension, or a `/notes.txt` whose body is
+markdown, is `text/plain`; the third rule requires `extname(...)` to be one of the two markdown
+extensions, so `servedAsMarkdown` returns false and the body takes `extractReadableContent`
+(Readability, `web.ts:129-131`) then `convertToMarkdown` (Turndown, `web.ts:147-148`) at
+`web.ts:171-173` — the pre-T4 damage, unchanged. Measured on this tree, not inherited: a
+one-off `tsx` script calling `ingestWeb` against a loopback `node:http` server that answers
+`text/plain; charset=utf-8` at `/notes.txt` with a mermaid document containing real newlines
+returned
+
+```text
+/notes.txt -> "\\# Café \\`\\`\\`mermaid graph TD Alpha --> Beta \\`\\`\\`"
+```
+
+Every line lost, every metacharacter escaped, the fence mid-line, and even the fence body's two
+leading spaces gone — so no fence is captured and no `^[notes.txt:NN]` span past line 1
+resolves. **Reachable from `ingest_source`:** yes, any http/https URL.
+
+**G2 — `application/octet-stream` answering a `.md` download still goes through the HTML path.**
+Object stores and download endpoints routinely label every file `application/octet-stream`
+whatever its name. That media type is neither in `MARKDOWN_CONTENT_TYPES` (`web.ts:33`) nor
+`text/plain`, so `servedAsMarkdown` returns false at its first branch and the markdown body is
+run through Readability + Turndown. Measured on this tree: the same mermaid document served at
+`/download` with `application/octet-stream` returned the byte-for-byte same escaped one-line
+string as G1. The `.md` in the URL is never consulted, because `MARKDOWN_PATH_EXTENSIONS`
+(`web.ts:39`) is only reachable from the `text/plain` rule. **Reachable from `ingest_source`:**
+yes, any http/https URL pointing at such an object.
+
+**G3 — markdown mislabelled `text/html` is converted, and that is correct by design.**
+A server that answers a markdown document with `text/html` gets the HTML pipeline, because the
+response's own declaration decides and the extension does not. Listed here so no reader files it
+as a defect: the fix's whole premise is that the label is authoritative (`Web` header comment,
+`web.ts:1-13`), and reversing that for `text/html` would run the HTML extractor's job over
+arbitrary pages. **Reachable from `ingest_source`:** yes, but this is the intended behaviour.
+
+**G4 — markdown media types outside the two-entry allowlist are converted.**
+`MARKDOWN_CONTENT_TYPES` (`web.ts:33`) is a closed set of `text/markdown` and `text/x-markdown`;
+any other textual type a server uses for a markdown body (`application/markdown`, for one)
+misses both rules and takes Readability + Turndown. The closed set is read from code and is
+verified; which alias names actually occur in the wild is **not measured here** — no test in
+this tree serves an alias other than `text/x-markdown`
+(`test/ingest/markdown-url-faithful.test.ts:95`). **Reachable from `ingest_source`:** yes,
+whenever a server picks an unlisted label.
+
+**G5 — a non-UTF-8 body is decoded as UTF-8, whatever the declared charset says.**
+`ingestWeb` reads the body with `response.text()` (`web.ts:165`) and `mediaTypeOf` deliberately
+strips `; charset=…` before matching (`web.ts:50`, documented at `web.ts:44-49`), so a markdown
+body labelled `charset=iso-8859-1` still takes the byte-faithful route. But `Response.text()`
+decodes UTF-8 and drops invalid bytes: measured on this tree, a latin-1 `é` at `/latin1.md`
+served as `text/markdown; charset=iso-8859-1` came back with U+FFFD replacement characters.
+The line structure and the fence SURVIVE here — the damage is character-level, not the collapse
+G1/G2 cause — but the stored body is no longer byte-identical to what was served, which breaks
+the same `contentHash` and citation-span premise T4 established. **Reachable from
+`ingest_source`:** yes, any URL whose bytes are not UTF-8.
+
+**G6 — the `.txt` file route wraps the whole body in a fence, so a fence inside it is demoted.**
+A `.txt` holding markdown, whose first 2048 bytes carry no speaker tags and fewer than three
+timestamps, is not a transcript (`packages/wiki/src/services/ingest/source-detection.ts:153-155`)
+and lands on the `file` adapter, which wraps it: `wrapPlainText`
+(`packages/wiki/src/ingest/file.ts:34`) emits ```` ```\n<body>\n``` ````, applied at
+`file.ts:134`. Block capture then reads that WRAPPER as the fence and the document's own closing
+fence as its close — legitimate under the detector's rules, because a closing fence carries no
+info string (`parseClosingFence`, `packages/wiki/src/utils/fenced-blocks.ts:241`, tail test
+`CLOSING_TRAILER`, `:89`), so a ```` ```mermaid ```` line is content and the next bare
+```` ``` ```` terminates. Measured on this tree by calling the real `extractFencedBlocks`
+(`fenced-blocks.ts:127`) on the exact bytes the adapter stores, with a document whose only fence
+is ```` ```mermaid ````: **capture DOES see it, and sees it wrong** —
+
+```text
+stored:   "```\n# Diagram\n\nProse before the fence.\n\n```mermaid\ngraph TD\n  Alpha --> Beta\n```\n\nProse after the fence.\n```"
+captured: 1 block, kind "code", lang null,
+          block = "```\n# Diagram\n\nProse before the fence.\n\n```mermaid\ngraph TD\n  Alpha --> Beta\n```"
+.md control: 1 block, kind "diagram", lang "mermaid"
+```
+
+The `mermaid` label is consumed as content, the block is classified `code` with no lang, its
+`text` is prose + fence rather than the fence, and the prose plus wrapper close after it produce
+no block at all. The rows ARE written and `fenced_blocks_captured_at` IS stamped, so
+`search_pages` on that source answers a `code` block that is mostly prose — a worse answer than
+no block. **Reachable from `ingest_source`:** yes, an absolute `.txt` path.
+
+**Checked and deliberately not listed.** The `.txt` transcript route returns the body as
+`raw.trim()` (`packages/wiki/src/ingest/transcript.ts:128-130`): no escaping, no line loss, fences
+intact. It trims the ends of the body, which is not this defect, and the `.md` file route stores
+bytes unchanged (`file.ts:134`, measured in L2 as `file route stored: 10` newlines on both sides
+of the fix). Neither is a gap.
+
+### 2. Surfaces that cannot report `fenced_blocks`
+
+**U1 — `search_pages` publishes the chunk population and nothing above it.**
+The envelope carries exactly two block-related keys: `discards: SearchDiscardCounts`
+(`packages/wiki/src/mcp/search-pages-payload.ts:49`) with its three stores — `page_body`,
+`search_index`, `block_chunks` (`packages/wiki/src/utils/search-discards.ts:64`, none of them a
+block-row store) — and `population: SearchStorePopulations`
+(`search-pages-payload.ts:65`), each a `StorePopulation` of `considered`/`returned`
+(`search-discards.ts:73-78`). Every one of those numbers counts `wiki.fenced_block_chunks`
+rows. Nothing on the envelope counts `wiki.fenced_blocks` rows, the table above them.
+Precisely why that blinds the caller: `returned` counts rows **admitted to ranking**, not hits
+(`search-discards.ts:77`, restated at `packages/wiki/src/search/retrieval.ts:183-189`), so it can
+ever only answer whether the CHUNK store held and ranked rows. "Capture wrote block rows and
+chunk rows were never written" and "capture never ran on this path" therefore produce the SAME
+payload — `{ considered: 0, returned: 0 }` with four zero discard buckets and no warning — which
+is exactly the payload the deployment received.
+
+**U2 — the tool's own description enumerates five states and cannot name the sixth.**
+`search_pages`' description (`packages/wiki/src/mcp/wiki-read-tools.ts:141-155`) lists five
+situations behind an empty `blocks`, and all five are states of the chunk store. State (i),
+"the block index was read and holds no row for this Stack", merges the two states a reader must
+tell apart. The documentation is therefore not merely incomplete: written against today's
+fields it cannot be made correct, and a caller who trusts it concludes the body held no fence
+when the body may have held one and capture never ran on it.
+
+**U3 — the datum that separates those two states is already STORED, and already READ, just not
+published.** `wiki.source_documents.fenced_blocks_captured_at` exists
+(`packages/wiki/src/dimensions/wiki/migration_wiki_fenced_blocks.sql:144`, with the
+measured-zero rationale at `:136-143`) and is stamped unconditionally by `markCaptured`
+(`packages/wiki/src/utils/fenced-blocks-store.ts:413-417`), called at the end of every capture
+(`fenced-blocks-store.ts:106`) inside the transaction that writes the source row
+(`packages/wiki/src/dimensions/wiki/source-documents-store.ts:361`) — so a body with no fence
+gets a timestamp and zero rows, and only a never-measured source keeps NULL. Production code
+already consumes it: it is selected as `capture_pending` and used to decide whether to re-capture
+(`source-documents-store.ts:213-219`, `:242`, `:250`, `:280`). Measured in L2/T5: the collapsed
+source had 0 block rows and 0 chunk rows WITH a stamped marker. **The missing thing is
+publication of an existing column, not a new measurement** — and it is the one field that would
+have made the deployment's diagnosis a read instead of an inference.
+
+**U4 — no other surface publishes a block count either, so there is nowhere to fall back to.**
+`grep -rn "fenced_blocks" packages/wiki/src/services packages/wiki/src/commands
+packages/wiki/src/mcp packages/wiki/src/linter packages/api/src/host/api.ts` returns no
+non-test production hit: the compile report, the CLI and the HTTP host say nothing about blocks.
+The compile's `dimensions` list reports only the dimensions that compile (`kg`, `wiki`), which
+T1's verdict established is not evidence of a missing stage and still publishes no block count.
+The lint that produced the deployment's ~200 findings prints the collateral measurement and not
+the cause — `Claim-level span ^[…:NNN] is out of bounds (source has only ${lineCount} lines)`
+(`packages/wiki/src/linter/rules-citations.ts:184`) reports the mangled source's line count but
+no fence count, so it shows the collapse and cannot name it.
+
+**One closing line.** A single additional published field — the `wiki.fenced_blocks` row count
+beside `population.block_chunks`, plus the `fenced_blocks_captured_at` marker already stored for
+that source — would have told the deployment outright that capture HAD run and found no fence in
+the body, sending the reader straight to the collapsed source, instead of leaving that inference
+to be made from `considered: 0`.
 
 ## Log
 
@@ -266,3 +424,48 @@ reasons), and `returned` is rows ADMITTED TO RANKING, not hits — but there is 
 chunks) is unpublished, so `blocks captured > 0` with `chunks = 0` is indistinguishable from
 `capture never ran`: both answer `considered: 0`. That is exactly the inference the deployment
 had to make, and one more count would have said it outright. Nothing in this pin changes that.
+
+### L4 — T6 (S6) delivered: the named gap list
+
+`## Gaps` written above, doc-only, no source or test touched. Six ingest entries (G1-G6), four
+surface entries (U1-U4) and one closing line.
+
+**Verified against the CURRENT tree, not inherited.** T4's commit `9758c1ea` is the tree these
+claims are read from, and four of them were measured live rather than read off a comment:
+
+- G1 (`text/plain` at `/notes.txt`) and G2 (`application/octet-stream` at `/download`): a
+  one-off `tsx` script calling the real `ingestWeb` against a loopback `node:http` server
+  returned the escaped one-line body for both, quoted in G1.
+- G5 (declared charset ignored): same script, `text/markdown; charset=iso-8859-1` carrying a
+  latin-1 `é`, came back with U+FFFD replacements. The fence survived — the gap is
+  character-level, and the entry says so rather than overclaiming a collapse.
+- G6 (`.txt` wrapper fence): called the real `extractFencedBlocks`
+  (`packages/wiki/src/utils/fenced-blocks.ts:127`) on the exact bytes `wrapPlainText`
+  (`file.ts:34`) produces. Result quoted in G6: one block, `kind: "code"`, `lang: null`, text =
+  prose + fence; the `.md` control on the same document yields `diagram`/`mermaid`.
+
+U1-U4 are code-verified: `search-pages-payload.ts:49`/`:65`, `search-discards.ts:64`/`:73-78`,
+`wiki-read-tools.ts:141-155`, `migration_wiki_fenced_blocks.sql:144`,
+`fenced-blocks-store.ts:106`/`:413-417`, `source-documents-store.ts:213-219`/`:242`/`:250`/`:280`/`:361`.
+The `grep` behind U4 (no non-test production hit for `fenced_blocks` outside `dimensions/` and
+`utils/`) was run on this tree.
+
+**Inherited from L2/L3, and labelled as such in the entry that leans on it.** The one measured
+datum `## Gaps` relies on without re-measuring it is U3's "the collapsed source had 0 block rows
+and 0 chunk rows WITH a stamped marker": it needs a live Stack and a database run, which T6's
+tool constraints (no vitest; another agent holds that slot) do not allow. The column, the
+unconditional stamp and the fact that production reads it back as `capture_pending` were all
+re-verified in code here.
+
+**Dropped from L2's "still going through the old path" list:** nothing named there turned out to
+be already fixed — all four survivors (G1, G2, G5 and the `text/html` case) are still true, and
+the `text/html` one is recorded as correct-by-design (G3) rather than as a defect. One wording
+correction: L2 described the non-UTF-8 case as "`response.text()`'s own charset handling", which
+reads as though the declared charset is honoured. It is not — measured here, the bytes are UTF-8
+decoded and invalid ones become U+FFFD — so G5 states the gap as it actually behaves.
+**Added that
+L2/L3 did not have:** G4 (the allowlist is closed, so any unlisted markdown media type converts —
+with the honest note that the alias names are not measured here), G6 in full (the `.txt` wrapper
+fence, its measured misclassification and truncation), U2 (the tool's description cannot be made
+correct against today's fields), and U4 (no other surface publishes a block count, so there is no
+fallback).
