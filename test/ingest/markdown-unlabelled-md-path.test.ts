@@ -28,6 +28,17 @@
  * fix that unescapes but reflows breaks it) -- the same pair T4 pins, because a route that
  * answers a file must store that file. Nothing here asserts block rows: `markdown-block-search-pin.test.ts`
  * owns the end-to-end surface, and a store-side case does not need it to be about this rule.
+ *
+ * ## T8: what the rule must NOT claim
+ *
+ * The body-sniff rejects a body that opens as HTML. A body that is EMPTY after trimming is
+ * not HTML either, and the rule as first written claimed it: an empty `.md` download was
+ * returned as zero bytes of markdown, and the ingest died on the downstream minimum-content
+ * guard (`services/ingest/document.ts:61`, "No readable content could be extracted from the
+ * source.") instead of the pre-existing extraction failure ("Could not extract readable
+ * content from <url>"). Both fail and write no rows, so nothing was lost -- but the error
+ * a caller sees is part of the behaviour, and an unrequested change to it is a regression.
+ * The T8 cases pin the baseline message; the line-ending case pins what the rule exists for.
  */
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
@@ -224,6 +235,63 @@ describe("T7: a markdown document whose response does not label it", () => {
     await withStack(async (harness, root) => {
       await inServed({ body: DOC }, "/notes.md", async (url) => {
         await expectStoredAsServed(harness, root, url);
+      });
+    });
+  });
+});
+
+/**
+ * How many source rows this Stack holds: a rejected ingest must leave none behind.
+ *
+ * @param harness - The provisioned Stack.
+ * @returns The row count in `wiki.source_documents` for this Stack.
+ */
+async function sourceRowCount(harness: KgPostgresHarness): Promise<number> {
+  const rows = await harness.db.execute<{ count: number }>(sql`
+    select count(*)::int as count from wiki.source_documents where stack_id = ${harness.stackId}
+  `);
+  return rows[0].count;
+}
+
+/**
+ * A body that carries no content once trimmed, and the label it is served under.
+ *
+ * `undefined` means no `Content-Type` header at all, which is one of the two unlabelled
+ * shapes the rule reads; the other is the literal `application/octet-stream` type.
+ */
+const EMPTY_BODIES: ReadonlyArray<readonly [string, string, string | undefined]> = [
+  ["an empty body with NO Content-Type", "", undefined],
+  ["an empty body served as application/octet-stream", "", "application/octet-stream"],
+  ["a whitespace-only body with NO Content-Type", " \n\t\n", undefined],
+];
+
+describe("T8: a body with no content keeps the pre-T7 extraction failure", () => {
+  for (const [label, body, contentType] of EMPTY_BODIES) {
+    it.skipIf(!harnessReachable)(`rejects ${label} at a .md path with the baseline message`, async () => {
+      await withStack(async (harness, root) => {
+        const reply: Reply = contentType === undefined ? { body } : { headers: { "content-type": contentType }, body };
+        await inServed(reply, "/empty.md", async (url) => {
+          // The pre-T7 error, named exactly: the extraction pipeline could not read a
+          // document out of these bytes, which is what a caller saw before this rule existed.
+          await expect(ingestUrl(root, harness, url)).rejects.toThrow(
+            new Error(`Could not extract readable content from ${url}`),
+          );
+          // And the rejection stored nothing, so the message is the only thing that moved.
+          expect(await sourceRowCount(harness)).toBe(0);
+        });
+      });
+    });
+  }
+
+  it.skipIf(!harnessReachable)("stores a CRLF body at a .md path with its terminators intact", async () => {
+    await withStack(async (harness, root) => {
+      // The same lines, terminated `\r\n`: an object store serves a Windows-authored file
+      // exactly like this, and the stored bytes are what every citation span is measured
+      // against, so a line-ending normalisation anywhere on the way in moves every line.
+      const crlf = DOC.replace(/\n/g, "\r\n");
+      await inServed({ body: crlf }, "/crlf.md", async (url) => {
+        await ingestUrl(root, harness, url);
+        expect(await storedBody(harness, url)).toBe(crlf);
       });
     });
   });

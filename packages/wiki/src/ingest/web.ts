@@ -14,7 +14,8 @@
  * `text/x-markdown`, or `text/plain` at a markdown path) and, when the response declares
  * nothing usable, by the path's extension plus a body that does not open as HTML -- because
  * an object store answers `application/octet-stream` for a `.md` it is holding, and a `.md`
- * URL that answers an HTML page is still an HTML page.
+ * URL that answers an HTML page is still an HTML page. A `.md` URL that answers nothing at
+ * all is neither: it keeps the extraction path, and fails there as it always did.
  *
  * Throws descriptive errors on network failures or when the page
  * cannot be parsed into readable content.
@@ -87,6 +88,22 @@ function looksLikeHtml(body: string): boolean {
 }
 
 /**
+ * Does this body hold anything at all?
+ *
+ * A response with no usable media type and nothing in its body is an empty download, not
+ * a markdown document: there is no markdown in it to store byte-faithfully. Claiming it
+ * would also replace the failure every other unparseable body produces ("Could not
+ * extract readable content from <url>") with the downstream minimum-content error, which
+ * is a different message for the same failed ingest and not a change this rule asked for.
+ *
+ * @param body - The decoded response body.
+ * @returns True when the body carries a non-whitespace character.
+ */
+function carriesContent(body: string): boolean {
+  return body.trim() !== "";
+}
+
+/**
  * Is this response a markdown document that must be stored as served?
  *
  * Three rules, and the URL is an argument to two of them: a markdown content type is
@@ -95,12 +112,14 @@ function looksLikeHtml(body: string): boolean {
  * a markdown extension is markdown even when the response labels the body with a binary
  * download type or does not label it at all, which is how a download endpoint answers for
  * a file it holds -- unless the body opens as HTML, because then the path named a document
- * the server does not have there. Anything else is an HTML document as far as this module
- * is concerned, and keeps the extraction pipeline.
+ * the server does not have there, or unless the body holds no content at all, because an
+ * empty download has no markdown in it to preserve and fails where it always failed.
+ * Anything else is an HTML document as far as this module is concerned, and keeps the
+ * extraction pipeline.
  *
  * @param contentType - The `Content-Type` header as received, possibly `""`.
  * @param url - The URL the body came from, whose path decides the unlabelled cases.
- * @param body - The decoded body, sniffed only for the unlabelled cases.
+ * @param body - The decoded body, read only for the unlabelled cases.
  * @returns True when the body should be stored byte-faithfully instead of converted.
  */
 function servedAsMarkdown(contentType: string, url: string, body: string): boolean {
@@ -108,7 +127,8 @@ function servedAsMarkdown(contentType: string, url: string, body: string): boole
   if (MARKDOWN_CONTENT_TYPES.has(mediaType)) return true;
   const atMarkdownPath = MARKDOWN_PATH_EXTENSIONS.has(extname(safePathname(url)).toLowerCase());
   if (mediaType === PLAIN_TEXT_CONTENT_TYPE) return atMarkdownPath;
-  return atMarkdownPath && UNLABELLED_MEDIA_TYPES.has(mediaType) && !looksLikeHtml(body);
+  if (!atMarkdownPath || !UNLABELLED_MEDIA_TYPES.has(mediaType)) return false;
+  return carriesContent(body) && !looksLikeHtml(body);
 }
 
 /** Fetch a URL and return its readable content as markdown. */
