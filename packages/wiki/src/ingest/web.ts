@@ -10,6 +10,12 @@
  * no fence detector can see and no `^[file.md:NNN]` span can resolve. Such a body is
  * returned exactly as served; every other content type still takes the HTML path.
  *
+ * "Is markdown" is decided by the response's own declaration first (`text/markdown`,
+ * `text/x-markdown`, or `text/plain` at a markdown path) and, when the response declares
+ * nothing usable, by the path's extension plus a body that does not open as HTML -- because
+ * an object store answers `application/octet-stream` for a `.md` it is holding, and a `.md`
+ * URL that answers an HTML page is still an HTML page.
+ *
  * Throws descriptive errors on network failures or when the page
  * cannot be parsed into readable content.
  */
@@ -35,8 +41,20 @@ const MARKDOWN_CONTENT_TYPES: ReadonlySet<string> = new Set(["text/markdown", "t
 /** The one content type whose MEANING depends on the URL's path. */
 const PLAIN_TEXT_CONTENT_TYPE = "text/plain";
 
-/** Path extensions that make a `text/plain` response a markdown document. */
+/** Path extensions that make an unlabelled or `text/plain` response markdown. */
 const MARKDOWN_PATH_EXTENSIONS: ReadonlySet<string> = new Set([".md", ".markdown"]);
+
+/**
+ * Media types that state nothing about the body: a missing header, and the type a download
+ * endpoint or object store answers for every file it holds.
+ */
+const UNLABELLED_MEDIA_TYPES: ReadonlySet<string> = new Set(["", "application/octet-stream"]);
+
+/** The character every HTML document or fragment opens with. */
+const HTML_OPENING = "<";
+
+/** A byte-order mark carries no content and must not hide the first real character. */
+const BYTE_ORDER_MARK = "\uFEFF";
 
 /**
  * The media type a response reports, lowercased and without its parameters.
@@ -52,22 +70,45 @@ function mediaTypeOf(contentType: string): string {
 }
 
 /**
+ * Does this body open as HTML?
+ *
+ * A `.md` URL is not proof of a markdown document: an application route, a rewrite rule or
+ * a bucket that echoes the request path will answer HTML at any path it is asked for. The
+ * body's own first significant character is what separates the two, and every HTML
+ * document or fragment opens with `<` -- after an optional byte-order mark and any
+ * leading whitespace, neither of which is content.
+ *
+ * @param body - The decoded response body.
+ * @returns True when the body should be handed to the HTML extractor.
+ */
+function looksLikeHtml(body: string): boolean {
+  const text = body.startsWith(BYTE_ORDER_MARK) ? body.slice(BYTE_ORDER_MARK.length) : body;
+  return text.trimStart().startsWith(HTML_OPENING);
+}
+
+/**
  * Is this response a markdown document that must be stored as served?
  *
- * Three rules, and the third is why the URL is an argument: a markdown content type is
+ * Three rules, and the URL is an argument to two of them: a markdown content type is
  * declarative, while `text/plain` is the type a raw-file endpoint falls back to for every
- * text format it holds -- so only a markdown PATH makes it markdown. Anything else is an
- * HTML document as far as this module is concerned, and keeps the extraction pipeline.
+ * text format it holds -- so only a markdown PATH makes it markdown. And a path ending in
+ * a markdown extension is markdown even when the response labels the body with a binary
+ * download type or does not label it at all, which is how a download endpoint answers for
+ * a file it holds -- unless the body opens as HTML, because then the path named a document
+ * the server does not have there. Anything else is an HTML document as far as this module
+ * is concerned, and keeps the extraction pipeline.
  *
  * @param contentType - The `Content-Type` header as received, possibly `""`.
- * @param url - The URL the body came from, whose path decides the `text/plain` case.
+ * @param url - The URL the body came from, whose path decides the unlabelled cases.
+ * @param body - The decoded body, sniffed only for the unlabelled cases.
  * @returns True when the body should be stored byte-faithfully instead of converted.
  */
-function servedAsMarkdown(contentType: string, url: string): boolean {
+function servedAsMarkdown(contentType: string, url: string, body: string): boolean {
   const mediaType = mediaTypeOf(contentType);
   if (MARKDOWN_CONTENT_TYPES.has(mediaType)) return true;
-  if (mediaType !== PLAIN_TEXT_CONTENT_TYPE) return false;
-  return MARKDOWN_PATH_EXTENSIONS.has(extname(safePathname(url)).toLowerCase());
+  const atMarkdownPath = MARKDOWN_PATH_EXTENSIONS.has(extname(safePathname(url)).toLowerCase());
+  if (mediaType === PLAIN_TEXT_CONTENT_TYPE) return atMarkdownPath;
+  return atMarkdownPath && UNLABELLED_MEDIA_TYPES.has(mediaType) && !looksLikeHtml(body);
 }
 
 /** Fetch a URL and return its readable content as markdown. */
@@ -163,7 +204,7 @@ function convertToMarkdown(html: string): string {
 export default async function ingestWeb(url: string): Promise<WebIngestResult> {
   const response = await fetchAndParse(url);
   const body = await response.text();
-  if (servedAsMarkdown(response.headers.get("content-type") ?? "", url)) {
+  if (servedAsMarkdown(response.headers.get("content-type") ?? "", url, body)) {
     // The URL's filename is the only title a document served as a file has: there is no
     // HTML `<title>` here to prefer over it, because there is no HTML here at all.
     return { title: titleFromUrlPath(url) ?? "Untitled", content: body };

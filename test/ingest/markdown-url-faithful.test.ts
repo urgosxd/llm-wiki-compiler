@@ -92,9 +92,15 @@ interface Served { readonly contentType: string; readonly body: string }
 const SERVED = new Map<string, Served>([
   ["/test.md", { contentType: "text/markdown", body: MARKDOWN }],
   ["/charset.md", { contentType: "text/markdown; charset=utf-8", body: MARKDOWN }],
+  ["/cased.md", { contentType: "Text/Markdown; charset=utf-8", body: MARKDOWN }],
   ["/legacy.md", { contentType: "text/x-markdown", body: MARKDOWN }],
   ["/plain.md", { contentType: "text/plain", body: MARKDOWN }],
   ["/plain.markdown", { contentType: "text/plain", body: MARKDOWN }],
+  ["/UPPEREXT.MD", { contentType: "text/plain", body: MARKDOWN }],
+  // Keyed by the PATH only: the suite's server answers on `pathname`, and the query this
+  // case appends to the URL is exactly what the predicate must strip before reading the
+  // extension.
+  ["/doc.MD", { contentType: "text/plain", body: MARKDOWN }],
   ["/page.html", { contentType: "text/html", body: HTML_PAGE }],
   ["/notes.txt", { contentType: "text/plain", body: HTML_PAGE }],
   ["/html-at-md.md", { contentType: "text/html", body: HTML_PAGE }],
@@ -233,11 +239,19 @@ describe("S4: a markdown document served over HTTP", () => {
   // One rule per label the fix names: two markdown content types (a charset parameter is
   // ignored, not compared) and the two markdown extensions that make `text/plain` a
   // markdown document.
+  //
+  // The last three are HEADER ROBUSTNESS rather than new rules: HTTP media types are
+  // case-insensitive and a URL may carry a query, so a predicate that compared the raw
+  // header or took `extname` of the whole URL would still pass the cases above and fail
+  // only on these. They pass on both sides of T7 by design -- a regression guard, not a RED.
   for (const [label, pathname] of [
     ["text/markdown with a charset parameter", "/charset.md"],
     ["text/x-markdown", "/legacy.md"],
     ["text/plain at a .md path", "/plain.md"],
     ["text/plain at a .markdown path", "/plain.markdown"],
+    ["a mixed-case media type with a parameter", "/cased.md"],
+    ["text/plain at an upper-case .MD path", "/UPPEREXT.MD"],
+    ["text/plain at a .MD path carrying a query string", "/doc.MD?token=x"],
   ] as const) {
     it.skipIf(!harnessReachable)(`keeps ${label} raw too`, async () => {
       await withHarness(async (harness) => {

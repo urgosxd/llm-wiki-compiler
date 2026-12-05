@@ -214,7 +214,11 @@ describe("S5: a mermaid fence, end to end from the served document to search_pag
       await ingestServed(root, harness, url);
       await fillBlockVectors(harness);
       const payload = await searchBlocks(root, harness.stackId);
-      expect(() => assertPin(payload)).toThrow();
+      // Pinned to the exact bound the pin's first assertion fails on, not a bare
+      // `toThrow()`: any throw would satisfy that matcher, including one from an
+      // unrelated failure further down `assertPin`, so the negative could pass for the
+      // wrong reason and stop being a statement about the block population.
+      expect(() => assertPin(payload)).toThrow(/to be greater than 0/);
       // The deployment's own payload, number for number: read, and holding nothing.
       expect(payload.population.block_chunks).toEqual({ considered: 0, returned: 0 });
       expect(payload.blocks).toEqual([]);
