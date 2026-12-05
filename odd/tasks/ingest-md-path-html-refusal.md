@@ -51,6 +51,16 @@ S9. Empty-body boundary. The refusal keys on the extension/media-type pair and h
     any other `text/html` body there. The empty UNLABELLED `.md` body (no
     `Content-Type` at all) is a different shape and keeps its extraction failure
     (`81623f6e` on main, pinned by `test/ingest/markdown-unlabelled-md-path.test.ts`).
+S10. The exclusion list is pinned, not left to absence, and S1's own example is one of
+    the pins. `application/xhtml+xml` at a `.md` path is NOT the refused pair and keeps
+    the route it has: the body is EXTRACTED to prose (not stored raw), because the type
+    is not in `UNLABELLED_MEDIA_TYPES` (`packages/wiki/src/ingest/web.ts:63`, which holds
+    only `""` and `application/octet-stream`), so `web.ts:141`
+    (`if (!atMarkdownPath || !UNLABELLED_MEDIA_TYPES.has(mediaType)) return false;`)
+    answers false and `servedAsMarkdown` declines. This was OBSERVED before it was
+    pinned. Separately, a literal `.html` path served `text/html` is pinned to convert
+    to prose and keep its row — the example S1 gives, which a rule keyed on "not `.md`"
+    alone could still break. Both pins are negative by construction.
 
 ## Tasks
 
@@ -102,3 +112,17 @@ L5. S6 is unproven by ABSENCE, not satisfied by proof. `git fetch origin --prune
     read; the sibling's `text/markdown` with an HTML-looking body), so they cannot
     both fire. The sibling is NOT cherry-picked. Coexistence remains an open item
     for whoever lands it.
+L6. Acceptance verification (`accept-md-html-guard`) closed two gaps AFTER the first
+    GREEN, and the ratified rule did not move for either. (i) S1 names
+    `application/xhtml+xml` in its exclusion list and no pin existed anywhere in the
+    repository, so a later widening would have failed nowhere; the proposed probe
+    asserted the xhtml body is extracted, which had never been run and was suspected
+    wrong on the theory that a `.md` path with a non-markdown type stores RAW. Observed
+    on today's tree instead: the stored body is the extracted prose, so the suspicion
+    was wrong and the probe's shape was right for a reason it did not state —
+    `application/xhtml+xml` is not one of `UNLABELLED_MEDIA_TYPES`, so the extension
+    branch never claims it (`web.ts:141`). The pin now asserts the observation, with the
+    deciding line quoted in it. (ii) S5c's non-`.md` path is `/article`, which carries no
+    extension at all, so S1's own `.html` example was unpinned; a `.html` path served
+    `text/html` now has its own pin (prose stored, no `<h1>`, row exists). Both pins are
+    negative by construction and neither changes the rule, the error or the guard.

@@ -60,6 +60,9 @@ const DOCUMENT_URL = "https://docs.example.test/report.md";
 /** A path with no markdown extension: the legitimately-HTML source. */
 const ARTICLE_URL = "https://docs.example.test/article";
 
+/** A literal `.html` path: the example S1 names for "an HTML source is a genuine source". */
+const HTML_URL = "https://docs.example.test/page.html";
+
 /**
  * The markdown document the controls serve: bytes a converter would visibly damage.
  *
@@ -206,6 +209,25 @@ async function expectRefused(
 }
 
 /**
+ * Ingest one HTML page that must STILL be converted, and assert the prose and the row.
+ *
+ * @param harness - The provisioned Stack.
+ * @param root - Project root the ingest writes into.
+ * @param url - The stubbed URL that must be converted rather than refused or stored raw.
+ */
+async function expectConvertedToProse(
+  harness: KgPostgresHarness,
+  root: string,
+  url: string,
+): Promise<void> {
+  await ingestUrl(harness, root, url);
+  const stored = await storedBody(harness, url);
+  expect(stored).toBeDefined();
+  expect(stored).toContain(PROSE_HEADING);
+  expect(stored).not.toContain("<h1>");
+}
+
+/**
  * The redacted form of {@link SECRET_URL}: what the message is allowed to quote.
  *
  * Written out rather than computed through `redactUrl`, because an expectation that called the
@@ -324,11 +346,42 @@ describe("S5c (negative by construction): a non-markdown path served text/html s
   it.skipIf(!harnessReachable)("stores the extracted prose and keeps the row", async () => {
     await withStack(async (harness, root) => {
       serveOnce(HTML_DOC, "text/html");
-      await ingestUrl(harness, root, ARTICLE_URL);
-      const stored = await storedBody(harness, ARTICLE_URL);
+      await expectConvertedToProse(harness, root, ARTICLE_URL);
+    });
+  });
+});
+
+describe("S1 example (negative by construction): a .html path served text/html still converts", () => {
+  it.skipIf(!harnessReachable)("stores the extracted prose for a literal .html path and keeps the row", async () => {
+    await withStack(async (harness, root) => {
+      // S1's own example, and the case a rule keyed on "not `.md`" alone could still break.
+      serveOnce(HTML_DOC, "text/html");
+      await expectConvertedToProse(harness, root, HTML_URL);
+    });
+  });
+});
+
+describe("S1 exclusion (negative by construction): application/xhtml+xml is not the pair", () => {
+  it.skipIf(!harnessReachable)("still EXTRACTS an xhtml response at a .md path, as it does today", async () => {
+    await withStack(async (harness, root) => {
+      // S1 names `application/xhtml+xml` in its exclusion list, and nothing pinned it -- so a
+      // later widening of the pair would have failed nowhere.
+      //
+      // What today's tree does with this pair was OBSERVED before this assertion was written:
+      // the stored body came back as the extracted prose below, not as the raw document. The
+      // branch that decides it is `web.ts:141` -- `application/xhtml+xml` is not in
+      // `UNLABELLED_MEDIA_TYPES` (`web.ts:63`, which holds only `""` and
+      // `application/octet-stream`), so `!UNLABELLED_MEDIA_TYPES.has(mediaType)` is true and
+      // `servedAsMarkdown` answers false. The body therefore keeps the extraction pipeline,
+      // which is the `text/html` route, and NOT the raw route the octet-stream pins above show.
+      serveOnce(HTML_DOC, "application/xhtml+xml");
+      await ingestUrl(harness, root, DOCUMENT_URL);
+      const stored = await storedBody(harness, DOCUMENT_URL);
       expect(stored).toBeDefined();
       expect(stored).toContain(PROSE_HEADING);
       expect(stored).not.toContain("<h1>");
+      // Not the raw document either: the extension branch did not claim it.
+      expect(stored).not.toBe(HTML_DOC);
     });
   });
 });
