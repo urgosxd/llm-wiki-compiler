@@ -71,13 +71,17 @@ The question is not "do our two declarations match". It is: **for a row written 
 | 9 | `lintRuns` | optional, `readonly LintRun[]` — `lintRuns` on `JobLintState` and `LintRun`, both same file | optional, `readonly LintRun[]` — `:753`, `LintRun` `:650-669` | AGREE — their type is a **superset** (see 1.7) |
 | 10 | `steps` | optional, via the `JobLintSteps` base — `steps` on `JobLintSteps` in `packages/wiki/src/services/ingest/jobs/types.ts`, with `JobLintState extends JobLintSteps` in the same file | **no member named `steps` exists anywhere in the file** | **THEY CANNOT DECLARE IT** — criterion (a) |
 
-**Re-verification at `6593b1dc`, and the table stands: five claimed line numbers moved, no claim changed.** Every line number in the table above was measured against a tree that has since grown, so those anchors are restated by CONSTRUCT — a `path:line` into a living file is a coordinate with an expiry date, not an anchor. Measured at `6593b1dc` in this checkout: `JobLintState` (cited as `types.ts:916`) is declared at `types.ts:979`; `untieredCount` on `JobLintState` (cited as `types.ts:977`) is at `types.ts:1040`; `steps` on `JobLintSteps` (cited as `types.ts:866`) is at `types.ts:929`; `omittedQuestions` on `JobContradictionLists` (cited as `types.ts:626`) is at `types.ts:663`. `IngestJob` — the fifth construct, declared at `types.ts:1373` at `6593b1dc` — carried no line citation in this document, so there was nothing there to re-anchor; where this document is about it, it names it. **No member joined or left a set, and no member's optionality changed.** This table was **re-verified, not re-derived**: the numbers moved because the file grew above them, and nothing else moved with them.
+**Re-verification at `6593b1dc`: thirteen stale line numbers in this table, twenty-four across the whole document — and no claim changed.** Counted mechanically rather than estimated: this document carried thirty-five distinct `types.ts` coordinates, eleven of them still resolve at `6593b1dc`, and the other twenty-four do not. Every one of those twenty-four was correct at `6d3a8339`; they moved because the file grew above them, not because a claim was wrong. So the anchors below are restated by CONSTRUCT — a `path:line` into a living file is a coordinate with an expiry date, not an anchor.
+
+The five this document leans on hardest, re-measured at `6593b1dc` in this checkout: `JobLintState` at `types.ts:979`; `untieredCount` on `JobLintState` at `types.ts:1040`; `steps` on `JobLintSteps` at `types.ts:929`; `omittedQuestions` on `JobContradictionLists` at `types.ts:663`; `IngestJob` at `types.ts:1373`. **`IngestJob` is measured here only to fix where it lives — it was never cited by line in this document**, so that construct had nothing to re-anchor, and this document names it rather than pointing at it.
+
+**No member joined or left a set, and no member's optionality changed.** This table was **re-verified, not re-derived**: the numbers moved because the file grew above them, and nothing else moved with them.
 
 **The rest of the our-side column was re-read at `6593b1dc` too, and its numbers were dropped rather than re-stamped**: `verdict`, `findingsByThreat`, `findingCount` and `blocked` are still required on `JobLintState`, `byDimension`, `findingsByDimension`, `unstampedCount` and `lintRuns` are still optional there, and `DimensionFindingsPage` still carries `findings` / `truncated` / `omittedCount`. A re-stamped number would be correct only until the next edit lands above it, so it is not written — and that is the whole reason the our-side column now reads by construct.
 
 **The scope of that re-verification, so it is not read for more than it is:** it covers OUR side only — `packages/wiki/src/services/ingest/jobs/types.ts` at `6593b1dc`, read here. Their `d68b6e0` blob belongs to another repository that is not present in this checkout, so their-side anchors stand exactly as the audit recorded them and were **not** re-measured.
 
-**A number survives below only as a stamped measurement.** Where one appears it is quoted at a named revision (`6593b1dc` for our side, `6d3a8339` where the audit took the reading) and is never the anchor itself — an anchor that names a construct survives the file growing, and an anchor that names a line does not.
+**A number survives below only in two stamped places, and never as an anchor.** In this note it is a measurement quoted at `6593b1dc`; in the evidence index it is a `6d3a8339` reading, kept as history. **The body prose carries no coordinate at all** — it names the construct and the file, because a construct survives the file growing and a line does not.
 
 ## The two questions the nine-member list implies
 
@@ -127,7 +131,7 @@ The declaration comment to rewrite when A lands is the block above `untieredCoun
 Three further notes:
 
 - **Artifact consequence, recorded deliberately**: after A, `docs/openapi/ingest.openapi.json` requires (`:1833`) a member our own type calls optional. That is intentional and is written down here, and it is one more reason that artifact was decided non-contractual.
-- **The artifact's `x-source` anchor is stale**: `:1883-1884` points at `types.ts:615` for `readonly untieredCount: number;`, while the declaration is the `untieredCount` member of `JobLintState` in `packages/wiki/src/services/ingest/jobs/types.ts`. Documentation drift inside our own artifact, worth a fix independent of A.
+- **The artifact's `x-source` anchor was stale, and it is corrected** (`432d4b31`): it pointed at a line a growing file had already moved past, for `readonly untieredCount: number;`, while the declaration is the `untieredCount` member of `JobLintState` in `packages/wiki/src/services/ingest/jobs/types.ts`. The artifact now points at that member construct-first, with `x-source-anchor` naming `readonly untieredCount: number;` — so the artifact and this document agree again on that pointer. Documentation drift inside our own artifact, fixed independently of A, and **that pointer only**: the artifact's `JobLintState` / `JobLintSteps` schema defect is neither touched nor excused by this fix, and it stays out of scope here.
 - **Plain optionality would still not be enough.** We are loosening the **reader's** guarantee, not the **writer's**: the comment must say *optional on read, always present on write since X*, or the next author treats absence as normal at write time and drops the emission in a refactor — the `unstampedCount` defect over again.
 
 ## 1.3 `unstampedCount`: two live meanings, and a named window
@@ -161,9 +165,9 @@ Consequence to state out loud: **making the member required would make every pre
 
 | # | position | ours — field, type, EMITTED set | theirs — field, type, ACCEPTED set | emitted ⊆ accepted? | guaranteed or observed |
 | --- | --- | --- | --- | --- | --- |
-| A | a lint step's reason | `lint.steps[k].reason`, type `JobLintSkipReason` (`types.ts:821`) — `compile-failed`, `dimension-skipped` (2) | **no counterpart**: their mirror declares no `steps` member anywhere | **not expressible** — their type neither accepts nor rejects it | neither |
+| A | a lint step's reason | `lint.steps[k].reason`, type `JobLintSkipReason` in `packages/wiki/src/services/ingest/jobs/types.ts` — `compile-failed`, `dimension-skipped` (2) | **no counterpart**: their mirror declares no `steps` member anywhere | **not expressible** — their type neither accepts nor rejects it | neither |
 | B | a per-dimension lint's skip reason | `lint.byDimension[k].skippedReason`, type `DimensionSkipReason` — `skippedReason` on `DimensionLintState` in `packages/wiki/src/services/ingest/jobs/types.ts`, the union declared in `packages/wiki/src/dimensions/outcome.ts` — `not-in-route`, `disabled`, `declined`, `not-attempted` (4) | `byDimension[k].skippedReason`, type `DimensionLintSkipReason` (`:591`, declared `:420`) — `disabled`, `declined`, `not-attempted` (3) | **NO by type; the fourth value is unreachable on this route** — see §1.8 | **measured on this route at `6593b1dc`; no type guarantees it** |
-| C | a whole dimension's skip reason | our job's `dimensions[]` element is `DimensionOutcome` (`types.ts:1347`), imported; **its declaration was not located**, so its skip field and value set are **not established here** | their `dimensions[]` element: `{ name, status: "skipped", reason: DimensionSkipReason }` (`:262`), four values incl. `not-in-route` (`:411`) | **not established** | not claimed |
+| C | a whole dimension's skip reason | our job's `dimensions[]` element is `DimensionOutcome` — the `dimensions?` member of `IngestJob` in `packages/wiki/src/services/ingest/jobs/types.ts`, the type itself declared in `packages/wiki/src/dimensions/outcome.ts`; **its skip field and value set were not read**, so they are **not established here** | their `dimensions[]` element: `{ name, status: "skipped", reason: DimensionSkipReason }` (`:262`), four values incl. `not-in-route` (`:411`) | **not established** | not claimed |
 
 **Position B is the one that read as a finding, and measurement retired it: it is a TYPE-WIDTH tolerance, not drift.** An earlier pass scored it DRIFT because our union has four values and theirs three. Their comment above `DimensionLintSkipReason` (`:413-419`) states:
 
@@ -199,15 +203,15 @@ Direction for each of these positions — `TOLERANCE`, `DRIFT`, `NO COUNTERPART`
 
 `findingsByDimension` matches exactly (optional both sides, same outer type, same three page members). So do `verdict`, `findingsByThreat`, `findingCount`, `blocked`, `byDimension`'s outer type, `unstampedCount`'s optionality and `lintRuns`'s optionality.
 
-The `measurement` member carries **the same three arms under different names**: ours `DimensionMeasurement` (`types.ts:808-811`) and theirs `DimensionMeasurementRecord` (`:438-445`), both `complete` | `not-run` | `not-measured {reason, detail?}`. **A shared shape under two names is cheap to align; a missing member is not.** Ours is stricter on the `not-measured` payload (`detail` required, `reason` a two-value union) where theirs takes `reason: string` and `detail?: string`.
+The `measurement` member carries **the same three arms under different names**: ours `DimensionMeasurement` in `packages/wiki/src/services/ingest/jobs/types.ts` and theirs `DimensionMeasurementRecord` (`:438-445`), both `complete` | `not-run` | `not-measured {reason, detail?}`. **A shared shape under two names is cheap to align; a missing member is not.** Ours is stricter on the `not-measured` payload (`detail` required, `reason` a two-value union) where theirs takes `reason: string` and `detail?: string`.
 
 ## 1.6 The contradictions record is a DERIVATION, not a divergence
 
-Their `DimensionContradictionsReading` uses discriminator **`kind`** with **five** arms (`:545-566`) where our `JobContradictionState` uses **`status`** with **three** (`types.ts:658-674`). **This is not a mismatch and must not be read as one.** Theirs is a derivation from our record that adds `absent` and `unreadable` — **two arms that are not wire states at all**. They are encoding "I could not read this" and "this was not there", which is what a reader needs and what the wire deliberately does not carry. The two extra arms are the substance, and they are correct.
+Their `DimensionContradictionsReading` uses discriminator **`kind`** with **five** arms (`:545-566`) where our `JobContradictionState` — in `packages/wiki/src/services/ingest/jobs/types.ts` — uses **`status`** with **three**. **This is not a mismatch and must not be read as one.** Theirs is a derivation from our record that adds `absent` and `unreadable` — **two arms that are not wire states at all**. They are encoding "I could not read this" and "this was not there", which is what a reader needs and what the wire deliberately does not carry. The two extra arms are the substance, and they are correct.
 
 ## 1.7 `lintRuns`: their type is a superset, which is the safe direction
 
-Ours `types.ts:1209-1228` requires `endedAt: string` and `durationMs: number` and types `dimension`, `scope` and `outcome` as unions. Theirs (`:650-669`) makes the first two optional and the three fields bare `string`. Every value we emit satisfies their type; nothing they accept is rejected by ours. Tolerance, not drift.
+Ours `LintRun` in `packages/wiki/src/services/ingest/jobs/types.ts` requires `endedAt: string` and `durationMs: number` and types `dimension`, `scope` and `outcome` as unions. Theirs (`:650-669`) makes the first two optional and the three fields bare `string`. Every value we emit satisfies their type; nothing they accept is rejected by ours. Tolerance, not drift.
 
 ## 1.8 Direction, position by position: TOLERANCE or DRIFT
 
@@ -217,7 +221,7 @@ Direction cannot be inferred from shape, and the two directions need **opposite 
 
 | position | whose set is wider | direction | what it needs |
 | --- | --- | --- | --- |
-| `verdict` / `LintDecision` | ours is imported from `@repo/foundation` (`types.ts:89`); their arms are `:334`. Our arms were **not read** | **CANNOT BE ESTABLISHED** | read our `LintDecision` arms before anyone claims parity |
+| `verdict` / `LintDecision` | ours is imported from `@repo/foundation` into `packages/wiki/src/services/ingest/jobs/types.ts`; their arms are `:334`. Our arms were **not read** | **CANNOT BE ESTABLISHED** | read our `LintDecision` arms before anyone claims parity |
 | `findingsByThreat`, `findingCount`, `blocked` | equal on both sides | **ALIGNED** | nothing |
 | `untieredCount` (job level) | ours required (`untieredCount` on `JobLintState`, same file), theirs optional (`:720`); we always emit (measured) | **TOLERANCE** — their type accepts everything we emit | nothing on their side. Our own defect is the old-row one (§1.2), a different question from this direction |
 | `untieredCount` (per dimension) | we declare it (`untieredCount` on `DimensionLintState`, same file); their `DimensionLintState` does not | **TOLERANCE on the wire — and UNREAD by them** | no compatibility work; the figure cannot be shown until they declare it |
@@ -241,7 +245,7 @@ Direction cannot be inferred from shape, and the two directions need **opposite 
 
 ## `lint.steps[k]`
 
-Our step is a union over four arms (`types.ts:839-848`); the skip reason is `"compile-failed" | "dimension-skipped"` (`types.ts:821`). Produced through the reporter: `pendiente` at `dimension-lint.ts:45`, `running` at `:53`, `complete` at `:59` — three arms — while `no-ejecutado` is written by the same file's `skipped()` at `:63-64`, with the reason chosen at the call sites `run.ts:762` (`compile-failed`) and `run.ts:764` (`dimension-skipped`). **Three arms in the producer, the fourth assembled at those two call sites** — which matters because it is the producer of the very states this section certifies.
+Our step is a union over four arms (`JobLintStep` in `packages/wiki/src/services/ingest/jobs/types.ts`); the skip reason is `"compile-failed" | "dimension-skipped"` (`JobLintSkipReason`, same file). Produced through the reporter: `pendiente` at `dimension-lint.ts:45`, `running` at `:53`, `complete` at `:59` — three arms — while `no-ejecutado` is written by the same file's `skipped()` at `:63-64`, with the reason chosen at the call sites `run.ts:762` (`compile-failed`) and `run.ts:764` (`dimension-skipped`). **Three arms in the producer, the fourth assembled at those two call sites** — which matters because it is the producer of the very states this section certifies.
 
 | arm | pinned? | by what |
 | --- | --- | --- |
@@ -284,7 +288,7 @@ Ours: `JobContradictionLists` in `packages/wiki/src/services/ingest/jobs/types.t
 
 The path is real and the word is derivable:
 
-`compile.dimensions` (`types.ts:349`) → element `JobCompileDimension` (`types.ts:202-221`) → its member **`state`** (`types.ts:206`) → `JobCompileStepState` (`types.ts:171`) → `status: CompileStatus` (`types.ts:301`) → six literals (`types.ts:117-123`): `skipped`, `busy`, `queued`, `running`, `succeeded`, `failed`.
+`dimensions` on `CompileDimensionState` → element `JobCompileDimension` → its member **`state`** → `JobCompileStepState` → `status: CompileStatus` → six literals: `skipped`, `busy`, `queued`, `running`, `succeeded`, `failed` — every one of them in `packages/wiki/src/services/ingest/jobs/types.ts`.
 
 **So `foreground` can be grounded, and this is its mapping — derived from the literals, not invented:**
 
@@ -350,7 +354,7 @@ The settle path assembles the lint state and writes it whole: `settledLintOf` (`
 
 ## `omittedCount: 0` under `no-ejecutado` is not "nothing was found"
 
-`omittedCount` is a **page** figure: how many rows the cap dropped from `reported` (`types.ts:617`, "*`0` when it dropped none*"). On a dimension that never ran there is no page at all — the settled record for the file-authority route carries `byDimension: {}` and `findingsByDimension: {}` beside a `no-ejecutado` step (`test/services/ingest-job-dimensions.test.ts:214-215`, asserted whole at `:569`). A `0` read there as "nothing was found" is exactly the substitution this document forbids: the cap dropped nothing because **nothing was searched**.
+`omittedCount` is a **page** figure: how many rows the cap dropped from `reported` (`JobContradictionLists.omittedCount` in `packages/wiki/src/services/ingest/jobs/types.ts`, "*`0` when it dropped none*"). On a dimension that never ran there is no page at all — the settled record for the file-authority route carries `byDimension: {}` and `findingsByDimension: {}` beside a `no-ejecutado` step (`test/services/ingest-job-dimensions.test.ts:214-215`, asserted whole at `:569`). A `0` read there as "nothing was found" is exactly the substitution this document forbids: the cap dropped nothing because **nothing was searched**.
 
 ## The three reasons a count can be absent, and only one is answerable from the type
 
@@ -366,19 +370,21 @@ Arms 2 and 3 arrive as the same `undefined` and demand opposite renderings, and 
 
 | member | scope | where |
 | --- | --- | --- |
-| `findingCount` | **job-level total** | `types.ts:955` |
-| `untieredCount` | **job-level aggregate** — `untieredCount` on `JobLintState` in `packages/wiki/src/services/ingest/jobs/types.ts` — and, separately, **per-dimension** — `untieredCount` on `DimensionLintState`, same file | two members, one name |
-| `unstampedCount` | **job-level aggregate** | `types.ts:1083` |
-| `byDimension[k]` | **per-dimension record** | `types.ts:1023` |
-| `findingsByDimension[k]` | **per-dimension page** | `types.ts:1071` |
-| `DimensionFindingsPage.omittedCount` | **per-page** | `types.ts:786` |
-| `JobContradictionLists.omittedCount` | **per-contradiction-list** | `types.ts:617` |
-| `JobContradictionLists.omittedQuestions` | **per-contradiction-list**, the MEDIUM cap only | `omittedQuestions` on `JobContradictionLists` in `packages/wiki/src/services/ingest/jobs/types.ts` |
+| `findingCount` | **job-level total** | `findingCount` on `JobLintState` |
+| `untieredCount` | **job-level aggregate** — `untieredCount` on `JobLintState` — and, separately, **per-dimension** — `untieredCount` on `DimensionLintState` | two members, one name |
+| `unstampedCount` | **job-level aggregate** | `unstampedCount` on `JobLintState` |
+| `byDimension[k]` | **per-dimension record** | `byDimension` on `JobLintState` |
+| `findingsByDimension[k]` | **per-dimension page** | `findingsByDimension` on `JobLintState` |
+| `DimensionFindingsPage.omittedCount` | **per-page** | `omittedCount` on `DimensionFindingsPage` |
+| `JobContradictionLists.omittedCount` | **per-contradiction-list** | `omittedCount` on `JobContradictionLists` |
+| `JobContradictionLists.omittedQuestions` | **per-contradiction-list**, the MEDIUM cap only | `omittedQuestions` on `JobContradictionLists` |
+
+**Every anchor in the table above is in `packages/wiki/src/services/ingest/jobs/types.ts`**, and each names the member beside the interface that declares it — the pair is the anchor, because this table exists precisely to stop `omittedCount` on a findings page and `omittedCount` on a contradiction list from being read as one member.
 
 Two consequences, both load-bearing:
 
 - **`omittedCount` names two different members in two different scopes** — one on a findings page, one on a contradiction list. They are not comparable and must not be summed.
-- **The job-level aggregate is never to be recomposed from the dimensions.** Our own comment on the aggregate says it plainly: each dimension reports its own untiered count, and adding the dimensions up would answer a number the wire never published — and would make the aggregate's own invariant unfalsifiable. **A reader may not arithmeticize across these scopes**: two numbers from different scopes are not comparable, not subtractable and not a sum. The one invariant that does hold is stated with its members: `Σ findingsByThreat.values + untieredCount === findingCount` **within a single record's own scope** (`types.ts:405`, `:948`).
+- **The job-level aggregate is never to be recomposed from the dimensions.** Our own comment on the aggregate says it plainly: each dimension reports its own untiered count, and adding the dimensions up would answer a number the wire never published — and would make the aggregate's own invariant unfalsifiable. **A reader may not arithmeticize across these scopes**: two numbers from different scopes are not comparable, not subtractable and not a sum. The one invariant that does hold is stated with its members: `Σ findingsByThreat.values + untieredCount === findingCount` **within a single record's own scope** — stated on `findingsByThreat` for the per-dimension record and on `findingsByThreat` for the job level, in `packages/wiki/src/services/ingest/jobs/types.ts`.
 
 ---
 
@@ -448,7 +454,7 @@ A `payloadVersion` marker on the record would make absence **decidable instead o
 
 The index and the body disagree in **both directions**: it carries supporting anchors the body never cites, and until a later pass it omitted anchors the body did cite. **It is therefore not a summary of the document's anchors but a second list maintained alongside them**, and it should be read that way rather than trusted as an index.
 
-**Our wire** (`6d3a8339`, clean tree; all paths under `packages/wiki/src/` unless stated). **The bullets naming `JobLintState`, `JobLintSteps`/`steps`, `JobContradictionLists`/`omittedQuestions` and `untieredCount` were re-anchored BY CONSTRUCT at `6593b1dc`; the numeric coordinates elsewhere in this list are the `6d3a8339` readings the audit took, and they were not re-measured here.**
+**Our wire** (`6d3a8339`, clean tree; all paths under `packages/wiki/src/` unless stated). **Outside the re-verification note above, this list is the only place in the document where coordinates survive, and every one of them is a `6d3a8339` reading kept as history** — the body prose names constructs and files instead, and nothing in this list was re-measured at `6593b1dc`.
 
 - `services/ingest/jobs/types.ts:89` the `LintDecision` import (`verdict`'s arms are external, D1 #1)
 - `services/ingest/jobs/types.ts:117-123` `CompileStatus` · `:138-143` `CompileStage` · `:171-174` `JobCompileStepState` · `:202-221` `JobCompileDimension` (`state` at `:206`) · `:300-350` `CompileDimensionState` (`status` at `:301`) · `:349` `dimensions` · `:1347` `DimensionOutcome` (job's `dimensions[]` element, §1.4 position C)
@@ -460,7 +466,7 @@ The index and the body disagree in **both directions**: it carries supporting an
 - `:1209-1228` `LintRun` · `dimensions/outcome.ts:55` `DimensionSkipReason` · `:69` `DimensionNotMeasuredReason` · `:78-83` `DimensionNotMeasured`
 - `services/ingest/jobs/dimension-lint.ts:44-64` step producers · `services/ingest/jobs/run.ts:440-446`, `:574-589` count assembly · `:259-266` `settledLintOf` (`:264`, `:265`) · `:806-808` settle call · `:600` `unstampedCount` withheld · `:762`, `:764` skip reasons
 - `services/ingest/jobs/lint-findings.ts:77-88` `findingsByThreatOf` · `:151` `MAX_FINDINGS_PER_DIMENSION` · `services/ingest/jobs/registry.ts:61` `SETTLED_INGEST`, `:76-82` `isSettled`
-- `docs/openapi/ingest.openapi.json:1829-1835` required array (`untieredCount` at `:1833`) · `:1874-1885` member descriptions · `:1882` the old-row rule · `:1883-1884` stale `x-source` (artifact cites `:615`; the declaration is `untieredCount` on `JobLintState` in `services/ingest/jobs/types.ts`)
+- `docs/openapi/ingest.openapi.json:1829-1835` required array (`untieredCount` at `:1833`) · `:1874-1885` member descriptions · `:1882` the old-row rule · `:1883-1884` the `x-source` pointer, **corrected at `432d4b31`**: it cites `untieredCount` on `JobLintState` with `x-source-anchor` `readonly untieredCount: number;`, where it previously pointed at a line that no longer held the declaration
 
 **Our tests** (repo-relative)
 
