@@ -1,5 +1,5 @@
 # markdown-ingest-collapse — branch fix/markdown-ingest-collapse
-Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed), S5 done (T5 committed), S6 done (gap list written, T6 committed)
+Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed), S5 done (T5 committed), S6 done (gap list written, T6 committed at 2a6bb1e6)
 This document is the specification subagents read; its `## Specs` are authoritative over any handoff summary.
 
 ## Specs
@@ -25,7 +25,7 @@ This document is the specification subagents read; its `## Specs` are authoritat
 | T3 | S3 | gentle-ai-explore | — |
 | T4 | S4 | gentle-ai-worker | 9758c1ea |
 | T5 | S5 | gentle-ai-worker | 491279f6 |
-| T6 | S6 | gentle-ai-worker | pending |
+| T6 | S6 | gentle-ai-worker | 2a6bb1e6 |
 
 - T1 — Step 0 verdict: where fenced_blocks rows, fenced_block_chunks rows and vector writes happen, with path:line; verdict on the "compile has no block stage" premise.
 - T2 — measure the four DB counts (fenced_blocks and fenced_block_chunks, collapsed-source vs multiline-source) on a scratch stack built through the project's own pipeline; paste the scratch-stack recipe.
