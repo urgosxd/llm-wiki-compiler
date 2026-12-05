@@ -46,6 +46,11 @@ S7. One vitest process at a time: `pgrep -af '[v]itest'` prints nothing immediat
 S8. `pnpm run lint` and `pnpm exec tsc --noEmit` clean, `git status --short` empty
     at the end. Commits in English, Conventional Commit, behaviour and pins
     together. Close with `Risk: item N (reason)` or `Risk: none`.
+S9. Empty-body boundary. The refusal keys on the extension/media-type pair and has
+    NO body condition, so an EMPTY `text/html` body at a `.md` path is refused like
+    any other `text/html` body there. The empty UNLABELLED `.md` body (no
+    `Content-Type` at all) is a different shape and keeps its extraction failure
+    (`81623f6e` on main, pinned by `test/ingest/markdown-unlabelled-md-path.test.ts`).
 
 ## Tasks
 
@@ -73,3 +78,27 @@ L3. Reconnaissance, tree over brief: the brief says HTML fixtures are served fro
     `servedAsMarkdown` already receives both the media type and the URL, so the
     pair needs no new plumbing. Recon line numbers were internally inconsistent
     and are NOT trusted: report the real coordinates.
+L4. Manager decision, verbatim: "APPROVE, not NARROW, not HAND OFF", with three
+    expanded surfaces (`packages/wiki/src/ingest/web-error-redaction.test.ts`,
+    `packages/api/src/host/api-resolutions.test.ts`,
+    `test/ingest/markdown-url-faithful.test.ts`) and one fixture treatment each:
+    two incidental (T3a, T3b — the fixture input moves, the assertions stay) and one
+    that asserts the replaced route itself (T3c, `test/ingest/markdown-url-faithful.test.ts`
+    `converts text/html at a .md path to markdown`), whose PRINCIPLE — the content
+    type, not the extension, decides that extraction runs — survives at a
+    non-markdown path. NARROW was refused because body-gating would restore the
+    defect: a server answering `text/html` for a `.md` is exactly the silent store
+    this unit removes, and an unparseable body is the normal case, not the exception.
+    T3a's second fixture also moves away from an empty `text/html` body at a `.md`
+    path; that shape is re-pinned here as S9 rather than dropped.
+L5. S6 is unproven by ABSENCE, not satisfied by proof. `git fetch origin --prune` is
+    clean, `origin/main` is `6593b1dc` and `git merge-base HEAD origin/main` is
+    `6593b1dc`, so main is merged into this branch. The sibling throwing guard
+    `fe611861 fix(ingest): refuse an HTML document served as text/markdown` is
+    reachable from no remote branch; what main carries is `2d7a0b39` (the
+    `looksLikeHtml` sniff inside `servedAsMarkdown`) and `81623f6e` (empty
+    unlabelled `.md` body keeps the extraction failure). No conflict exists: the
+    two guards key on disjoint media types (this one `text/html`, before the body is
+    read; the sibling's `text/markdown` with an HTML-looking body), so they cannot
+    both fire. The sibling is NOT cherry-picked. Coexistence remains an open item
+    for whoever lands it.
