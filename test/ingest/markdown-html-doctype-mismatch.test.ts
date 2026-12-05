@@ -243,6 +243,9 @@ describe("S1/S2: the second declared markdown media type", () => {
       await inServed(reply, "/legacy-doctype.md", async (url) => {
         const attempted = await ingestAttempt(root, harness, url);
         // The same named error, and its message names THIS media type: the guard reads the header.
+        // The `as Error` cast is why a mutation RED reads as `TypeError: …reading 'name'` -- it
+        // wraps `undefined` on the pre-change tree, a cast artifact rather than a broken assertion
+        // -- so the GREEN run at :240 is what tells the two apart.
         expect((attempted.error as Error).name).toBe("MarkdownHtmlMismatchError");
         expect(attempted.error?.message).toBe(
           "a text/x-markdown response opens as an HTML document, which is not stored as markdown",

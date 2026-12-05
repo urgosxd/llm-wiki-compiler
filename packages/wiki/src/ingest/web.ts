@@ -21,11 +21,11 @@
  * document whatever the header said, and it is REFUSED rather than stored as markdown.
  *
  * Throws descriptive errors on network failures, when the page cannot be parsed into readable
- * content, or when a markdown declaration carries an HTML document. The first two quote the
- * failing URL through `redactUrl`, because the URL a caller hands this module may be a capability
- * URL whose path carries the credential: the message stays diagnosable (host, placeholder
- * segments, filename, reason) and the secret never reaches it. The third names the media type and
- * nothing else, so a refusal can never leak the URL it refused.
+ * content, or when a markdown declaration carries an HTML document. The first two quote the failing
+ * URL through `redactUrl`: the message keeps the host, the reason, and the filename only when its
+ * extension is one `redactUrl` recognises, every other segment reads `<redacted>`, and a credential
+ * ending in a recognised extension is indistinguishable from a filename and is shown -- that
+ * module's own stated limit. The third never carries a URL at all, only the media type.
  */
 
 import { JSDOM } from "jsdom";
