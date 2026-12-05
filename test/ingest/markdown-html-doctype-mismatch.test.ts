@@ -6,32 +6,32 @@
  *
  * ## The defect these cases were written against
  *
- * `servedAsMarkdown` (`packages/wiki/src/ingest/web.ts:176`) answered `true` for
- * `text/markdown` / `text/x-markdown` (`:178`) WITHOUT reading the body at all, and `ingestWeb`
- * stored that body verbatim (`:285`). An error page or an SPA shell answering a `.md` URL under
+ * `servedAsMarkdown` (`packages/wiki/src/ingest/web.ts:181`) answered `true` for
+ * `text/markdown` / `text/x-markdown` (`:183`) WITHOUT reading the body at all, and `ingestWeb`
+ * stored that body verbatim (`:290`). An error page or an SPA shell answering a `.md` URL under
  * a markdown header therefore became the document's content, byte for byte, and nothing
  * downstream could tell it from real markdown.
  *
  * ## Why the guard is a doctype PREFIX test, almost never `looksLikeHtml`
  *
  * Markdown may legitimately open with an HTML block, so the leading-`<` sniff `looksLikeHtml`
- * (`:113`) uses for an UNLABELLED download would refuse real documents here. A doctype is not
+ * (`:118`) uses for an UNLABELLED download would refuse real documents here. A doctype is not
  * markdown at all, which makes it the one prefix an explicit markdown declaration cannot excuse.
  * Pin (b) is what keeps that narrow: the same header with a `<div>` body is stored verbatim, and
  * the "later doctype" and `<html` cases keep the prefix reading honest in the other direction.
  *
  * ## Refusing is a THROW, deliberately
  *
- * Declining and converting is what `octet-stream` does (`:186`), and it is defensible there,
+ * Declining and converting is what `octet-stream` does (`:191`), and it is defensible there,
  * because an HTML body under a generic binary type is a plausible reading. Under an explicit
  * markdown header, returning `false` would hand the HTML to Readability and store Turndown PROSE
- * of it (`:289`) -- the other corruption shape, arrived at silently. So the run fails.
+ * of it (`:294`) -- the other corruption shape, arrived at silently. So the run fails.
  *
  * ## Where the refusal surfaces (S5)
  *
- * `servedAsMarkdown` is called from `ingestWeb` (`web.ts:282`), which `fetchContent` calls
+ * `servedAsMarkdown` is called from `ingestWeb` (`web.ts:287`), which `fetchContent` calls
  * (`services/ingest/service.ts:160`) from `ingestSourceWithDimensions` (`service.ts:852`), with
- * no try/catch between -- exactly the route the extraction failure at `web.ts:251` takes. Both
+ * no try/catch between -- exactly the route the extraction failure at `web.ts:256` takes. Both
  * are therefore caught by the same `catch` (`services/ingest/jobs/run.ts:692`) and recorded
  * `failed` (`:711`). The last two cases OBSERVE both failures on that same job record instead
  * of assuming the route.
@@ -311,7 +311,7 @@ describe("S5: the refusal reaches the caller where the extraction failure does",
   });
 
   it("preserve (negative by construction): the existing extraction failure settles the job FAILED the same way", async () => {
-    // `web.ts:251`: an HTML body Readability cannot read an article out of. Same catch, same
+    // `web.ts:256`: an HTML body Readability cannot read an article out of. Same catch, same
     // record, same status -- which is what makes the guard's route the existing failure's route.
     const settled = await settledJob({ headers: { "content-type": "text/html" }, body: "" }, "/empty.html");
     expect(settled?.ingest.status, JSON.stringify(settled)).toBe("failed");

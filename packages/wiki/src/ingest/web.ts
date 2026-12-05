@@ -21,13 +21,18 @@
  * document whatever the header said, and it is REFUSED rather than stored as markdown.
  *
  * Throws descriptive errors on network failures, when the page cannot be parsed into readable
- * content, or when a markdown declaration carries an HTML document.
+ * content, or when a markdown declaration carries an HTML document. The first two quote the
+ * failing URL through `redactUrl`, because the URL a caller hands this module may be a capability
+ * URL whose path carries the credential: the message stays diagnosable (host, placeholder
+ * segments, filename, reason) and the secret never reaches it. The third names the media type and
+ * nothing else, so a refusal can never leak the URL it refused.
  */
 
 import { JSDOM } from "jsdom";
 import { extname } from "node:path";
 import { Readability } from "@mozilla/readability";
 import TurndownService from "turndown";
+import { redactUrl } from "./redact-url.js";
 
 interface WebIngestResult {
   title: string;
@@ -190,7 +195,7 @@ function servedAsMarkdown(contentType: string, url: string, body: string): boole
 async function fetchAndParse(url: string): Promise<Response> {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
+    throw new Error(`Failed to fetch ${redactUrl(url)}: HTTP ${response.status}`);
   }
   return response;
 }
@@ -248,7 +253,7 @@ function extractReadableContent(html: string, url: string): { title: string; htm
   const article = reader.parse();
 
   if (!article || !article.content) {
-    throw new Error(`Could not extract readable content from ${url}`);
+    throw new Error(`Could not extract readable content from ${redactUrl(url)}`);
   }
 
   // The URL's filename is preferred over "Untitled" but never over a real HTML
