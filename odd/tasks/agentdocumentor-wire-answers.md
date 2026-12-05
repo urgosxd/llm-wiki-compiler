@@ -123,7 +123,7 @@ So **our type cannot describe our own stored payload**, and `docs/openapi/ingest
 
 **The two members of one record must be documented in one grammatical form** — two members of one record described with different scopes is how the next reader gets one of them wrong:
 
-- **`unstampedCount`** — optional on read, always present on write since `<cutover sha>`. Absence before `<cutover sha>` is ambiguous between "not yet computed" and "measured zero and withheld"; after `<cutover sha>` it means historical absence only.
+- **`unstampedCount`** — optional on read, always present on write since `92cffbfc`. Absence before `92cffbfc` is ambiguous between "not yet computed" and "measured zero and withheld"; after `92cffbfc` it means historical absence only.
 - **`untieredCount`** — optional on read, always present on write since its introduction (`456d832a`, 2026-11-30). **It has no ambiguous window**, because the producer never withheld it — so absence means historical absence only, at every row boundary.
 
 The declaration comment to rewrite when A lands is the block above `untieredCount` on `JobLintState` in `packages/wiki/src/services/ingest/jobs/types.ts`, and it must carry that second sentence. **That is a production change and belongs to whoever implements A, not to this document.**
@@ -134,7 +134,7 @@ Three further notes:
 - **The artifact's `x-source` anchor was stale, and it is corrected** (`432d4b31`): it pointed at a line a growing file had already moved past, for `readonly untieredCount: number;`, while the declaration is the `untieredCount` member of `JobLintState` in `packages/wiki/src/services/ingest/jobs/types.ts`. The artifact now points at that member construct-first, with `x-source-anchor` naming `readonly untieredCount: number;` — so the artifact and this document agree again on that pointer. Documentation drift inside our own artifact, fixed independently of A, and **that pointer only**: the artifact's `JobLintState` / `JobLintSteps` schema defect is neither touched nor excused by this fix, and it stays out of scope here.
 - **Plain optionality would still not be enough.** We are loosening the **reader's** guarantee, not the **writer's**: the comment must say *optional on read, always present on write since X*, or the next author treats absence as normal at write time and drops the emission in a refactor — the `unstampedCount` defect over again.
 
-## 1.3 `unstampedCount`: two live meanings, and a named window
+## 1.3 `unstampedCount`: one live meaning, a named window, and the cutover that closed it
 
 At `6d3a8339` the aggregator in `packages/wiki/src/services/ingest/jobs/run.ts` withheld the member when it was zero:
 
@@ -142,20 +142,20 @@ At `6d3a8339` the aggregator in `packages/wiki/src/services/ingest/jobs/run.ts` 
 ...(unstampedCount === 0 ? {} : { unstampedCount }),
 ```
 
-**Measured at `6593b1dc`: that arithmetic is gone from the tree.** `92cffbfc` ("fix(lint): always emit unstampedCount") replaced it with an unconditional write, so the aggregator emits `unstampedCount` on every record it assembles, `0` included — and the four settled-record assertions this paragraph used to cite now assert the opposite, `expect(lint).toHaveProperty("unstampedCount", 0)`, at `test/services/ingest-job-lint-by-dimension.test.ts` `:211`, `:270`, `:403` and `:472`. **So every statement below in this section that describes a withheld zero describes rows written before `92cffbfc`, not the producer at `6593b1dc`** — which also means the `<cutover sha>` placeholder has a candidate commit to carry; an edit this citation fix deliberately does not make. A settled record carrying `unstampedCount: 1` is now an ordinary shape rather than an unobserved one: the suite builds exactly that at `test/services/ingest-job-lint-by-dimension.test.ts:169`.
+**Measured at `6593b1dc`: that arithmetic is gone from the tree.** `92cffbfc` ("fix(lint): always emit unstampedCount") replaced it with an unconditional write, so the aggregator emits `unstampedCount` on every record it assembles, `0` included — and the four settled-record assertions this paragraph used to cite now assert the opposite, `expect(lint).toHaveProperty("unstampedCount", 0)`, at `test/services/ingest-job-lint-by-dimension.test.ts` `:211`, `:270`, `:403` and `:472`. **So every statement below in this section that describes a withheld zero describes rows written before `92cffbfc`, not the producer at `6593b1dc`** — and the placeholder this section used to carry is filled with `92cffbfc` at its insertion point. A settled record carrying `unstampedCount: 1` is now an ordinary shape rather than an unobserved one: the suite builds exactly that at `test/services/ingest-job-lint-by-dimension.test.ts:169`.
 
-So on our wire an absent `unstampedCount` has, today, **two live meanings**:
+So on our wire, at `6593b1dc`, an absent `unstampedCount` has **one live meaning and one historical reading**:
 
-1. a row written before 2026-11-29 (introduced in `aa6fc0b4`) — permanent, UNKNOWN;
-2. a settled record written by a build before `92cffbfc` whose measured value was **0** — a measurement, withheld; historical, because the producer at `6593b1dc` emits the member unconditionally.
+1. a row written before 2026-11-29 (introduced in `aa6fc0b4`) — permanent, UNKNOWN. **LIVE.**
+2. a settled record written by a build before `92cffbfc` whose measured value was **0** — a measurement, withheld. **HISTORICAL**: no record written at or after `92cffbfc` can carry it.
 
-Both arrive as `undefined`. **The fix landed as `92cffbfc`**, and it emits the member unconditionally; the type stays optional, so optionality keeps meaning *historical absence* for rows written before the cutover, and nothing else. **The window, and it is permanent for rows inside it:**
+Absence therefore means **written before `92cffbfc`** — either before the member existed at all, or inside the withheld window — and, on a record this build writes, nothing else. **The fix landed as `92cffbfc`**, and it emits the member unconditionally; the type stays optional, so optionality keeps meaning *historical absence* for rows written before the cutover, and nothing else. **The window, and it is permanent for rows inside it:**
 
-> absence before `<cutover sha>` is ambiguous between "not yet computed" and "measured zero and withheld"; after `<cutover sha>` it means historical absence only.
+> absence before `92cffbfc` is ambiguous between "not yet computed" and "measured zero and withheld"; after `92cffbfc` it means historical absence only.
 
 **Nothing may state "any record written after 2026-11-29 carries it."** Records written between `aa6fc0b4` and the cutover that measured zero omit the key and are, after the fix, indistinguishable from genuinely historical rows. Only records written **at or after the cutover** carry it unconditionally.
 
-**Cutover insertion point:** the sha does not exist at the time of writing. When it lands, replace `<cutover sha>` above, in 1.2's comment rule and in the defects register with that commit. **That single edit is the only change this section needs.**
+**Cutover insertion point — filled:** `92cffbfc` ("fix(lint): always emit unstampedCount") is the commit, and it now stands in every place this section had a cutover placeholder — the rule above, 1.2's comment rule and the defects register — because it is the commit that made the emission unconditional. **That single edit was the only change this section needed.**
 
 Consequence to state out loud: **making the member required would make every pre-cutover row unsound** — the same class of defect as the one being fixed, pointed the other way, and precisely the tidy-up someone performs in six months without knowing the window existed.
 
@@ -435,7 +435,7 @@ A deferred defect without a lifting condition is a freeze in reverse: a provisio
 | # | defect | whose | lifts when | what changes in the rendering |
 | --- | --- | --- | --- | --- |
 | 1 | `untieredCount` required on `JobLintState` (`packages/wiki/src/services/ingest/jobs/types.ts`) while pre-2026-11-30 rows lack it; the artifact requires it too (`:1833`) | **ours** | **DECIDED (Option A)**: the declaration becomes optional with the writer-side comment "optional on read, always present on write since `456d832a`"; the production edit is a separate unit | nothing rendered; absence becomes expressible and must render as UNKNOWN, never 0 |
-| 2 | `unstampedCount` withheld at a measured zero, on records written before `92cffbfc` | **ours** | the dispatched unit **landed as `92cffbfc`** and emits it unconditionally; **the cutover is still not named in this document**, and naming it is the edit this row asks for | absence stops meaning two things from the cutover on; inside the window it stays ambiguous, and both arrive as `undefined` |
+| 2 | `unstampedCount` withheld at a measured zero, on records written before `92cffbfc` | **ours** | the dispatched unit **landed as `92cffbfc`** and emits it unconditionally; **the cutover is named `92cffbfc` in this document**, which is what this row asked for | absence stops meaning two things from the cutover on; inside the window it stays ambiguous, and both arrive as `undefined` |
 | 3 | an unguarded consumer of a possibly-absent bucket map blanked the panel (`TypeError … reading 'HIGH'`) — **a failure our key-presence rule prevented, not a live defect** | **theirs** — the failure is a consumer's, and our rule makes such a payload legal | **closed**: the state comes from `readJobLint` (`IngestJobView.tsx:952-958`, identical at `d68b6e0`), with the rule stated at `:939-951` | nothing rendered. **Durable half: a guard present is not a guard required** — the trigger is a legal payload, so only the guarded read closes it, whether or not we stop emitting |
 | 4 | **WITHDRAWN — reclassified as TOLERANCE (type width), not a defect.** It was registered as "our `byDimension[k].skippedReason` emits `not-in-route`, a value outside their accepted `DimensionLintSkipReason`" (`:591`, three values). Measured: the value is unreachable on the ingest route, because `INGEST_DIMENSIONS` equals `KNOWN_DIMENSIONS` (§1.4), so nothing can be emitted at that position that their union rejects | **nobody's** — a wider shared vocabulary is not a defect on a route that cannot reach the extra value | **never, while the two lists stay equal** — the condition, not a date: if `INGEST_DIMENSIONS` and `KNOWN_DIMENSIONS` stop being equal, the fourth value becomes reachable at that position and this reopens as DRIFT for whoever widened the route | none. The runtime fallback at `IngestJobView.tsx:1986` stays correct and is no longer load-bearing; the value itself is still reachable through `compileReportOf` in `packages/api/src/host/compile-report.ts` |
 | 5 | their mirror has no `steps` and no `omittedQuestions` | **theirs** | their types declare them | those two surfaces cannot be drawn at all until then — D2's certification does not reach them |
