@@ -108,12 +108,12 @@ export const PANEL_INGEST_MEMBERS: readonly PanelIngestMember[] = [
  * revision: we do not have one, and the `second-hand via …` prefix must stay in the value so nobody
  * can read it as first-hand.
  *
- * `lineRange` stays a required field because the pin asserts every provenance field is non-empty,
+ * `provenanceScope` stays a required field because the pin asserts every provenance field is non-empty,
  * and its value says the same thing as the object around it: the whole document, unanchored.
  */
 export const PANEL_INGEST_MEMBERS_PROVENANCE = {
   sourcePath: "odd/tasks/agentdocumentor-wire-answers.md",
-  lineRange: "whole document, no line anchors",
+  provenanceScope: "whole document, no line anchors",
   panelRevision: "second-hand via odd/tasks/agentdocumentor-wire-answers.md@07a6f6bf19a73c9b6ceb1e423835a8f89e8cbf47",
   transcription: "second-hand",
 } as const;

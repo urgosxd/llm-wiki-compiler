@@ -143,8 +143,8 @@ line — including the exclusion block's citations into the same document, which
 are no more checked than the member ones. The document's line numbers are not re-derived anywhere in the
 fixture: a reader recovers a member with `grep -n '<member>' odd/tasks/agentdocumentor-wire-answers.md`. What
 the fixture now claims is what it can support — these members are declared SOMEWHERE in that document at the
-pinned revision. `lineRange` survives because the pin asserts every provenance field is non-empty; its value
-is "whole document, no line anchors" rather than a list of numbers, since a range list is the same
+pinned revision. `provenanceScope` survives because the pin asserts every provenance field is non-empty;
+its value is "whole document, no line anchors" rather than a list of numbers, since a range list is the same
 unanchored claim spelled as data that rots. The member paths, their order and their strings are unchanged,
 and the pin's expected key arrays were not touched. **No test may ever read the quoting document** — not a
 line check, not a revision check, not a "fixture is current" check: a test that fails when a document moves
