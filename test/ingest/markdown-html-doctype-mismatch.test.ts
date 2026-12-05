@@ -214,23 +214,7 @@ describe("S1/S2/S3a: a text/markdown body that opens with an HTML doctype", () =
     });
   }
 
-  // The SECOND markdown media type (S1) is the same declaration, so it meets the same guard.
-  it.skipIf(!harnessReachable)("RED-eligible, unlike pin (b): refuses a text/x-markdown doctype body and stores nothing", async () => {
-    const reply: Reply = { headers: { "content-type": "text/x-markdown" }, body: HTML_DOCUMENT };
-    await withStack(async (harness, root) => {
-      await inServed(reply, "/legacy-doctype.md", async (url) => {
-        const attempted = await ingestAttempt(root, harness, url);
-        // The same named error, and its message names THIS media type: the guard reads the header.
-        expect((attempted.error as Error).name).toBe("MarkdownHtmlMismatchError");
-        expect(attempted.error?.message).toBe(
-          "a text/x-markdown response opens as an HTML document, which is not stored as markdown",
-        );
-        // THE STORE, through the same zero-row query the other reject pins use.
-        expect(await sourceRows(harness, url)).toHaveLength(0);
-      });
-    });
-  });
-
+  // S1's other boundaries: a later doctype, and <html> without one.
   it.skipIf(!harnessReachable)("preserve (negative by construction): a doctype that is NOT the prefix is stored as served", async () => {
     await ingestServed(LATE_DOCTYPE_MARKDOWN, "/late.md", async (root, harness, url) => {
       await ingestUrl(root, harness, url);
@@ -247,6 +231,25 @@ describe("S1/S2/S3a: a text/markdown body that opens with an HTML doctype", () =
       // WIDENING GUARD, never RED: this passes on the pre-change tree too. If it fails, the prefix
       // test grew past the doctype itself -- a boundary broke, not a case.
       expect(await storedBody(harness, url)).toBe(NO_DOCTYPE_HTML);
+    });
+  });
+});
+
+describe("S1/S2: the second declared markdown media type", () => {
+  // The SECOND markdown media type (S1) is the same declaration, so it meets the same guard.
+  it.skipIf(!harnessReachable)("RED-eligible, unlike pin (b): refuses a text/x-markdown doctype body and stores nothing", async () => {
+    const reply: Reply = { headers: { "content-type": "text/x-markdown" }, body: HTML_DOCUMENT };
+    await withStack(async (harness, root) => {
+      await inServed(reply, "/legacy-doctype.md", async (url) => {
+        const attempted = await ingestAttempt(root, harness, url);
+        // The same named error, and its message names THIS media type: the guard reads the header.
+        expect((attempted.error as Error).name).toBe("MarkdownHtmlMismatchError");
+        expect(attempted.error?.message).toBe(
+          "a text/x-markdown response opens as an HTML document, which is not stored as markdown",
+        );
+        // THE STORE, through the same zero-row query the other reject pins use.
+        expect(await sourceRows(harness, url)).toHaveLength(0);
+      });
     });
   });
 });
