@@ -38,7 +38,7 @@ Every S below quotes the Manager verbatim; the Log carries the assignment verbat
 ## Tasks
 
 - T1 — Baseline measurement: ownerless/total pages and pre-change retrieval count (S6, S7) — route: worker — commit: pending
-- T2 — Classify a page with no owning source as the new state (S1, S3) — route: worker — commit: pending
+- T2 — Classify a page with no owning source as the new state (S1, S3) — route: worker — commit: 3104004d
 - T3 — Pin the retraction path's actual value (S5b) and enumerate every retract/remove path (S5c) — route: worker — commit: pending
 - T4 — Publish the count separately on every count surface (S2, S3) — route: worker — commit: pending
 - T5 — Retrieval-invariance pin and post-change measurement (S4, S6) — route: worker — commit: pending
@@ -133,3 +133,5 @@ Copies of the value set found BY CONTENT, with surface and disposition:
 - `packages/wiki/src/export/types.ts:142` docstring ("`fresh`, `stale`, or `unverified` — never `orphaned`") — stale, outside T2's surface: named gap for T6, because the export now carries `unowned` for a live ownerless page.
 - Client predicates and label maps, all deliberate subsets and none exhaustive: `packages/wiki/src/viewer/assets/viewer-format.js:161`, `packages/wiki/src/viewer/assets/viewer-graph.js:143`, `packages/wiki/src/viewer/assets/viewer-health.js:45` (`FRESHNESS_STATUSES` covers fresh/stale/orphaned only, so an `unowned` page is in no column there), `viewer-lists.js:29`, `viewer-rail.js:294`, `viewer-dashboard.js:353` (falls back to `unverified` when the field is absent). Named gaps for T4: a count for the new state is T4's surface, and these are presentation, not the count census.
 - Frozen parity oracle: `test/parity/__golden__/sdk.exportJson.json`, `test/parity/__golden__/sdk.exportOkf.json` and `test/parity/__golden__/viewer.snapshot.json` record `unverified` for ownerless pages, so `vitest related` on T2's files reports 4 failing tests in `test/parity-default.test.ts` (three golden drifts plus the coverage-gate cascade of the same aborted captures). Outside T2's allowed edit surface.
+
+Held in commit `3104004d`. Final counts, one run each, `pgrep -af '[v]itest'` empty immediately before each: `vitest run test/freshness.test.ts` -> `Tests 17 passed (17)`; `vitest related --run packages/wiki/src/freshness/index.ts packages/wiki/src/freshness/types.ts test/freshness.test.ts` -> `Test Files 1 failed | 228 passed (229)` / `Tests 4 failed | 1360 passed (1364)`, the 4 being `test/parity-default.test.ts` (three golden drifts and the coverage-gate cascade). `pnpm run lint` clean (no regression), `pnpm exec tsc --noEmit` clean.
