@@ -27,7 +27,7 @@ and it must fail if the provenance field is emptied."
 
 - T1 / S1 — key-set pins per level, six assertions through `GET /api/ingest/jobs/:jobId` — route: worker — commit: `87f49a6e`
 - T2 / S2 — fixture v0 `test/fixtures/panel-ingest-members.ts`, second-hand with provenance — route: worker — commit: `b4cf9c0e`
-- T3 / S3 — one test walking every fixture path, nested resolved, plus provenance non-empty — route: worker — commit: `recorded in L6`
+- T3 / S3 — one test walking every fixture path, nested resolved, plus provenance non-empty — route: worker — commit: `2830c2fd`
 
 ## Log
 
@@ -101,3 +101,11 @@ corrected fixture — 20 paths resolved nested, all four provenance fields non-e
 failure demonstrations re-shown on it: dropping `lint.findingsByDimension[].truncated` fails naming that
 path, and emptying `panelRevision` fails on provenance. No member was published, removed or changed outside
 the test and fixture files.
+
+L6 — Delivery record. T1 = `87f49a6e`, T2 = `b4cf9c0e`, T3 = `2830c2fd` (fixture correction, S3 pin and
+L5 together), plus `175e1e3f` recording T1/T2 and the blocked finding, and the `docs(odd)` commit that
+carries this line. Slice boundary, as the pre-commit gate asks: T1-T3 are ONE reviewable slice — 498
+authored changed lines across four commits on `test/panel-ingest-member-pins`, all of it pins, one
+fixture and this document; no production file is touched. The follow-up named in L5 (pin
+`lint.byDimension[].skippedReason` against a payload whose dimensions all carry a skip decision) is the
+next unit and does not belong to this slice.
