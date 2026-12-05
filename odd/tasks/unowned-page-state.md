@@ -37,13 +37,14 @@ Every S below quotes the Manager verbatim; the Log carries the assignment verbat
 
 ## Tasks
 
-- T1 — Baseline measurement: ownerless/total pages and pre-change retrieval count (S6, S7) — route: worker — commit: pending
+- T1 — Baseline measurement: ownerless/total pages and pre-change retrieval count (S6, S7) — route: worker — commit: n/a (measurement folded into L8)
 - T2 — Classify a page with no owning source as the new state (S1, S3) — route: worker — commit: 3104004d
 - T3 — Pin the retraction path's actual value (S5b) and enumerate every retract/remove path (S5c) — route: worker — commit: the commit carrying this line (a commit cannot record its own sha; the goldens half is `9d68c171`)
 - T4 — Publish the count separately on every count surface (S2, S3) — route: worker — commit: 8ee0ac7d
 - T4b — Carry the count through the two thin re-projections that re-list the count keys, so the wire stops trimming it (`/api/pages`, `/api/health`) (S2, S3) — route: worker — commit: 7a51324b
 - T5 — Retrieval-invariance pin and post-change measurement (S4, S6) — route: worker — commit: 83717b9b
 - T6 — Docs and gates (S1-S7) — route: worker — commit: the commit carrying this line (a commit cannot record its own sha)
+- T7 — Record the S7 measurement and close the ledger, then fix the three stale comments and pin the census against a per-page recompute (S7) — route: worker — commit: recorded by the next commit (a commit cannot record its own sha; this line lands in commit A, the comment and census fixes in commit B)
 - Note — S5(b) case 1 (exclusively-owned page) is NOT OBSERVABLE: the page is removed before classification (compiler/orphan.ts:145 -> removalForOrphan), so it is not a pin. It is covered by S4 and by S6's retrieval-count pin.
 
 ## Log
@@ -269,3 +270,19 @@ Surrounding prose untouched; no requirement added; neither doc grew a new list. 
 **Runs**, each one alone with `pgrep -af '[v]itest'` printing nothing immediately before it (the pgrep is its own shell invocation: run from the same command line as `npx vitest`, the `-af` output matches that command line itself and is not a second runner): `test/freshness-viewer.test.ts` RED `4 failed | 9 passed`; GREEN `13 passed (13)`; `vitest related --run packages/wiki/src/viewer/api-pages.ts packages/wiki/src/viewer/health.ts test/freshness-viewer.test.ts` -> `Test Files 1 failed | 51 passed (52)` / `Tests 1 failed | 274 passed (275)` (the frozen golden, before the approved edit); `test/viewer-typed-pages-default-parity.test.ts test/freshness-viewer.test.ts` after it -> `Test Files 2 passed (2)` / `Tests 18 passed (18)`; related again on all four unit-1 files -> `Test Files 52 passed (52)` / `Tests 275 passed (275)`; `test/search-unowned-invariance.test.ts test/search-index-fallback-namespace.test.ts` -> `Test Files 2 passed (2)` / `Tests 4 passed (4)`. Gates before each commit: `pnpm run lint` -> `2411 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression`; `pnpm exec tsc --noEmit` -> exit 0, no output. `fallow audit --gate new-only` is not on `PATH` in this shell; it ran through the repo's own `pre-commit` hook as `bash scripts/fallow-ci.sh` against merge-base `d64cb060` and reported `Fallow CI: 0 dead-code, 0 complexity, 0 duplication introduced … (verdict pass)` on both commits. No `--no-verify`, no amend, no rebase, no push.
 
 **Commits.** T4b `7a51324b` (`fix(viewer): carry the unowned count through the pages and health payloads`, 4 files), T5 `83717b9b` (`test(search): pin that the unowned state hides no page`, 1 file), T6 the commit carrying this line (a commit cannot record its own sha). The pre-commit slice advisory fired on both (`835` then `949` authored changed lines since `origin/main`): this feature's delivery strategy is one commit per task, which the instruction fixes, so the boundary is recorded here rather than sliced differently.
+
+L8 — T7, closing the ledger: the S7 measurement is recorded, the inherited figure is refused, and the census has a pin. No number below was re-derived in this task; they are the measurements T1 and the independent verifier already produced, and the ledger was silent about them.
+
+**S7 measurement (task T1).** Scratch stack built with the project's OWN pipeline: `writeState` (`packages/wiki/src/utils/state.ts:245`) plus plain page files under `wiki/concepts/`, counted with `buildViewerSnapshot`, the zero-owner count cross-checked against `buildFreshnessSnapshot` (per page through `computeFreshness`, an independent path from the viewer's own count). Stack recorded at `/tmp/odd-unowned/stack-KqQVYu`, with its identical copy at `/tmp/odd-unowned/stack-izDUin`; each holds **13** concept pages. Result: total concept pages **13**, zero-owner pages **9**, per-state breakdown fresh 1 / stale 2 / orphaned 2 / unverified 8.
+
+**The inherited figure: REFUSED, not failed.** The assignment's **488 of 619** is **NOT reproduced** and is explicitly refused. It is a different corpus — 619 pages against this stack's 13 concept pages — so a reproduction was never available from it, and inheriting it would have published another session's number as a measurement. S7 asks for the figure to be "reproduced or refused"; this is the refusal, and the counts above are what stands in its place.
+
+**Independent corroboration.** The verifier built its OWN scratch stack, separately from T1's, of 7 pages, and it reported `{concepts: 7, unowned: 3, orphaned: 1}` while its per-page recompute agreed (`ownerlessByRecompute: 3`). Two constructions of the same question, one answer, so the census is not an artefact of a single fixture.
+
+**Open named gaps — each publishes per-state counts or lists with no `unowned` bucket, and none is on this branch's authorized surfaces.**
+
+- MCP `wiki_status` — `packages/wiki/src/status/collect.ts:69-77` (the `stalePages`/`orphanedPages` list fields and their true totals) and `:174-186` (the classifier loop: `if (freshnessStatus === "stale") … else if (freshnessStatus === "orphaned")`, no third bucket). Out of scope: the file is outside every surface this feature was allowed to edit.
+- Lint cache counts — `packages/wiki/src/linter/cache.ts:29-30` (`LintFreshnessCounts`: `stalePages`/`orphanedPages`) and `:217-218` (the persisted per-rule counts). Out of scope: same reason.
+- Project status warning — `packages/wiki/src/project/state.ts:383-386` (`` `${f.stalePages} stale, ${f.orphanedPages} orphaned page(s) as of the last lint …` ``), which publishes only the two inherited buckets. Out of scope: same reason.
+
+The assignment named the MCP surface as `packages/llmwiki-kg/ts/src/status/collect.ts`. That path does not exist in this repo — `packages/llmwiki-kg/ts/src/` carries no `status/` directory — while the quoted line ranges match `packages/wiki/src/status/collect.ts` exactly, so the path recorded above is the verified one and the line numbers are the assignment's own.
