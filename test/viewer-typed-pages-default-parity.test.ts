@@ -52,6 +52,11 @@ const GOLDEN_ENVELOPE = {
     compiledSources: 0,
     stale: 0,
     orphaned: 0,
+    // Zero pages carry the `unowned` label here, and `0` says exactly that: this
+    // fixture has no state.json, so `stateStatus: "missing"` makes the classifier's
+    // first guard answer `unverified` for every page — the not-measured fact is
+    // published beside this count, not encoded in it.
+    unowned: 0,
   },
   graph: { nodeCount: 2, edgeCount: 1, danglingCount: 0 },
   sourceFilenames: ["s.md"],

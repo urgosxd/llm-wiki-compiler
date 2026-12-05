@@ -26,6 +26,8 @@ interface ViewerHealthResponse {
   concepts: number;
   stale: number;
   orphaned: number;
+  /** Pages whose snapshot records no owning source. Always a number: `0` means computed and none. */
+  unowned: number;
   /** Classification of state.json at snapshot build time. "corrupt"/"too-new" trigger the client-side banner. */
   stateStatus: StateStatus;
   lint: LintCacheEntry | null;
@@ -47,6 +49,7 @@ export async function buildHealthResponse(
     concepts: snapshot.counts.concepts,
     stale: snapshot.counts.stale,
     orphaned: snapshot.counts.orphaned,
+    unowned: snapshot.counts.unowned,
     stateStatus: snapshot.stateStatus,
     lint,
   };

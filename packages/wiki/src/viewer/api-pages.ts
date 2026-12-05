@@ -100,6 +100,7 @@ function writePagesEnvelope(res: ServerResponse, snapshot: ViewerSnapshot): void
       compiledSources: snapshot.counts.compiledSources,
       stale: snapshot.counts.stale,
       orphaned: snapshot.counts.orphaned,
+      unowned: snapshot.counts.unowned,
     },
     graph: graphSummary(snapshot),
     sourceFilenames: snapshot.sourceFilenames,

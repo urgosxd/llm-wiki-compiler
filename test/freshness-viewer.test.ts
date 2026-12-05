@@ -12,6 +12,7 @@ import "./fixtures/file-mode.js";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync } from "fs";
 import { rm } from "fs/promises";
+import type { ServerResponse } from "http";
 import path from "path";
 import { makeTempRoot } from "./fixtures/temp-root.js";
 import { writePage } from "./fixtures/write-page.js";
@@ -22,6 +23,8 @@ import {
   writeCorruptTestStateJson,
 } from "./fixtures/state-json.js";
 import { buildViewerSnapshot } from "../packages/wiki/src/viewer/snapshot.js";
+import { createPagesSnapshotCache, handleApiPages } from "../packages/wiki/src/viewer/api-pages.js";
+import { buildHealthResponse } from "../packages/wiki/src/viewer/health.js";
 import { CONCEPTS_DIR } from "../packages/wiki/src/utils/constants.js";
 import {
   conceptPage,
@@ -123,6 +126,104 @@ async function seedMixedStack() {
   await writePages(["alpha", "loose", "widow"]);
 }
 
+/**
+ * One page, one source that owns it and matches on disk: NOT one ownerless page
+ * anywhere, so every unowned bucket below must read a measured `0`.
+ */
+async function seedOwnedOnlyStack() {
+  await writeSourceState(root, { "a.md": { hash: sha256Hex("body"), concepts: ["topic"] } });
+  await writeSourceFile(root, "a.md", "body");
+  await writeTopic(root);
+}
+
+/**
+ * What one handler wrote, kept as the response a client receives. A test that
+ * reads the snapshot object instead asserts the producer, not the wire — and a
+ * projection that re-lists the count keys is exactly what drops the field there.
+ */
+interface CapturedResponse {
+  res: ServerResponse;
+  /** The JSON body the handler wrote, decoded. */
+  json: () => Record<string, unknown>;
+}
+
+/** A `ServerResponse` stand-in that keeps what `writeJson` writes. */
+function captureResponse(): CapturedResponse {
+  let body = "";
+  const fake = {
+    statusCode: 0,
+    setHeader: () => fake,
+    end: (chunk: string) => {
+      body = chunk;
+    },
+  };
+  return {
+    res: fake as unknown as ServerResponse,
+    json: () => JSON.parse(body) as Record<string, unknown>,
+  };
+}
+
+/** Serve one `/api/pages` boot request from a fresh snapshot; return its `counts` object. */
+async function pagesWireCounts(): Promise<Record<string, unknown>> {
+  const wire = captureResponse();
+  const snapshot = await buildViewerSnapshot(root);
+  const url = new URL("http://127.0.0.1/api/pages");
+  await handleApiPages(wire.res, snapshot, url, createPagesSnapshotCache());
+  return wire.json().counts as Record<string, unknown>;
+}
+
+/**
+ * The `/api/health` body as a client receives it. The route writes this object
+ * through `writeJson` verbatim, so its `JSON.stringify` IS the wire body.
+ */
+async function healthWire(): Promise<Record<string, unknown>> {
+  const health = await buildHealthResponse(await buildViewerSnapshot(root));
+  return JSON.parse(JSON.stringify(health)) as Record<string, unknown>;
+}
+
+describe("wire — the unowned count reaches both count endpoints", () => {
+  it("serialises counts.unowned in /api/pages as the number of ownerless pages [S2]", async () => {
+    await seedMixedStack();
+
+    const counts = await pagesWireCounts();
+
+    expect(counts.unowned).toBe(1);
+    // Separation, not addition: the ownerless page is in no other bucket, and
+    // `concepts` still counts every concept page including it.
+    expect(counts.orphaned).toBe(1);
+    expect(counts.concepts).toBe(3);
+  });
+
+  it("serialises counts.unowned as a present 0 in /api/pages with no ownerless page [S3]", async () => {
+    await seedOwnedOnlyStack();
+
+    const counts = await pagesWireCounts();
+
+    // `0` means computed and none; an omitted key or `null` would mean not measured.
+    expect(Object.prototype.hasOwnProperty.call(counts, "unowned")).toBe(true);
+    expect(counts.unowned).toBe(0);
+  });
+
+  it("serialises unowned in /api/health as the number of ownerless pages [S2]", async () => {
+    await seedMixedStack();
+
+    const health = await healthWire();
+
+    expect(health.unowned).toBe(1);
+    expect(health.orphaned).toBe(1);
+    expect(health.concepts).toBe(3);
+  });
+
+  it("serialises unowned as a present 0 in /api/health with no ownerless page [S3]", async () => {
+    await seedOwnedOnlyStack();
+
+    const health = await healthWire();
+
+    expect(Object.prototype.hasOwnProperty.call(health, "unowned")).toBe(true);
+    expect(health.unowned).toBe(0);
+  });
+});
+
 describe("viewer counts — the unowned bucket", () => {
   it("publishes counts.unowned as the number of pages with no owning source [S2]", async () => {
     await seedMixedStack();
@@ -138,9 +239,7 @@ describe("viewer counts — the unowned bucket", () => {
   });
 
   it("publishes unowned: 0 (present, a number) when no page is unowned [S3]", async () => {
-    await writeSourceState(root, { "a.md": { hash: sha256Hex("body"), concepts: ["topic"] } });
-    await writeSourceFile(root, "a.md", "body");
-    await writeTopic(root);
+    await seedOwnedOnlyStack();
 
     const { snap } = await buildAndFind(root);
 
