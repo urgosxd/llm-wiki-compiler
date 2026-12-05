@@ -8,8 +8,19 @@
 
 import type { StateStatus } from "../utils/state.js";
 
-/** A page's computed freshness on the source-derived axis. */
-export type FreshnessStatus = "fresh" | "stale" | "orphaned" | "unverified";
+/**
+ * Every value the source-freshness axis publishes, in publication order.
+ *
+ * `unowned` means "no owning source RECORDED IN THE SNAPSHOT". It is not a claim
+ * about history: `removeSourceFrom` deletes the source key, so a snapshot keeps
+ * no record that an owner was ever retracted, and a page whose only owner was
+ * removed is indistinguishable here from a page that never had one. The value
+ * classifies what the snapshot knows, not what happened.
+ */
+export const FRESHNESS_STATUSES = ["fresh", "stale", "orphaned", "unverified", "unowned"] as const;
+
+/** A page's computed freshness on the source-derived axis. Derived from {@link FRESHNESS_STATUSES}. */
+export type FreshnessStatus = (typeof FRESHNESS_STATUSES)[number];
 
 /** The minimal page shape `computeFreshness` needs; each surface adapts to it. */
 export interface PageFreshnessInput {
@@ -18,7 +29,7 @@ export interface PageFreshnessInput {
    * `"concepts"`/`"queries"` for a default page. Widened past that pair because
    * a TYPED entity page (a non-default profile's `articles/`, `papers/`, …) also
    * asks for freshness, and `classify` is already written for it: a typed page
-   * owns no source entry, so it degrades to `unverified` through the documented
+   * owns no source entry, so it degrades to `unowned` through the documented
    * empty-owners path rather than needing a status invented for it.
    */
   pageDirectory: string;

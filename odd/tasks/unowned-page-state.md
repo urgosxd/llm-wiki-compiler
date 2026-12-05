@@ -99,3 +99,37 @@ L2 — grounded evidence, pre-change tree (`d64cb060`), verified before any sour
 - Count surfaces found so far: packages/wiki/src/viewer/types.ts:167-174 (`ViewerCounts`: concepts, sourceFiles, pendingReviews, compiledSources, stale, orphaned — no unverified bucket) and packages/wiki/src/viewer/snapshot.ts:289-298 (`buildCounts`).
 
 L3 — Manager amendment: "Case 2 in scope, case 1 out — but not as a pass... The snapshot erases the evidence that the page ever had an owner... The state's meaning narrows to 'no owning source in the snapshot'... Case 1 — out of scope, and not counted as a pin... S5(c) — new, and it is the one that decides whether the limitation is closed or shipped." Full text: S5(c) requires enumerating every code path that retracts or removes a source and stating whether removeRetractedSourcePages/removalForOrphan runs before or after removeSource, with path:line; "No path exists" closes the limitation by measurement, "a path exists" becomes a named gap and the docstring carries the limitation; an unanswered one is not acceptable because a mislabeled page looks exactly like a correct one.
+
+L4 — T2 measurement, re-grounded in the working tree. The L2 pointer `types.ts:9` plus its "second published copy at :93" is WRONG: `types.ts` held 52 lines before this change and carries exactly ONE published copy of the value list — the type alias itself. Nothing else in the repo repeats the list as a list; the other occurrences are one prose enumeration per doc, per-status client predicates, and the frozen parity goldens. Pointers below were re-read after the change (all paths repository-relative):
+
+- The single published value list: `packages/wiki/src/freshness/types.ts:12` before -> `:20` (array) and `:23` (type derived from it) after.
+- The changed branch: `packages/wiki/src/freshness/index.ts:47` before -> `:61` after; the two guards above it sit at `:55` (unread state) and `:56` (frontmatter orphan marker).
+- The evidence eraser: `packages/wiki/src/utils/state.ts:274` (`delete state.sources[sourceFile]` in `removeSourceFrom`).
+- The marker writer: `packages/wiki/src/compiler/orphan.ts:526`; `draft.removeSource` runs AFTER it on the mark path (`:105`) and AFTER `removeRetractedSourcePages` on the retraction path (`:165`).
+
+Published value list, VERBATIM — before (`packages/wiki/src/freshness/types.ts:12`):
+`export type FreshnessStatus = "fresh" | "stale" | "orphaned" | "unverified";`
+
+After (`packages/wiki/src/freshness/types.ts:20`, `:23`):
+`export const FRESHNESS_STATUSES = ["fresh", "stale", "orphaned", "unverified", "unowned"] as const;`
+`export type FreshnessStatus = (typeof FRESHNESS_STATUSES)[number];`
+
+One publication, not two: the type is derived from the array, so the test's membership assertion reads the same list the compiler checks and the two cannot drift.
+
+Order of the guards: `stateStatus !== "ok"` -> `unverified` FIRST (an axis never computed must not answer as a measured zero, S3); `frontmatter.orphaned === true` -> `orphaned` SECOND (the marker the source-deletion path writes BEFORE it deletes the source entry, so a marked page is orphaned, not unowned — S5(c)); `owners.length === 0` -> `unowned` THIRD, the only branch that reports a measured absence of owners.
+
+Tests in `test/freshness.test.ts`, per case:
+
+- S5(a) `unowned when the page has zero owning sources [S5a]` — THE RED, observed before the fix: `AssertionError: expected 'unverified' to be 'unowned'`, `Tests 1 failed | 16 passed (17)`.
+- S3 `keeps unverified for an unread state with zero owners recorded [S3]` — NOT A RED: passes before and after by construction, because the unread guard is first.
+- S5(c) `an orphaned-marked page with zero owners stays orphaned, never unowned [S5c]` — NOT A RED, a regression pin: passes before and after.
+- S1/S3 `always answers a published value, never null or an absent key [S1/S3]` — NOT A RED: asserts every computed answer is a string and a member of `FRESHNESS_STATUSES`, so a `null`/undefined leak fails.
+
+GREEN: `vitest run test/freshness.test.ts` -> `Tests 17 passed (17)`.
+
+Copies of the value set found BY CONTENT, with surface and disposition:
+
+- `README.md:237` prose ("Pages can be fresh, stale, orphaned, or unverified") — stale, outside T2's allowed edit surface: named gap for T6.
+- `packages/wiki/src/export/types.ts:142` docstring ("`fresh`, `stale`, or `unverified` — never `orphaned`") — stale, outside T2's surface: named gap for T6, because the export now carries `unowned` for a live ownerless page.
+- Client predicates and label maps, all deliberate subsets and none exhaustive: `packages/wiki/src/viewer/assets/viewer-format.js:161`, `packages/wiki/src/viewer/assets/viewer-graph.js:143`, `packages/wiki/src/viewer/assets/viewer-health.js:45` (`FRESHNESS_STATUSES` covers fresh/stale/orphaned only, so an `unowned` page is in no column there), `viewer-lists.js:29`, `viewer-rail.js:294`, `viewer-dashboard.js:353` (falls back to `unverified` when the field is absent). Named gaps for T4: a count for the new state is T4's surface, and these are presentation, not the count census.
+- Frozen parity oracle: `test/parity/__golden__/sdk.exportJson.json`, `test/parity/__golden__/sdk.exportOkf.json` and `test/parity/__golden__/viewer.snapshot.json` record `unverified` for ownerless pages, so `vitest related` on T2's files reports 4 failing tests in `test/parity-default.test.ts` (three golden drifts plus the coverage-gate cascade of the same aborted captures). Outside T2's allowed edit surface.

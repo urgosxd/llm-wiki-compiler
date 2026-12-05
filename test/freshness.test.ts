@@ -4,6 +4,7 @@ import { mkdir, writeFile, symlink } from "fs/promises";
 import path from "path";
 import { createHash } from "node:crypto";
 import { computeFreshness, buildFreshnessSnapshot } from "../packages/wiki/src/freshness/index.js";
+import { FRESHNESS_STATUSES } from "../packages/wiki/src/freshness/types.js";
 import type { FreshnessSnapshot } from "../packages/wiki/src/freshness/types.js";
 import { useLintTempRoot } from "./fixtures/lint-temp-root.js";
 import { writeTestStateJson, writeSourceState, writeSourceFile, sha256Hex } from "./fixtures/state-json.js";
@@ -40,9 +41,9 @@ describe("computeFreshness — freshnessStatus", () => {
     expect(computeFreshness(concept("merged"), snap).freshnessStatus).toBe("stale");
   });
 
-  it("unverified when the page has no owner in state", () => {
+  it("unowned when the page has zero owning sources [S5a]", () => {
     const snap = snapshot({ "a.md": { recordedHash: "h", currentHash: "h", exists: true, concepts: ["other"] } });
-    expect(computeFreshness(concept("handwritten"), snap).freshnessStatus).toBe("unverified");
+    expect(computeFreshness(concept("handwritten"), snap).freshnessStatus).toBe("unowned");
   });
 
   it("unverified for any page when state is missing or corrupt", () => {
@@ -53,6 +54,42 @@ describe("computeFreshness — freshnessStatus", () => {
   it("orphaned via legacy frontmatter flag", () => {
     const snap = snapshot({ "a.md": { recordedHash: "h", currentHash: "h", exists: true, concepts: ["topic"] } });
     expect(computeFreshness(concept("topic", { orphaned: true }), snap).freshnessStatus).toBe("orphaned");
+  });
+});
+
+describe("computeFreshness — unowned versus absent (S1, S3, S5c)", () => {
+  it("keeps unverified for an unread state with zero owners recorded [S3]", () => {
+    // Zero owners against an UNREAD state is "the axis was not measured", not a
+    // measured zero. Never let a not-computed axis borrow the owned-value.
+    for (const stateStatus of ["missing", "corrupt"] as const) {
+      const status = computeFreshness(concept("handwritten"), snapshot({}, stateStatus)).freshnessStatus;
+      expect(status).toBe("unverified");
+      expect(status).not.toBe("unowned");
+    }
+  });
+
+  it("an orphaned-marked page with zero owners stays orphaned, never unowned [S5c]", () => {
+    // The deletion path writes this marker BEFORE it deletes the source entry
+    // (`orphanPage` -> `draft.removeSource`), so the marked page has no owners on purpose.
+    const snap = snapshot({ "a.md": { recordedHash: "h", currentHash: "h", exists: true, concepts: ["other"] } });
+    const status = computeFreshness(concept("handwritten", { orphaned: true }), snap).freshnessStatus;
+    expect(status).toBe("orphaned");
+    expect(status).not.toBe("unowned");
+  });
+
+  it("always answers a published value, never null or an absent key [S1/S3]", () => {
+    const snaps = [
+      snapshot({ "a.md": { recordedHash: "h", currentHash: "h", exists: true, concepts: ["topic"] } }),
+      snapshot({ "a.md": { recordedHash: "h", currentHash: "h2", exists: true, concepts: ["topic"] } }),
+      snapshot({ "a.md": { recordedHash: "h", currentHash: null, exists: false, concepts: ["topic"] } }),
+      snapshot({ "a.md": { recordedHash: "h", currentHash: "h", exists: true, concepts: ["other"] } }),
+      snapshot({}, "missing"),
+    ];
+    for (const snap of snaps) {
+      const status = computeFreshness(concept("topic"), snap).freshnessStatus;
+      expect(typeof status).toBe("string");
+      expect(FRESHNESS_STATUSES).toContain(status);
+    }
   });
 });
 

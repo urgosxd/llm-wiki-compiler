@@ -31,11 +31,23 @@ export function computeFreshness(page: PageFreshnessInput, snapshot: FreshnessSn
 /**
  * Source-derived freshness status, per the spec's ordered ownership algorithm.
  *
+ * THE ORDER OF THE THREE GUARDS IS THE CONTRACT. Unread state first: an axis that
+ * was never computed must not answer as a measured zero. The `orphaned` marker
+ * second: it is what the source-DELETION path writes BEFORE it deletes the source
+ * entry (`orphanPage` -> `draft.removeSource` in `compiler/orphan.ts`), so a marked
+ * page is `orphaned` and never `unowned`. Empty owners last, and it is the only
+ * branch that reports a MEASURED absence of owners.
+ *
+ * WHAT `unowned` MEANS HERE: "no owning source recorded in the snapshot" — not
+ * "never owned". `removeSourceFrom` deletes the source key, so a snapshot keeps no
+ * record that an owner was ever retracted; this classifies what the snapshot knows,
+ * not what happened.
+ *
  * SCOPED LIMITATION (typed entity pages). Source ownership is recorded only for
  * DEFAULT concepts (in `state.sources[file].concepts`). TYPED entity pages
  * (non-concepts produced by a non-default profile, e.g. `papers/`, `ideas/`)
  * have no source ownership entry, so `ownersOf` returns empty and they are
- * INTENTIONALLY classified `unverified` — and therefore excluded from orphan
+ * INTENTIONALLY classified `unowned` — and therefore excluded from orphan
  * pruning — in this phase. This is a known, scoped limitation: typed-page
  * source ownership (and orphan pruning) is deferred to a later phase.
  */
@@ -44,7 +56,9 @@ function classify(page: PageFreshnessInput, snapshot: FreshnessSnapshot): Freshn
   if (page.frontmatter.orphaned === true) return "orphaned";
 
   const owners = ownersOf(page.slug, snapshot);
-  if (owners.length === 0) return "unverified";
+  // A measured zero, not an unread one: the state read succeeded and no source
+  // records this slug among its concepts.
+  if (owners.length === 0) return "unowned";
 
   const live = owners.filter((o) => o.exists);
   if (live.length === 0) return "orphaned";
