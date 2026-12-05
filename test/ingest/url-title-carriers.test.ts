@@ -28,6 +28,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { sourceFilename } from "../../packages/wiki/src/dimensions/wiki/source-documents-store.js";
 import ingestWeb from "../../packages/wiki/src/ingest/web.js";
 import { buildDocument } from "../../packages/wiki/src/services/ingest/document.js";
 import { parseFrontmatter } from "../../packages/wiki/src/utils/markdown.js";
@@ -75,5 +76,19 @@ describe("a capability token in the URL path", () => {
     // Stated, not asserted away: the raw URL still travels in `source`. This defect is
     // about the title, and a whole-file absence assertion would be false.
     expect(meta.source).toBe(url);
+  });
+
+  it("is not the filename the source is stored under", async () => {
+    serveMarkdown();
+    const { title } = await ingestWeb(`https://docs.example.test/s/${TOKEN}`);
+
+    // The filename carrier was covered by construction only -- the title reaching
+    // `sourceFilename` was argued, never measured. `saveSourceDocument` derives the
+    // stored row's filename from the title through this one call, so the same leak
+    // travelled into the document's filename.
+    const filename = sourceFilename(title);
+    expect(filename).toBe("untitled.md");
+    expect(filename).not.toContain("probe");
+    expect(filename).not.toContain("secret");
   });
 });

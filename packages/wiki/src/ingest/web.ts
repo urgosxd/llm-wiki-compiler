@@ -182,8 +182,11 @@ function titleFromUrlPath(url: string): string | undefined {
   if (ext === "" && segments.length > 1) return undefined;
   // Strip a known extension when there is one; a bare segment like `/article` is
   // already the name and must not be discarded for lacking one -- a lone segment is a
-  // root page, not a capability tail. Only a name that IS an extension (a path ending
-  // in `/.md`) yields nothing.
+  // root page, not a capability tail. There is no such thing here as a name that IS an
+  // extension: `extname(".md")` is `""`, because a leading dot marks a hidden file
+  // rather than an extension. A path ending in `/.md` therefore reaches this line with
+  // nothing to strip and used to yield the literal title `.md`; the position rule above
+  // is what refuses it now, and that refusal is a decision, not unchanged behaviour.
   const stem = (ext === "" ? basename : basename.slice(0, -ext.length))
     .replace(/[-_]+/g, " ")
     .trim();

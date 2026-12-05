@@ -29,6 +29,12 @@
 import { describe, it, expect } from "vitest";
 import { titleFromUrlPathForTest } from "../../packages/wiki/src/ingest/web.js";
 
+/** A document name nested several segments deep: the `.md` baseline, pinned by name below. */
+const NESTED_MD_URL = "http://192.168.32.3:8080/documents/e6d20161/Ab3u/test.md";
+
+/** An honest nested page slug, which the position rule refuses as a stated trade-off. */
+const NESTED_SLUG_URL = "https://docs.example.test/docs/getting-started";
+
 describe("title from a URL path", () => {
   it.each([
     ["http://192.168.32.3:8080/documents/e6d20161/Ab3u/test.md", "test"],
@@ -72,7 +78,28 @@ describe("title from a URL path", () => {
     // position from a capability token. `https://example.com/article` above keeps its
     // name -- a lone segment is a root page, not a capability tail. "Untitled" is the
     // fallback, and it is honest where the leaked name was not.
-    expect(titleFromUrlPathForTest("https://docs.example.test/docs/getting-started"))
-      .toBeUndefined();
+    expect(titleFromUrlPathForTest(NESTED_SLUG_URL)).toBeUndefined();
+  });
+
+  // One row per boundary the rule holds: a SHORT token, not only the long probe; the
+  // stated trade-off; repeated separators, which are emptied before the segment count is
+  // taken and so cannot smuggle the tail through; and `/.md`.
+  it.each([
+    ["https://docs.example.test/s/aB3xQ9", "a short token, not just the long probe"],
+    ["https://example.com/a/b", "the stated trade-off"],
+    ["https://example.com//a//b", "repeated separators"],
+    ["https://example.com/a/.md", "a dotted name with no extension"],
+  ])("borrows no title from %s (%s)", (url) => {
+    // The `/.md` row pins a DECISION: before the position rule this path produced the
+    // literal title ".md" (`extname(".md")` is "", so it took the extensionless branch)
+    // and it yields nothing now because a nested extensionless segment is refused, not
+    // because an extension was stripped.
+    expect(titleFromUrlPathForTest(url)).toBeUndefined();
+  });
+
+  it("still names a nested path that ends in a real extension", () => {
+    // The `.md` baseline, asserted by name: a document name nested several segments deep
+    // is a filename with an extension, and the position rule must not claim it.
+    expect(titleFromUrlPathForTest(NESTED_MD_URL)).toBe("test");
   });
 });
