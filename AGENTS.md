@@ -297,7 +297,11 @@ with no swap added. `pnpm run build` is deliberately NOT in that set and must no
 added: every gate there is read-only over the checkout, while `build` writes `dist/`, so
 it stays ordered before anything that spawns `dist/`.
 Neither hook runs it: `pnpm run gates:static` has no automated caller, so it is a
-command a human runs by hand. The commit hook runs `fallow:ci`
+command a human runs by hand. On a clean tip that hand-run is not a verdict on the
+repository: `merge-base(main, HEAD)` is `HEAD` there, so `fallow:ci` and `fallow:kg`
+compare zero files and report as failed by design (exit 2, from
+`scripts/check-fallow-report.mjs` refusing a vacuous comparison), and `FALLOW_BASE` is
+how you give them a real base. The commit hook runs `fallow:ci`
 (`.husky/pre-commit:26`) and `tsc --noEmit` (`.husky/pre-commit:27`); the push hook
 runs `build` (`.husky/pre-push:32`) and nothing else. `typecheck:tests`,
 `typecheck:kg`, `lint` and `fallow:kg` are declared in CI
