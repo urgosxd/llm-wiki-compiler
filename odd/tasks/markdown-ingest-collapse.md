@@ -1,5 +1,5 @@
 # markdown-ingest-collapse — branch fix/markdown-ingest-collapse
-Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed) and extended by T7 (unlabelled `.md` paths, committed at 2d7a0b39), S5 done (T5 committed), S6 done (gap list written, T6 committed at 2a6bb1e6)
+Status: open — S1-S2 unmeasured, S3 measured, S4 done (T4 committed) and extended by T7 (unlabelled `.md` paths, committed at 2d7a0b39) and narrowed by T8 (empty bodies keep the baseline failure), S5 done (T5 committed), S6 done (gap list written, T6 committed at 2a6bb1e6)
 This document is the specification subagents read; its `## Specs` are authoritative over any handoff summary.
 
 ## Specs
@@ -27,6 +27,7 @@ This document is the specification subagents read; its `## Specs` are authoritat
 | T5 | S5 | gentle-ai-worker | 491279f6 |
 | T6 | S6 | gentle-ai-worker | 2a6bb1e6 |
 | T7 | S4 (extended) | gentle-ai-worker | 2d7a0b39 |
+| T8 | S4 (narrowed) | gentle-ai-worker | 81623f6e |
 
 - T1 — Step 0 verdict: where fenced_blocks rows, fenced_block_chunks rows and vector writes happen, with path:line; verdict on the "compile has no block stage" premise.
 - T2 — measure the four DB counts (fenced_blocks and fenced_block_chunks, collapsed-source vs multiline-source) on a scratch stack built through the project's own pipeline; paste the scratch-stack recipe.
@@ -35,6 +36,7 @@ This document is the specification subagents read; its `## Specs` are authoritat
 - T5 — end-to-end pin through real ingest and real MCP `search_pages` on a mermaid fence (block rows, chunk rows, considered > 0, kind "diagram", lang "mermaid", byte-identical text) plus the deliberate-collapse negative that must fail.
 - T6 — named gap list in this document: every ingest route still escaping/collapsing markdown, and every surface that cannot report fenced_blocks when only fenced_block_chunks is published.
 - T7 — extend `servedAsMarkdown` so a `.md`/`.markdown` path whose media type is absent or exactly `application/octet-stream` is stored byte-faithfully, provided the body does not open as HTML; new RED-first cases through the real URL route, the four PRESERVE cases, and the two test-hardening fixes an independent verifier found.
+- T8 — close the one change-caused difference an independent verifier measured (an empty or whitespace-only body at an unlabelled `.md` path must keep the baseline `Could not extract readable content from <url>` failure, not the downstream minimum-content one), pin CRLF bodies byte-identically, and correct three Gaps imprecisions (G4's rule count, G2b's uniform "collapses", L5's line numbers). Re-measured with a differential that INCLUDES empty and whitespace-only bodies.
 
 - **T7 exists because T4 was incomplete.** An independent verifier measured, on T4's own tree, that a `.md` served as `application/octet-stream` and a `.md` served with NO `Content-Type` BOTH still collapsed to 0 newlines. A raw-file endpoint and an object-store download answer exactly like that, so the ruling that "a `.md` must be stored byte-faithful" (S4) had a hole in the deployment shape it was written for. S4 is therefore not satisfied by T4 alone.
 
@@ -46,12 +48,13 @@ deployment's only route: `ingest_source`'s `source: z.string()` is described as
 "URL (http/https) or absolute path to a .md/.txt file" (`packages/wiki/src/mcp/tools.ts:83`),
 and every route below is one of those two things.
 
-The T4 fix, and T7's extension of it, are unchanged by this section. `servedAsMarkdown`
-(`packages/wiki/src/ingest/web.ts:106`) decides on four rules and nothing else: a declarative
-markdown media type (`web.ts:39`), `text/plain` at a markdown path (`web.ts:42`, `:45`), a
-markdown path whose media type is absent or `application/octet-stream` and whose body does not
-open as HTML (`web.ts:51`, `:84`, `:111`), and everything else takes the HTML path. That
-allowlist IS the boundary of what G1-G6 below cover.
+The T4 fix, T7's extension of it and T8's narrowing of that extension are unchanged by this
+section. `servedAsMarkdown` (`packages/wiki/src/ingest/web.ts:125`) decides on four rules and
+nothing else: a declarative markdown media type (`web.ts:40`), `text/plain` at a markdown path
+(`web.ts:43`, `:46`), a markdown path whose media type is absent or `application/octet-stream`
+and whose body neither opens as HTML nor trims to nothing (`web.ts:52`, `:85`, `:102`, `:130`),
+and everything else takes the HTML path. That allowlist IS the boundary of what G1-G6 below
+cover.
 
 ### 1. Ingest routes that can still escape or collapse markdown
 
@@ -59,8 +62,8 @@ allowlist IS the boundary of what G1-G6 below cover.
 STILL TRUE AFTER T7, and deliberately untouched by it. A raw-file endpoint serving markdown
 with no extension, or a `/notes.txt` whose body is markdown, is `text/plain`; the second rule
 requires `extname(...)` to be one of the two markdown extensions, so `servedAsMarkdown` returns
-false and the body takes `extractReadableContent` (Readability, defined `web.ts:170`) then
-`convertToMarkdown` (Turndown, defined `web.ts:188`), called at `web.ts:212-214` — the pre-T4
+false and the body takes `extractReadableContent` (Readability, defined `web.ts:190`) then
+`convertToMarkdown` (Turndown, defined `web.ts:208`), called at `web.ts:232-234` — the pre-T4
 damage. T7 cannot reach it: its fourth rule reads ONLY an absent or octet-stream media type, so
 a response that says `text/plain` never consults it. Measured on this tree before T7, not
 inherited: a one-off `tsx` script calling `ingestWeb` against a loopback `node:http` server that
@@ -80,55 +83,81 @@ http/https URL.
 
 **G2 — the octet-stream hole T7 closed, and the two boundaries that remain.**
 The reported hole is CLOSED: a `.md`/`.markdown` path (lowercased, query and fragment stripped)
-whose media type is absent or exactly `application/octet-stream`, carrying a body that does not
-open as HTML, is stored byte-faithfully — the fourth rule at `web.ts:111`, pinned by
+whose media type is absent or exactly `application/octet-stream`, carrying a body that neither
+opens as HTML nor trims to nothing, is stored byte-faithfully — the third rule at `web.ts:130`,
+pinned by
 `test/ingest/markdown-unlabelled-md-path.test.ts` through `ingestSource` on a loopback server
 (byte equality, plus newline count). Object stores and download endpoints routinely label every
 file that way, which is why this belonged in the fix rather than in this list. What STILL holds
 after T7 is narrower, and is named here in two parts:
 
 - **G2a — the same unlabelled body at a path that is NOT `.md`/`.markdown` still converts.**
-  `/download`, `/notes`, an extension-less route: `MARKDOWN_PATH_EXTENSIONS` (`web.ts:45`) is a
-  precondition of the fourth rule, so an octet-stream markdown document at such a path takes
+  `/download`, `/notes`, an extension-less route: `MARKDOWN_PATH_EXTENSIONS` (`web.ts:46`) is a
+  precondition of the third rule, so an octet-stream markdown document at such a path takes
   Readability + Turndown exactly as before — one collapsed escaped line. Pinned as PRESERVE in
   the same file rather than fixed. Measured on this tree: the same mermaid document served at
   `/download` with `application/octet-stream` returns the byte-for-byte same escaped one-line
   string as G1. A caller who cannot put an extension on the route is still exposed.
   **Reachable from `ingest_source`:** yes, any http/https URL.
-- **G2b — an unlabelled `.md` whose body OPENS AS HTML is still extracted, and so is markdown
-  that opens with an HTML block.** This is the body-sniff (`looksLikeHtml`, `web.ts:84`) paying
-  for itself in both directions. An HTML page served at a `.md` path with no label must not be
-  stored as raw markup, and it is not (the PRESERVE case in the same file). The cost: a markdown
-  document whose FIRST non-whitespace character is `<` — a README opening with
-  `<div align="center">`, for instance — is read as HTML and collapses, because nothing in the
-  response distinguishes it from a page. Measured in L5's differential: that body's cells are
-  identical before and after T7, i.e. still converted. Every HTML DOCUMENT opens with
-  `<!doctype`, `<html`, or a tag, so the sniff is sound for the case it was written for; a body
-  that opens with prose before its markup is the shape it misses, and at an unlabelled `.md`
-  path the extension is better evidence than a text-with-markup fragment.
+- **G2b — an unlabelled `.md` whose body OPENS AS HTML is still extracted, and it does not fail
+  the same way twice.** This is the body-sniff (`looksLikeHtml`, `web.ts:85`) paying for itself
+  in both directions. An HTML page served at a `.md` path with no label must not be stored as
+  raw markup, and it is not (the PRESERVE case in the same file). The cost: a markdown document
+  whose FIRST non-whitespace character is `<` is read as HTML, because nothing in the response
+  distinguishes it from a page. Measured on this tree — one-off `tsx` script, real `ingestWeb`,
+  loopback server, no `Content-Type`, path `/doc.md` — the damage is NOT uniform, so both halves
+  are named instead of one being smoothed into a single "collapses":
+
+  - **The better half — an HTML block that CLOSES before the prose keeps its line structure.**
+    A body opening `<div align="center">` and closing it before the markdown arrives
+    (`<div align="center">\n\n# Title\n\n</div>\n\nProse paragraph after the div.\n`) is
+    stored as `"\\# Title\n\nProse paragraph after the div."` — **2 newlines**, so the paragraph
+    boundary survives and only the metacharacters are escaped. A `div` holding an image and
+    closing there keeps 2 newlines as well, with the image kept and the heading and prose
+    merged onto one line.
+  - **The worse half — an opening construct that never closes LOSES its content.**
+    `<!-- comment -->\n\n# Title\n\nProse paragraph.` and
+    `<https://example.com>\n\n# Title\n\nProse paragraph.` both store
+    `"\\# Title Prose paragraph."` — **0 newlines, and the opening line is simply gone**: the
+    autolink's URL and the comment's payload never reach the source, so no citation can point at
+    them and no reader can recover them from the stored document. An unclosed
+    `<div align="center">` behaves the same way (0 newlines, `"\\# Title Prose paragraph."`,
+    everything the div would have wrapped either merged into the line or dropped).
+
+  So "a body that opens with `<` collapses" is the wrong shape of statement: some of those
+  bodies keep their paragraph breaks under an escaped heading, and the ones whose opening
+  construct does not close lose that construct's text outright. Both are real, and the second
+  is the one a reader must not be told to ignore. Every HTML DOCUMENT opens with `<!doctype`,
+  `<html`, or a tag, so the sniff is sound for the case it was written for; a body that opens
+  with prose before its markup is the shape it misses, and at an unlabelled `.md` path the
+  extension is better evidence than a text-with-markup fragment.
   **Reachable from `ingest_source`:** yes, any http/https URL.
 
 **G3 — markdown mislabelled `text/html` is converted, and that is correct by design.**
 A server that answers a markdown document with `text/html` gets the HTML pipeline, because the
 response's own declaration decides and the extension does not. Listed here so no reader files it
 as a defect: the fix's whole premise is that the label is authoritative (`Web` header comment,
-`web.ts:1-21`), and reversing that for `text/html` would run the HTML extractor's job over
-arbitrary pages. T7's fourth rule deliberately does not read `text/html`, so a `.md` path served
+`web.ts:1-23`), and reversing that for `text/html` would run the HTML extractor's job over
+arbitrary pages. The third rule deliberately does not read `text/html`, so a `.md` path served
 as `text/html` keeps the extraction pipeline byte for byte. **Reachable from `ingest_source`:**
 yes, but this is the intended behaviour.
 
 **G4 — markdown media types outside the two-entry allowlist are converted.**
-`MARKDOWN_CONTENT_TYPES` (`web.ts:39`) is a closed set of `text/markdown` and `text/x-markdown`;
-any other textual type a server uses for a markdown body (`application/markdown`, for one)
-misses both rules and takes Readability + Turndown. The closed set is read from code and is
+`MARKDOWN_CONTENT_TYPES` (`web.ts:40`) is a closed set of `text/markdown` and `text/x-markdown`;
+any other textual type a server uses for a markdown body (`application/markdown`, for one) is
+claimed by NONE of the three markdown rules — not the declarative allowlist (`web.ts:40`), not
+`text/plain` (`web.ts:43`), not the path-based unlabelled rule (`web.ts:130`) — so it reaches
+the fourth rule, which is the HTML path, and takes Readability + Turndown. With four rules and a
+fallback there is no third outcome: every response is claimed by one of the first three or is
+HTML as far as this module is concerned. The closed set is read from code and is
 verified; which alias names actually occur in the wild is **not measured here** — no test in
 this tree serves an alias other than `text/x-markdown`
-(`test/ingest/markdown-url-faithful.test.ts:95`). **Reachable from `ingest_source`:** yes,
+(`test/ingest/markdown-url-faithful.test.ts:96`). **Reachable from `ingest_source`:** yes,
 whenever a server picks an unlisted label.
 
 **G5 — a non-UTF-8 body is decoded as UTF-8, whatever the declared charset says.**
-`ingestWeb` reads the body with `response.text()` (`web.ts:206`) and `mediaTypeOf` deliberately
-strips `; charset=…` before matching (`web.ts:68`, documented at `web.ts:59-67`), so a markdown
+`ingestWeb` reads the body with `response.text()` (`web.ts:226`) and `mediaTypeOf` deliberately
+strips `; charset=…` before matching (`web.ts:69`, documented at `web.ts:60-70`), so a markdown
 body labelled `charset=iso-8859-1` still takes the byte-faithful route. But `Response.text()`
 decodes UTF-8 and drops invalid bytes: measured on this tree, a latin-1 `é` at `/latin1.md`
 served as `text/markdown; charset=iso-8859-1` came back with U+FFFD replacement characters.
@@ -540,7 +569,9 @@ clause, so they keep Readability + Turndown byte for byte. Function is 7 lines, 
 well under 40, no `any`.
 
 **RED, verbatim — 3 failed / 3 passed** on `test/ingest/markdown-unlabelled-md-path.test.ts`
-(new file) before the change:
+(new file) before the change. Line numbers are the ones reproducible in the file as T8 commits it
+(they were `:201`, `:210`, `:218`, `:226` and `inServed:112` at `2d7a0b39`, before T8's header note
+shifted the file by 11 lines):
 
 ```text
  FAIL  test/ingest/markdown-unlabelled-md-path.test.ts > T7: a markdown document whose response does not label it > stores a .md path served as application/octet-stream byte-faithfully
@@ -552,20 +583,20 @@ AssertionError: expected +0 to be 11 // Object.is equality
 - 11
 + 0
 
- ❯ expectStoredAsServed test/ingest/markdown-unlabelled-md-path.test.ts:190:33
-    190|   expect(countNewlines(stored)).toBe(countNewlines(DOC));
- ❯ test/ingest/markdown-unlabelled-md-path.test.ts:199:9
- ❯ inServed test/ingest/markdown-unlabelled-md-path.test.ts:112:5
+ ❯ expectStoredAsServed test/ingest/markdown-unlabelled-md-path.test.ts:212:33
+    212|   expect(countNewlines(stored)).toBe(countNewlines(DOC));
+ ❯ test/ingest/markdown-unlabelled-md-path.test.ts:221:9
+ ❯ inServed test/ingest/markdown-unlabelled-md-path.test.ts:123:5
 
  FAIL  test/ingest/markdown-unlabelled-md-path.test.ts > T7: … > stores a .markdown path with NO Content-Type byte-faithfully
 AssertionError: expected +0 to be 11 // Object.is equality
- ❯ expectStoredAsServed test/ingest/markdown-unlabelled-md-path.test.ts:190:33
- ❯ test/ingest/markdown-unlabelled-md-path.test.ts:207:9
+ ❯ expectStoredAsServed test/ingest/markdown-unlabelled-md-path.test.ts:212:33
+ ❯ test/ingest/markdown-unlabelled-md-path.test.ts:229:9
 
  FAIL  test/ingest/markdown-unlabelled-md-path.test.ts > T7: … > stores a .md path with NO Content-Type byte-faithfully
 AssertionError: expected +0 to be 11 // Object.is equality
- ❯ expectStoredAsServed test/ingest/markdown-unlabelled-md-path.test.ts:190:33
- ❯ test/ingest/markdown-unlabelled-md-path.test.ts:215:9
+ ❯ expectStoredAsServed test/ingest/markdown-unlabelled-md-path.test.ts:212:33
+ ❯ test/ingest/markdown-unlabelled-md-path.test.ts:237:9
 
  Test Files  1 failed (1)
       Tests  3 failed | 3 passed (6)
@@ -654,3 +685,127 @@ defect, both are recorded, and neither is silently assumed away.
 lines in 7 commits since origin/main` — the branch's accumulated divergence, not this slice
 (T7 is one source file plus three test files, ~230 effective lines). The slice-boundary decision
 and whether to run native review on `2d7a0b39` remain the parent's.
+
+### L6 — T8: the empty-body difference closed, CRLF pinned, three doc corrections
+
+Commit `81623f6e` (code + tests); this log entry and the three Gaps/Log corrections are the
+docs commit. An independent verifier measured, on T7's own tree, one UNREQUESTED behaviour change and
+three documentation imprecisions. Both were reproduced here before anything was touched.
+
+**D1, reproduced first.** An EMPTY or whitespace-only body at an unlabelled `.md` path moved the
+error a caller sees. Pre-T7 (`9758c1ea`) the body reached Readability and the ingest threw
+`Could not extract readable content from <url>`; after T7 the rule claimed the body, returned
+zero bytes of "markdown", and the ingest died on the downstream minimum-content guard,
+`No readable content could be extracted from the source.` (`services/ingest/document.ts:61`).
+Both fail and write 0 rows, so nothing was lost — but the message is part of the behaviour and
+nobody asked for it to move.
+
+**The fix, one line of predicate.** `carriesContent(body)` (`web.ts:102`), `body.trim() !== ""`,
+is now a precondition of the third rule only:
+
+```ts
+if (!atMarkdownPath || !UNLABELLED_MEDIA_TYPES.has(mediaType)) return false;
+return carriesContent(body) && !looksLikeHtml(body);
+```
+
+An empty body therefore takes the pre-existing extraction path, and fails there exactly as it did
+before T7. No error message changed, `document.ts` was not touched, and the declared-markdown and
+`text/plain` rules are unchanged by construction — they return before this clause is reached.
+
+**D1 RED, verbatim — 3 failed / 7 passed** on `test/ingest/markdown-unlabelled-md-path.test.ts`,
+before the fix. The three failing cases are the new T8 ones; the failure is the message, not the
+rejection:
+
+```text
+ × T8: a body with no content keeps the pre-T7 extraction failure > rejects an empty body with NO Content-Type at a .md path with the baseline message 33ms
+   → expected a thrown error to be Error: Could not extract readable content…
+ × … > rejects an empty body served as application/octet-stream at a .md path with the baseline message 26ms
+ × … > rejects a whitespace-only body with NO Content-Type at a .md path with the baseline message 27ms
+AssertionError: expected a thrown error to be Error: Could not extract readable content…
+
+- Expected
++ Received
+
+  Error {
+-   "message": "Could not extract readable content from http://127.0.0.1:37963/empty.md",
++   "message": "No readable content could be extracted from the source.",
+  }
+
+ ❯ test/ingest/markdown-unlabelled-md-path.test.ts:276:11
+ ❯ inServed test/ingest/markdown-unlabelled-md-path.test.ts:123:5
+```
+
+Which assertion failed: the `rejects.toThrow(new Error(\`Could not extract readable content from
+${url}\`))` matcher, i.e. the message equality. Each case's trailing `sourceRowCount` assertion
+(0 rows) was never reached on the red run; it runs and passes after the fix.
+
+**GREEN, verbatim — 10 passed / 10:** `Test Files 1 passed (1)`, `Tests 10 passed (10)`,
+881 ms. The three T8 cases now throw the baseline message AND leave `wiki.source_documents`
+empty for the Stack, and the seven T7/PRESERVE cases are unchanged.
+
+**CRLF pinned, and it is a genuine RED before T7.** New case `stores a CRLF body at a .md path
+with its terminators intact`: the same 12-line document with `\r\n` terminators served at
+`/crlf.md` with no `Content-Type` must be stored byte-identically, terminators included. It passes
+on the T8 tree, and it FAILED before T7 — not inherited from the verifier, measured here in the
+differential below: the pre-T7 module stored `nl=0 len=109` for the CRLF body (collapsed and
+escaped, the `\r`s gone with the newlines), while the T8 module stores `nl=10 len=118` — exactly
+the 10 extra bytes the 10 `\r` terminators account for.
+
+**The differential, re-run with the bodies the previous matrix missed.** Pre-T7 module
+(`git show 9758c1ea:packages/wiki/src/ingest/web.ts`), the pre-fix module (`9a1a26d1`) and the
+T8 module, each copied into a `mktemp -d` scratch outside the worktree with `node_modules`
+symlinked, called through the real `ingestWeb` against a loopback `node:http` server:
+**8 bodies × 6 media types × 6 paths = 288 cells**, comparing title, newline count, length, a
+content hash, and the thrown message with the URL normalised. The bodies now include `empty` and
+`whitespace` (`" \n\t\n"`) — the hole that let D1 through — plus the LF and CRLF markdown
+documents, three bodies that open as HTML (`<div align="center">`, `<!-- comment -->`,
+`<https://example.com>`), and the HTML page. Media types: no header at all (`""`),
+`application/octet-stream`, `APPLICATION/OCTET-STREAM`, `text/markdown`, `text/plain`,
+`text/html`; paths: `/doc.md`, `/doc.markdown`, `/DOC.MD`, `/doc.Md?token=x`, `/download`,
+`/notes.txt`.
+
+- **pre-T7 → pre-fix HEAD: 48 changed cells.** 24 are the intended markdown-fidelity
+  conversions (LF and CRLF bodies, 3 unlabelled labels × 4 markdown paths) and **24 are the D1
+  regression**: bodies `empty` and `whitespace` × 3 unlabelled labels × 4 markdown paths, each
+  moving from `throw "Could not extract readable content from <url>"` to
+  `ok title=… nl=… len=0` (an empty body returned as markdown).
+- **pre-T7 → T8 tree: 24 changed cells, all in ONE class** — markdown-fidelity conversions.
+  `markdown` and `markdown-crlf`, under `(no header)`, `application/octet-stream` and
+  `APPLICATION/OCTET-STREAM`, at `/doc.md`, `/doc.markdown`, `/DOC.MD` and `/doc.Md?token=x`:
+  `nl=0 len=109 md5=cf34c361` → `nl=10 len=108` (LF) or `nl=10 len=118` (CRLF). Every other cell
+  of the 288 — all 264 — is byte-identical, including `text/plain` at `/notes.txt`, `text/html`
+  anywhere, the upper-case media type at the non-markdown paths, the HTML page at a `.md` path
+  (sniffed), and all three HTML-opening markdown bodies.
+- **No unrequested cell survives.** The D1 class is gone from the T8 column, and the changed set
+  is exactly the profile S4 asked for.
+
+**Doc correction A1 — G4 counted two rules.** It said an unlisted markdown type "misses both
+rules". There are four (three claims and the HTML fallback), so G4 now says such a type is
+claimed by none of the three markdown rules and reaches the fourth, and that with four rules
+there is no third outcome. Its `MARKDOWN_CONTENT_TYPES` reference moved `:39` → `:40` and its
+`text/x-markdown` test reference `:95` → `:96`, both shifting because of the new predicate.
+
+**Doc correction A2 — G2b said "collapses" as if uniformly.** Measured on this tree, an
+HTML-opening body separates into two behaviours: one whose opening block CLOSES before the prose
+keeps its paragraph breaks (2 newlines with `\#`; a `div` holding an image keeps 2 as well, image
+kept, heading and prose merged), while one whose opening construct never closes — `<!-- comment
+-->`, `<https://example.com>`, an unclosed `<div>` — stores 0 newlines **and loses that
+construct's content outright**: the autolink's URL and the comment's payload never reach the
+source. G2b now names both halves and says which one a reader must not be told to ignore.
+
+**Doc correction A3 — L5's RED line numbers were from an intermediate file.** L5 cited
+`:190:33 / :199 / :207 / :215`; the file as committed at `2d7a0b39` has `:201 / :210 / :218 /
+:226` and `inServed:112`, and T8's header note shifts those to `:212:33 / :221 / :229 / :237` and
+`inServed:123`. L5 now quotes the reproducible numbers and states the `2d7a0b39` set beside them.
+The message and `expected +0 to be 11` are verbatim, untouched.
+
+**Verification.** `node node_modules/vitest/vitest.mjs run
+test/ingest/markdown-unlabelled-md-path.test.ts` — 10 passed / 10;
+`node node_modules/vitest/vitest.mjs related --run packages/wiki/src/ingest/web.ts` — green;
+`pnpm exec tsc --noEmit` clean; `pnpm run lint` clean (`no regression`). `web.ts` is 235 lines,
+`carriesContent` is one expression, every function and test well under the ceilings, no `any`.
+
+**Commit-slice advisory (for the parent).** The pre-commit report says `1675 authored changed
+lines in 9 commits since origin/main` — the branch's accumulated divergence, not this slice: T8
+itself is one source file plus one test file, 93 changed lines. The boundary decision and whether
+to run native review on `81623f6e` remain the parent's.
