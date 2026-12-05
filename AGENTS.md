@@ -295,10 +295,22 @@ serially (`tsc` 5.1 s, `typecheck:tests` 12.5 s, `typecheck:kg` 5.2 s, `lint` 10
 `fallow:ci` 2.1 s, `fallow:kg` 0.5 s) and ~26.7 s behind the command, peaking at ~2.2 GB
 with no swap added. `pnpm run build` is deliberately NOT in that set and must not be
 added: every gate there is read-only over the checkout, while `build` writes `dist/`, so
-it stays ordered before anything that spawns `dist/`. The push hook runs that root script
-directly; **in CI the ordering is implemented by `turbo run build`**, which runs the same
-root `pnpm run build` script as its `//#build` task. Grep CI for `pnpm run build` and you
-will not find the literal — the graph is the caller now, not because the rule was dropped.
+it stays ordered before anything that spawns `dist/`.
+Neither hook runs it: `pnpm run gates:static` has no automated caller, so it is a
+command a human runs by hand. The commit hook runs `fallow:ci`
+(`.husky/pre-commit:26`) and `tsc --noEmit` (`.husky/pre-commit:27`); the push hook
+runs `build` (`.husky/pre-push:32`) and nothing else. `typecheck:tests`,
+`typecheck:kg`, `lint` and `fallow:kg` are declared in CI
+(`.github/workflows/typecheck-tests.yml:25`, `.github/workflows/ci.yml:196`,
+`.github/workflows/ci.yml:126`, `.github/workflows/ci.yml:219`), but no hook runs
+them, and whether those workflow runs are being created at all is the open question
+recorded under "Branch protection" — so before a push they are an obligation a human
+must remember, not a gate that fires. `build` stays ordered ahead of everything that
+spawns `dist/` through the CI graph rather than through this script:
+`.github/workflows/ci.yml:137` runs `pnpm exec turbo run build`, and `turbo.json`'s
+`//#build` task carries no `command`, so turbo runs the root package's `build` script
+(`tsup`). Grep CI for `pnpm run build` and you will not find the literal — the graph
+is the caller now, not because the rule was dropped.
 
 ### Branch protection
 
