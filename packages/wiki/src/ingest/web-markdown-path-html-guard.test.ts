@@ -187,6 +187,25 @@ async function failureOf(run: Promise<unknown>): Promise<unknown> {
 }
 
 /**
+ * Ingest one URL that MUST be refused, and assert the refusal and the empty table.
+ *
+ * @param harness - The provisioned Stack.
+ * @param root - Project root the ingest writes into.
+ * @param url - The stubbed URL that must be refused.
+ * @param expectedMessage - The message this case expects, verbatim.
+ */
+async function expectRefused(
+  harness: KgPostgresHarness,
+  root: string,
+  url: string,
+  expectedMessage: string,
+): Promise<void> {
+  const failure = await failureOf(ingestUrl(harness, root, url));
+  expect(await rowsFor(harness, url)).toEqual([]);
+  expectRedactedRefusal(failure, expectedMessage);
+}
+
+/**
  * The redacted form of {@link SECRET_URL}: what the message is allowed to quote.
  *
  * Written out rather than computed through `redactUrl`, because an expectation that called the
@@ -245,11 +264,10 @@ describe("S5a (RED-then-GREEN): a markdown path answered text/html is refused", 
     await withStack(async (harness, root) => {
       serveOnce(HTML_DOC, "text/html; charset=utf-8");
 
-      const failure = await failureOf(ingestUrl(harness, root, DOCUMENT_URL));
-
-      expect(await rowsFor(harness, DOCUMENT_URL)).toEqual([]);
-      expectRedactedRefusal(
-        failure,
+      await expectRefused(
+        harness,
+        root,
+        DOCUMENT_URL,
         "Markdown path served as HTML: https://docs.example.test/report.md was requested as .md" +
           " but the server answered text/html",
       );
@@ -258,16 +276,35 @@ describe("S5a (RED-then-GREEN): a markdown path answered text/html is refused", 
 
   it.skipIf(!harnessReachable)("refuses a .markdown path served as text/html", async () => {
     await withStack(async (harness, root) => {
-      const url = "https://docs.example.test/notes.markdown";
       serveOnce(HTML_DOC, "text/html");
 
-      const failure = await failureOf(ingestUrl(harness, root, url));
-
-      expect(await rowsFor(harness, url)).toEqual([]);
-      expectRedactedRefusal(
-        failure,
+      await expectRefused(
+        harness,
+        root,
+        "https://docs.example.test/notes.markdown",
         "Markdown path served as HTML: https://docs.example.test/notes.markdown was requested" +
           " as .markdown but the server answered text/html",
+      );
+    });
+  });
+});
+
+describe("S9 boundary (RED-then-GREEN): the refusal has no body condition", () => {
+  it.skipIf(!harnessReachable)("refuses an EMPTY text/html body at a .md path, and stores nothing", async () => {
+    await withStack(async (harness, root) => {
+      // S1 keys on the header pair alone, so an empty body is the pair and is refused. Before
+      // this rule the same input produced the EXTRACTION failure, and before that S5a's shape
+      // produced a row -- either way the refusal is new, which is what makes this RED-then-GREEN.
+      // The unlabelled empty body keeps that extraction failure; `web-error-redaction.test.ts`
+      // pins it, and this case must not be read as its opposite.
+      serveOnce("", "text/html");
+
+      await expectRefused(
+        harness,
+        root,
+        DOCUMENT_URL,
+        "Markdown path served as HTML: https://docs.example.test/report.md was requested as .md" +
+          " but the server answered text/html",
       );
     });
   });

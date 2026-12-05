@@ -155,8 +155,15 @@ describe("the two pre-existing throw branches are unchanged (PRESERVE)", () => {
 /** A capability secret that exists only in this file. */
 const CAPABILITY_SECRET = "probe-secret-do-not-use";
 
-/** The shape the capability route serves: an id, a secret and a filename. */
-const CAPABILITY_URL = `https://docs.example.test/documents/e6d20161/${CAPABILITY_SECRET}/report.md`;
+/**
+ * The shape the capability route serves: an id, a secret and a filename.
+ *
+ * The filename is NOT `.md`: `ingestWeb` refuses a markdown path answered `text/html`, and that
+ * refusal is not the error this case exists to drive. The subject is the 500 envelope, so the
+ * fixture keeps the capability shape and the unparseable HTML body and only moves the extension,
+ * which leaves a real extraction failure as the error the route receives.
+ */
+const CAPABILITY_URL = `https://docs.example.test/documents/e6d20161/${CAPABILITY_SECRET}/report.html`;
 
 /**
  * The error `ingestWeb` really throws for a capability URL whose body will not extract.

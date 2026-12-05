@@ -28,16 +28,30 @@ const SECRET = "probe-secret-do-not-use";
 const CAPABILITY_URL = `https://docs.example.test/documents/e6d20161/${SECRET}/report.md`;
 
 /**
+ * The same capability shape at a path that is NOT markdown.
+ *
+ * `ingestWeb` refuses a `.md` path answered `text/html` (`./markdown-html-mismatch.ts`), and that
+ * refusal is not the error this case is about: the subject here is the message a FAILED
+ * EXTRACTION produces. The capability shape, the secret and the unparseable body stay; only the
+ * filename's extension moves, so the extraction is still what fails.
+ */
+const CAPABILITY_UNPARSEABLE_URL = `https://docs.example.test/documents/e6d20161/${SECRET}/report.html`;
+
+/**
  * Serve one response to the next real `fetch` call.
  *
  * @param status - The HTTP status the response carries.
  * @param body - The decoded body.
- * @param contentType - The media type the response declares.
+ * @param contentType - The media type the response declares; omitted entirely when `undefined`,
+ *   which is the unlabelled shape `test/ingest/markdown-unlabelled-md-path.test.ts` pins.
  */
-function serveOnce(status: number, body: string, contentType: string): void {
-  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-    new Response(body, { status, headers: { "content-type": contentType } }),
-  );
+function serveOnce(status: number, body: string, contentType?: string): void {
+  const headers = contentType === undefined ? {} : { "content-type": contentType };
+  const response = new Response(body, { status, headers });
+  // `new Response(string, …)` writes `text/plain;charset=UTF-8` of its own accord, which is a
+  // LABEL and would defeat the unlabelled shape this helper has to be able to serve.
+  if (contentType === undefined) response.headers.delete("content-type");
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response);
 }
 
 /**
@@ -83,16 +97,20 @@ describe("an unparseable body quotes a redacted URL", () => {
   it("keeps the host and the reason, and drops the secret", async () => {
     serveOnce(200, "<html><body></body></html>", "text/html");
 
-    const message = await rejectionMessage(ingestWeb(CAPABILITY_URL));
+    const message = await rejectionMessage(ingestWeb(CAPABILITY_UNPARSEABLE_URL));
 
     expect(message).not.toContain(SECRET);
     expect(message).toContain("Could not extract readable content from");
-    expect(message).toContain("https://docs.example.test/<redacted>/<redacted>/<redacted>/report.md");
+    // Every segment is opaque here: a filename earns a verbatim quote only when it carries a
+    // text/markdown extension, and this one deliberately does not.
+    expect(message).toContain("https://docs.example.test/<redacted>/<redacted>/<redacted>/<redacted>");
   });
 
-  it("keeps the baseline message for a plain document URL (PRESERVE)", async () => {
-    // The message `test/ingest/markdown-unlabelled-md-path.test.ts:298` names exactly.
-    serveOnce(200, "", "text/html");
+  it("keeps the baseline message an unlabelled empty body produces (PRESERVE)", async () => {
+    // The shape `test/ingest/markdown-unlabelled-md-path.test.ts:298` names exactly: an empty
+    // body with NO `Content-Type` at all. A `text/html` label is the refused pair now, so the
+    // label this case serves is the absent one -- its subject is the message, not the label.
+    serveOnce(200, "");
 
     const message = await rejectionMessage(ingestWeb("https://example.test/empty.md"));
 
