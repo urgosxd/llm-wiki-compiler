@@ -34,15 +34,20 @@
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createWikiMcpServer } from "../../packages/wiki/src/mcp/server.js";
+import { createProbeStack } from "../dimensions/harness-lifecycle.js";
 import { scratchProjectRoot } from "../fixtures/host-scratch.js";
 
 /** The one variable that decides rows-versus-disk for the page seam. */
 const DATABASE_URL_ENV_VAR = "AKS_DATABASE_URL";
+
+/** The Stack the seam would read from the environment, which a tool call must never rely on. */
+const STACK_ID_ENV_VAR = "AKS_STACK_ID";
 
 /** A well-formed Stack id, so the call is decided by the corpus and not by the id. */
 const STACK_ID = "3f7c1e64-0f7f-4cf3-9c1a-5f8b7d2e6a41";
@@ -58,6 +63,9 @@ const PAGE_FILE = `---\ntitle: ${PAGE_TITLE}\nsummary: ${PAGE_SUMMARY}\n---\n${P
 /** Where that page lives inside a project root. */
 const PAGE_RELATIVE_PATH = path.join("wiki", "concepts", `${PAGE_SLUG}.md`);
 
+/** A page that exists ONLY on disk, so a row-backed answer must not contain it. */
+const DISK_ONLY_SLUG = "disk-only-page";
+
 /** The advertised `inputSchema` this feature pins, as `tools/list` reports it. */
 const EXPECTED_PROPERTIES = [
   "cursor",
@@ -67,6 +75,23 @@ const EXPECTED_PROPERTIES = [
   "limit",
   "stackId",
 ];
+
+/** The declared type of each advertised property, so an argument cannot quietly change shape. */
+const EXPECTED_PROPERTY_TYPES: Readonly<Record<string, string>> = {
+  cursor: "string",
+  includeArchived: "boolean",
+  includeBody: "boolean",
+  includeOrphaned: "boolean",
+  limit: "integer",
+  stackId: "string",
+};
+
+/** One advertised property, as much of it as this suite pins. */
+interface AdvertisedProperty {
+  type?: string;
+  minimum?: number;
+  maximum?: number;
+}
 
 /** One listing row, as the tool serializes it. */
 interface PageRow {
@@ -107,7 +132,7 @@ async function openSession(root: string): Promise<Session> {
 }
 
 /**
- * Write the corpus page this suite asserts against.
+ * Write the page this suite asserts against.
  *
  * @param root - Absolute path to the scratch project.
  * @returns The absolute path of the page file that was written.
@@ -117,6 +142,28 @@ async function writeCorpusPage(root: string): Promise<string> {
   await mkdir(path.dirname(pagePath), { recursive: true });
   await writeFile(pagePath, PAGE_FILE, "utf8");
   return pagePath;
+}
+
+/**
+ * Write a page that exists ONLY on disk, into the same scratch root.
+ *
+ * @param root - Absolute path to the scratch project.
+ */
+async function writeDiskOnlyPage(root: string): Promise<void> {
+  const pagePath = path.join(root, "wiki", "concepts", `${DISK_ONLY_SLUG}.md`);
+  await mkdir(path.dirname(pagePath), { recursive: true });
+  await writeFile(pagePath, "---\ntitle: Disk Only\nsummary: on disk only\n---\ndisk only body\n", "utf8");
+}
+
+/**
+ * Put one environment variable back exactly as it was found.
+ *
+ * @param name - Variable name.
+ * @param saved - Its value before the case ran; `undefined` when it was absent.
+ */
+function restoreEnv(name: string, saved: string | undefined): void {
+  if (saved === undefined) delete process.env[name];
+  else process.env[name] = saved;
 }
 
 /** Every text block of an answer, joined: the envelope a client that ignores structure reads. */
@@ -184,16 +231,23 @@ describe("the advertised list_pages tool", () => {
     expect(advertised, "list_pages must be advertised exactly once").toHaveLength(1);
   });
 
-  it("pins the advertised inputSchema", async () => {
+  it("pins the advertised inputSchema, bounds included", async () => {
     const listed = await session.client.listTools();
     const advertised = listed.tools.find((tool) => tool.name === "list_pages");
     const schema = (advertised?.inputSchema ?? {}) as {
-      properties?: Record<string, unknown>;
+      properties?: Record<string, AdvertisedProperty>;
       required?: string[];
     };
+    const properties = schema.properties ?? {};
 
     expect(schema.required).toEqual(["stackId"]);
-    expect(Object.keys(schema.properties ?? {}).sort()).toEqual(EXPECTED_PROPERTIES);
+    expect(Object.keys(properties).sort()).toEqual(EXPECTED_PROPERTIES);
+    const types: Record<string, string | undefined> = {};
+    for (const [name, property] of Object.entries(properties)) types[name] = property.type;
+    expect(types).toEqual(EXPECTED_PROPERTY_TYPES);
+    // The BOUNDS, not only the names: a drift from max(200) to max(500) has to fail HERE.
+    expect(properties.limit?.minimum).toBe(1);
+    expect(properties.limit?.maximum).toBe(200);
   });
 
   it("says in its description that it is read-only and omits bodies by default", async () => {
@@ -258,5 +312,63 @@ describe("a real list_pages call over a disk corpus", () => {
 
     expect(row.body).toBe(PAGE_BODY);
     expect(raw.endsWith(PAGE_BODY), "the file must carry the body that came back").toBe(true);
+  });
+});
+
+/**
+ * The row path, which is what a configured database must keep — and the only case that
+ * would catch `pageSourceAuthority` being widened to always-file.
+ *
+ * ## Why this case exists
+ *
+ * The corpus cases above blank the database so the DISK branch is exercised. Nothing
+ * there would notice if the tool stopped consulting the seam at all and always read
+ * files, and that is exactly the regression the three-line `pageSourceAuthority` in
+ * `packages/wiki/src/mcp/pages-tools.ts` could introduce: with a database configured and
+ * a disk page present, a widened authority would answer the DISK slug where the Stack's
+ * rows hold nothing.
+ *
+ * ## What a run WITHOUT a database proves here: nothing about the row path
+ *
+ * This case needs a provisioned Stack, so with no reachable database it returns early
+ * and asserts nothing. It deliberately does not become a passing "row path is fine"
+ * case: the row backend was never reached, so there is no finding either way. The chief
+ * suite, which owns a database, is where this case does its work.
+ */
+describe("rows when a database is configured", () => {
+  it("answers the Stack's rows, never the disk, and refuses an unknown Stack", async () => {
+    const probe = await createProbeStack("list-pages-rows");
+    if (!probe.harness.reachable) {
+      await probe.harness.cleanup();
+      return;
+    }
+    const saved = { url: process.env[DATABASE_URL_ENV_VAR], stack: process.env[STACK_ID_ENV_VAR] };
+    try {
+      await writeDiskOnlyPage(root);
+      // A configured database is the whole point of this case: the seam must settle the
+      // named Stack as ROWS when one is reachable, and nothing ambient may stand in for
+      // the argument.
+      process.env[DATABASE_URL_ENV_VAR] = probe.harness.url;
+      delete process.env[STACK_ID_ENV_VAR];
+
+      const served = await session.client.callTool({
+        name: "list_pages",
+        arguments: { stackId: probe.harness.stackId, limit: 10 },
+      });
+      const unknown = await session.client.callTool({
+        name: "list_pages",
+        arguments: { stackId: randomUUID() },
+      });
+
+      // (a) The Stack's own listing: empty, and the disk slug ABSENT. A fallback to files
+      // would answer `disk-only-page` here instead.
+      expect(payloadOf(served).pages).toEqual([]);
+      // (b) An unknown Stack is a REFUSAL, never an empty listing that reads as an answer.
+      expect(unknown.isError).toBe(true);
+    } finally {
+      restoreEnv(DATABASE_URL_ENV_VAR, saved.url);
+      restoreEnv(STACK_ID_ENV_VAR, saved.stack);
+      await probe.harness.cleanup();
+    }
   });
 });
