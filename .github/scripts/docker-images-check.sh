@@ -96,7 +96,7 @@ TOOLS_LIST_REQUEST='{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 # below is now an exact set both ways instead of a presence loop.
 UNION_TOOL_NAMES=(
   compile_wiki export_okf get_context_pack ingest_job_delete ingest_job_status
-  ingest_jobs_list ingest_source lint_wiki list_pending_resolutions list_stacks query_wiki
+  ingest_jobs_list ingest_source lint_wiki list_pages list_pending_resolutions list_stacks query_wiki
   read_page resolve_pending_resolution run_eval search_pages wiki_status query_stack
   traverse_stack get_entities lint_kg accept_finding list_findings graph_health
   kg_maintenance list_link_candidates list_contradictions resolve_contradiction
