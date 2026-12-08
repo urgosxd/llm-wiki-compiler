@@ -49,7 +49,7 @@ import { buildServer } from "../fixtures/mcp-test-env.js";
 import { createWikiMcpServer } from "../../packages/wiki/src/mcp/server.js";
 import { scratchProjectRoot } from "../fixtures/host-scratch.js";
 
-/** The eleven tools that must carry a REQUIRED Stack: the whole Stack-scoped surface. */
+/** The twelve tools that must carry a REQUIRED Stack: the whole Stack-scoped surface. */
 const STACK_SCOPED_TOOLS = [
   "compile_wiki",
   "run_eval",
@@ -58,6 +58,7 @@ const STACK_SCOPED_TOOLS = [
   "read_page",
   "lint_wiki",
   "wiki_status",
+  "list_pages",
   "get_context_pack",
   "ingest_job_delete",
   "ingest_job_status",

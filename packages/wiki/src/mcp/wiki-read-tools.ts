@@ -43,6 +43,7 @@ import { parseQualifiedPageId, qualifiedPageId } from "../utils/page-id.js";
 import { loadSelectedRefs } from "../search/retrieval.js";
 import { collectStatus } from "../status/collect.js";
 import { ensureProviderAvailable } from "../utils/provider-guard.js";
+import { registerPageTools } from "./pages-tools.js";
 import { jsonResult } from "./result.js";
 import { isRefusal, refusalResult, withRequestEnv } from "./tenant-db.js";
 import type { Refusal } from "./tenant-db.js";
@@ -65,6 +66,7 @@ export function registerWikiReadTools(server: McpServer, root: string): void {
   registerLintTool(server, root);
   registerStatusTool(server, root);
   registerContextPackTool(server, root);
+  registerPageTools(server, root);
 }
 
 function registerQueryTool(server: McpServer, root: string): void {

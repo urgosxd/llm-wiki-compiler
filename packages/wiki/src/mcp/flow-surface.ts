@@ -566,6 +566,12 @@ export const WIKI_FLOW_SURFACE: FlowSurfaceRegister = {
         " a flow operation.",
     },
     {
+      tool: "list_pages",
+      reason:
+        "Lists the compiled pages of one Stack, with their bodies only when asked: a read" +
+        " over flow output, not a stage of the flow.",
+    },
+    {
       tool: "list_stacks",
       reason:
         "Stack provisioning and discovery: stacks are created and listed so a flow can be run" +

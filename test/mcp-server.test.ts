@@ -84,7 +84,7 @@ function getRegisteredResourceTemplates(server: McpServer): Record<string, unkno
 }
 
 describe("MCP server tool registration", () => {
-  it("registers all 16 expected tools", () => {
+  it("registers all 17 expected tools", () => {
     const server = buildServer();
     const names = Object.keys(getRegisteredTools(server)).sort();
     // The shared fixture registers the OKF export tool too, so this is the whole
@@ -99,6 +99,7 @@ describe("MCP server tool registration", () => {
       "ingest_jobs_list",
       "ingest_source",
       "lint_wiki",
+      "list_pages",
       "list_pending_resolutions",
       "list_stacks",
       "query_wiki",

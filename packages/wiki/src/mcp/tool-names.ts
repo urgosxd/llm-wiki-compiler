@@ -15,7 +15,7 @@
  * ## Why the registration sites are NOT rewired to read it
  *
  * It is tempting to make this module the only place a tool name is written, by
- * importing it at all fifteen `registerTool(` call sites. That would make the list
+ * importing it at all seventeen `registerTool(` call sites. That would make the list
  * true by construction and therefore blind: a name deleted from here would delete the
  * tool instead of failing a test. Kept as an independent DECLARATION, the two sides
  * drift only on purpose, and `test/mcp/advertised-tools-are-registered.test.ts` walks
@@ -45,6 +45,7 @@ export const WIKI_MCP_TOOL_NAMES = [
   "ingest_jobs_list",
   "ingest_source",
   "lint_wiki",
+  "list_pages",
   "list_pending_resolutions",
   "list_stacks",
   "query_wiki",
