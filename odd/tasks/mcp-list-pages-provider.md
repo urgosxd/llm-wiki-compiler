@@ -29,11 +29,11 @@ Branch `feat/mcp-list-pages`, base `c625254a040bed584c59fe8de57bf7e422b09ecf`. S
 
 | ID | Specs | Route | Risk | Status | Commit |
 | --- | --- | --- | --- | --- | --- |
-| T1 | S1, S9 | gentle-ai-worker (doc) | none | done — this document, uncommitted | pending |
-| T2 | S2, S3, S4, S5 | gentle-ai-worker | item 3 (the published MCP tool contract another repository freezes gains a name; additive only, 30 → 31, no existing name/schema/route change) | done — `list_pages` registered on the wiki side, seven protocol-level cases green (see L4) | pending close-out |
-| T3 | S6, S7, S8 | Lead (runs the gate and the real call itself) | none | pending | pending |
-| T4 | S7 evidence / independent review | gentle-ai-verify | none | pending | pending |
-| T5 | close-out: record SHAs and evidence, docs-only commit | gentle-ai-worker (doc) | none | pending — L5 evidence recorded in the working tree (both name sets, the symmetric difference, the real call, all re-derivable from this document); the docs-only close-out commit is still owed | pending close-out |
+| T1 | S1, S9 | gentle-ai-worker (doc) | none | done — this document, the C3 reconnaissance and the task plan (152 lines, doc only) | 9db7e1d4 |
+| T2 | S2, S3, S4, S5 | gentle-ai-worker | item 3 (the published MCP tool contract another repository freezes gains a name; additive only, 30 → 31, no existing name/schema/route change) | done — `list_pages` registered on the wiki side; its suite is now EIGHT protocol-level cases green after `744a4886` (not seven — see L4, plus the row-path and schema-bound probes committed there) | bf0dde48 |
+| T3 | S6, S7, S8 | Lead (runs the gate and the real call itself) | none | done — the gate and the real call ran against `bf0dde48`; the evidence captured outside the worktree is committed in the commit named here | 55040e5d |
+| T4 | S7 evidence / independent review | gentle-ai-verify | none | done — independent verifier verdict: no blockers, 11/11 PASS, S1–S10 met | 744a4886 |
+| T5 | close-out: record SHAs and evidence, docs-only commit | gentle-ai-worker (doc) | none | done — the SHAs, the L6 counter census and the L7 close-out recorded in this docs-only commit | this commit |
 
 ## Log
 
@@ -370,3 +370,45 @@ See [[citation-anchors]] for the anchor rules.
 The payload matches that file field by field and adds nothing it cannot see: `slug: "retrieval"` from the filename, `pageDirectory: "concepts"` from its directory, `title: "Retrieval Augmented Compile"`, `summary: "The compiler reads retrieved sources before it writes pages."`, `tags: ["retrieval","compile"]` and `links: ["citation-anchors"]` from the frontmatter and the wiki link, `orphaned: false`, `archived: false`, and NO `body` key — the body is opt-in through `includeBody`, and the same suite asserts the opt-in body against this file's own bytes.
 
 **7. Slice boundary.** The whole feature implementation is ONE work unit: commit `bf0dde48` (9 files, +450/-6 against `9db7e1d4`, with its tests and this document inside it), and every commit after it is a documentation close-out of this same file — no further code slicing is owed. The ~400-line review budget was therefore exceeded by a single reviewable unit, which the Manager ordered committed as such rather than split into artificial slices.
+
+### L6 — the counter census (derived from the diff plus greps, not from memory)
+
+**(a) The recipe that produced the list.** Run from the repository root at `HEAD` (four commands, in this order):
+
+```
+git diff -U0 c625254a..HEAD -- . ':(exclude)odd' | grep -E '^[-+][^-+]' \
+  | grep -inE 'tool|name|union|stack-scoped|[0-9]+' | grep -E '[0-9]'
+git grep -nE 'all [0-9]+ (expected )?tools|[0-9]+ (expected )?tools|[0-9]+-name|[0-9]+ (wiki|KG|graph|union) tools' -- ':!docs' ':!odd'
+git grep -n "toHaveLength(15)\|GRAPH_ONLY_TOOLS\|toHaveLength(EXPECTED" -- test packages
+git grep -nE '"(compile_wiki|query_stack|read_page)"' -- ':!docs' ':!odd' ':!CHANGELOG.md'
+```
+
+The first command reads the diff itself and keeps only added/removed lines that carry a digit and a counter-ish word; the other three sweep the tree for the shapes a counter takes here — prose (“all N expected tools”, “N-name”, “N wiki/KG/graph/union tools”), assertions (`toHaveLength`) and the literal name arrays a hand-edited counter lives in. Every number below was read from those outputs, never recalled.
+
+**(b) The five counters this diff MOVED**, each with `archivo:línea`, before → after, and what it measures.
+
+1. `packages/wiki/src/mcp/tool-names.ts:18` — “fifteen” → “seventeen” `registerTool(` call sites. Measures: the number of registration sites on the wiki server (measured 16 at base, so the word was already one behind; it now matches 16 + 1).
+2. `test/mcp/union-inventory.ts:18-20` — “16 wiki tools” → “17 wiki tools”, “30 names and not 31” → “31 names and not 32”. Measures: the UNION surface (wiki declaration + graph registry minus the yielded `list_stacks`).
+3. `test/mcp/union-inventory.ts:64` — the literal array 30 entries → 31, `list_pages` added in sorted position. Measures: the same union surface, as a snapshot every union suite compares against.
+4. `test/mcp-server.test.ts:87` and its literal at `:93-110` — title “registers all 16 expected tools” → “all 17”, and the literal 16 names → 17. Measures: the WIKI registry as the shared fixture registers it (not the union: this suite never sees a graph tool).
+5. `test/mcp/tools-list-requires-stack.test.ts:52` and its literal `:53-65` — “eleven” → “twelve” and 11 names → 12. Measures: only the STACK-SCOPED subset of wiki tools (the ones whose `stackId` is required); `ingest_source` and `export_okf` are asserted separately, so it is not the registry count.
+
+**(c) The finding the Chief asked for: one more counter encodes the same union set, this diff did NOT move it, and it stayed green.**
+
+`.github/scripts/docker-images-check.sh:97-104` declares `UNION_TOOL_NAMES=( … )` — 30 whitespace-separated names, exactly the union's 30 at base — asserted as SET EQUALITY in both directions against the PUBLISHED container's `tools/list` (`:272-285`, and `list_stacks` exactly once at `:286-290`). So it is load-bearing, not decorative: after the next image build it fails with `served but unrecorded: list_pages`. It did not fail here because it inspects a container image, not the worktree, and because CI has created no run since `2026-11-29T21:44:01Z` (AGENTS.md, “Branch protection”) — `ci.yml:189` is its only caller. Its own prose is ALREADY stale at base: `:228`, `:277`, `:283`, `:291` all say “28 recorded names” while the array carries 30. DECLINED, NOT FIXED: outside this feature's edit surfaces and a CI/delivery artifact.
+
+**(d) Inert numbers that stayed green and would stay green for any set** (hand-written prose/titles, no assertion behind them): `test/mcp/stdio-self-served-kg.test.ts:348` (“19-name union”; the assertion derives from `EXPECTED_UNION_TOOLS` at `:231-232`), `test/mcp/mcp-auth-policy.test.ts:28`, `test/mcp/one-image-both-mcp-surfaces.test.ts:10`, `test/mcp/union-inventory.ts:9` (“a 28-name array”), `packages/api/src/host/mcp-http.test.ts:9` (“the same 16 tools”), `packages/api/src/host/mcp-union.ts:17,121` (“19 tools”, “the 19-name surface”), `packages/wiki/src/mcp/server.ts:13` (“The same 14 tools”), `packages/wiki/src/mcp/tools.ts:50` (“Register all 12 wiki tools”), and `packages/llmwiki-kg/ts/src/mcp/union.ts:50-51` (“17 names instead of 18” — the F15 decline).
+
+And the two load-bearing counters that CORRECTLY did not move because they encode sets this change does not touch: `packages/llmwiki-kg/ts/src/mcp-tools.test.ts:203,210` (`toHaveLength(15)`, the graph registry alone) and `test/mcp/no-graph-inventory.test.ts:59-76` (`GRAPH_ONLY_TOOLS`, the 14 graph-only names, plus its title at `:126`).
+
+### L7 — close-out
+
+**Final chain:** `c625254a → 9db7e1d4 → bf0dde48 → 55040e5d → 744a4886 → this commit`. Base `c625254a040bed584c59fe8de57bf7e422b09ecf`; `9db7e1d4` is the C3 reconnaissance and this plan (doc only, 152 lines); `bf0dde48` is the one work unit (`list_pages` + its suite + the six edit sites + three literals, 9 files, +450/-6); `55040e5d` is the L5 evidence committed out of `/tmp`; `744a4886` is the two independent-verifier probes (the row path and the schema bounds, 1 file, +116/-4); this commit closes the tasks. Zero push, zero merge, zero PR — the environment Manager certifies the pair.
+
+**Verifier verdict:** no blockers, 11/11 PASS, S1–S10 met. Its two advisories: (i) the schema pin compared property names only, closed by `744a4886` (the suite now pins `required` and every property's type and bounds, so it is EIGHT protocol-level cases, not seven); (ii) on a no-database deployment `read_page` and `wiki_status` fail on the vendored default DSN, and `isDatabaseConfigured` treats a real Postgres on that default DSN as file mode — both pre-existing and outside this change.
+
+**No tracked task is pending:** T1–T5 each read `done` above, each with the commit that holds it. Nothing in this feature is owed to a later pass.
+
+**Declined, not fixed (two defects).** (1) F15 — `packages/llmwiki-kg/ts/src/mcp/union.ts:50-51` states the union advertises “17 names instead of 18” while the union this feature serves is 31; the prose is stale, and correcting a KG doc comment is outside this feature's edit surfaces. (2) On a no-database deployment `read_page` and `wiki_status` settle a named Stack to the row backend before consulting `isDatabaseConfigured` and then fail on the vendored default DSN — reproduced at base dist as `connect ECONNREFUSED 127.0.0.1:5432`. Pre-existing, outside this change, reported here rather than repaired.
+
+**Undelivered by decision:** the L6(c) counter census finding — `.github/scripts/docker-images-check.sh:97-104` still records the union's 30 names at base and will fail with `served but unrecorded: list_pages` after the next image build, and its own prose (`:228`, `:277`, `:283`, `:291`) already says 28 while the array carries 30. It is a CI/delivery artifact outside this feature's edit surfaces, so it is documented in L6(c) and left for whoever owns that gate.
