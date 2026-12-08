@@ -33,7 +33,7 @@ Branch `feat/mcp-list-pages`, base `c625254a040bed584c59fe8de57bf7e422b09ecf`. S
 | T2 | S2, S3, S4, S5 | gentle-ai-worker | item 3 (the published MCP tool contract another repository freezes gains a name; additive only, 30 → 31, no existing name/schema/route change) | done — `list_pages` registered on the wiki side, seven protocol-level cases green (see L4) | pending close-out |
 | T3 | S6, S7, S8 | Lead (runs the gate and the real call itself) | none | pending | pending |
 | T4 | S7 evidence / independent review | gentle-ai-verify | none | pending | pending |
-| T5 | close-out: record SHAs and evidence, docs-only commit | gentle-ai-worker (doc) | none | pending | pending |
+| T5 | close-out: record SHAs and evidence, docs-only commit | gentle-ai-worker (doc) | none | pending — L5 evidence recorded in the working tree (both name sets, the symmetric difference, the real call, all re-derivable from this document); the docs-only close-out commit is still owed | pending close-out |
 
 ## Log
 
@@ -162,3 +162,211 @@ and `comm -3 <(sort before.txt) <(sort contract30.txt)` printed NOTHING (exit 0)
 **Test-first, observed.** RED, before `pages-tools.ts` existed (`corepack pnpm exec vitest run test/mcp/list-pages-tool.test.ts`, exit 1): `Test Files 1 failed (1)` / `Tests 7 failed (7)`, and the cases failed on the real thing rather than on a compile error — `Expected: "stackId"` vs `Received: "MCP error -32602: Tool list_pages not found"`, and `list_pages must answer with structuredContent.result: expected undefined to be defined`. A second RED was observed after the first implementation attempt, on the corpus cases, with the seam fact above: the answer text was `connect ECONNREFUSED 127.0.0.1:5432`. GREEN after the file authority plus one case-insensitive fix to my own description assertion: `✓ test/mcp/list-pages-tool.test.ts (7 tests)` / `Tests 7 passed (7)`, exit 0. The seven cases: advertised exactly once; the advertised `inputSchema` PINNED (`required` equals `["stackId"]`, `properties` exactly `{cursor, includeArchived, includeBody, includeOrphaned, limit, stackId}`); the description says read-only and that bodies are opt-in; a call with NO `stackId` refused by the SDK naming `stackId`; and three corpus cases over a scratch `wiki/concepts/retrieval-augmented-compile.md` with `AKS_DATABASE_URL` blanked and restored — the row's title/summary with NO `body` key, the text block parsing to the same payload as `structuredContent.result`, and `includeBody: true` returning the body byte for byte (asserted against the file's own bytes).
 
 **Gate, each command with its exit code.** `corepack pnpm exec vitest run test/mcp/list-pages-tool.test.ts` → 0 (7 passed). `corepack pnpm exec vitest run test/mcp/advertised-tools-are-registered.test.ts test/mcp/union-inventory-matches-registries.test.ts test/mcp/tools-list-requires-stack.test.ts test/mcp/import-okf-retired.test.ts test/mcp-server.test.ts` → 0 (5 files, 49 passed). `corepack pnpm exec tsc --noEmit` → 0. `corepack pnpm run lint` → 0 (2429 files scanned, 550 baseline violations, no regression). `corepack pnpm run typecheck:tests` → **1**, and the failure is NOT this change's: `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`, whose live diagnostic is `web-error-redaction.test.ts(50,49): error TS2322: Type '{ "content-type"?: undefined; } | { "content-type": string; }' is not assignable to type 'HeadersInit | undefined'`. That file and the whole `packages/wiki/src/ingest/` tree are byte-identical to base (`git diff c625254a --stat -- packages/wiki/src/ingest/` prints nothing) and its only imports are jsdom/readability/turndown plus two ingest-local modules, so the diagnostic is pre-existing at `c625254a` in this environment. It is left failing rather than re-baselined: a baseline is an acceptance decision and `test-typecheck-baseline.json` is outside T2's edit surfaces.
+
+### L5 — the committed evidence: both name sets, the symmetric difference, and the real call
+
+This section is the evidence itself, not a summary of it: the two live `/mcp` name sets, the set the foreign environment contract freezes, the three comparisons over them, and the raw `tools/call` answer. The three name blocks are the captured bytes, so every comparison below can be re-derived from this document alone, without reading any temporary directory — which is exactly the point, since `/tmp` is volatile and already cost this feature one re-run.
+
+**1. The exact command that captured both sets.** Run from the project root the host serves, with `dist` built from the HEAD under test (`c625254a` before, `bf0dde48` after):
+
+```text
+# before: HEAD at c625254a (dist built from it)  |  after: HEAD at bf0dde48 (dist rebuilt)
+node dist/api.js host --port 0        # NO --no-graph; cwd = the project root the host serves
+# env for the child: AKS_DATABASE_URL=""  AKS_STACK_ID=""
+# then over streamable HTTP: POST <base>/mcp  {"jsonrpc":"2.0","id":1,"method":"initialize", ...}
+#                            POST <base>/mcp  {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+# both captures printed: server=llmwiki version=1.4.0-dev.20260919, count=30 (before) / count=31 (after)
+```
+
+**2. the live /mcp name set BEFORE (30)**
+
+```text
+accept_finding
+compile_wiki
+export_okf
+get_context_pack
+get_entities
+graph_health
+ingest_job_delete
+ingest_job_status
+ingest_jobs_list
+ingest_source
+kg_maintenance
+lint_kg
+lint_wiki
+list_contradiction_blocks
+list_contradiction_verdicts
+list_contradictions
+list_findings
+list_link_candidates
+list_pending_resolutions
+list_stacks
+query_stack
+query_wiki
+read_page
+resolve_contradiction
+resolve_contradiction_block
+resolve_pending_resolution
+run_eval
+search_pages
+traverse_stack
+wiki_status
+```
+
+**3. the live /mcp name set AFTER (31)**
+
+```text
+accept_finding
+compile_wiki
+export_okf
+get_context_pack
+get_entities
+graph_health
+ingest_job_delete
+ingest_job_status
+ingest_jobs_list
+ingest_source
+kg_maintenance
+lint_kg
+lint_wiki
+list_contradiction_blocks
+list_contradiction_verdicts
+list_contradictions
+list_findings
+list_link_candidates
+list_pages
+list_pending_resolutions
+list_stacks
+query_stack
+query_wiki
+read_page
+resolve_contradiction
+resolve_contradiction_block
+resolve_pending_resolution
+run_eval
+search_pages
+traverse_stack
+wiki_status
+```
+
+**4. the 30 names the environment contract freezes (read-only, foreign)**
+
+```text
+accept_finding
+compile_wiki
+export_okf
+get_context_pack
+get_entities
+graph_health
+ingest_job_delete
+ingest_job_status
+ingest_jobs_list
+ingest_source
+kg_maintenance
+lint_kg
+lint_wiki
+list_contradiction_blocks
+list_contradiction_verdicts
+list_contradictions
+list_findings
+list_link_candidates
+list_pending_resolutions
+list_stacks
+query_stack
+query_wiki
+read_page
+resolve_contradiction
+resolve_contradiction_block
+resolve_pending_resolution
+run_eval
+search_pages
+traverse_stack
+wiki_status
+```
+
+**5. The three comparisons, each with its exact command and its raw output.**
+
+```text
+comm -3 <(sort <before>) <(sort <contract30>)     # -> no output, exit 0 (identical before the change)
+comm -3 <(sort <before>) <(sort <after>)          # -> a single added line: list_pages
+wc -l <before> <contract30> <after>               # -> 30 / 30 / 31
+```
+
+Run against the captures of blocks 2-4 (`before.txt`, `contract30.txt`, `after.txt`), raw:
+
+```text
+$ comm -3 <(sort before.txt) <(sort contract30.txt)
+$ echo $?
+0
+$ comm -3 <(sort before.txt) <(sort after.txt)
+	list_pages
+$ echo $?
+0
+$ wc -l before.txt contract30.txt after.txt
+  30 before.txt
+  30 contract30.txt
+  31 after.txt
+  91 total
+```
+
+**The symmetric difference is exactly `{list_pages}`: nothing removed, nothing renamed.** The first `comm` printed zero lines and exited 0, so the local live set and the foreign contract's frozen 30 are identical before the change. The second `comm` printed exactly one line, tab-prefixed — present only in the second input, `after` — and that line is `list_pages`; no line came back in the other alignment, so no name that existed before disappeared and none was renamed. `wc -l` reads 30 / 30 / 31, i.e. the live surface moved by exactly +1, which is S6.
+
+**6. The real call.** The `tools/call` request sent over streamable HTTP to the live `/mcp` (`POST <base>/mcp`, `Accept: application/json, text/event-stream`), verbatim:
+
+```json
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_pages","arguments":{"limit":10,"stackId":"11111111-1111-4111-8111-111111111111"}}}
+```
+
+The full JSON answer that came back over that live `/mcp`, verbatim — the `result` object of the response, with the payload also carried as its text block (30 lines inside `content[0].text`):
+
+```json
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\n  \"pages\": [\n    {\n      \"slug\": \"retrieval\",\n      \"pageDirectory\": \"concepts\",\n      \"title\": \"Retrieval Augmented Compile\",\n      \"summary\": \"The compiler reads retrieved sources before it writes pages.\",\n      \"tags\": [\n        \"retrieval\",\n        \"compile\"\n      ],\n      \"links\": [\n        \"citation-anchors\"\n      ],\n      \"orphaned\": false,\n      \"archived\": false\n    }\n  ]\n}"
+    }
+  ],
+  "structuredContent": {
+    "result": {
+      "pages": [
+        {
+          "slug": "retrieval",
+          "pageDirectory": "concepts",
+          "title": "Retrieval Augmented Compile",
+          "summary": "The compiler reads retrieved sources before it writes pages.",
+          "tags": [
+            "retrieval",
+            "compile"
+          ],
+          "links": [
+            "citation-anchors"
+          ],
+          "orphaned": false,
+          "archived": false
+        }
+      ]
+    }
+  }
+}
+```
+
+The corpus file it was checked against, in the served root at `wiki/concepts/retrieval.md`, verbatim:
+
+```markdown
+---
+title: Retrieval Augmented Compile
+summary: The compiler reads retrieved sources before it writes pages.
+tags: [retrieval, compile]
+---
+
+# Retrieval Augmented Compile
+
+The compile step retrieves source windows first.
+
+See [[citation-anchors]] for the anchor rules.
+```
+
+The payload matches that file field by field and adds nothing it cannot see: `slug: "retrieval"` from the filename, `pageDirectory: "concepts"` from its directory, `title: "Retrieval Augmented Compile"`, `summary: "The compiler reads retrieved sources before it writes pages."`, `tags: ["retrieval","compile"]` and `links: ["citation-anchors"]` from the frontmatter and the wiki link, `orphaned: false`, `archived: false`, and NO `body` key — the body is opt-in through `includeBody`, and the same suite asserts the opt-in body against this file's own bytes.
+
+**7. Slice boundary.** The whole feature implementation is ONE work unit: commit `bf0dde48` (9 files, +450/-6 against `9db7e1d4`, with its tests and this document inside it), and every commit after it is a documentation close-out of this same file — no further code slicing is owed. The ~400-line review budget was therefore exceeded by a single reviewable unit, which the Manager ordered committed as such rather than split into artificial slices.
