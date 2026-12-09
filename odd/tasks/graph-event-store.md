@@ -45,17 +45,24 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 | T1 | S1-S8 | Writer | This document, `packages/llmwiki-kg/db/migration_graph_events.sql` (both tables, constraints, indexes, tenancy) and its registration in `SCHEMA_FILES` + `REQUIRED_TENANT_TABLES` | 63476068 (done) |
 | T2 | S2, S3, S5, S6, S7 | Writer | The TypeScript event contract: event types, the two graph kinds, the edge stream-key composition, and the `metadata` provenance shape, with no database access | 262a33ab (done) |
 | T3 | S4, S5, S8 | Writer | `EventStore.append` in the caller's own transaction, so the primary projection commits or rolls back with the events | b52f87e6 (done) |
-| T4 | S7, S8 | Writer | The projector interface plus the replay/rebuild harness, reading `projection_checkpoints` and upcasting by `schema_version` | pending |
-| T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | pending |
-| T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | pending |
+| T4 | S7, S8 | Writer | The projector interface plus the replay/rebuild harness, reading `projection_checkpoints` and upcasting by `schema_version` | 343e99a6 (done) |
+| T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | 76e88173 (done; README row still due) |
+| T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | 343e99a6 (done) |
 
 Slice boundaries, recorded because the delivery rule asks for them: T1 landed alone as
 `63476068` (the migration and its registration). T2 landed as `262a33ab` (the contract, its
 surface tests, the `schema.sql` mirror and the manifest), which is over the ~400-line guide and
 could not be halved honestly: a vocabulary without a producer or a consumer is a type nothing
 can use, and the surface test is what makes "no update and no delete" a checked fact instead of
-a sentence. T3 lands on its own commit, with the two SQL barriers that make the log append-only
+a sentence. T3 landed on its own commit, with the two SQL barriers that make the log append-only
 at the privilege layer.
+
+T4 and T6 landed together as `343e99a6` -- the replay module, the barrel name it needs, the corpus
+and three test files -- because the corpus is only evidence once something folds it, which is the one
+half of this feature that could not honestly be split. Measured by the commit hook: 4686 authored
+changed lines on the branch since `origin/main` (lock files excluded), most of them comments, which
+this repository does not count against the ~400-line slice guide but does report. T5's record landed
+separately as `76e88173` so the prose could be reviewed against the code it describes.
 
 T3's evidence, recorded here because this document's Log is the user's verbatim record and this
 slice adds no entry to it: `createEventStore` appends on the caller's transaction (S8) and reads a
@@ -83,6 +90,106 @@ only read-write capability the app role keeps on the log besides `append` is `ne
 identity sequence, which can create a `seq` gap (S4 says gaps are normal) and cannot rewrite or
 erase a row; `UPDATE`, `DELETE`, `TRUNCATE`, an upsert's DO UPDATE branch and `setval` are all
 refused.
+
+### T4 and T6 (`343e99a6`): the replay harness and the corpus it folds
+
+One commit, because a corpus nobody folds is not evidence: the fixture and the fold that reads it
+land together. `packages/foundation/src/graph-events/replay.ts` publishes two values through the new
+interior name `#graph-events-replay` in the package manifest (the package ships raw `.ts`, so a
+`./replay.js` specifier would ask Node for a file that does not exist -- the T2/T3 precedent).
+
+- **`replayAll(store, projector, {stackId, graphKind, fromSeq?, upToSeq?})`** folds one graph's
+  committed log, in `seq` order, through `projector.apply` from `initialState()`, and returns
+  `{ state, consumed, lastSeq }`. The graph filter is the store's (`readFrom`), not a filter this
+  module could forget. `fromSeq` is an exclusive cursor and `upToSeq` an inclusive bound, both
+  compared as `bigint`, because `seq` is the driver's text and `"10" < "9"` lexicographically.
+- **`replayFromCheckpoint(store, {projector, persist}, {tx, stackId, graphKind, upToSeq?})`** reads
+  `projection_checkpoints.last_seq` for `(stack_id, projection_name)` **on the caller's `tx`**, folds
+  only the events above it, then calls `persist(state, tx)` and writes the new `last_seq` on the SAME
+  transaction. `greatest(...)` on the upsert is the invariant, not a nicety: a rebuild bounded by an
+  older `upToSeq` must not un-consume events another run already folded. A run that folds nothing
+  writes nothing.
+- **The module header carries the S8 asymmetry**, and it is why the checkpointed path is a separate
+  function rather than a flag: the primary graph's projection is written in the appending
+  transaction, so it cannot lag, and a `last_seq` for it could only disagree with the commit it rode
+  in on; a caller that wants a checkpoint is by definition building something derived. The same
+  header states why `apply` receives only `(state, event)`, and why a gap in `seq` is legitimate.
+- **`packages/foundation/test/graph-events/event-corpus.ts`** builds the corpus from the contract's
+  own builders -- `nodeStreamKey` over two identities (one spelled `  Ada   Lovelace `, so the
+  normalization is exercised) and `edgeStreamKey` over the full composite -- never from hand-written
+  key strings. It covers: two nodes, an edge created, the same edge RE-TYPED (a new stream, spec S3),
+  that edge retired at version 2 of its own stream, a `seq` gap produced by an append whose
+  transaction is rolled back between two committed batches, and one `wiki` event registered INSIDE
+  the kg graph's `seq` window, so a missing filter is caught rather than merely suspected.
+- **Specs the corpus exercises**: S2 (one log, two `graph_kind`s: each graph is folded and neither
+  result contains the other's row), S3 (the re-typed edge derives a different key at its own version
+  1; every stream's versions form an unbroken chain from 1), S4 (the rolled-back append leaves a real
+  gap, and the fold consumes the committed `seq`s in ascending order across it), S5 (the corpus
+  states the version chains `append` validates; the unique-constraint race itself stays pinned by
+  T3's suite).
+- **Tests**: `replay.test.ts` (8) -- deterministic fold, `seq` ordering observed from inside the
+  projector, exactly two arguments per `apply`, graph isolation, gap tolerance, cursor/bound
+  semantics, an empty window, and folding the same log twice into one state.
+  `replay-checkpoint.test.ts` (5) -- first run over the whole log, resume after the checkpoint, an
+  idle second run, a rolled-back caller transaction leaving NEITHER the projection's rows NOR the
+  checkpoint, and a rebuild from a reset checkpoint leaving the same rows (keying, not counting).
+  `event-corpus.test.ts` (5) -- the fixture's own claims, including that every key is derived.
+- **TDD, observed**: RED before the implementation -- `TypeError: (0 , replayAll) is not a function`
+  and `(0 , replayFromCheckpoint) is not a function`, 12 failed / 6 passed across the three files;
+  GREEN after it, 68 tests over the 8 graph-event files. The RED is a missing export, not a failing
+  assertion: this slice adds a module, so the first honest observation of it is that nothing resolves
+  it yet. Said plainly rather than dressed up.
+
+### T5 (`76e88173`): the engineering record
+
+`docs/graph-event-store.md` states what the store is, that it is additive and **not yet the source of
+truth for either graph**, the two time axes and why a `seq` gap is legitimate, stream identity and why
+re-typing an edge opens a new stream, the two append-only barriers with the refusals measured on a
+throwaway container, what a replay can and cannot answer today, and five named follow-ups. No content
+pin accompanies it: it is a prose record, and this repository gates no document's content.
+
+**Its row in `docs/README.md` is still due, and could not be staged.** That file carries
+PRE-EXISTING uncommitted edits that are not this feature's -- the working-tree diff introduces the
+engineering-records section and its table -- so adding the row would have committed someone else's
+work under this branch's message. The exact row text to add when that work lands:
+
+    | `graph-event-store.md` | What the shared, dimension-agnostic graph event log is today: the two time axes, stream identity, the append-only barriers, what a replay can answer, and what is not built yet. |
+
+### Two facts this slice measured and did not paper over
+
+1. **`pnpm-lock.yaml` had to change with the manifest, and it did.** `postgres` is now a
+   `devDependency` of `@repo/foundation` (`^3.4.9`, already resolved in this lockfile): the store
+   never names the driver, but `test/graph-events/event-store-harness.ts` builds the handle the way
+   production does and previously resolved it only through workspace hoisting -- a phantom dependency
+   a clean install or a hoisting change breaks. Measured before the reconciliation,
+   `pnpm install --frozen-lockfile --lockfile-only` exits with `[ERR_PNPM_OUTDATED_LOCKFILE] ... 1
+   dependencies were added: postgres@^3.4.9`, which is the install command `AGENTS.md` documents as
+   the one. The lockfile edit is four machine-generated lines in the `packages/foundation` importer,
+   written by pnpm itself while re-resolving, not by hand.
+2. **An edge with a `null` polarity or modality cannot be stored at all.** `STREAM_KEY_NULL_COMPONENT`
+   is `"\u0000null"`, so such an edge derives a `stream_key` containing `U+0000`, and Postgres
+   refuses that character in a `text` value outright. Measured while seeding the corpus: `invalid
+   byte sequence for encoding "UTF8": 0x00` (SQLSTATE `22021`) from the stream-version probe
+   `append` runs before its insert. The corpus therefore states explicit `polarity` and `modality` on
+   both of its edges, and the defect is follow-up 2 in the record. Fixing it changes the
+   stream-identity encoding, so it is its own slice and nobody's silent edit.
+
+### Verification of this slice (final tree, every command run by hand)
+
+| Command | Observed |
+| --- | --- |
+| `pnpm run build` | success -- `dist/index.js` 1.28 MB, `dist/api.js` 1.88 MB, dts `dist/index.d.ts` 61.31 KB |
+| `pnpm run typecheck:kg` | 693 files checked; 0 diagnostics baselined across 0 entries; no regression |
+| `pnpm run fallow:kg` | 0 dead-code, 0 complexity, 0 duplication introduced since `d5173379` |
+| `pnpm exec tsc --noEmit` | exit 0, no output |
+| `pnpm run lint` | 2447 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no regression |
+| `pnpm run fallow:ci` | pass -- 0 dead-code, 0 complexity, 0 duplication |
+| `pnpm --filter @repo/foundation test` | 815 files: 811 passed, 4 skipped; 4957 tests: 4952 passed, 5 skipped, **0 failed**; 560.63 s |
+| `apply-schemas.sh` then `apply-schemas.sh --check` on a throwaway `pgvector:pg16` (removed after) | apply ok; check ok -- policies 48, 469 declared columns all present, parity ok, every tenant table enforces row-level security |
+| `pnpm run typecheck:tests` | **fails on pre-existing debt, not on this slice**: `packages/wiki/src/ingest/web-error-redaction.test.ts: 1 diagnostics exceeds baseline 0`. That file is untouched here and was last changed in `de346600`; no diagnostic names a file this slice added. |
+
+The suite was re-run in full AFTER the dedup refactor `fallow:ci` forced (a 12-line clone group inside
+`replay-checkpoint.test.ts`), so the counts above belong to the final tree.
 
 ## Log
 
