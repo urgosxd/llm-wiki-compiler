@@ -43,11 +43,19 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1-S8 | Writer | This document, `packages/llmwiki-kg/db/migration_graph_events.sql` (both tables, constraints, indexes, tenancy) and its registration in `SCHEMA_FILES` + `REQUIRED_TENANT_TABLES` | 63476068 (done) |
-| T2 | S2, S3, S5, S6, S7 | Writer | The TypeScript event contract: event types, the two graph kinds, the edge stream-key composition, and the `metadata` provenance shape, with no database access | pending close-out (done) |
-| T3 | S4, S5, S8 | Writer | `EventStore.append` in the caller's own transaction, so the primary projection commits or rolls back with the events | pending |
+| T2 | S2, S3, S5, S6, S7 | Writer | The TypeScript event contract: event types, the two graph kinds, the edge stream-key composition, and the `metadata` provenance shape, with no database access | 262a33ab (done) |
+| T3 | S4, S5, S8 | Writer | `EventStore.append` in the caller's own transaction, so the primary projection commits or rolls back with the events | in progress |
 | T4 | S7, S8 | Writer | The projector interface plus the replay/rebuild harness, reading `projection_checkpoints` and upcasting by `schema_version` | pending |
 | T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | pending |
 | T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | pending |
+
+Slice boundaries, recorded because the delivery rule asks for them: T1 landed alone as
+`63476068` (the migration and its registration). T2 landed as `262a33ab` (the contract, its
+surface tests, the `schema.sql` mirror and the manifest), which is over the ~400-line guide and
+could not be halved honestly: a vocabulary without a producer or a consumer is a type nothing
+can use, and the surface test is what makes "no update and no delete" a checked fact instead of
+a sentence. T3 lands on its own commit, with the two SQL barriers that make the log append-only
+at the privilege layer.
 
 ## Log
 
