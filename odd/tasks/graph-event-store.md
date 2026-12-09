@@ -49,7 +49,7 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 | T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | 76e88173 (done; README row still due) |
 | T6 | S2, S3, S4, S5 | Writer | The test corpus and fixtures: stream identity, version conflicts, gap tolerance and replay determinism | 343e99a6 (done) |
 | T7 | S3, S5 | Writer | The two stream-identity defects T4 measured: the JSON-array key encoding (an edge with no polarity or modality could not be stored) and `graph_kind` in stream uniqueness, with their database tests, their corpus cases and the record's closed follow-ups | b7226522 + 07eff667 + e7c93c48 (done) |
-| T8 | S5 | Writer | Convergence: the migration stops assuming `create table if not exists` reaches an existing table, re-converges the stream-version constraint in a catalog-guarded `do` block in both files, and the record states what a constraint-blind `--check` cannot see | c1146d75 + pending close-out (record commit) |
+| T8 | S5 | Writer | Convergence: the migration stops assuming `create table if not exists` reaches an existing table, re-converges the stream-version constraint in a catalog-guarded `do` block in both files, and the record states what a constraint-blind `--check` cannot see | c1146d75 + 4d678cdc (done) |
 
 Slice boundaries, recorded because the delivery rule asks for them: T1 landed alone as
 `63476068` (the migration and its registration). T2 landed as `262a33ab` (the contract, its
@@ -267,7 +267,7 @@ install and stays as the deliberate keep decision recorded above.
 The suite was re-run in full AFTER the dedup refactor `fallow:ci` forced (a 12-line clone group inside
 `replay-checkpoint.test.ts`), so the counts above belong to the final tree.
 
-### T8 (`c1146d75`, record pending close-out): the migration converges the constraint
+### T8 (`c1146d75`, `4d678cdc`): the migration converges the constraint
 
 **The defect in one sentence:** `create table if not exists` does nothing to a table that already
 exists -- no constraint, no index, no column, and no warning -- so the earlier revision's narrower
@@ -355,3 +355,8 @@ the change reversible and reviewable, and the test corpus (T6) is what makes exi
 data irrelevant rather than a destructive statement. Deletion stays available as a
 separate, explicitly requested operation over the corpus, never a side effect of
 introducing the store.
+
+L4. Sequencing correction on scope, verbatim:
+> "recurda que por cada dimenios de madar el fetarue al final, ahora estamos haciendo lo sharde la estructura comun"
+
+Per-dimension features are deferred to the end; this feature is the shared structure only, and nothing in it may touch ontology_* tables, wiki.pages or any per-dimension projector.
