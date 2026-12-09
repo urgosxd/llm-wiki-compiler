@@ -1,0 +1,82 @@
+/**
+ * @file packages/foundation/src/graph-events/index.ts
+ * @description The one door to the shared graph event store contract: the event vocabulary, the one
+ * stream-key derivation, the upcast chain, the projector interface and the store's surface.
+ *
+ * ## Why a barrel, and why it is the only specifier a consumer needs
+ *
+ * Both dimensions write the same log and neither may import the other, so every name below has
+ * exactly one home -- this package -- and a consumer that reached the five modules individually
+ * would be free to take one of them from somewhere else later. The manifest publishes the barrel as
+ * `@repo/foundation/graph-events`, so `@repo/wiki` and `@repo/kg` both write one specifier and get
+ * one definition. The module layout inside is an implementation detail: it is split by
+ * responsibility (vocabulary, identity, versions, projection, storage) so no file carries two
+ * reasons to change.
+ *
+ * ## Why the VALUE re-exports name a `#` specifier and the type-only ones do not
+ *
+ * The manifest publishes raw TypeScript -- `"exports"` points at `./src/**.ts`, and no `dist/` is
+ * built for this package -- so these specifiers are resolved by NODE at runtime, not by a bundler.
+ * A relative `./stream-key.js` asks for a file that does not exist, because the `.js` -> `.ts`
+ * remap is a TypeScript and esbuild rule that Node's ESM resolver does not apply; measured in this
+ * repository on the root entry, as `ERR_MODULE_NOT_FOUND` for `foundation/src/stack-id.js`. So
+ * every load-bearing (value) re-export resolves through this manifest's `imports` map
+ * (`#graph-events-stream-key`, `#graph-events-upcast`), whose targets name the real `./src/**.ts`
+ * files: Node resolves that map natively and strips the types on the way in, and TypeScript
+ * resolves it under `moduleResolution: "bundler"`.
+ *
+ * A type-only re-export is ERASED before any resolution happens, so either form works for those
+ * and the missing `#` names are not a hazard -- `types.ts`, `projector.ts` and `store.ts` publish
+ * their names only as types, which is why no interior name was minted for them.
+ *
+ * ## What is deliberately absent
+ *
+ * No store implementation (T3), no replay harness (T4) and no `update`/`delete` anywhere: the log
+ * is append-only by contract, and `store.ts` explains why the type is where that contract lives.
+ */
+export type {
+  EventMetadata,
+  EventSeq,
+  GraphEventEnvelope,
+  GraphKind,
+  StoredEvent,
+  StreamKind,
+} from "./types.js";
+
+/**
+ * The one stream-key derivation. `nodeStreamKey`/`edgeStreamKey` are VALUES and therefore travel
+ * through the interior name; the error they raise is exported beside them so a caller can tell a
+ * refused identity from an empty one.
+ */
+export {
+  InvalidStreamKeyError,
+  STREAM_KEY_COMPONENT_SEPARATOR,
+  STREAM_KEY_NULL_COMPONENT,
+  edgeStreamKey,
+  nodeStreamKey,
+} from "#graph-events-stream-key";
+export type { EdgeIdentity, StreamKeyRejection } from "#graph-events-stream-key";
+
+/**
+ * Versioned replay: the version this build reads, the chain that moves an old payload to it, and
+ * the typed refusal a replay raises when the chain cannot reach it.
+ */
+export {
+  SCHEMA_VERSION,
+  UpcastError,
+  applyUpcasters,
+  createUpcasterRegistry,
+  registerUpcaster,
+} from "#graph-events-upcast";
+export type {
+  UpcastFailure,
+  Upcaster,
+  UpcasterRegistry,
+  UnversionedEvent,
+} from "#graph-events-upcast";
+
+/** What a derived projection is: a name, a starting state and one pure step per event. */
+export type { Projector } from "./projector.js";
+
+/** The append-only store surface. Declarations only; the implementation is T3. */
+export type { EventStore } from "./store.js";

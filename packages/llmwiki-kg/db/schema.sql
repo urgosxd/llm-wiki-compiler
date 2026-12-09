@@ -1254,3 +1254,152 @@ alter table relationship_source_documents force row level security;
 drop policy if exists tenant_isolation on relationship_source_documents;
 create policy tenant_isolation on relationship_source_documents
     using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ============================================================
+-- GROUP 18: The shared graph event store
+-- ============================================================
+-- Mirrors `db/migration_graph_events.sql` object for object -- the two tables, their indexes,
+-- their RLS, their policies and their grants -- because a fresh volume never runs the operator's
+-- list: this file is the container's init script and is all a fresh volume gets. APPENDED, never
+-- inserted, for the reason GROUP 17 states: the served prose in `core/health/report.ts` and
+-- `core/health/staleness.ts` cites this file by ABSOLUTE line number, and an append cannot move a
+-- citation while an insertion would move every one below it.
+--
+-- ONE LOG FOR BOTH GRAPHS. `graph_kind in ('wiki','kg')` is the discriminator and `stream_kind`
+-- says whether the subject is a node or an edge; dimension-specific meaning lives in `payload` and
+-- in the consumers, never in the table's shape. Two per-dimension log tables would duplicate every
+-- invariant this block is made of -- identity, versioning, tenancy, ordering -- and then let the
+-- copies drift.
+--
+-- APPEND-ONLY BY CONTRACT. No writer carries an update path or a delete path, `llmwiki_app` is
+-- granted SELECT and INSERT only, and `graph_events` carries no DELETE policy, so an unprivileged
+-- session can delete no row because no policy permits one. A correction is a NEW event at the next
+-- `stream_version`, or a new stream for a new identity; nothing is rewritten. (The table owner can
+-- still run an UPDATE, exactly as it can against every other table here -- which is why the
+-- append-only half is stated in the grants and in the code, not left to a trigger.)
+--
+-- `seq` MAY CONTAIN GAPS AND THAT IS NOT A BUG. It is `bigint generated always as identity`: one
+-- global counter, consumed by INSERT and not transactional, so a rolled-back transaction's values
+-- are returned to nobody and the surviving log reads 1, 2, 5, 6, 9, ... Every reader therefore
+-- treats `seq` as an ORDER, never as a count, which is also why a checkpoint is a high-water mark.
+--
+-- TWO TIME AXES, and they are independent on purpose. `occurred_at` is when the fact became true
+-- in the domain, `recorded_at` is when the row was written, so a backfill writes today's
+-- `recorded_at` for a past `occurred_at`. `schema_version` travels WITH the event so a replay
+-- upcasts by what the event WAS WRITTEN AS instead of reading the read model for what it means.
+--
+-- `projection_checkpoints` IS FOR DERIVED PROJECTIONS ONLY. The primary graph's projection is
+-- written in the same transaction that appends the events, so it cannot lag behind them and needs
+-- no checkpoint; a checkpoint exists for what CAN lag or be rebuilt -- a derived view, a search
+-- index, a metrics table.
+--
+-- WHY THE GRANTS BELOW ARE GUARDED, AND WHY GROUP 17 COULD OMIT THEIRS. This file runs FIRST (it is
+-- `SCHEMA_FILES[0]`), and `migration_rls_tenancy.sql` -- which creates `llmwiki_app` and grants on
+-- every table in schema `public` -- runs after it. An unguarded `grant ... to llmwiki_app` here
+-- would fail on a fresh volume with `role "llmwiki_app" does not exist` and take the init script
+-- down with it. So each grant is applied only where the role already exists: exact on a replay
+-- against a migrated database, and deferred to the tenancy migration on a volume this file
+-- initializes. Either order leaves `llmwiki_app` able to select and insert an event and to update a
+-- checkpoint.
+create table if not exists public.graph_events (
+    seq bigint generated always as identity,
+    stack_id uuid not null references public.stacks(id) on delete cascade,
+    event_id uuid not null default gen_random_uuid(),
+    graph_kind text not null,
+    stream_kind text not null,
+    stream_key text not null,
+    stream_version integer not null,
+    event_type text not null,
+    schema_version integer not null default 1,
+    job_id text,
+    payload jsonb not null,
+    metadata jsonb not null default '{}'::jsonb,
+    occurred_at timestamptz not null,
+    recorded_at timestamptz not null default now(),
+    constraint graph_events_pkey primary key (stack_id, seq),
+    constraint graph_events_event_id_key unique (event_id),
+    -- Optimistic concurrency per stream (S5): the second writer of a version loses to the DATABASE,
+    -- so two writers racing on one stream cannot both win through a read-then-write check.
+    constraint graph_events_stream_version_key
+        unique (stack_id, stream_kind, stream_key, stream_version),
+    constraint graph_events_graph_kind_check check (graph_kind in ('wiki', 'kg')),
+    constraint graph_events_stream_kind_check check (stream_kind in ('node', 'edge')),
+    constraint graph_events_stream_version_check check (stream_version >= 1),
+    constraint graph_events_schema_version_check check (schema_version >= 1));
+
+-- Replay scans one Stack's log for one graph in registration order, which is exactly
+-- `where stack_id = ... and graph_kind = ... order by seq`, so the index carries the ordering
+-- column -- the primary key's `(stack_id, seq)` stops being enough once `graph_kind` filters.
+create index if not exists graph_events_replay_idx
+    on public.graph_events (stack_id, graph_kind, seq);
+
+-- The other axis: "what happened to this Stack in this time range", answered from `occurred_at`
+-- rather than from `seq`, because a backfill writes past facts now.
+create index if not exists graph_events_occurred_at_idx
+    on public.graph_events (stack_id, occurred_at);
+
+-- `last_seq` is a high-water mark into `graph_events.seq`, so it inherits the gap semantics above:
+-- `0` means nothing consumed, and the next rebuild resumes after it. There is deliberately no
+-- foreign key to `graph_events`: the row that carried a `last_seq` may be older than a retention
+-- decision about the log, and a checkpoint that could not be inserted because its target had been
+-- archived would stop every rebuild.
+create table if not exists public.projection_checkpoints (
+    stack_id uuid not null references public.stacks(id) on delete cascade,
+    projection_name text not null,
+    last_seq bigint not null default 0,
+    updated_at timestamptz not null default now(),
+    constraint projection_checkpoints_pkey primary key (stack_id, projection_name));
+
+-- ------------------------------------------------------------
+-- Tenancy: the log
+-- ------------------------------------------------------------
+alter table public.graph_events enable row level security;
+alter table public.graph_events force row level security;
+
+drop policy if exists tenant_isolation_select on public.graph_events;
+create policy tenant_isolation_select on public.graph_events
+    for select
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+drop policy if exists tenant_isolation_insert on public.graph_events;
+create policy tenant_isolation_insert on public.graph_events
+    for insert
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- UPDATE is permitted by POLICY -- a policy that refused every update would turn a mistaken write
+-- into an unrunnable repair -- while the append-only rule is the writer's contract, stated where it
+-- belongs. What no policy permits here is a DELETE. `NULLIF` is not decoration: a setting explicitly
+-- reset to the empty string would otherwise raise 22P02 on `''::uuid` instead of failing closed.
+drop policy if exists tenant_isolation_update on public.graph_events;
+create policy tenant_isolation_update on public.graph_events
+    for update
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid)
+    with check (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ------------------------------------------------------------
+-- Tenancy: the checkpoints
+-- ------------------------------------------------------------
+alter table public.projection_checkpoints enable row level security;
+alter table public.projection_checkpoints force row level security;
+
+-- The customary single policy, same predicate, with the omitted `WITH CHECK` falling back to
+-- `USING` exactly as it does on every other tenant relation: a checkpoint is a row meant to be
+-- overwritten, so it is one policy rather than three.
+drop policy if exists tenant_isolation on public.projection_checkpoints;
+create policy tenant_isolation on public.projection_checkpoints
+    using (stack_id = nullif(current_setting('app.stack_id', true), '')::uuid);
+
+-- ------------------------------------------------------------
+-- Grants
+-- ------------------------------------------------------------
+-- The append-only contract's strongest statement in this schema: SELECT and INSERT on the log, and
+-- UPDATE only on the checkpoints. Guarded as the GROUP 18 header explains -- the role is created by
+-- `migration_rls_tenancy.sql`, which this file precedes.
+do $$
+begin
+    if exists (select 1 from pg_roles where rolname = 'llmwiki_app') then
+        execute 'grant select, insert on public.graph_events to llmwiki_app';
+        execute 'grant select, insert, update on public.projection_checkpoints to llmwiki_app';
+    end if;
+end
+$$;

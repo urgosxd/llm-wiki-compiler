@@ -42,8 +42,8 @@ appends the events; there is no outbox and no asynchronous consumer for it.
 
 | ID | Specs | Route | Work | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1-S8 | Writer | This document, `packages/llmwiki-kg/db/migration_graph_events.sql` (both tables, constraints, indexes, tenancy) and its registration in `SCHEMA_FILES` + `REQUIRED_TENANT_TABLES` | in progress |
-| T2 | S2, S3, S5, S6, S7 | Writer | The TypeScript event contract: event types, the two graph kinds, the edge stream-key composition, and the `metadata` provenance shape, with no database access | pending |
+| T1 | S1-S8 | Writer | This document, `packages/llmwiki-kg/db/migration_graph_events.sql` (both tables, constraints, indexes, tenancy) and its registration in `SCHEMA_FILES` + `REQUIRED_TENANT_TABLES` | 63476068 (done) |
+| T2 | S2, S3, S5, S6, S7 | Writer | The TypeScript event contract: event types, the two graph kinds, the edge stream-key composition, and the `metadata` provenance shape, with no database access | pending close-out (done) |
 | T3 | S4, S5, S8 | Writer | `EventStore.append` in the caller's own transaction, so the primary projection commits or rolls back with the events | pending |
 | T4 | S7, S8 | Writer | The projector interface plus the replay/rebuild harness, reading `projection_checkpoints` and upcasting by `schema_version` | pending |
 | T5 | S1-S8 | Writer | The engineering record under `docs/` and its row in `docs/README.md` | pending |
