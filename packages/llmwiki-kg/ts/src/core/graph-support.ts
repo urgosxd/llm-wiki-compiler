@@ -92,11 +92,19 @@ export async function recordContribution(
 
 /**
  * Records that the document behind `names` stated `relationshipId`, when that document is in
- * scope.
+ * scope, and reports whether this is a NEW attribution or a REPLAY of one already recorded.
  *
  * Idempotent by primary key: `on conflict (relationship_id, document_id) do nothing`, so
  * re-ingesting the same document does not duplicate the attribution — and the first
  * `contributed_at` is kept, because the row is never rewritten.
+ *
+ * ## Why the return value exists
+ *
+ * `RETURNING` on a conflict-skipped insert yields ZERO rows while a real insert yields one — the
+ * same measured difference `recordContribution` reports, and it is the only available proof of
+ * whether this document is new TO THIS EDGE. The caller needs it for the same reason the entity
+ * pass needs it: the log must state a `DocumentAttached` for a new attribution and must state none
+ * for a replay, and a count that did not change cannot tell the two apart.
  *
  * A FAILURE IS NEVER SWALLOWED. There is no `try`/`catch` and no second attempt here on purpose: if
  * this insert cannot be recorded, the caller's transaction must abort, because the alternative is
@@ -106,20 +114,24 @@ export async function recordContribution(
  * @param stackId - Stack the edge and the document belong to.
  * @param relationshipId - The `ontology_relationships.id` the upsert stored.
  * @param names - The entity pass's map, which carries the document id when there is one.
+ * @returns `true` when a support row was actually inserted, `false` when it was a replay or when no
+ *   document is in scope.
  */
 export async function recordRelationshipSupport(
   tx: DatabaseHandle,
   stackId: string,
   relationshipId: string,
   names: SupportBearingNames,
-): Promise<void> {
+): Promise<boolean> {
   const documentId = names.documentId;
   // No document in scope: a backfeed, a consolidation, a repair. The edge is written and its
   // attribution stays UNKNOWN, which the retirement predicate treats as "not this source's".
-  if (documentId === undefined) return;
-  await tx.execute(sql`
+  if (documentId === undefined) return false;
+  const inserted = await tx.execute<{ relationship_id: string }>(sql`
     insert into relationship_source_documents (relationship_id, document_id, stack_id)
     values (${relationshipId}, ${documentId}, ${stackId})
     on conflict (relationship_id, document_id) do nothing
+    returning relationship_id
   `);
+  return inserted.length > 0;
 }

@@ -117,15 +117,15 @@ export const HEALTH_SCOPE_STATEMENT =
   "is stated by the class-composition axes rather than applied by this report. One axis is " +
   "unmeasurable: staleness is no-verificado, because what fed an extraction IS recorded — " +
   "kg_evidence keeps the document and chunk each candidate came from, entity and relationship " +
-  "alike (db/schema.sql:619-640), and its document_id reaches the document version's " +
+  "alike (db/schema.sql:680-701), and its document_id reaches the document version's " +
   "stack_documents.source_hash (db/schema.sql:61) — while nothing writes the designation that " +
   "would say which document row for a given storage_path is current: the columns exist — " +
   "superseded_at, superseded_by, superseded_reason on stack_documents and on " +
-  "ontology_relationships (db/schema.sql:703-708) — and superseded_at null means current, but " +
+  "ontology_relationships (db/schema.sql:764-769) — and superseded_at null means current, but " +
   "no statement in this codebase marks a row superseded, so every version of a document stays " +
   "designated current; identity is content-addressed by unique_hash_per_stack " +
   "(db/schema.sql:75), storage_path is not unique and the current-row indexes are partial and " +
-  "non-unique (db/schema.sql:713-714), so a predicate saying this evidence was produced before " +
+  "non-unique (db/schema.sql:774-775), so a predicate saying this evidence was produced before " +
   "the document's current version cannot be written. No entity-side instant settles it either: " +
   "an entity row does carry last_seen_at (db/schema.sql:159), while a relationship row carries " +
   "neither last_seen_at nor updated_at (db/schema.sql:181-204) and its later stamps are the " +

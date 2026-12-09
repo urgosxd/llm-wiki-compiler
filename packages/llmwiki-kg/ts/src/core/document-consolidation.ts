@@ -3,9 +3,9 @@ import { sql } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database } from "../db.js";
-import { deriveIdentityKey } from "./identity/key.js";
 import { existingEdge, forceColumnsOf } from "./relationship-edge-slot.js";
 import type { EdgeLookupRow } from "./relationship-edge-slot.js";
+import * as kgEvents from "./kg-events/index.js";
 import { retirementClause } from "./retirement-filter.js";
 import { bindCallerStack } from "./stack_resolver.js";
 import {
@@ -16,6 +16,7 @@ import {
   recordContribution,
   recordRelationshipSupport,
   type EntityWriteMap,
+  type SupportBearingNames,
 } from "./graph-support.js";
 import { extractionModel } from "./llm/endpoints.js";
 import type { ExtractedEntity, ExtractedRelationship } from "./extraction.js";
@@ -36,6 +37,33 @@ import type { OntologyVerdict } from "../schema.js";
  *
  * They stay in `core/` (not `routes/`) for the same reason the upstream
  * backfeed half of `consolidation.py` does: this is graph logic, not transport.
+ *
+ * ## The same writes also STATE their facts in `graph_events` (T5)
+ *
+ * Every write below keeps the SQL it always had and, in the SAME transaction,
+ * appends the event that fact is: `NodeDeclared` plus the class the INSERT bound
+ * plus `DocumentAttached` for a new entity; `NodeCorroborated` plus the class the
+ * UPDATE bound for a corroborated one; `EdgeDeclared` or `EdgeCorroborated` plus
+ * `DocumentAttached` for an edge; and NOTHING at all for a contribution the graph
+ * already recorded, because no statement runs for it and the log must not state a
+ * fact the write path did not decide.
+ *
+ * The events are written BESIDE the tables and never read by them: no read path in
+ * this tree consumes `graph_events` yet, which is what keeps the live graph
+ * answering exactly what it answered before (S12). The flip that makes the log the
+ * only writer is T7, and it is gated on T6's diff.
+ *
+ * Two writes are deliberately NOT emitted, and both are stated here rather than
+ * left silent:
+ *
+ * - **`forgetDocumentRows`.** It DELETES rows, while `NodeRetired`/`EdgeRetired`
+ *   mean "closes validity" — the subject stays, marked. A hard delete has no event
+ *   in this vocabulary, so this path states nothing and T6's compared population
+ *   excludes it.
+ * - **A relationship pass with no document in scope.** Every edge event names the
+ *   document that stated the assertion and the vocabulary has no form for an
+ *   unknown one, so a caller holding no document (a backfeed, a repair) writes its
+ *   rows and states nothing.
  */
 
 type EntityLookupRow = {
@@ -44,6 +72,8 @@ type EntityLookupRow = {
   description: string | null;
   /** The class the row ALREADY holds, which is what a later verdict has to be compared against. */
   ontology_verdict: OntologyVerdict;
+  /** The identity the row is fixed at (S4), which is the stream its events belong to. */
+  identity_key: string;
 };
 
 /**
@@ -125,7 +155,7 @@ async function findExistingEntity(
 ): Promise<EntityLookupRow | undefined> {
   if (entity.identityKey !== undefined) {
     const byKey = await tx.execute<EntityLookupRow>(sql`
-      select id, confidence, description, ontology_verdict
+      select id, confidence, description, ontology_verdict, identity_key
       from ontology_entities
       where stack_id = ${stackId} and identity_key = ${entity.identityKey}
         ${retirementClause()}
@@ -133,7 +163,7 @@ async function findExistingEntity(
     return byKey[0];
   }
   const rows = await tx.execute<EntityLookupRow>(sql`
-    select id, confidence, description, ontology_verdict
+    select id, confidence, description, ontology_verdict, identity_key
     from ontology_entities
     where stack_id = ${stackId} and lower(name) = lower(${entity.name})
       ${retirementClause()}
@@ -281,22 +311,11 @@ async function updateEntity(
 }
 
 /**
- * The identity key an entity row is INSERTED with (S4).
- *
- * `identity_key` is fixed at declaration, so the command layer states it instead of leaving it to a
- * default: the `fill_identity_key` trigger fires on INSERT only now, and nothing recalculates a key
- * afterwards. A supplied key is honoured VERBATIM; an absent or blank one is derived here by
- * {@link deriveIdentityKey}, which is byte-identical to the `lower(btrim(name))` the trigger writes
- * and to the backfill every existing row got its key from. Blank reads as absent because a blank key
- * names no identity — which is how the trigger always read it too.
- *
- * @param entity - One extracted entity, with the key its caller resolved if it resolved one.
- * @returns The key the row must carry.
+ * The identity key an entity row is INSERTED with (S4) is `kgEvents.declaredIdentityKey`, declared in
+ * `kg-events/consolidation-emissions.ts`: the same value is both the column this INSERT binds and the
+ * identity its `NodeDeclared` states, so one definition keeps the log's stream and the row's key from
+ * disagreeing.
  */
-function declaredIdentityKey(entity: ConsolidationEntity): string {
-  const supplied = entity.identityKey;
-  return supplied === undefined || supplied.trim() === "" ? deriveIdentityKey({ name: entity.name }) : supplied;
-}
 
 /**
  * Inserts a new entity, populating `extracted_by_model` with the model the
@@ -305,7 +324,7 @@ function declaredIdentityKey(entity: ConsolidationEntity): string {
  * `proposed_type` and `classification_state` are bound as NULL when the caller supplied nothing,
  * which is not a placeholder: the landed trigger fills `proposed_type` from `type`, and NULL
  * `classification_state` means "no decision was recorded". `identity_key` is never NULL here: it is
- * stated on every insert through {@link declaredIdentityKey}, because the trigger now fires on
+ * stated on every insert through `kgEvents.declaredIdentityKey`, because the trigger now fires on
  * INSERT only and an identity that reached its default would be one nobody declared.
  *
  * The three ONTOLOGY columns are bound here and nowhere else, and never from a
@@ -335,7 +354,7 @@ async function insertEntity(
       ${stackId}, ${entity.name}, ${entity.type}, ${entity.description},
       ${entity.confidence}, ${extractionModel()},
       ${DOCUMENT_SOURCE_KIND}, ${DOCUMENT_PIPELINE},
-      ${declaredIdentityKey(entity)}, ${entity.proposedType ?? null},
+      ${kgEvents.declaredIdentityKey(entity)}, ${entity.proposedType ?? null},
       ${entity.classificationState ?? null},
       ${entity.ontologyVerdict ?? "accepted"},
       ${entity.ontologyRejectionReason ?? null},
@@ -389,6 +408,9 @@ export async function consolidateEntityRows(
   // Bind the tenant before any write: every statement below is tenant-scoped, so under
   // RLS an unbound insert is refused. `stackId` is already this call's own filter.
   await bindCallerStack(tx, stackId, null);
+  // One emitter for the pass: it holds this transaction's next version per stream, and the
+  // events it appends commit or roll back with the rows below (S8).
+  const emitter = kgEvents.createKgEmitter(tx, stackId);
 
   const nameToId = new Map<string, string>();
   // Keyed by ROW id, so two extractions that fold onto one entity are counted once, and the
@@ -423,6 +445,10 @@ export async function consolidateEntityRows(
     if (existing !== undefined && isNewCorroboration) {
       written = await updateEntity(tx, entity, existing);
     }
+    // What this write decided, stated in the SAME transaction: a declaration for a new row, a
+    // corroboration for a new contribution, and nothing at all for a replay — no statement ran,
+    // so the log states no fact (see `kg-events/consolidation-emissions.ts`).
+    await kgEvents.stateEntity(emitter, documentId, entity, existing, isNewCorroboration);
     // An entity whose contribution was a REPLAY runs no statement at all, so `written` is
     // undefined and nothing is counted: its stored class was decided by an earlier ingest.
     if (written !== undefined) verdictByRow.set(entityId, written.verdict);
@@ -467,7 +493,7 @@ export async function consolidateRelationshipRows(
   tx: DatabaseHandle,
   stackId: string,
   extracted: readonly ConsolidationRelationship[],
-  nameToId: ReadonlyMap<string, string>,
+  nameToId: SupportBearingNames,
 ): Promise<RelationshipWriteOutcome> {
   return consolidateRelationshipRowsDetailed(tx, stackId, extracted, nameToId);
 }
@@ -536,20 +562,26 @@ export interface RelationshipWriteOutcome {
 }
 
 /**
- * The identity key the trigger would derive for an incoming relationship.
+ * Records the assertion this write absorbs, when the stored row has a DIFFERENT identity key.
  *
- * Mirrors `kg_relationship_identity_key`: `lower(btrim(predicate))`, and `type` when
- * the caller supplied no predicate. Derived only to COMPARE against the stored key, so
- * a collision is detected here instead of being inferred afterwards from a count that
- * did not change.
- *
- * @param relationship - One extracted relationship, with its optional key.
- * @returns The key the row will carry.
+ * @param stored - The row the slot already holds, when it holds one.
+ * @param relationship - The incoming assertion.
+ * @param collisions - The collisions collected so far.
  */
-function incomingIdentityKey(relationship: ConsolidationRelationship): string {
-  if (relationship.identityKey !== undefined) return relationship.identityKey;
-  const predicate = (relationship.predicate ?? relationship.type).trim();
-  return (predicate === "" ? relationship.type : predicate).toLowerCase();
+function noteCollision(
+  stored: EdgeLookupRow | undefined,
+  relationship: ConsolidationRelationship,
+  collisions: RelationCollision[],
+): void {
+  const storedKey = stored?.identity_key;
+  if (stored === undefined || storedKey === kgEvents.incomingIdentityKey(relationship)) return;
+  collisions.push({
+    fromName: relationship.fromEntityName,
+    toName: relationship.toEntityName,
+    predicate: relationship.predicate ?? relationship.type,
+    type: relationship.type,
+    storedPredicate: stored.predicate ?? relationship.type,
+  });
 }
 
 /**
@@ -738,9 +770,9 @@ async function upsertRelationshipRow(
 /**
  * The row this write's slot already holds, with the force the relationship states.
  *
- * The force is refused HERE, before any statement, so a document carrying an unreadable value
- * writes nothing at all (S8) — a write that landed first and refused second would be the
- * `partially_failed` state the schema refuses to describe.
+ * The force is refused HERE, before any statement, so a document carrying an unreadable value writes
+ * nothing at all (S8) — a write that landed first and refused second would be the `partially_failed`
+ * state the schema refuses to describe.
  *
  * @param tx - Transaction carrying the read.
  * @param stackId - The Stack whose edges are being written.
@@ -760,35 +792,13 @@ async function slotBeforeWrite(
 }
 
 /**
- * Records the assertion this write absorbs, when the stored row has a DIFFERENT identity key.
- *
- * @param stored - The row the slot already holds, when it holds one.
- * @param relationship - The incoming assertion.
- * @param collisions - The collisions collected so far.
- */
-function noteCollision(
-  stored: EdgeLookupRow | undefined,
-  relationship: ConsolidationRelationship,
-  collisions: RelationCollision[],
-): void {
-  if (stored === undefined || stored.identity_key === incomingIdentityKey(relationship)) return;
-  collisions.push({
-    fromName: relationship.fromEntityName,
-    toName: relationship.toEntityName,
-    predicate: relationship.predicate ?? relationship.type,
-    type: relationship.type,
-    storedPredicate: stored.predicate ?? relationship.type,
-  });
-}
-
-/**
  * `consolidate_relationships` with the collisions it caused, for a caller that must
  * record them.
  *
  * @param tx - Transaction carrying the writes.
  * @param stackId - Stack the edges belong to.
  * @param extracted - The folded relationships, in extraction order.
- * @param nameToId - Folded entity name → entity row id.
+ * @param nameToId - Folded entity name → entity row id, carrying the document in scope when one is.
  * @returns The attempt count, one record per absorbed assertion, and the two counts only the
  *   writes and reads could answer: rejected rows, and stored acceptances this pass refused.
  */
@@ -796,9 +806,13 @@ export async function consolidateRelationshipRowsDetailed(
   tx: DatabaseHandle,
   stackId: string,
   extracted: readonly ConsolidationRelationship[],
-  nameToId: ReadonlyMap<string, string>,
+  nameToId: SupportBearingNames,
 ): Promise<RelationshipWriteOutcome> {
   await bindCallerStack(tx, stackId, null);
+  // One emitter for the pass, and the endpoints' identities read ONCE: every event names endpoints
+  // by `identity_key`, because a database-owned uuid cannot be rebuilt from the log (B2).
+  const emitter = kgEvents.createKgEmitter(tx, stackId);
+  const endpoints = await kgEvents.endpointKeys(tx, stackId, extracted, nameToId);
   let written = 0;
   const collisions: RelationCollision[] = [];
   // Keyed by ROW id, so two assertions that fold onto one row are counted once, and the
@@ -826,7 +840,10 @@ export async function consolidateRelationshipRowsDetailed(
     // edge itself, and it FAILS CLOSED: a support row that cannot be written aborts this
     // transaction, so an ingest never lands an edge nothing could ever retire. `nameToId`
     // carries the document the entity pass wrote for; a caller holding none records none.
-    await recordRelationshipSupport(tx, stackId, row.id, nameToId);
+    const attributed = await recordRelationshipSupport(tx, stackId, row.id, nameToId);
+    // What this write decided, stated in the same transaction: a declaration for a FREE slot, a
+    // corroboration for an occupied one, and an attribution only when the support row is NEW.
+    await kgEvents.stateEdge(emitter, relationship, endpoints, stored, nameToId, attributed);
     verdictByRow.set(row.id, row.verdict);
     written += 1;
   }

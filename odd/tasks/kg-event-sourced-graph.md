@@ -72,7 +72,7 @@ S19. Binding rule 11, verbatim:
 | T2 | S5, S8, S11 | Writer | The merge-rule table as code plus tests that observe EVERY rule through today's write path, before anything is rewritten: `greatest(confidence)` on edges, the description that wins by confidence, the node `+0.05` per new contribution capped at 1.0, the node description-longer-wins rule, `ACCEPTED_WINS_SET` verdict precedence (an acceptance is never downgraded, a stored rejection is upgraded, the first refusal keeps its reason), and the first predicate surviving a collision | pending close-out (done: 16 cases green, 6 rules mutation-pinned — L3) |
 | T3 | S4, S10 | Writer | Identity leaves the trigger: the command layer derives `identity_key`, `NodeDeclared` fixes it, and nothing recalculates it. The test proves a rename keeps the same identity and the same stream, and does not fork it | pending close-out (done: fork refused on both tables, 8/8 green + DB-measured key parity, casing class pinned — L4-L6) |
 | T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | pending close-out (done: all 16 pinned cases fold to their expectation, R1-R6 each red under a naive fold, replay byte-identical and version-idempotent — L7; the one `typecheck:kg` diagnostic this feature introduced is fixed, the gate is now per-task — L8) |
-| T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | pending close-out |
+| T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | pending close-out (done: emission landed and 19 new cases green, `kg-events/` 121/121, gate 1 is 182 files / 1416 tests / 0 failed, and the independent verifier returned NO BLOCKER with all eight claims confirmed; its one requested probe — the seed read across a committed stream — is added and mutation-pinned; two advisories handed to T6/T9 — L9-L11) |
 | T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | pending close-out |
 | T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | pending close-out |
 | T8 | S6 | Writer | Checkpoints, for derived projections only | pending close-out |
@@ -437,3 +437,244 @@ Standing consequence, recorded so it is not re-learned: **`pnpm run typecheck:kg
 feature's per-task gate from T5 on**, alongside `tsc --noEmit` (which does NOT cover the kg package —
 its root `include` is wiki/api/foundation only) and `typecheck:tests`. Its two remaining diagnostics are
 `main`'s, inherited and out of scope under S15; every new file must contribute zero.
+
+L9. **T5 implemented: the writes keep their SQL and state their facts beside it — and ONE shared gate
+is red for a reason outside this task's surfaces** (S2, S3, S6, S12). No read path changed, nothing
+was committed, and `packages/foundation/src/graph-events/`, `graph_events` DDL, `schema.sql`, both
+baselines and every other task's row are byte-untouched (`git status --short` lists exactly the
+surfaces below).
+
+**What the write path now does.** Every statement below is unchanged; each write additionally appends
+its events on the caller's `tx`, so a rolled-back ingest leaves neither rows nor log (S8). The
+mapping realised: `insertEntity` → `NodeDeclared` + the class the INSERT bound + `DocumentAttached`
+(the verdict is a real `NodeTypeClassified`/`NodeTypeRejected`, and the attachment follows it);
+`updateEntity` on a NEW contribution → `DocumentAttached` + `NodeCorroborated` + the class the UPDATE
+bound; a REPLAY (`recordContribution` false) → nothing, because no statement ran; a free edge slot →
+`EdgeDeclared` + `DocumentAttached`; a collision → `EdgeCorroborated` + `DocumentAttached` only when
+the support row is new; `recordRelationshipSupport` now reports whether its insert inserted
+(`returning relationship_id`, the way `recordContribution` already did) and stays fail-closed.
+
+**Four findings the mapping forced, each carried rather than papered over.**
+
+1. **"When a class was decided" cannot mean "when the caller supplied one".** Every statement binds
+   `ontologyVerdict ?? "accepted"`, so all three class columns move on EVERY write. Emitting a verdict
+   only when the caller classified would diverge the first time a non-classifying writer (the
+   in-process compiler path) followed a refusing one: `ACCEPTED_WINS_SET` upgrades the row and the
+   fold would keep it refused — no error anywhere, only a different class. The verdict event is
+   therefore stated on every node write, and `decidedClass` reads absence as `ACCEPTED_CLASS`.
+2. **Edges carry their class, nodes get a verdict event** — exactly L7's reading: no edge verdict
+   event exists, so `EdgeDeclared`/`EdgeCorroborated` state `class` and the vocabulary is unchanged
+   (no new event names).
+3. **The forget path emits NOTHING, and T6's population therefore excludes it.** `forgetDocumentRows`
+   and `core/source-forget.ts` (B1) DELETE rows, while `NodeRetired`/`EdgeRetired` mean "closes
+   validity" — the subject stays, marked. A hard delete has no event in this vocabulary, so emitting
+   a retirement from the forget path would state a fact that is not what happened. This is stated in
+   `document-consolidation.ts`'s header, and reconciling B1 is the Lead's at close-out: T6's `EXCEPT`
+   corpus must not include the forget path.
+4. **A relationship pass with no document in scope states nothing.** Every edge event names the
+   document that stated the assertion and the vocabulary has no form for an unknown one, so a caller
+   that holds no document (a backfeed, a repair — outside B1's population by the Lead's own
+   decision) writes its rows and logs nothing. Stated in the header and at `stateEdge`.
+
+**Versioning inside the transaction.** `EventStore.append` joins the caller's `tx`, but the store's
+reads run on the handle the STORE was built over — in production the pool — which cannot see this
+transaction's uncommitted appends, so a version derived from them would state `1` twice.
+`kg-events/emitter.ts` therefore owns the caller's `tx` and a `Map<stream, nextVersion>`, and seeds a
+stream's first version for THIS transaction with `coalesce(max(stream_version), 0) + 1` **read on the
+same `tx`** (which is what makes a fresh emitter per call correct). Nothing catches: a
+`ConcurrencyError` propagates untouched and takes the transaction with it.
+
+**The structural consequence of the house cap.** `document-consolidation.ts` sat at EXACTLY 399 code
+lines, so the emission half could not live there. It lives in one new module,
+`kg-events/consolidation-emissions.ts`, which owns `declaredIdentityKey` and `incomingIdentityKey`
+(the two values both the SQL binding and the events must state — one definition, so the log's stream
+and the row's key cannot disagree) plus `stateEntity`, `endpointKeys` and `stateEdge`. The write path
+imports it as `kgEvents` and keeps three call sites; the file is now 398 code lines.
+
+**RED, quoted, in order.** With the three new suites written and nothing emitted: `Cannot find module
+'./emissions.js' imported from …/emissions.test.ts`, `Cannot find module './emitter.js' imported from
+…/shadow-emission-harness.ts`, and — the one that states the claim — `Test Files 3 failed | 4 passed
+(7) / Tests 102 passed (102)`, i.e. T4's four suites green and the parity suite unable to load. After
+the builders and the write path existed, three real failures remained and every one was the test's
+own defect, not the emitter's: `expected { verdict: 'accepted', …(2) } to deeply equal undefined`
+(`ACCEPTED_CLASS` imported from the wrong module), and
+`EventAppendError: the transaction carries no app.stack_id binding` from
+`repeatVersionOne`'s own transaction, which never bound its Stack. GREEN: `kg-events/` **118/118
+across 7 files** — T4's 102 plus 16 new (parity 7, transaction 4, emissions 5).
+
+**Transaction and conflict evidence, both measured rather than asserted.** One transaction:
+`countsOf` is `{ entities: 2, edges: 1, events: 8 }` with nothing failing, and a refused support
+insert (a document id that does not exist, refused by
+`relationship_source_documents_document_id_fkey`) is SQLSTATE `23503` with `{ entities: 0, edges: 0,
+events: 0 }` afterwards — the control case is what stops the assertion being true for the wrong
+reason. Conflicts: INSIDE one transaction the store refuses a repeated version as `EventAppendError`
+`version-gap` (expected 2, actual 1) **before** the constraint is reached, because its chain check
+reads through the caller's `tx`; the raw `23505` path is only reachable across two transactions, so
+that is where `ConcurrencyError` is measured — two `pg_stat_activity`-staged transactions on one
+stream raise `ConcurrencyError` (`name`, `streamKey`, `streamVersion 1`, `sqlState "23505"`, no `code`
+of its own) and the log holds exactly the winner's event. The task's phrasing ("two appends of the
+same stream version in one transaction, the second must raise the typed error") is therefore
+half-right: in one transaction the store's own chain check fires first, and it is typed too.
+
+**THE ONE RED GATE, and why it is not fixed here.** `health/reextraction-timestamps.test.ts` (3 cases)
+fails with `EventAppendError: the transaction carries no app.stack_id binding`. Its `runPass` hands
+the **pool handle** (`createDatabase(client)` over `withClient`'s `max: 1` pool) to
+`registerDocumentRow`/`consolidateEntityRows`/`consolidateRelationshipRows`, whose contract is a
+transaction ("a pass runs on its own connection, so its statements commit in their own transactions").
+`set_config(..., true)` is transaction-local, so on a pool handle the binding dies with each
+statement's implicit transaction, and until T5 nothing read it back — the emitter now must. This is a
+CALLER-CONTRACT violation, not a merge rule or projection change: every assertion in that file still
+holds if its single pass runs in one `db.transaction(...)`, and the test's subject (the clock advances
+BETWEEN passes) is preserved because the passes stay separate transactions. That file is an EXISTING
+test and T5's surfaces allow new test files only ("if one must change, report why instead"), so it is
+reported rather than edited — it is the one check this task could not close. The other two failures in
+that command are INHERITED from T3: `health/served-prose-citations.test.ts` pins `db/schema.sql` LINE
+numbers, and the statement it wants at `db/schema.sql:703` (`alter table stack_documents add column if
+not exists superseded_at timestamptz;`) was at 703 at `a75a7ae0` and is at 764 now, because T3's guard
+block is +69 lines in a file this task never touched (`git diff a75a7ae0 -- db/schema.sql` = 69
+insertions, 8 deletions, all T3's).
+
+**Gates, every one of them run on the final tree.** `vitest run …/core/` → `Test Files 2 failed | 179
+passed (181)`, `Tests 5 failed | 1408 passed (1413)` — the five named above and nothing else.
+`vitest run …/routes/ingest/` → 37 files, 177 tests, all green. `tsc --noEmit` exit 0.
+`typecheck:kg` exit 1 with EXACTLY the two inherited foundation diagnostics (`event-store.ts:452`,
+`replay.ts:200`) and zero from any file this task wrote. `typecheck:tests` red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts`. `lint` ratchet **2477 files, no regression**
+(two measured fixes on the way: a 493-code-line `document-consolidation.ts` and a 132-line `describe`
+callback became `it.skipIf` cases). `fallow:ci` against `d5173379` pass — 0 dead-code, 0 complexity, 0
+duplication introduced — with L3's standing caveat: `--changed-since` reads git, so this task's six
+UNTRACKED new files were not part of that comparison.
+
+L10. **T5 gate repair: this task's regression fixed, T3's moved citations re-pointed, and BOTH
+surfaces the authorization missed are named here** (S2, S3, S6, S12). Nothing was committed and no
+served WORD changed anywhere: every edit below is a code-target re-point, verified line by line
+against `db/schema.sql` at write time.
+
+**Repair A — T5's regression, in `core/health/reextraction-timestamps.test.ts`.** `runPass` handed
+the POOL handle to `registerDocumentRow`/`consolidateEntityRows`/`consolidateRelationshipRows`, whose
+contract is the caller's transaction. `set_config('app.stack_id', ..., true)` is transaction-local, so
+on a pooled handle the binding dies with each statement's implicit transaction and the emitter's
+append — the first thing in that path to READ the binding back — raised
+`EventAppendError: the transaction carries no app.stack_id binding` in 3 cases. The three calls are
+now wrapped in ONE `db.transaction(...)` per pass and the document id is returned from it. **No
+assertion changed**: 3/3 green. The suite's subject survives because the PASSES stay separate
+transactions, so `now()` is one instant for a pass and still advances between passes — which is the
+distinction the docstring now states instead of the old "statements commit in their own
+transactions".
+
+**Repair B — T3's line shift, 7 anchors and their two served strings, digits only.** T3's guard block
+is +61 lines in `db/schema.sql`, so everything at or after the `kg_evidence` block moved and nothing
+below it did. Measured and re-pointed, each new line read and carrying the fact its anchor names:
+`:619`→`:680` (`create table if not exists kg_evidence (`), `:624`→`:685` (`document_id uuid not null
+references stack_documents(id) on delete cascade,`), `:640`→`:701` (`or (char_start is not null …
+char_end > char_start))`), `:703`→`:764` (`alter table stack_documents add column if not exists
+superseded_at timestamptz;`), `:708`→`:769` (`alter table ontology_relationships add column if not
+exists superseded_reason text;`), `:713`→`:774` and `:714`→`:775` (`idx_docs_current` /
+`idx_rels_current`). The served citations moved with them: `619-640`→`680-701` and `624`→`685` in
+`core/health/staleness.ts` and `core/health/report.ts`, `703-708`→`764-769`, `713-714`→`774-775` in
+both, and `tableOf(624)`→`tableOf(685)` plus the 7 anchors in `served-prose-citations.test.ts`. A
+word-level diff of all five files after the change is EMPTY once the citation numbers are normalized,
+which is how "digits only" is a measurement and not a promise.
+
+**The anti-tautology copies, and why this had to be a paired act.** Re-pointing a served string broke
+9 tests in TWO files, and every one of them was the pin doing its job: this repository copies each
+served string VERBATIM into its tests precisely so that editing the string without editing the copy
+fails. So `core/health/staleness.test.ts` (`PINNED_REASON`, the `toContain("document_id,
+db/schema.sql:…")` clause, `DESIGNATION_CITATION`, `CURRENT_ROW_INDEXES`, two doc citations),
+`core/health/report-scope-truth.test.ts` (`EVIDENCE_CITATION`, the clause pin, `DESIGNATION_CITATION`,
+the `619-641` partial copy, three doc citations) and `routes/stack-graph-health.test.ts`
+(`PINNED_SCOPE_STATEMENT`) were re-pointed in the SAME act, digits only. The pins were NOT made to
+read the module constant: a pin that reads the constant agrees with any edit and is worth nothing,
+which is exactly what the copies exist to prevent.
+
+**Gate-coverage finding, recorded so it is not re-learned.** `routes/stack-graph-health.test.ts` is in
+NONE of this feature's seven gate commands — gate 1 runs `src/core/`, gate 2 runs `src/routes/ingest/`
+— so it held a stale verbatim copy of `HEALTH_SCOPE_STATEMENT` and stayed invisible until it was run
+by name. It is now green (7/7) and was proven that way explicitly, but the gap is real: a served
+string's pins are spread across `src/core/health/` and `src/routes/`, and no single gate covers both.
+The next task that re-points a served string must run the route suites too.
+
+**Handed to T9 (measured, NOT edited here).** `core/lint/axis-identity.ts`'s `DUPLICATE_ENTITY_REASON`
+cites four lines that were ALREADY stale at the branch base, so this is not T3's shift:
+`db/schema.sql:519-521` (homonym comment) → `526-528`; `:524-525` (`unique_identity_per_stack`) →
+`531-532`; `:550-559` (the `lower(btrim(name))`-when-empty derivation) → `607-608`, and at base
+`:550-559` was the polarity/modality add-column block with the derivation ~35 lines further down;
+`:572-574` (the `fill_identity_key` trigger) → `626-627`, and at base `:572-574` was
+`unique_edge_identity_per_stack` with the trigger ~30 lines further down. It is additionally
+INCOMPLETE because the trigger is now `before insert` only: an UPDATE that clears the key is refused
+by the `identity_key_is_fixed` guard instead of filled, so "whenever a writer leaves it empty" needs
+to become "whenever an INSERT leaves it empty". No gate covers those citations; their only pin is the
+verbatim copy in `core/lint/duplicate-entity-axis.test.ts`, whose header requires the pair to be
+edited as one act — a fourth file this task's surfaces did not include, so BOTH are untouched.
+One more pre-existing stale citation, found while mapping and left alone because it is outside the
+re-point map the Lead supplied: `db/schema.sql:605` for the `candidate_kind` CHECK, in
+`core/health/staleness.ts:12` (as a bare `:605`) and `core/health/report-scope-truth.test.ts:12`.
+That CHECK is `constraint valid_evidence_candidate_kind …` at `:697` now — verified, reported, not
+guessed into either file.
+
+Gates on the final tree, every one run and quoted: `vitest run …/core/` → **181 files, 1413 tests,
+0 failed** (the run that was `2 failed | 179 passed`); `vitest run …/routes/ingest/` → 37 files, 177
+tests green; `vitest run …/routes/stack-graph-health.test.ts` by name → 7/7 green; `tsc --noEmit` exit
+0; `typecheck:kg` exit 1 with EXACTLY the two inherited foundation diagnostics
+(`event-store.ts:452`, `replay.ts:200`); `typecheck:tests` red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts`; `lint` ratchet 2477 files, no regression;
+`fallow:ci` against `d5173379` pass (0 dead-code, 0 complexity, 0 duplication introduced), with L3's
+standing caveat that `--changed-since` reads git and this task's six new kg-events files are still
+UNTRACKED. My independent anchor checker over the final tree reports `anchors=31 stale=0`.
+
+L11. **T5 verified by the independent verifier with no blocker, plus the one probe it asked for: the
+seed read now has an observer** (S6, S8). Nothing was committed; the only file this round added is
+`kg-events/emitter-versions.test.ts`, and the emitter was not touched to make it pass.
+
+**The verifier's verdict.** No blocker, and eight claims confirmed independently: no statement was
+removed from `document-consolidation.ts`; no read path reads `graph_events`; the mapping holds when the
+PUBLIC path is driven (not the emitter); one rolled-back transaction leaves an identical digest for
+both the rows and the log; the loser of a race gets the typed `ConcurrencyError`; the seed read was
+measured continuing a stream `1,2` then `3` in a NEW transaction; the citation repairs are digits-only
+by a word-level diff; and the forget path stays silent. It also checked the one thing I could not
+argue from the outside — that the projector is NOT order-dominated by the write path's
+`DocumentAttached`-before-`NodeCorroborated` order — and confirmed it is not.
+
+**The gap the verifier found, and the probe that closes it.** Every case this feature had pinned
+stream versions INSIDE one ingestion, where the emitter's in-memory map answers every version after
+the first. Delete the seed read and ALL of them stay green. `emitter-versions.test.ts` adds exactly
+three cases over the existing `shadow-emission-harness.ts`, each comparing WHOLE
+`[eventType, streamKind, streamKey, streamVersion]` tuples so a wrong version on the right event type
+(and the right version on the wrong stream) cannot pass:
+1. two events on one stream in ONE transaction are `1` then `2`;
+2. a stream committed at `1..2` continues at `3` in a NEW transaction — the seed read, and the case
+   that catches a per-transaction map seeded from `1` instead of the log;
+3. two streams seeded in one transaction interleave as `[1,1,2,2]`, which pins that the map is keyed
+   by STREAM and not by position.
+
+**The mutation, which is the only honest RED available here.** The behaviour already existed, so there
+was no new-behaviour RED to invent; the meaningful one is the mutant. `seededVersion`'s
+`return rows[0]?.next_version ?? 1;` was replaced with `return 1;` — a map seeded from 1 — and the
+three cases ran: `Tests 1 failed | 2 passed (3)`, the failure being exactly case 2 and exacting the
+seed: `EventAppendError: stream "["alpha"]" is at version 1 where the next event must be version 3; a
+stream is a sequence, so a version is never skipped or repeated` (`expectedVersion: 3`,
+`actualVersion: 1`). Cases 1 and 3 stayed GREEN under the mutant, which is the measurement that makes
+this file necessary rather than decorative: inside one transaction the map alone is enough, so only
+the cross-transaction case can see the seed. The file was restored from a byte copy and verified:
+sha256 `561484f6…0ff2c84` before and after, zero `MUTATION` markers left, line 135 back to
+`return rows[0]?.next_version ?? 1;`, and the probe green again 3/3.
+
+**Two advisories the verifier raised, recorded for T6 and T9 rather than fixed here.**
+1. **The `real`-vs-float64 confidence trap, for T6's `EXCEPT`.** `ontology_entities.confidence` and
+   `ontology_relationships.confidence` are `real` (float4), while the fold's confidence arithmetic is
+   float64. Measured: a stored `0.44999998807907104` reads back as `0.45` folded, so a shadow diff
+   that compares raw doubles will be RED for a non-defect. T6 must round the compared confidence to
+   the column's own precision (or cast the fold's value through `real`) and say so — otherwise the
+   acceptance criterion reports a projection that is correct as broken.
+2. **A raw `23505` a realistic concurrent ingest still hits, unchanged by this unit.** Two ingests of
+   one identity race on `unique_identity_per_stack` BEFORE any event is appended, so the loser fails
+   with the driver's own `23505` on `ontology_entities` rather than with `ConcurrencyError`. That is
+   the pre-existing write path, not something T5 introduced or fixed: the typed `ConcurrencyError` is
+   real but NARROW — it covers a race on a stream version, not the entity-row uniqueness race that
+   dominates real concurrency. T9's record must not describe the typed error as the general outcome of
+   a concurrent ingest.
+
+Gates, quoted from the final tree: `vitest run …/kg-events/` → **8 files, 121 tests, all green**
+(118 before this file, 3 new); `vitest run …/core/` → **182 files, 1416 tests, 0 failed**; `lint` →
+`2478 files scanned; 550 baseline violations in 392 files across 417 rule/file entries; no
+regression`.

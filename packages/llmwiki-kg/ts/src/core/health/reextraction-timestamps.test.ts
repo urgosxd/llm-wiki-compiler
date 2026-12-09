@@ -113,9 +113,12 @@ async function stampsOf(stackId: string): Promise<{ entities: EntityStamps[]; ed
 /**
  * Register one document against the Stack and consolidate both kinds over it.
  *
- * A pass runs on its own connection, so its statements commit in their own transactions and
- * `now()` advances between passes. Two passes inside one transaction would share a single
- * transaction timestamp and could not answer the question.
+ * A pass runs in ONE transaction of its own, and the passes stay separate transactions, which is
+ * what makes `now()` one instant for the whole pass and still advance between passes. The three
+ * writes are handed the transaction rather than the pooled handle because that is what their
+ * contract says (`tx - Transaction carrying the write`) and because the tenant binding they rely on
+ * — `set_config('app.stack_id', ..., true)` — is transaction-local: on a pooled handle every
+ * statement is its own implicit transaction, so the binding is gone before the next statement runs.
  *
  * @param stackId - The Stack to consolidate into.
  * @param source - The source identity; the same value across passes for one document.
@@ -125,15 +128,17 @@ async function stampsOf(stackId: string): Promise<{ entities: EntityStamps[]; ed
 async function runPass(stackId: string, source: string, body: string): Promise<PassResult> {
   const documentId = await withClient(freshDatabaseUrl(), async (client) => {
     const db = createDatabase(client);
-    const registered = await registerDocumentRow(db, {
-      stackId,
-      source,
-      body,
-      title: `${source}.md`,
+    return await db.transaction(async (tx) => {
+      const registered = await registerDocumentRow(tx, {
+        stackId,
+        source,
+        body,
+        title: `${source}.md`,
+      });
+      const nameToId = await consolidateEntityRows(tx, stackId, registered, ENTITIES);
+      await consolidateRelationshipRows(tx, stackId, EDGES, nameToId);
+      return registered;
     });
-    const nameToId = await consolidateEntityRows(db, stackId, registered, ENTITIES);
-    await consolidateRelationshipRows(db, stackId, EDGES, nameToId);
-    return registered;
   });
   const stored = await stampsOf(stackId);
   return { documentId, ...stored };

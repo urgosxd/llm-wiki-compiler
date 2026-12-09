@@ -5,22 +5,23 @@
  *
  * ## Why a barrel, and what a consumer should and should not need
  *
- * The next slices are emitters (T5) and the shadow projection with its diff (T6). Both have to agree
- * with this module about three facts — the event names, the stream derivation and the merge rules —
- * and a consumer that named the five interior modules individually would be free to take one of them
- * from somewhere else later. So the surface is published here and the module layout behind it stays
- * an implementation detail: `vocabulary.ts` (what a fact is), `streams.ts` (whose fact it is),
- * `envelope.ts` (how it is written), `state.ts` + `folds.ts` + `merges.ts` (what a fold does with
- * it), `canonical.ts` (how it is compared).
+ * The emitter (T5) and the shadow projection with its diff (T6) both have to agree with this module
+ * about three facts — the event names, the stream derivation and the merge rules — and a consumer
+ * that named the five interior modules individually would be free to take one of them from somewhere
+ * else later. So the surface is published here and the module layout behind it stays an
+ * implementation detail: `vocabulary.ts` (what a fact is), `streams.ts` (whose fact it is),
+ * `envelope.ts` (how it is written), `emissions.ts` (which payload one write states), `emitter.ts`
+ * (the version and the append), `state.ts` + `folds.ts` + `merges.ts` (what a fold does with it),
+ * `canonical.ts` (how it is compared).
  *
  * ## What is deliberately absent
  *
- * No `append` and no database handle: `createEventStore` owns the transaction and the tenant, and
- * this projection is a pure fold of what that store already holds. No mutation of a projection by a
- * command either — S13's "exactly one writer per projection" is enforced by the flip (T7), not by a
- * type here. And the rule helpers in `merges.ts` stay unpublished on purpose: a caller that could
- * merge a fact itself could bypass the fold, and the fold is the only place S5 allows the merge to
- * live. The rules are observable through `apply`, which is how they are tested.
+ * No projection mutation: `createKgEmitter` appends a fact and nothing else, the fold is a pure
+ * `(state, event)` step, and the write path still owns its own tables until the flip (T7) — S13's
+ * "exactly one writer per projection" is enforced there, not by a type here. And the rule helpers in
+ * `merges.ts` stay unpublished on purpose: a caller that could merge a fact itself could bypass the
+ * fold, and the fold is the only place S5 allows the merge to live. The rules are observable through
+ * `apply`, which is how they are tested.
  */
 export { ACCEPTED_CLASS, rejectedClass } from "./vocabulary.js";
 export type {
@@ -47,6 +48,34 @@ export { edgeIdentityOf, edgeKeyOf, nodeKeyOf, streamOf, streamOfSubject } from 
 export type { KgStream } from "./streams.js";
 
 export { kgEnvelope } from "./envelope.js";
+
+export { createKgEmitter } from "./emitter.js";
+export type { KgEmitter, KgEmitterOptions } from "./emitter.js";
+
+export {
+  decidedClass,
+  edgeAttachment,
+  edgeCorroboration,
+  edgeDeclaration,
+  nodeAttachment,
+  nodeCorroboration,
+  nodeDeclaration,
+  nodeVerdict,
+} from "./emissions.js";
+export type {
+  AssertedClassFacts,
+  AssertedEdgeFacts,
+  AssertedNodeFacts,
+} from "./emissions.js";
+
+export {
+  declaredIdentityKey,
+  endpointKeys,
+  incomingIdentityKey,
+  stateEdge,
+  stateEntity,
+} from "./consolidation-emissions.js";
+export type { StoredIdentity } from "./consolidation-emissions.js";
 
 export { initialKgState } from "./state.js";
 export type { KgEdgeState, KgGraphState, KgNodeState } from "./state.js";

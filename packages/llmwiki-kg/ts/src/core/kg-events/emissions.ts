@@ -1,0 +1,234 @@
+/**
+ * @file packages/llmwiki-kg/ts/src/core/kg-events/emissions.ts
+ * @description The payloads the write path states: one pure function per fact, taking the values the
+ * consolidation statement bound and nothing else.
+ *
+ * ## Why this module is pure, and why it lives beside the vocabulary
+ *
+ * An emission is a READING of what a write decided, so it must not be free to decide anything: the
+ * merge rules are `merges.ts`, applied by the fold, and the class is the value the statement bound.
+ * Keeping the builders free of a database handle and of the write path's types is what makes that
+ * checkable — the parity suite can only observe that the payload says what the row says, never that
+ * it agrees with a decision taken here.
+ *
+ * ## The two readings that look like detail and are not
+ *
+ * 1. **An ABSENT classification is `accepted`, not "unknown".** Every statement in
+ *    `document-consolidation.ts` binds `ontologyVerdict ?? "accepted"`, so all three class columns
+ *    move on EVERY write. A writer that classifies nothing therefore states an acceptance, and a
+ *    stored refusal it touches is upgraded by `ACCEPTED_WINS_SET` exactly as a stated acceptance
+ *    would upgrade it (R5). If absence meant "no class" here, the log and the table would disagree
+ *    the first time a non-classifying caller followed a refusing one — with no error anywhere, only
+ *    a different class.
+ * 2. **A refusal with no reason states no verdict event.** `ontology_rejection_reason_requires_rejected`
+ *    refuses such a row, so the INSERT or UPDATE aborts and nothing lands: emitting a verdict for it
+ *    would record a fact the transaction then rolls back. The projection write is left to refuse it,
+ *    which is the fail-closed behaviour S8 asks for.
+ *
+ * ## What is deliberately absent
+ *
+ * No `NodeRenamed`, no `NodeRetired`, no `EdgeRetired`: this write path never renames and never
+ * retires (the forget path DELETES rows, which the vocabulary cannot express as a retirement — see
+ * T5's Log entry). An emitter that could state one of those here would be inventing facts the
+ * write path did not decide.
+ */
+import type { RejectionReason } from "../ontology.js";
+import type { OntologyVerdict } from "../../schema.js";
+import { ACCEPTED_CLASS } from "./vocabulary.js";
+import type {
+  DocumentAttachedPayload,
+  EdgeClaim,
+  EdgeCorroboratedPayload,
+  EdgeDeclaredPayload,
+  JsonValue,
+  KgClass,
+  NodeCorroboratedPayload,
+  NodeDeclaredPayload,
+  NodeTypeClassifiedPayload,
+  NodeTypeRejectedPayload,
+} from "./vocabulary.js";
+
+/** The class columns one assertion states, as the classifying caller supplied them. */
+export interface AssertedClassFacts {
+  readonly ontologyVerdict?: OntologyVerdict;
+  readonly ontologyRejectionReason?: RejectionReason;
+  readonly ontologyOffendingType?: string;
+}
+
+/** One asserted node, on the columns the INSERT binds plus its class. */
+export interface AssertedNodeFacts extends AssertedClassFacts {
+  readonly name: string;
+  readonly type: string;
+  /** `null` is the NULL column; `""` is a document that stated no description. */
+  readonly description: string | null;
+  readonly confidence: number;
+}
+
+/** One asserted edge, on the columns the upsert binds plus its class. */
+export interface AssertedEdgeFacts extends AssertedClassFacts {
+  readonly type: string;
+  /** The verb as the document wrote it; absent means the folded label is all that is known. */
+  readonly predicate?: string;
+  readonly description: string | null;
+  readonly confidence: number;
+}
+
+/** The properties the consolidation INSERT never binds, so the row carries `{}`. */
+const NO_PROPERTIES: Readonly<Record<string, JsonValue>> = {};
+
+/**
+ * The class an assertion carries, as the row stores it.
+ *
+ * @param asserted - The class the caller supplied, if it supplied one.
+ * @returns The three columns the statement writes.
+ */
+export function decidedClass(asserted: AssertedClassFacts): KgClass {
+  if (asserted.ontologyVerdict !== "rejected") return ACCEPTED_CLASS;
+  return {
+    verdict: "rejected",
+    reason: asserted.ontologyRejectionReason ?? null,
+    offending: asserted.ontologyOffendingType ?? null,
+  };
+}
+
+/**
+ * `NodeDeclared` for one INSERT.
+ *
+ * @param asserted - The node the document asserted.
+ * @param identityKey - The key the row is fixed at (S4), stated and never recalculated.
+ * @param documentId - The document that stated it.
+ * @returns The declaration.
+ */
+export function nodeDeclaration(
+  asserted: AssertedNodeFacts,
+  identityKey: string,
+  documentId: string,
+): NodeDeclaredPayload {
+  return {
+    eventType: "NodeDeclared",
+    identityKey,
+    name: asserted.name,
+    type: asserted.type,
+    description: asserted.description,
+    confidence: asserted.confidence,
+    properties: NO_PROPERTIES,
+    documentId,
+    class: decidedClass(asserted),
+  };
+}
+
+/**
+ * `NodeCorroborated` for one NEW contribution to an existing node.
+ *
+ * @param asserted - The node the corroborating document asserted.
+ * @param identityKey - The identity the contribution belongs to.
+ * @param documentId - The document that stated it.
+ * @returns The corroboration, carrying the INCOMING confidence and the description candidate.
+ */
+export function nodeCorroboration(
+  asserted: AssertedNodeFacts,
+  identityKey: string,
+  documentId: string,
+): NodeCorroboratedPayload {
+  return {
+    eventType: "NodeCorroborated",
+    identityKey,
+    confidence: asserted.confidence,
+    description: asserted.description,
+    documentId,
+  };
+}
+
+/**
+ * The verdict event one node write states, or `undefined` when the row can never land.
+ *
+ * @param asserted - The node, with the class its caller decided.
+ * @param identityKey - The node's domain identity.
+ * @returns The admission, the refusal, or `undefined` for a refusal that states no reason.
+ */
+export function nodeVerdict(
+  asserted: AssertedNodeFacts,
+  identityKey: string,
+): NodeTypeClassifiedPayload | NodeTypeRejectedPayload | undefined {
+  if (asserted.ontologyVerdict !== "rejected") {
+    return { eventType: "NodeTypeClassified", identityKey, type: asserted.type };
+  }
+  const reason = asserted.ontologyRejectionReason;
+  if (reason === undefined) return undefined;
+  return { eventType: "NodeTypeRejected", identityKey, type: asserted.type, reason };
+}
+
+/**
+ * `EdgeDeclared` for one edge slot that was free.
+ *
+ * @param asserted - The edge the document asserted.
+ * @param claim - The five components that identify the edge, in DOMAIN identity keys.
+ * @param identityKey - The predicate-derived key the row stores.
+ * @param documentId - The document that stated it.
+ * @returns The declaration, with the class the INSERT bound.
+ */
+export function edgeDeclaration(
+  asserted: AssertedEdgeFacts,
+  claim: EdgeClaim,
+  identityKey: string,
+  documentId: string,
+): EdgeDeclaredPayload {
+  return {
+    eventType: "EdgeDeclared",
+    ...claim,
+    predicate: asserted.predicate ?? asserted.type,
+    identityKey,
+    description: asserted.description,
+    confidence: asserted.confidence,
+    documentId,
+    class: decidedClass(asserted),
+  };
+}
+
+/**
+ * `EdgeCorroborated` for an assertion that landed on an already-declared slot.
+ *
+ * No predicate and no identity key: R6 is that the FIRST predicate survives a collision, so this
+ * payload has no field in which a later assertion could rewrite one.
+ *
+ * @param asserted - The edge the document asserted.
+ * @param claim - The five components that identify the edge.
+ * @param documentId - The document that stated it.
+ * @returns The corroboration, with the class this assertion carries.
+ */
+export function edgeCorroboration(
+  asserted: AssertedEdgeFacts,
+  claim: EdgeClaim,
+  documentId: string,
+): EdgeCorroboratedPayload {
+  return {
+    eventType: "EdgeCorroborated",
+    ...claim,
+    confidence: asserted.confidence,
+    description: asserted.description,
+    documentId,
+    class: decidedClass(asserted),
+  };
+}
+
+/**
+ * `DocumentAttached` for a node.
+ *
+ * @param identityKey - The node's domain identity.
+ * @param documentId - The document that is a source of it.
+ * @returns The attribution.
+ */
+export function nodeAttachment(identityKey: string, documentId: string): DocumentAttachedPayload {
+  return { eventType: "DocumentAttached", subject: { kind: "node", identityKey }, documentId };
+}
+
+/**
+ * `DocumentAttached` for an edge.
+ *
+ * @param claim - The five components that identify the edge.
+ * @param documentId - The document that is a source of it.
+ * @returns The attribution.
+ */
+export function edgeAttachment(claim: EdgeClaim, documentId: string): DocumentAttachedPayload {
+  return { eventType: "DocumentAttached", subject: { kind: "edge", identity: claim }, documentId };
+}
