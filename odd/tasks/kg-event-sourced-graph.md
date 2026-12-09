@@ -64,6 +64,27 @@ S18. Binding rule 10, verbatim:
 S19. Binding rule 11, verbatim:
 > Report with evidence only: quote real command output, name which S# each task covered, and say plainly what you did not run or could not verify. Never claim a check you did not observe. If a phase cannot meet its criterion, stop and report rather than redefining the criterion.
 
+S20. Vocabulary extension, ruled by the Manager, verbatim:
+> DECISION: extend the vocabulary. The exclusion option is REJECTED, permanently.
+>
+> Why, and it is the same principle I applied to the wiki feature hours ago: a projection that is not authoritative for half its writers is not a projection, it is a partial transcript with a green next to it. Excluding five writers would mean the log tells the truth about some facts and silence about others, and no reader could tell which is which from the log alone. I rejected a scoped criterion for the wiki and I am not accepting one here.
+>
+> The inventory you found is the real scope of "one writer", and one of its members is disqualifying by design, not by taste: source-forget DELETEs. Under an append-only log a deletion that leaves no trace cannot be replayed, so that writer cannot coexist with the criterion at all. It must become a fact.
+>
+> Two rules for this extension:
+> - This is a spec change, so it is recorded as such: append the new S# to the feature document with a Log entry stating that the vocabulary was extended because one writer deletes and four state facts the original nine kinds cannot express, and that the manager ruled the extension rather than excluding the writers. Do not rewrite S1-S19.
+> - Forget is a fact about validity, never erasure. Nothing in this feature may hard-delete a node, an edge, an attribution row or an event.
+
+S20a. The vocabulary is extended, not narrowed: every writer of `ontology_entities` / `ontology_relationships` must state its fact, and no writer may be excluded from the projection to make the criterion reachable.
+
+S20b. **S7 is unchanged.** The shadow diff must be empty across ALL five writers once they emit. A diff that is empty only over a subset is not S7 met.
+
+S20c. **Forget is a fact about validity, never erasure.** No statement in this feature may hard-delete a node, an edge, an attribution row or an event.
+
+S20d. A new event kind is minted only where the fact genuinely differs from every existing kind; a fact that an existing kind already states reuses that kind rather than gaining a synonym.
+
+S20e. `packages/foundation/src/graph-events/` is out of bounds: if a gate can only pass by changing it, STOP and report to the Manager (`typecheck:kg`'s two red diagnostics are the Manager's to fix on `main`).
+
 ## Tasks
 
 | ID | Specs | Route | Work | Commit |
@@ -74,9 +95,12 @@ S19. Binding rule 11, verbatim:
 | T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | 13738558 (done: all 16 pinned cases fold to their expectation, R1-R6 each red under a naive fold, replay byte-identical and version-idempotent — L7; the one `typecheck:kg` diagnostic this feature introduced is fixed, the gate is now per-task — L8) |
 | T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | 139e0fe2 (done: emission landed and 19 new cases green, `kg-events/` 121/121, gate 1 is 182 files / 1416 tests / 0 failed, and the independent verifier returned NO BLOCKER with all eight claims confirmed; its one requested probe — the seed read across a committed stream — is added and mutation-pinned; two advisories handed to T6/T9 — L9-L11) |
 | T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | 06f3095b (done: `EXCEPT` 0/0 on all four B2 surfaces and replay-twice byte-identical over a 48-event corpus in `pg_temp`, with the comparator proven able to fail per surface and no production file touched — L12) |
-| T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | blocked — no commit (S13's one writer against four other writers whose facts S3's vocabulary cannot state: a source-less description, source-less backfeed corroboration, a hard DELETE, and the classification columns no event carries) |
-| T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows the flip, and is not blocked on a vocabulary decision) |
+| T7 | S6, S9, S13, S15 | Writer | The flip: commands emit, the projector is the only writer, the old write path is deleted. Gated on T6's evidence being in this document's Log | superseded by T12 (S20 ruling, L16) — blocked state closed; the work is T12 |
+| T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows T12, and is not blocked on a vocabulary decision) |
 | T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | this commit (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
+| T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | pending |
+| T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers | pending |
+| T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 
 ## Boundaries
 
@@ -95,6 +119,13 @@ retirement emitted there would state a fact that is not what happened. Every oth
 yet, so it is outside the population and named as a follow-up. A diff over a corpus those paths
 also wrote would be red for a reason the log never claimed to answer, and that is stated here
 instead of being discovered as a failure.
+
+B1 (amended by S20b, L16). **The population is every writer; the list above is its census, not the
+limit of the criterion.** S20b governs this Boundary: the population is every writer of
+`ontology_entities` / `ontology_relationships`, and B1's list is the census of them rather than the
+scope of `EXCEPT` — so `forgetDocumentRows` / `core/source-forget.ts` is INSIDE the population now
+that S20c makes the forget a fact instead of a DELETE, and a diff that is empty only over the
+document-extraction path is not S7 met.
 
 B2. **The compared surface is the identity the log can derive, not the row's uuid.** `id` is
 database-owned and cannot be rebuilt, which is exactly why the second acceptance criterion
@@ -1021,3 +1052,52 @@ flip table omits `updated_at` from its column list: cosmetic, and the row's clai
 **The feature head before this close-out is `06f3095b`, and this entry's commit is `this commit`.**
 L14's closing sentence ("T9's row stays `pending close-out`") described the tree at that moment and is
 superseded here; the row now reads `this commit`.
+
+L16. **The vocabulary is extended by the Manager's ruling, so S20 is appended, T7 is superseded by T12,
+and B1's population becomes every writer** (S20a-S20e; S7 unchanged; S1-S19 not rewritten). Docs only:
+this entry, S20, three appended task rows, the T7 and T8 Commit cells and one B1 amendment paragraph.
+No source, no
+test, no `docs/`, no baseline and no earlier Spec line was touched — `git diff` removes exactly the two
+task rows edited in place and no line at all from `## Specs`, which is quoted in the handoff.
+
+**The ruling, as the reason for the change.** The vocabulary was extended because one writer deletes and
+four state facts the original nine kinds cannot express, and the Manager ruled the extension rather than
+excluding the writers; the exclusion option is REJECTED, permanently, on the principle that a projection
+which is not authoritative for half its writers is not a projection but a partial transcript with a green
+next to it. The ruling is quoted verbatim as S20 above, and the requirements it binds are S20a-S20e in
+this document's own voice.
+
+**The measured inventory that forced it** (L12/L13; the five writers of the two tables):
+
+- `core/document-consolidation.ts` — emits today, and is the tree's only emitter.
+- `core/consolidation.ts` — backfeed: insert plus update of `confidence`, `description`, `verified`,
+  `last_seen_at`, `updated_at`, with no document in scope.
+- `routes/ingest/persist-classification.ts` — the classification columns, and NO verdict column
+  (L14's blocker, measured as `verdict-writers.test.ts` case (d)).
+- `routes/synthesize/description.ts` — `set description, updated_at`: a source-less description.
+- `core/source-forget.ts` — `delete from ontology_entities` / `ontology_relationships`.
+
+**What that inventory means for the boundary.** Excluding these writers is now permanently rejected, so
+B1's population statement is superseded in scope by S20b: the population is every writer, and B1's list is
+the census of them rather than the limit of the criterion. The alarm L14 added must therefore fire before
+the flip can walk past it — `kg-events/shadow-diff-boundary.test.ts` (green today, `empty=false`,
+`nodes.logNotInTable=2` after a forget) must go RED before the flip can excuse the boundary — and when the
+log carries the forget and the other three writers the boundary must DISAPPEAR, not move. A boundary that
+relocates itself writer by writer is the scoped criterion the Manager rejected.
+
+**What did not change.** S7 is unchanged: the diff must be empty across ALL five writers once they emit,
+and a diff that is empty only over a subset is not S7 met. S1-S19 are not rewritten — not one line of them
+changed, and `git diff` is quoted as the proof rather than offered as a promise. `packages/foundation/`
+stays untouched: its two `typecheck:kg` diagnostics (`event-store.ts:452`, `replay.ts:200`) are the
+Manager's own fix on `main`, and a task that could only pass a gate by changing that package stops and
+reports (S15, S20e).
+
+**Rows.** T7 reads `superseded by T12 (S20 ruling, L16) — blocked state closed; the work is T12`, with no
+SHA, because its work did not happen as T7. T8 keeps `pending — ordering` and now says S6's phase 4
+follows T12. T10, T11 and T12 are appended: the writer inventory closure, forget-as-fact, and the flip
+that S20 unblocks.
+
+**TDD: not applicable, and stated rather than routed around.** This entry changes no behaviour, adds no
+assertion and touches no test: it is a Spec append plus three task rows plus a Boundary amendment, and
+inventing a RED for it would be lifecycle theatre. Nothing was committed; the head stays `0638d341` and
+this document is the only changed file.
