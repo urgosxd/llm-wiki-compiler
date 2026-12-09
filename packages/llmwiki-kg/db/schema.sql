@@ -430,6 +430,13 @@ alter table ontology_relationships add column if not exists ontology_offending_t
 -- `classified` with `support_state = 'uncertain'` -- never `supported`, which would
 -- fabricate a judgement. `verified`, `confidence`, `properties`, `source_kind` and
 -- `pipeline` are read but never written here.
+--
+-- These UPDATEs are the ONE place this file writes an identity key, and they must stay ABOVE
+-- the `identity_key_is_fixed` guard further down: the guard refuses every UPDATE that changes a
+-- key, and it is created after them on purpose, so the backfill of a database that predates the
+-- column is not refused by the rule the backfill itself established. On a database that already
+-- has the column they match NO rows (`identity_key` is NOT NULL, and `unique_identity_per_stack`
+-- leaves nothing for the collision pair to find), which is what keeps a second pass a no-op.
 update ontology_entities set identity_key = lower(name) where identity_key is null;
 update ontology_relationships set predicate = type where predicate is null;
 update ontology_relationships set identity_key = lower(predicate) where identity_key is null;
@@ -571,12 +578,27 @@ alter table ontology_relationships drop constraint if exists unique_edge_identit
 alter table ontology_relationships add constraint unique_edge_identity_per_stack
     unique nulls not distinct (stack_id, from_entity_id, to_entity_id, identity_key, polarity, modality);
 
--- `identity_key` is NOT NULL so no row can exist without an identity, but every INSERT
--- in this repository lists its columns and does not name it. These triggers derive the
--- key the backfill used, and only when the caller supplied none: a pipeline that
--- computes an identity (alias, mention, canonical entity) always wins. They also fill
--- `proposed_type` / `predicate` when absent, because for a writer that predates the
--- classifier the stored `type` IS the proposal and the original predicate, and
+-- `identity_key` is NOT NULL so no row can exist without an identity, and it is DERIVED ONCE:
+-- at declaration of the row, never from a value that can move afterwards.
+--
+-- ## Why the derivation is no longer the trigger's to perform on UPDATE
+--
+-- These triggers used to fire `on update of name, identity_key` as well, and to write
+-- `lower(btrim(name))` whenever the key was null or blank. That made identity a function of the
+-- CURRENT spelling: one ordinary statement -- `set name = ..., identity_key = null` -- rewrote the
+-- key from the new name while the row kept its `id`, so the same subject silently changed what it
+-- IS. Nothing in the graph looked wrong, and it is fatal to the feature that makes `graph_events`
+-- the source of truth, because a stream key IS the identity: that write forks the subject's history
+-- in two, filing everything after it under a stream nobody had appended to.
+--
+-- So the trigger fires on INSERT only. On the command path the key is supplied by
+-- `deriveIdentityKey` (`ts/src/core/identity/key.ts`), which writes the same `lower(btrim(name))`
+-- byte for byte; the trigger stays for the callers that list their columns and do not name the key
+-- -- every INSERT in this repository, the backfeed insert, and the test fixtures that seed rows
+-- directly -- so no writer loses its identity by omission.
+--
+-- The triggers also fill `proposed_type` / `predicate` when absent, because for a writer that
+-- predates the classifier the stored `type` IS the proposal and the original predicate, and
 -- `predicate` is immutable so a later normalization must not erase what was asserted.
 create or replace function kg_entity_identity_key() returns trigger
 language plpgsql as $$
@@ -601,11 +623,50 @@ end
 $$;
 
 drop trigger if exists fill_identity_key on ontology_entities;
-create trigger fill_identity_key before insert or update of name, identity_key
+create trigger fill_identity_key before insert
     on ontology_entities for each row execute function kg_entity_identity_key();
 drop trigger if exists fill_identity_key on ontology_relationships;
-create trigger fill_identity_key before insert or update of type, predicate, identity_key
+create trigger fill_identity_key before insert
     on ontology_relationships for each row execute function kg_relationship_identity_key();
+
+-- ## The guard: an identity key is fixed at declaration
+--
+-- With derivation gone from UPDATE, a writer that clears the key on the way to a rename would be
+-- refused by `not null` and derive nothing -- but that is a constraint's accident, not a rule, and
+-- a writer that reached it would learn only that the column cannot be null. The identity is fixed at
+-- DECLARATION, so the rule is stated: an UPDATE may not change `identity_key`, and the refusal
+-- names the rule so the writer is told it cannot rather than left to guess. Silently keeping the
+-- old key would be worse still: the writer would believe it renamed an identity.
+--
+-- The predicate is `is distinct from`, deliberately exact. Plenty of writers in this repository set
+-- the whole row, key included, to the value it already holds (`do update set` fragments, the
+-- reclassify path, the test fixtures that rewrite a row); refusing those would turn the guard into
+-- something every writer has to work around. Only an actual CHANGE is refused.
+--
+-- `before update of identity_key` rather than a plain `before update`: the guard then fires exactly
+-- on the statements that write the column, and a confidence bump or a `retired_at` mark -- both hot
+-- paths -- pays nothing. That is complete rather than merely cheap, because a value can only move if
+-- the statement names the column: the two triggers above are INSERT-only now, and no other function
+-- in this file assigns `new.identity_key`.
+create or replace function kg_identity_key_is_fixed() returns trigger
+language plpgsql as $$
+begin
+    if new.identity_key is distinct from old.identity_key then
+        raise exception 'refusing to change identity_key on %: identity is fixed at declaration, '
+            'so the key for row % stays % and does not become %; declare a new identity instead of '
+            'rewriting this one, which would fork the subject''s event stream',
+            tg_table_name, old.id, old.identity_key, new.identity_key;
+    end if;
+    return new;
+end
+$$;
+
+drop trigger if exists identity_key_is_fixed on ontology_entities;
+create trigger identity_key_is_fixed before update of identity_key
+    on ontology_entities for each row execute function kg_identity_key_is_fixed();
+drop trigger if exists identity_key_is_fixed on ontology_relationships;
+create trigger identity_key_is_fixed before update of identity_key
+    on ontology_relationships for each row execute function kg_identity_key_is_fixed();
 
 alter table ontology_entities alter column identity_key set not null;
 alter table ontology_relationships alter column identity_key set not null;

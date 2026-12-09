@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 
 import type { DatabaseHandle } from "@repo/foundation";
 import type { Database } from "../db.js";
+import { deriveIdentityKey } from "./identity/key.js";
 import { existingEdge, forceColumnsOf } from "./relationship-edge-slot.js";
 import type { EdgeLookupRow } from "./relationship-edge-slot.js";
 import { retirementClause } from "./retirement-filter.js";
@@ -50,9 +51,9 @@ type EntityLookupRow = {
  *
  * Every field is optional, so a caller that does not classify (the compiler's
  * in-process path) keeps exactly the behaviour it had: no identity key means the
- * lookup stays the `lower(name)` match and the DB trigger derives the stored key,
- * and no classification state means the column stays NULL — which the migration
- * defines as "no decision was ever recorded", not as `pending`.
+ * lookup stays the `lower(name)` match and this module derives the stored key with
+ * {@link deriveIdentityKey}, and no classification state means the column stays NULL —
+ * which the migration defines as "no decision was ever recorded", not as `pending`.
  *
  * `identityKey` is what makes two mentions ONE row (S28, S43): the caller resolves
  * identity first (T5) and this function honours it instead of re-deriving a name.
@@ -65,7 +66,7 @@ type EntityLookupRow = {
 export interface ConsolidationEntity
   extends ExtractedEntity,
     Partial<OntologyClassification> {
-  /** The identity this mention resolved to; absent leaves the trigger to derive it. */
+  /** The identity this mention resolved to; absent or blank is derived from the name here. */
   readonly identityKey?: string;
   /** What the extractor proposed, kept beside the projection label. */
   readonly proposedType?: string;
@@ -280,13 +281,32 @@ async function updateEntity(
 }
 
 /**
+ * The identity key an entity row is INSERTED with (S4).
+ *
+ * `identity_key` is fixed at declaration, so the command layer states it instead of leaving it to a
+ * default: the `fill_identity_key` trigger fires on INSERT only now, and nothing recalculates a key
+ * afterwards. A supplied key is honoured VERBATIM; an absent or blank one is derived here by
+ * {@link deriveIdentityKey}, which is byte-identical to the `lower(btrim(name))` the trigger writes
+ * and to the backfill every existing row got its key from. Blank reads as absent because a blank key
+ * names no identity — which is how the trigger always read it too.
+ *
+ * @param entity - One extracted entity, with the key its caller resolved if it resolved one.
+ * @returns The key the row must carry.
+ */
+function declaredIdentityKey(entity: ConsolidationEntity): string {
+  const supplied = entity.identityKey;
+  return supplied === undefined || supplied.trim() === "" ? deriveIdentityKey({ name: entity.name }) : supplied;
+}
+
+/**
  * Inserts a new entity, populating `extracted_by_model` with the model the
  * extraction actually asked for.
  *
- * The three identity/classification columns are bound as NULL when the caller
- * supplied nothing, which is not a placeholder: the landed triggers fill
- * `proposed_type` from `type` and `identity_key` from `lower(btrim(name))`, and
- * NULL `classification_state` means "no decision was recorded".
+ * `proposed_type` and `classification_state` are bound as NULL when the caller supplied nothing,
+ * which is not a placeholder: the landed trigger fills `proposed_type` from `type`, and NULL
+ * `classification_state` means "no decision was recorded". `identity_key` is never NULL here: it is
+ * stated on every insert through {@link declaredIdentityKey}, because the trigger now fires on
+ * INSERT only and an identity that reached its default would be one nobody declared.
  *
  * The three ONTOLOGY columns are bound here and nowhere else, and never from a
  * default of their own: `ontology_verdict` is the class as the caller decided it,
@@ -315,7 +335,7 @@ async function insertEntity(
       ${stackId}, ${entity.name}, ${entity.type}, ${entity.description},
       ${entity.confidence}, ${extractionModel()},
       ${DOCUMENT_SOURCE_KIND}, ${DOCUMENT_PIPELINE},
-      ${entity.identityKey ?? null}, ${entity.proposedType ?? null},
+      ${declaredIdentityKey(entity)}, ${entity.proposedType ?? null},
       ${entity.classificationState ?? null},
       ${entity.ontologyVerdict ?? "accepted"},
       ${entity.ontologyRejectionReason ?? null},

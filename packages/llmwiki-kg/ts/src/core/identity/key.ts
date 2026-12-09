@@ -15,6 +15,29 @@
  * `lower(btrim(name))`; every key this module emits for a name-only subject is
  * byte-identical to what the trigger would have written.
  *
+ * ## "Exactly" is measured, not asserted — and it is narrower than `String.trim()`
+ *
+ * The first version of this function folded the name with JavaScript's `trim()`, which strips
+ * EVERY Unicode whitespace character, while PostgreSQL's one-argument `btrim()` strips the ASCII
+ * space and nothing else. That is not a cosmetic difference, because the key is what
+ * `unique (stack_id, identity_key)` partitions on: a `\u00a0Acme\u00a0` name would derive `acme`
+ * here and `\u00a0acme\u00a0` in the trigger, so the same subject could take two rows — or, worse,
+ * collide with an `Acme` row already stored, which is a refused ingest rather than a duplicate. The
+ * bare key therefore trims the space and only the space, and `identity-key-parity.test.ts` measures
+ * that against the database for a corpus instead of trusting this paragraph.
+ *
+ * What that parity claim does NOT cover is Unicode CASING at all, where the two sides are different
+ * functions: PostgreSQL's `lower()` is collation-bound and one-to-one, and JavaScript's `toLowerCase()`
+ * applies the Unicode SpecialCasing mappings. The excluded thing is the CLASS, not an unlucky example,
+ * and two members of it are measured on the suite's database (`en_US.utf8`): the Greek final sigma —
+ * `lower('οΣ')` is `οσ` (U+03C3) in the database and `ος` (U+03C2) here — and U+0130, where
+ * `lower('İstanbul')` is `istanbul` and `toLowerCase('İstanbul')` is `i` + U+0307 + `stanbul`, so the
+ * keys differ by a combining mark and by length. Any name whose casing the two runtimes map differently
+ * can therefore derive two different keys, and that is the residual limitation this module states rather
+ * than hides: the trim half, which is the half this repository's writers actually exercise, is exact,
+ * and `identity-key-parity.test.ts` measures it. Closing the casing class means deriving in SQL only —
+ * a schema decision recorded as a follow-up, not a patch here.
+ *
  * ## Reused normalizer, and the one deliberate difference
  *
  * The comparison side reuses `normalizeCatalogName` from
@@ -55,13 +78,25 @@ const CONTEXT_ANCHOR = "ctx:";
 const ID_ANCHOR = "id:";
 
 /**
+ * One or more ASCII SPACES at the start of a name: everything PostgreSQL's `btrim(x)` strips there.
+ *
+ * A literal space in a character class, never `\s` and never `String.trim()`: those also strip the
+ * tab, the newline and the no-break space, which `btrim` keeps. `[ ]` and not `\x20` so the rule
+ * reads as what it is.
+ */
+const LEADING_SPACES = /^ +/u;
+
+/** One or more ASCII SPACES at the END of a name: the other half of `btrim(x)`. */
+const TRAILING_SPACES = / +$/u;
+
+/**
  * The bare, name-only key of a subject, matching the landed trigger and backfill.
  *
  * @param name - The name as spelled.
  * @returns `lower(btrim(name))`, the form `kg_entity_identity_key` would write.
  */
 function storedNameKey(name: string): string {
-  return name.trim().toLowerCase();
+  return name.replace(LEADING_SPACES, "").replace(TRAILING_SPACES, "").toLowerCase();
 }
 
 /**

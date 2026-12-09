@@ -70,7 +70,7 @@ S19. Binding rule 11, verbatim:
 | --- | --- | --- | --- | --- |
 | T1 | S1-S19 | Writer | This document: the header, Specs S1-S19 verbatim, the task rows and the Boundaries section | pending close-out |
 | T2 | S5, S8, S11 | Writer | The merge-rule table as code plus tests that observe EVERY rule through today's write path, before anything is rewritten: `greatest(confidence)` on edges, the description that wins by confidence, the node `+0.05` per new contribution capped at 1.0, the node description-longer-wins rule, `ACCEPTED_WINS_SET` verdict precedence (an acceptance is never downgraded, a stored rejection is upgraded, the first refusal keeps its reason), and the first predicate surviving a collision | pending close-out (done: 16 cases green, 6 rules mutation-pinned — L3) |
-| T3 | S4, S10 | Writer | Identity leaves the trigger: the command layer derives `identity_key`, `NodeDeclared` fixes it, and nothing recalculates it. The test proves a rename keeps the same identity and the same stream, and does not fork it | pending close-out |
+| T3 | S4, S10 | Writer | Identity leaves the trigger: the command layer derives `identity_key`, `NodeDeclared` fixes it, and nothing recalculates it. The test proves a rename keeps the same identity and the same stream, and does not fork it | pending close-out (done: fork refused on both tables, 8/8 green + DB-measured key parity, casing class pinned — L4-L6) |
 | T4 | S2, S3, S5 | Writer | The KG event vocabulary — the nine event types, their payloads and their stream keys — and the pure projector `apply(state, event)` implementing the table T2 pinned, driven in tests by the SAME table, plus a replay-determinism test | pending close-out |
 | T5 | S2, S3, S6, S12 | Writer | Shadow emission: the current write path keeps its SQL and additionally appends the events in the same transaction; no read path changes and the live reads keep working while both write paths run | pending close-out |
 | T6 | S7, S14, S16 | Writer | The shadow projection and its evidence: rebuild from the log into `pg_temp` tables, `EXCEPT` in both directions empty against the live tables, and replay-twice byte-identical | pending close-out |
@@ -189,3 +189,143 @@ is declared `string` while the column is nullable, so R4's "a stored NULL reads 
 reached through the one documented cast in `kg-merge-rule-cases.ts`. In the projector's
 `(state, event)` the state's description is nullable by construction, so the facet is unguarded
 there — the pinned expectation is that a corroboration of a NULL description leaves `""`.
+
+L4. **T3 done: identity leaves the trigger** (S4, S10). Slice boundary, so the hook's warning is
+answered in the document: T1+T2 are slice 1 (`f27dc3e8` + `d4f020c4`), and **T3 starts slice 2**.
+
+The RED came first, through the public write path (`registerDocumentRow` → `consolidateEntityRows` →
+`consolidateRelationshipRowsDetailed`, then a `select`), and it measured the fork exactly: one UPDATE
+naming `name` and clearing `identity_key` was ADMITTED and left the row with its `id` intact while its
+key changed — `{ refusal: undefined, row: { name: "Billing Service (v2)", identity_key: "billing
+service (v2)" } }` against the expectation `identity_key: "billing service"`; the edge case forked the
+same way (`predicate`/`identity_key` both `requires at least`). Two of five cases red, the three
+PRESERVE cases green.
+
+The change: in `db/schema.sql`, `fill_identity_key` now fires `before insert` only on BOTH tables, and
+a new `identity_key_is_fixed` trigger (function `kg_identity_key_is_fixed`) refuses any UPDATE whose
+`identity_key` IS DISTINCT FROM the stored one, with a message that says identity is fixed at
+declaration. `before update of identity_key` rather than a plain `before update`: a value can only move
+if the statement names the column, and the confidence-bump and `retired_at` paths then pay nothing.
+The predicate stays `is distinct from`, so the writers that rewrite the whole row with the key it
+already holds are untouched — pinned by its own case. In `core/document-consolidation.ts` the insert
+binding is now one expression, `declaredIdentityKey(entity)`: a supplied key verbatim, an absent or
+blank one through `deriveIdentityKey`, so the document path never reaches the trigger's default. No
+merge rule moved, and `kg-merge-rules-*test.ts` is byte-untouched and green. The backfills at
+`schema.sql:433-450` stay ABOVE the guard block and their ordering is documented in place.
+
+GREEN, in one file, in order: a name-only rename keeps `id` AND `identity_key`; `nodeStreamKey` of the
+key is byte-identical before and after the rename and provably NOT the key the rename would have
+forged; the key-clearing rename is refused on `ontology_entities` AND on `ontology_relationships` with
+the row unchanged; and a same-key rewrite is admitted. Focused file 5/5; the seven named suites 87/87;
+`tsc --noEmit` clean; `typecheck:tests` red ONLY on the pre-existing
+`packages/wiki/src/ingest/web-error-redaction.test.ts` (this file adds none); `lint` ratchet 2454 files,
+no regression; `fallow:ci` against `d5173379` pass, with the same caveat L3 records — `--changed-since`
+reads git, so the UNTRACKED test file was not part of that comparison.
+
+DDL convergence, MEASURED on a throwaway `pgvector/pgvector:pg16` container that was seeded with the
+OLD `schema.sql` (catalogue quoted both old triggers as `BEFORE INSERT OR UPDATE OF ...`) plus three
+rows: `apply-schemas.sh` pass 1 exit 0, pass 2 exit 0 with **0 ERROR lines**, `--check` green
+(`policies: 48`, `469 declared columns all present`), and the catalogue then showed
+`fill_identity_key BEFORE INSERT` plus `identity_key_is_fixed BEFORE UPDATE OF identity_key` on both
+tables, with the seeded keys unchanged. On that converged database a key-changing UPDATE raised
+`refusing to change identity_key on ontology_entities: identity is fixed at declaration ...` and left
+the row alone, while a same-key rewrite reported `UPDATE 1`. Container removed afterwards.
+
+One hazard found and reported rather than worked around: `db/migration_open_kg_classification.sql` is
+NOT in `apply-schemas.sh`'s `SCHEMA_FILES`, and its own mirror RE-CREATES the old
+`fill_identity_key ... BEFORE INSERT OR UPDATE OF name, identity_key` trigger. Measured: applying it by
+hand after the guard reverted both trigger definitions (0 ERROR lines, keys untouched, because its
+identity backfills match no rows — the column is already NOT NULL and the uniqueness constraints leave
+nothing for the collision pass), and the fork was STILL refused, because the guard rather than the
+trigger is what enforces; one `schema.sql` pass restored INSERT-only. The stale mirror is outside T3's
+edit surfaces and is left as a follow-up.
+
+L5. **T3 correction round: the negative cases now pin the GUARD, and the derived key now IS the
+trigger's** (S4, S10). The verifier returned no blocker and measured two defects in L4's work; both
+are closed here with a measured proof, and one of the fixes changed a test's meaning.
+
+**A — the null-only cases were pinned by `not null`, not by the rule.** With the guard reduced to
+`if new.identity_key is null then raise`, the shipped cases 3 and 4 still failed — on `null value in
+column "identity_key"` — so the guard could be gutted while the suite stayed green, and
+`set identity_key = 'forged key'` (a NON-NULL move) was admitted unseen. Three cases added to
+`identity-immutability.test.ts`: a node update moving the key to another NON-NULL value is refused, an
+edge update doing the same is refused, and an edge update rewriting its OWN key is admitted (the
+anti-over-restriction pin, which must keep passing). Proof, by mutation: the guard's predicate was
+changed to `if new.identity_key is null then`, the new cases run by name, and BOTH went red with the
+forged identity PUBLISHED — `expected { refusal: undefined, row: { identity_key: "forged key" } } to
+deeply equal { refusal: StringMatching /identity is fixed at declaration/, row: { identity_key:
+"requires" } }` (node case: `"billing service"` → `"forged key"`). Under the same mutation the two
+null-clearing cases still passed 2/2, which is exactly the masking being closed. `schema.sql` was then
+restored byte-for-byte: worktree file sha `cb5fb07bed316a620be3a50e9ca50ff947f7f7fe` equals both the
+staged-blob sha and the pre-mutation file sha, the cached diff sha is unchanged
+(`b2c834b9fc2ed55d3ac76575d7ce873385e90b8d`), and `git diff packages/llmwiki-kg/db/schema.sql` is
+empty.
+
+That RED exposed a defect in the TEST, not just in the mutation: `expectRefused` used to receive the
+row read as an eagerly started promise, so the read raced the write it was supposed to observe and
+reported the old row — under the neutered guard a corrupted row still read as unchanged. The helper
+now takes a thunk and reads AFTER the statement settles, and all four refusal cases go through it. A
+green assertion that cannot see the corruption it exists to catch is worth stating: this file's
+earlier 5/5 was true about the shipped guard and blind to a gutted one.
+
+**B — the derivation was not the trigger's, and this unit introduced the divergence.** `key.ts` folded
+the bare key with JavaScript `trim()`, which strips every Unicode whitespace character, while the
+database's `btrim()` strips the ASCII space only: `<NBSP>Acme<NBSP>` derived `acme` here and
+`<NBSP>acme<NBSP>` in the trigger. With `Acme` stored, a key-less writer (the in-process
+`packages/wiki/src/dimensions/kg/index.ts` path, before it was given one) therefore collided with
+`unique_identity_per_stack` where the trigger path inserted a distinct row, and
+`findExistingEntity`'s `lower(name)` predicate does not rescue it because `lower` does not strip
+spaces. `storedNameKey` now trims exactly what `btrim` trims — ASCII spaces, both ends, nothing else —
+and keeps internal runs verbatim; `normalizeCatalogName` and the context/id anchor folding are
+untouched, since that is a different documented rule.
+
+The parity is now MEASURED, not claimed: `identity-key-parity.test.ts` asks PostgreSQL for
+`select lower(btrim(n)) from unnest($1::text[])` over a 13-member corpus (ordinary name, spaces on both
+ends, spaces only, empty, leading only, trailing only, TAB, NBSP, newline+CR, internal double space,
+internal tab, punctuation, `Über Straße`) and compares UTF-8 hex, listing every disagreement at once.
+All 13 agree. Measured corpus output (hex, straight from the suite database):
+`\tAcme\t`→`0961636d6509`, `<NBSP>Acme<NBSP>`→`c2a061636d65c2a0`, `  Acme`→`61636d65`,
+`Ada  Lovelace`→`61646120206c6f76656c616365`, `Ada\tLovelace`→`616461096c6f76656c616365`,
+`Über Straße`→`c3bc6265722073747261c39f65`. Residual limitation, kept OUT of the equality corpus and
+recorded in that file's header: Unicode CASING is implemented by two different functions. Measured on
+this suite's database (`datcollate = en_US.utf8`), `lower('οΣ')` is `cebfcf83` (`ο` + U+03C3) while
+`'οΣ'.toLowerCase()` is `cebfcf82` (`ο` + U+03C2, the final form), so a name whose lowercase mapping is
+context-sensitive can derive two keys. The claim is also collation-relative: it covers the trim rule
+exactly, and casing for the corpus under `en_US.utf8`. Closing the casing gap is a schema decision
+(derive in SQL only), not a test.
+
+Gates: `identity/` 53/53 across 6 files (immutability 8/8, parity 5/5); the neighbours named in this
+round — the six merge-rule/consolidation suites plus all 37 `routes/ingest/` files — 43 files, 219
+tests, all green, so no suite encoded the old trimming; `tsc --noEmit` clean; `typecheck:tests` red
+ONLY on the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts`; `lint` ratchet 2455
+files, no regression; `fallow:ci` against `d5173379` pass (same git-based caveat: the untracked test
+files are not part of that comparison). No DDL convergence re-measurement was needed — this round did
+not change the guard's DDL — and no commit was made.
+
+L6. **T3 final round: the casing exception is pinned as a decision and stated as a CLASS** (S4, S10).
+The re-verifier reproduced L5 and returned **no blocker**: it mutated the guard itself and confirmed
+that only the two forged-key cases go red, and its own probes confirmed the `btrim` trim parity and the
+removed 23505 regression. It asked for two changes, both made here, with no production behaviour
+touched.
+
+1. The probe it wrote is now a case in `identity-key-parity.test.ts`, verbatim, in its own describe
+   ("the casing class this file does NOT claim parity for"): `deriveIdentityKey({name: "İstanbul"})` is
+   pinned to `69cc877374616e62756c` and pinned NOT to be `"istanbul"`. Both hex values were re-measured
+   here before being kept, because the quotation yields to the measurement: JS
+   `"İstanbul".toLowerCase()` = `69cc877374616e62756c` (`i` + U+0307 + `stanbul`, 9 code units) and this
+   suite's database (`datcollate = en_US.utf8`) `lower('İstanbul')` = `697374616e62756c` (`istanbul`,
+   8). They match exactly. The same run re-confirmed the sigma member: `lower('οΣ')` = `cebfcf83`.
+2. The residual is rewritten as a class in BOTH headers (`key.ts` and the parity file), not as one
+   example: what is excluded is Unicode casing in general — PostgreSQL's `lower()` is collation-bound
+   and one-to-one, JavaScript's `toLowerCase()` applies SpecialCasing — with two measured members,
+   Greek final sigma (`οΣ`: U+03C2 here vs U+03C3 there) and U+0130 (`İstanbul`: `i` + U+0307 here vs
+   `istanbul` there, so the keys differ even by length). Both headers keep the honest closing sentence:
+   closing the class means deriving in SQL only, a schema decision recorded as a follow-up, not a patch
+   in this task. The U+0130 case is what makes the paragraph self-correcting — closing the class turns
+   it red deliberately instead of leaving the header quietly false.
+
+Gates: `identity/` 54/54 across 6 files (parity 6/6 now, immutability 8/8 unchanged); `lint` ratchet
+2455 files, no regression. `git status --short` shows only this unit's surfaces (`schema.sql`,
+`document-consolidation.ts`, `identity-immutability.test.ts`, `identity-key-parity.test.ts`, `key.ts`,
+this document); nothing was staged, committed or pushed here. No DDL convergence re-measurement was
+owed: the guard's DDL did not change in this round either.
