@@ -41,6 +41,7 @@ import {
   type PageRemover,
   type PageSink,
   type PageTopologyEmitter,
+  type PageTopologyIndexEntry,
 } from "../trust/page-apply.js";
 import { applyCompilePageWritesLocked } from "./compile-write.js";
 import type { CompilePageNamespace, CompilePageWrite } from "./compile-write.js";
@@ -226,9 +227,8 @@ async function buildTitleIndex(
 }
 
 /** Reduce a frontmatter value to the plain strings it may contain. */
-function aliasList(raw: unknown): string[] {
-  return Array.isArray(raw) ? raw.filter((value): value is string => typeof value === "string") : [];
-}
+const aliasList = (raw: unknown): string[] =>
+  Array.isArray(raw) ? raw.filter((value): value is string => typeof value === "string") : [];
 
 /**
  * Build the title index from pages a source supplied.
@@ -404,7 +404,8 @@ export async function resolveLinks(
  * @param gate - What the final gate judges against, and where its counts go.
  * @param curatedStore - The run's curated-link store, or undefined for the file one.
  * @param topology - The emission scope, when this run emits; absent means collect nothing.
- * @returns The rewrites, plus one delta per rewritten page when `topology` was supplied.
+ * @returns The rewrites, one delta per rewritten page, and — when `topology` was supplied — the
+ *   whole index as genesis receives it.
  */
 async function resolveLinkWrites(
   root: string,
@@ -415,19 +416,47 @@ async function resolveLinkWrites(
   gate?: LinkGateOptions,
   curatedStore?: CuratedLinkStorePort,
   topology?: { readonly created: ReadonlySet<string> },
-): Promise<{ writes: CompilePageWrite[]; deltas: ReadonlyMap<string, PageLinkDelta> }> {
+): Promise<LinkResolution> {
   const titleIndex = await buildTitleIndex(root, source);
-  if (titleIndex.length === 0) return { writes: [], deltas: new Map() };
+  if (titleIndex.length === 0) return { writes: [], deltas: new Map(), pages: [] };
   await restoreCuratedLinks(root, scopedPages(titleIndex, changedSlugs, newSlugs), curatedStore);
   const bodies = collectFinalBodies(titleIndex, changedSlugs, newSlugs);
-  const emission = topology === undefined ? undefined : { created: topology.created, deltas: new Map() };
+  // The INDEX inside `known`, and not the gate's wider page set: an edge joins two pages this
+  // resolver can read and rewrite, because those are the pages whose bodies this phase is about.
+  const emission = topology === undefined ? undefined : {
+    created: topology.created, deltas: new Map<string, PageLinkDelta>(),
+    known: new Set(titleIndex.map((page) => page.slug)),
+  };
   const writes = await gateFinalBodies(
     root, env, titleIndex, bodies, gate, source !== undefined, emission,
   );
   if (writes.length > 0) {
     output.status("🔗", output.dim(`Resolved links in ${writes.length} page(s)`));
   }
-  return { writes, deltas: emission?.deltas ?? new Map() };
+  return { writes, deltas: emission?.deltas ?? new Map(), pages: indexTopology(titleIndex, emission) };
+}
+
+/**
+ * The whole index, as genesis receives it: each page and the links its CURRENT body resolves to.
+ *
+ * This is the ONE read of the read model the feature permits (T9's condition (b)), and it lives here
+ * because the resolver owns the rule it applies: the source of every target is
+ * {@link resolvedTargets}, the same extraction and the same index filter the deltas use. The emitter
+ * is therefore never asked a second time how a mention resolves, and genesis cannot disagree with
+ * the deltas about what an edge is.
+ *
+ * The body is the write-decision baseline, `page.originalBody ?? page.body` — the text the Stack's
+ * rows hold right now, before this run stores anything. That is what makes genesis COMPOSE with the
+ * deltas instead of duplicating them: genesis states where the pages are, and the run then states
+ * only what it moved. A run that emits nothing reads nothing: no emission, no index snapshot.
+ *
+ * @param titleIndex - Every page the resolver can see.
+ * @param known - The slugs the index holds, or undefined when this run emits nothing.
+ * @returns One entry per page; empty when the run emits nothing.
+ */
+function indexTopology(titleIndex: readonly PageInfo[], emission?: { readonly created: ReadonlySet<string>; readonly known: ReadonlySet<string> }): PageTopologyIndexEntry[] {
+  if (emission === undefined) return [];
+  return titleIndex.map((page) => ({ slug: page.slug, created: emission.created.has(page.slug), links: [...resolvedTargets(page.originalBody ?? page.body, emission.known)] }));
 }
 
 /**
@@ -557,9 +586,8 @@ function collectFinalBodies(
  * @param body - The composed body.
  * @returns True when the composed body differs from the bytes the wiki holds.
  */
-function differsFromDisk(page: PageInfo, body: string): boolean {
-  return page.originalBody !== undefined || body !== page.body;
-}
+const differsFromDisk = (page: PageInfo, body: string): boolean =>
+  page.originalBody !== undefined || body !== page.body;
 
 /**
  * Link one body: its own outbound titles first, then this run's new titles.
@@ -599,6 +627,9 @@ function linkBody(
  * what it created.
  */
 type PageLinkDelta = Parameters<PageTopologyEmitter>[0];
+
+/** Everything one link-resolution pass answers: the rewrites, their deltas, and the index snapshot. */
+type LinkResolution = { readonly writes: CompilePageWrite[]; readonly deltas: ReadonlyMap<string, PageLinkDelta>; readonly pages: readonly PageTopologyIndexEntry[] };
 
 /**
  * The page slugs a body links to, as the ROW WRITER would record them.
@@ -694,13 +725,10 @@ async function gateFinalBodies(
   bodies: ReadonlyMap<string, FinalBody>,
   gate: LinkGateOptions | undefined,
   rowBacked: boolean,
-  emission?: { readonly created: ReadonlySet<string>; readonly deltas: Map<string, PageLinkDelta> },
+  emission?: { readonly created: ReadonlySet<string>; readonly deltas: Map<string, PageLinkDelta>; readonly known: ReadonlySet<string> },
 ): Promise<CompilePageWrite[]> {
   if (bodies.size === 0) return [];
   const pages = await linkPageSetFor(root, env, titleIndex, gate?.pageContent, rowBacked);
-  // The INDEX, and not the gate's wider page set: an edge joins two pages this resolver can read
-  // and rewrite, because those are the pages whose bodies this phase is about.
-  const known = emission === undefined ? new Set<string>() : new Set(titleIndex.map((p) => p.slug));
   const writes: CompilePageWrite[] = [];
   for (const { page, body } of bodies.values()) {
     const validated = await validateContextualLinks(body, linkIndexFor(pages, anchorFor(page)));
@@ -712,7 +740,7 @@ async function gateFinalBodies(
     if (emission === undefined) continue;
     emission.deltas.set(
       page.slug,
-      linkDeltaOf(page, validated.body, known, emission.created.has(page.slug)),
+      linkDeltaOf(page, validated.body, emission.known, emission.created.has(page.slug)),
     );
   }
   return writes;
@@ -786,10 +814,7 @@ async function repairLookupFor(
 }
 
 /** The bare slug of a namespaced page id (`concepts/networks` to `networks`). */
-function slugPartOf(id: string): string {
-  const separator = id.lastIndexOf("/");
-  return separator === -1 ? id : id.slice(separator + 1);
-}
+const slugPartOf = (id: string): string => (id.includes("/") ? id.slice(id.lastIndexOf("/") + 1) : id);
 
 /**
  * The identities the resolver's index already holds, in the gate's shape.
@@ -800,21 +825,14 @@ function slugPartOf(id: string): string {
  * @param titleIndex - Every page the resolver can see.
  * @returns One entry per page, with its declared aliases.
  */
-function knownEntriesOf(titleIndex: readonly PageInfo[]): KnownPageIdentity[] {
-  return titleIndex.map((page) => ({
-    id: pageIdOf(page), title: page.title, aliases: page.aliases,
-  }));
-}
+const knownEntriesOf = (titleIndex: readonly PageInfo[]): KnownPageIdentity[] =>
+  titleIndex.map((page) => ({ id: pageIdOf(page), title: page.title, aliases: page.aliases }));
 
 /** The gate's view of the page whose body is being judged. */
-function anchorFor(page: PageInfo) {
-  return { id: pageIdOf(page), title: page.title, aliases: page.aliases };
-}
+const anchorFor = (page: PageInfo) => ({ id: pageIdOf(page), title: page.title, aliases: page.aliases });
 
 /** Namespaced page id of an index entry, e.g. `concepts/networks`. */
-function pageIdOf(page: PageInfo): string {
-  return `concepts/${page.slug}`;
-}
+const pageIdOf = (page: PageInfo): string => `concepts/${page.slug}`;
 
 /**
  * COMPUTE interlink resolution and APPLY the rewrites in one step — the single
@@ -829,18 +847,20 @@ function pageIdOf(page: PageInfo): string {
  *
  * ## Where the topology facts ride
  *
- * When the caller supplies a {@link PageTopologyEmitter} AND a row sink, the sink is WRAPPED: on
- * each stored page the wrapper appends that page's facts through the port and then writes the
- * page. Nothing else is restructured — no transaction is opened, closed or re-entered here, and
- * `applyCompilePageWritesLocked` is called exactly as before — so the append joins the batch
- * transaction the sink already runs inside and commits or rolls back with the page it describes
- * (binding rule 5, S6, D4). The consequence is stated where it is unavoidable: an append failure
- * now fails a compile that used to succeed.
+ * When the caller supplies a {@link PageTopologyEmitter}, a row sink AND a batch transaction, this
+ * function opens the batch itself around BOTH stages and the sink is WRAPPED: on each stored page the
+ * wrapper appends that page's facts through the port and then writes the page. The reason the
+ * transaction moves here is GENESIS: a page nothing rewrote has no sink call, so the backfill of the
+ * pages no run has ever stated has no write to hang off, and it must still ride the same transaction
+ * as the writes (binding rule 5). One transaction is opened, the ambient scope carries it, the
+ * backfill appends first and the deltas follow, so everything this phase states commits or rolls back
+ * with the pages that phase writes. `pageStoreOptions` is given NO transaction in that branch: the
+ * batch is already ambient, and passing it again would open a second transaction.
  *
- * TWO ABSENCES, ONE MEANING. No port, or no sink, and this function behaves exactly as it did
- * before: a file-backed run resolves no port (its Stack is not a Stack), so its sink is never
- * wrapped and nothing is emitted — not even the link extraction, which is skipped entirely when
- * no emission scope is supplied.
+ * TWO ABSENCES, ONE MEANING. No port, or no sink, or no transaction, and this function behaves
+ * exactly as it did before: a file-backed run resolves no port (its Stack is not a Stack), so its
+ * sink is never wrapped and nothing is emitted — not even the link extraction, which is skipped
+ * entirely when no emission scope is supplied.
  *
  * @param root - Absolute project root the writes are confined under.
  * @param env - Environment naming the Stack this resolution reads candidates from.
@@ -867,16 +887,24 @@ export async function resolveAndApplyLinks(
   curatedStore?: CuratedLinkStorePort,
   topology?: PageTopologyEmitter,
 ): Promise<void> {
-  // A port without a row sink has nothing to ride: the file path emits nothing, and it does not
-  // even pay for the link extraction.
-  const emits = sink !== undefined && topology !== undefined;
-  const { writes, deltas } = await resolveLinkWrites(
-    root, env, changedSlugs, newSlugs, source, gate, curatedStore,
-    emits ? { created: new Set(newSlugs) } : undefined,
-  );
-  const writing = sink !== undefined && topology !== undefined
-    ? emittingSink(sink, topology, deltas) : sink;
-  await applyCompilePageWritesLocked(root, writes, pageStoreOptions(writing, remover, transaction));
+  // A port without a row sink has nothing to ride, and a port without a transaction has no ambient
+  // batch for genesis to join: both fall through to the unchanged path below.
+  if (sink === undefined || topology === undefined || transaction === undefined) {
+    const emitting = sink !== undefined && topology !== undefined;
+    const { writes, deltas } = await resolveLinkWrites(root, env, changedSlugs, newSlugs, source, gate, curatedStore,
+      emitting ? { created: new Set(newSlugs) } : undefined);
+    const writing = emitting ? emittingSink(sink, topology, deltas) : sink;
+    await applyCompilePageWritesLocked(root, writes, pageStoreOptions(writing, remover, transaction));
+    return;
+  }
+  await transaction(async () => {
+    const { writes, deltas, pages } = await resolveLinkWrites(root, env, changedSlugs, newSlugs, source, gate,
+      curatedStore, { created: new Set(newSlugs) });
+    // BEFORE the writes: genesis states where the pages ARE, so the deltas that follow describe only
+    // what this run moved, and a page this run creates is declared once rather than twice.
+    await topology.genesis({ pages });
+    await applyCompilePageWritesLocked(root, writes, pageStoreOptions(emittingSink(sink, topology, deltas), remover));
+  });
 }
 
 /**

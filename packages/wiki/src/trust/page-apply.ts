@@ -143,6 +143,57 @@ export type PageTopologyMerge = (request: {
 }) => Promise<void>;
 
 /**
+ * One page the resolver's index holds, and the links its CURRENT body resolves to.
+ *
+ * THE LINKS COME FROM THE RESOLVER, not from the emitter: which mention resolves to which page is
+ * the resolver's rule (S6), and it is already computed here from the same extractor `pages.links`
+ * is filled with. The emitter's question is a different one -- whether the log has ever stated
+ * this node -- so it receives the answer to the first and decides only the second.
+ */
+export interface PageTopologyIndexEntry {
+  /** Bare slug of the page. */
+  readonly slug: string;
+  /**
+   * Whether THIS RUN created the page, which decides the provenance of the facts stated about it.
+   *
+   * A created page's body was written by this run, in the transaction the facts join, so the facts
+   * genesis states for it are OBSERVED and must not be labelled as a backfill of older table content.
+   * A page this run did not create is in the backfill population: what genesis states about it was
+   * read out of the tables a previous run wrote.
+   */
+  readonly created: boolean;
+  /** Bare slugs of the pages this page's current body resolves a link to. */
+  readonly links: readonly string[];
+}
+
+/**
+ * State the topology of every page this Stack's log has never stated (GENESIS).
+ *
+ * WHY THIS CAPABILITY EXISTS, AND WHY IT IS A SEPARATE ONE. Emission from a rewrite is bounded by
+ * the set of pages the run REWROTE, so a page nothing rewrote states nothing and a Stack that has
+ * just started emitting has a log that describes only part of its topology. Genesis is the
+ * backfill that closes that: given the resolver's whole index it declares every page whose NODE
+ * STREAM HAS NO HISTORY and states that page's CURRENT out-links, once.
+ *
+ * WHAT THE CALLER DECIDES AND WHAT THE IMPLEMENTATION DECIDES. The caller supplies the index, the
+ * links each page currently resolves to and whether this run CREATED each page -- it holds all three,
+ * and it must not be asked twice how a mention resolves. The implementation decides WHICH of those
+ * pages the log has never stated, and that decision is a question about the LOG (stream history),
+ * never about a count of rows and never about a flag this side could invent. PROVENANCE is the
+ * caller's answer travelling with each entry: genesis COVERS a created page (nothing else in the log
+ * states its initial links) but does not CLAIM it, so its facts are stated as the run's own
+ * observations rather than as a backfill. See {@link PageTopologyIndexEntry.created}.
+ *
+ * THE CONTRACT IS THE PLACEMENT, like {@link PageTopologyEmitter}'s: an implementation is invoked
+ * INSIDE the page batch's transaction, so the backfilled facts commit or roll back with the pages
+ * they describe. Absent on the file backend, where there is no log to backfill.
+ */
+export type PageTopologyGenesis = (request: {
+  /** Every page the resolver's index holds, with the links its current body resolves to. */
+  readonly pages: readonly PageTopologyIndexEntry[];
+}) => Promise<void>;
+
+/**
  * Append the wiki TOPOLOGY facts a page's write makes true, then the page is written.
  *
  * Declared HERE beside {@link PageSink} and {@link PageBatchTransaction}, and for the same
@@ -158,9 +209,10 @@ export type PageTopologyMerge = (request: {
  * binding rule 5 forbids.
  *
  * CALLABLE for a rewrite's facts, and carrying {@link merge} for the orphaning of a superseded
- * alias page. The call shape is kept because five call sites already hand this port to stages that
- * only ever state a rewrite; the merge is a SEPARATE capability on the same port rather than a
- * fifth field of the request, so nothing that states a rewrite has to know a merge exists.
+ * alias page and {@link PageTopologyGenesis} for the one-time backfill of pages no run has ever
+ * stated. The call shape is kept because five call sites already hand this port to stages that
+ * only ever state a rewrite; the other two are SEPARATE capabilities on the same port rather than
+ * fields of the request, so nothing that states a rewrite has to know a merge or a genesis exists.
  *
  * ABSENT on the file backend, and that is the whole mechanism by which a file-backed run
  * emits nothing: a project with no Stack resolves no port, so the sink is never wrapped.
@@ -179,6 +231,15 @@ export interface PageTopologyEmitter {
    * back together.
    */
   readonly merge: PageTopologyMerge;
+  /**
+   * State the whole index's topology where the log holds none of it yet.
+   *
+   * Called ONCE per resolution, before the rewrites of that resolution are applied, so the
+   * backfill states what the pages held BEFORE the run changed them and the run's own facts then
+   * describe only what it changed. The two compose: genesis plus the deltas equal the pages' link
+   * sets after the run.
+   */
+  readonly genesis: PageTopologyGenesis;
 }
 
 /**

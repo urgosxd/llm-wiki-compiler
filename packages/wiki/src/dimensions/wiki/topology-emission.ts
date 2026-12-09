@@ -69,8 +69,75 @@
  *
  * `ConceptDeprecated` and `SourceAttached`, the two DECLARED-not-PRODUCED S4 entries: the wiki
  * compile has no deprecation action to observe, and source attribution is provenance rather than
- * topology (see T8's record in the feature document). This port carries page links, a declaration
- * and a merge, and nothing else.
+ * topology (see T8's record in the feature document). This port carries page links, a declaration,
+ * a merge and a genesis backfill, and nothing else.
+ *
+ * ## GENESIS: the ONE legitimate read of the read model, and why it is necessary
+ *
+ * Everything else this file states is bounded by the pages a run REWROTE, so a page nothing rewrote
+ * states nothing and a Stack that has just started emitting holds a log that describes only part of
+ * its topology (the limitation T7 measured and the feature document records as L10). Genesis closes
+ * that gap: given the resolver's whole index it states, ONCE, the `ConceptDeclared` of every page
+ * whose NODE STREAM HAS NO HISTORY and the `LinkEstablished` of every link that page's CURRENT body
+ * resolves to.
+ *
+ * THAT READ IS NECESSARY AND IT IS THE ONLY ONE. A backfill of facts that were never observed can
+ * only come from the state they are a backfill OF, and that state is the page tables -- there is no
+ * other source, and inventing one (a marker, a snapshot table) would be a second read model. So the
+ * links arrive here already resolved by the resolver (which owns that rule, S6) and this file reads
+ * ONLY the log to decide which pages have been stated. No second genesis-shaped read exists
+ * anywhere in this feature: after genesis every page has node history, so the only facts that can
+ * follow are DELTAS observed by a run, and a replay is therefore a function of the LOG and of
+ * nothing else. Determinism AFTER genesis depends only on the log; determinism OF genesis depends on
+ * the read model, which is exactly why every fact it states is flagged.
+ *
+ * Each genesis fact carries `metadata.genesis = true` (see `topology-events.ts`'s `metadataOf`), so a
+ * probe can always tell a fact BACKFILLED from the tables from a fact OBSERVED in a run. Without
+ * that flag the two would be indistinguishable in the log, and "which facts did we ever actually
+ * see happen" would stop being answerable.
+ *
+ * THE FLAG IS DECIDED PER PAGE, AND THAT IS WHAT KEEPS IT HONEST. The resolver's index is built
+ * AFTER the run wrote its pages, so a page this run CREATED is in the genesis population: genesis
+ * must still cover it (its initial links are nowhere else in the log), but nothing about that page
+ * was read out of an older table state — this run wrote its body, in the transaction these facts
+ * join. So genesis states a created page's facts WITHOUT the flag (as the run's own observations)
+ * and everything else WITH it. A flag that were true for observed facts could not answer "was this
+ * fact seen, or reconstructed", which is the whole reason condition (b) exists. The two populations
+ * leave as two appends in the SAME scope; the fallback rule is unchanged, so a created page is still
+ * declared exactly once per run — by genesis, never twice.
+ *
+ * ## Why genesis is idempotent at the STREAM level, and why a race is never absorbed
+ *
+ * A second genesis pass emits NOTHING, and the reason is a fact about the LOG: `cursor` (the fold's
+ * next-version map, seeded from the per-stream MAX) already holds this node's stream, which is true
+ * exactly when the node has been declared -- by an earlier genesis, or by an observing run. No count
+ * of rows, no "already backfilled" marker and no state outside the log is involved, which is also
+ * why a page that appears LATER is still picked up by the next pass instead of being silently
+ * skipped by a marker whose invalidation nobody wrote.
+ *
+ * A `23505`/`ConcurrencyError` from the append is NOT caught here and NOT read as "already stated".
+ * A conflict means two writers raced on one stream, and the loser's fold could not see the winner's
+ * uncommitted row; swallowing that would turn a real race into a silent no-op and would hide a log
+ * that disagrees with the topology. So the error SURFACES to the caller, and the transaction it rode
+ * fails whole. There is no `try`/`catch` around the append in this file, deliberately.
+ *
+ * ## Condition (c): the selection is ONE query, and its bound is REPORTED rather than hidden
+ *
+ * "Which pages have no node stream history" is answered from the SAME fold this scope loads for the
+ * version cursor -- one `readFrom` over this Stack's `wiki` log, loaded at most once per emission
+ * scope and never once per page. Genesis therefore issues NO extra statement of its own: a run with
+ * a port folds the log once (the same fold T7 needs) and asks it a second question. The rejected
+ * alternative is a per-page `readStream`, which is one statement per page (N+1) and which the
+ * `folds the log once` case in `test/resolver-emission.test.ts` already pins on the sibling path.
+ *
+ * THE BOUND IS NOT SUBLINEAR, and it is reported as a number rather than smoothed: the fold returns
+ * every `wiki` event this Stack holds, so its cost grows with the LOG (and its rows fetched are the
+ * log's rows, not zero), while a set-difference semi-join against `graph_events` would return ZERO
+ * rows in the steady state but cost an index probe per candidate page. Both are linear in something;
+ * neither is O(log). A per-Stack "genesis done" marker WOULD be O(1) and is deliberately NOT
+ * shipped: a marker cannot be invalidated for a page that appears later (an OKF import that emitted
+ * nothing, F4), so it would silently defeat the recovery genesis exists to provide. That trade is
+ * the Manager's decision, not this module's, and the measured numbers are in the feature document.
  */
 import type { DatabaseHandle } from "@repo/foundation";
 import {
@@ -78,7 +145,12 @@ import {
   type EventStore,
 } from "@repo/foundation/graph-events";
 
-import type { PageTopologyEmitter, PageTopologyMerge, PageTopologyPageFacts } from "../../trust/page-apply.js";
+import type {
+  PageTopologyEmitter,
+  PageTopologyGenesis,
+  PageTopologyMerge,
+  PageTopologyPageFacts,
+} from "../../trust/page-apply.js";
 import { activePageBatchTransaction } from "./page-batch-transaction.js";
 import { wikiNodeStreamKey } from "./page-topology-identity.js";
 import {
@@ -104,15 +176,15 @@ export interface PageTopologyEmissionOptions {
 /**
  * A Stack's wiki log, folded once, plus the cursor an append of this scope writes through.
  *
- * TWO SHAPES, and the difference between them is the one measured trap of this file.
+ * ONE MAP, TWO QUESTIONS, and that is not a convenience: the cursor is seeded from the fold, so its
+ * PRESENCE answers "this stream was ever written" (by a committed fact) and its VALUE answers "what
+ * version must the next fact take". A stream this scope appends to acquires the key too, which is
+ * exactly what makes a second question -- "has this node been stated, committed or pending?" --
+ * answerable inside the SAME transaction. Genesis needs that second question to hold for a node it
+ * declared a moment ago, and the deltas of the same run need it to keep from re-declaring what
+ * genesis just declared.
  */
 interface FoldedLog {
-  /**
-   * The highest version each stream holds — exactly what `loadWikiStreamVersions` answers.
-   *
-   * Absent means "this stream was never written", which is what a declaration is suppressed on.
-   */
-  readonly highest: ReadonlyMap<string, number>;
   /**
    * The version EACH stream must take next, which is what T3's append consumes.
    *
@@ -122,19 +194,18 @@ interface FoldedLog {
    * therefore states a version the stream ALREADY holds, and the store refuses it as a gap —
    * measured, not assumed: without this `+ 1` a second compile that withdraws a link already in
    * the log dies with `EventAppendError: stream ... is at version 1 where the next event must be
-   * version 2`. The MAX is kept beside it because "next version" cannot answer whether a node
-   * was ever declared.
+   * version 2`. A stream is never present at zero, so `has` is the "ever stated" test.
    */
   readonly cursor: Map<string, number>;
 }
 
 /**
- * Fold one Stack's wiki log into the pair this emission scope needs.
+ * Fold one Stack's wiki log into the cursor this emission scope writes through.
  *
  * @param load - The fold loader, the real one or a caller's measured wrapper.
  * @param store - The event store.
  * @param stackId - The Stack whose log is folded.
- * @returns The highest version per stream, and the cursor seeded from it.
+ * @returns The cursor, seeded one past the highest version each stream holds.
  */
 async function foldOf(
   load: (store: EventStore, stackId: string) => Promise<ReadonlyMap<string, number>>,
@@ -142,7 +213,19 @@ async function foldOf(
   stackId: string,
 ): Promise<FoldedLog> {
   const highest = await load(store, stackId);
-  return { highest, cursor: new Map([...highest].map(([key, version]) => [key, version + 1])) };
+  return { cursor: new Map([...highest].map(([key, version]) => [key, version + 1])) };
+}
+
+/**
+ * Whether this node's stream has been stated in this scope — committed, or pending in this
+ * transaction.
+ *
+ * @param folded - The scope's fold.
+ * @param slug - The page's slug.
+ * @returns True when a declaration for this node is already in the log or in flight.
+ */
+function alreadyStated(folded: FoldedLog, slug: string): boolean {
+  return folded.cursor.has(wikiNodeStreamKey(slug));
 }
 
 /**
@@ -171,7 +254,10 @@ export function createPageTopologyEmitter(
   const scope: EmissionScope = { store, versions: () => (fold ??= foldOf(load, store, stackId)) };
   return Object.assign(
     async (request: PageTopologyPageFacts) => await emitPageFacts(scope, request),
-    { merge: async (request: PageTopologyMergeRequest) => await emitMergedFact(scope, request) },
+    {
+      merge: async (request: PageTopologyMergeRequest) => await emitMergedFact(scope, request),
+      genesis: async (request: PageTopologyGenesisRequest) => await emitGenesis(scope, request),
+    },
   );
 }
 
@@ -193,6 +279,9 @@ interface EmissionScope {
 /** The merge a caller asks for, as T8's port carries it. */
 type PageTopologyMergeRequest = Parameters<PageTopologyMerge>[0];
 
+/** The index a genesis caller hands over, as this port carries it. */
+type PageTopologyGenesisRequest = Parameters<PageTopologyGenesis>[0];
+
 /**
  * Append one scope's facts inside the ambient page batch transaction.
  *
@@ -207,6 +296,7 @@ async function appendFacts(
   folded: FoldedLog,
   facts: readonly WikiTopologyFact[],
   subject: string,
+  genesis = false,
 ): Promise<void> {
   if (facts.length === 0) return;
   const tx = activePageBatchTransaction();
@@ -218,8 +308,50 @@ async function appendFacts(
   }
   scope.occurredAt ??= new Date();
   await appendWikiTopology(scope.store, tx, {
-    occurredAt: scope.occurredAt, jobId: null, streamVersions: folded.cursor, facts,
+    occurredAt: scope.occurredAt, jobId: null, genesis, streamVersions: folded.cursor, facts,
   });
+}
+
+/**
+ * State the topology of every page this Stack's log has never stated.
+ *
+ * The selection is the fold this scope already holds -- no statement of its own, and never one per
+ * page -- and it is asked a question about STREAM HISTORY, not about a count: a node whose stream the
+ * fold (or this transaction) holds has been declared and is skipped. That is the whole of the
+ * idempotency rule, and it is why a second pass states nothing.
+ *
+ * Ordering is per page, in the index order the caller supplied: the declaration first, then the links
+ * that page's current body resolves to. Nothing is sorted, because the page order is the resolver's
+ * and re-sorting it here would be a second answer to a question this module did not ask.
+ *
+ * @param scope - The emission scope.
+ * @param request - The resolver's whole index, with the links each page currently resolves to.
+ */
+async function emitGenesis(
+  scope: EmissionScope,
+  request: PageTopologyGenesisRequest,
+): Promise<void> {
+  // An empty index has nothing to state, and the fold is a full log read: not even loading it.
+  if (request.pages.length === 0) return;
+  const folded = await scope.versions();
+  const backfilled: WikiTopologyFact[] = [];
+  const observed: WikiTopologyFact[] = [];
+  for (const page of request.pages) {
+    if (alreadyStated(folded, page.slug)) continue;
+    // PROVENANCE IS DECIDED PER PAGE, never per append. Genesis COVERS a page this run created — its
+    // initial links are nowhere else in the log — but it does not CLAIM it: the body was written by
+    // this run inside the transaction these facts join, so what is stated about it is OBSERVED. Every
+    // other page it covers is stated from tables a previous run wrote, and carries the flag.
+    const facts = page.created ? observed : backfilled;
+    facts.push(wikiTopologyFact({ type: "ConceptDeclared", slug: page.slug }));
+    for (const to of page.links) {
+      facts.push(wikiTopologyFact({ type: "LinkEstablished", from: page.slug, to }));
+    }
+  }
+  // Two appends, ONE scope: the same fold, the same instant and the same ambient transaction, so the
+  // versions continue across them and a run over a mixed Stack stays one atomic statement of it.
+  await appendFacts(scope, folded, backfilled, "genesis (backfilled)", true);
+  await appendFacts(scope, folded, observed, "genesis (observed)", false);
 }
 
 /**
@@ -235,7 +367,7 @@ async function emitPageFacts(scope: EmissionScope, request: PageTopologyPageFact
     !request.created && request.established.length === 0 && request.withdrawn.length === 0;
   if (nothingHappened) return;
   const folded = await scope.versions();
-  await appendFacts(scope, folded, factsOf(request, folded.highest), `"${request.slug}"`);
+  await appendFacts(scope, folded, factsOf(request, folded), `"${request.slug}"`);
 }
 
 /**
@@ -267,17 +399,17 @@ async function emitMergedFact(
  * established, then what it withdrew.
  *
  * @param request - The page, and what its rewrite changed.
- * @param highest - The fold's highest version per stream, read to decide whether the node is new.
+ * @param folded - The scope's fold, asked whether this node has been stated at all.
  * @returns The unversioned facts; empty when nothing is left to state.
  */
 function factsOf(
   request: PageTopologyPageFacts,
-  highest: ReadonlyMap<string, number>,
+  folded: FoldedLog,
 ): WikiTopologyFact[] {
   const inputs: WikiTopologyInput[] = [];
-  // `has` on the fold is "this node has history": its stream is absent when it was never
-  // declared, and a stream is never present at version zero (T3's fold contract).
-  if (request.created && !highest.has(wikiNodeStreamKey(request.slug))) {
+  // The fold answers both "committed" and "stated a moment ago by this transaction's genesis",
+  // which is what keeps a page genesis just declared from being declared AGAIN by its own rewrite.
+  if (request.created && !alreadyStated(folded, request.slug)) {
     inputs.push({ type: "ConceptDeclared", slug: request.slug });
   }
   for (const to of request.established) {

@@ -100,6 +100,7 @@ interface EventRow {
   readonly streamKind: string;
   readonly streamKey: string;
   readonly streamVersion: number;
+  readonly metadata: Record<string, unknown>;
   readonly payload: Record<string, unknown>;
 }
 
@@ -188,7 +189,7 @@ async function onHarness<T>(query: SQL): Promise<T[]> {
 function allRows(): Promise<EventRow[]> {
   return onHarness<EventRow>(sql`
     select event_type as "eventType", graph_kind as "graphKind", stream_kind as "streamKind",
-           stream_key as "streamKey", stream_version as "streamVersion", payload
+           stream_key as "streamKey", stream_version as "streamVersion", metadata, payload
     from public.graph_events where stack_id = ${stackId}::uuid order by seq asc
   `);
 }
@@ -244,15 +245,19 @@ async function expectOneEdgeFact(
   to: string,
 ): Promise<EventRow> {
   const rows = await rowsSince(before);
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({
+  // GENESIS runs before the deltas (T9), so a page this Stack's log has never stated contributes its
+  // backfilled facts to the same run — and every one of them is MARKED. What is left unmarked is what
+  // the run itself OBSERVED, and this helper asserts there is exactly one of those.
+  const observed = rows.filter((row) => row.metadata.genesis !== true);
+  expect(observed, "the run observes exactly one fact").toHaveLength(1);
+  expect(observed[0]).toMatchObject({
     eventType,
     graphKind: "wiki",
     streamKind: "edge",
     streamKey: wikiEdgeStreamKey("alpha", to),
     payload: { fromPageId: wikiPageId("alpha"), toPageId: wikiPageId(to) },
   });
-  return rows[0] as EventRow;
+  return observed[0] as EventRow;
 }
 
 /**
@@ -372,16 +377,27 @@ it.skipIf(!reachable)("declares a page this run created, before the links it est
 
   expect(stored.map((write) => write.slug)).toEqual(["fresh"]);
   const rows = await rowsSince(before);
-  expect(rows.map((row) => row.eventType)).toEqual(["ConceptDeclared", "LinkEstablished"]);
-  expect(rows[0]).toMatchObject({
+  // GENESIS states the declaration of every page of the index the log has never stated (T9), and it
+  // states it for `fresh` exactly once — as an OBSERVATION, never as a backfill, because this run
+  // created the page: `metadata` carries no genesis flag.
+  const declared = rows.filter(
+    (row) => row.eventType === "ConceptDeclared" && row.streamKey === wikiNodeStreamKey("fresh"),
+  );
+  expect(declared).toHaveLength(1);
+  expect(declared[0]).toMatchObject({
     graphKind: "wiki",
     streamKind: "node",
     streamKey: wikiNodeStreamKey("fresh"),
     streamVersion: 1,
+    metadata: {},
     payload: { pageId: wikiPageId("fresh") },
   });
-  expect(rows[0]?.streamKey).toBe('["concepts/fresh"]');
-  expect(rows[1]).toMatchObject({
+  expect(declared[0]?.streamKey).toBe('["concepts/fresh"]');
+  // Everything this run OBSERVED, in full: its own page's declaration and the edge it resolved. The
+  // rest of the rows are the backfill, which is what makes the two populations separable here.
+  const observed = rows.filter((row) => row.metadata.genesis !== true);
+  expect(observed.map((row) => row.eventType)).toEqual(["ConceptDeclared", "LinkEstablished"]);
+  expect(observed[1]).toMatchObject({
     graphKind: "wiki",
     streamKind: "edge",
     streamKey: wikiEdgeStreamKey("fresh", "existing"),
@@ -428,10 +444,11 @@ it.skipIf(!reachable)("folds the log ONCE for a run that rewrites several pages"
     emitter,
   });
 
-  // Three pages, three facts: a fold per page would be a full log scan per page and every
-  // assertion about the rows would still pass, which is why the count is asserted here.
+  // Three pages, three facts the run OBSERVED: a fold per page would be a full log scan per page and
+  // every assertion about the rows would still pass, which is why the count is asserted here.
   expect(stored).toHaveLength(3);
-  expect(await rowsSince(before)).toHaveLength(3);
+  const observed = (await rowsSince(before)).filter((row) => row.metadata.genesis !== true);
+  expect(observed, "three rewritten pages, three observed facts").toHaveLength(3);
   expect(folds, "the fold is loaded once per emission scope, never once per page").toBe(1);
 });
 

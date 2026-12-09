@@ -114,8 +114,8 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
 | T7 | S6, D4 | worker | done | none | pending close-out | Wire the emitter into the resolver seam: compute the delta from each rewritten page's BEFORE and AFTER bodies, emit ConceptDeclared/LinkEstablished/LinkWithdrawn, ride the AMBIENT batch transaction, and leave the file-backed path emitting nothing. |
 | T8 | S4, S5 | worker | done | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
-| T9 | S7, D1 | worker | pending | none | pending close-out | First-emission completeness (GENESIS), in the SAME transaction: every page in the resolver's index with NO node stream history gets its ConceptDeclared and its CURRENT out-links stated once, so the log covers the whole topology rather than only the pages this run rewrote. BINDING: (a) idempotency is proven at the STREAM level, not by a count — a second genesis pass must emit nothing, and a 23505/ConcurrencyError may be read as "already stated" ONLY when the stream demonstrably has prior history, never for a real race, with both pinned by test; (b) genesis reads the current page links, and that is the ONE legitimate read of the read model in this feature — it is marked with a genesis flag in the event metadata so a fact backfilled from the tables is always distinguishable from a fact observed in a run, and determinism after genesis depends only on the log; (c) the "pages with no stream history" selection is ONE query, never N+1 per page, and must stop being O(all pages) once the Stack has history, measured and quoted on a Stack large enough to show the delta — if it cannot be bounded, that is reported, not shipped as an every-run full scan. |
-| T6 | S1-S8 | verify | pending | none | n/a (verdict) | Run LAST, after T8. Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
+| T9 | S7, D1 | worker | done | none | pending close-out | First-emission completeness (GENESIS), in the SAME transaction: every page in the resolver's index with NO node stream history gets its ConceptDeclared and its CURRENT out-links stated once, so the log covers the whole topology rather than only the pages this run rewrote. BINDING: (a) idempotency is proven at the STREAM level, not by a count — a second genesis pass must emit nothing, and a 23505/ConcurrencyError may be read as "already stated" ONLY when the stream demonstrably has prior history, never for a real race, with both pinned by test; (b) genesis reads the current page links, and that is the ONE legitimate read of the read model in this feature — it is marked with a genesis flag in the event metadata so a fact backfilled from the tables is always distinguishable from a fact observed in a run, and determinism after genesis depends only on the log; (c) the "pages with no stream history" selection is ONE query, never N+1 per page, and must stop being O(all pages) once the Stack has history, measured and quoted on a Stack large enough to show the delta — if it cannot be bounded, that is reported, not shipped as an every-run full scan. |
+| T6 | S1-S8 | verify | pending | none | n/a (verdict) | Run LAST, after T9. Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
 
 ## Log
 
@@ -663,3 +663,167 @@ either as if it worked.
   fold, which is why its idempotency is a STREAM question (T9 binding condition (a)).
 
 The T8 row is `done` from the evidence above and its commit stays `pending close-out`.
+
+### L12 — T9 executed: GENESIS states the whole topology once, inside the caller's transaction (S7, D1)
+
+Edits, all inside the allowed surfaces: `trust/page-apply.ts` (the port widened by ONE capability),
+`dimensions/wiki/topology-events.ts` (the metadata flag, and nothing else), `dimensions/wiki/topology-emission.ts`
+(the genesis pass and the header that documents it), `compiler/resolver.ts` (the index snapshot and the
+transaction the pass joins), plus the new `test/genesis-emission.test.ts` and three corrected cases in
+`test/resolver-emission.test.ts`. NOT touched: `compiler/index.ts` (the restructure lives in the resolver, so
+no call site moved), `page-source-seam.ts` (the port was already resolved there — no new seam field, no job id),
+SQL, `scripts/**`, `packages/foundation/**`, the viewer, `page-topology-identity.ts`, and every other existing
+test. `git status --short` shows exactly those six paths and no scratch, cache or temp path inside the worktree.
+
+**The shape.** `PageTopologyEmitter` gains `genesis(request)`, a third capability beside the call and `merge`
+(T8's precedent, same field name, no call site changed): the request is the resolver's WHOLE index, each entry
+a slug and the links that page's CURRENT body resolves to. `resolveAndApplyLinks` now opens the batch itself
+when a port, a row sink AND a transaction are all present, and calls `genesis` BEFORE the writes; it passes NO
+transaction down to `pageStoreOptions`, so the whole phase is still exactly ONE transaction. Before the writes,
+because genesis states where the pages ARE and the run's deltas then describe only what it moved: a page with
+no history that this run rewrites gets its full current link set from genesis and only the change from the
+delta, and a page this run creates is declared once instead of twice.
+
+**Who computes the links, and why that matters for S6.** The resolver does, in `indexTopology`, through
+`resolvedTargets` — the same `extractWikilinkSlugs` extraction and the same index filter the deltas use — from
+`page.originalBody ?? page.body`, the same write-decision baseline `rewritePage` uses. The emitter is never
+asked a second time how a mention resolves, so genesis and the deltas cannot disagree about what an edge is,
+and an unresolved mention is not an edge in either.
+
+**Condition (a) — idempotency at the STREAM level, and no caught conflict.** The skip is
+`alreadyStated(folded, slug)` = `folded.cursor.has(wikiNodeStreamKey(slug))`. The cursor is seeded from the
+fold (one past the highest version each stream holds, T7's `+ 1` trap kept), so its PRESENCE means "this node
+has been stated" — by a committed fact, or a moment ago by this transaction's genesis — and its VALUE means
+"the version to write next". `FoldedLog` therefore carries ONE map for both questions; the separate `highest`
+map was removed rather than kept beside it, because after genesis the deltas must see a declaration that is
+still uncommitted and `highest` cannot. **No `ConcurrencyError` is caught anywhere** (the Manager's preferred
+answer): genesis has no `try`/`catch`, so a conflicting append surfaces and fails the transaction it rode. Both
+halves are pinned: the idempotent second pass by exact counts, and a genuine race by two real transactions
+under `llmwiki_app` where the loser's fold cannot see the winner's uncommitted row, the case proving the loser
+is WAITING on the unique index (`pg_locks`) before it releases the winner, and asserting `ConcurrencyError`,
+`sqlState: "23505"` and that the refused pass stored nothing.
+
+**Condition (b) — the ONE legitimate read of the read model, and the flag is decided PER PAGE.** Genesis reads
+the current page links, which is the read model, and it is the only such read in this feature: the page bodies
+and their resolved links come from the resolver's index, and the emitter reads ONLY the log to decide which
+pages are unstated. The provenance travels with each entry: `PageTopologyIndexEntry.created` says whether THIS
+run wrote the page, and genesis states a created page's facts WITHOUT `metadata.genesis` (they are the run's own
+observations — nothing about them was read out of an older table state) and every other page's facts WITH it
+(their content really was read out of the tables a previous run wrote). The two populations leave as two
+appends inside the SAME emission scope — same fold, same instant, same ambient transaction, one shared version
+cursor — and the suppression rule is unchanged, so a created page is still declared exactly once per run, by
+genesis, never twice. **This is the corrected rule, and it was corrected after review**: the first cut flagged
+every genesis fact, which labelled facts OBSERVED in a run as backfilled — a provenance error condition (b)
+exists to prevent, because a flag that is true for observed facts cannot answer "was this seen, or
+reconstructed". Verified by exact counts per `(eventType, genesis)` pair over a Stack holding both populations:
+`ConceptDeclared/genesis: 2`, `ConceptDeclared/observed: 1`, `LinkEstablished/genesis: 1`,
+`LinkEstablished/observed: 1`, with the created page declared once at version 1 with `metadata: {}`, and no
+`(eventType, streamKey)` pair stated twice in one run.
+
+The flag rides `metadataOf` in `topology-events.ts` — the one reason that file is in this task's surfaces.
+`WikiEventMetadata` EXTENDS the store's `EventMetadata` instead of widening it, so an envelope still satisfies
+the store's type and the flag rides the free-form `metadata` jsonb; the interface is module-private because
+nothing outside the module names it (fallow refused the export as dead). The module header now states the read,
+why it is necessary, that determinism AFTER genesis depends only on the log, that no second genesis-shaped read
+exists, and why the flag is per page.
+
+**Condition (c) — ONE query, measured, and the bound REPORTED rather than hidden.** The selection is asked of
+the SAME fold this scope loads for the version cursor, so genesis issues NO statement of its own; a run with a
+port folds the log once (the fold is asserted to load ONCE for a run rewriting several pages) and asks it a
+second question. Measured on a 200-page corpus with a 399-row log, then on a 1198-row log, each unit warmed
+once and the second reading reported:
+
+- shipped selection, 399-row log: **1 statement, 399 rows fetched, 3.0 ms**; at 1198 rows: **1 statement, 1198
+  rows fetched, 9.5 ms**.
+- rejected, one `readStream` per page: **200 statements, 127.3 ms** for the same 200 pages.
+- rejected, ONE set-difference semi-join (`jsonb_array_elements_text` candidate keys, `not exists` against
+  `graph_events`): **1 statement, 0 rows returned, 1.2 ms**.
+
+Statement counts are deterministic; the milliseconds are one run, and repeated runs of the same case gave
+2.5–6.1 ms for the 399-row fold, 8.8–12.8 ms for the 1198-row fold, 104–217 ms for the per-page probe and
+1.1–2.8 ms for the semi-join. The orderings do not change across those runs.
+
+So the Manager's expectation is CONFIRMED and its consequence is stated plainly: the semi-join is one
+statement returning ZERO rows in the steady state and costs an index probe per candidate page — **linear in
+the page set, not O(log)** — while the shipped fold returns the LOG'S rows, so it is **linear in the log, not
+O(pages)** (399 → 1198 rows took 3.0 ms → 9.5 ms). Neither is sublinear; that is the reported bound, and the
+shipped one is chosen because it is the fold this phase already needs, adding zero statements, whereas the
+semi-join would be a SECOND statement on every run. **No per-Stack "genesis done" marker is shipped**: O(1) is
+reachable only by a marker, and a marker cannot be invalidated for a page that appears later (the OKF import
+that emits nothing, F4), which would silently defeat the recovery genesis exists to provide. A marker is
+PROPOSED for the Manager's decision, never shipped here. The case that pins the recovery property is
+"picks up a page that appears LATER".
+
+**Condition (d) — for the record.** T4's shadow diff runs over the WHOLE Stack: no exclusion list and no
+"except genesis" clause. Genesis is what makes that possible — before it the log covered only the pages earlier
+runs rewrote (L10), so a whole-Stack diff could only have been green over a population nobody declared; after
+one pass every page in the resolver's index has node history and only deltas follow. Nothing here creates an
+expectation of exclusions. Stated limitation, unchanged and not smoothed: the population is the resolver's
+INDEX, so an orphaned page (filtered out of that index by `page-scan-source.ts`, D3) is not declared by
+genesis — the compile orphans it and T8 states its `ConceptMerged`, which is its topology.
+
+**RED before GREEN, observed.** With the wiring neutered (`await port.genesis({ pages })` replaced by
+`void port; void pages;`, everything else intact) the finished file reported `Tests 7 failed | 2 passed (9)`:
+"states every page and every current link…", "states NOTHING on a second genesis pass…", "picks up a page that
+appears LATER…", "does not re-declare a node an OBSERVING run already stated", "flags the facts it backfilled as
+genesis…", "emits only deltas on top of genesis…", and the measurement case — each failing on the empty log
+(`expected [] to have a length of 399 but got +0`, `expected +0 to be 2`). The two passing under that RED are
+the no-port case (which asserts an ABSENCE) and the race case (which calls the PORT's `genesis` directly, so
+the mutation could not reach it). Restored: `Tests 9 passed (9)`.
+
+A SECOND mutation pinned condition (a) specifically: `alreadyStated` forced to `false` made FOUR cases fail with
+exact duplicate declarations — `expected { ConceptDeclared: 6, … } to deeply equal { ConceptDeclared: 3, … }`,
+`{ 7 } vs { 4 }`, `{ 4 } vs { 3 }`, and a later compile re-declaring (`['ConceptDeclared', …]` where
+`['LinkEstablished']` was expected) — then restored byte-exactly.
+
+**RED for the provenance fix, quoted.** The two cases that pin the per-page rule were written FIRST, against the
+first cut (every genesis fact flagged). They failed with exactly the defect: `AssertionError: expected
+{ 'ConceptDeclared/genesis': 3, …(1) } to deeply equal { 'ConceptDeclared/genesis': 2, …(3) }` — the created
+page's declaration and its initial edge were counted in the genesis population, and the observed population did
+not exist. After the fix (split per page, two appends, one scope): `Tests 11 passed (11)` in that file, and the
+corrected created-page case in `test/resolver-emission.test.ts` asserts the created page's declaration at
+version 1 with `metadata: {}` plus exactly one observed edge. Because the flag decides itself per page there is
+no separate switch to mutate: the split IS the rule, and the counts-per-pair assertion is what fails if it is
+ever collapsed back.
+
+**Three existing cases in `test/resolver-emission.test.ts` were corrected, not weakened.** Genesis now runs
+inside the same resolution, so those cases' logs hold backfilled rows too. Each assertion became an exact
+statement about the NEW truth: `expectOneEdgeFact` asserts that the run OBSERVED exactly one fact (everything
+else is marked genesis) and pins that fact; the created-page case asserts the `fresh` node is declared EXACTLY
+once with `{genesis: true}` and that the edge is the one observed fact; the fold-count case asserts three
+OBSERVED facts and keeps `folds === 1`, which is now stronger (genesis and the deltas share one fold). One
+consequence worth recording: in a real compile the declaration of an index page is now stated by GENESIS, so
+T7's own created-declaration branch is pre-empted inside the same transaction — and for a page the run CREATED
+that declaration is stated as an OBSERVATION (no flag), which is the corrected per-page rule above; the
+observing path is also pinned by the "OBSERVING run" case in the new file, which calls the port directly.
+
+**Validation, quoted.** `test/genesis-emission.test.ts` + `test/resolver-emission.test.ts` +
+`test/concept-merged-emission.test.ts` + `test/resolver.test.ts` + `test/compile-write.test.ts` reported
+`Test Files 5 passed (5) · Tests 40 passed (40)` in one run (11 of them in the genesis file, including the two
+provenance cases). Targeted PRESERVE runs on the rows-only callers of
+the same seam: `test/compile-write-backend.test.ts` 2/2, `packages/wiki/src/dimensions/wiki/page-removal-retires-graph.test.ts`
+3/3, and the no-port caller `test/okf-refresh-drains-pending.test.ts` + `test/okf-links.test.ts` 6/6.
+`corepack pnpm exec tsc --noEmit` exit 0. `pnpm run lint`: "ESLint ratchet: 2459 files scanned; 550 baseline
+violations in 392 files across 417 rule/file entries; no regression." `bash scripts/fallow-ci.sh`: "Fallow CI: 0
+dead-code, 0 complexity, 0 duplication introduced since d5173379 (verdict pass; 2 dead-code … inherited, not
+counted)" — reached after it reported `WikiEventMetadata` as an unused type export (unexported) and THREE clone
+groups involving the new test file (its setup helpers and the blocked-writer poll reshaped, no ignore comment
+and no `.fallowrc` change). NOT run: the whole suite and `pnpm run typecheck:tests` (pre-existing red, F2).
+
+**One forced compaction, stated because it is unrelated code.** `resolver.ts` has no `max-lines` allowance and
+sat at 397 code lines; this task's addition took it to 428. Five pure one-expression helpers (`aliasList`,
+`differsFromDisk`, `knownEntriesOf`, `pageIdOf`, `slugPartOf`, `anchorFor`) were turned into arrow expressions
+with identical semantics — the same change L9 recorded when the budget forced the same file's helpers to be
+compacted (420 → 399). `resolver.ts` is back at exactly 399 code lines, with no baseline refresh and no
+suppression. Behaviour is unchanged and the proof is the unmodified suites above.
+
+**What T4 and T5 must know.** After ONE resolution with a port, the log covers the resolver's index: every
+non-orphaned page declared, every link its body resolved at that instant stated. A replay therefore matches the
+resolver's topology for the whole Stack, so T4's diff needs no exclusion (condition (d)). Two honest caveats:
+the instant is the emission scope's (one per run, shared by genesis and the deltas), so a BACKFILLED fact is
+stated "as of" that run's read rather than as of an old observation; and `jobId` is still `null` at this seam
+(T8's record), so `metadata.genesis` is the only thing separating a backfilled fact from an observed one — which
+is exactly why the flag is decided per page, and why the created page's facts carry NO flag while a
+pre-existing page's facts carry it.
+
+The T9 row is `done` from the evidence above and its commit stays `pending close-out`.

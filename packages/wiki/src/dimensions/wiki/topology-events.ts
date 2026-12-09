@@ -130,6 +130,20 @@ export type WikiTopologyEventType = (typeof WIKI_TOPOLOGY_EVENT_TYPES)[number];
  */
 const WIKI_TOPOLOGY_GRAPH_KIND: GraphKind = "wiki";
 
+/**
+ * The provenance a wiki topology fact carries: the store's own set, plus the ONE flag this
+ * dimension adds.
+ *
+ * `EventMetadata` is the store's contract and is not widened here or anywhere: this interface
+ * EXTENDS it, so an envelope still satisfies the store's type and the extra key travels in the same
+ * free-form `metadata` jsonb the store already carries. `genesis: true` marks a fact a genesis pass
+ * reconstructed from the read model; its absence marks a fact a run observed. See `metadataOf`.
+ */
+interface WikiEventMetadata extends EventMetadata {
+  /** True when a genesis pass backfilled this fact from the read model, never from an observation. */
+  readonly genesis?: true;
+}
+
 /** A concept page came into existence. */
 export interface ConceptDeclaredPayload {
   /** The page's canonical qualified id, e.g. `concepts/networks`. */
@@ -326,6 +340,14 @@ export interface WikiTopologyBatch {
   /** The compile or ingest job that produced them, or `null` when no job produced them. */
   readonly jobId: string | null;
   /**
+   * Whether this batch was BACKFILLED from the read model by a genesis pass, and not observed.
+   *
+   * It travels with the batch rather than with each fact because a genesis pass has one nature:
+   * every fact it states is a reconstruction. Omitted is `false`, so no existing caller of this
+   * module changes shape, and a probe reads the answer from `metadata.genesis`.
+   */
+  readonly genesis?: boolean;
+  /**
    * The emitter session's version cursor: the highest version folded or assigned per stream key.
    *
    * Advanced by {@link appendWikiTopology} after every fact, so a stream stated twice in one batch —
@@ -343,11 +365,26 @@ export interface WikiTopologyBatch {
  * is rebuilt from, and a key present with a null value is indistinguishable from a key somebody
  * forgot to read.
  *
+ * ## Why the genesis flag lives HERE, and what it has to be able to answer
+ *
+ * A GENESIS pass is the one place in this dimension that reads the READ MODEL (the page tables) to
+ * state facts the log never observed, so the log would otherwise hold two kinds of fact that read
+ * identically: one a run OBSERVED while it resolved a page, and one backfilled from the tables by
+ * `createPageTopologyEmitter`'s genesis capability. The flag is what keeps them separable forever,
+ * without a second table and without a marker column on the page rows: `genesis: true` means "this
+ * fact was reconstructed from the read model", and its ABSENCE means a run observed it.
+ *
+ * It is a flag and not a timestamp or a run id because the question a probe asks is a yes/no about
+ * PROVENANCE. A caller that also needs the instant already has `occurred_at`, and a caller that
+ * needs the run already has `job_id` and `metadata.jobId`.
+ *
  * @param jobId - The producing job, or `null`.
+ * @param genesis - Whether this fact was backfilled from the read model rather than observed.
  * @returns The metadata object to store.
  */
-function metadataOf(jobId: string | null): EventMetadata {
-  return jobId === null ? {} : { jobId };
+function metadataOf(jobId: string | null, genesis: boolean): WikiEventMetadata {
+  const provenance: WikiEventMetadata = jobId === null ? {} : { jobId };
+  return genesis ? { ...provenance, genesis: true } : provenance;
 }
 
 /**
@@ -385,7 +422,7 @@ function envelopeOf(
     schemaVersion: SCHEMA_VERSION,
     jobId: batch.jobId,
     payload: fact.payload,
-    metadata: metadataOf(batch.jobId),
+    metadata: metadataOf(batch.jobId, batch.genesis === true),
     occurredAt: batch.occurredAt,
   };
 }
