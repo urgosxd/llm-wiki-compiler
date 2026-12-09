@@ -45,6 +45,7 @@ import {
   type PageRemovalLedger,
   type PageRemover,
   type PageSink,
+  type PageTopologyEmitter,
   type SourceRetractionCleanup,
 } from "../trust/page-apply.js";
 
@@ -469,11 +470,21 @@ export async function orphanUnownedFrozenPages(
  * embedding refresh, so a wrong merge is reversible by a human rather than by a
  * restore from backup.
  *
+ * THIS IS ALSO WHERE A MERGE IS STATED. The compile has already decided that the alias page's
+ * identity was superseded (`supersededPageSlugs`), so the fact is emitted here, on the alias
+ * node's stream, immediately before that page is stored: the emission rides the batch's own
+ * transaction, so the fact and the orphaning commit or roll back together (T8). The repeat rule
+ * is the WRITE gate and not a suppression — an already-orphaned page produces no write, so the
+ * same merge is never re-stated, while a merge that genuinely happens again appends a new
+ * version. No second merge decision is computed here: the map is the compile's own.
+ *
  * @param root - Project root directory.
  * @param superseded - Alias slug → the slug that absorbed it.
  * @param source - Row-backed page reader, or undefined to read `wiki/concepts`.
  * @param sink - Row writer, or undefined to keep writing files.
  * @param remover - Row remover, or undefined to keep unlinking files.
+ * @param transaction - Runs the whole batch as one unit, for the row backend.
+ * @param topology - The topology port, or undefined when this run states no fact.
  */
 export async function orphanSupersededAliasPages(
   root: string,
@@ -481,13 +492,48 @@ export async function orphanSupersededAliasPages(
   source?: PageContentSource,
   sink?: PageSink,
   remover?: PageRemover,
+  transaction?: PageBatchTransaction,
+  topology?: PageTopologyEmitter,
 ): Promise<void> {
   const writes: CompilePageWrite[] = [];
   for (const [aliasSlug, canonicalSlug] of superseded) {
     const write = await orphanPage(root, aliasSlug, `merged into "${canonicalSlug}"`, source);
     if (write) writes.push(write);
   }
-  await applyCompilePageWritesLocked(root, writes, pageStoreOptions(sink, remover));
+  const storing = mergingSink(sink, topology, superseded);
+  await applyCompilePageWritesLocked(root, writes, pageStoreOptions(storing, remover, transaction));
+}
+
+/**
+ * The sink this batch actually gets: the merge fact, then the page write it describes.
+ *
+ * WRAP THE SINK rather than emitting beside the batch loop, for the reason T7 wraps it in the
+ * resolver: the sink is called INSIDE the batch transaction, so a fact appended here cannot
+ * commit without its page — and the ordering inside (fact, then write) means a failed write rolls
+ * the fact back instead of leaving the log describing an orphaning that did not happen.
+ *
+ * TWO WAYS THIS IS THE UNWRAPPED SINK, both deliberate: no sink means the file backend, which has
+ * no log to write to, and no port means this run states nothing at all. A slug the compile's map
+ * does not hold is not a merge, so nothing is invented for it.
+ *
+ * @param sink - The row writer, or undefined for the file backend.
+ * @param topology - The topology port, or undefined when this run states no fact.
+ * @param superseded - Alias slug → the slug that absorbed it, exactly as the compile decided.
+ * @returns The sink to hand the batch, or the original one when nothing is emitted.
+ */
+function mergingSink(
+  sink: PageSink | undefined,
+  topology: PageTopologyEmitter | undefined,
+  superseded: ReadonlyMap<string, string>,
+): PageSink | undefined {
+  if (sink === undefined || topology === undefined) return sink;
+  return async (request) => {
+    const canonicalSlug = superseded.get(request.slug);
+    if (canonicalSlug !== undefined) {
+      await topology.merge({ aliasSlug: request.slug, canonicalSlug });
+    }
+    await sink(request);
+  };
 }
 
 /**

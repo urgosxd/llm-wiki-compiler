@@ -113,7 +113,8 @@ One task per row. `Route` is the executor; `Status` moves only on observed proof
 | T4 | S1, S3, S7, D1, D5 | worker | pending | none | pending close-out | Shadow projection rebuilt from the log into `wiki.page_links`, plus the diff against today's resolver topology quoted in BOTH directions (empty) and replay-twice identity. Where a log actually exists it must also prove a replay over a log built from the AMBIGUOUS case reproduces the identical topology and that the ambiguous name's key is absent from the projection. Advisory from T2's verification, binding on this row: where the projection stamps `valid_to` from an event `occurred_at` that equals the row's `valid_from`, it must SKIP the interval rather than insert a zero-length one — `page_links_vigencia_check` refuses `valid_to = valid_from`, so a naive apply fails loudly on the first same-instant withdrawal. |
 | T5 | S2, S7 | worker | pending | none | pending close-out | Byte-identical markdown proof on a stacked compile: capture the pages, run again, diff. Any text change stops the feature. |
 | T7 | S6, D4 | worker | done | none | pending close-out | Wire the emitter into the resolver seam: compute the delta from each rewritten page's BEFORE and AFTER bodies, emit ConceptDeclared/LinkEstablished/LinkWithdrawn, ride the AMBIENT batch transaction, and leave the file-backed path emitting nothing. |
-| T8 | S4, S5 | worker | pending | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
+| T8 | S4, S5 | worker | done | none | pending close-out | Emit ConceptMerged where the compile already orphans a superseded alias page, and record in the document why ConceptDeprecated and SourceAttached are deliberately deferred with their reasons and a named follow-up. |
+| T9 | S7, D1 | worker | pending | none | pending close-out | First-emission completeness (GENESIS), in the SAME transaction: every page in the resolver's index with NO node stream history gets its ConceptDeclared and its CURRENT out-links stated once, so the log covers the whole topology rather than only the pages this run rewrote. BINDING: (a) idempotency is proven at the STREAM level, not by a count — a second genesis pass must emit nothing, and a 23505/ConcurrencyError may be read as "already stated" ONLY when the stream demonstrably has prior history, never for a real race, with both pinned by test; (b) genesis reads the current page links, and that is the ONE legitimate read of the read model in this feature — it is marked with a genesis flag in the event metadata so a fact backfilled from the tables is always distinguishable from a fact observed in a run, and determinism after genesis depends only on the log; (c) the "pages with no stream history" selection is ONE query, never N+1 per page, and must stop being O(all pages) once the Stack has history, measured and quoted on a Stack large enough to show the delta — if it cannot be bounded, that is reported, not shipped as an every-run full scan. |
 | T6 | S1-S8 | verify | pending | none | n/a (verdict) | Run LAST, after T8. Independent verification of the whole feature document and every in-scope spec. Not the implementer. |
 
 ## Log
@@ -512,3 +513,153 @@ baseline line. NOT run: the whole suite, and `pnpm run typecheck:tests` (pre-exi
   imports are in scope.
 
 The T7 row is `done` from the evidence above and its commit stays `pending close-out`.
+
+### L10 — the plan change T7 forced, and S7 is NOT narrowed to fit it (S4, S7, D1)
+
+**The coverage limitation T7 measured, stated without softening.** Emission today is bounded by the
+REWRITE set. A page the resolver does not rewrite emits nothing, and a link the generation stage
+typed into an unchanged page is not stated. A replay over a Stack that has only STARTED emitting
+therefore does NOT match the resolver's topology for pages nothing has rewritten. That is a
+limitation of the log, not a reading of the criterion.
+
+**S7 is not being re-scoped to fit it**, and the Manager's reason is now the rule: a diff bounded to
+what the log covers would satisfy the criterion by NARROWING WHAT IT IS ALLOWED TO MEAN — a green
+over a population nobody declared. Complete is the criterion. Binding rule 6 still governs: what
+differs is reported, never absorbed by adjusting the criterion.
+
+**T9 closes the gap, and runs before T4's diff.** The row was APPENDED between T8 and T6 (T6 stays
+last, unrenumbered, unedited). It is GENESIS: in the same transaction, every page in the resolver's
+index with NO node stream history gets its `ConceptDeclared` and its CURRENT out-links stated once,
+so the log covers the whole topology rather than the pages one run rewrote; after the first pass
+every page has history and only deltas are emitted. Its three binding conditions are in its row:
+idempotency proven at the STREAM level (a second genesis pass emits nothing; a `23505` /
+`ConcurrencyError` counts as "already stated" ONLY where the stream demonstrably HAS prior history,
+never for a real race, both pinned by test), the genesis metadata flag that keeps a fact backfilled
+from the tables distinguishable from a fact observed in a run, and a selection that is ONE query and
+must stop being O(all pages) once the Stack has history — measured, or reported as unbounded.
+
+**Consequence for T4, which is binding on that row: the shadow diff runs over the WHOLE Stack.** No
+exclusion list, no "except genesis" clause. If it is not empty after T9, what differs is reported.
+
+**F4 is accepted as named and is NOT closed.** `okf-refresh.ts` calls `resolveAndApplyLinks` with no
+port, so an OKF import emits nothing at all. T9's idempotent genesis backfill is what makes that
+hole RECOVERABLE — the next compile states what the OKF path failed to state — and that mitigation
+does not make F4 disappear. It makes it non-silent. That is the whole claim being made.
+
+**S4 declares six types and this feature PRODUCES four.** `ConceptDeclared`, `ConceptMerged`,
+`LinkEstablished`, `LinkWithdrawn` are produced in phases 1-2 (T7, T8, T9). The remaining two are
+DECLARED-not-PRODUCED, deliberately, with their reasons:
+
+- `ConceptDeprecated` — there is no deprecation action in the wiki compile today. `wiki.pages.archived`
+  exists as a column, but nothing in this feature's scope sets it; emitting a deprecation for a state
+  no code path reaches would invent a fact.
+- `SourceAttached` — source attribution is PROVENANCE, not topology. S7's criterion compares nodes
+  and edges, and `blog_events.metadata` already carries `job_id`/`document_id`/`source_hash` for
+  attribution, so a dedicated event is not needed for the acceptance criterion.
+
+This is a SCOPED DEFERRAL, not an unimplemented requirement, and **no test may exercise either of the
+two as if it worked**: a reader must not infer coverage from the type union. Named follow-up **F5**
+is the name for that declared-not-produced pair (T3 declares the vocabulary in full; nothing produces
+`ConceptDeprecated` or `SourceAttached` in phases 1-2).
+
+### L11 — T8 executed: `ConceptMerged` where the compile already orphans the alias page (S4, S5)
+
+Edits, all inside the allowed surfaces: `trust/page-apply.ts` (the port widened, one capability added),
+`dimensions/wiki/topology-emission.ts` (the merge fact and its append), `compiler/orphan.ts` (the orphan
+pass states it, and takes the batch transaction), `compiler/index.ts` (the call site passes the
+transaction and the port), plus the new `test/concept-merged-emission.test.ts`. NOT touched:
+`topology-events.ts`, `page-topology-identity.ts`, SQL, `scripts/**`, the viewer, `page-source-seam.ts`,
+`resolver.ts`, and every existing test — the last two because the port signature did not force them.
+
+**No second merge decision is computed.** The alias→canonical map is `supersededPageSlugs` as the
+compile already decided it (`extraction-identity.ts:200`), consumed at the one place that applies the
+decision, `orphanSupersededAliasPages`. The subject is the ALIAS page's node stream (T3's choice,
+inherited and not re-litigated); the canonical page gets nothing from the merge, which its own case
+pins.
+
+**The port did not become a database.** `PageTopologyEmitter` is now a callable interface — the
+rewrite facts it already carried — with ONE capability beside them, `merge({aliasSlug,
+canonicalSlug})`. A second capability and not a wider request, because the two facts have different
+subjects and arrive from different stages; a merge field on the page request would oblige every
+rewrite to deny a merge it never established. It is still a structural function type declared on the
+trust side, so the resolver and the orphan pass name no handle, no transaction and nothing from
+`@repo/kg`.
+
+**Why `page-source-seam.ts` was not touched, and what that costs.** The seam field is still
+`PageSeams.topologyEmission?: PageTopologyEmitter`, so the merge rides the port already resolved
+rather than a new seam. Consequence, stated rather than smoothed: **`jobId` is `null`** for every fact
+this feature emits, because `resolvePageSeams` builds the port with `(db, stackId)` only and a job id
+would have had to travel through a file outside T8's surfaces. That is T7's rule kept, not weakened:
+one instant per emission scope (unchanged, fixed the first time the scope emits) and `jobId` null
+unless the compile has one — today it has none at this seam.
+
+**The repeat rule, implemented and stated in the module header.** A merge is stated EXACTLY where the
+orphaning write is STORED, and nowhere else: the emission lives inside the sink wrapper, so no fact
+exists that a stored page does not exist for. Because that write and the fact share one transaction,
+"the log already holds it" and "the page is already orphaned" cannot disagree — there is no state in
+which one is true and the other is not. Concretely: an already-orphaned alias produces no write, so a
+later run over the same merge states nothing; a merge that genuinely happens AGAIN (the alias page came
+back and was superseded again) appends the same fact at a NEW version, which is a new statement of a
+new occurrence and not a duplicate. No count, no fold probe and no memory of a previous run is
+involved, and none was invented.
+
+**One measurement worth keeping.** Mutating `orphanPage`'s already-orphaned guard away (observed, then
+restored byte-exactly) did NOT produce a duplicate fact: `orphanPage` returned a write, and the write
+was then refused by the trust floor (the doubled `orphaned: true` frontmatter), so the sink was never
+called and nothing was stated. That is why the rule is written as "stated where the write is STORED"
+rather than "where the write is decided": three gates can refuse a write — the orphan guard, the
+planner and the floor — and every one of them means silence. Said plainly: the repeat case is a
+GREEN-observed pin with no synthesizable single-switch mutation, because the rule has no switch; the
+emission sits inside the sink wrapper and that placement IS the rule.
+
+**RED before GREEN.** With the port widened but nothing wiring it (`orphanSupersededAliasPages` still
+five parameters, no merge call), the finished test file reported `Tests 2 failed | 5 passed (7)`:
+`expected [] to have a length of 1 but got +0` on the merge case and `expected [] to deeply equal [
+'ConceptMerged' ]` on the re-merge case, while the five absence cases passed — the two that assert a
+fact exists fail, which is exactly what "no emission exists yet" must look like. Those five pass
+vacuously under that RED and each names its own rule; two of them are mutation-pinned instead (the
+canonical-page case by the fact that the emitted stream key IS the alias node key and only one row is
+written, the repeat case as described above). GREEN after wiring: `Tests 7 passed (7)`.
+
+**The cases, and what each pins.** A merge states ONE `ConceptMerged` on the alias page's node stream
+with `graph_kind='wiki'`, the T1 key from `wikiNodeStreamKey`, version 1, and payload
+`{aliasPageId: "concepts/vector-db", canonicalPageId: "concepts/vector-database"}` (the stream key is
+also pinned to the literal encoded bytes, `["concepts/vector-db"]`, so identity module and expectation
+cannot drift together); the canonical page's stream gets nothing and only the alias is written; no port
+⇒ no rows and the page is still orphaned; the FILE-backed path (no port, no sink, no transaction) ⇒ no
+rows and the artifact on disk really does gain `orphaned: true`; rolling the CALLER transaction back
+leaves `graph_events` unchanged while the sink was reached, which is the proof the fact joined the
+caller's transaction rather than opening one; an already-orphaned alias ⇒ no write and no new fact; a
+re-merge after the page returns ⇒ one new fact at version 2. Each case starts from an empty log for
+this Stack, so a version assertion is about one merge and not about which case ran first.
+
+**The orphan batch now takes the transaction T7 left it without.** `orphanSupersededAliasPages` gained
+`transaction` and `topology` as APPENDED parameters (no existing positional argument moved), and
+`commitLiveOutcome` passes `seams.transaction` and `seams.topologyEmission`. That is required rather
+than incidental: the emitter refuses to append outside an ambient batch transaction, and a fact that
+committed alone would describe an orphaning that never happened. Row-backed runs therefore orphan a
+merge in ONE transaction instead of one per page; the file backend supplies no transaction and is
+byte-unchanged.
+
+**S4's other two types are recorded in L10 above**, with their reasons and named follow-up F5:
+`ConceptDeprecated` and `SourceAttached` are DECLARED-not-PRODUCED, and no test in this slice exercises
+either as if it worked.
+
+**What T9 must know.**
+- The selection question genesis asks ("does this node have stream history") is already answerable from
+  the fold this module loads: `highest.has(wikiNodeStreamKey(slug))`, the exact test `ConceptDeclared`
+  suppression uses. Absence is "no history" by T3's fold contract; a stream is never present at zero.
+- The cursor must be seeded at `max + 1` (T7's measured trap, restated in `FoldedLog`). A genesis pass
+  that appends to a stream it just read the MAX of will be refused as a version gap otherwise.
+- The genesis metadata FLAG has nowhere to travel yet: `topology-events.ts`'s `metadataOf` carries only
+  `jobId`, and that module was out of T8's bounds. T9 needs it in its surfaces, or the flag goes in the
+  batch and `metadataOf` grows one field — do it there, not by a second metadata writer.
+- `jobId` is `null` at this seam (see above), so a genesis flag is the ONLY thing that will distinguish
+  a backfilled fact from an observed one.
+- The port now has one precedent for adding a capability beside the call: extend the interface, keep the
+  field name, and no existing call site changes.
+- Genesis must not re-emit per run: the same "stated where it is stored, inside the caller's
+  transaction" placement applies, and a genesis pass has no write to gate on — it gates on the stream
+  fold, which is why its idempotency is a STREAM question (T9 binding condition (a)).
+
+The T8 row is `done` from the evidence above and its commit stays `pending close-out`.

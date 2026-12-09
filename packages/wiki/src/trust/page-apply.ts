@@ -104,7 +104,46 @@ export type PageRemovalLedger = (request: {
 export type PageBatchTransaction = <T>(fn: () => Promise<T>) => Promise<T>;
 
 /**
- * Append the wiki TOPOLOGY facts one page's rewrite makes true, then the page is written.
+ * What one page's REWRITE made true, as the emitter is told it.
+ *
+ * WHAT THE CALLER DECIDES, because only the resolver knows it: whether the page is one this
+ * run CREATED, and which links its rewrite ESTABLISHES and WITHDRAWS. The lists hold bare
+ * slugs of pages the resolver's own index resolved the mention to -- an unresolvable mention
+ * is not an edge (S6) and never reaches this port.
+ */
+export interface PageTopologyPageFacts {
+  /** Bare slug of the page the facts are about. */
+  readonly slug: string;
+  /** Whether this run created the page, so its node is declared. */
+  readonly created: boolean;
+  /** Slugs this page's rewrite started linking to, in body order. */
+  readonly established: readonly string[];
+  /** Slugs this page's rewrite stopped linking to, in body order. */
+  readonly withdrawn: readonly string[];
+}
+
+/**
+ * What one page's ORPHANING made true: its identity was superseded by another page's.
+ *
+ * A SECOND CAPABILITY BESIDE the rewrite facts rather than a wider request, because the two facts
+ * have different subjects and arrive from different places in the compile: a rewrite is resolved by
+ * the link resolver, and a merge is decided by concept identity and applied by the orphan pass that
+ * retires the alias page. Folding a merge into the page request would oblige every rewrite to say
+ * "and this page was not just merged", which is a fact it never established.
+ *
+ * The ALIAS page is the subject, and only the alias page: the fact records that one identity ENDED,
+ * which is why the compile orphans that page instead of deleting it. The canonical page is where the
+ * merge POINTS, not where it happened.
+ */
+export type PageTopologyMerge = (request: {
+  /** Bare slug of the page whose identity was superseded. */
+  readonly aliasSlug: string;
+  /** Bare slug of the page that now owns the merged-away names. */
+  readonly canonicalSlug: string;
+}) => Promise<void>;
+
+/**
+ * Append the wiki TOPOLOGY facts a page's write makes true, then the page is written.
  *
  * Declared HERE beside {@link PageSink} and {@link PageBatchTransaction}, and for the same
  * reason: the resolver depends on this module and the trust path must stay usable with no
@@ -118,24 +157,29 @@ export type PageBatchTransaction = <T>(fn: () => Promise<T>) => Promise<T>;
  * would let the log hold a fact about a page that was never written, which is the split
  * binding rule 5 forbids.
  *
- * WHAT THE CALLER DECIDES, because only the resolver knows it: whether the page is one this
- * run CREATED, and which links its rewrite ESTABLISHES and WITHDRAWS. The lists hold bare
- * slugs of pages the resolver's own index resolved the mention to -- an unresolvable mention
- * is not an edge (S6) and never reaches this port.
+ * CALLABLE for a rewrite's facts, and carrying {@link merge} for the orphaning of a superseded
+ * alias page. The call shape is kept because five call sites already hand this port to stages that
+ * only ever state a rewrite; the merge is a SEPARATE capability on the same port rather than a
+ * fifth field of the request, so nothing that states a rewrite has to know a merge exists.
  *
  * ABSENT on the file backend, and that is the whole mechanism by which a file-backed run
  * emits nothing: a project with no Stack resolves no port, so the sink is never wrapped.
  */
-export type PageTopologyEmitter = (request: {
-  /** Bare slug of the page the facts are about. */
-  slug: string;
-  /** Whether this run created the page, so its node is declared. */
-  created: boolean;
-  /** Slugs this page's rewrite started linking to, in body order. */
-  established: readonly string[];
-  /** Slugs this page's rewrite stopped linking to, in body order. */
-  withdrawn: readonly string[];
-}) => Promise<void>;
+export interface PageTopologyEmitter {
+  /**
+   * State what one page's rewrite made true.
+   *
+   * @param request - The page, and what its rewrite changed.
+   */
+  (request: PageTopologyPageFacts): Promise<void>;
+  /**
+   * State that one page's identity was superseded by another's.
+   *
+   * Called from the pass that ORPHANS the alias page, so the fact and the orphaning commit or roll
+   * back together.
+   */
+  readonly merge: PageTopologyMerge;
+}
 
 /**
  * Clean up the rows a RETRACTED source still owns that are NOT pages.

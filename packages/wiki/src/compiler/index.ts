@@ -963,9 +963,13 @@ async function commitLiveOutcome(input: LiveOutcomeInput): Promise<void> {
   // Retire the pages of concept names that folded into another concept. Runs after
   // the writes commit so a canonical page exists before its alias stops being
   // served, and after ownership was recorded so nothing still claims the alias.
+  // The batch's OWN transaction is passed because the alias's `ConceptMerged` fact is
+  // stated from inside it (T8): a fact that committed alone would describe an
+  // orphaning that never happened.
   if (identity.superseded.size > 0) {
     await orphanSupersededAliasPages(
-      root, identity.superseded, seams.content, seams.sink, seams.remover);
+      root, identity.superseded, seams.content, seams.sink, seams.remover,
+      seams.transaction, seams.topologyEmission);
   }
   const orphanCandidates = new Set([...reconciliationSlugs, ...frozenSlugs]);
   if (orphanCandidates.size > 0) {
