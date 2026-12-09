@@ -190,6 +190,28 @@ deliverable, not a caveat: the criterion measures a faithful log over the docume
 and the four writers above are the measured distance between that path and `graph_events` being the
 source of truth. Nothing about the eight zeros claims more than the corpus it ran on.
 
+## The `typecheck:kg` gate, and why it is red here
+
+`pnpm run typecheck:kg` (`node scripts/kg-typecheck.ts`) exits 1 on this branch with two diagnostics,
+both inside the shared package: `packages/foundation/src/graph-events/event-store.ts:452` (TS2375)
+and `replay.ts:200` (TS2379). They are **branch-local**, and the mechanism is this feature's own
+import: `packages/llmwiki-kg/ts/src/core/kg-events/streams.ts:28` imports value symbols from
+`@repo/foundation/graph-events`, which brings foundation's files into the **kg** TypeScript program
+for the first time, and `packages/llmwiki-kg/ts/tsconfig.json` sets `exactOptionalPropertyTypes`
+while the root program does not — the pass through the root program is exactly what hid them until
+now. `main` at `a75a7ae0` is **green** on that gate (`693 files checked; 0 diagnostics baselined
+across 0 entries; no regression`, exit 0), and this branch added no allowance to hide them:
+`kg-typecheck-baseline.json` is byte-identical to `a75a7ae0`'s and its `counts` is empty. They are
+real, correctly located, and a defect in the shared contract's **compile coverage** rather than in
+this feature's work — the values at fault are genuinely `string | undefined` where the target type
+declares an optional `string` property, and `exactOptionalPropertyTypes` is what refuses the
+substitution. `packages/foundation/` is untouched on this branch, which is what S20e of the
+feature's task record requires, and the gates above used **no cast, no `@ts-expect-error` and no
+tsconfig change** to get past these two; the fix is upstream on `fix/foundation-typecheck-kg`, which
+also adds a strict check so the class cannot recur. This branch therefore expects to merge `main`
+once that fix lands, and until then the gate must be read as a diagnostic LIST — green means "exactly
+those two branch-local diagnostics, and zero from this feature's files" — never as an exit code.
+
 ## Named follow-ups
 
 1. **The forget path, and the retirement events nothing produces.** `forgetDocumentRows` /
@@ -199,7 +221,11 @@ source of truth. Nothing about the eight zeros claims more than the corpus it ra
    unproduced for the same reason: **`EdgeRetired` has no producer anywhere in the tree.** Re-typing
    an edge correctly opens a NEW stream (`EdgeDeclared`, measured in the corpus), so the pair S14
    asks for is emitted one half at a time — the old stream is never closed, which a reader of the
-   log would see as two live claims rather than a correction.
+   log would see as two live claims rather than a correction. **The gap is scheduled, not permanent:
+   T11**, this branch's own task row for the forget path, gives both kinds a producer by making
+   `core/source-forget.ts` emit `NodeRetired` / `EdgeRetired` in place of its DELETE, so an old stream
+   is closed when the source that alone supported it is forgotten — not at the moment of the re-typing
+   itself.
 2. **The KV-writing routes outside B1.** `routes/ingest/persist-classification.ts`,
    `routes/reclassify/*`, `routes/synthesize/description.ts` and backfeed approval write KV rows the
    log does not carry yet; each needs its event (see the table above) before it can be in the

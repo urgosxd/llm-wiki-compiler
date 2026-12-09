@@ -99,7 +99,7 @@ S20e. `packages/foundation/src/graph-events/` is out of bounds: if a gate can on
 | T8 | S6 | Writer | Checkpoints, for derived projections only | pending — ordering (S6 phase 4 follows T12, and is not blocked on a vocabulary decision) |
 | T9 | S1, S18, S19 | Writer | The engineering record under `docs/`, plus its index row only if an engineering-records table exists — it does not on this branch (L13) | this commit (docs-only close-out; done: `docs/kg-event-sourced-graph.md` written, 4 citation files re-pointed digits-only, B1 reconciled, two measurement probes added after the verifier's blocker, seven gates quoted  — L13-L15) |
 | T10 | S20a, S20d | Writer | Writer inventory closure: for each of the five writers of the two tables, name the fact it establishes and the event kind that states it — reusing an existing kind where the fact already fits, minting one only where it genuinely differs; the resulting mapping is a section of this document and the payload types it needs land in `kg-events/` | pending close-out (done: the mapping is `## Writer inventory`, four kinds minted and three hypotheses refused by measurement, 31 new cases green and 8 mutants each restored byte-for-byte — L17) |
-| T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers | pending |
+| T11 | S20c, S20b | Writer | Forget, not delete: `core/source-forget.ts` becomes a fact (a Forgotten event whose projection closes validity and keeps the row and its attribution), and the DELETE disappears from the projection writers (T10 measured that NodeRetired/EdgeRetired already state this fact — S20d reuse, L18; no Forgotten kind is minted) | pending |
 | T12 | S6, S7, S9, S13 | Writer | The flip, unblocked by S20: all five writers emit, the projector becomes the only writer, the old write path is deleted, and the shadow diff is empty across every writer — S7 unmodified | pending |
 
 ## Boundaries
@@ -492,10 +492,18 @@ to HEAD's line 375) — and green on every new file after one defect it caught i
 L8. **T4 correction: the one `typecheck:kg` diagnostic this branch introduced is gone, and that gate is
 now part of the per-task gate set** (S5's file surface; no behaviour change). The Lead ran
 `pnpm run typecheck:kg` — a gate T2's verification list did not name, which is why the defect survived —
-and it exited 1 with three diagnostics. Two are INHERITED: `git diff a75a7ae0 --stat --
-packages/foundation/` is EMPTY, so `packages/foundation/src/graph-events/event-store.ts:452` (TS2375)
-and `replay.ts:200` (TS2379) predate this branch, and S15 forbids touching that package — they are
-reported here and are not ours to fix. The third was OURS TOUCHING T2's FILE rather than this task's:
+and it exited 1 with three diagnostics. Two are BRANCH-LOCAL, and L18 corrects the attribution this
+entry first wrote: `packages/foundation/src/graph-events/event-store.ts:452` (TS2375) and
+`replay.ts:200` (TS2379) occur because this branch imports value symbols from
+`@repo/foundation/graph-events` (`kg-events/streams.ts:28`), which brings foundation's files into the
+**kg** TypeScript program for the first time, while `packages/llmwiki-kg/ts/tsconfig.json` sets
+`exactOptionalPropertyTypes` and the root program does not — the pass through the root program is what
+hid them. `main` at `a75a7ae0` is GREEN on that gate (`693 files checked; 0 diagnostics baselined
+across 0 entries; no regression`, exit 0); the fix is upstream on `fix/foundation-typecheck-kg`, which
+also adds a strict check so the class cannot recur; and `git diff a75a7ae0 --stat --
+packages/foundation/` is EMPTY, so S15 keeps that package out of bounds and they are reported here
+rather than fixed. They are real, correctly located, and a defect in the shared contract's compile
+coverage, not in this feature's work. The third was OURS TOUCHING T2's FILE rather than this task's:
 `packages/llmwiki-kg/ts/src/core/kg-merge-rule-cases.ts:411 TS2375 … ontologyOffendingType: string |
 undefined … not assignable to 'OntologyClassification' with 'exactOptionalPropertyTypes: true'`,
 produced by `classOf`'s `ontologyOffendingType: state.offending ?? undefined`. The same expression was
@@ -509,15 +517,21 @@ and not a loosened compiler option, because neither is a fix: the column is genu
 `exactOptionalPropertyTypes` is what keeps an absent key from being an `undefined` value that a later
 `JSON.stringify` or `Object.keys` would report as present. Behaviour is identical — every consumer
 reads it through `?? null` (`document-consolidation.ts:342`, `:670`), so a null offending type still
-binds SQL NULL. Measured: `typecheck:kg` now exits 1 with EXACTLY those two inherited foundation
-diagnostics (`grep -c 'exceeds baseline'` → 2, `kg-merge-rule-cases` → 0, `kg-events` → 0), which is
+binds SQL NULL. Measured: `typecheck:kg` now exits 1 with EXACTLY those two BRANCH-LOCAL foundation
+diagnostics (`grep -c 'exceeds baseline'` → 2, `kg-merge-rule-cases` → 0, `kg-events` → 0) — the pair
+this branch's `@repo/foundation/graph-events` import puts into the kg program under its
+`exactOptionalPropertyTypes`, with `main` green at `a75a7ae0` and the fix upstream on
+`fix/foundation-typecheck-kg`, which also adds a strict check so the class cannot recur — which is
 as green as S15 permits; the suite is unchanged at 118/118 across 6 files; `lint` ratchet 2470 files,
 no regression. `git status --short` shows only this feature's three surfaces. No commit.
 
 Standing consequence, recorded so it is not re-learned: **`pnpm run typecheck:kg` is part of this
 feature's per-task gate from T5 on**, alongside `tsc --noEmit` (which does NOT cover the kg package —
 its root `include` is wiki/api/foundation only) and `typecheck:tests`. Its two remaining diagnostics are
-`main`'s, inherited and out of scope under S15; every new file must contribute zero.
+BRANCH-LOCAL, not `main`'s — produced by this branch's `@repo/foundation/graph-events` import under
+the kg program's `exactOptionalPropertyTypes`, with `main` green at `a75a7ae0` (L18) and the fix
+upstream on `fix/foundation-typecheck-kg`, which also adds a strict check so the class cannot recur —
+and out of scope under S15; every new file must contribute zero.
 
 L9. **T5 implemented: the writes keep their SQL and state their facts beside it — and ONE shared gate
 is red for a reason outside this task's surfaces** (S2, S3, S6, S12). No read path changed, nothing
@@ -618,8 +632,11 @@ insertions, 8 deletions, all T3's).
 **Gates, every one of them run on the final tree.** `vitest run …/core/` → `Test Files 2 failed | 179
 passed (181)`, `Tests 5 failed | 1408 passed (1413)` — the five named above and nothing else.
 `vitest run …/routes/ingest/` → 37 files, 177 tests, all green. `tsc --noEmit` exit 0.
-`typecheck:kg` exit 1 with EXACTLY the two inherited foundation diagnostics (`event-store.ts:452`,
-`replay.ts:200`) and zero from any file this task wrote. `typecheck:tests` red ONLY on the pre-existing
+`typecheck:kg` exit 1 with EXACTLY the two BRANCH-LOCAL foundation diagnostics
+(`event-store.ts:452`, `replay.ts:200` — the pair this branch's `@repo/foundation/graph-events`
+import puts in the kg program under its `exactOptionalPropertyTypes`; `main` green at `a75a7ae0`, fix
+upstream on `fix/foundation-typecheck-kg`, L18) and zero from any file this task wrote.
+`typecheck:tests` red ONLY on the pre-existing
 `packages/wiki/src/ingest/web-error-redaction.test.ts`. `lint` ratchet **2477 files, no regression**
 (two measured fixes on the way: a 493-code-line `document-consolidation.ts` and a 132-line `describe`
 callback became `it.skipIf` cases). `fallow:ci` against `d5173379` pass — 0 dead-code, 0 complexity, 0
@@ -696,8 +713,10 @@ guessed into either file.
 Gates on the final tree, every one run and quoted: `vitest run …/core/` → **181 files, 1413 tests,
 0 failed** (the run that was `2 failed | 179 passed`); `vitest run …/routes/ingest/` → 37 files, 177
 tests green; `vitest run …/routes/stack-graph-health.test.ts` by name → 7/7 green; `tsc --noEmit` exit
-0; `typecheck:kg` exit 1 with EXACTLY the two inherited foundation diagnostics
-(`event-store.ts:452`, `replay.ts:200`); `typecheck:tests` red ONLY on the pre-existing
+0; `typecheck:kg` exit 1 with EXACTLY the two BRANCH-LOCAL foundation diagnostics
+(`event-store.ts:452`, `replay.ts:200` — this branch's own `@repo/foundation/graph-events` import
+under the kg `exactOptionalPropertyTypes`; `main` green at `a75a7ae0`, fix upstream on
+`fix/foundation-typecheck-kg`, L18); `typecheck:tests` red ONLY on the pre-existing
 `packages/wiki/src/ingest/web-error-redaction.test.ts`; `lint` ratchet 2477 files, no regression;
 `fallow:ci` against `d5173379` pass (0 dead-code, 0 complexity, 0 duplication introduced), with L3's
 standing caveat that `--changed-since` reads git and this task's six new kg-events files are still
@@ -845,13 +864,18 @@ dropped by the public write path without a word, and the expectation was wrong r
 projection.
 
 **A T5 leftover this task's gate caught (L8's precedent applied).** `pnpm run typecheck:kg` reported
-FIVE diagnostics on the tree as handed over: the two inherited foundation ones (`event-store.ts:452`,
-`replay.ts:200`, S15) and TWO from `kg-events/emitter-versions.test.ts` — `createClient` and
+FIVE diagnostics on the tree as handed over: the two BRANCH-LOCAL foundation ones
+(`event-store.ts:452`, `replay.ts:200` — this branch's `@repo/foundation/graph-events` import under
+the kg `exactOptionalPropertyTypes`; `main` green at `a75a7ae0` and the fix upstream on
+`fix/foundation-typecheck-kg`, which also adds a strict check against the class; S15 keeps the package
+out of bounds; L18) and TWO from `kg-events/emitter-versions.test.ts` — `createClient` and
 `ALPHA_NODE` declared and never read (TS6133), introduced by T5's last round, which ran vitest but not
 this gate. L8 already ruled that whichever task holds the file when the gate runs owns the fixture,
 so three dead identifiers were removed here (two in that file, and my own `createClient` in
 `shadow-diff.ts`): 1 insertion, 4 deletions, zero behaviour change, suite re-run green. Gate 5 now
-exits 1 with EXACTLY the two inherited foundation diagnostics — as green as S15 permits.
+exits 1 with EXACTLY the two BRANCH-LOCAL foundation diagnostics (this branch's import under the kg
+`exactOptionalPropertyTypes`; `main` green at `a75a7ae0`, fix upstream on
+`fix/foundation-typecheck-kg`, L18) — as green as S15 permits.
 
 **Excluded from the corpus, and why** (B1, L9 item 3): the forget path (`forgetDocumentRows`,
 `core/source-forget.ts`) DELETES rows while `NodeRetired`/`EdgeRetired` mean "closes validity", so the
@@ -863,7 +887,9 @@ follow-up. A relationship pass holding NO document states nothing, so it is not 
 **Gates, every one run on the final tree**: `vitest run …/kg-events/` → 9 files, 127 tests, 0 failed;
 `vitest run …/core/` → 183 files, 1422 tests, 0 failed; `vitest run …/routes/` (the WHOLE tree, per
 L10's coverage lesson) → 102 passed | 3 skipped files, 614 passed | 4 skipped tests, 0 failed;
-`tsc --noEmit` exit 0; `typecheck:kg` exit 1 with exactly the two inherited diagnostics;
+`tsc --noEmit` exit 0; `typecheck:kg` exit 1 with exactly the two BRANCH-LOCAL foundation diagnostics
+this branch's import creates under the kg `exactOptionalPropertyTypes` (`main` green at `a75a7ae0`, fix
+upstream on `fix/foundation-typecheck-kg`, L18);
 `typecheck:tests` red ONLY on the pre-existing `packages/wiki/src/ingest/web-error-redaction.test.ts`
 (S17); `lint` ratchet 2480 files, no regression; `fallow:ci` against `d5173379` pass — 0 dead-code, 0
 complexity, 0 duplication introduced, with L3's standing caveat that `--changed-since` reads git and
@@ -961,8 +987,10 @@ pretend at a RED.
 1422 tests, 0 failed**; `vitest run …/routes/` (the WHOLE tree, per L10) → **102 passed | 3 skipped
 files, 614 passed | 4 skipped tests, 0 failed**; focused first, `vitest run` on the two repaired
 surfaces + `core/health/` → 13 files, 118 tests, 0 failed; `tsc --noEmit` exit 0; `typecheck:kg` exit
-1 with EXACTLY the two inherited foundation diagnostics (`event-store.ts:452`, `replay.ts:200`) and
-zero from any file this task touched; `typecheck:tests` red ONLY on the pre-existing
+1 with EXACTLY the two BRANCH-LOCAL foundation diagnostics this branch's import creates under the kg
+`exactOptionalPropertyTypes` (`event-store.ts:452`, `replay.ts:200`; `main` green at `a75a7ae0`, fix
+upstream on `fix/foundation-typecheck-kg`, L18) and zero from any file this task touched;
+`typecheck:tests` red ONLY on the pre-existing
 `packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); `lint` ratchet **2480 files, no
 regression**; `fallow:ci` against `d5173379` pass — 0 dead-code, 0 complexity, 0 duplication
 introduced — with L3's standing caveat that `--changed-since` reads git, so the new UNTRACKED `.md`
@@ -1037,8 +1065,10 @@ The file's sha256 is `9e5841a3…8fd59a` before and after both mutations, and th
 **Gates, every one run on this tree**: `vitest run …/core/` → **185 files, 1428 tests, 0 failed** (was
 183/1422: the two new files, 6 cases); `vitest run …/routes/` (whole tree) → **102 passed | 3 skipped
 files, 614 passed | 4 skipped tests, 0 failed**; `tsc --noEmit` exit 0; `typecheck:kg` exit 1 with
-EXACTLY the two inherited foundation diagnostics (`event-store.ts:452`, `replay.ts:200`) and zero from
-anything this round touched; `typecheck:tests` red ONLY on the pre-existing
+EXACTLY the two BRANCH-LOCAL foundation diagnostics this branch's import creates under the kg
+`exactOptionalPropertyTypes` (`event-store.ts:452`, `replay.ts:200`; `main` green at `a75a7ae0`, fix
+upstream on `fix/foundation-typecheck-kg`, L18) and zero from anything this round touched;
+`typecheck:tests` red ONLY on the pre-existing
 `packages/wiki/src/ingest/web-error-redaction.test.ts` (S17); `lint` ratchet **2482 files, no
 regression**; `fallow:ci` against `d5173379` pass — 0 dead-code, 0 complexity, 0 duplication
 introduced. No commit was made; T9's row stays `pending close-out`.
@@ -1079,12 +1109,19 @@ which is a correction observed, not a first-time pass.
 **What is NOT verified, stated exactly.** (a) `pnpm run typecheck:tests` is RED on
 `packages/wiki/src/ingest/web-error-redaction.test.ts` — pre-existing, not this feature's (S17), and
 `test-typecheck-baseline.json` was never touched; the ratchet's per-file report attributes no
-diagnostic to anything this feature wrote. (b) `pnpm run typecheck:kg` EXITS 1 on two diagnostics
-INHERITED from `main` — `packages/foundation/src/graph-events/event-store.ts:452` (TS2375) and
-`replay.ts:200` (TS2379) — and `git diff a75a7ae0 -- packages/foundation/` is empty, so they predate
-this branch and S15 forbids touching them. **That gate must therefore be read as a diagnostic LIST,
-never as an exit code**: green means "exactly those two, and zero from our files", which is what
-every round above reports. (c) `fallow:ci` compares via `--changed-since` against git, so brand-new
+diagnostic to anything this feature wrote. (b) `pnpm run typecheck:kg` EXITS 1 on two diagnostics that
+are BRANCH-LOCAL, not `main`'s — `packages/foundation/src/graph-events/event-store.ts:452` (TS2375)
+and `replay.ts:200` (TS2379). The mechanism is this branch's own import: `kg-events/streams.ts:28`
+imports value symbols from `@repo/foundation/graph-events`, which brings foundation's files into the
+kg program for the first time, and that program sets `exactOptionalPropertyTypes` where the root one
+does not — the root pass is what hid them. `main` at `a75a7ae0` is GREEN on that gate (`693 files
+checked; 0 diagnostics baselined across 0 entries; no regression`, exit 0), `git diff a75a7ae0 --
+packages/foundation/` is empty and S15 keeps that package out of bounds, and the fix is upstream on
+`fix/foundation-typecheck-kg`, which also adds a strict check so the class cannot recur; L18 records
+the correction and the measurement. **That gate must therefore be read as a diagnostic LIST, never as
+an exit code**: green means "exactly those two branch-local diagnostics, and zero from our files",
+which is what every round above reports. (c) `fallow:ci` compares via `--changed-since` against git, so
+brand-new
 UNTRACKED files are outside its comparison until they are committed — which is why each task's entry
 says which files the gate could and could not see at the time.
 
@@ -1136,9 +1173,10 @@ relocates itself writer by writer is the scoped criterion the Manager rejected.
 **What did not change.** S7 is unchanged: the diff must be empty across ALL five writers once they emit,
 and a diff that is empty only over a subset is not S7 met. S1-S19 are not rewritten — not one line of them
 changed, and `git diff` is quoted as the proof rather than offered as a promise. `packages/foundation/`
-stays untouched: its two `typecheck:kg` diagnostics (`event-store.ts:452`, `replay.ts:200`) are the
-Manager's own fix on `main`, and a task that could only pass a gate by changing that package stops and
-reports (S15, S20e).
+stays untouched: its two `typecheck:kg` diagnostics (`event-store.ts:452`, `replay.ts:200`) are
+BRANCH-LOCAL under this branch's import and are not a red `main` — `main` at `a75a7ae0` is green on
+that gate and the fix is the Manager's own on `fix/foundation-typecheck-kg` (L18) — and a task that
+could only pass a gate by changing that package stops and reports (S15, S20e).
 
 **Rows.** T7 reads `superseded by T12 (S20 ruling, L16) — blocked state closed; the work is T12`, with no
 SHA, because its work did not happen as T7. T8 keeps `pending — ordering` and now says S6's phase 4
@@ -1255,8 +1293,10 @@ kinds and `compatibility`). The alarm fired in the other direction, which is wha
 **Gates, every one run on this tree**: `vitest run …/kg-events/` → **13 files, 164 tests, 0 failed**;
 `vitest run …/core/` → **187 files, 1459 tests, 0 failed** (was 185/1428: the two new suites, 31
 cases); `vitest run …/routes/` (the whole tree) → **102 passed | 3 skipped files, 614 passed | 4
-skipped tests, 0 failed**; `tsc --noEmit` exit 0; `typecheck:kg` exit 1 with EXACTLY the two inherited
-foundation diagnostics (`event-store.ts:452`, `replay.ts:200`) and zero from anything this task
+skipped tests, 0 failed**; `tsc --noEmit` exit 0; `typecheck:kg` exit 1 with EXACTLY the two
+BRANCH-LOCAL foundation diagnostics this branch's import creates under the kg
+`exactOptionalPropertyTypes` (`event-store.ts:452`, `replay.ts:200`; `main` green at `a75a7ae0`, fix
+upstream on `fix/foundation-typecheck-kg`, L18) and zero from anything this task
 touched — the first run DID red two of mine (`'approvedNodeConfidence' is declared but its value is
 never read` in `folds.ts`, an unused `join` import in the inventory suite), both removed rather than
 baselined; `typecheck:tests` red ONLY on the pre-existing
@@ -1277,3 +1317,67 @@ in the code, exactly as L14's follow-up 1 says.
 
 Nothing was committed: the head stays `8ece6443`, `packages/foundation/` and every other task's row are
 byte-untouched, and T10's row says `pending close-out`.
+
+L18. **The `typecheck:kg` attribution is corrected: the two diagnostics are BRANCH-LOCAL, `main` is green
+at `a75a7ae0`, and the fix is a named upstream branch** (S20e's gate note; S19's evidence-only rule; no
+Spec, no source, no test). Docs only: twelve places in this Log plus one in L16 that named `main` as
+the fix's home without using the word, the T11 Work cell's parenthetical, one section in
+`docs/kg-event-sourced-graph.md` (which never mentioned this gate at all) and one clause in its
+follow-up 1. Nothing committed — the head stays `4bbfce02` — and this task owns no T# row, so no
+Commit cell changed and T11's row stays `pending` because its work has not happened.
+
+**What was wrong.** This document called the two diagnostics `main`'s — pre-existing, and therefore
+not this branch's to fix — on the evidence that `git diff a75a7ae0 -- packages/foundation/` is empty.
+The Manager measured the opposite and the measurement governs: on `main` at `a75a7ae0`, `node
+scripts/kg-typecheck.ts` prints `693 files checked; 0 diagnostics baselined across 0 entries; no
+regression` and exits 0. `main` is not red on this gate and never was.
+
+**The mechanism, now stated in every one of those places.** `packages/llmwiki-kg/ts/src/core/kg-events/
+streams.ts:28` imports VALUE symbols from `@repo/foundation/graph-events`, which brings foundation's
+files into the **kg** TypeScript program for the first time; `packages/llmwiki-kg/ts/tsconfig.json`
+sets `exactOptionalPropertyTypes` where the root program does not, so the stricter program reports
+`event-store.ts:452` (TS2375) and `replay.ts:200` (TS2379). The pass through the root program is what
+hid them. They are real, correctly located, and a defect in the shared contract's **compile
+coverage**, not in this feature's work; the fix is upstream on `fix/foundation-typecheck-kg`, which
+also adds a strict check so the class cannot recur, and the branch expects to merge `main` once it
+lands. `packages/foundation/` stays out of bounds under S20e.
+
+**Observed here, in the direction the Manager measured** (S19). `PATH=…v24.21.0… node
+scripts/kg-typecheck.ts` on this tree exits 1 with exactly those two lines, each reading `1 exceeds
+baseline 0`, and `kg-typecheck-baseline.json` is byte-identical to `a75a7ae0`'s with `"counts": {}` —
+so nothing on this branch baselined them either. `git diff a75a7ae0 --stat --
+packages/llmwiki-kg/ts/tsconfig.json` is empty and no `@ts-expect-error` was added anywhere under
+`kg-events/`: no cast, no suppression and no tsconfig change was used to get past these two, which is
+why the gate stays red instead of being made quiet.
+
+**The search, and the one survivor.** A case-insensitive search for the word this entry removes now
+returns exactly one line, `626`: T5's two `health/served-prose-citations.test.ts` failures are
+attributed to T3, because T3's guard block moved `db/schema.sql` line numbers. That is a different
+claim about a different subject — a test anchor shifted by T3 in a file T3 edited — and it is left
+exactly as it is. Every mention of the two foundation diagnostics now reads `branch-local`.
+
+**S20e is a Spec and was NOT rewritten, deliberately.** It still says `typecheck:kg`'s two red
+diagnostics "are the Manager's to fix on `main`", which is true about WHO fixes the gate and faces the
+wrong way only about WHERE: the fix lands on `main` through `fix/foundation-typecheck-kg`. Rewriting a
+Spec is outside this task's authority (the closure authorization says so in those words), so the
+parenthetical is reported here rather than edited; if the Lead wants it to name the fix branch, that is
+a Spec edit and the Lead's to make.
+
+**The record, `docs/kg-event-sourced-graph.md`.** New section, "The typecheck:kg gate, and why it
+is red here", stating the red, the mechanism above, `main`'s green measurement quoted, that
+`packages/foundation/` is untouched per S20e, that no cast / no `@ts-expect-error` / no tsconfig change
+was used, and that the branch merges `main` once the fix lands. Follow-up 1 gained its one clause:
+T11 gives `NodeRetired` / `EdgeRetired` a producer through the forget path, so the gap a reader meets
+there is scheduled rather than permanent (and the retirement closes an old stream when the source that
+alone supported it is forgotten, not at the moment of the re-typing).
+
+**The T11 cell, appended and not rewritten.** The Work text stands; the parenthetical records that T10
+measured `NodeRetired` / `EdgeRetired` already state the fact, so S20d reuses them and no `Forgotten`
+kind is minted — the ruling's reuse rule governing over its naming example. L17 already says this
+(`NodeForgotten` / `EdgeForgotten` are REFUSED, quoted from `db/migration_kg_retirement.sql`), so no
+sentence was added there.
+
+**TDD: not applicable.** Prose only: no behaviour, no assertion, no test surface is touched by this
+entry. The one checkable claim — the gate's current output — was OBSERVED rather than asserted, and
+quoted above. Gate run for this task: `pnpm run lint` (see the handoff); no test suite was run, because
+two Markdown files cannot change a test outcome and the task's verification contract named none.
