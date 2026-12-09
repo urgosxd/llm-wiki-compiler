@@ -262,6 +262,16 @@ readonly SCHEMA_FILES=(
   # DESTRUCTIVE on a database that still holds `queries` rows -- deliberately: the rows are
   # deleted, on the human's ruling recorded in `odd/tasks/wiki-concepts-only.md` S3.
   "packages/wiki/src/dimensions/wiki/migration_wiki_concepts_only.sql"
+  # The shared graph event store: `public.graph_events` (both graphs, discriminated by
+  # `graph_kind`) and `public.projection_checkpoints`. It references `public.stacks` (created by
+  # the KG schema, first above) and grants to `llmwiki_app` (created by the tenancy migration,
+  # earlier), so it needs both and depends on nothing else -- which is why it comes after them.
+  # It creates nothing the wiki half of this list touches, so the entry above keeps its "last on
+  # purpose" claim about the page category, and its own `if not exists` / `drop policy if exists`
+  # statements make a re-run a no-op. Registered rather than mirrored-only because an operator
+  # file the runner never applies is a deployment with no event store at all -- and, for this
+  # one, no `--check` coverage of the tenancy on the project's only append-only log.
+  "packages/llmwiki-kg/db/migration_graph_events.sql"
 )
 
 # Tenant-isolated relations a complete database must expose. Used by --check to
@@ -277,6 +287,12 @@ readonly REQUIRED_TENANT_TABLES=(
   "public.document_chunks"
   "public.entity_pages"
   "public.entity_source_documents"
+  # The shared append-only event log. Rows are one Stack's own immutable history for BOTH graphs,
+  # so a missing policy is a cross-tenant read of another Stack's facts -- and, worse, a
+  # cross-tenant APPEND: a session that could write this table unbound could put events into
+  # another Stack's history, which is the one table a rebuild trusts as the source of truth.
+  # Absent from this list, `--check` could never fail on it.
+  "public.graph_events"
   # The KG enforcement ledger. Rows here are one Stack's own findings, classifications and
   # acceptances, so a missing policy is a cross-tenant read of another Stack's verdicts. They
   # were ABSENT from this list while `schema.sql` enabled RLS on all three, which meant the check
@@ -299,6 +315,11 @@ readonly REQUIRED_TENANT_TABLES=(
   "public.kg_finding_acceptances"
   "public.ontology_entities"
   "public.ontology_relationships"
+  # Where a derived projection or a rebuild resumes in the log. Rows are one Stack's own progress,
+  # so a missing policy is a cross-tenant read of another Stack's checkpoints -- and, worse, a
+  # cross-tenant REWIND: a session that could write this table unbound could move another tenant's
+  # rebuild backwards. Absent from this list, `--check` could never fail on it.
+  "public.projection_checkpoints"
   # Which documents stated which relationship. Its rows are one Stack's own attribution, so a
   # missing policy is a cross-tenant read of another Stack's provenance -- and, worse, a
   # cross-tenant DELETE: the retirement this table exists for deletes graph rows, and a session

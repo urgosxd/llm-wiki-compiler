@@ -16,7 +16,8 @@
     "./extraction-request-cap": "./src/extraction-request-cap.ts",
     "./health-report": "./src/health-report.ts",
     "./contradiction-key": "./src/contradiction-key.ts",
-    "./docx-to-markdown": "./src/docx-to-markdown.ts"
+    "./docx-to-markdown": "./src/docx-to-markdown.ts",
+    "./graph-events": "./src/graph-events/index.ts"
   },
   "imports": {
     "#stack-id": "./src/stack-id.ts",
@@ -24,7 +25,11 @@
     "#dimensions-port": "./src/dimensions-port.ts",
     "#lint-threat": "./src/lint-threat.ts",
     "#lint-verdict": "./src/lint-verdict.ts",
-    "#contradiction-key": "./src/contradiction-key.ts"
+    "#contradiction-key": "./src/contradiction-key.ts",
+    "#graph-events-stream-key": "./src/graph-events/stream-key.ts",
+    "#graph-events-upcast": "./src/graph-events/upcast.ts",
+    "#graph-events-store": "./src/graph-events/event-store.ts",
+    "#graph-events-replay": "./src/graph-events/replay.ts"
   },
   "engines": {
     "node": ">=24"
@@ -33,5 +38,8 @@
     "drizzle-orm": "^0.45.4",
     "mammoth": "^1.13.0",
     "turndown": "^7.2.0"
+  },
+  "devDependencies": {
+    "postgres": "^3.4.9"
   }
 }

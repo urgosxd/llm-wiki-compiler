@@ -28,6 +28,20 @@
  * silently. The catalog is asked instead, and the first case below fails when that answer is
  * empty so nothing here can pass over an empty set.
  *
+ * ## Why there are TWO shapes, and why the append-only one is declared by name
+ *
+ * The INSERT + UPDATE rule says "a write to this relation is governed by a policy". That is true of
+ * every mutable tenant relation and FALSE of an append-only one: `public.graph_events` is the log a
+ * read model is rebuilt from, an event is never updated and never deleted, and the migration that
+ * creates it drops its UPDATE policy on purpose. The rule was written as though one shape covered
+ * every `stack_id` relation, so it now has two: mutable (INSERT + UPDATE) and append-only (INSERT,
+ * with neither UPDATE nor DELETE, plus the privilege half of the same guarantee).
+ *
+ * The append-only shape is declared in {@link APPEND_ONLY_RELATIONS}, by hand, with no name pattern
+ * and no heuristic: adding a relation to it is a reviewer's decision, and taking one out breaks the
+ * build twice over -- the mutable rule then demands the UPDATE coverage the log no longer has, and
+ * the append-only case fails on the missing entry it was told to expect.
+ *
  * ## Why `public.stacks` needs its own case
  *
  * The derivation asks about a `stack_id` COLUMN, and `public.stacks` carries its tenant as its
@@ -50,6 +64,7 @@ import { afterAll, expect, it } from "vitest";
 import { sql, type SQL } from "drizzle-orm";
 
 import { createKgPostgresHarness } from "../fixtures/kg-postgres.js";
+import { APP_ROLE } from "../fixtures/rls-probe.js";
 import {
   readTenantRelations,
   uncoveredWriteCommands,
@@ -72,6 +87,28 @@ const RELATIONS: readonly DerivedRelation[] = reachable ? await readTenantRelati
 /** The one tenant relation the `stack_id` derivation cannot reach: it keys on its own id. */
 const SELF_TENANT_RELATION = "public.stacks";
 
+/**
+ * The tenant relations that are append-only BY DESIGN, and therefore carry the other policy shape.
+ *
+ * THIS LIST IS THE ONLY PLACE THAT SHAPE IS DECLARED. There is no pattern, no `_log` suffix and no
+ * heuristic behind it: a relation joins it when a reviewer decides its rows are never updated, and
+ * the two cases below hold it to that decision in both directions.
+ *
+ * `public.kg_classification_log` is the relation a reader could most easily confuse with
+ * `public.graph_events` -- both are called a log and both record what a run did -- and it is
+ * deliberately NOT listed: it carries an UPDATE policy and is treated as mutable, so the difference
+ * between the two tables is a decision recorded here rather than an inference from a name.
+ *
+ * `public.projection_checkpoints`, the other table the event-store migration creates, is mutable by
+ * design (a checkpoint is a row meant to be overwritten) and is not listed either.
+ */
+const APPEND_ONLY_RELATIONS: readonly string[] = ["public.graph_events"];
+
+/** Whether `identifier` is one of the declared append-only relations. */
+function isAppendOnly(identifier: string): boolean {
+  return APPEND_ONLY_RELATIONS.includes(identifier);
+}
+
 /** The two RLS flags on {@link SELF_TENANT_RELATION}, read from `pg_class` and nowhere else. */
 const SELF_TENANT_FLAGS_QUERY = sql`
   select c.relrowsecurity as "rowSecurityEnabled",
@@ -87,6 +124,31 @@ const SELF_TENANT_FLAGS_QUERY = sql`
 interface RowSecurityFlags {
   readonly rowSecurityEnabled: boolean;
   readonly rowSecurityForced: boolean;
+}
+
+/** One {@link appendOnlyGrantsQuery} row: what the application role may do to one relation. */
+interface AppendOnlyGrants {
+  readonly canInsert: boolean;
+  readonly canUpdate: boolean;
+  readonly canDelete: boolean;
+}
+
+/**
+ * The application role's effective privileges on one relation.
+ *
+ * `has_table_privilege` answers with the privileges the role ACTUALLY holds, including any it
+ * inherited or was granted through a group, which is what "revoke cannot be assumed to have worked"
+ * has to be asserted against.
+ *
+ * @param identifier - The schema-qualified relation, bound as a parameter.
+ * @returns A query selecting one {@link AppendOnlyGrants} row.
+ */
+function appendOnlyGrantsQuery(identifier: string): SQL {
+  return sql`
+    select has_table_privilege(${APP_ROLE}, ${identifier}, 'INSERT') as "canInsert",
+           has_table_privilege(${APP_ROLE}, ${identifier}, 'UPDATE') as "canUpdate",
+           has_table_privilege(${APP_ROLE}, ${identifier}, 'DELETE') as "canDelete"
+  `;
 }
 
 afterAll(async () => {
@@ -144,8 +206,13 @@ it.skipIf(!reachable)("enables and FORCES row-level security on public.stacks it
   ).toBe(true);
 }, 60_000);
 
-it.skipIf(!reachable)("covers both INSERT and UPDATE on every derived relation", async () => {
+it.skipIf(!reachable)("covers both INSERT and UPDATE on every mutable derived relation", async () => {
   for (const relation of RELATIONS) {
+    // The append-only shape is asserted by the two cases below, which hold it to a STICTER rule
+    // than this one: an INSERT policy, no UPDATE policy and no DELETE policy. Skipping it here is
+    // therefore a narrowing of the population to the shape this rule describes, never an exemption
+    // from being governed at all.
+    if (isAppendOnly(relation.identifier)) continue;
     // Coverage, not `cmd = 'ALL'`: splitting one `FOR ALL` policy into `FOR INSERT` plus `FOR
     // UPDATE` is equally strong and must not fail here. `SELECT` alone fails, and so does
     // `SELECT` plus `INSERT` — the update half would be governed by no policy at all.
@@ -156,5 +223,56 @@ it.skipIf(!reachable)("covers both INSERT and UPDATE on every derived relation",
         `ungoverned; its policy commands are [${relation.commands.join(", ")}], and it needs ` +
         `either one ALL policy or one INSERT plus one UPDATE policy`,
     ).toHaveLength(0);
+  }
+}, 60_000);
+
+it.skipIf(!reachable)("gives an append-only relation an INSERT policy and no UPDATE one", async () => {
+  const byIdentifier = new Map(RELATIONS.map((relation) => [relation.identifier, relation]));
+  for (const identifier of APPEND_ONLY_RELATIONS) {
+    const relation = byIdentifier.get(identifier);
+    // A declared relation the catalog does not report is a STALE declaration, not a pass: it would
+    // leave the shape unasserted for a table that was renamed, dropped or never created.
+    expect(
+      relation,
+      `${identifier}: declared in APPEND_ONLY_RELATIONS but the catalog reports no stack_id ` +
+        `relation by that name, so remove the entry or restore the relation`,
+    ).toBeDefined();
+    expect(
+      relation?.commands,
+      `${identifier}: an append-only log needs an INSERT policy, or nothing can append to it; ` +
+        `its policy commands are [${relation?.commands.join(", ") ?? ""}]`,
+    ).toContain("INSERT");
+    for (const command of ["UPDATE", "DELETE"]) {
+      expect(
+        relation?.commands,
+        `${identifier}: an append-only log must carry NO ${command} policy -- its rows are never ` +
+          `rewritten or erased, a correction is a new event -- so drop the ${command} policy; its ` +
+          `policy commands are [${relation?.commands.join(", ") ?? ""}]`,
+      ).not.toContain(command);
+    }
+  }
+}, 60_000);
+
+it.skipIf(!reachable)("grants the application role no UPDATE and no DELETE on an append-only relation", async () => {
+  for (const identifier of APPEND_ONLY_RELATIONS) {
+    const [grants] = await onCatalog<AppendOnlyGrants>(appendOnlyGrantsQuery(identifier));
+    // The privilege is the OTHER barrier: a policy that permits nothing still cannot help a session
+    // the table refuses, and a grant this role should not hold is exactly the state the migration's
+    // `revoke` exists to end. Both halves are asserted, because either one alone can regress.
+    expect(
+      grants,
+      `${identifier}: pg_class reports no such relation, so its grants cannot be asserted`,
+    ).toBeDefined();
+    expect(
+      grants?.canInsert,
+      `${identifier}: ${APP_ROLE} must be able to INSERT an event, or the append path is closed`,
+    ).toBe(true);
+    for (const privilege of ["canUpdate", "canDelete"] as const) {
+      expect(
+        grants?.[privilege],
+        `${identifier}: ${APP_ROLE} must not hold ${privilege === "canUpdate" ? "UPDATE" : "DELETE"} ` +
+          `-- the migration revokes it, and no later grant may bring it back; re-run the revoke`,
+      ).toBe(false);
+    }
   }
 }, 60_000);
